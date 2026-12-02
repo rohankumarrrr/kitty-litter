@@ -170,6 +170,14 @@ final class UnfinishedWorkTests: XCTestCase {
         XCTAssertEqual(CatWords.details(thread("f", status: .idle), .nothing, now: now), ["just now", "Idle"])
     }
 
+    @MainActor
+    func testVoiceOverHearsWhatARowIsWaitingOn() {
+        let label = { (thread: AgentThread, waiting: WaitingOn?) in IssueRowView(thread: thread, waitingOn: waiting, now: { self.now }).accessibilityLabel() }
+        XCTAssertEqual(label(thread("t", "Build it"), .nothing), "Build it, Nothing will wake this")
+        XCTAssertEqual(label(thread("t", "Build it", status: .failed), .nothing), "Build it, Failed, Nothing will wake this")
+        XCTAssertEqual(label(thread("t", "Build it", status: .running), nil), "Build it, Working")
+    }
+
     func testTheSelfCheckNamesAKittenWhoseDoingLeavesWorkOut() {
         let threads = [
             thread("kept", status: .running), thread("left", status: .running), thread("routine", status: .running),
