@@ -13,7 +13,7 @@ final class ClaudeFallbackTests: XCTestCase {
     private var savedLimits: [ClaudeUsageLimit] = []
     private var controller: AppController!
     private let builder = Kitten(name: "Builder", role: "Coding", covers: "the app being built", folder: "/k/builder")
-    private let rules = Kitten(name: "Rules", role: "The system", covers: "the rules", folder: "/k/rules", seesScreen: false)
+    private var rules = Kitten(name: "Rules", role: "The system", covers: "the rules", folder: "/k/rules", seesScreen: false)
 
     override func setUp() async throws {
         log = Log()
@@ -196,6 +196,28 @@ final class ClaudeFallbackTests: XCTestCase {
         XCTAssertEqual(started[0].model, .frontier, "only Claude Code reads a folder's screen block, so a kitten kept off the screen never leaves Claude")
         XCTAssertEqual(started[1].projectID, "project-builder")
         XCTAssertEqual(started[1].model, .fallback)
+    }
+
+    func testAHandOffNamedForAKittenThatWaitsWaitsToo() async {
+        let resetAt = clock.addingTimeInterval(3600)
+        await claudeGoesOut(until: resetAt)
+        backend.replies = [[.usageLimited(message: "Claude usage limit reached.", resetAt: resetAt)]]
+        controller.handOff(task: "Rules: tighten the limits", question: "Rules: tighten the limits", snapshot: nil)
+        await controller.frontierTask?.value
+        XCTAssertEqual(started.first?.model, .frontier, "its thread counts as Rules', wherever it runs")
+        XCTAssertEqual(catSaid.last?.hasPrefix("Rules only works on Claude"), true, "\(catSaid.last ?? "")")
+    }
+
+    func testAKittenKeptOffYourScreenWhoseFileLetsItUseTheFallbackStartsThereWithoutYourScreen() async {
+        rules.usesFallback = true
+        await claudeGoesOut(until: clock.addingTimeInterval(3600))
+        controller.give("Tighten the rules on this page", to: rules, snapshot: ScreenSnapshot(appName: "Safari", pageText: "a page"), youPicked: true)
+        await until { self.started.count == 1 }
+
+        XCTAssertEqual(started.first?.model, .fallback)
+        XCTAssertEqual(started.first?.projectID, "project-rules")
+        XCTAssertEqual(started.first?.text.contains("a page"), false, "the fallback doesn't change what it's sent")
+        XCTAssertEqual(started.first?.attachments, [])
     }
 
     func testAKittenKeptOffYourScreenIsNeverCarriedOnOnTheFallbackAndTheCatSaysWhenClaudesBack() async {

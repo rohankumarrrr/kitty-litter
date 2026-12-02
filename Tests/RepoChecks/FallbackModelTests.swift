@@ -7,8 +7,8 @@ final class FallbackModelTests: XCTestCase {
             for match in SwiftLexer(try Repo.read(file)).matches(of: reading, in: .code) {
                 XCTFail("""
                 \(file):\(match.line) picks the fallback model itself. Only Claude Code reads the router's settings and a \
-                kitten's screen block, so the router and a kitten kept off your screen never leave Claude. Ask \
-                `frontierModel(keptOffScreen:)` in `AppController+Fallback.swift`, which `startFrontier` uses, so one place \
+                kitten's screen block, so the router never leaves Claude, nor does a kitten kept off your screen without `usesFallback`. Ask \
+                `frontierModel(waitsForClaude:)` in `AppController+Fallback.swift`, which `startFrontier` uses, so one place \
                 decides what may run on the fallback.
                 """)
             }

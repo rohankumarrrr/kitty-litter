@@ -17,11 +17,12 @@ final class UnfinishedWorkTests: XCTestCase {
         settled: Bool = false,
         pullRequest: ThreadPullRequest? = nil,
         byAgent: Bool = true,
-        limitedUntil: Date? = nil
+        limitedUntil: Date? = nil,
+        on model: ModelChoice = .frontier
     ) -> AgentThread {
         AgentThread(
-            id: id, title: title, projectTitle: nil, status: awaiting == nil ? status : .running, turnEnded: awaiting != nil, awaiting: awaiting, model: "m", updatedAt: now,
-            isSettled: settled, pullRequest: pullRequest, projectPath: folder, startedByAgent: byAgent, usageLimitResetAt: limitedUntil
+            id: id, title: title, projectTitle: nil, status: awaiting == nil ? status : .running, turnEnded: awaiting != nil, awaiting: awaiting, model: model.model, updatedAt: now,
+            isSettled: settled, pullRequest: pullRequest, projectPath: folder, startedByAgent: byAgent, provider: model.provider, usageLimitResetAt: limitedUntil
         )
     }
 
@@ -113,6 +114,7 @@ final class UnfinishedWorkTests: XCTestCase {
             ("a check that's off", thread("t"), [check(on: "t", enabled: false)], "Nothing will wake this"),
             ("another thread's check", thread("t"), [check(on: "other")], "Nothing will wake this"),
             ("Claude", thread("t", status: .failed, limitedUntil: nextCheck), [], "Waiting for Claude until \(nextTime)"),
+            ("the fallback's own limit", thread("t", status: .failed, limitedUntil: nextCheck, on: .fallback), [], "Nothing will wake this"),
             ("a limit that's over", thread("t", status: .failed, limitedUntil: now), [], "Nothing will wake this"),
         ]
         for (name, thread, schedules, line) in cases {

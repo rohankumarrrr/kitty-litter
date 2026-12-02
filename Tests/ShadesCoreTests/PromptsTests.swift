@@ -99,6 +99,33 @@ final class PromptsTests: XCTestCase {
         XCTAssertFalse(Prompts.forKitten(away, words: "hi", snapshot: nil, screenshotPath: nil, screenLeftOut: false).contains("correct something"))
     }
 
+    func testOnlyARealTrueLetsAScreenlessKittenUseTheFallbackAndAWronglyTypedFieldNeverOpensTheScreen() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("kittens-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cases: [(fields: String, seesScreen: Bool, waits: Bool)] = [
+            (#""seesScreen":false"#, false, true),
+            (#""seesScreen":false,"usesFallback":false"#, false, true),
+            (#""seesScreen":false,"usesFallback":true"#, false, false),
+            (#""seesScreen":false,"usesFallback":"true""#, false, true),
+            (#""seesScreen":false,"usesFallback":"false""#, false, true),
+            (#""seesScreen":false,"usesFallback":1"#, false, true),
+            (#""seesScreen":false,"usesFallback":{}"#, false, true),
+            (#""seesScreen":false,"inbox":"yes","planned":0"#, false, true),
+            (#""seesScreen":"false""#, false, true),
+            (#""seesScreen":0"#, false, true),
+            (#""usesFallback":true"#, true, false),
+        ]
+        for (index, test) in cases.enumerated() {
+            let home = root.appendingPathComponent("\(index)")
+            let folder = home.appendingPathComponent("rules")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(#"{"name":"Rules","role":"r","covers":"c",\#(test.fields)}"#.utf8).write(to: folder.appendingPathComponent("kitten.json"))
+            let kitten = try XCTUnwrap(Kittens.load(from: home).first, "\(test.fields): the kitten is gone, so its folder is nobody's and gets your screen")
+            XCTAssertEqual(kitten.seesScreen, test.seesScreen, test.fields)
+            XCTAssertEqual(kitten.waitsForClaude, test.waits, test.fields)
+        }
+    }
+
     func testKittensLoadFromTheirFoldersAndABadOneIsSkipped() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("kittens-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }

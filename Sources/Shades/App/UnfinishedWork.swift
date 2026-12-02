@@ -89,7 +89,7 @@ struct UnfinishedWork {
         case nil where thread.turnEnded: return .backgroundTask
         case nil: break
         }
-        if let reset = thread.usageLimitResetAt, reset > now { return .claude(until: reset) }
+        if thread.isClaude, let reset = thread.usageLimitResetAt, reset > now { return .claude(until: reset) }
         let above = above.union([thread.id])
         let moving = (workers[thread.id] ?? []).filter { !above.contains($0) }.compactMap { threads[$0] }.first { worker in
             if worker.status.isActive { return true }

@@ -190,7 +190,7 @@ extension AppController {
                 youPicked: youPicked,
                 missesScreen: missesScreen,
                 asked: asked,
-                keptOffScreen: !seesScreen,
+                waitsForClaude: waitsForClaude(kitten),
                 place: place,
                 onStarted: onStarted
             )
@@ -233,6 +233,12 @@ extension AppController {
             !$0.seesScreen && KittenBoard.belongs(title: "", projectPath: kitten.workspace, to: $0)
         }
         return kitten.seesScreen && !sharesWithScreenless
+    }
+
+    func waitsForClaude(_ kitten: Kitten) -> Bool {
+        kitten.waitsForClaude || loadKittens().contains {
+            $0.waitsForClaude && KittenBoard.belongs(title: "", projectPath: kitten.workspace, to: $0)
+        }
     }
 
     func takesFiles(_ target: MessageTarget) -> Bool {
@@ -375,7 +381,7 @@ extension AppController {
         guard let traced else { return false }
         let origins = traced + [ThreadOrigin(title: thread.title, projectPath: thread.projectPath, startedBy: .unknown)]
         let kittens = loadKittens()
-        guard !origins.contains(where: { inRouterFolder($0.projectPath) }), Self.areClear(origins, of: kittens.filter { !$0.seesScreen }) else { return false }
+        guard !origins.contains(where: { inRouterFolder($0.projectPath) }), Self.areClear(origins, of: kittens.filter(\.waitsForClaude)) else { return false }
         return isForYou(thread.id) || !Self.areClear(origins, of: kittens)
     }
 
