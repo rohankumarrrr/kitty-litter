@@ -5,10 +5,14 @@ enum T3Wire {
     static let protocolVersion = 2
     static let protocolQueryItem = URLQueryItem(name: "orchestrationProtocol", value: "2")
     static let scopes = ["orchestration:read", "orchestration:operate", "filesystem:read"]
+    static let mintsSessions = "access:write"
 
     enum Route {
         static let environment = "/.well-known/t3/environment"
         static let session = "/api/auth/session"
+        static let pairingToken = "/api/auth/pairing-token"
+        static let token = "/oauth/token"
+        static let revokeClient = "/api/auth/clients/revoke"
         static let socket = "/ws"
     }
 
@@ -99,9 +103,55 @@ enum T3Wire {
         let permissions: [String]?
         let expiresAt: Date?
 
-        var isUsable: Bool {
-            authenticated && Set(permissions ?? scopes ?? []).isSuperset(of: T3Wire.scopes)
+        func grants(_ wanted: [String]) -> Bool {
+            authenticated && Set(permissions ?? scopes ?? []).isSuperset(of: wanted)
         }
+    }
+
+    struct PairingRequest: Encodable {
+        let label: String
+        let scopes: [String]
+    }
+
+    struct PairingCredential: Decodable {
+        let credential: String
+    }
+
+    struct AccessToken: Decodable {
+        let access_token: String
+        let expires_in: Double
+    }
+
+    struct RevokeClient: Encodable {
+        let sessionId: String
+    }
+
+    struct SessionClaims: Decodable {
+        let sid: String
+    }
+
+    // Outside the repo: T3 writes a session token as its claims in base64url, a dot, then a signature.
+    static func sessionID(inToken token: String) -> String? {
+        guard let payload = token.split(separator: ".").first else { return nil }
+        var base64 = payload.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        base64 += String(repeating: "=", count: (4 - base64.count % 4) % 4)
+        guard let claims = Data(base64Encoded: base64) else { return nil }
+        return (try? JSONDecoder().decode(SessionClaims.self, from: claims))?.sid
+    }
+
+    static func tokenExchange(credential: String, scopes: [String], label: String) -> Data {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        let fields = [
+            ("grant_type", "urn:ietf:params:oauth:grant-type:token-exchange"),
+            ("subject_token", credential),
+            ("subject_token_type", "urn:t3:params:oauth:token-type:environment-bootstrap"),
+            ("requested_token_type", "urn:ietf:params:oauth:token-type:access_token"),
+            ("scope", scopes.joined(separator: " ")),
+            ("client_label", label),
+            ("client_device_type", "bot"),
+        ]
+        return Data(fields.map { "\($0.0)=\($0.1.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")" }.joined(separator: "&").utf8)
     }
 
     struct IssuedSession: Decodable {

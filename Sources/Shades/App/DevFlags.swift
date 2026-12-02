@@ -22,6 +22,10 @@ enum DevFlags {
         isInstalledApp(bundlePath: bundlePath, isTryingAFlow: isTryingAFlow) ? KeychainCredentialStore.defaultService : KeychainCredentialStore.defaultService + ".trial"
     }
 
+    static func serverSignInService(bundlePath: String = Bundle.main.bundlePath, isTryingAFlow: Bool? = nil) -> String {
+        isInstalledApp(bundlePath: bundlePath, isTryingAFlow: isTryingAFlow) ? KeychainCredentialStore.serverService : KeychainCredentialStore.serverService + ".trial"
+    }
+
     static func isInstalledApp(bundlePath: String = Bundle.main.bundlePath, isTryingAFlow: Bool? = nil) -> Bool {
         URL(fileURLWithPath: bundlePath).standardizedFileURL.path == "/Applications/Shades.app" && !(isTryingAFlow ?? wantsFlow)
     }
@@ -33,6 +37,51 @@ enum DevFlags {
     static var iconFolder: String? { value(after: "--draw-icon") }
     static var reducesMotion: Bool { CommandLine.arguments.contains("--reduce-motion") }
     static var lockdownKitten: String? { value(after: "--lockdown") }
+
+    static var serverWords: [String]? {
+        guard let flag = CommandLine.arguments.firstIndex(of: "--server") else { return nil }
+        return Array(CommandLine.arguments.dropFirst(flag + 1).prefix(3))
+    }
+
+    enum ServerFlagProblem: LocalizedError {
+        case usage, settingsUnreadable
+
+        var errorDescription: String? {
+            switch self {
+            case .usage: "Give me its https address, its T3 environment id and its ssh name, or the one word off."
+            case .settingsUnreadable: "I couldn't read settings.json, so I left it as it was."
+            }
+        }
+    }
+
+    static func saveServer(_ words: [String]) -> Never {
+        do {
+            print(try keepServer(words, in: Settings.fileURL))
+            exit(0)
+        } catch {
+            print(error.localizedDescription)
+            exit(1)
+        }
+    }
+
+    static func keepServer(_ words: [String], in file: URL) throws -> String {
+        var settings = Settings()
+        if let saved = try? Data(contentsOf: file) {
+            guard let read = try? JSONDecoder().decode(Settings.self, from: saved) else { throw ServerFlagProblem.settingsUnreadable }
+            settings = read
+        }
+        if words == ["off"] {
+            settings.server = nil
+            try settings.save(to: file)
+            return "Took your server out. Every kitten runs on this Mac from my next start."
+        }
+        guard words.count == 3, let address = URL(string: words[0]) else { throw ServerFlagProblem.usage }
+        let server = Server(address: address, environmentID: words[1], signInHost: words[2])
+        if let problem = server.problem { throw problem }
+        settings.server = server
+        try settings.save(to: file)
+        return "Saved your server. I use it from my next start."
+    }
 
     static func savePicture(from path: String) -> Never {
         do {

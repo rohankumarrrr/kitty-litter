@@ -3,6 +3,7 @@ import ShadesCore
 
 struct AppDependencies {
     var backend: AgentBackend
+    var server: ServerBackend?
     var context: ScreenContextProviding
     var voice: VoiceEngine
     var inserter: TextInserting

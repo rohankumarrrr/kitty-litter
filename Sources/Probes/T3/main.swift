@@ -902,6 +902,40 @@ func probeRoutines() async throws {
     await backend.disconnect()
 }
 
+func probeServer() async throws {
+    guard let server = Settings.load().server else {
+        say("no server in settings.json")
+        return
+    }
+    let store = MemoryCredentialStore()
+    let first = T3Backend(server: server, credentials: store, label: "Shades probe", sessionTTL: "1h", renewBefore: 0)
+    do {
+        say("the server answers as the environment in settings, T3 Code \(try await first.reach() ?? "of no version")")
+        let began = clock.now
+        let until = try await first.signedInUntil(tryingAgain: true)
+        say("signed in over ssh and connected in \(milliseconds(clock.now - began)), for \(minutes(until)) minutes")
+        say("\(try await first.projects().count) projects, \(await first.allThreads()?.count ?? 0) threads")
+        let issued = store.load()?.sessionID
+        await first.disconnect()
+
+        let second = T3Backend(server: server, credentials: store, label: "Shades probe", sessionTTL: "1h", renewBefore: 365 * 24 * 60 * 60)
+        let renewing = clock.now
+        let renewedUntil = try await second.signedInUntil(tryingAgain: true)
+        say("a second run, told its sign-in is due, connected in \(milliseconds(clock.now - renewing)) with a new session: \(store.load()?.sessionID != issued)")
+        say("the new one lasts \(minutes(renewedUntil)) minutes, so it came over HTTPS, not ssh: \(minutes(renewedUntil) > 60)")
+        await second.signOut()
+        await second.disconnect()
+    } catch {
+        say("stopped: \(error.localizedDescription)")
+        await first.signOut()
+        await first.disconnect()
+    }
+}
+
+func minutes(_ until: Date?) -> Int {
+    until.map { Int(($0.timeIntervalSinceNow / 60).rounded()) } ?? 0
+}
+
 func probeSearch() async throws {
     let words = CommandLine.arguments.dropFirst(2).joined(separator: " ")
     guard words.count >= 2 else { throw NSError(domain: "usage: search <words>", code: 2) }
@@ -1138,6 +1172,7 @@ let probes: [String: () async throws -> Void] = [
     "carry-on": probeCarryOn,
     "limit": probeLimit,
     "routines": probeRoutines,
+    "server": probeServer,
     "picture": probePicture,
 ]
 

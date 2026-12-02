@@ -1,7 +1,7 @@
 import Foundation
 
 actor T3Auth {
-    private let home: URL
+    private let machine: T3Machine
     private let store: T3CredentialStoring
     private let label: String
     private let ttl: String
@@ -11,17 +11,19 @@ actor T3Auth {
 
     private var credential: T3Credential?
     private var environment: T3Wire.Environment?
+    private(set) var sessionEndsAt: Date?
     private var savedHere: Set<String> = []
+    private var signInFailed: (at: Date, error: Error)?
 
-    init(home: URL, store: T3CredentialStoring, label: String, ttl: String, renewBefore: TimeInterval, revokesWhatItCantRead: Bool = true, http: URLSession? = nil) {
-        self.home = home
+    init(machine: T3Machine, store: T3CredentialStoring, label: String, ttl: String, renewBefore: TimeInterval, revokesWhatItCantRead: Bool = true, http: URLSession? = nil) {
+        self.machine = machine
         self.store = store
         self.label = label
         self.ttl = ttl
         self.renewBefore = renewBefore
         self.revokesWhatItCantRead = revokesWhatItCantRead
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 5
+        configuration.timeoutIntervalForRequest = machine.probeTimeout
         self.http = http ?? URLSession(configuration: configuration)
     }
 
@@ -49,34 +51,28 @@ actor T3Auth {
         return request
     }
 
-    func currentOrigin() throws -> URL { try readOrigin() }
+    func currentOrigin() throws -> URL { try machine.origin() }
 
-    var environmentID: String? { environment?.environmentId }
+    var serverVersion: String? { environment?.serverVersion }
+
+    var environmentID: String? { environment?.environmentId ?? machine.savedEnvironmentID() }
 
     func signOut() async {
         let current = credential ?? (try? store.load())
         credential = nil
         guard let current else { return }
         try? store.delete(sessionID: current.sessionID)
-        _ = try? await runCommandLine(["auth", "session", "revoke", current.sessionID])
+        _ = try? await machine.run(.revokeSession(id: current.sessionID))
     }
 
-    private func readOrigin() throws -> URL {
-        let file = home.appendingPathComponent("userdata/server-runtime.json")
-        guard let data = try? Data(contentsOf: file),
-              let info = try? T3Wire.decoder().decode(T3Wire.RuntimeInfo.self, from: data),
-              let origin = URL(string: info.origin)
-        else { throw T3Error.notRunning }
-        return origin
-    }
-
-    private func reachableOrigin() async throws -> URL {
-        let origin = try readOrigin()
+    func reachableOrigin() async throws -> URL {
+        let origin = try machine.origin()
         let url = origin.appendingPathComponent(T3Wire.Route.environment)
         guard let (data, response) = try? await http.data(from: url),
               (response as? HTTPURLResponse)?.statusCode == 200,
               let environment = try? T3Wire.decoder().decode(T3Wire.Environment.self, from: data)
         else { throw T3Error.notRunning }
+        if let only = machine.onlyEnvironment, environment.environmentId != only { throw T3Error.wrongServer }
         guard environment.isCompatible else {
             throw T3Error.incompatibleServer(version: environment.serverVersion)
         }
@@ -84,29 +80,56 @@ actor T3Auth {
         return origin
     }
 
-    private func token(origin: URL, forceNew: Bool) async throws -> String {
-        if !forceNew, let usable = try await usableCredential(origin: origin) { return usable.token }
+    func forgetFailedSignIn() {
+        signInFailed = nil
+    }
 
+    private func token(origin: URL, forceNew: Bool) async throws -> String {
+        let saved = forceNew ? nil : try await savedSignIn(origin: origin)
+        if let saved, !saved.isDueForRenewal { return saved.credential.token }
+        do {
+            return try await signInAgain(renewing: saved?.credential, origin: origin)
+        } catch {
+            guard let saved else { throw error }
+            return saved.credential.token
+        }
+    }
+
+    private func signInAgain(renewing saved: T3Credential?, origin: URL) async throws -> String {
+        if let failed = signInFailed, Date().timeIntervalSince(failed.at) < machine.waitsAfterAFailedSignIn { throw failed.error }
         let previous = credential ?? (try? store.load())
         let leftByLastBuild = revokesWhatItCantRead ? try? store.newestUnreadableSessionID() : nil
-        let issued = try await issueSession()
+        let (issued, endsAt): (T3Credential, Date?)
+        do {
+            (issued, endsAt) = try await newSession(renewing: saved, origin: origin)
+        } catch {
+            signInFailed = (Date(), error)
+            throw error
+        }
+        signInFailed = nil
         if (try? store.save(issued)) != nil { savedHere.insert(issued.sessionID) }
         credential = issued
+        sessionEndsAt = endsAt
 
         // Outside the repo: deleting a Keychain item another build saved shows a dialog and waits on it, even with prompts off.
         if let previous, savedHere.contains(previous.sessionID) { try? store.delete(sessionID: previous.sessionID) }
         let replaced = [previous?.sessionID, leftByLastBuild].compactMap { $0 }
         if !replaced.isEmpty {
-            Task {
+            Task { [machine, http] in
                 for sessionID in replaced {
-                    _ = try? await runCommandLine(["auth", "session", "revoke", sessionID])
+                    if machine.renewsOverHTTPS {
+                        let revoke = Self.post(T3Wire.RevokeClient(sessionId: sessionID), to: T3Wire.Route.revokeClient, at: origin, as: issued.token)
+                        _ = try? await http.data(for: revoke)
+                    } else {
+                        _ = try? await machine.run(.revokeSession(id: sessionID))
+                    }
                 }
             }
         }
         return issued.token
     }
 
-    private func usableCredential(origin: URL) async throws -> T3Credential? {
+    private func savedSignIn(origin: URL) async throws -> (credential: T3Credential, isDueForRenewal: Bool)? {
         guard let candidate = credential ?? (try? store.load()) else { return nil }
 
         var request = URLRequest(url: origin.appendingPathComponent(T3Wire.Route.session))
@@ -116,50 +139,51 @@ actor T3Auth {
         }
         if status == 401 { return nil }
         guard status == 200 else { throw T3Error.notRunning }
-        guard let state = try? T3Wire.decoder().decode(T3Wire.SessionState.self, from: data), state.isUsable else {
+        guard let state = try? T3Wire.decoder().decode(T3Wire.SessionState.self, from: data), state.grants(machine.scopes) else {
             return nil
         }
-        if let expiresAt = state.expiresAt, expiresAt.timeIntervalSinceNow < renewBefore { return nil }
-
         credential = candidate
-        return candidate
+        sessionEndsAt = state.expiresAt
+        return (candidate, state.expiresAt.map { $0.timeIntervalSinceNow < renewBefore } ?? false)
     }
 
-    private func issueSession() async throws -> T3Credential {
-        var arguments = ["auth", "session", "issue", "--ttl", ttl, "--label", label, "--json"]
-        for scope in T3Wire.scopes { arguments += ["--scope", scope] }
-        let output = try await runCommandLine(arguments)
+    private func newSession(renewing saved: T3Credential?, origin: URL) async throws -> (T3Credential, endsAt: Date?) {
+        if machine.renewsOverHTTPS, let saved, let renewed = await renewOverHTTPS(saved, origin: origin) { return renewed }
+        return try await issueSession()
+    }
+
+    private func renewOverHTTPS(_ saved: T3Credential, origin: URL) async -> (T3Credential, endsAt: Date?)? {
+        let pairing = Self.post(T3Wire.PairingRequest(label: label, scopes: machine.scopes), to: T3Wire.Route.pairingToken, at: origin, as: saved.token)
+        guard let made: T3Wire.PairingCredential = await answer(to: pairing) else { return nil }
+        var exchange = URLRequest(url: origin.appendingPathComponent(T3Wire.Route.token))
+        exchange.httpMethod = "POST"
+        exchange.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        exchange.httpBody = T3Wire.tokenExchange(credential: made.credential, scopes: machine.scopes, label: label)
+        guard let issued: T3Wire.AccessToken = await answer(to: exchange),
+              let sessionID = T3Wire.sessionID(inToken: issued.access_token)
+        else { return nil }
+        return (T3Credential(sessionID: sessionID, token: issued.access_token), Date().addingTimeInterval(issued.expires_in))
+    }
+
+    private static func post(_ body: some Encodable, to route: String, at origin: URL, as token: String) -> URLRequest {
+        var request = URLRequest(url: origin.appendingPathComponent(route))
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = T3Wire.encode(body)
+        return request
+    }
+
+    private func answer<Answer: Decodable>(to request: URLRequest) async -> Answer? {
+        guard let (data, response) = try? await http.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return try? T3Wire.decoder().decode(Answer.self, from: data)
+    }
+
+    private func issueSession() async throws -> (T3Credential, endsAt: Date?) {
+        let output = try await machine.run(.issueSession(ttl: ttl, label: label, scopes: machine.scopes))
         guard let session = try? T3Wire.decoder().decode(T3Wire.IssuedSession.self, from: output) else {
             throw T3Error.signInFailed
         }
-        return T3Credential(sessionID: session.sessionId, token: session.token)
-    }
-
-    private func runCommandLine(_ arguments: [String]) async throws -> Data {
-        let tool = home.appendingPathComponent("bin/t3")
-        guard FileManager.default.isExecutableFile(atPath: tool.path) else {
-            throw T3Error.commandLineToolMissing
-        }
-        var environment = ProcessInfo.processInfo.environment
-        environment["T3CODE_HOME"] = home.path
-
-        return try await Task.detached {
-            let process = Process()
-            let output = Pipe()
-            process.executableURL = tool
-            process.arguments = arguments
-            process.environment = environment
-            process.standardOutput = output
-            process.standardError = FileHandle.nullDevice
-            process.standardInput = FileHandle.nullDevice
-            do { try process.run() } catch { throw T3Error.signInFailed }
-            let timeout = DispatchWorkItem { process.terminate() }
-            DispatchQueue.global().asyncAfter(deadline: .now() + 30, execute: timeout)
-            defer { timeout.cancel() }
-            let data = output.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            guard process.terminationStatus == 0 else { throw T3Error.signInFailed }
-            return data
-        }.value
+        return (T3Credential(sessionID: session.sessionId, token: session.token), session.expiresAt)
     }
 }

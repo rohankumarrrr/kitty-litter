@@ -34,6 +34,7 @@ public enum KeychainPrompts {
 // Outside the repo: a self-signed build can't read Keychain items another build made, and changing or deleting one shows a dialog even with prompts off.
 public final class KeychainCredentialStore: T3CredentialStoring, @unchecked Sendable {
     public static let defaultService = "dev.shades.t3-session"
+    public static let serverService = "dev.shades.t3-server-session"
 
     private let service: String
 

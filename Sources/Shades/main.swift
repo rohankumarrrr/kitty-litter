@@ -6,6 +6,7 @@ import ShadesVoice
 
 MainActor.assumeIsolated {
     Launch.began = .now()
+    if let server = DevFlags.serverWords { DevFlags.saveServer(server) }
     let app = NSApplication.shared
     app.appearance = NSAppearance(named: .darkAqua)
 
@@ -46,9 +47,13 @@ MainActor.assumeIsolated {
             settings.lockdown = Lockdown(kitten: kitten.id)
         }
         let tailscale = keepsToItself ? nil : TailscaleServe(port: PhoneLink.port)
+        let server = settings.server.map {
+            T3Backend(server: $0, credentials: KeychainCredentialStore(service: DevFlags.serverSignInService()), label: keepsToItself ? "Shades trial" : "Shades", revokesWhatItCantRead: !keepsToItself)
+        }
         let real = AppController(
             dependencies: AppDependencies(
                 backend: backend,
+                server: server,
                 context: context,
                 voice: voice,
                 inserter: TextInserter(),
