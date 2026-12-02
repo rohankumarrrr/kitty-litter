@@ -63,6 +63,7 @@ enum MessagesInk {
     static let onAccent = Ink.hex(Opal.white)
     static let link = Ink.hex(Opal.lilac)
     static let danger = Ink.hex(Opal.errorText)
+    static let warning = Ink.hex(Opal.warning)
     static let pill = Ink.hex(Opal.raised)
     static let pillText = Ink.hex(Opal.body)
     static let badge = Ink.hex(Opal.error)

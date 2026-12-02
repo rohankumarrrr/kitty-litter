@@ -74,6 +74,7 @@ public struct Backlog: Equatable, Sendable {
     }
 
     public var items: [Item]
+    public var doing: [String] { items.filter { $0.level == .doing }.compactMap(\.thread) }
 
     public init(items: [Item] = []) {
         self.items = items

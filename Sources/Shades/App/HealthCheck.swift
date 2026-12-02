@@ -39,6 +39,7 @@ struct HealthFacts: Equatable {
     var kittensWithoutInstructions: [String] = []
     var kittensOffScreenInNameOnly: [String] = []
     var routinesT3CanLose: [KittenRoutines] = []
+    var doingGaps: [DoingGaps] = []
     var kittensCheck = KittensCheck.found([])
     var claudeFallback: ClaudeFallbackStatus?
     var server: ServerHealth?
@@ -176,6 +177,7 @@ enum HealthCheck {
             ))
         }
         results += facts.routinesT3CanLose.map(routinesFinding)
+        results += facts.doingGaps.map(\.finding)
         if let finding = kittensCheckFinding(facts.kittensCheck) { results.append(finding) }
         if let fallback = facts.claudeFallback { results.append(claudeFallbackFinding(fallback)) }
         if let server = facts.server { results.append(serverFinding(server)) }

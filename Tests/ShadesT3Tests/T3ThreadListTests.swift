@@ -137,6 +137,7 @@ final class T3ThreadListTests: XCTestCase {
         XCTAssertEqual(listed.map(\.id), ["parent"], "a reviewer never shows up by itself")
         XCTAssertEqual(listed.first?.status, .running)
         XCTAssertEqual(listed.first?.turnEnded, true, "what it said before handing over can be read")
+        guard case .worker? = listed.first?.awaiting else { return XCTFail("it waits on its reviewer") }
 
         list.apply(try updated(thread(id: "reviewer", status: "completed", parent: "parent", relationship: "subagent")))
         XCTAssertEqual(list.agentThreads(summaries: [:]).first?.status, .completed)
@@ -148,16 +149,20 @@ final class T3ThreadListTests: XCTestCase {
     }
 
     func testAThreadWaitingToBeWokenIsStillWorkingThoughItsTurnEnded() throws {
-        let waits = [
-            #"[{"taskId":"bash-1","kind":"command","description":"sleep 90","awaited":true}]"#,
-            #"[{"taskId":"pull-request-watch:github.com/owner/repo#12","description":"Watching pull request #12","kind":"monitor","awaited":true}]"#,
+        let watching = #"[{"taskId":"pull-request-watch:github.com/owner/repo#12","description":"Watching pull request #12","kind":"monitor","awaited":true}]"#
+        let pull = { (checks: String) in #""pullRequests":[{"number":12,"snapshot":{"state":"open","checksState":"\#(checks)"},"watch":{}},{"number":13,"snapshot":{"state":"open"},"watch":null}]"# }
+        let waits: [(String, String, AwaitedWork)] = [
+            (#"[{"taskId":"bash-1","kind":"command","description":"sleep 90","awaited":true}]"#, #""pullRequests":[]"#, .backgroundTask),
+            (watching, pull("pending"), .pullRequest(number: 12, checking: true)),
+            (watching, pull("passing"), .pullRequest(number: 12, checking: false)),
         ]
-        for tasks in waits {
+        for (tasks, pulls, awaiting) in waits {
             var list = T3ThreadList()
-            list.apply(try snapshot(threads: [leaving(tasks)]))
+            list.apply(try snapshot(threads: [leaving(tasks).replacingOccurrences(of: #""pullRequests":[]"#, with: pulls)]))
             let listed = try XCTUnwrap(list.agentThreads(summaries: [:]).first)
             XCTAssertEqual(listed.status, .running, tasks)
             XCTAssertTrue(listed.turnEnded, tasks)
+            XCTAssertEqual(listed.awaiting, awaiting, tasks)
         }
     }
 

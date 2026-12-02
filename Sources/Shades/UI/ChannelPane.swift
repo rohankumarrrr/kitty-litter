@@ -772,8 +772,8 @@ final class ChannelPane: QuietView {
             return NewRowView(count: count)
         case .heading(let status):
             return HeadingRowView(status: status)
-        case .issue(let thread):
-            let view = IssueRowView(thread: thread, now: now)
+        case .issue(let thread, let waiting):
+            let view = IssueRowView(thread: thread, waitingOn: waiting, now: now)
             if let home = book.threads[thread.id]?.home {
                 view.onPress = { [weak self] in self?.onOpen?(thread.id, .channel(home), false, nil) }
             } else {

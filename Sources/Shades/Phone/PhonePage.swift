@@ -264,6 +264,7 @@ enum PhonePage {
         .issue { display: block; width: 100%; text-align: left; padding: 8px 4px 8px 52px; border-radius: 12px; }
         .issue .line { display: flex; align-items: center; gap: 8px; color: var(--body); }
         .issue small { display: block; color: var(--secondary); font-size: calc(14em / 17); margin-left: 16px; }
+        .issue small.stalled { color: var(--warning); }
         .note { color: var(--secondary); text-align: center; font-size: calc(15em / 17); margin: 28px 16px; }
         .backlog { padding: 10px 4px; }
         .backlog p { margin: 0; color: var(--white); overflow-wrap: anywhere; }
@@ -361,7 +362,7 @@ enum PhonePage {
               --dim: \(hex(Opal.dim)); --raised: \(hex(Opal.raised)); --control: \(hex(Opal.control)); --control-hover: \(hex(Opal.controlHover));
               --selected: \(hex(Opal.selected)); --border: \(hex(Opal.border)); --field-edge: \(hex(Opal.fieldEdge));
               --violet: \(hex(Opal.violet)); --primary: \(hex(Opal.primary)); --primary-pressed: \(hex(Opal.primaryPressed)); --lilac: \(hex(Opal.lilac));
-              --good: \(hex(Opal.good)); --error: \(hex(Opal.error)); --error-text: \(hex(Opal.errorText)); --error-surface: \(hex(Opal.errorSurface));
+              --good: \(hex(Opal.good)); --warning: \(hex(Opal.warning)); --error: \(hex(Opal.error)); --error-text: \(hex(Opal.errorText)); --error-surface: \(hex(Opal.errorSurface));
               --glass: \(rgba(Opal.raised, 0.94)); --glass-edge: rgba(255, 255, 255, 0.08);
               --card-top: \(rgba(Opal.cardTop, Opal.cardTopAlpha)); --card-bottom: \(rgba(Opal.cardBottom, Opal.cardBottomAlpha));
               --card-top-solid: \(hex(Opal.cardTop)); --card-bottom-solid: \(hex(Opal.cardBottom));
@@ -1070,7 +1071,9 @@ enum PhonePage {
               node.type = 'button';
               const line = el('span', 'line');
               line.append(dot(item.dot), el('span', null, item.title));
-              node.append(line, el('small', null, item.detail));
+              node.append(line);
+              if (item.text) node.append(el('small', item.stalled ? 'stalled' : null, item.text));
+              node.append(el('small', null, item.detail));
               node.onclick = () => { if (item.open) go(item.open); else if (item.t3) openInT3(item.t3); };
               return node;
             }

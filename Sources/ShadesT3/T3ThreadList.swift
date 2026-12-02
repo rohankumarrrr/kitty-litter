@@ -130,13 +130,14 @@ struct T3ThreadList {
             .filter(\.isListed)
             .map { thread in
                 let approvals = (approvalsByListedThread[thread.id] ?? []).sorted { $0.createdAt < $1.createdAt }
-                let waiting = isWaitingOnWork(thread)
+                let awaiting = awaitedWork(of: thread)
                 return AgentThread(
                     id: thread.id,
                     title: thread.title,
                     projectTitle: projectsByID[thread.projectId].flatMap { isScratch($0) ? nil : $0.title },
-                    status: !approvals.isEmpty ? .waitingForApproval : waiting ? .running : thread.agentStatus,
-                    turnEnded: waiting,
+                    status: !approvals.isEmpty ? .waitingForApproval : awaiting != nil ? .running : thread.agentStatus,
+                    turnEnded: awaiting != nil,
+                    awaiting: awaiting,
                     model: thread.modelSelection.model,
                     updatedAt: thread.updatedAt,
                     pendingApprovals: approvals,
@@ -173,13 +174,13 @@ struct T3ThreadList {
         threads[id].flatMap(listedOwner)?.id
     }
 
-    private func isWaitingOnWork(_ thread: T3Wire.ThreadShell) -> Bool {
-        guard thread.agentStatus == .completed else { return false }
-        let awaited = thread.pendingBackgroundTasks?.contains { $0.value?.awaited == true } == true
-        let childWorking = threads.values.contains { child in
-            child.lineage.parentThreadId == thread.id && child.agentStatus.isActive
-        }
-        return awaited || childWorking
+    private func awaitedWork(of thread: T3Wire.ThreadShell) -> AwaitedWork? {
+        guard thread.agentStatus == .completed else { return nil }
+        let working = threads.values.filter { $0.lineage.parentThreadId == thread.id && $0.agentStatus.isActive }
+        if let worker = working.min(by: { $0.id < $1.id }) { return .worker(title: worker.title) }
+        guard thread.pendingBackgroundTasks?.contains(where: { $0.value?.awaited == true }) == true else { return nil }
+        guard let watched = thread.watchedPullRequest else { return .backgroundTask }
+        return .pullRequest(number: watched.number, checking: watched.snapshot.checksState == "pending")
     }
 
     private func listedOwner(of thread: T3Wire.ThreadShell) -> T3Wire.ThreadShell? {

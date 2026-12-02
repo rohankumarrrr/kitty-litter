@@ -3143,6 +3143,25 @@ final class FlowTests: XCTestCase {
         ])
     }
 
+    func testWhatsUnfinishedIsReadFromDoingT3sSchedulesAndWhoLaunchedWhom() async {
+        kittens = [steve, pepper]
+        controller.readPriorities = { kittens in
+            Priorities(backlogs: Dictionary(uniqueKeysWithValues: kittens.filter { $0.name == "Steve Pawsniak" }.map { ($0.id, Backlog(reading: "## Doing\n- Build it · thread worker\n## Next\n- Not yet · thread later\n")) }))
+        }
+        let check = ScheduledTask(title: "Check", projectID: "p", runsAtSetTime: false, threadID: "top", nextRunAt: clock)
+        backend.scheduled = [check]
+        backend.origins = [
+            "worker": ThreadOrigin(title: "Worker", projectPath: nil, startedBy: .thread("middle")),
+            "middle": ThreadOrigin(title: "Middle", projectPath: nil, startedBy: .thread("top")),
+            "finished": ThreadOrigin(title: "Finished", projectPath: nil, startedBy: .thread("top")),
+        ]
+        let threads = ["worker", "middle", "finished", "top"].map {
+            AgentThread(id: $0, title: $0, projectTitle: nil, status: .completed, model: "m", updatedAt: clock, startedByAgent: $0 != "top")
+        }
+        let record = await controller.workRecord(of: threads)
+        XCTAssertEqual(record, WorkRecord(doing: ["worker": steve.id], launchers: ["worker": "middle", "middle": "top"], schedules: [check]), "and it asks T3 nothing about a thread that finished")
+    }
+
     func testTheSelfCheckIsQuietAboutAnIntervalBoundToAThread() async {
         kittens = [steve]
         backend.projects = ["/k/steve": "project-steve"]

@@ -47,6 +47,8 @@ enum DemoChannels {
         talk("demo-shades-fonts", "Can you compare pixel fonts for the site?", minutes: 70),
     ]
 
+    static let schedules = [ScheduledTask(title: "Check the pricing copy", projectID: "demo", runsAtSetTime: false, threadID: "demo-steve-copy", nextRunAt: now.addingTimeInterval(40 * 60))]
+
     static var talks: Set<String> { Set(threads.filter { $0.projectPath == routerFolder }.map(\.id)) }
 
     static func priorities(for kittens: [Kitten]) -> Priorities {
@@ -62,6 +64,10 @@ enum DemoChannels {
 
             ## Later
             - 2026-11-12 · Lift the plan cards on hover · "nice to have, not urgent" · thread demo-steve-cards
+            """,
+            Demo.kittens[1].id: """
+            ## Doing
+            - 2026-11-12 · Sum up the plan comparison · "which plan is the better deal" · thread demo-pepper-unknown
             """,
             Demo.kittens[2].id: """
             ## Doing

@@ -1,0 +1,19 @@
+front
+report decision
+channels
+wait 3
+draw .verify/shades/unfinished/0-activity
+scroll 500
+wait 1
+draw .verify/shades/unfinished/1-scrolled
+phone on
+wait 3
+phone pair
+wait 1
+phone open activity
+wait 4
+phone text
+draw .verify/shades/unfinished/2-phone
+wait 2
+front
+windows

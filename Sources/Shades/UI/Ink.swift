@@ -19,7 +19,15 @@ extension NSAppearance {
 }
 
 extension AgentThread {
-    var dotColor: NSColor { dot.map(Ink.hex) ?? MessagesInk.soft }
+    func dot(_ waiting: WaitingOn?) -> UInt32? {
+        guard status != .failed else { return dot }
+        switch waiting {
+        case nil, .pullRequest, .backgroundTask: return dot
+        case .you: return CatGlint.attention(bright: true).color
+        case .nothing: return Opal.warning
+        case .worker, .claude, .schedule: return turnEnded ? dot : nil
+        }
+    }
 
     var dot: UInt32? {
         if !pendingApprovals.isEmpty { return CatGlint.attention(bright: true).color }

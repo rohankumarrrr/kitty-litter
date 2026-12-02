@@ -66,7 +66,7 @@ Then: run 1 ended, and Shades read the list, but its report never reached the in
 | What T3 lists while a run is queued, and every ended run's last words | `Sources/ShadesT3/T3Wire.swift`: `endedRuns(in:)`, and `probe-t3 runs` against the real T3 |
 | When a thread is read for requests, and filing each once | `Sources/ShadesCore/FiledRequests.swift`, `Inbox.swift`: `mayHoldMissingRequests`, `missingRequests`, `filedRequests(of:at:)` |
 | When the app does that | Mirrored from `Sources/Shades/App/AppController+Changes.swift`: `lookForRequests()`, `fileRequests(of:)` |
-| Thread status and `turnEnded` from T3's shells | `Sources/ShadesT3/T3ThreadList.swift`: `agentThreads(summaries:questions:)`, `isWaitingOnWork(_:)` |
+| Thread status and `turnEnded` from T3's shells | `Sources/ShadesT3/T3ThreadList.swift`: `agentThreads(summaries:questions:)`, `awaitedWork(of:)` |
 | What's owed and filing once | `Sources/ShadesCore/Inbox.swift`: `owes(_:)`, `file(_:from:at:id:)` |
 | When the app files | Mirrored from `Sources/Shades/App/AppController+Inbox.swift` `fileOwedReports()` and the early return in `Sources/Shades/App/AppController+Reports.swift` `reportOn(_:failed:)` |
 
@@ -74,6 +74,6 @@ Last confirmed against the code at the commit that last changed this file, which
 
 ## It has caught
 
-- #131's bug. With `isWaitingOnWork` counting any background task and `turnEnded` always false, as at 157df070, it fails in 2 steps: a run starts, and its turn ends watching its pull request, so its report never reaches the inbox.
-- 4abf1cd4's bug. With `isWaitingOnWork` always false, as before 4abf1cd4, it fails in 3 steps: the run is filed as done while what it waits on still works.
+- #131's bug. With `awaitedWork(of:)` counting any background task and `turnEnded` always false, as at 157df070, it fails in 2 steps: a run starts, and its turn ends watching its pull request, so its report never reaches the inbox.
+- 4abf1cd4's bug. With `awaitedWork(of:)` always nil, as before 4abf1cd4, it fails in 3 steps: the run is filed as done while what it waits on still works.
 - The three lost cards. With `FiledRequests.missing` looking at only the newest ended run, as the app did, `RequestFilingModelTests` fails in 6 steps: a run starts, a message waits behind it, it ends asking you for something, the next run ends, and the app reads only that one. With `RunLook` blind to when a run started, it fails in 5: the app reads the thread while the next run is queued, and nothing tells it to read again once the first one ends.
