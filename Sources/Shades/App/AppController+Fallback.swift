@@ -112,7 +112,7 @@ extension AppController {
 
     private func resumeStoppedWork() {
         guard threadListArrived else { return }
-        for thread in claudeLimit.takeWorkToResume(in: latestThreads.filter { !wasReported($0) }, at: now()) {
+        for thread in claudeLimit.takeWorkToResume(in: latestThreads.filter(mayResume), at: now()) {
             guard let run = thread.lastRunID else { continue }
             carryOns[run] = Task {
                 let waited = claudeLimit.isWaiting(thread)
@@ -138,8 +138,8 @@ extension AppController {
         }
     }
 
-    private func wasReported(_ thread: AgentThread) -> Bool {
-        !claudeLimit.isWaiting(thread) && (kitten(of: thread) == nil || !inbox.owes(thread))
+    private func mayResume(_ thread: AgentThread) -> Bool {
+        claudeLimit.isWaiting(thread) || claudeLimit.resumesAt(thread) != nil && inbox.owes(thread) && kitten(of: thread) != nil
     }
 
     private func reportWhatStopped(_ id: String, after run: String) {

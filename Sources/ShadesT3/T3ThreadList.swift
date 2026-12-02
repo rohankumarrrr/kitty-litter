@@ -206,6 +206,6 @@ struct T3ThreadList {
 
     private func isScratch(_ project: T3Wire.ProjectShell) -> Bool {
         guard let scratchRoot else { return false }
-        return URL(fileURLWithPath: project.workspaceRoot).standardizedFileURL.path == scratchRoot
+        return FolderPath.standard(project.workspaceRoot) == scratchRoot
     }
 }

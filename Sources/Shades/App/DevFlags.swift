@@ -27,7 +27,7 @@ enum DevFlags {
     }
 
     static func isInstalledApp(bundlePath: String = Bundle.main.bundlePath, isTryingAFlow: Bool? = nil) -> Bool {
-        URL(fileURLWithPath: bundlePath).standardizedFileURL.path == "/Applications/Shades.app" && !(isTryingAFlow ?? wantsFlow)
+        FolderPath.standard(bundlePath) == "/Applications/Shades.app" && !(isTryingAFlow ?? wantsFlow)
     }
     static var wantsChannels: Bool { CommandLine.arguments.contains("--channels") }
     static var wantsChannelsCheck: Bool { CommandLine.arguments.contains("--channels-check") }
@@ -200,7 +200,7 @@ enum DevFlags {
         let backend: AgentBackend = server.map { BothMachines(mac: mac, server: $0, sendsScreen: Settings.load().server?.sendsScreen == true) } ?? mac
         let feed = ChannelFeed(backend: backend, kittens: { Kittens.load() })
         let router = Settings.directory.appendingPathComponent("router", isDirectory: true).standardizedFileURL.path
-        feed.isWithShades = { $0.projectPath.map { URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL.path } == router }
+        feed.isWithShades = { $0.projectPath.map { FolderPath.standard($0) } == router }
         let inbox = (try? Data(contentsOf: Settings.directory.appendingPathComponent("inbox.json"))).flatMap { try? JSONDecoder().decode(Inbox.self, from: $0) }
         feed.messagesThreads = { inbox?.messagesThreads ?? [:] }
         feed.isCatsWork = { AppController.isCatsWork($0, kept: inbox?.catsWork ?? [:]) }

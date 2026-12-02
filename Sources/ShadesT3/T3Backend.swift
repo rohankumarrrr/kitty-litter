@@ -287,14 +287,14 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
     }
 
     public func projectID(atPath path: String) async -> String? {
-        let wanted = URL(fileURLWithPath: path).standardizedFileURL.path
-        return (try? await projects())?.first { URL(fileURLWithPath: $0.path).standardizedFileURL.path == wanted }?.id
+        let wanted = FolderPath.standard(path)
+        return (try? await projects())?.first { FolderPath.standard($0.path) == wanted }?.id
     }
 
     public func repository(atPath path: String) async -> String? {
-        let wanted = URL(fileURLWithPath: path).standardizedFileURL.path
+        let wanted = FolderPath.standard(path)
         guard let all = try? await projects(),
-              let repository = all.first(where: { URL(fileURLWithPath: $0.path).standardizedFileURL.path == wanted })?.repository,
+              let repository = all.first(where: { FolderPath.standard($0.path) == wanted })?.repository,
               T3Project.onlyProject(in: all, forRepository: repository) != nil
         else { return nil }
         return repository

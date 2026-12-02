@@ -462,6 +462,7 @@ final class CarryOnTests: XCTestCase {
         let stopped = waitingInRules()
         for _ in 0..<3 { controller.threadsChanged([stopped]) }
         XCTAssertEqual(backend.carriedOn, [], "it only works on Claude")
+        await until { self.controller.filing.isEmpty }
         XCTAssertTrue(controller.filing.isEmpty)
 
         for _ in 0..<3 { claudeComesBack(stopped) }

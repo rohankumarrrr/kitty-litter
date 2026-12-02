@@ -63,15 +63,11 @@ extension AppController {
     func inRouterFolder(_ path: String?) -> Bool {
         guard let path else { return false }
         if let known = inRouterFolderByPath[path] { return known }
-        if knownRouterFolder == nil { knownRouterFolder = routerFolder().map(Self.standardized) }
+        if knownRouterFolder == nil { knownRouterFolder = routerFolder().map(FolderPath.standard) }
         guard let folder = knownRouterFolder else { return false }
-        let inside = Self.standardized(path) == folder
+        let inside = FolderPath.standard(path) == folder
         inRouterFolderByPath[path] = inside
         return inside
-    }
-
-    private static func standardized(_ path: String) -> String {
-        URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL.path
     }
 
     func isCatsWork(_ thread: AgentThread) -> Bool {
