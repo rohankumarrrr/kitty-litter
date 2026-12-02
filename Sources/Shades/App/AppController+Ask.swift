@@ -496,7 +496,7 @@ extension AppController {
                     onStarted: onStarted
                 )
             }
-            if place == .thisMacWithServerOutOfReach, let kitten { await bringLevel(kitten.folder) }
+            if place.bringsFolderLevel, let kitten { await bringLevel(kitten.folder) }
             var onServer: AsyncThrowingStream<AgentReplyEvent, Error>?
             if case .server(let words) = place, let server { onServer = givingUp(after: serverWait, onTheFirstOf: server.start(words)) }
             do {
@@ -512,12 +512,19 @@ extension AppController {
                         } else {
                             noteCorrection(in: threadID)
                         }
+                        if onServer != nil, errand != .correctionCopy, case .server(let prompt) = place {
+                            inbox.sentToServer(prompt.words, in: threadID, withScreen: snapshot != nil, at: now())
+                            keepInbox()
+                        }
                         onStarted?(.reached(threadID))
                         if errand == .work, projectID == nil, messagesThreads[threadID] == nil { catsWork[threadID] = now() }
                         let ranHereInstead = place == .thisMacWithServerOutOfReach
                         let said = ranHereInstead ? CatWords.onThisMacInstead(displayName)
+                            : place.askedForBy != nil ? CatWords.needsThisMac(displayName)
                             : errand == .correctionCopy ? CatWords.correctionSent(to: displayName) : CatWords.onIt(modelName: displayName)
-                        if missesScreen {
+                        if let first = place.askedForBy {
+                            if mayPopUp(.thread(first)) { tell(said, threadID: threadID, as: errand, fades: true) }
+                        } else if missesScreen {
                             warning = sayPassedOn(said, threadID: threadID, missesScreen: true, asked: asked)
                         } else if ranHereInstead || !youPicked {
                             tell(said, threadID: threadID, as: errand, fades: true)
@@ -531,11 +538,11 @@ extension AppController {
                         guard onServer != nil || frontierModel(waitsForClaude: waiter != nil) == model else { continue }
                         if let warning { takeBackNotice(warning) }
                         let waits = waiter.flatMap { waiter in claudeLimit.resetAt.map { CatWords.waitsForClaude(waiter.name, until: $0, startsThen: resetAt != nil && startedThread != nil) } }
-                        tell(waits ?? message, as: errand, unasked: startedThread != nil)
+                        tell(waits ?? message, as: errand, unasked: startedThread != nil || place.askedForBy != nil)
                     case .failed(let message):
                         runEnded(asking: raised)
                         if let warning { takeBackNotice(warning) }
-                        tell(message, as: errand, unasked: startedThread != nil)
+                        tell(message, as: errand, unasked: startedThread != nil || place.askedForBy != nil)
                     case .finished:
                         runEnded(asking: raised)
                     case .text:
@@ -545,13 +552,13 @@ extension AppController {
                 if startedThread == nil {
                     guard onServer == nil else { return onThisMacInstead() }
                     onStarted?(.stopped(CatWords.noReply))
-                    tell(CatWords.noReply, as: errand)
+                    tell(CatWords.noReply, as: errand, unasked: place.askedForBy != nil)
                 }
             } catch {
                 if startedThread == nil, onServer != nil { return onThisMacInstead() }
                 let problem = CatWords.problem(error, while: .agents)
                 if startedThread == nil { onStarted?(.stopped(problem)) }
-                tell(problem, as: errand, unasked: startedThread != nil)
+                tell(problem, as: errand, unasked: startedThread != nil || place.askedForBy != nil)
             }
         }
     }

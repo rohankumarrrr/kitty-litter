@@ -201,6 +201,10 @@ extension AppController {
         case thisMac
         case server(ServerPrompt)
         case thisMacWithServerOutOfReach
+        case thisMacAskedFor(by: String)
+
+        var askedForBy: String? { if case .thisMacAskedFor(let thread) = self { thread } else { nil } }
+        var bringsFolderLevel: Bool { self == .thisMacWithServerOutOfReach || askedForBy != nil }
     }
 
     private struct PlaceThere: Sendable {
@@ -350,6 +354,7 @@ extension AppController {
             do {
                 for try await event in backend.forward(threadID: thread.id, text: text, attachments: attachments(for: shared), behavior: behavior) {
                     if case .started = event {
+                        noteSentToServer(words, in: thread.id, withScreen: snapshot != nil)
                         land(leavesOutFile ? .reachedWithoutFile(thread.id) : .reached(thread.id))
                         if missesScreen {
                             warning = sayPassedOn(CatWords.sentTo(thread), threadID: thread.id, missesScreen: true, asked: asked, followUp: true)

@@ -9,7 +9,7 @@ extension AppController {
     }
 
     func readable(_ report: String?) -> String? {
-        report.map { ChangeRequests.withoutBlocks($0, saying: Prompts.changeCardLine, withdrawn: Prompts.withdrawnLine) }
+        report.map { ChangeRequests.withoutBlocks($0, saying: Prompts.changeCardLine, withdrawn: Prompts.withdrawnLine, needsMac: Prompts.needsMacLine) }
     }
 
     func lookForRequests() {
@@ -40,13 +40,27 @@ extension AppController {
             _ = await launcher(of: thread)
             var asked: [[InboxEntry]] = []
             for run in runs { asked.append(await changeRequests(in: run.report, of: thread, by: kitten)) }
+            var said: [Exchange] = []
+            if thread.machine == .server, runs.contains(where: { ChangeRequests.needsMac(in: $0.report) }) {
+                guard let read = await backend.exchanges(threadID: thread.id) else {
+                    looks[thread.id] = nil
+                    return
+                }
+                said = read
+            }
+            var coming: (move: SentToServer.Move, kitten: Kitten)?
             for (run, cards) in zip(runs, asked) {
                 withdrawRequests(in: run.report, of: thread)
                 cards.forEach { inbox.ask($0, startedBy: starter(of: thread), held: thread.turnEnded, title: title(ofThread:)) }
                 inbox.filedRequests(of: run, at: now())
+                if let found = moveHere(of: run, in: thread, said: said) {
+                    inbox.bringHere(found.move, at: now())
+                    coming = found
+                }
             }
             keepInbox()
             inboxChanged()
+            if let coming { await bringHere(coming.move, coming.kitten) }
         }
     }
 
@@ -109,7 +123,7 @@ extension AppController {
                 var change = ChangeRequest(file: "", replace: nil, with: "", why: nil)
                 change.problem = problem.reason
                 entries.append(entry(CatWords.changeRow(change), change, nil))
-            case .success(.withdraw):
+            case .success(.withdraw), .success(.needsMac):
                 break
             }
         }

@@ -54,6 +54,14 @@ extension AppController {
             return kitten == nil ? .dealtWith : .later
         }
         if !toInbox, let run = current.lastRunID { readRuns[current.id] = (run, done) }
+        if ([latest] + earlier.map(\.report)).contains(where: ChangeRequests.needsMac(in:)) {
+            await changeFiling[current.id]?.value
+            earlier.removeAll { inbox.sentToServer.cameHere(run: $0.id) }
+            if let run = current.lastRunID, inbox.sentToServer.cameHere(run: run) {
+                _ = await passOn(earlier, unlessHeardBy: nil, of: current)
+                return .dealtWith
+            }
+        }
 
         let heardBy = await audience(of: current)
         let together = await passOn(earlier, unlessHeardBy: failed ? nil : heardBy, of: current)
@@ -66,7 +74,7 @@ extension AppController {
         if !firstRead, heardBy != .you { return .dealtWith }
         inbox.passUp(current.id, nil)
 
-        let link = report.flatMap(ReportDigest.linkedThreadID(in:)).flatMap { $0 == current.id ? nil : $0 }
+        let link = report.flatMap(ReportDigest.linkedThreadID(in:)).flatMap { $0 == current.id || inbox.sentToServer.cameHere(from: $0) ? nil : $0 }
         if toInbox {
             await file(report, of: current, failed: failed, startedAnother: link)
             return .dealtWith

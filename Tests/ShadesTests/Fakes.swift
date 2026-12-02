@@ -210,6 +210,7 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
     var readFails = false
     var addedProjects: [String] = []
     var addProjectError: Error?
+    var threadPrefix = "thread"
     private var count = 0
 
     var sent: [Sent] { lock.withLock { _sent } }
@@ -234,9 +235,9 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
             _sent.append(Sent(mode: .start, threadID: nil, prompt: prompt))
             return count
         }
-        if holdStarts { return AsyncThrowingStream { $0.yield(.started(threadID: "thread-\(id)")) } }
-        if let holdTurn, prompt.text.hasPrefix(holdTurn) { return heldTurn(threadID: "thread-\(id)") }
-        return play(threadID: "thread-\(id)", prompt: prompt)
+        if holdStarts { return AsyncThrowingStream { $0.yield(.started(threadID: "\(threadPrefix)-\(id)")) } }
+        if let holdTurn, prompt.text.hasPrefix(holdTurn) { return heldTurn(threadID: "\(threadPrefix)-\(id)") }
+        return play(threadID: "\(threadPrefix)-\(id)", prompt: prompt)
     }
 
     func followUp(threadID: String, _ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> {

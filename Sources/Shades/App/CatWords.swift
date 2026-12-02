@@ -85,6 +85,7 @@ enum CatWords {
     static let serverOutOfReach = "I can't reach your server, where that thread lives, so this didn't go through. Try again once it's back."
     static let screenStaysOnThisMac = "That thread is on your server, and your screen doesn't go to it, so I sent nothing."
     static let changeIsOnTheServer = "This file is on your server, and I only change files on this Mac."
+    static func needsThisMac(_ name: String) -> String { "\(name) needs this Mac for that, so it's carrying on here." }
     static func onThisMacInstead(_ name: String) -> String { "\(name) has this, on this Mac, since I couldn't reach your server." }
     static func finishedCaption(_ thread: AgentThread, kitten: Kitten? = nil) -> String {
         guard let kitten else { return "Done: \(thread.title)" }

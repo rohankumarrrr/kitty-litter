@@ -62,6 +62,7 @@ final class T3TranscriptTests: XCTestCase {
             try user("Unrelated.", id: "loose", message: "m3", at: 2),
         ], runs: [try run("r1", asked: "m1")])
         XCTAssertEqual(exchanges.map(\.opensRun), ["r1", nil, nil], "a steer joins the run, and a message with no run opens none")
+        XCTAssertEqual(exchanges.map(\.steersRun), [nil, "r1", nil], "and which run it joined is known")
     }
 
     func testWorkCarriedOnIsStillTheExchangeThatAskedForItWithNoFailureAndNoNoteOfItsOwn() throws {

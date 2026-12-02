@@ -186,7 +186,10 @@ extension AppController {
             var heardBack = false
             do {
                 for try await event in backend.forward(threadID: threadID, text: text, attachments: [], behavior: behavior) {
-                    if case .started = event { continue }
+                    if case .started = event {
+                        noteSentToServer(words, in: threadID, withScreen: false)
+                        continue
+                    }
                     heardBack = true
                 }
             } catch {
