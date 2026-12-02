@@ -620,6 +620,7 @@ final class FakeServerBackend: ServerBackend, @unchecked Sendable {
     private var _started: [WordsOnlyPrompt] = []
     private var _lookups = 0
     var projects: [String: String] = [:]
+    var folders: [String: String] = [:]
     var isDown = false
     var failsToStart = false
     var neverAnswers = false
@@ -642,6 +643,11 @@ final class FakeServerBackend: ServerBackend, @unchecked Sendable {
         if isDown { throw URLError(.cannotConnectToHost) }
         await whileLookingUp?()
         return projects[repository]
+    }
+
+    func folder(forRepository repository: String) async throws -> String? {
+        if isDown { throw URLError(.cannotConnectToHost) }
+        return folders[repository]
     }
 
     func start(_ prompt: WordsOnlyPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> {
@@ -670,6 +676,10 @@ extension FakeBackend: ServerBackend {
 
     @MainActor func projectID(forRepository repository: String) async throws -> String? {
         repositories.first { $0.value == repository }.flatMap { projects[$0.key] }
+    }
+
+    @MainActor func folder(forRepository repository: String) async throws -> String? {
+        repositories.first { $0.value == repository }?.key
     }
 
     func start(_ prompt: WordsOnlyPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> {

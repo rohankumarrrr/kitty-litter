@@ -11,6 +11,29 @@ final class ServerLaunchTests: XCTestCase {
     private var server: FakeServerBackend!
     private var controller: AppController!
     private var claudeIsOut = false
+    private var syncCommand: [String]?
+    private var synced: Synced!
+
+    final class Synced: @unchecked Sendable {
+        private let lock = NSLock()
+        private var runs: [[String]] = []
+        private var starts: [Int] = []
+        private let never = AsyncStream<Void>.makeStream()
+        var neverEnds = false
+        var startsSoFar: @Sendable () -> Int = { 0 }
+
+        var all: [[String]] { lock.withLock { runs } }
+        var startsWhenSynced: [Int] { lock.withLock { starts } }
+
+        func run(_ words: [String]) async {
+            let started = startsSoFar()
+            lock.withLock {
+                runs.append(words)
+                starts.append(started)
+            }
+            if neverEnds { for await _ in never.stream {} }
+        }
+    }
     private let clock = Date(timeIntervalSince1970: 1_795_723_200)
     private var steve = Kitten(name: "Steve Pawsniak", role: "Professional", covers: "their career", folder: "/k/steve", runsOn: .server)
 
@@ -21,6 +44,9 @@ final class ServerLaunchTests: XCTestCase {
         server = FakeServerBackend()
         server.projects = ["github.com/someone/kitten-steve": "server-steve"]
         claudeIsOut = false
+        syncCommand = nil
+        synced = Synced()
+        synced.startsSoFar = { [backend] in backend!.sent.count }
     }
 
     private func start(_ words: String = "tailor my resume", snapshot: ScreenSnapshot? = nil) async {
@@ -30,10 +56,13 @@ final class ServerLaunchTests: XCTestCase {
         let clock = clock
         var settings = Settings()
         settings.frontierMode = .autoAcceptEdits
+        settings.syncCommand = syncCommand
+        let synced = synced!
         controller = AppController(
             dependencies: AppDependencies(
                 backend: backend,
                 server: server,
+                runSync: { await synced.run($0) },
                 context: FakeContext(log: log),
                 voice: FakeVoice(),
                 inserter: FakeInserter(),
@@ -48,6 +77,7 @@ final class ServerLaunchTests: XCTestCase {
             now: { clock }
         )
         controller.serverWait = 0.05
+        controller.syncWait = 0.05
         controller.give(words, to: kitten, snapshot: snapshot)
         await controller.flow?.value
         await controller.frontierTask?.value
@@ -161,12 +191,80 @@ final class ServerLaunchTests: XCTestCase {
         XCTAssertEqual(startedOnThisMac.map(\.projectID), ["mac-steve"])
     }
 
-    func testAKittenThatWorksInAnotherProjectRunsHereSinceItsFolderIsOnThisMac() async {
+    func testAKittenThatWorksInAnotherProjectStartsInThatProjectThereAndIsToldWhereItsFolderIsOnTheServer() async {
         steve.project = "/code/site"
-        backend.repositories["/code/site"] = "github.com/someone/kitten-steve"
+        backend.repositories["/code/site"] = "github.com/someone/site"
+        server.projects["github.com/someone/site"] = "server-site"
+        server.folders["github.com/someone/kitten-steve"] = "/home/someone/kittens/steve"
         await start()
-        XCTAssertEqual(server.started.count, 0)
+        XCTAssertEqual(server.started.map(\.projectID), ["server-site"])
+        let text = server.started.first?.text ?? ""
+        XCTAssertTrue(text.contains("are in /home/someone/kittens/steve. Read its CLAUDE.md before anything else."), "its instructions are named by the server's path")
+        XCTAssertFalse(text.contains("/k/steve"), "this Mac's path means nothing there")
+        XCTAssertEqual(startedOnThisMac.count, 0)
+    }
+
+    func testAKittenThatWorksInAnotherProjectStartsHereUnlessBothItsProjectAndItsFolderAreOnTheServer() async {
+        steve.project = "/code/site"
+        backend.repositories["/code/site"] = "github.com/someone/site"
+        server.projects["github.com/someone/site"] = "server-site"
+        await start()
+        XCTAssertEqual(server.started.count, 0, "its own folder isn't on the server")
         XCTAssertEqual(startedOnThisMac.map(\.projectID), ["mac-site"])
+
+        server.folders["github.com/someone/kitten-steve"] = "/home/someone/kittens/steve"
+        server.projects["github.com/someone/site"] = nil
+        await start()
+        XCTAssertEqual(server.started.count, 0, "its project isn't on the server")
+
+        server.projects["github.com/someone/site"] = "server-site"
+        backend.repositories["/k/steve"] = nil
+        await start()
+        XCTAssertEqual(server.started.count, 0, "its own folder has no repository on this Mac")
+    }
+
+    func testBeforeAThreadFallsBackToThisMacTheSyncCommandBringsTheKittensFolderLevel() async {
+        server.isDown = true
+        syncCommand = ["/usr/bin/python3", "-I", "/opt/sync/kitten-sync.py", "--only"]
+        await start()
+        XCTAssertEqual(synced.all, [["/usr/bin/python3", "-I", "/opt/sync/kitten-sync.py", "--only", "steve"]], "the folder's name is its last word")
+        XCTAssertEqual(startedOnThisMac.map(\.projectID), ["mac-steve"])
+        XCTAssertEqual(synced.startsWhenSynced, [0], "the sync ran before anything started here")
+    }
+
+    func testTheSyncIsOffUnlessItsSetAndNeverRunsForAThreadThatDidntFallBack() async {
+        server.isDown = true
+        await start()
+        XCTAssertEqual(synced.all, [], "no command set")
+
+        server.isDown = false
+        syncCommand = ["/usr/bin/true"]
+        await start()
+        XCTAssertEqual(server.started.count, 1)
+        XCTAssertEqual(synced.all, [], "it started on the server")
+
+        steve.runsOn = .mac
+        await start()
+        XCTAssertEqual(synced.all, [], "a kitten that runs here anyway")
+    }
+
+    func testASyncThatNeverEndsDoesntHoldTheThread() async {
+        server.isDown = true
+        syncCommand = ["/usr/bin/true"]
+        synced.neverEnds = true
+        await start()
+        XCTAssertEqual(startedOnThisMac.map(\.projectID), ["mac-steve"])
+    }
+
+    func testAFolderNameThatCouldBeReadAsAnOptionIsNeverHandedToTheSync() async {
+        server.isDown = true
+        syncCommand = ["/usr/bin/true"]
+        steve = Kitten(name: "Steve Pawsniak", role: "Professional", covers: "their career", folder: "/k/--all", runsOn: .server)
+        backend.projects["/k/--all"] = "mac-steve"
+        backend.repositories["/k/--all"] = "github.com/someone/kitten-steve"
+        await start()
+        XCTAssertEqual(synced.all, [])
+        XCTAssertEqual(startedOnThisMac.count, 1)
     }
 
     func testWhatCarriesYourScreenStartsHereWhateverTheKittenSays() async {

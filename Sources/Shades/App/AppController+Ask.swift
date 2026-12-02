@@ -464,6 +464,7 @@ extension AppController {
         asked: Int? = nil,
         waitsForClaude: Bool = false,
         place: Place = .thisMac,
+        kittensFolder: String? = nil,
         onStarted: ((Landing) -> Void)? = nil
     ) {
         let named = title ?? String(text.prefix { !$0.isNewline })
@@ -499,9 +500,11 @@ extension AppController {
                     asked: asked,
                     waitsForClaude: waitsForClaude,
                     place: .thisMacWithServerOutOfReach,
+                    kittensFolder: kittensFolder,
                     onStarted: onStarted
                 )
             }
+            if place == .thisMacWithServerOutOfReach, let kittensFolder { await bringLevel(kittensFolder) }
             var onServer: AsyncThrowingStream<AgentReplyEvent, Error>?
             if case .server(let words) = place, let server { onServer = givingUp(after: serverWait, onTheFirstOf: server.start(words)) }
             do {

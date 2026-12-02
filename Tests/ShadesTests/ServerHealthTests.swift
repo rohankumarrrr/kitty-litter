@@ -18,6 +18,7 @@ final class ServerHealthTests: XCTestCase {
         }
 
         func projectID(forRepository repository: String) async throws -> String? { nil }
+        func folder(forRepository repository: String) async throws -> String? { nil }
         func start(_ prompt: WordsOnlyPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> { AsyncThrowingStream { $0.finish() } }
     }
 

@@ -192,6 +192,7 @@ extension AppController {
                 asked: asked,
                 waitsForClaude: waitsForClaude(kitten),
                 place: place,
+                kittensFolder: kitten.folder,
                 onStarted: onStarted
             )
         }
@@ -203,29 +204,54 @@ extension AppController {
         case thisMacWithServerOutOfReach
     }
 
+    private struct PlaceThere: Sendable {
+        var projectID: String
+        var kittensFolder: String?
+    }
+
     func serverPlace(for kitten: Kitten, words: String, correction: Bool) async -> Place {
-        guard let server, kitten.runsOn == .server, kitten.workspace == kitten.folder, activeClaudeFallback == nil,
-              let repository = await backend.repository(atPath: kitten.folder)
+        guard let server, kitten.runsOn == .server, activeClaudeFallback == nil,
+              let workedIn = await backend.repository(atPath: kitten.workspace)
         else { return .thisMac }
-        let found = await firstOf(seconds: serverWait) { () -> Result<String?, Error> in
-            do { return .success(try await server.projectID(forRepository: repository)) } catch { return .failure(error) }
+        let worksElsewhere = kitten.workspace != kitten.folder
+        let own = worksElsewhere ? await backend.repository(atPath: kitten.folder) : nil
+        if worksElsewhere, own == nil { return .thisMac }
+        let found = await firstOf(seconds: serverWait) { () -> Result<PlaceThere?, Error> in
+            do {
+                guard let projectID = try await server.projectID(forRepository: workedIn) else { return .success(nil) }
+                guard let own else { return .success(PlaceThere(projectID: projectID)) }
+                guard let folder = try await server.folder(forRepository: own) else { return .success(nil) }
+                return .success(PlaceThere(projectID: projectID, kittensFolder: folder))
+            } catch {
+                return .failure(error)
+            }
         }
         guard activeClaudeFallback == nil else { return .thisMac }
         switch found {
-        case .success(let projectID?):
+        case .success(let there?):
+            var kittenThere = kitten
+            if let folder = there.kittensFolder { kittenThere.folder = folder }
             return .server(WordsOnlyPrompt(
-                for: kitten,
+                for: kittenThere,
                 words: words,
                 correction: correction,
                 model: settings.frontierModel,
                 runtimeMode: frontierMode(carrying: nil),
-                projectID: projectID
+                projectID: there.projectID
             ))
         case .success(nil):
             return .thisMac
         case .failure, nil:
             return .thisMacWithServerOutOfReach
         }
+    }
+
+    func bringLevel(_ folder: String) async {
+        guard let command = settings.syncCommand, !command.isEmpty else { return }
+        let name = URL(fileURLWithPath: folder).lastPathComponent
+        guard SyncCommand.isPlainName(name) else { return }
+        let run = runSync
+        _ = await firstOf(seconds: syncWait) { await run(command + [name]) }
     }
 
     func mayHaveScreen(_ kitten: Kitten) -> Bool {
