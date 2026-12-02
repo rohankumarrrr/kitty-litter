@@ -457,26 +457,23 @@ extension AppController {
         text: String,
         snapshot: ScreenSnapshot?,
         projectID: String? = nil,
-        name: String? = nil,
+        kitten: Kitten? = nil,
         as errand: Errand = .work,
         youPicked: Bool = false,
         missesScreen: Bool = false,
         asked: Int? = nil,
-        waitsForClaude: Bool = false,
         place: Place = .thisMac,
-        kittensFolder: String? = nil,
         onStarted: ((Landing) -> Void)? = nil
     ) {
-        let named = title ?? String(text.prefix { !$0.isNewline })
-        let waiter = loadKittens().first { $0.waitsForClaude && KittenBoard.belongs(title: named, projectPath: nil, to: $0) }
-        let waitsForClaude = waitsForClaude || waiter != nil
-        let model = frontierModel(waitsForClaude: waitsForClaude)
-        let displayName = name ?? ModelNames.friendly(model)
+        let kittens = kittens(behind: kitten, title: title ?? String(text.prefix { !$0.isNewline }))
+        let waiter = kittens.first(where: \.waitsForClaude)
+        let model = frontierModel(waitsForClaude: waiter != nil)
+        let displayName = kitten?.name ?? ModelNames.friendly(model)
         let asked = asked ?? questionsAsked
         let mode = frontierMode(carrying: snapshot)
         let prompt = AgentPrompt(
             title: title.map { String($0.prefix(80)) },
-            text: text,
+            text: model.isClaude ? text : Prompts.offClaude(text, for: kittens.map(\.folder)),
             attachments: attachments(for: snapshot),
             model: model,
             runtimeMode: mode.held(on: model.provider),
@@ -493,18 +490,16 @@ extension AppController {
                     text: text,
                     snapshot: snapshot,
                     projectID: projectID,
-                    name: name,
+                    kitten: kitten,
                     as: errand,
                     youPicked: youPicked,
                     missesScreen: missesScreen,
                     asked: asked,
-                    waitsForClaude: waitsForClaude,
                     place: .thisMacWithServerOutOfReach,
-                    kittensFolder: kittensFolder,
                     onStarted: onStarted
                 )
             }
-            if place == .thisMacWithServerOutOfReach, let kittensFolder { await bringLevel(kittensFolder) }
+            if place == .thisMacWithServerOutOfReach, let kitten { await bringLevel(kitten.folder) }
             var onServer: AsyncThrowingStream<AgentReplyEvent, Error>?
             if case .server(let words) = place, let server { onServer = givingUp(after: serverWait, onTheFirstOf: server.start(words)) }
             do {
@@ -536,9 +531,9 @@ extension AppController {
                     case .usageLimited(let message, let resetAt):
                         runEnded(asking: raised)
                         if model.isClaude { noteClaudeUsageLimit(resetAt: resetAt, message: message) }
-                        guard onServer != nil || frontierModel(waitsForClaude: waitsForClaude) == model else { continue }
+                        guard onServer != nil || frontierModel(waitsForClaude: waiter != nil) == model else { continue }
                         if let warning { takeBackNotice(warning) }
-                        let waits = waitsForClaude ? claudeLimit.resetAt.map { CatWords.waitsForClaude(waiter?.name ?? displayName, until: $0) } : nil
+                        let waits = waiter.flatMap { waiter in claudeLimit.resetAt.map { CatWords.waitsForClaude(waiter.name, until: $0) } }
                         tell(waits ?? message, as: errand, unasked: startedThread != nil)
                     case .failed(let message):
                         runEnded(asking: raised)

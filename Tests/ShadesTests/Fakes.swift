@@ -373,10 +373,12 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
     var refusesSwitches = false
     var modes: [String: RuntimeMode] = [:]
     private var _carriedOn: [CarryOn] = []
+    private var _carryOnNotes: [String] = []
     private var _switched: [String: UsualModel] = [:]
     private var _switchesAsked = 0
     private var _modesSet: [RuntimeMode] = []
     var carriedOn: [CarryOn] { lock.withLock { _carriedOn } }
+    var carryOnNotes: [String] { lock.withLock { _carryOnNotes } }
     var switched: [String: UsualModel] { lock.withLock { _switched } }
     var switchesAsked: Int { lock.withLock { _switchesAsked } }
     var modesSet: [RuntimeMode] { lock.withLock { _modesSet } }
@@ -384,7 +386,10 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
     @MainActor func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice) async throws -> Bool {
         XCTAssertTrue(text.hasPrefix("---\n"), "nothing above the line, so none of it passes for your own words")
         if let mode = modes[threadID] { XCTAssertEqual(mode.held(on: model.provider), mode, "in \(mode.rawValue) on \(model.provider), T3 allows everything without asking") }
-        lock.withLock { _carriedOn.append(CarryOn(threadID: threadID, run: run, model: model)) }
+        lock.withLock {
+            _carriedOn.append(CarryOn(threadID: threadID, run: run, model: model))
+            _carryOnNotes.append(text)
+        }
         if let carryOnError { throw carryOnError }
         return !refusesCarryOns
     }

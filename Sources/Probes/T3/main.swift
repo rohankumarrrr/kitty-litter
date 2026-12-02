@@ -1337,6 +1337,7 @@ let probes: [String: () async throws -> Void] = [
     "asks": probeAsks,
     "carry-on": probeCarryOn,
     "limit": probeLimit,
+    "limits": probeLimits,
     "routines": probeRoutines,
     "server": probeServer,
     "server-launch": probeServerLaunch,

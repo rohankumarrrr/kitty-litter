@@ -92,6 +92,14 @@ final class CarryOnTests: XCTestCase {
         XCTAssertTrue(started.isEmpty)
     }
 
+    func testWorkCarriedOnInAProjectIsToldToKeepToTheSettingsOfTheKittenWhoStartedIt() async {
+        backend.origins["c"] = ThreadOrigin(title: "Plan it", projectPath: builder.folder, startedBy: .person)
+        backend.origins["w"] = ThreadOrigin(title: "Work", projectPath: "/code/site", startedBy: .thread("c"))
+        let carriedOn = await stop(in: "/code/site")
+        XCTAssertTrue(carriedOn)
+        XCTAssertEqual(backend.carryOnNotes, [Prompts.carryOn(for: [builder.folder])])
+    }
+
     func testAHandOffStoppedPartwayKeepsItsThreadAndEverythingDoneInIt() async {
         controller.threadsChanged([])
         backend.replies = [[.text(delta: "I've opened the pull request."), .usageLimited(message: "Claude usage limit reached.", resetAt: resetAt)]]

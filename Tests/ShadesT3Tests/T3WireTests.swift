@@ -94,7 +94,7 @@ final class T3WireTests: XCTestCase {
     func testCarryingOnIsTiedToTheStoppedRunAndAskingAgainIsTheSameCommand() throws {
         func carryOn() throws -> [String: Any] {
             let id = T3Wire.carryOnID(after: "run-1")
-            return try decoded(T3Wire.encode(T3Wire.DispatchMessage(commandId: id, threadId: "t", messageId: id, text: Prompts.carryOn, attachments: [], modelSelection: .init(.fallback), manualContinuationOfRunId: "run-1", createdBy: "agent")))
+            return try decoded(T3Wire.encode(T3Wire.DispatchMessage(commandId: id, threadId: "t", messageId: id, text: Prompts.carryOn(for: ["/k/builder"]), attachments: [], modelSelection: .init(.fallback), manualContinuationOfRunId: "run-1", createdBy: "agent")))
         }
         let json = try carryOn()
         XCTAssertEqual(json["manualContinuationOfRunId"] as? String, "run-1", "T3 takes it only while that run is the thread's last")

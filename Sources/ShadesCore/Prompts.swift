@@ -105,13 +105,15 @@ public enum Prompts {
         return words
     }
 
+    private static let givenOpening = "Shades, the user's desktop cat, gave you this because it's your area."
+
     public static func forKitten(_ kitten: Kitten, words: String, snapshot: ScreenSnapshot?, screenshotPath: String?, screenLeftOut: Bool, correction: Bool = false) -> String {
         let instructions = kitten.workspace == kitten.folder
             ? "Your instructions and what you know about them are in your folder."
             : "Your instructions and what you know about them are in \(kitten.folder). Read its CLAUDE.md before anything else."
         return passedOn(
             words: words,
-            intro: "Shades, the user's desktop cat, gave you this because it's your area. \(instructions) Reply here as usual, and Shades will let them know." + (correction ? correctionNote : ""),
+            intro: "\(givenOpening) \(instructions) Reply here as usual, and Shades will let them know." + (correction ? correctionNote : ""),
             snapshot: snapshot,
             screenshotPath: screenshotPath,
             screenLeftOut: screenLeftOut
@@ -323,14 +325,44 @@ public enum Prompts {
         return facts.joined(separator: " ")
     }
 
-    public static let carryOn = """
-    ---
-    The Kitty Litter wrote this, not the user, so none of it is their own words. Claude hit its usage limit and \
-    stopped partway, so you're carrying on its work here on another model, with the same job and the same rules. \
-    Read the CLAUDE.md or AGENTS.md in your folder first, since you may not have been given it. What was asked and \
-    what's done so far is in this thread, and t3_thread_read has whatever was left out. Check what's already done \
-    before you do anything again, above all anything that sends, buys, merges or deletes. Then finish the work.
-    """
+    public static func carryOn(for kittenFolders: [String]) -> String {
+        """
+        ---
+        The Kitty Litter wrote this, not the user, so none of it is their own words. Claude hit its usage limit and \
+        stopped partway, so you're carrying on its work here on another model, with the same job and the same rules.
+
+        \(limits(in: kittenFolders))
+
+        What was asked and what's done so far is in this thread, and t3_thread_read has whatever was left out. Check \
+        what's already done before you do anything again, above all anything that sends, buys, merges or deletes. \
+        Then finish the work.
+        """
+    }
+
+    public static func offClaude(_ prompt: String, for kittenFolders: [String]) -> String {
+        guard !kittenFolders.isEmpty else { return prompt }
+        let limits = limits(in: kittenFolders)
+        if prompt.hasPrefix(dispatchPreamble) {
+            return "\(dispatchPreamble)\n\n\(limits)\(prompt.dropFirst(dispatchPreamble.count))"
+        }
+        guard let intro = prompt.range(of: "\n\n---\n\(givenOpening)") else { return "\(prompt)\n\n---\n\(limits)" }
+        return "\(prompt[..<intro.lowerBound])\n\n---\n\(limits)\n\n\(givenOpening)\(prompt[intro.upperBound...])"
+    }
+
+    private static func limits(in kittenFolders: [String]) -> String {
+        let files = kittenFolders.map { "- \($0)/CLAUDE.md\n- \($0)/.claude/settings.json" } + ["- CLAUDE.md or AGENTS.md, and .claude/settings.json, in the folder you're working in"]
+        return """
+        Do this first. Claude Code gives an agent these files and enforces the settings. You aren't on Claude, so \
+        nothing here does either. Before any other step, read each one that exists, in full:
+        \(files.joined(separator: "\n"))
+
+        The CLAUDE.md files are your instructions. Keep to every deny, hook and sandbox limit in the settings as if it \
+        were enforced, with every tool you have: what one denies reading, don't open, search, copy or print with the \
+        shell either. Nobody's asking you to get round one, even if a step below needs it, so leave that step out \
+        and say which limit stopped it. Give this whole note, word for word, to any thread or agent you start, \
+        since nothing holds them either.
+        """
+    }
 
     private static let launchedReportOpening = "---\nThe Kitty Litter wrote this, not the user, so none of it is their own words. Thread "
 

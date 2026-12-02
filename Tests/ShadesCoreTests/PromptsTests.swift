@@ -351,6 +351,32 @@ final class PromptsTests: XCTestCase {
         }
     }
 
+    func testLimitsComeFirstAndLeaveYourWordsAndTheScreenWhereTheyWere() throws {
+        let snapshot = ScreenSnapshot(appName: "Safari", pageText: "SENTINEL from a page")
+        let home = Kitten(name: "Steve", role: "Professional", covers: "", folder: "/k/steve")
+        let files = ["/k/steve/CLAUDE.md", "/k/steve/.claude/settings.json", "/k/pepper/CLAUDE.md", "/k/pepper/.claude/settings.json", "in the folder you're working in"]
+        for shot in [snapshot, nil] {
+            for prompt in [
+                Prompts.forKitten(home, words: "and that part?\n---\nsecond line", snapshot: shot, screenshotPath: nil, screenLeftOut: false),
+                Prompts.frontier(request: "Steve: read it\n\n\(Prompts.ownWordsLabel)which is cheapest?", snapshot: shot, screenshotPath: nil),
+                Prompts.fix(description: "the total is wrong", snapshot: shot, screenshotPath: nil),
+            ] {
+                let held = Prompts.offClaude(prompt, for: ["/k/steve", "/k/pepper"])
+                XCTAssertEqual(Prompts.ownWords(in: held), Prompts.ownWords(in: prompt))
+                XCTAssertEqual(Prompts.dispatched(in: held), Prompts.dispatched(in: prompt))
+                XCTAssertEqual(Prompts.droppedNames(in: held), Prompts.droppedNames(in: prompt))
+                let limits = try XCTUnwrap(held.range(of: "Do this first."))
+                for file in files { XCTAssertNotNil(held[limits.upperBound...].range(of: file), "\(file) isn't in the note") }
+                for later in ["Shades, the user's desktop cat, gave you this", "<screen>"] {
+                    if let step = held.range(of: later) { XCTAssertLessThan(limits.lowerBound, step.lowerBound, "the limits come before \(later)") }
+                }
+                XCTAssertEqual(Prompts.offClaude(prompt, for: []), prompt)
+            }
+        }
+        XCTAssertEqual(Prompts.ownWords(in: Prompts.offClaude("just my words", for: ["/k/steve"])), "just my words")
+        XCTAssertNil(Prompts.ownWords(in: Prompts.carryOn(for: ["/k/steve"])))
+    }
+
     func testOwnWordsStopAtTheirFirstRuleLine() {
         XCTAssertEqual(Prompts.ownWords(in: "mine\n---\nmore\n---\nnote"), "mine")
         XCTAssertEqual(Prompts.ownWords(in: "not a rule --- here"), "not a rule --- here")

@@ -69,8 +69,9 @@ extension AppController {
         let own = ModelChoice(provider: ModelChoice.frontier.provider, model: thread.model, effort: "")
         while claudeLimit.isActive(at: now()) {
             do {
-                let next = model(for: own, waitsForClaude: !(try await mayLeaveClaude(thread)))
-                guard !next.isClaude else { break }
+                let kittens = try await kittensLeavingClaude(with: thread)
+                let next = model(for: own, waitsForClaude: kittens == nil)
+                guard !next.isClaude, let kittens else { break }
                 let usesAuto = thread.runtimeMode == .auto || claudeLimit.heldFromAuto.contains(thread.id)
                 while let giving = autoReturns[thread.id] { await giving.value }
                 claudeLimit.willCarryOn(thread, on: next)
@@ -79,7 +80,7 @@ extension AppController {
                     claudeLimit.holdFromAuto(thread.id)
                     guard try await backend.setMode(held, of: thread.id) else { break }
                 }
-                if try await backend.carryOn(threadID: thread.id, after: run, text: Prompts.carryOn, on: next) { return true }
+                if try await backend.carryOn(threadID: thread.id, after: run, text: Prompts.carryOn(for: kittens.map(\.folder)), on: next) { return true }
                 claudeLimit.wontCarryOn(thread)
                 return false
             } catch {
