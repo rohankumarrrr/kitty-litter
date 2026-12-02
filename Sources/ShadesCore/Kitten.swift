@@ -1,5 +1,9 @@
 import Foundation
 
+public enum Machine: String, Codable, Sendable, CaseIterable {
+    case mac, server
+}
+
 public struct Kitten: Sendable, Equatable, Identifiable {
     public var name: String
     public var role: String
@@ -10,6 +14,7 @@ public struct Kitten: Sendable, Equatable, Identifiable {
     public var color: UInt32?
     public var seesScreen: Bool
     public var usesInbox: Bool
+    public var runsOn: Machine
 
     public var id: String { folder }
 
@@ -24,7 +29,8 @@ public struct Kitten: Sendable, Equatable, Identifiable {
         planned: Bool = false,
         color: UInt32? = nil,
         seesScreen: Bool = true,
-        usesInbox: Bool = false
+        usesInbox: Bool = false,
+        runsOn: Machine = .mac
     ) {
         self.name = name
         self.role = role
@@ -35,6 +41,7 @@ public struct Kitten: Sendable, Equatable, Identifiable {
         self.color = color
         self.seesScreen = seesScreen
         self.usesInbox = usesInbox
+        self.runsOn = runsOn
     }
 }
 
@@ -48,6 +55,7 @@ public enum Kittens {
         var color: String?
         var seesScreen: Bool?
         var inbox: Bool?
+        var runsOn: String?
     }
 
     public static var defaultFolder: URL {
@@ -76,7 +84,8 @@ public enum Kittens {
                 planned: profile.planned ?? false,
                 color: profile.color.flatMap { UInt32($0.replacingOccurrences(of: "#", with: ""), radix: 16) },
                 seesScreen: profile.seesScreen ?? true,
-                usesInbox: profile.inbox ?? false
+                usesInbox: profile.inbox ?? false,
+                runsOn: profile.runsOn.flatMap(Machine.init) ?? .mac
             )
         }
         .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }

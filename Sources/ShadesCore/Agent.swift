@@ -386,6 +386,10 @@ public protocol AgentBackend: AnyObject, Sendable {
     func scheduledTasks() async -> [ScheduledTask]?
 }
 
+public protocol ServerBackend: AnyObject, Sendable {
+    func signedInUntil(tryingAgain: Bool) async throws -> Date?
+}
+
 public extension AgentBackend {
     func forward(threadID: String, text: String, attachments: [AgentAttachment], behavior: FollowUpBehavior) -> AsyncThrowingStream<AgentReplyEvent, Error> {
         AsyncThrowingStream { $0.finish() }

@@ -20,6 +20,7 @@ actor T3Socket {
 
     private let requestProvider: @Sendable (Bool) async throws -> URLRequest
     private let session: URLSession
+    private let slowestRetry: Double
 
     private var runner: Task<Void, Never>?
     private var retryDelay: Task<Void, Never>?
@@ -33,7 +34,8 @@ actor T3Socket {
     private var subscriptionByRequest: [String: UUID] = [:]
     private var openWaiters: [CheckedContinuation<Void, Error>] = []
 
-    init(requestProvider: @escaping @Sendable (Bool) async throws -> URLRequest) {
+    init(slowestRetry: Double = 5, requestProvider: @escaping @Sendable (Bool) async throws -> URLRequest) {
+        self.slowestRetry = slowestRetry
         self.requestProvider = requestProvider
         session = URLSession(configuration: .ephemeral)
     }
@@ -146,7 +148,7 @@ actor T3Socket {
             didClose()
             if Task.isCancelled { return }
             await waitBeforeRetrying(delay)
-            delay = min(delay * 2, 5)
+            delay = min(delay * 2, slowestRetry)
         }
     }
 

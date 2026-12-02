@@ -7,6 +7,7 @@ struct HealthFinding: Codable, Equatable {
     var problem: String?
     var fix: String?
     var advice = false
+    var note: String?
 
     static func good(_ check: String) -> HealthFinding {
         HealthFinding(check: check, ok: true)
@@ -40,6 +41,7 @@ struct HealthFacts: Equatable {
     var routinesT3CanLose: [KittenRoutines] = []
     var kittensCheck = KittensCheck.found([])
     var claudeFallback: ClaudeFallbackStatus?
+    var server: ServerHealth?
     var frontDoorProblem: FrontDoorProblem?
     var frontDoorProjectTrouble: String?
     var inboxSaves = true
@@ -57,6 +59,11 @@ struct ClaudeFallbackStatus: Equatable, Sendable {
     var fallbackModel: ModelChoice
     var primaryModel: ModelChoice
     var resetAt: Date
+}
+
+enum ServerHealth: Equatable, Sendable {
+    case signedIn(until: Date?, renews: Bool)
+    case outOfReach(String)
 }
 
 struct KittenRoutines: Equatable {
@@ -170,6 +177,7 @@ enum HealthCheck {
         results += facts.routinesT3CanLose.map(routinesFinding)
         if let finding = kittensCheckFinding(facts.kittensCheck) { results.append(finding) }
         if let fallback = facts.claudeFallback { results.append(claudeFallbackFinding(fallback)) }
+        if let server = facts.server { results.append(serverFinding(server)) }
         if facts.lockdownKittenGone {
             results.append(HealthFinding(
                 check: "lockdown",
@@ -278,6 +286,33 @@ enum HealthCheck {
             fix: "I'll switch back to \(primaryName) on my own when it resets.",
             advice: true
         )
+    }
+
+    static let server = "server"
+
+    private static func serverFinding(_ health: ServerHealth) -> HealthFinding {
+        switch health {
+        case .signedIn(let until?, false):
+            let when = until.formatted(date: .abbreviated, time: .shortened)
+            return HealthFinding(
+                check: server,
+                ok: false,
+                problem: "My sign-in to your server ends \(when), and I couldn't renew it. After that, kittens set to run there run on this Mac.",
+                fix: "I'll keep trying by myself.",
+                advice: true
+            )
+        case .signedIn(let until, _):
+            let ends = until.map { " My sign-in there ends \($0.formatted(date: .abbreviated, time: .shortened)), and I renew it a week before." } ?? ""
+            return HealthFinding(check: server, ok: true, advice: true, note: "Your server answers, and I'm signed in to it.\(ends)")
+        case .outOfReach(let why):
+            return HealthFinding(
+                check: server,
+                ok: false,
+                problem: "I can't use your server right now, so kittens set to run there run on this Mac. \(why)",
+                fix: "I'll try again by myself, and Check Myself tries at once.",
+                advice: true
+            )
+        }
     }
 
     private static func kittensCheckFinding(_ check: KittensCheck) -> HealthFinding? {

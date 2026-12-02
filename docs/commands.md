@@ -30,6 +30,8 @@ And the rest:
 
 ```bash
 shades --picture photo.jpg                        # keeps a small copy of your picture in the app's folder, then quits
+shades --server https://box.example.ts.net <environment id> box   # keeps your server's address, T3 environment ID and ssh name in settings.json, then quits
+shades --server off                               # takes it out again, then quits
 shades --draw-icon assets                         # draws AppIcon.icns into a folder from the app's own drawing, then quits
 shades --demo --no-script --commands steps.txt    # drives the demo from a file of its commands, one a line, such as `wait 2` or `draw out`
 shades --demo --show                              # shows the demo on your screen, with its menu bar item, for a person to watch
@@ -64,6 +66,7 @@ probe-t3 sort                            # the real summary model sorting seven 
 
 probe-t3 search <words>                  # how many threads T3's search names for those words, and how fast
 probe-t3 routines                        # how many of T3's scheduled tasks are on, run at a set time, or have no thread, and never their titles
+probe-t3 server                          # whether the server in your settings answers, a sign-in over ssh, a renewal over HTTPS, and how many projects and threads it has
 probe-t3 picture [<thread> <path>]       # a made-up picture sent and read back, or a picture in a thread's folder
 ```
 

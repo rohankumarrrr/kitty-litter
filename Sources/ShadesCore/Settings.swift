@@ -20,6 +20,18 @@ public struct Lockdown: Codable, Sendable, Equatable {
     }
 }
 
+public struct Server: Codable, Sendable, Equatable {
+    public var address: URL
+    public var environmentID: String
+    public var signInHost: String
+
+    public init(address: URL, environmentID: String, signInHost: String) {
+        self.address = address
+        self.environmentID = environmentID
+        self.signInHost = signInHost
+    }
+}
+
 public struct Settings: Codable, Sendable, Equatable {
     public var quickModel: ModelChoice
     public var frontierModel: ModelChoice
@@ -40,6 +52,7 @@ public struct Settings: Codable, Sendable, Equatable {
     public var messagesFont: String?
     public var followUpBehavior: FollowUpBehavior
     public var lockdown: Lockdown?
+    public var server: Server?
 
     public init(
         quickModel: ModelChoice = .quick,
@@ -60,7 +73,8 @@ public struct Settings: Codable, Sendable, Equatable {
         openInMessages: Bool = true,
         messagesFont: String? = nil,
         followUpBehavior: FollowUpBehavior = .steer,
-        lockdown: Lockdown? = nil
+        lockdown: Lockdown? = nil,
+        server: Server? = nil
     ) {
         self.quickModel = quickModel
         self.frontierModel = frontierModel
@@ -81,10 +95,11 @@ public struct Settings: Codable, Sendable, Equatable {
         self.messagesFont = messagesFont
         self.followUpBehavior = followUpBehavior
         self.lockdown = lockdown
+        self.server = server
     }
 
     private enum CodingKeys: String, CodingKey {
-        case quickModel, frontierModel, fallbackModel, summaryModel, quickMode, frontierMode, privateApps, vocabulary, talkKey, dictateKey, phone, notifyFinished, doNotDisturb, channelNotifications, textSize, openInMessages, messagesFont, followUpBehavior, lockdown
+        case quickModel, frontierModel, fallbackModel, summaryModel, quickMode, frontierMode, privateApps, vocabulary, talkKey, dictateKey, phone, notifyFinished, doNotDisturb, channelNotifications, textSize, openInMessages, messagesFont, followUpBehavior, lockdown, server
     }
 
     public init(from decoder: Decoder) throws {
@@ -109,6 +124,7 @@ public struct Settings: Codable, Sendable, Equatable {
         messagesFont = try saved.decodeIfPresent(String.self, forKey: .messagesFont)
         followUpBehavior = try saved.decodeIfPresent(FollowUpBehavior.self, forKey: .followUpBehavior) ?? defaults.followUpBehavior
         lockdown = try saved.decodeIfPresent(Lockdown.self, forKey: .lockdown)
+        server = (try? saved.decodeIfPresent(Server.self, forKey: .server)) ?? nil
     }
 
     public func notifications(for channel: String) -> ChannelNotifications {

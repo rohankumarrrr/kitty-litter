@@ -13,7 +13,7 @@ actor T3ThreadHub {
     private var fetching: Set<String> = []
     private var loadWaiters: [CheckedContinuation<Void, Never>] = []
 
-    init(socket: T3Socket, scratchRoot: String) {
+    init(socket: T3Socket, scratchRoot: String?) {
         self.socket = socket
         list = T3ThreadList(scratchRoot: scratchRoot)
     }

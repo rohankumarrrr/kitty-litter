@@ -49,6 +49,7 @@ final class SettingsTests: XCTestCase {
         XCTAssertNil(old.messagesFont, "the system's font")
         XCTAssertEqual(old.followUpBehavior, .steer, "as T3 Code's composer does")
         XCTAssertNil(old.lockdown)
+        XCTAssertNil(old.server)
 
         var changed = Settings()
         changed.textSize = .larger
@@ -56,8 +57,48 @@ final class SettingsTests: XCTestCase {
         changed.messagesFont = "Georgia"
         changed.followUpBehavior = .queue
         changed.lockdown = Lockdown(kitten: "/k/steve", thread: "t")
+        changed.server = Server(address: URL(string: "https://box.example.ts.net")!, environmentID: "e-1", signInHost: "box")
         let read = try JSONDecoder().decode(Settings.self, from: JSONEncoder().encode(changed))
         XCTAssertEqual(read, changed)
+    }
+
+    func testAServerThatCantBeReadLeavesTheRestOfTheSettingsAsTheyWere() throws {
+        let saved = #"{"phone": true, "server": {"address": "not an address", "environmentID": 7}}"#
+        let read = try JSONDecoder().decode(Settings.self, from: Data(saved.utf8))
+        XCTAssertNil(read.server)
+        XCTAssertTrue(read.phone)
+
+        let whole = #"{"server": {"address": "https://box.example.ts.net", "environmentID": "e-1", "signInHost": "box"}}"#
+        XCTAssertEqual(
+            try JSONDecoder().decode(Settings.self, from: Data(whole.utf8)).server,
+            Server(address: URL(string: "https://box.example.ts.net")!, environmentID: "e-1", signInHost: "box")
+        )
+    }
+
+    func testTheServerFlagSavesItBesideEverythingElseAndTurnsAwayOneItWouldntSignInTo() throws {
+        let file = try settingsFolder().appendingPathComponent("settings.json")
+        var before = Settings()
+        before.vocabulary = ["Pawsniak"]
+        try before.save(to: file)
+
+        _ = try DevFlags.keepServer(["https://box.example.ts.net", "e-1", "box"], in: file)
+        var kept = Settings.load(from: file)
+        XCTAssertEqual(kept.server, Server(address: URL(string: "https://box.example.ts.net")!, environmentID: "e-1", signInHost: "box"))
+        XCTAssertEqual(kept.vocabulary, ["Pawsniak"])
+
+        for refused in [["http://box.example.ts.net", "e-1", "box"], ["https://box.example.ts.net", "e-1", "-oProxyCommand=x"], ["https://box.example.ts.net", "e-1"], []] {
+            XCTAssertThrowsError(try DevFlags.keepServer(refused, in: file), "\(refused)")
+        }
+        XCTAssertEqual(Settings.load(from: file), kept, "a refused one changes nothing")
+
+        _ = try DevFlags.keepServer(["off"], in: file)
+        kept = Settings.load(from: file)
+        XCTAssertNil(kept.server)
+        XCTAssertEqual(kept.vocabulary, ["Pawsniak"])
+
+        try Data("not json".utf8).write(to: file)
+        XCTAssertThrowsError(try DevFlags.keepServer(["https://box.example.ts.net", "e-1", "box"], in: file))
+        XCTAssertEqual(try Data(contentsOf: file), Data("not json".utf8), "a file it can't read is left for you to fix")
     }
 
     private func settingsFolder() throws -> URL {
