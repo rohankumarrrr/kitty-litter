@@ -241,12 +241,13 @@ public struct AgentThread: Identifiable, Sendable, Hashable {
     public var lastRunStartedAt: Date?
     public var lastWordsFromYouAt: Date?
     public var lastMessageAt: Date?
+    public var machine = Machine.mac
     public var isClaude: Bool {
         if let provider { return provider == "claudeAgent" }
         return model.lowercased().hasPrefix("claude")
     }
     public var isWorking: Bool { status.isActive && !turnEnded }
-    public var takesScreen: Bool { runtimeMode?.takesScreen(on: provider ?? ModelChoice.frontier.provider) == true }
+    public var takesScreen: Bool { machine == .mac && runtimeMode?.takesScreen(on: provider ?? ModelChoice.frontier.provider) == true }
     public var isLiveTest: Bool { Self.isLiveTest(title: title) }
     public static func isLiveTest(title: String) -> Bool { title.hasPrefix("Shades test:") }
     public var wasSeenInT3: Bool {
@@ -429,6 +430,7 @@ public protocol AgentBackend: AnyObject, Sendable {
     func environmentID() async -> String?
     func projectID(atPath path: String) async -> String?
     func repository(atPath path: String) async -> String?
+    func projectPath(forRepository repository: String) async -> String?
     func addProject(atPath path: String, title: String) async throws -> String
     func archive(threadID: String) async throws
     func settle(threadID: String) async throws
@@ -473,6 +475,7 @@ public extension AgentBackend {
     }
     func projectID(atPath path: String) async -> String? { nil }
     func repository(atPath path: String) async -> String? { nil }
+    func projectPath(forRepository repository: String) async -> String? { nil }
     func environmentID() async -> String? { nil }
     func addProject(atPath path: String, title: String) async throws -> String { throw CocoaError(.featureUnsupported) }
     func archive(threadID: String) async throws {}

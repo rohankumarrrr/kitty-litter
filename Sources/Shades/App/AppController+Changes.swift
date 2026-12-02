@@ -93,6 +93,9 @@ extension AppController {
                 InboxEntry(id: "change-\(UUID().uuidString)", kind: .decision, text: text, threadID: thread.id, threadTitle: thread.title, at: self.now(), change: change, ask: ask)
             }
             switch found {
+            case .success(.change(var request)) where thread.machine == .server:
+                request.problem = CatWords.changeIsOnTheServer
+                entries.append(entry(CatWords.changeRow(request), request, nil))
             case .success(.change(let request)):
                 var change = files.check(request)
                 if change.problem == nil {

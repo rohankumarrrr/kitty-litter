@@ -1,0 +1,278 @@
+import Foundation
+import ShadesCore
+import ShadesT3
+
+struct ServerOutOfReach: LocalizedError {
+    var errorDescription: String? { CatWords.serverOutOfReach }
+}
+
+struct ScreenStaysOnThisMac: LocalizedError {
+    var errorDescription: String? { CatWords.screenStaysOnThisMac }
+}
+
+final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
+    typealias ServerSide = AgentBackend & ServerBackend
+
+    static let longestWaitForTheServersList: TimeInterval = 1.5
+
+    private let mac: AgentBackend
+    private let server: ServerSide
+    private let lock = NSLock()
+    private var onServer: Set<String> = []
+    private var everyThreadThere: [AgentThread] = []
+    private var isAskingTheServer = false
+    private var pathsHere: [String: String] = [:]
+
+    init(mac: AgentBackend, server: ServerSide) {
+        self.mac = mac
+        self.server = server
+    }
+
+    private func isOnServer(_ threadID: String) -> Bool {
+        lock.withLock { onServer.contains(threadID) }
+    }
+
+    private func home(of threadID: String) -> AgentBackend {
+        isOnServer(threadID) ? server : mac
+    }
+
+    private func asOnThisMac(_ threads: [AgentThread]) async -> [AgentThread] {
+        var here: [AgentThread] = []
+        for var thread in threads {
+            thread.machine = .server
+            if let path = thread.projectPath { thread.projectPath = await pathHere(forServerPath: path) ?? path }
+            here.append(thread)
+        }
+        lock.withLock { onServer.formUnion(here.map(\.id)) }
+        return here
+    }
+
+    private func pathHere(forServerPath path: String) async -> String? {
+        if let known = lock.withLock({ pathsHere[path] }) { return known }
+        guard let repository = await server.repository(atPath: path), let here = await mac.projectPath(forRepository: repository) else { return nil }
+        lock.withLock { pathsHere[path] = here }
+        return here
+    }
+
+    private func onTheServer<Value>(_ threadID: String, _ work: (AgentBackend) async throws -> Value) async throws -> Value {
+        guard isOnServer(threadID) else { return try await work(mac) }
+        do {
+            return try await work(server)
+        } catch {
+            throw Self.said(error)
+        }
+    }
+
+    private static func said(_ error: Error) -> Error {
+        switch error {
+        case is URLError, T3Error.notRunning, T3Error.connectionLost, T3Error.timedOut, T3Error.unauthorized, T3Error.wrongServer,
+             T3Error.serverOutOfReachBySSH, T3Error.serverSignInFailed, T3Error.serverAddressNotSecure, T3Error.serverSignInHostRefused:
+            return ServerOutOfReach()
+        default:
+            return error
+        }
+    }
+
+    private func toTheServer(
+        _ threadID: String,
+        text: String,
+        attachments: [AgentAttachment],
+        _ send: (AgentBackend) -> AsyncThrowingStream<AgentReplyEvent, Error>
+    ) -> AsyncThrowingStream<AgentReplyEvent, Error> {
+        guard isOnServer(threadID) else { return send(mac) }
+        guard attachments.isEmpty, Prompts.withoutScreenBlocks(text) == text else {
+            return AsyncThrowingStream { $0.finish(throwing: ScreenStaysOnThisMac()) }
+        }
+        let sent = send(server)
+        return AsyncThrowingStream { continuation in
+            let passing = Task {
+                do {
+                    for try await event in sent { continuation.yield(event) }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: Self.said(error))
+                }
+            }
+            continuation.onTermination = { _ in passing.cancel() }
+        }
+    }
+
+    func connect() async throws { try await mac.connect() }
+
+    func start(_ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> { mac.start(prompt) }
+
+    func start(_ prompt: WordsOnlyPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> {
+        let started = server.start(prompt)
+        return AsyncThrowingStream { continuation in
+            let passing = Task { [weak self] in
+                do {
+                    for try await event in started {
+                        if case .started(let threadID) = event { self?.lock.withLock { _ = self?.onServer.insert(threadID) } }
+                        continuation.yield(event)
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in passing.cancel() }
+        }
+    }
+
+    func signedInUntil(tryingAgain: Bool) async throws -> Date? { try await server.signedInUntil(tryingAgain: tryingAgain) }
+
+    func projectID(forRepository repository: String) async throws -> String? { try await server.projectID(forRepository: repository) }
+
+    func followUp(threadID: String, _ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> {
+        toTheServer(threadID, text: prompt.text, attachments: prompt.attachments) { $0.followUp(threadID: threadID, prompt) }
+    }
+
+    func forward(threadID: String, text: String, attachments: [AgentAttachment], behavior: FollowUpBehavior) -> AsyncThrowingStream<AgentReplyEvent, Error> {
+        toTheServer(threadID, text: text, attachments: attachments) { $0.forward(threadID: threadID, text: text, attachments: attachments, behavior: behavior) }
+    }
+
+    func deliver(threadID: String, text: String) async throws {
+        guard !isOnServer(threadID) || Prompts.withoutScreenBlocks(text) == text else { throw ScreenStaysOnThisMac() }
+        try await onTheServer(threadID) { try await $0.deliver(threadID: threadID, text: text) }
+    }
+
+    func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice) async throws -> Bool {
+        guard !isOnServer(threadID) else { return false }
+        return try await mac.carryOn(threadID: threadID, after: run, text: text, on: model)
+    }
+
+    func switchModel(of threadID: String, to usual: UsualModel) async throws -> Bool {
+        guard !isOnServer(threadID) else { return false }
+        return try await mac.switchModel(of: threadID, to: usual)
+    }
+
+    func setMode(_ mode: RuntimeMode, of threadID: String) async throws -> Bool {
+        try await onTheServer(threadID) { try await $0.setMode(mode, of: threadID) }
+    }
+
+    func watchThreads() -> AsyncStream<[AgentThread]> {
+        let fromMac = mac.watchThreads()
+        let fromServer = server.watchThreads()
+        return AsyncStream { continuation in
+            let lists = Lists()
+            let here = Task {
+                for await threads in fromMac { continuation.yield(lists.both(mac: threads)) }
+            }
+            let there = Task { [weak self] in
+                for await threads in fromServer {
+                    guard let self else { return }
+                    continuation.yield(lists.both(server: await self.asOnThisMac(threads)))
+                }
+            }
+            continuation.onTermination = { _ in
+                here.cancel()
+                there.cancel()
+            }
+        }
+    }
+
+    func allThreads() async -> [AgentThread]? {
+        askTheServerForEveryThread()
+        guard let here = await mac.allThreads() else { return nil }
+        return here + lock.withLock { everyThreadThere }
+    }
+
+    private func askTheServerForEveryThread() {
+        let isFirst = lock.withLock { () -> Bool in
+            defer { isAskingTheServer = true }
+            return !isAskingTheServer
+        }
+        guard isFirst else { return }
+        Task { [weak self, server] in
+            let asked = await server.allThreads()
+            guard let self else { return }
+            let here = await asked.asyncMap { await self.asOnThisMac($0) }
+            self.lock.withLock {
+                if let here { self.everyThreadThere = here }
+                self.isAskingTheServer = false
+            }
+        }
+    }
+
+    func threads(matching words: String) async -> [String]? {
+        let server = server
+        let here = await mac.threads(matching: words)
+        let there = await firstOf(seconds: Self.longestWaitForTheServersList) { await server.threads(matching: words) } ?? nil
+        guard here != nil || there != nil else { return nil }
+        return (here ?? []) + (there ?? [])
+    }
+
+    func respond(to request: ApprovalRequest, with decision: ApprovalDecision) async throws {
+        try await onTheServer(request.threadID) { try await $0.respond(to: request, with: decision) }
+    }
+
+    func answer(_ question: AgentQuestion, with answers: [[String]]) async throws {
+        try await onTheServer(question.threadID) { try await $0.answer(question, with: answers) }
+    }
+
+    func open(threadID: String) async throws {
+        try await onTheServer(threadID) { try await $0.open(threadID: threadID) }
+    }
+
+    func archive(threadID: String) async throws {
+        try await onTheServer(threadID) { try await $0.archive(threadID: threadID) }
+    }
+
+    func settle(threadID: String) async throws {
+        try await onTheServer(threadID) { try await $0.settle(threadID: threadID) }
+    }
+
+    func report(threadID: String, run: String?) async throws -> String? {
+        try await onTheServer(threadID) { try await $0.report(threadID: threadID, run: run) }
+    }
+
+    func endedRuns(of thread: AgentThread) async throws -> [EndedRun] {
+        try await onTheServer(thread.id) { try await $0.endedRuns(of: thread) }
+    }
+
+    func exchanges(threadID: String) async -> [Exchange]? { await home(of: threadID).exchanges(threadID: threadID) }
+
+    func origin(of threadID: String) async -> ThreadOrigin? {
+        guard isOnServer(threadID) else { return await mac.origin(of: threadID) }
+        guard var origin = await server.origin(of: threadID) else { return nil }
+        if let path = origin.projectPath { origin.projectPath = await pathHere(forServerPath: path) ?? path }
+        return origin
+    }
+
+    func picture(threadID: String, path: String) async -> Data? { await home(of: threadID).picture(threadID: threadID, path: path) }
+
+    func picture(attachmentID: String) async -> Data? { await mac.picture(attachmentID: attachmentID) }
+
+    func environmentID() async -> String? { await mac.environmentID() }
+
+    func projectID(atPath path: String) async -> String? { await mac.projectID(atPath: path) }
+
+    func repository(atPath path: String) async -> String? { await mac.repository(atPath: path) }
+
+    func projectPath(forRepository repository: String) async -> String? { await mac.projectPath(forRepository: repository) }
+
+    func addProject(atPath path: String, title: String) async throws -> String { try await mac.addProject(atPath: path, title: title) }
+
+    func scheduledTasks() async -> [ScheduledTask]? { await mac.scheduledTasks() }
+}
+
+private final class Lists: @unchecked Sendable {
+    private let lock = NSLock()
+    private var mac: [AgentThread] = []
+    private var server: [AgentThread] = []
+
+    func both(mac: [AgentThread]? = nil, server: [AgentThread]? = nil) -> [AgentThread] {
+        lock.withLock {
+            if let mac { self.mac = mac }
+            if let server { self.server = server }
+            return self.mac + self.server
+        }
+    }
+}
+
+private extension Optional {
+    func asyncMap<Mapped>(_ transform: (Wrapped) async -> Mapped) async -> Mapped? {
+        guard let self else { return nil }
+        return await transform(self)
+    }
+}

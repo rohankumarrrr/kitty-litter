@@ -80,9 +80,11 @@ final class ChangeRequestFlowTests: XCTestCase {
         AgentThread(id: id, title: "\(kitten.name): Fix the install", projectTitle: nil, status: status, model: "m", updatedAt: clock, projectPath: kitten.folder, lastRunID: "run-\(id)", lastRunEndedAt: clock)
     }
 
-    private func finishClawde(_ report: String) async throws -> InboxEntry {
+    private func finishClawde(_ report: String, on machine: Machine = .mac) async throws -> InboxEntry {
         backend.reports["w"] = report
-        controller.threadsChanged([thread("w", of: clawde)])
+        var finished = thread("w", of: clawde)
+        finished.machine = machine
+        controller.threadsChanged([finished])
         for _ in 0..<50 where !controller.filing.isEmpty {
             await controller.reportTask?.value
             await Task.yield()
@@ -150,6 +152,22 @@ final class ChangeRequestFlowTests: XCTestCase {
         XCTAssertEqual(contents, meanwhile)
         XCTAssertTrue(backend.sent.last?.prompt.text.contains("couldn't make it") == true)
         XCTAssertTrue(stage.bubbles.contains { if case .line(let text, _)? = $0 { text.hasPrefix("I couldn't make that change.") } else { false } })
+    }
+
+    func testARequestFromAThreadOnTheServerOnlyTakesDenySinceItsFileIsntOnThisMac() async throws {
+        let entry = try await finishClawde(reply(asking: commaFix), on: .server)
+        let change = try XCTUnwrap(entry.change)
+        XCTAssertEqual(change.problem, "This file is on your server, and I only change files on this Mac.")
+        XCTAssertNil(change.review, "nothing on this Mac to look into")
+        XCTAssertFalse(backend.sent.contains { $0.prompt.title?.hasPrefix(AppController.reviewTitle) == true })
+        controller.inboxAction(.allow(id: entry.id))
+        await settle()
+        XCTAssertEqual(contents, original, "the file of the same name on this Mac is left alone")
+        XCTAssertTrue(controller.inbox.entries.contains { $0.id == entry.id }, "Allow does nothing")
+        controller.inboxAction(.deny(id: entry.id))
+        await settle()
+        XCTAssertTrue(backend.sent.last?.prompt.text.contains("This file is on your server") == true, "the kitten hears why")
+        XCTAssertEqual(contents, original)
     }
 
     func testARequestThatCantBeDoneOnlyTakesDenyWhichSaysWhy() async throws {

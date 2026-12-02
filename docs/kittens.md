@@ -204,7 +204,13 @@ A kitten with `runsOn: "server"` starts a new thread on your server when all of 
 
 Only your own words and The Kitty Litter's usual note to the kitten go to the server. The app's side of the server takes a `WordsOnlyPrompt`, which can only be built from your words and a kitten, with no screen, file or picture, and `serverPlace(for:words:correction:)` is the one place that builds it. `ScreenBoundaryTests` tries every way of starting a thread against a server, up and down, and `ServerBoundaryTests` fails a change that gives the server's side anything else to take.
 
-For now a thread that starts on the server shows in The Kitty Litter only while it starts. Seeing it in a channel, replying to it and its reports are the next step, so don't set `runsOn` in a real kitten's file until that's in.
+**One feed.** A thread on the server shows wherever a thread on this Mac would: its kitten's channel, Activity, Waiting on you, the inbox, notifications and your phone. The Kitty Litter keeps a connection to each machine and lists both together. A thread there counts as its kitten's by the same folder, since its project there is matched to the kitten's folder here by its repository. A reply, an approval, an answer, settling and archiving go to the machine the thread lives on, and Open in T3 uses that machine's environment.
+
+Nothing from your screen follows a thread to the server. A reply into one goes as your words alone, with a line saying your screen was left out when you asked from the cat, and a file can't be attached to it. `BothMachines`, the one thing that sends into a thread on the server, turns away anything with a picture, a file or a screen block, whatever asked it to.
+
+**When the server is down,** its threads stay listed as they last were. A reply into one says "I can't reach your server, where that thread lives, so this didn't go through. Try again once it's back." and goes nowhere: it's never sent to this Mac instead, since the thread and what it's said are on the server. A new thread to that kitten starts here, and whatever the kitten keeps in its folder reaches both machines through its repository. Work that Claude's usage limit stops on the server waits there, since carrying it on is only done on this Mac.
+
+**A request from a thread on the server.** A [request](#asking-for-a-change) for a settings file names a file on the server, which The Kitty Litter never reads or changes. Its card says "This file is on your server, and I only change files on this Mac." and only takes Deny, which tells the kitten why. An [ask for your yes](#asking-for-your-yes) works as it does here, since the kitten acts on it itself.
 
 Work on the server that Claude's usage limit stops isn't carried on anywhere, since only this Mac's T3 is watched for that. The cat says it stopped.
 

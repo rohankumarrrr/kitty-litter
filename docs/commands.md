@@ -23,7 +23,7 @@ For The Kitty Litter's window, none of which sends anything:
 ```bash
 shades --channels                     # opens The Kitty Litter at launch, with --demo or for real
 shades --demo --channels-image out    # draws it to PNGs from canned data, then quits
-shades --channels-check               # reads real T3 once, prints only counts, then signs out
+shades --channels-check               # reads real T3 once, and your server's too if one is set, prints only counts, then signs out
 ```
 
 And the rest:

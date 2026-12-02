@@ -39,4 +39,22 @@ final class ServerBoundaryTests: XCTestCase {
             }
         }
     }
+
+    func testEveryCallOnTheBackendIsSentToTheRightMachine() throws {
+        let agent = try Repo.read("Sources/ShadesCore/Agent.swift")
+        let declared = try XCTUnwrap(agent.range(of: "public protocol AgentBackend"))
+        let end = try XCTUnwrap(agent.range(of: "\n}", range: declared.upperBound..<agent.endIndex))
+        let both = try Repo.read("Sources/Shades/App/BothMachines.swift")
+        let named = try NSRegularExpression(pattern: #"func ([A-Za-z]+)\("#)
+        let contract = String(agent[declared.lowerBound..<end.upperBound])
+        let calls = Set(named.matches(in: contract, range: NSRange(contract.startIndex..., in: contract)).compactMap { Range($0.range(at: 1), in: contract).map { String(contract[$0]) } })
+        XCTAssertGreaterThan(calls.count, 20)
+        for call in calls.sorted() where !both.contains("func \(call)(") {
+            XCTFail("""
+            `AgentBackend.\(call)` isn't in Sources/Shades/App/BothMachines.swift, so with a server set it takes the \
+            protocol's default and does nothing, on either machine. Add it there, and send it to the machine the \
+            thread lives on if it names a thread.
+            """)
+        }
+    }
 }

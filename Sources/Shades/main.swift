@@ -52,7 +52,7 @@ MainActor.assumeIsolated {
         }
         let real = AppController(
             dependencies: AppDependencies(
-                backend: backend,
+                backend: server.map { BothMachines(mac: backend, server: $0) } ?? backend,
                 server: server,
                 context: context,
                 voice: voice,
