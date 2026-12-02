@@ -61,7 +61,7 @@ MainActor.assumeIsolated {
                 inserter: TextInserter(),
                 keys: keys,
                 settings: settings,
-                saveSettings: { if !DevFlags.wantsFlow { try? $0.save() } },
+                saveSettings: { if !DevFlags.wantsFlow { try? $0.saveKeepingWhatOnlyTheFlagsSet() } },
                 screenTip: { context.takeJavaScriptTip() },
                 kittens: { Kittens.load() },
                 systemFacts: { await SystemHealth.facts() },

@@ -467,7 +467,7 @@ public struct ServerPrompt: Sendable, Equatable {
 
     public init?(for kitten: Kitten, words: String, screen: ScreenSnapshot, correction: Bool, model: ModelChoice, frontierMode: RuntimeMode, projectID: String) {
         guard kitten.seesScreen else { return nil }
-        text = Prompts.forKitten(kitten, words: words, snapshot: screen, screenshotPath: nil, screenLeftOut: false, correction: correction)
+        text = Prompts.forKitten(kitten, words: words, snapshot: screen.withoutPathsOnThisMac, screenshotPath: nil, screenLeftOut: false, correction: correction)
         attachments = screen.attachments
         self.model = model
         runtimeMode = frontierMode.carrying(screen: true).held(on: model.provider)

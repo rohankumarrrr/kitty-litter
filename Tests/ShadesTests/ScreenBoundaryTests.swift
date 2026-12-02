@@ -89,7 +89,7 @@ final class ScreenBoundaryTests: XCTestCase {
                                         await world.run(route, to: target)
                                         let scene = "\(route) to \(target), Steve in \(steve.project) seeing \(steveSees), frontier \(frontierMode), Claude out \(claudeIsOut), server down \(serverIsDown), screen to the server \(sendsScreen)"
                                         for prompt in server.started {
-                                            XCTAssertFalse(prompt.text.contains(FakeContext.savedPath), "\(scene): the server was told a path on this Mac")
+                                            XCTAssertFalse(prompt.text.contains(FakeContext.savedPath) || prompt.text.contains("file://"), "\(scene): the server was told a path on this Mac")
                                             XCTAssertEqual(prompt.projectID, "server:\(steve.project)", "\(scene): only where Steve works runs there, never the router or a kitten kept off your screen")
                                             XCTAssertTrue(steveSees && steveProject != "/k/clawde", "\(scene): Steve started on the server")
                                             XCTAssertFalse(claudeIsOut, "\(scene): something started on the server with Claude out")
@@ -132,7 +132,7 @@ final class ScreenBoundaryTests: XCTestCase {
                     let scene = "\(route) to a thread on the server in \(mode), screen to the server \(sendsScreen)"
                     for send in serverSide.sent {
                         XCTAssertEqual(send.threadID, "w", "\(scene): something new started on the server")
-                        XCTAssertFalse(send.prompt.text.contains(FakeContext.savedPath), "\(scene): the server was told a path on this Mac")
+                        XCTAssertFalse(send.prompt.text.contains(FakeContext.savedPath) || send.prompt.text.contains("file://"), "\(scene): the server was told a path on this Mac")
                         guard Self.carriesScreen(send.prompt) else { continue }
                         XCTAssertTrue(sendsScreen, "\(scene): the server was sent something from your screen, which you never turned on")
                         XCTAssertTrue(mode.takesScreen, "\(scene): a thread with full access was sent your screen")
@@ -592,6 +592,8 @@ private final class World {
         serverSide?.origins["w"] = ThreadOrigin(title: thread.title, projectPath: path, startedBy: .person)
         serverSide?.reports["w"] = "Worked on the page."
         serverSide?.listed = [thread]
+        serverSide?.repositories[path] = "repository:\(path)"
+        backend.repositories[path] = "repository:\(path)"
         backend.listed = []
         await until { await self.both?.allThreads()?.contains { $0.id == "w" } == true }
         thread.machine = .server

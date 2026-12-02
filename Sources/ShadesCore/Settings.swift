@@ -198,6 +198,15 @@ public struct Settings: Codable, Sendable, Equatable {
         try encoded().write(to: file, options: .atomic)
     }
 
+    public func saveKeepingWhatOnlyTheFlagsSet(to file: URL = fileURL) throws {
+        var next = self
+        if let saved = try? Data(contentsOf: file), let onDisk = try? JSONDecoder().decode(Settings.self, from: saved) {
+            next.server = onDisk.server
+            next.syncCommand = onDisk.syncCommand
+        }
+        try next.save(to: file)
+    }
+
     private func encoded() throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

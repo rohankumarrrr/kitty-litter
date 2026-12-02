@@ -51,6 +51,12 @@ public struct ScreenSnapshot: Sendable {
 
     public var isDropped: Bool { !droppedNames.isEmpty }
 
+    public var withoutPathsOnThisMac: ScreenSnapshot {
+        var elsewhere = self
+        if elsewhere.url?.isFileURL == true { elsewhere.url = nil }
+        return elsewhere
+    }
+
     public var attachments: [AgentAttachment] {
         if isPrivate { return [] }
         if isDropped { return pictures }

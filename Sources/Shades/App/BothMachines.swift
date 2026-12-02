@@ -48,13 +48,14 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
         var here: [AgentThread] = []
         for var thread in threads {
             thread.machine = .server
-            thread.mayBeSentScreen = sendsScreen
-            if let path = thread.projectPath { thread.projectPath = await pathHere(forServerPath: path) ?? path }
+            let folderHere = await thread.projectPath.asyncMap { await self.pathHere(forServerPath: $0) } ?? nil
+            thread.mayBeSentScreen = sendsScreen && folderHere != nil
+            if let folderHere { thread.projectPath = folderHere }
             here.append(thread)
         }
         lock.withLock {
             onServer.formUnion(here.map(\.id))
-            for thread in here { modes[thread.id] = thread.runtimeMode }
+            for thread in here { modes[thread.id] = thread.mayBeSentScreen ? thread.runtimeMode : nil }
         }
         return here
     }
@@ -249,7 +250,11 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
     func origin(of threadID: String) async -> ThreadOrigin? {
         guard isOnServer(threadID) else { return await mac.origin(of: threadID) }
         guard var origin = await server.origin(of: threadID) else { return nil }
-        if let path = origin.projectPath { origin.projectPath = await pathHere(forServerPath: path) ?? path }
+        guard let path = origin.projectPath, let here = await pathHere(forServerPath: path) else {
+            origin.startedBy = .unknown
+            return origin
+        }
+        origin.projectPath = here
         return origin
     }
 

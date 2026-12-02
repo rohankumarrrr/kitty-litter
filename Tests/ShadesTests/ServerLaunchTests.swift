@@ -285,6 +285,15 @@ final class ServerLaunchTests: XCTestCase {
         XCTAssertFalse(prompt?.text.contains("Screenshot file:") == true, "never as a path on this Mac")
     }
 
+    func testAFileYouDroppedGoesToTheServerByItsNameNeverByItsPathOnThisMac() async {
+        sendsScreen = true
+        await start(snapshot: ScreenBoundaryTests.dropped)
+        let text = server.started.first?.text ?? ""
+        XCTAssertEqual(server.started.count, 1)
+        XCTAssertTrue(text.contains("statement-5ad1.pdf"), "its name goes")
+        XCTAssertFalse(text.contains("file://") || text.contains("/files/"), "where it sits on this Mac doesn't")
+    }
+
     func testWithYourScreenTurnedOnAServerThatsDownMeansTheSameScreenStartsHere() async {
         sendsScreen = true
         server.isDown = true

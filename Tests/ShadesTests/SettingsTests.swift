@@ -79,6 +79,24 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(Settings.load(from: file).server?.sendsScreen, false)
     }
 
+    func testTheRunningAppNeverWritesBackWhatOnlyTheFlagsSet() throws {
+        let file = try settingsFolder().appendingPathComponent("settings.json")
+        _ = try DevFlags.keepServer(["https://box.example.ts.net", "e-1", "box"], in: file)
+        _ = try DevFlags.keepServerScreen("on", in: file)
+        var heldByTheApp = Settings.load(from: file)
+        XCTAssertEqual(heldByTheApp.server?.sendsScreen, true)
+
+        _ = try DevFlags.keepServerScreen("off", in: file)
+        heldByTheApp.textSize = .larger
+        try heldByTheApp.saveKeepingWhatOnlyTheFlagsSet(to: file)
+        XCTAssertEqual(Settings.load(from: file).server?.sendsScreen, false, "the running app turned your screen back on")
+        XCTAssertEqual(Settings.load(from: file).textSize, .larger)
+
+        _ = try DevFlags.keepServer(["off"], in: file)
+        try heldByTheApp.saveKeepingWhatOnlyTheFlagsSet(to: file)
+        XCTAssertNil(Settings.load(from: file).server, "or put back a server you took out")
+    }
+
     func testAServerThatCantBeReadLeavesTheRestOfTheSettingsAsTheyWere() throws {
         let saved = #"{"phone": true, "server": {"address": "not an address", "environmentID": 7}}"#
         let read = try JSONDecoder().decode(Settings.self, from: Data(saved.utf8))

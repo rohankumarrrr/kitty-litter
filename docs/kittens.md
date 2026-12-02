@@ -221,7 +221,10 @@ With it on, a kitten with `runsOn: "server"` that may see your screen starts the
 - **While Claude is out,** everything starts here as before.
 - **If the server can't take it,** the thread starts here with the same screen.
 
-The picture goes as a T3 attachment over the same signed-in `https` connection, never as a path on this Mac, which would mean nothing there. A PDF goes as its text, as it does here.
+The picture goes as a T3 attachment over the same signed-in `https` connection, never as a path on this Mac, which would mean nothing there. A PDF goes as its text, as it does here, and a file you dropped goes by its name, never by where it sits on this Mac.
+
+- **A thread on the server in a folder this Mac can't place never gets your screen.** A server thread counts as a kitten's by the folder here with the same repository. One in a folder with no repository, or one this Mac doesn't have, or in no project at all, might be the work of a kitten kept off your screen, so your screen never follows it, and it can't vouch for a thread it started either.
+- **The running app never changes this setting.** It saves its other settings without touching `server` or `syncCommand`, so `--server-screen off` can't be undone by the copy that's already open.
 
 **What's kept on the server.** T3 Code saves each picture it's sent as a file in its `userdata/attachments` folder there, readable by anything running as you on that machine, and nothing in T3 deletes it, even when its thread goes. The picture is also in T3's provider log and the agent's own transcript there. So turning this on puts pictures of your screen on a machine where your kittens run with whatever access you gave them. Keep that folder away from them there the way [the screen block](#keeping-a-kitten-off-your-screen) does here, and clear it out yourself if you want old ones gone.
 

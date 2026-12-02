@@ -596,7 +596,9 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
             T3Wire.Method.createUploadURL,
             T3Wire.CreateUploadURL(name: attachment.name, mimeType: attachment.mimeType.lowercased(), sizeBytes: attachment.data.count)
         )
-        guard let url = URL(string: ticket.relativeUrl, relativeTo: origin) else { throw T3Error.connectionLost }
+        guard let url = URL(string: ticket.relativeUrl, relativeTo: origin)?.absoluteURL,
+              url.scheme == origin.scheme, url.host == origin.host, url.port == origin.port
+        else { throw T3Error.attachmentNotSupported(name: attachment.name, reason: "T3 Code named somewhere else to send it.") }
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"

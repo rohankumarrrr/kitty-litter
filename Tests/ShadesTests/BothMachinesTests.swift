@@ -114,6 +114,31 @@ final class BothMachinesTests: XCTestCase {
         XCTAssertEqual(sent(to: server), ["careful"])
     }
 
+    func testAServerFolderThisMacCantMatchNeverTakesYourScreenAndCantVouchForAThreadItStarted() async {
+        both = BothMachines(mac: mac, server: server, sendsScreen: true)
+        var lists = both.watchThreads().makeAsyncIterator()
+        let showing = Task { [mac, server] in
+            await until { mac!.isWatched && server!.isWatched }
+            mac!.show([])
+            server!.show([thread("unplaced", at: "/home/someone/kittens/clawde"), thread("nowhere", at: nil), thread("placed", at: "/home/someone/kittens/steve")])
+        }
+        var latest: [AgentThread] = []
+        while latest.count < 3, let next = await lists.next() { latest = next }
+        await showing.value
+        XCTAssertEqual(latest.first { $0.id == "placed" }?.takesScreen, true)
+        XCTAssertEqual(latest.first { $0.id == "unplaced" }?.takesScreen, false, "it might be the folder of a kitten kept off your screen")
+        XCTAssertEqual(latest.first { $0.id == "nowhere" }?.takesScreen, false)
+
+        let picture = AgentAttachment(name: "screen.jpg", mimeType: "image/jpeg", data: Data("Picture-5ad1".utf8))
+        let said = await outcome(of: both.forward(threadID: "unplaced", text: "this one", attachments: [picture], behavior: .queue))
+        XCTAssertEqual(said, CatWords.screenStaysOnThisMac)
+        XCTAssertEqual(sent(to: server), [])
+
+        server.origins["unplaced"] = ThreadOrigin(title: "Work", projectPath: "/home/someone/kittens/clawde", startedBy: .person)
+        let origin = await both.origin(of: "unplaced")
+        XCTAssertEqual(origin?.startedBy, .unknown, "so a thread it started can't be traced clear through it")
+    }
+
     func testAReplyToAThreadOnAServerThatsDownSaysSoAndGoesNowhere() async {
         _ = await listed()
         server.forwardError = URLError(.cannotConnectToHost)

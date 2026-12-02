@@ -14,6 +14,7 @@ final class LocalT3: @unchecked Sendable {
     private(set) var port: UInt16 = 0
     var answer: (Asked) -> (Int, [String: String], String)
     var pongs = Int.max
+    var reply: ((String) -> String?)?
     var asked: [Asked] { lock.withLock { _asked } }
 
     init(answer: @escaping (Asked) -> (Int, [String: String], String)) async throws {
@@ -69,9 +70,33 @@ final class LocalT3: @unchecked Sendable {
         }
     }
 
+    private static func unmasked(_ data: [UInt8]) -> [String] {
+        var found: [String] = []
+        var at = 0
+        while at + 6 <= data.count {
+            var length = Int(data[at + 1] & 127)
+            var start = at + 2
+            if length == 126 { length = Int(data[at + 2]) << 8 | Int(data[at + 3]); start = at + 4 }
+            guard start + 4 + length <= data.count else { break }
+            let mask = Array(data[start..<start + 4])
+            found.append(String(decoding: (0..<length).map { data[start + 4 + $0] ^ mask[$0 % 4] }, as: UTF8.self))
+            at = start + 4 + length
+        }
+        return found
+    }
+
     private func frames(_ connection: NWConnection, _ count: Int) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] data, _, _, error in
-            guard let self, data != nil, error == nil else { return }
+            guard let self, let data, error == nil else { return }
+            if let reply = self.reply {
+                for frame in Self.unmasked([UInt8](data)) {
+                    guard let text = reply(frame) else { continue }
+                    let bytes = Data(text.utf8)
+                    let head = bytes.count < 126 ? Data([0x82, UInt8(bytes.count)]) : Data([0x82, 126, UInt8(bytes.count >> 8), UInt8(bytes.count & 255)])
+                    connection.send(content: head + bytes, completion: .contentProcessed { _ in })
+                }
+                return self.frames(connection, count + 1)
+            }
             if count < self.pongs {
                 let pong = Data(#"{"_tag":"Pong"}"#.utf8)
                 connection.send(content: Data([0x82, UInt8(pong.count)]) + pong, completion: .contentProcessed { _ in })

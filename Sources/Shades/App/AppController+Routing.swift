@@ -338,7 +338,7 @@ extension AppController {
             let shared = seesScreen ? snapshot : nil
             let text = Prompts.forwarded(
                 words: words,
-                snapshot: shared,
+                snapshot: thread.machine == .server ? shared?.withoutPathsOnThisMac : shared,
                 screenshotPath: thread.machine == .server ? nil : saveScreenshot(of: shared),
                 screenLeftOut: !seesScreen && snapshot != nil,
                 correction: correction
