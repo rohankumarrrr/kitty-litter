@@ -19,6 +19,10 @@ private struct T3Answers {
 }
 
 extension AppController {
+    private static let sweepEvery: TimeInterval = 3600
+    private static let sweepBack: TimeInterval = 24 * 3600
+    private static let lateAfter: TimeInterval = 600
+
     func startHealthChecks() {
         healthTask = Task {
             await waitForThreadList()
@@ -27,12 +31,45 @@ extension AppController {
                 say(CatWords.finding(HealthCheck.badSignature), unasked: true)
             }
         }
+        sweeps = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(Self.sweepEvery))
+                await self?.sweepForMissedAsks()
+            }
+        }
     }
 
     func checkMyselfPressed() {
         healthTask = Task {
+            missedAsks = await within(t3Wait) { await self.findMissedRequests() } ?? missedAsks
             await runHealthCheck(each: { [weak self] in self?.sayHowItWent($0) })
         }
+    }
+
+    func sweepForMissedAsks() async {
+        let known = missedAsks
+        missedAsks = await findMissedRequests()
+        guard missedAsks != known else { return }
+        let findings = await runHealthCheck()
+        if let missed = findings.first(where: { $0.check == HealthCheck.asks && !$0.ok }) {
+            say(CatWords.finding(missed), unasked: true)
+        }
+    }
+
+    private func findMissedRequests() async -> [String] {
+        let kittens = loadKittens()
+        let recent = now().addingTimeInterval(-Self.sweepBack)
+        let late = now().addingTimeInterval(-Self.lateAfter)
+        var missed: [String] = []
+        for thread in watch.threads where !hiddenThreads.contains(thread.id) && (thread.status.isActive || thread.updatedAt >= recent) {
+            guard kittens.contains(where: { KittenBoard.belongs(thread, to: $0) }),
+                  let ended = try? await backend.endedRuns(of: thread),
+                  inbox.missingRequests(in: ended, at: now()).contains(where: { ($0.endedAt ?? .distantFuture) < late })
+            else { continue }
+            missed.append(thread.title)
+            fileRequests(of: thread)
+        }
+        return missed
     }
 
     private func sayHowItWent(_ findings: [HealthFinding]) {
@@ -114,6 +151,7 @@ extension AppController {
         var facts = await systemFacts()
         facts.inboxSaves = !inboxSaveFailed
         (facts.waitingLeft, facts.waitingLeftWithoutYou) = inbox.record.leftSince(now().addingTimeInterval(-7 * 24 * 3600))
+        facts.missedAsks = missedAsks
         facts.shortcutsTaken = takenShortcuts
         facts.phoneNeedsPairingAgain = phone?.door.needsPairingAgain ?? false
         facts.t3Silence = t3.silence

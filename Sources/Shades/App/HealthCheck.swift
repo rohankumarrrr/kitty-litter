@@ -47,6 +47,7 @@ struct HealthFacts: Equatable {
     var inboxSaves = true
     var waitingLeft = 0
     var waitingLeftWithoutYou = 0
+    var missedAsks: [String] = []
     var t3GivesRunIDs = true
     var shortcutsTaken: [String] = []
     var otherCopies: [Int32] = []
@@ -224,6 +225,12 @@ enum HealthCheck {
             fix: "Check that I can write to my folder in Application Support."
         ))
         results.append(waitingFinding(facts))
+        results.append(facts.missedAsks.isEmpty ? .good(asks) : HealthFinding(
+            check: asks,
+            ok: false,
+            problem: "\(quoted(facts.missedAsks)) asked you for something, and I never showed you.",
+            fix: "I've gone back for it, so look in Waiting on you. Then ask Clawde how I missed it."
+        ))
         results.append(facts.t3GivesRunIDs ? .good("T3 run IDs") : HealthFinding(
             check: "T3 run IDs",
             ok: false,
@@ -272,6 +279,7 @@ enum HealthCheck {
         )
     }
 
+    static let asks = "asks"
     static let kittensCheck = "kittens check"
     static let claudeFallback = "Claude fallback"
 

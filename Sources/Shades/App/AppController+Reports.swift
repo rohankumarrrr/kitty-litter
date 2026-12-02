@@ -45,7 +45,6 @@ extension AppController {
                 handedOver = toInbox || firstRead ? await tell(asker, about: current, report: report) : true
             }
             if handedOver {
-                if toInbox || firstRead, current.status != .failed, let report { fileChangeRequests(in: report, of: current) }
                 if toInbox {
                     inbox.skip(current)
                     keepInbox()
@@ -57,7 +56,6 @@ extension AppController {
                 await file(report, of: current, failed: current.status == .failed, startedAnother: link)
                 return
             }
-            if !failed, firstRead, let report { fileChangeRequests(in: report, of: current) }
             if !failed, firstRead, dispatchers.contains(thread.id), !inbox.wasCorrected(thread.id), let link {
                 passedOn(thread, to: link)
                 return

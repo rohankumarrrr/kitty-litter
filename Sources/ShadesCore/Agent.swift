@@ -349,6 +349,18 @@ public struct ExchangeFile: Sendable, Equatable {
     }
 }
 
+public struct EndedRun: Sendable, Equatable, Identifiable {
+    public var id: String
+    public var report: String?
+    public var endedAt: Date?
+
+    public init(id: String, report: String?, endedAt: Date?) {
+        self.id = id
+        self.report = report
+        self.endedAt = endedAt
+    }
+}
+
 public struct ThreadOrigin: Sendable, Equatable {
     public enum Starter: Sendable, Equatable {
         case person
@@ -382,6 +394,7 @@ public protocol AgentBackend: AnyObject, Sendable {
     func archive(threadID: String) async throws
     func settle(threadID: String) async throws
     func report(threadID: String, run: String?) async throws -> String?
+    func endedRuns(of thread: AgentThread) async throws -> [EndedRun]
     func allThreads() async -> [AgentThread]?
     func exchanges(threadID: String) async -> [Exchange]?
     func origin(of threadID: String) async -> ThreadOrigin?
@@ -411,6 +424,7 @@ public extension AgentBackend {
     func allThreads() async -> [AgentThread]? { nil }
     func exchanges(threadID: String) async -> [Exchange]? { nil }
     func report(threadID: String, run: String?) async throws -> String? { nil }
+    func endedRuns(of thread: AgentThread) async throws -> [EndedRun] { [] }
     func finalReport(threadID: String) async -> String? { (try? await report(threadID: threadID, run: nil)) ?? nil }
     func origin(of threadID: String) async -> ThreadOrigin? { nil }
     func deliver(threadID: String, text: String) async throws { throw CocoaError(.featureUnsupported) }
