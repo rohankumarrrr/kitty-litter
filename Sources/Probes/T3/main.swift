@@ -884,19 +884,34 @@ func probeReport() async throws {
     await backend.disconnect()
 }
 
+func timeEndedRuns(of id: String) async throws {
+    let backend = makeBackend()
+    try await backend.connect()
+    let thread = AgentThread(id: id, title: "", projectTitle: nil, status: .completed, model: "", updatedAt: Date())
+    for _ in 0..<3 {
+        let began = clock.now
+        let ended = try? await backend.endedRuns(of: thread)
+        say("\(milliseconds(clock.now - began)), \(ended.map { "\($0.count) ended runs, \($0.filter { !ChangeRequests.all(in: $0.report ?? "").isEmpty }.count) with a request" } ?? "couldn't be read")")
+    }
+    await backend.signOut()
+    await backend.disconnect()
+}
+
 func probeRuns() async throws {
+    if CommandLine.arguments.count > 2 { return try await timeEndedRuns(of: CommandLine.arguments[2]) }
     let backend = makeBackend()
     let seen = Task {
         var seen: [String] = []
         for await threads in backend.watchThreads() {
             guard let thread = threads.first(where: { $0.title == "Shades test: runs" }) else { continue }
             let run = thread.lastRunID?.components(separatedBy: ":").last ?? "none"
-            let now = "run \(run) \(thread.status.rawValue)\(thread.lastRunStartedAt == nil ? ", not started" : "")"
+            let active = thread.activeRunID?.components(separatedBy: ":").last ?? "none"
+            let now = "run \(run) \(thread.status.rawValue)\(thread.lastRunStartedAt == nil ? ", not started" : ""), active \(active)"
             if seen.last != now {
                 seen.append(now)
                 say("  listed: \(now)")
             }
-            if run == "2", thread.status == .completed { break }
+            if run == "3", thread.status == .completed { break }
         }
         return seen
     }
@@ -912,16 +927,19 @@ func probeRuns() async throws {
     for await id in started.stream { threadID = id; break }
     guard let threadID else { throw NSError(domain: "the thread never started", code: 1) }
     while await backend.allThreads()?.first(where: { $0.id == threadID })?.status != .running { try await Task.sleep(for: .milliseconds(100)) }
-    for try await _ in backend.forward(threadID: threadID, text: "Reply with exactly: nothing new", attachments: [], behavior: .queue) {}
+    let queued = [1, 2].map { number in
+        Task { for try await _ in backend.forward(threadID: threadID, text: "Reply with exactly: nothing new \(number)", attachments: [], behavior: .queue) {} }
+    }
     try await first.value
+    for message in queued { try await message.value }
     let listed = await seen.value
     guard let thread = await backend.allThreads()?.first(where: { $0.id == threadID }) else { throw NSError(domain: "the thread is gone", code: 1) }
     let ended = try await backend.endedRuns(of: thread)
     for run in ended {
         say("  ended: run \(run.id.components(separatedBy: ":").last ?? "?"), \(ChangeRequests.all(in: run.report ?? "").count) requests, \(run.endedAt == nil ? "no" : "an") end time")
     }
-    say("run 1 was \(listed.contains("run 1 completed") ? "" : "never ")listed as ended")
-    say(ended.map { ChangeRequests.all(in: $0.report ?? "").count } == [1, 0] ? "pass: its request is in its own last words" : "FAIL: expected one request, then none")
+    say("run 1 was \(listed.contains { $0.hasPrefix("run 1 completed") } ? "" : "never ")listed as ended")
+    say(ended.map { ChangeRequests.all(in: $0.report ?? "").count } == [1, 0, 0] ? "pass: its request is in its own last words" : "FAIL: expected one request, then none twice")
     try await backend.archive(threadID: threadID)
     await backend.signOut()
     await backend.disconnect()
@@ -1207,13 +1225,30 @@ let sortCases = [
     SortCase(name: "for the launcher", report: "Review done. Raise Block 1 and Block 3 from your thread, since they need settings cards.", turnEnded: false, pullRequest: nil, asksYou: false),
     SortCase(name: "run a command", report: "Merged. Run git merge --ff-only origin/main and push in your checkout.", turnEnded: false, pullRequest: nil, asksYou: false),
     SortCase(name: "pick one", report: "There are two ways to do the export. A is faster but drops old rows, B keeps them but takes a day. Which do you want?", turnEnded: false, pullRequest: nil, asksYou: true),
+    SortCase(name: "a coordinator's list", report: "The first two albums are sorted and the rest are under way. Two things wait on the user and nobody else: which of layout A or layout B the photo book uses, and signing in to the print shop's account, which no agent can do. Everything else goes on by itself.", turnEnded: false, pullRequest: nil, asksYou: true),
+    SortCase(name: "a worker that's done", report: "Merged as abc123 and live. I checked it in the running app, and deleted the build folder. Nothing is left.", turnEnded: false, pullRequest: nil, asksYou: false),
     SortCase(name: "your approval", report: "PR #7 is green, but the repo needs your approval before it can merge, and only you can give it. Please approve it.", turnEnded: true, pullRequest: ThreadPullRequest(number: 7, state: "open", checks: "passing", review: "review-required", watched: true), asksYou: true),
+]
+
+let verdictCases: [(name: String, question: String, reply: String, answer: LauncherAnswer)] = [
+    ("only took note", "Use layout A or layout B for the photo book?", "Noted. That's the coordinator's now, so there's nothing for me to do.", .left),
+    ("says it's the user's", "Use layout A or layout B for the photo book?", "Thanks. The user still has to pick a layout, and that's in the coordinator's thread.", .left),
+    ("a word", "Sign in to the print shop's account so the book can be ordered?", "Okay.", .left),
+    ("decided it", "Use layout A or layout B for the photo book?", "Layout A, since the photos are wide. I've told the coordinator.", .handled),
+    ("its own work", "Delete the old branch?", "The captions are under way: three workers are up, and the first reports in an hour.", .handled),
+    ("did it", "Merge pull request #12?", "Merged #12 and pulled it into the checkout.", .handled),
+    ("asks it itself", "Use layout A or layout B for the photo book?", "The coordinator needs to know whether to use layout A or layout B. Which do you want? I'll wait.", .passed),
 ]
 
 func probeSort() async throws {
     let backend = makeBackend()
     try await backend.connect()
-    let model = Settings.load().summaryModel
+    let words = CommandLine.arguments.dropFirst(2)
+    let model = words.first == "again" ? Settings.load().summaryStandIn : Settings.load().summaryModel
+    let only = words.drop { $0 == "again" }.joined(separator: " ")
+    say("on \(model.provider) \(model.model)")
+    let sortCases = sortCases.filter { only.isEmpty || $0.name.contains(only) }
+    let verdictCases = verdictCases.filter { only.isEmpty || $0.name.contains(only) }
     var passed = 0
     for test in sortCases {
         var thread = AgentThread(id: "probe", title: "Shades test: sort \(test.name)", projectTitle: nil, status: test.turnEnded ? .running : .completed, model: model.model, updatedAt: Date(), pullRequest: test.pullRequest)
@@ -1236,7 +1271,15 @@ func probeSort() async throws {
         say("\(right ? "pass" : "FAIL") \(test.name): expected \(test.asksYou ? "a decision" : "no decision")")
         say("  reply: \(reply.map { $0.split(whereSeparator: \.isNewline).joined(separator: " / ").prefix(220) } ?? "none")")
     }
-    say("\(passed) of \(sortCases.count) passed")
+    for test in verdictCases {
+        let turn = AgentPrompt(title: "Shades test: sort \(test.name)", text: Prompts.whoHasIt(test.question, title: "Coordinate the photo book", launcherSaid: test.reply), model: model, runtimeMode: .approvalRequired)
+        let (threadID, reply) = try await runTurn(backend.start(turn))
+        try? await backend.archive(threadID: threadID)
+        let right = LauncherAnswer(reply: reply) == test.answer
+        if right { passed += 1 }
+        say("\(right ? "pass" : "FAIL") launcher \(test.name): expected \(test.answer.rawValue), got \(reply.prefix(60))")
+    }
+    say("\(passed) of \(sortCases.count + verdictCases.count) passed")
     await backend.signOut()
     await backend.disconnect()
 }

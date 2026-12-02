@@ -3,80 +3,151 @@ import ShadesCore
 
 extension AppController {
     static let summaryTimeout: TimeInterval = 25
+    private static let sortAgainAfter: TimeInterval = 600
     private static let summaryTitle = "Shades summary:"
 
-    func reportOn(_ thread: AgentThread, failed: Bool) {
-        reportTask = Task {
-            var unread = false
-            defer {
-                filing.remove(thread.id)
-                if !unread { fileOwedReports() }
-            }
-            try? await Task.sleep(nanoseconds: UInt64(reportDelay * 1_000_000_000))
-            let toInbox = filing.contains(thread.id)
-            if await carriesOn(after: thread) {
-                if toInbox {
-                    inbox.skip(thread)
-                    keepInbox()
-                }
-                return
-            }
-            let current = latestThreads.first { $0.id == thread.id } ?? thread
-            if current.status.isActive && !current.turnEnded { return }
+    private enum Reading {
+        case stillGoing, dealtWith, later
+    }
 
-            let done = !current.turnEnded
-            let wasRead = toInbox ? nil : readRuns[thread.id].flatMap { $0.run == current.lastRunID ? $0.done : nil }
-            if wasRead == true || wasRead == false && !done { return }
-            if !toInbox, let run = current.lastRunID { readRuns[thread.id] = (run, done) }
-            let firstRead = wasRead == nil
-            let report: String?
-            var readFailed = false
-            do {
-                report = try await backend.report(threadID: thread.id, run: toInbox ? current.lastRunID : nil)
-            } catch {
-                unread = toInbox
-                if toInbox { return }
-                report = nil
-                readFailed = true
+    func reportOn(_ thread: AgentThread, aloud: Bool = true) {
+        let earlier = reading[thread.id]
+        readers[thread.id, default: 0] += 1
+        let task = Task {
+            try? await Task.sleep(nanoseconds: UInt64(reportDelay * 1_000_000_000))
+            await earlier?.value
+            let carriedOn = await carriesOn(after: thread)
+            let current = latestThreads.first { $0.id == thread.id } ?? thread
+            let outcome: Reading = carriedOn ? .later : current.isOver ? await read(current, aloud: aloud) : .stillGoing
+            filing.remove(thread.id)
+            readers[thread.id] = readers[thread.id].flatMap { $0 > 1 ? $0 - 1 : nil }
+            if outcome == .dealtWith, inbox.owes(current), kitten(of: current) != nil {
+                inbox.skip(current)
+                keepInbox()
             }
-            let heardBy: ReportAudience = readFailed ? .you : await audience(of: current)
-            var handedOver = heardBy == .nobody
-            if case .thread(let asker) = heardBy {
-                handedOver = toInbox || firstRead ? await tell(asker, about: current, report: report) : true
-            }
-            if handedOver {
-                if toInbox {
-                    inbox.skip(current)
-                    keepInbox()
-                }
-                return
-            }
-            let link = report.flatMap(ReportDigest.linkedThreadID(in:)).flatMap { $0 == thread.id ? nil : $0 }
-            if toInbox {
-                await file(report, of: current, failed: current.status == .failed, startedAnother: link)
-                return
-            }
-            if !failed, firstRead, dispatchers.contains(thread.id), !inbox.wasCorrected(thread.id), let link {
-                passedOn(thread, to: link)
-                return
-            }
-            let kitten = kitten(of: thread)
-            let readable = readable(report)
-            var sorted: SortedReport?
-            if !failed, firstRead, kitten != nil, let readable, readable.contains(where: { !$0.isWhitespace }) {
-                sorted = await self.sorted(readable, of: current)
-            }
-            if let decision = sorted?.decision { flag(decision, of: current, report: report) }
-            guard done, mayPopUp(.thread(thread.id)) else { return }
-            let words = await words(for: readable, of: thread, failed: failed, sorted: sorted)
-            post(
-                caption: failed ? CatWords.failedCaption(thread) : CatWords.finishedCaption(thread, kitten: kitten),
-                text: words,
-                threadID: thread.id,
-                unasked: true
-            )
-            if !failed, sorted?.decision == nil { notifyFinished(thread, by: kitten) }
+            let hasMovedOn = latestThreads.first { $0.id == thread.id }.map(RunLook.init) != RunLook(carriedOn ? thread : current)
+            if outcome != .later || hasMovedOn { fileOwedReports() }
+            raiseWhatNobodyTookUp()
         }
+        reading[thread.id] = task
+        reportTask = task
+    }
+
+    private func read(_ current: AgentThread, aloud: Bool) async -> Reading {
+        let toInbox = filing.contains(current.id)
+        let kitten = kitten(of: current)
+        let failed = current.status == .failed
+        let done = !current.turnEnded
+        let owed = kitten != nil && inbox.owes(current)
+        let wasRead = toInbox ? nil : readRuns[current.id].flatMap { $0.run == current.lastRunID ? $0.done : nil }
+        if !owed, wasRead == true || wasRead == false && !done { return .dealtWith }
+        let firstRead = owed || wasRead == nil && (kitten == nil || current.lastRunID == nil)
+
+        let latest: String?
+        var earlier: [EndedRun] = []
+        do {
+            async let ended = owed ? backend.endedRuns(of: current) : []
+            latest = try await backend.report(threadID: current.id, run: toInbox ? current.lastRunID : nil)
+            earlier = inbox.unreadRuns(in: try await ended, before: current, at: now())
+        } catch {
+            if aloud, !toInbox, done { await say(nil, of: current, by: kitten, sorted: nil) }
+            return kitten == nil ? .dealtWith : .later
+        }
+        if !toInbox, let run = current.lastRunID { readRuns[current.id] = (run, done) }
+
+        let heardBy = await audience(of: current)
+        let together = await passOn(earlier, unlessHeardBy: failed ? nil : heardBy, of: current)
+        let report = together.isEmpty ? latest : (together.compactMap(\.report) + [latest].compactMap { $0 }).joined(separator: "\n\n")
+        let answered = firstRead && inbox.isAskingYou(current.id) ? await wasOpenedByItsLauncher(current) : false
+        if firstRead, await handOver(report, of: current, to: heardBy, firstRun: together.first?.id) {
+            if answered { await askAgainOrStop(report, of: current) }
+            return .dealtWith
+        }
+        if !firstRead, heardBy != .you { return .dealtWith }
+        inbox.passUp(current.id, nil)
+
+        let link = report.flatMap(ReportDigest.linkedThreadID(in:)).flatMap { $0 == current.id ? nil : $0 }
+        if toInbox {
+            await file(report, of: current, failed: failed, startedAnother: link)
+            return .dealtWith
+        }
+        if !failed, firstRead, dispatchers.contains(current.id), !inbox.wasCorrected(current.id), let link {
+            passedOn(current, to: link)
+            return .dealtWith
+        }
+        let readable = readable(report)
+        let sorts = !failed && firstRead && kitten != nil && readable?.contains { !$0.isWhitespace } == true
+        let sorted = sorts ? await sort(readable, of: current, failed: false) : nil
+        if let decision = sorted?.decision {
+            flag(decision, of: current, report: report)
+        } else if answered, sorted != nil {
+            stopAsking(current)
+        }
+        if aloud, done { await say(readable, of: current, by: kitten, sorted: sorted) }
+        guard sorts, sorted == nil, current.lastRunID != nil else { return .dealtWith }
+        sortAgainAt[current.id] = now().addingTimeInterval(Self.sortAgainAfter)
+        return .later
+    }
+
+    private func say(_ report: String?, of thread: AgentThread, by kitten: Kitten?, sorted: SortedReport?) async {
+        guard mayPopUp(.thread(thread.id)) else { return }
+        let failed = thread.status == .failed
+        let words = await words(for: report, of: thread, failed: failed, sorted: sorted)
+        post(
+            caption: failed ? CatWords.failedCaption(thread) : CatWords.finishedCaption(thread, kitten: kitten),
+            text: words,
+            threadID: thread.id,
+            unasked: true
+        )
+        if !failed, sorted?.decision == nil { notifyFinished(thread, by: kitten) }
+    }
+
+    private func passOn(_ earlier: [EndedRun], unlessHeardBy listener: ReportAudience?, of thread: AgentThread) async -> [EndedRun] {
+        var together: [EndedRun] = []
+        for run in earlier where run.report != nil {
+            let ran = thread.asOf(run)
+            let heardBy = await audience(of: ran)
+            if heardBy == listener {
+                together.append(run)
+            } else if await !handOver(run.report, of: ran, to: heardBy, firstRun: nil) {
+                let sorted = await sort(readable(run.report), of: ran, failed: false) ?? SortedReport(decision: readable(run.report).map { ReportDigest.firstSentences(of: $0) })
+                if let decision = sorted.decision { flag(decision, of: ran, report: run.report) }
+            }
+            if together.isEmpty { inbox.skip(ran) }
+        }
+        return together
+    }
+
+    private func handOver(_ report: String?, of thread: AgentThread, to heardBy: ReportAudience, firstRun: String?) async -> Bool {
+        let listener: String
+        switch heardBy {
+        case .you: return false
+        case .nobody: return true
+        case .launcher(let id), .asker(let id): listener = id
+        }
+        guard let toldAt = await tell(listener, about: thread, report: report) else { return false }
+        guard !thread.isDelegated, let run = thread.lastRunID, await launcher(of: thread) == listener else { return true }
+        let waiting = inbox.passedUp[thread.id].flatMap { $0.launcher == listener && heardBy == .launcher(listener) ? $0.firstRun : nil }
+        inbox.passUp(thread.id, PassedUp(firstRun: waiting ?? firstRun ?? run, launcher: listener, at: toldAt))
+        keepInbox()
+        return true
+    }
+
+    private func wasOpenedByItsLauncher(_ thread: AgentThread) async -> Bool {
+        guard let launcher = await launcher(of: thread), let said = await backend.exchanges(threadID: thread.id) else { return false }
+        return said.first { $0.opensRun == thread.lastRunID }?.asker == .agent(threadID: launcher)
+    }
+
+    private func askAgainOrStop(_ report: String?, of thread: AgentThread) async {
+        guard let sorted = await sort(readable(report), of: thread, failed: false) else { return }
+        if let decision = sorted.decision { return flag(decision, of: thread, report: report) }
+        stopAsking(thread)
+    }
+
+    private func stopAsking(_ thread: AgentThread) {
+        inbox.stoppedAsking(thread.id, at: now())
+        keepInbox()
+        inboxChanged()
     }
 
     func kitten(of thread: AgentThread) -> Kitten? {
@@ -89,7 +160,8 @@ extension AppController {
 
     enum ReportAudience: Equatable {
         case you, nobody
-        case thread(String)
+        case launcher(String)
+        case asker(String)
     }
 
     func audience(of thread: AgentThread) async -> ReportAudience {
@@ -108,7 +180,7 @@ extension AppController {
                 }
             }
             let heardBy = await owner(of: thread, said: said)
-            return heardBy == .thread(from) ? .nobody : heardBy
+            return heardBy == .launcher(from) ? .nobody : heardBy
         }
         switch opener.asker {
         case .you, .schedule:
@@ -125,7 +197,7 @@ extension AppController {
                 case nil: return .you
                 case .theirs?:
                     guard !isForYou(sender), await isClearOfScreenlessKittens(threadID: sender) else { return .you }
-                    return .thread(sender)
+                    return .asker(sender)
                 }
             }
         default:
@@ -134,8 +206,8 @@ extension AppController {
     }
 
     private func owner(of thread: AgentThread, said: [Exchange]) async -> ReportAudience {
-        if said.contains(where: { $0.asker == .you && !$0.isTheKittyLittersOwnNote }) { return .you }
-        return await ownLauncher(of: thread).map(ReportAudience.thread) ?? .you
+        if inbox.isAskingYou(thread.id) || said.contains(where: { $0.asker == .you && !$0.isTheKittyLittersOwnNote }) { return .you }
+        return await ownLauncher(of: thread).map(ReportAudience.launcher) ?? .you
     }
 
     private enum Contact {
@@ -197,21 +269,22 @@ extension AppController {
         return launchers[thread.id] == nil ? .unknown : .agent
     }
 
-    private func tell(_ asker: String, about thread: AgentThread, report: String?) async -> Bool {
-        if thread.isDelegated { return true }
-        if let started = thread.lastRunStartedAt, let said = await backend.exchanges(threadID: asker),
-           said.contains(where: { $0.asker == .agent(threadID: thread.id) && $0.askedAt >= started }) {
-            return true
+    private func tell(_ listener: String, about thread: AgentThread, report: String?) async -> Date? {
+        if thread.isDelegated { return now() }
+        if let started = thread.lastRunStartedAt, let said = await backend.exchanges(threadID: listener),
+           let heard = said.last(where: { $0.asker == .agent(threadID: thread.id) && $0.askedAt >= started }) {
+            return heard.askedAt
         }
-        guard relayLimit.allows(thread.id, asker, at: now()) else { return false }
-        inbox.appWillWrite(to: asker, at: now())
+        guard relayLimit.allows(thread.id, listener, at: now()) else { return nil }
+        let toldAt = now()
+        inbox.appWillWrite(to: listener, at: toldAt)
         do {
-            try await backend.deliver(threadID: asker, text: Prompts.launchedReport(readable(report), of: thread))
-            relayLimit.record(thread.id, asker, at: now())
-            return true
+            try await backend.deliver(threadID: listener, text: Prompts.launchedReport(readable(report), of: thread))
+            relayLimit.record(thread.id, listener, at: now())
+            return toldAt
         } catch {
-            inbox.appDidntWrite(to: asker)
-            return false
+            inbox.appDidntWrite(to: listener)
+            return nil
         }
     }
 

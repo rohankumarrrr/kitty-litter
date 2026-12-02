@@ -163,7 +163,8 @@ struct T3ThreadList {
                     lastMessageAt: thread.latestUserMessageAt,
                     provider: thread.providerInstanceId ?? thread.modelSelection.instanceId,
                     stoppedByUsageLimit: thread.status == "failed" && thread.lastErrorClass == "usage_limit",
-                    usageLimitResetAt: thread.usageLimitResetAt
+                    usageLimitResetAt: thread.usageLimitResetAt,
+                    activeRunID: thread.activeRunId
                 )
             }
             .sorted { ($0.updatedAt, $0.id) > ($1.updatedAt, $1.id) }

@@ -63,9 +63,9 @@ probe-t3 steer                           # steers a running turn on Codex and Cl
 probe-t3 limit                           # a throwaway T3 whose Claude only says it's on its limit, and what T3 makes of carrying that on
 probe-t3 carry-on                        # a turn on Claude, which you stop in T3, carried on by Gemini twice at once, then back on Claude
 probe-t3 report <thread>                 # how fast a thread's last report can be read, and how long it is
-probe-t3 runs                            # a test thread with a message queued behind its first run, what T3 lists meanwhile, and what each run asked for
+probe-t3 runs [<thread>]                 # a test thread with two messages queued behind its first run, what T3 lists meanwhile, and what each run asked for, or how fast a thread's runs can be read
 probe-t3 router                          # what the router decides for made-up kittens and sessions, and nothing past that
-probe-t3 sort                            # the real summary model sorting seven made-up reports, five of them the kind that never wait on you, and archives each
+probe-t3 sort [again] [<words>]          # the real summary model sorting nine made-up reports, six of them the kind that never wait on you, then saying what a launcher did with seven made-up questions, and archives each. `again` uses the model that gets the second try, and words pick the cases whose name has them
 
 probe-t3 search <words>                  # how many threads T3's search names for those words, and how fast
 probe-t3 routines                        # how many of T3's scheduled tasks are on, run at a set time, or have no thread, and never their titles

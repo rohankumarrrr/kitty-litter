@@ -113,8 +113,8 @@ extension AppController {
         return entries
     }
 
-    func lookInto(_ prompt: String, about subject: String) async -> String? {
-        let model = settings.quickModel
+    func lookInto(_ prompt: String, about subject: String, by model: ModelChoice? = nil) async -> String? {
+        let model = model ?? settings.quickModel
         let said = await firstOf(seconds: reviewTimeout) { [self] () -> String? in
             guard let projectID = try? await routerProjectID(for: model) else { return nil }
             return await summarize(AgentPrompt(

@@ -245,7 +245,12 @@ final class ScreenBoundaryTests: XCTestCase {
         for (name, world) in [("summary", summed), ("sorting", sorted)] {
             let reading = world.sends.filter { Self.carriesScreen($0.prompt) }
             XCTAssertFalse(reading.isEmpty, "\(name) never read the report")
+            if name == "sorting" { XCTAssertTrue(reading.contains { $0.prompt.model.isClaude }, "the stand-in never read it, so this can't tell where it runs") }
             for send in reading {
+                guard !send.prompt.model.isClaude else {
+                    XCTAssertEqual(send.place, .router, "the stand-in for the \(name) ran in \(send.place), where it has T3's tools")
+                    continue
+                }
                 XCTExpectFailure("An access gap this check found: summaries and inbox sorting start in T3's scratch folder, where T3 allows its tools. See the screen-boundary skill.") {
                     XCTAssertEqual(send.place, .router, "the \(name) ran in \(send.place), where it has T3's tools")
                 }

@@ -2,13 +2,15 @@ import Foundation
 
 public struct RunLook: Hashable, Sendable {
     private let run: String?
+    private let activeRun: String?
     private let startedAt: Date?
     private let isOver: Bool
 
     public init(_ thread: AgentThread) {
         run = thread.lastRunID
+        activeRun = thread.activeRunID
         startedAt = thread.lastRunStartedAt
-        isOver = !thread.status.isActive || thread.turnEnded
+        isOver = thread.isOver
     }
 }
 

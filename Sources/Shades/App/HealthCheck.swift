@@ -48,13 +48,18 @@ struct HealthFacts: Equatable {
     var inboxSaves = true
     var waitingLeft = 0
     var waitingLeftWithoutYou = 0
-    var missedAsks: [String] = []
+    var missedAsks = MissedAsks()
     var t3GivesRunIDs = true
     var shortcutsTaken: [String] = []
     var otherCopies: [Int32] = []
     var phoneNeedsPairingAgain = false
     var lockdownKittenGone = false
     var shownName: String?
+}
+
+struct MissedAsks: Equatable {
+    var requests: [String] = []
+    var unread: [String] = []
 }
 
 struct ClaudeFallbackStatus: Equatable, Sendable {
@@ -227,12 +232,7 @@ enum HealthCheck {
             fix: "Check that I can write to my folder in Application Support."
         ))
         results.append(waitingFinding(facts))
-        results.append(facts.missedAsks.isEmpty ? .good(asks) : HealthFinding(
-            check: asks,
-            ok: false,
-            problem: "\(quoted(facts.missedAsks)) asked you for something, and I never showed you.",
-            fix: "I've gone back for it, so look in Waiting on you. Then ask Clawde how I missed it."
-        ))
+        results.append(asksFinding(facts.missedAsks))
         results.append(facts.t3GivesRunIDs ? .good("T3 run IDs") : HealthFinding(
             check: "T3 run IDs",
             ok: false,
@@ -364,6 +364,21 @@ enum HealthCheck {
             ok: false,
             problem: "\(withoutYou) of the \(all) things that left Waiting on you this week went with no answer from you, so it's asking you about things that sort themselves out.",
             fix: "Ask Clawde to read \(WaitingRecord.fileName), next to inbox.json, which says where each one came from and how it left."
+        )
+    }
+
+    private static func asksFinding(_ missed: MissedAsks) -> HealthFinding {
+        var problems: [String] = []
+        if !missed.requests.isEmpty { problems.append("\(quoted(missed.requests)) asked you for something, and I never showed you.") }
+        if !missed.unread.isEmpty { problems.append("I haven't managed to read what \(quoted(missed.unread)) last said, so I can't tell what's waiting on you there.") }
+        guard !problems.isEmpty else { return .good(asks) }
+        return HealthFinding(
+            check: asks,
+            ok: false,
+            problem: problems.joined(separator: " "),
+            fix: missed.requests.isEmpty
+                ? "I'll keep trying. Until then, look there yourself."
+                : "I've gone back for it, so look in Waiting on you. Then ask Clawde how I missed it."
         )
     }
 

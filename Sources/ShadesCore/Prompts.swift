@@ -275,13 +275,28 @@ public enum Prompts {
         What The Kitty Litter knows about the thread from T3, not from the report: \(threadFacts(thread))
 
         \(shippedMarker) What's now done and live, in one short sentence. Work waiting on a review, a merge or their say-so hasn't shipped.
-        \(decisionMarker) Only what waits on them and nobody else, and the least they need for it, in at most 3 short sentences, with the options if given: a choice only they can make, something only they can do, such as signing in, or their yes before the agent acts. Nothing that waits on CI, on a review by anyone else, on another agent or thread, on a merge or install the agent does itself, or on a conflict it will sort out, and nothing an agent could do instead, such as running a command, merging, fast-forwarding a checkout or raising a settings request. A pull request counts only when the report says it waits on their own approval. A request it made that they see as its own card isn't one, since that card already asks them. An idea or offer nothing waits on is a NOTE.
+        \(decisionMarker) Only what waits on them and nobody else, and the least they need for it, in at most 3 short sentences, with the options if given: a choice only they can make, something only they can do, such as signing in, or their yes before the agent acts. Nothing that waits on CI, on a review by anyone else, on another agent or thread, on a merge or install the agent does itself, or on a conflict it will sort out, and nothing an agent could do instead, such as running a command, merging, fast-forwarding a checkout or raising a settings request. A pull request counts only when the report says it waits on their own approval and nothing else, so never while its checks are still running. A request it made that they see as its own card isn't one, since that card already asks them. An idea or offer nothing waits on is a NOTE.
         \(passedMarker) yes, only if all it did was start another thread to do the work, with nothing else to tell them.
         \(noteMarker) Anything else, such as an answer to something they asked or an idea nothing waits on, in at most 3 short sentences. Only when none of the others apply.
 
         Write to them directly. Plain text only, with no markdown, no preamble and no mention of "the report" or "the agent". Don't use any tools.
 
         \(reportBlock(keepingBothEnds(report), title: thread.title, doing: "sort"))
+        """
+    }
+
+    public static func whoHasIt(_ question: String, title: String, launcherSaid reply: String) -> String {
+        """
+        An AI coding agent ended its turn with something that waits on the user. Its last words went to the agent that started it, \
+        which has read them and ended its own turn since. Work out what that agent did with it, and reply with one word and nothing else:
+
+        \(LauncherAnswer.handled.rawValue) if it answered it, decided it, took it on or said it's settled, or if its words are about its own work and never mention it.
+        \(LauncherAnswer.passed.rawValue) if it asks the same thing itself, of the user or of whoever started it, and waits for the answer.
+        \(LauncherAnswer.left.rawValue) if it only took note of it, said it's for someone else, or said the user still has to answer without asking them.
+
+        Don't use any tools.
+
+        \(reportBlock("What waits on the user: \(question)\n\nWhat the agent that started it said: \(keepingBothEnds(reply))", title: title, doing: "read"))
         """
     }
 

@@ -238,8 +238,20 @@ public struct AgentThread: Identifiable, Sendable, Hashable {
         return visited >= ended
     }
     public var lastRunID: String?
+    public var activeRunID: String?
     public var lastRunEndedAt: Date?
     public var lastVisitedAt: Date?
+    public var isOver: Bool { !status.isActive || turnEnded }
+
+    public func asOf(_ run: EndedRun) -> AgentThread {
+        var thread = self
+        thread.status = .completed
+        thread.turnEnded = false
+        thread.lastRunID = run.id
+        thread.lastRunStartedAt = run.startedAt
+        thread.lastRunEndedAt = run.endedAt
+        return thread
+    }
 
     public init(
         id: String,
@@ -267,7 +279,8 @@ public struct AgentThread: Identifiable, Sendable, Hashable {
         lastMessageAt: Date? = nil,
         provider: String? = nil,
         stoppedByUsageLimit: Bool = false,
-        usageLimitResetAt: Date? = nil
+        usageLimitResetAt: Date? = nil,
+        activeRunID: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -279,6 +292,7 @@ public struct AgentThread: Identifiable, Sendable, Hashable {
         self.model = model
         self.provider = provider
         self.stoppedByUsageLimit = stoppedByUsageLimit
+        self.activeRunID = activeRunID
         self.usageLimitResetAt = usageLimitResetAt
         self.updatedAt = updatedAt
         self.pendingApprovals = pendingApprovals
@@ -358,11 +372,13 @@ public struct ExchangeFile: Sendable, Equatable {
 public struct EndedRun: Sendable, Equatable, Identifiable {
     public var id: String
     public var report: String?
+    public var startedAt: Date?
     public var endedAt: Date?
 
-    public init(id: String, report: String?, endedAt: Date?) {
+    public init(id: String, report: String?, startedAt: Date? = nil, endedAt: Date?) {
         self.id = id
         self.report = report
+        self.startedAt = startedAt
         self.endedAt = endedAt
     }
 }

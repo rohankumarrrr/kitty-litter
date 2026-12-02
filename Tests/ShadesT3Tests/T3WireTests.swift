@@ -130,7 +130,7 @@ final class T3WireTests: XCTestCase {
           {"id":"a2","type":"assistant_message","status":"completed","runId":"r2","text":"Asking","startedAt":"2026-12-01T20:05:00.000Z"}]}
         """#
         let projection = try T3Wire.decoder().decode(T3Wire.Projection.self, from: Data(json.utf8))
-        XCTAssertEqual(T3Wire.endedRuns(in: projection), [EndedRun(id: "r2", report: "Asking", endedAt: nil)], "what it asked you for would become two cards")
+        XCTAssertEqual(T3Wire.endedRuns(in: projection), [EndedRun(id: "r1", report: nil, endedAt: nil), EndedRun(id: "r2", report: "Asking", endedAt: nil)], "what it asked you for would become two cards")
     }
 
     func testMessagesGoOutAsTheUser() throws {
@@ -448,5 +448,23 @@ extension T3WireTests {
         XCTAssertNil(T3Project.onlyProject(in: [steve, purrcy, cali], forRepository: "github.com/someone/kittens"), "two kittens kept in one repository can't be told apart by it, so neither is matched")
         XCTAssertEqual(T3Project.onlyProject(in: [steve, purrcy, cali], forRepository: "github.com/someone/kitten-cali")?.id, "cali")
         XCTAssertNil(T3Project.onlyProject(in: [plain], forRepository: "github.com/someone/kittens"))
+    }
+
+    func testEveryEndedRunComesInOrderWithItsOwnLastWordsAndOnlyACompletedOneHasAny() throws {
+        let runs = [("r3", "failed", 3), ("r1", "completed", 1), ("r2", "interrupted", 2), ("r4", "completed", 4), ("r5", "running", 5), ("r6", "queued", 6)].map {
+            #"{"id":"\#($0.0)","userMessageId":"m","status":"\#($0.1)","ordinal":\#($0.2),"startedAt":"2026-11-05T04:0\#($0.2):00.000Z","completedAt":"2026-11-05T05:0\#($0.2):00.000Z"}"#
+        }
+        func said(_ id: String, _ run: String, _ text: String, parent: String = "null", second: Int) -> String {
+            #"{"id":"\#(id)","type":"assistant_message","status":"completed","runId":"\#(run)","parentItemId":\#(parent),"text":"\#(text)","startedAt":"2026-11-05T04:00:0\#(second).000Z"}"#
+        }
+        let items = [
+            said("a", "r1", "Starting.", second: 1), said("b", "r1", "Done with one.", second: 2), said("c:thinking:0", "r1", "Hm.", second: 3),
+            said("d", "r1", "A reviewer's words.", parent: #""sub""#, second: 4), said("e", "r2", "Halfway", second: 5), said("f", "r3", "Nearly", second: 6), said("g", "r5", "Working", second: 7),
+        ]
+        let json = #"{"thread":{"title":"T"},"runs":[\#(runs.joined(separator: ","))],"turnItems":[\#(items.joined(separator: ","))]}"#
+        let ended = T3Wire.endedRuns(in: try T3Wire.decoder().decode(T3Wire.Projection.self, from: Data(json.utf8)))
+        XCTAssertEqual(ended.map(\.id), ["r1", "r2", "r3", "r4"])
+        XCTAssertEqual(ended.map(\.report), ["Done with one.", nil, nil, nil])
+        XCTAssertEqual(ended.first?.endedAt, T3Wire.parseDate("2026-11-05T05:01:00.000Z"))
     }
 }
