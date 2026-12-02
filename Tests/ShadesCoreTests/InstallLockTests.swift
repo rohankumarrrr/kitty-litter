@@ -40,8 +40,12 @@ final class InstallLockTests: XCTestCase {
         try write(try String(contentsOf: scripts.appendingPathComponent("signing.sh"), encoding: .utf8), to: copies.appendingPathComponent("signing.sh"))
         try write("""
             #!/bin/zsh
+            print -r -- $$ > "$STANDIN/builder"
             print -r -- "$BUILD" >> "$STANDIN/built"
-            until [[ -e "$STANDIN/go" ]]; do sleep 0.05; done
+            until [[ -e "$STANDIN/go" ]]; do
+              [[ -d "$STANDIN" ]] && kill -0 "$TESTER" 2>/dev/null || exit 1
+              sleep 0.05
+            done
             mkdir -p "$1/Shades.app"
             print -nr -- "$BUILD" > "$1/Shades.app/build"
             """, to: copies.appendingPathComponent("bundle.sh"))
@@ -54,7 +58,7 @@ final class InstallLockTests: XCTestCase {
                 print pulled
                 if [[ -e "$STANDIN/pause-after-pull" ]]; then
                   s="$STANDIN/scripts/install.sh"
-                  { print '#!/bin/zsh'; print "[[ \$\$ == $PPID ]] && { touch \"\$STANDIN/paused\"; until [[ -e \"\$STANDIN/go-on\" ]]; do sleep 0.05; done; }"; tail -n +2 "$s" } > "$s.pulled"
+                  { print '#!/bin/zsh'; print "[[ \$\$ == $PPID ]] && { touch \"\$STANDIN/paused\"; until [[ -e \"\$STANDIN/go-on\" ]]; do kill -0 \$TESTER 2>/dev/null || exit 1; sleep 0.05; done; }"; tail -n +2 "$s" } > "$s.pulled"
                   chmod +x "$s.pulled"
                   mv "$s.pulled" "$s"
                 fi
@@ -89,6 +93,7 @@ final class InstallLockTests: XCTestCase {
         environment["TMPDIR"] = root.appendingPathComponent("tmp").path
         environment["ZDOTDIR"] = nil
         environment["STANDIN"] = root.path
+        environment["TESTER"] = "\(ProcessInfo.processInfo.processIdentifier)"
         environment["BUILD"] = build
         environment["SHADES_HEALTH_SECONDS"] = "5"
         run.process.environment = environment
@@ -187,6 +192,17 @@ final class InstallLockTests: XCTestCase {
         XCTAssertEqual(installed, "next")
         let left = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("tmp").path)
         XCTAssertEqual(left.count, 1, "the killed install's build folder is left in the test's own folder, where it's cleaned up")
+    }
+
+    func testAStandInBuildNeverOutlivesItsFolder() throws {
+        let killed = try start("killed")
+        XCTAssertTrue(waitUntil { built == ["killed"] })
+        let builder = try XCTUnwrap(Int32(read(root.appendingPathComponent("builder")).trimmingCharacters(in: .whitespacesAndNewlines)))
+        kill(killed.pid, SIGKILL)
+        XCTAssertTrue(waitUntil { !killed.process.isRunning })
+        XCTAssertEqual(kill(builder, 0), 0, "killing the install leaves its build going")
+        try FileManager.default.removeItem(at: root)
+        XCTAssertTrue(waitUntil { kill(builder, 0) != 0 }, "a build left waiting for a file in a folder that's gone starts 20 processes a second until the Mac restarts")
     }
 
     func testAnInstallStoppedJustAsAnotherTakesOverNamesTheOneThatDid() throws {
