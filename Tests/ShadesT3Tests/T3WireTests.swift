@@ -105,6 +105,18 @@ final class T3WireTests: XCTestCase {
         XCTAssertNil(json["runtimeMode"], "the thread stays in the mode it's in")
     }
 
+    func testARunTheLimitStoppedHasNoLastWordsAndTheOneThatCarriedItOnHasItsOwn() throws {
+        let json = #"""
+        {"thread":{"title":"Work"},
+         "runs":[{"id":"r1","userMessageId":"m1","status":"failed","ordinal":1},{"id":"r2","userMessageId":"shades-carry-on:r1","status":"completed","ordinal":2}],
+         "turnItems":[
+          {"id":"a1","type":"assistant_message","status":"completed","runId":"r1","text":"Asking, then stopped","startedAt":"2026-12-01T20:00:00.000Z"},
+          {"id":"a2","type":"assistant_message","status":"completed","runId":"r2","text":"Asking","startedAt":"2026-12-01T20:05:00.000Z"}]}
+        """#
+        let projection = try T3Wire.decoder().decode(T3Wire.Projection.self, from: Data(json.utf8))
+        XCTAssertEqual(T3Wire.endedRuns(in: projection), [EndedRun(id: "r2", report: "Asking", endedAt: nil)], "what it asked you for would become two cards")
+    }
+
     func testMessagesGoOutAsTheUser() throws {
         let message = T3Wire.DispatchMessage(commandId: "c", threadId: "t", messageId: "m", text: "hi", attachments: [], modelSelection: nil)
         XCTAssertEqual(try decoded(T3Wire.encode(message))["createdBy"] as? String, "user")

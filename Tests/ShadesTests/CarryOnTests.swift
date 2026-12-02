@@ -192,6 +192,27 @@ final class CarryOnTests: XCTestCase {
         XCTAssertEqual(controller.inbox.entries.map(\.text), ["The build works."])
     }
 
+    func testWhatCarriedOnWorkAsksYouForBecomesOneCardAndOneReportHoweverOftenTheListIsRead() async {
+        let asks = "Ready.\n\n```shades-request\n{\"ask\": \"Merge #1.\"}\n```"
+        backend.replyTo = { $0.text.hasPrefix("Below is the final report") ? [.finished(fullText: "NOTE: Ready.")] : nil }
+        backend.runReports = ["run-1": "Error: Claude usage limit reached.\n\n\(asks)", "run-2": asks]
+        backend.runs["w"] = []
+        _ = await stop()
+        for _ in 0..<2 { controller.threadsChanged([thread(run: 1, .failed, stopped: true)]) }
+        controller.threadsChanged([thread(run: 2, .running, on: .fallback)])
+        backend.runs["w"] = [EndedRun(id: "run-2", report: asks, endedAt: clock)]
+        let last = thread(run: 2, .completed, on: .fallback)
+        for _ in 0..<2 { controller.threadsChanged([last]) }
+        await until { !self.controller.inbox.owes(last) && self.controller.filing.isEmpty && self.controller.inbox.entries.contains { $0.ask != nil } }
+        clock = resetAt.addingTimeInterval(1)
+        controller.threadsChanged([last])
+        controller.threadsChanged([thread(run: 2, .completed)])
+        for task in controller.changeFiling.values { await task.value }
+
+        XCTAssertEqual(controller.inbox.entries.compactMap(\.ask?.ask), ["Merge #1."])
+        XCTAssertEqual(controller.inbox.entries.filter { $0.ask == nil }.map(\.text), ["Ready."])
+    }
+
     func testWorkT3WontCarryOnIsReportedAsStoppedAndNotAskedForAgain() async {
         backend.refusesCarryOns = true
         backend.runReports = ["run-1": "Error: Claude usage limit reached."]
