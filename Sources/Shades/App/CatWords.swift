@@ -303,6 +303,8 @@ enum CatWords {
     static func notSetUp(_ kitten: Kitten) -> String {
         "\(kitten.name) isn't a T3 project yet. Add \(kitten.workspace) in T3 and try again."
     }
+    static let cantAllowYet = "I can't check that with T3 yet. Try Allow again in a moment."
+    static let allowNeedsYourWords = "An Allow can't answer that one. Reply in your own words instead."
     static let lostTheSession = "I lost track of which session that was for. Try asking again?"
     static let correctionCaption = "Your correction"
     static func correctionSent(to name: String) -> String { "\(name) has it." }

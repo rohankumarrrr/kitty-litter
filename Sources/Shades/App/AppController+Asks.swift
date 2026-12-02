@@ -2,30 +2,89 @@ import Foundation
 import ShadesCore
 
 extension AppController {
-    func readDecision(_ id: String, decision: String, of thread: AgentThread) {
-        guard let kitten = kitten(of: thread) else { return }
+    func readDecision(_ id: String, decision: String, report: String?, of thread: AgentThread) {
+        guard let asked = inbox.entries.first(where: { $0.id == id }), let kitten = kitten(of: thread),
+              let words = AllowableWords(decision: decision, report: report ?? "", among: loadKittens())
+        else { return }
         Task {
-            guard let reply = await lookInto(Prompts.readDecision(decision, by: kitten.name, task: thread.title), about: thread.title),
-                  let ask = AskRequest(readingDecision: reply), inbox.attach(ask, to: id)
+            guard await allowable(thread.id) == .yes,
+                  let reply = await lookInto(Prompts.readDecision(decision, by: kitten.name, task: thread.title), about: thread.title),
+                  let ask = AskRequest(reading: reply, of: words),
+                  await allowable(thread.id) == .yes, inbox.attach(ask, to: asked)
             else { return }
             keepInbox()
             inboxChanged()
         }
     }
 
+    private enum Allowable {
+        case yes, no, cantTell
+    }
+
+    private func allowable(_ threadID: String) async -> Allowable {
+        guard let thread = latestThreads.first(where: { $0.id == threadID }), ownersSeeTheScreen(of: thread) == .yes else {
+            return latestThreads.first { $0.id == threadID }.map(ownersSeeTheScreen(of:)) ?? .cantTell
+        }
+        let isClear = await isClearOfScreenlessKittens(thread)
+        return isClear ? ownersSeeTheScreen(of: thread) : .no
+    }
+
+    private func ownersSeeTheScreen(of thread: AgentThread) -> Allowable {
+        let owners = loadKittens().filter { KittenBoard.belongs(thread, to: $0) }
+        if owners.isEmpty { return .cantTell }
+        return owners.allSatisfy(\.seesScreen) ? .yes : .no
+    }
+
+    func takeBackReadingsOnlyYouCanAnswer() {
+        let taken = inbox.entries.filter { entry in
+            guard entry.ask?.readFromWords == true, let thread = latestThreads.first(where: { $0.id == entry.threadID }) else { return false }
+            return ownersSeeTheScreen(of: thread) == .no
+        }
+        takeBack(taken)
+    }
+
+    private func takeBack(_ readings: [InboxEntry]) {
+        guard !readings.isEmpty else { return }
+        for entry in readings { inbox.takeBackReading(of: entry.id) }
+        keepInbox()
+        inboxChanged()
+    }
+
+    func allowAsk(_ entry: InboxEntry) {
+        guard entry.ask?.readFromWords == true else { return answerAsk(entry, .allowed) }
+        forwardTask = Task {
+            switch await allowable(entry.threadID) {
+            case .cantTell:
+                say(CatWords.cantAllowYet)
+            case .no:
+                takeBack([entry])
+                say(CatWords.allowNeedsYourWords)
+            case .yes:
+                guard inbox.entries.contains(entry), let ask = entry.ask else { return }
+                takeAnswered(entry, .allowed)
+                await tell(entry.threadID, ask, .allowed)
+            }
+        }
+    }
+
     func answerAsk(_ entry: InboxEntry, _ outcome: Prompts.AskOutcome) {
         guard let ask = entry.ask else { return }
+        takeAnswered(entry, outcome)
+        forwardTask = Task { await tell(entry.threadID, ask, outcome) }
+    }
+
+    private func takeAnswered(_ entry: InboxEntry, _ outcome: Prompts.AskOutcome) {
         inbox.remove(entry.id, because: outcome == .denied ? .denied : .allowed, at: now())
         keepInbox()
         inboxChanged()
-        let text = Prompts.askAnswered(ask, outcome)
-        forwardTask = Task {
-            do {
-                inbox.appWillWrite(to: entry.threadID, at: now())
-                for try await _ in backend.forward(threadID: entry.threadID, text: text, attachments: [], behavior: .queue) {}
-            } catch {
-                say(CatWords.problem(error, while: .agents))
-            }
+    }
+
+    private func tell(_ threadID: String, _ ask: AskRequest, _ outcome: Prompts.AskOutcome) async {
+        do {
+            inbox.appWillWrite(to: threadID, at: now())
+            for try await _ in backend.forward(threadID: threadID, text: Prompts.askAnswered(ask, outcome), attachments: [], behavior: .queue) {}
+        } catch {
+            say(CatWords.problem(error, while: .agents))
         }
     }
 }

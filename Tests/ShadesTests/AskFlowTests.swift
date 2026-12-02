@@ -1,6 +1,7 @@
 import Foundation
 @testable import Shades
 import ShadesCore
+import TestSupport
 import XCTest
 
 @MainActor
@@ -12,14 +13,15 @@ final class AskFlowTests: XCTestCase {
     private var savedInbox: Inbox?
     private var notified: [NeedsYouAlert] = []
     private let clock = Date(timeIntervalSince1970: 100_000)
-    private let clawde = Kitten(name: "Clawde", role: "The system", covers: "", folder: "/k/clawde", seesScreen: false, usesInbox: true)
+    private let clawde = Kitten(name: "Clawde", role: "The system", covers: "", folder: "/k/clawde", usesInbox: true)
+    private let quinn = Kitten(name: "Quinn", role: "The rules", covers: "", folder: "/k/quinn", seesScreen: false, usesInbox: true)
     private let steve = Kitten(name: "Steve", role: "Professional", covers: "", folder: "/k/steve")
     private var sorted = "DECISION: Merge pull request #12? Its tests pass."
     private var reading = "ASK: Merge pull request #12 in kitty-litter.\nRECOMMEND: I'd allow it. Its tests pass, and a merge can be undone."
     private let written = "I'd allow it. It merges one pull request whose tests pass."
 
     override func setUp() async throws {
-        kittens = [clawde, steve]
+        kittens = [clawde, steve, quinn]
         backend = FakeBackend()
         backend.replyTo = { [unowned self] prompt in
             if prompt.text.contains("What it needs:") { return [.finished(fullText: self.reading)] }
@@ -299,5 +301,139 @@ final class AskFlowTests: XCTestCase {
         backend.releaseHeld()
         await settleReading()
         XCTAssertNil(controller.inbox.entries.first { $0.id == entry.id }?.ask)
+    }
+
+    private func decide(_ decision: String, report: String, reading: String, by kitten: Kitten, run: String = "run-d") async throws -> InboxEntry {
+        sorted = "DECISION: \(decision)"
+        self.reading = reading
+        backend.reports["d"] = report
+        var turn = thread("d", of: kitten, status: .running)
+        turn.lastRunID = run
+        controller.threadsChanged([turn])
+        turn.status = .completed
+        controller.threadsChanged([turn])
+        await until { self.controller.filing.isEmpty && self.controller.readers.isEmpty && self.controller.inbox.entries.contains { $0.threadID == "d" } }
+        await settleReading()
+        return try XCTUnwrap(controller.inbox.entries.first { $0.threadID == "d" })
+    }
+
+    private let switching = "ASK: Switch itself from running on Claude to running on Nova.\nRECOMMEND: I'd allow it."
+
+    func testAQuestionThatSaysToWriteBackHasReplyAndNoAllowWhateverTheReadingSays() async throws {
+        let decision = "Should I switch to Nova too? I recommend staying on Claude because the safeguards keeping your screen away from me only work there, but my work pauses when Claude runs out. Do nothing to keep that setup, or write back to request the switch."
+        for kitten in [quinn, steve, clawde] {
+            try await setUp()
+            let entry = try await decide(decision, report: decision, reading: switching, by: kitten)
+            XCTAssertNil(entry.ask, kitten.name)
+            controller.inboxAction(.allow(id: entry.id))
+            await settle()
+            XCTAssertTrue(told.isEmpty, "Allow says nothing to \(kitten.name)")
+        }
+    }
+
+    func testAReportThatSaysAnAllowIsntEnoughHasNoneThoughItsDecisionLineDoesntSaySo() async throws {
+        let report = "Moving to Nova when Claude runs out takes your say-so. An Allow also isn't enough for this one, so reply here in your own words."
+        for kitten in [quinn, steve] {
+            try await setUp()
+            let entry = try await decide("Move to Nova when Claude runs out?", report: report, reading: switching, by: kitten)
+            XCTAssertNil(entry.ask, kitten.name)
+        }
+    }
+
+    func testAKittenKeptOffYourScreenGetsNoAllowFromWordsButKeepsTheCardsItWrites() async throws {
+        let entry = try await decide("Merge pull request #12? Its tests pass.", report: "Should I merge it?", reading: reading, by: quinn)
+        XCTAssertNil(entry.ask)
+        XCTAssertFalse(backend.sent.contains { $0.prompt.text.contains("What it needs:") }, "it isn't even read")
+        backend.reports["w"] = block(["ask": "Merge pull request #12 in kitty-litter."])
+        controller.threadsChanged([thread("w", of: quinn)])
+        await until { self.controller.filing.isEmpty && self.controller.inbox.entries.contains { $0.threadID == "w" && $0.ask != nil } }
+        XCTAssertEqual(controller.inbox.entries.first { $0.threadID == "w" && $0.ask != nil }?.ask?.readFromWords, false)
+    }
+
+    func testAnAllowMadeBeforeItsKittenWasKeptOffYourScreenIsTakenBack() async throws {
+        let entry = try await decide("Merge pull request #12? Its tests pass.", report: "Should I merge it?", reading: reading, by: steve)
+        XCTAssertNotNil(entry.ask)
+        var changed = steve
+        changed.seesScreen = false
+        kittens = [clawde, changed, quinn]
+        controller.inboxAction(.allow(id: entry.id))
+        await settle()
+        XCTAssertTrue(told.isEmpty)
+        let left = try XCTUnwrap(controller.inbox.entries.first { $0.id == entry.id }, "the decision still waits, with Reply")
+        XCTAssertNil(left.ask)
+        XCTAssertTrue(left.needsYou)
+    }
+
+    private let merge = ("Merge pull request #12? Its tests pass.", "Should I merge it?")
+
+    func testAnAllowPressedBeforeThreadsAreListedOrWhileItsKittenCantBeReadWaits() async throws {
+        let entry = try await decide(merge.0, report: merge.1, reading: reading, by: steve)
+        XCTAssertNotNil(entry.ask)
+        let listed = controller.latestThreads
+        controller.latestThreads = []
+        controller.inboxAction(.allow(id: entry.id))
+        await settle()
+        XCTAssertTrue(told.isEmpty)
+        controller.latestThreads = listed
+        kittens = []
+        controller.inboxAction(.allow(id: entry.id))
+        await settle()
+        XCTAssertTrue(told.isEmpty)
+        XCTAssertEqual(stage.bubbles.compactMap { if case .line(let said, _)? = $0 { said } else { nil } }.last, CatWords.cantAllowYet)
+        XCTAssertNotNil(controller.inbox.entries.first { $0.id == entry.id }?.ask, "nothing says it isn't fine, so the card stays")
+
+        kittens = [clawde, steve, quinn]
+        controller.inboxAction(.allow(id: entry.id))
+        await settle()
+        XCTAssertEqual(told.count, 1)
+    }
+
+    func testAThreadAKittenKeptOffYourScreenStartedGetsNoAllowInAnothersFolderEither() async throws {
+        backend.origins["d"] = ThreadOrigin(title: "Steve: Fix login", projectPath: steve.folder, startedBy: .thread("q"))
+        backend.origins["q"] = ThreadOrigin(title: "Quinn: The rules", projectPath: quinn.folder, startedBy: .person)
+        controller.dispatchers.insert("d")
+        let entry = try await decide(merge.0, report: merge.1, reading: reading, by: steve)
+        XCTAssertNil(entry.ask)
+    }
+
+    func testAKittenTakenOffYourScreenWhileItsWordsAreReadGetsNoAllow() async throws {
+        backend.holdTurn = "A kitten, one of the user's AI agents, finished"
+        backend.replies = [[.finished(fullText: reading)]]
+        let entry = try await decide(merge.0, report: merge.1, reading: reading, by: steve)
+        var changed = steve
+        changed.seesScreen = false
+        kittens = [clawde, changed, quinn]
+        backend.releaseHeld()
+        await settleReading()
+        XCTAssertNil(controller.inbox.entries.first { $0.id == entry.id }?.ask)
+    }
+
+    func testAnOlderReadingNeverLandsOnANewerQuestionThatWantsYourWords() async throws {
+        backend.holdTurn = "A kitten, one of the user's AI agents, finished"
+        backend.replies = [[.finished(fullText: reading)]]
+        let first = try await decide(merge.0, report: merge.1, reading: reading, by: steve)
+        let next = try await decide("Move to Nova when Claude runs out?", report: "An Allow isn't enough for this one, so reply here in your own words.", reading: switching, by: steve, run: "run-d2")
+        XCTAssertEqual(next.id, first.id, "the row it had, changed in place")
+        backend.releaseHeld()
+        await settleReading()
+        let left = try XCTUnwrap(controller.inbox.entries.first { $0.id == first.id })
+        XCTAssertEqual(left.text, "Move to Nova when Claude runs out?")
+        XCTAssertNil(left.ask)
+    }
+
+    func testAnAllowThatShowsIsAnAllowThatWorks() async throws {
+        for (decision, report, reading) in [
+            (merge.0, merge.1 + " It also tidies the settings page.", "ASK: Merge pull request #12 in kitty-litter."),
+            ("Send the reply to Dana?", "Want me to send it?", "ASK: Send the drafted reply back to Dana at dana@example.com."),
+            ("Email Dana that Friday is fine?", "Want me to send it?", "ASK: Send Dana the message that Friday works for us."),
+        ] {
+            try await setUp()
+            let entry = try await decide(decision, report: report, reading: reading, by: steve)
+            XCTAssertNotNil(entry.ask, decision)
+            controller.threadsChanged(controller.latestThreads)
+            controller.inboxAction(.allow(id: entry.id))
+            await settle()
+            XCTAssertEqual(told.count, 1, decision)
+        }
     }
 }

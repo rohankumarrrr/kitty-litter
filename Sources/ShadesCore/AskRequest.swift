@@ -14,13 +14,15 @@ public struct AskRequest: Codable, Equatable, Sendable {
         self.readFromWords = readFromWords
     }
 
-    public init?(readingDecision reply: String) {
+    public init?(reading reply: String, of words: AllowableWords) {
         let lines = reply.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
         let asks = lines.filter { $0.hasPrefix(Prompts.askMarker) }
         guard asks.count == 1 else { return nil }
         let ask = asks[0].dropFirst(Prompts.askMarker.count).trimmingCharacters(in: .whitespaces)
         let none = ask.trimmingCharacters(in: CharacterSet(charactersIn: " .")).lowercased() == "none"
-        guard !ask.isEmpty, !none, ask.count <= ChangeRequests.askLimit, !ChangeRequests.hides(text: ask), Self.sentences(in: ask) == 1 else { return nil }
+        guard !ask.isEmpty, !none, ask.count <= ChangeRequests.askLimit, !ChangeRequests.hides(text: ask), Self.sentences(in: ask) == 1,
+              words.allows(ask)
+        else { return nil }
         let recommends = lines.drop { !$0.hasPrefix(Prompts.recommendMarker) }
         let review = recommends.joined(separator: " ").dropFirst(Prompts.recommendMarker.count).trimmingCharacters(in: .whitespaces)
         self.init(ask: ask, review: review.isEmpty ? nil : review, readFromWords: true)
