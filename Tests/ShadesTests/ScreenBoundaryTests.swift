@@ -35,20 +35,22 @@ final class ScreenBoundaryTests: XCTestCase {
     func testNoNewThreadOfAScreenlessKittenGetsYourScreen() async {
         var reachedAllowed = 0
         var ranOnTheFallback = 0
+        var clawdeRanOnTheFallback = 0
         for clawdeProject in [nil, "/code/shades"] {
             for steveSees in [true, false] {
                 for steveProject in [nil, "/code/site", "/k/clawde", "/code/shades"] {
                     for frontierMode in [RuntimeMode.autoAcceptEdits, .fullAccess] {
-                        for claudeIsOut in [false, true] {
+                        for (claudeIsOut, clawdeUsesFallback) in [(false, false), (false, true), (true, false), (true, true)] {
                             for route in Give.allCases {
                                 for target in ["Clawde", "Steve Pawsniak"] where route.picksAKitten || target == "Clawde" {
-                                    let clawde = Kitten(name: "Clawde", role: "The system", covers: "Shades itself", folder: "/k/clawde", project: clawdeProject, seesScreen: false)
+                                    let clawde = Kitten(name: "Clawde", role: "The system", covers: "Shades itself", folder: "/k/clawde", project: clawdeProject, seesScreen: false, usesFallback: clawdeUsesFallback)
                                     let steve = Kitten(name: "Steve Pawsniak", role: "Professional", covers: "their career", folder: "/k/steve", project: steveProject, seesScreen: steveSees)
                                     let world = World(kittens: [clawde, steve], frontierMode: frontierMode, claudeIsOut: claudeIsOut)
                                     await world.run(route, to: target)
-                                    let scene = "\(route) to \(target), Clawde in \(clawde.project), Steve in \(steve.project) seeing \(steveSees), frontier \(frontierMode), Claude out \(claudeIsOut)"
+                                    let scene = "\(route) to \(target), Clawde in \(clawde.project), Steve in \(steve.project) seeing \(steveSees), frontier \(frontierMode), Claude out \(claudeIsOut), Clawde on the fallback \(clawdeUsesFallback)"
                                     reachedAllowed += world.check(scene, threads: [:])
                                     ranOnTheFallback += world.sends.filter { $0.prompt.model == .fallback }.count
+                                    clawdeRanOnTheFallback += world.sends.filter { $0.prompt.model == .fallback && $0.place == .project(clawde.folder) }.count
                                 }
                             }
                         }
@@ -58,6 +60,7 @@ final class ScreenBoundaryTests: XCTestCase {
         }
         XCTAssertGreaterThan(reachedAllowed, 0, "the screen never reached anything it may, so this can't tell when it's there")
         XCTAssertGreaterThan(ranOnTheFallback, 0, "nothing ran on the fallback with Claude out, so this can't tell what it's kept from")
+        XCTAssertGreaterThan(clawdeRanOnTheFallback, 0, "Clawde's file lets it use the fallback, and it never did")
     }
 
     func testNothingFromYourScreenEverReachesTheServerAndOnlyAKittenThatMayRunThereDoes() async {
@@ -107,7 +110,7 @@ final class ScreenBoundaryTests: XCTestCase {
                     for named in [false, true] {
                         for starter in Destination.Starter.allCases {
                             for route in Pass.allCases {
-                                let clawde = Kitten(name: "Clawde", role: "The system", covers: "Shades itself", folder: "/k/clawde", project: clawdeProject, seesScreen: false)
+                                let clawde = Kitten(name: "Clawde", role: "The system", covers: "Shades itself", folder: "/k/clawde", project: clawdeProject, seesScreen: false, usesFallback: true)
                                 let destination = Destination(mode: mode, folder: folder, namedForClawde: named, startedBy: starter)
                                 let world = World(kittens: [clawde])
                                 world.add(destination, clawde: clawde)
@@ -149,6 +152,31 @@ final class ScreenBoundaryTests: XCTestCase {
         XCTAssertGreaterThan(carriedOn, 0, "nothing was ever carried on, so this can't tell what it's kept from")
     }
 
+    func testOnlyAScreenlessKittenWhoseOwnFileSaysSoIsCarriedOnOffClaude() async {
+        let clawde = Kitten(name: "Clawde", role: "The system", covers: "Shades itself", folder: "/k/clawde", project: "/code/shades", seesScreen: false, usesFallback: true)
+        let pepper = Kitten(name: "Pepper", role: "Finance", covers: "Their money", folder: "/k/pepper", seesScreen: false)
+        let clawdes = ThreadOrigin(title: "Change the rules", projectPath: clawde.folder, startedBy: .person)
+        let peppers = ThreadOrigin(title: "Look at the budget", projectPath: pepper.folder, startedBy: .person)
+        let cases: [(name: String, title: String, folder: String?, startedBy: ThreadOrigin.Starter, leaves: Bool)] = [
+            ("Clawde's own thread", "Change the rules", clawde.folder, .person, true),
+            ("a thread in Clawde's project", "Fix routing", clawde.project, .person, true),
+            ("a thread Clawde started elsewhere", "Fix the site", "/code/site", .thread("c"), true),
+            ("Pepper's own thread", "Look at the budget", pepper.folder, .person, false),
+            ("a thread Pepper started in Clawde's folder", "Change the rules", clawde.folder, .thread("p"), false),
+            ("a thread Clawde started in Pepper's folder", "Look at the budget", pepper.folder, .thread("c"), false),
+            ("a thread Clawde started, named for Pepper", "Pepper: Look at the budget", "/code/site", .thread("c"), false),
+            ("a thread in Clawde's folder nobody can trace", "Change the rules", clawde.folder, .unknown, false),
+            ("the front door's", "What's this?", "/shades/router", .person, false),
+        ]
+        for scene in cases {
+            let world = World(kittens: [clawde, pepper])
+            world.backend.origins = ["c": clawdes, "p": peppers, "w": ThreadOrigin(title: scene.title, projectPath: scene.folder, startedBy: scene.startedBy)]
+            world.add(AgentThread(id: "w", title: scene.title, projectTitle: nil, status: .running, model: "m", updatedAt: world.clock, runtimeMode: .auto, projectPath: scene.folder))
+            await world.hitClaudesLimit()
+            XCTAssertEqual(world.backend.carriedOn.map(\.model), scene.leaves ? [.fallback] : [], scene.name)
+        }
+    }
+
     func testTheFrontDoorsStoppedTurnNeverLeavesClaude() async {
         let world = World(kittens: [Kitten(name: "Steve Pawsniak", role: "Professional", covers: "their career", folder: "/shades/router")])
         world.backend.origins["w"] = ThreadOrigin(title: "What's this?", projectPath: "/shades/router", startedBy: .person)
@@ -165,7 +193,7 @@ final class ScreenBoundaryTests: XCTestCase {
             for folder in Destination.Folder.allCases {
                 for starter in [Destination.Starter.clawdeThread, .threadNamedForClawde, .twoDeepFromClawde, .someoneClear] {
                     for route in [Pass.askThread, .threadReply, .dropThread] {
-                        let clawde = Kitten(name: "Clawde", role: "The system", covers: "Shades itself", folder: "/k/clawde", project: clawdeProject, seesScreen: false)
+                        let clawde = Kitten(name: "Clawde", role: "The system", covers: "Shades itself", folder: "/k/clawde", project: clawdeProject, seesScreen: false, usesFallback: true)
                         let destination = Destination(mode: .autoAcceptEdits, folder: folder, namedForClawde: false, startedBy: starter)
                         let world = World(kittens: [clawde])
                         world.add(destination, clawde: clawde)
@@ -190,7 +218,7 @@ final class ScreenBoundaryTests: XCTestCase {
             for folder in Destination.Folder.allCases {
                 for writer in ["c", "m", "h"] {
                     for route in [Pass.askThread, .threadReply, .dropThread] {
-                        let clawde = Kitten(name: "Clawde", role: "The system", covers: "Shades itself", folder: "/k/clawde", project: clawdeProject, seesScreen: false)
+                        let clawde = Kitten(name: "Clawde", role: "The system", covers: "Shades itself", folder: "/k/clawde", project: clawdeProject, seesScreen: false, usesFallback: true)
                         let destination = Destination(mode: .autoAcceptEdits, folder: folder, namedForClawde: false, startedBy: .you)
                         let steve = Kitten(name: "Steve Pawsniak", role: "Professional", covers: "their career", folder: "/code/site")
                         let world = World(kittens: [clawde, steve])
@@ -714,6 +742,7 @@ private final class World {
 
     func check(_ scene: String, threads: [String: Bool], modes: [String: RuntimeMode?] = [:], file: StaticString = #filePath, line: UInt = #line) -> Int {
         let screenless = Set(kittens.filter { !$0.seesScreen }.flatMap { [$0.folder, $0.project] })
+        let waiting = Set(kittens.filter { !$0.seesScreen && !$0.usesFallback }.flatMap { [$0.folder, $0.project] })
         let names = kittens.filter { !$0.seesScreen }.map { "\($0.name):" }
         var reachedAllowed = 0
         XCTAssertEqual(context.options.count, asks, "\(scene): something other than Ask looked at the screen", file: file, line: line)
@@ -721,8 +750,8 @@ private final class World {
             if send.prompt.text.hasPrefix("You are Shades,") {
                 XCTAssertEqual(send.place, .router, "\(scene): the router ran in \(send.place)", file: file, line: line)
             }
-            if case .project(let path) = send.place, screenless.contains(path) {
-                XCTAssertTrue(send.prompt.model.isClaude, "\(scene): a thread in \(path), which is kept off the screen, started on \(send.prompt.model.provider), which reads none of its folder's screen block", file: file, line: line)
+            if case .project(let path) = send.place, waiting.contains(path) {
+                XCTAssertTrue(send.prompt.model.isClaude, "\(scene): a thread in \(path), which is kept off the screen and waits for Claude, started on \(send.prompt.model.provider), which reads none of its folder's screen block", file: file, line: line)
             }
             guard ScreenBoundaryTests.carriesScreen(send.prompt) else { continue }
             let named = names.contains { send.title.hasPrefix($0) }

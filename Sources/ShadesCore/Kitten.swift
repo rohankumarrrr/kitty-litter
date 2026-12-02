@@ -15,10 +15,12 @@ public struct Kitten: Sendable, Equatable, Identifiable {
     public var seesScreen: Bool
     public var usesInbox: Bool
     public var runsOn: Machine
+    public var usesFallback: Bool
 
     public var id: String { folder }
 
     public var workspace: String { seesScreen ? project : folder }
+    public var waitsForClaude: Bool { !seesScreen && !usesFallback }
 
     public init(
         name: String,
@@ -30,7 +32,8 @@ public struct Kitten: Sendable, Equatable, Identifiable {
         color: UInt32? = nil,
         seesScreen: Bool = true,
         usesInbox: Bool = false,
-        runsOn: Machine = .mac
+        runsOn: Machine = .mac,
+        usesFallback: Bool = false
     ) {
         self.name = name
         self.role = role
@@ -42,20 +45,30 @@ public struct Kitten: Sendable, Equatable, Identifiable {
         self.seesScreen = seesScreen
         self.usesInbox = usesInbox
         self.runsOn = runsOn
+        self.usesFallback = usesFallback
     }
 }
 
 public enum Kittens {
+    private struct Flag: Decodable {
+        let isOn: Bool?
+
+        init(from decoder: Decoder) throws {
+            isOn = try? decoder.singleValueContainer().decode(Bool.self)
+        }
+    }
+
     private struct Profile: Decodable {
         let name: String
         let role: String
         let covers: String
         var project: String?
-        var planned: Bool?
+        var planned: Flag?
         var color: String?
-        var seesScreen: Bool?
-        var inbox: Bool?
+        var seesScreen: Flag?
+        var inbox: Flag?
         var runsOn: String?
+        var usesFallback: Flag?
     }
 
     public static var defaultFolder: URL {
@@ -81,11 +94,12 @@ public enum Kittens {
                         relativeTo: URL(fileURLWithPath: home.path, isDirectory: true)
                     ).standardizedFileURL.path
                 },
-                planned: profile.planned ?? false,
+                planned: profile.planned?.isOn ?? false,
                 color: profile.color.flatMap { UInt32($0.replacingOccurrences(of: "#", with: ""), radix: 16) },
-                seesScreen: profile.seesScreen ?? true,
-                usesInbox: profile.inbox ?? false,
-                runsOn: profile.runsOn.flatMap(Machine.init) ?? .mac
+                seesScreen: profile.seesScreen.map { $0.isOn ?? false } ?? true,
+                usesInbox: profile.inbox?.isOn ?? false,
+                runsOn: profile.runsOn.flatMap(Machine.init) ?? .mac,
+                usesFallback: profile.usesFallback?.isOn ?? false
             )
         }
         .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }

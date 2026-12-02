@@ -2,13 +2,13 @@ import Foundation
 import ShadesCore
 
 extension AppController {
-    func frontierModel(keptOffScreen: Bool) -> ModelChoice {
-        model(for: settings.frontierModel, staysOnClaude: keptOffScreen)
+    func frontierModel(waitsForClaude: Bool) -> ModelChoice {
+        model(for: settings.frontierModel, waitsForClaude: waitsForClaude)
     }
 
-    private func model(for usual: ModelChoice, staysOnClaude: Bool) -> ModelChoice {
+    private func model(for usual: ModelChoice, waitsForClaude: Bool) -> ModelChoice {
         clearExpiredClaudeLimit()
-        return staysOnClaude ? usual : claudeLimit.effectiveModel(for: usual, fallback: settings.fallbackModel, at: now())
+        return waitsForClaude ? usual : claudeLimit.effectiveModel(for: usual, fallback: settings.fallbackModel, at: now())
     }
 
     var activeClaudeFallback: ClaudeFallbackStatus? {
@@ -69,7 +69,7 @@ extension AppController {
         let own = ModelChoice(provider: ModelChoice.frontier.provider, model: thread.model, effort: "")
         while claudeLimit.isActive(at: now()) {
             do {
-                let next = model(for: own, staysOnClaude: !(try await mayLeaveClaude(thread)))
+                let next = model(for: own, waitsForClaude: !(try await mayLeaveClaude(thread)))
                 guard !next.isClaude else { break }
                 let usesAuto = thread.runtimeMode == .auto || claudeLimit.heldFromAuto.contains(thread.id)
                 while let giving = autoReturns[thread.id] { await giving.value }

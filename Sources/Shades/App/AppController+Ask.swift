@@ -396,7 +396,7 @@ extension AppController {
         }
     }
 
-    var frontierName: String { ModelNames.friendly(frontierModel(keptOffScreen: false)) }
+    var frontierName: String { ModelNames.friendly(frontierModel(waitsForClaude: false)) }
 
     func frontierMode(carrying snapshot: ScreenSnapshot?) -> RuntimeMode {
         settings.frontierMode.carrying(screen: carriesScreen(snapshot))
@@ -462,11 +462,14 @@ extension AppController {
         youPicked: Bool = false,
         missesScreen: Bool = false,
         asked: Int? = nil,
-        keptOffScreen: Bool = false,
+        waitsForClaude: Bool = false,
         place: Place = .thisMac,
         onStarted: ((Landing) -> Void)? = nil
     ) {
-        let model = frontierModel(keptOffScreen: keptOffScreen)
+        let named = title ?? String(text.prefix { !$0.isNewline })
+        let waiter = loadKittens().first { $0.waitsForClaude && KittenBoard.belongs(title: named, projectPath: nil, to: $0) }
+        let waitsForClaude = waitsForClaude || waiter != nil
+        let model = frontierModel(waitsForClaude: waitsForClaude)
         let displayName = name ?? ModelNames.friendly(model)
         let asked = asked ?? questionsAsked
         let mode = frontierMode(carrying: snapshot)
@@ -494,7 +497,7 @@ extension AppController {
                     youPicked: youPicked,
                     missesScreen: missesScreen,
                     asked: asked,
-                    keptOffScreen: keptOffScreen,
+                    waitsForClaude: waitsForClaude,
                     place: .thisMacWithServerOutOfReach,
                     onStarted: onStarted
                 )
@@ -530,9 +533,9 @@ extension AppController {
                     case .usageLimited(let message, let resetAt):
                         runEnded(asking: raised)
                         if model.isClaude { noteClaudeUsageLimit(resetAt: resetAt, message: message) }
-                        guard onServer != nil || frontierModel(keptOffScreen: keptOffScreen) == model else { continue }
+                        guard onServer != nil || frontierModel(waitsForClaude: waitsForClaude) == model else { continue }
                         if let warning { takeBackNotice(warning) }
-                        let waits = keptOffScreen ? claudeLimit.resetAt.map { CatWords.waitsForClaude(displayName, until: $0) } : nil
+                        let waits = waitsForClaude ? claudeLimit.resetAt.map { CatWords.waitsForClaude(waiter?.name ?? displayName, until: $0) } : nil
                         tell(waits ?? message, as: errand, unasked: startedThread != nil)
                     case .failed(let message):
                         runEnded(asking: raised)
