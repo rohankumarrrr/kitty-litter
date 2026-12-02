@@ -283,8 +283,11 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
     var said: [String: [Exchange]] = [:]
     var unreadableTranscripts: Set<String> = []
     private(set) var listsAsked = 0
+    var neverGivesItsList = false
+    private let neverListed = AsyncStream<Void>.makeStream()
     @MainActor func allThreads() async -> [AgentThread]? {
         listsAsked += 1
+        if neverGivesItsList { for await _ in neverListed.stream {} }
         return listed
     }
     @MainActor func scheduledTasks() async -> [ScheduledTask]? { scheduled }
@@ -421,6 +424,16 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
 
     @MainActor func repository(atPath path: String) async -> String? {
         repositories[path]
+    }
+
+    @MainActor func projectPath(forRepository repository: String) async -> String? {
+        repositories.first { $0.value == repository }?.key
+    }
+
+    var isWatched: Bool { watcher != nil }
+
+    func show(_ threads: [AgentThread]) {
+        watcher?.yield(threads)
     }
 
     @MainActor func projectID(atPath path: String) async -> String? {
@@ -649,5 +662,17 @@ final class FakeServerBackend: ServerBackend, @unchecked Sendable {
             continuation.yield(self.reply)
             continuation.finish()
         }
+    }
+}
+
+extension FakeBackend: ServerBackend {
+    func signedInUntil(tryingAgain: Bool) async throws -> Date? { nil }
+
+    @MainActor func projectID(forRepository repository: String) async throws -> String? {
+        repositories.first { $0.value == repository }.flatMap { projects[$0.key] }
+    }
+
+    func start(_ prompt: WordsOnlyPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> {
+        start(AgentPrompt(text: prompt.text, model: prompt.model, runtimeMode: prompt.runtimeMode, projectID: prompt.projectID))
     }
 }

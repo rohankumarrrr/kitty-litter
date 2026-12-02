@@ -1,0 +1,161 @@
+@testable import Shades
+import ShadesContext
+import ShadesCore
+import TestSupport
+import XCTest
+
+@MainActor
+final class BothMachinesTests: XCTestCase {
+    private var mac: FakeBackend!
+    private var server: FakeBackend!
+    private var both: BothMachines!
+    private let clock = Date(timeIntervalSince1970: 1_795_723_200)
+    private let steve = Kitten(name: "Steve Pawsniak", role: "Professional", covers: "their career", folder: "/Users/someone/kittens/steve", runsOn: .server)
+
+    override func setUp() async throws {
+        mac = FakeBackend()
+        mac.projects = [steve.folder: "mac-steve"]
+        mac.repositories = [steve.folder: "github.com/someone/kitten-steve"]
+        server = FakeBackend()
+        server.projects = ["/home/someone/kittens/steve": "server-steve"]
+        server.repositories = ["/home/someone/kittens/steve": "github.com/someone/kitten-steve"]
+        both = BothMachines(mac: mac, server: server)
+    }
+
+    private func thread(_ id: String, at path: String?, mode: RuntimeMode = .auto) -> AgentThread {
+        AgentThread(id: id, title: "Work \(id)", projectTitle: nil, status: .completed, model: "claude-opus-5-5", updatedAt: clock, runtimeMode: mode, projectPath: path)
+    }
+
+    private func listed() async -> [AgentThread] {
+        var lists = both.watchThreads().makeAsyncIterator()
+        let showing = Task { [mac, server] in
+            await until { mac!.isWatched && server!.isWatched }
+            mac!.show([thread("here", at: steve.folder)])
+            server!.show([thread("there", at: "/home/someone/kittens/steve"), thread("elsewhere", at: "/home/someone/code/app")])
+        }
+        var latest: [AgentThread] = []
+        while latest.count < 3, let next = await lists.next() { latest = next }
+        await showing.value
+        return latest
+    }
+
+    private func sent(to backend: FakeBackend) -> [String] {
+        backend.sent.filter { $0.mode == .forward }.compactMap(\.threadID)
+    }
+
+    private func outcome(of stream: AsyncThrowingStream<AgentReplyEvent, Error>) async -> String {
+        do {
+            for try await _ in stream {}
+            return "sent"
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func testThreadsFromBothMachinesComeAsOneListAndAServerThreadSitsInItsKittensFolderHere() async {
+        let all = await listed()
+        XCTAssertEqual(Set(all.map(\.id)), ["here", "there", "elsewhere"])
+        XCTAssertEqual(all.first { $0.id == "here" }?.machine, .mac)
+        let there = all.first { $0.id == "there" }
+        XCTAssertEqual(there?.machine, .server)
+        XCTAssertEqual(there?.projectPath, steve.folder, "the same repository's folder on this Mac, so it's Steve's thread here too")
+        XCTAssertTrue(there.map { KittenBoard.belongs($0, to: steve) } == true)
+        XCTAssertEqual(all.first { $0.id == "elsewhere" }?.projectPath, "/home/someone/code/app", "a folder this Mac doesn't have keeps the server's path")
+    }
+
+    func testAReplyGoesToTheMachineItsThreadLivesOn() async {
+        _ = await listed()
+        let there = await outcome(of: both.forward(threadID: "there", text: "one more thing", attachments: [], behavior: .queue))
+        let here = await outcome(of: both.forward(threadID: "here", text: "and here", attachments: [], behavior: .queue))
+        XCTAssertEqual([there, here], ["sent", "sent"])
+        XCTAssertEqual(sent(to: server), ["there"])
+        XCTAssertEqual(sent(to: mac), ["here"])
+    }
+
+    func testNothingFromYourScreenFollowsAThreadToTheServer() async {
+        _ = await listed()
+        let picture = AgentAttachment(name: "screen.jpg", mimeType: "image/jpeg", data: Data("Picture-5ad1".utf8))
+        let screen = Prompts.forwarded(words: "this one", snapshot: ScreenBoundaryTests.screen, screenshotPath: nil, screenLeftOut: false)
+        let withPicture = await outcome(of: both.forward(threadID: "there", text: "this one", attachments: [picture], behavior: .queue))
+        let withText = await outcome(of: both.forward(threadID: "there", text: screen, attachments: [], behavior: .queue))
+        XCTAssertEqual(withPicture, CatWords.screenStaysOnThisMac)
+        XCTAssertEqual(withText, CatWords.screenStaysOnThisMac)
+        do {
+            try await both.deliver(threadID: "there", text: screen)
+            XCTFail("it was delivered")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, CatWords.screenStaysOnThisMac)
+        }
+        XCTAssertEqual(server.sent.count, 0, "the server was sent nothing at all")
+
+        let toTheMac = await outcome(of: both.forward(threadID: "here", text: screen, attachments: [picture], behavior: .queue))
+        XCTAssertEqual(toTheMac, "sent", "a thread on this Mac takes it as before")
+    }
+
+    func testAReplyToAThreadOnAServerThatsDownSaysSoAndGoesNowhere() async {
+        _ = await listed()
+        server.forwardError = URLError(.cannotConnectToHost)
+        let said = await outcome(of: both.forward(threadID: "there", text: "one more thing", attachments: [], behavior: .queue))
+        XCTAssertEqual(said, "I can't reach your server, where that thread lives, so this didn't go through. Try again once it's back.")
+        XCTAssertEqual(sent(to: mac), [], "it never lands in a thread on this Mac instead")
+    }
+
+    func testAnswersArchivesReportsAndOpeningGoToTheThreadsOwnMachine() async throws {
+        _ = await listed()
+        server.reports["there"] = "Done there."
+        try await both.respond(to: ApprovalRequest(id: "r1", threadID: "there", threadTitle: "t", kind: .command, summary: "ls", createdAt: clock), with: .accept)
+        try await both.archive(threadID: "there")
+        try await both.open(threadID: "there")
+        let report = try await both.report(threadID: "there", run: nil)
+        XCTAssertEqual(report, "Done there.")
+        XCTAssertEqual(server.responses.map(\.0), ["r1"])
+        XCTAssertEqual(server.archived, ["there"])
+        XCTAssertEqual(server.opened, ["there"], "opened with the server's own environment")
+        XCTAssertEqual(mac.responses.count + mac.archived.count + mac.opened.count, 0)
+
+        try await both.archive(threadID: "here")
+        XCTAssertEqual(mac.archived, ["here"])
+    }
+
+    func testAThreadJustStartedOnTheServerIsRepliedToThereBeforeAnyListNamesIt() async {
+        let prompt = WordsOnlyPrompt(for: steve, words: "tailor my resume", correction: false, model: .frontier, runtimeMode: .auto, projectID: "server-steve")
+        var started: String?
+        do {
+            for try await event in both.start(prompt) {
+                if case .started(let id) = event { started = id }
+            }
+        } catch {
+            XCTFail("\(error)")
+        }
+        let id = started ?? ""
+        XCTAssertFalse(id.isEmpty)
+        _ = await outcome(of: both.forward(threadID: id, text: "and the cover letter", attachments: [], behavior: .queue))
+        XCTAssertEqual(sent(to: server), [id])
+        XCTAssertEqual(sent(to: mac), [])
+    }
+
+    func testReadingEveryThreadNeverWaitsOnTheServerAndHasItsThreadsByTheNextRead() async {
+        mac.listed = [thread("here", at: steve.folder)]
+        server.neverGivesItsList = true
+        let alone = await both.allThreads()
+        XCTAssertEqual(alone?.map(\.id), ["here"], "this Mac's threads came back while the server said nothing")
+
+        let answering = FakeBackend()
+        answering.listed = [thread("there", at: "/home/someone/kittens/steve")]
+        answering.repositories = server.repositories
+        let together = BothMachines(mac: mac, server: answering)
+        _ = await together.allThreads()
+        await until { await together.allThreads()?.count == 2 }
+        let all = await together.allThreads()
+        XCTAssertEqual(all?.map(\.id), ["here", "there"])
+        XCTAssertEqual(all?.last?.machine, .server)
+        XCTAssertEqual(all?.last?.projectPath, steve.folder)
+    }
+
+    func testAServerThreadsOriginIsReadFromTheServerInThisMacsPaths() async {
+        _ = await listed()
+        server.origins["there"] = ThreadOrigin(title: "Work", projectPath: "/home/someone/kittens/steve", startedBy: .person)
+        let origin = await both.origin(of: "there")
+        XCTAssertEqual(origin?.projectPath, steve.folder)
+    }
+}

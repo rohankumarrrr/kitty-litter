@@ -1,4 +1,5 @@
 import XCTest
+import TestSupport
 @testable import Shades
 @testable import ShadesCore
 import ShadesContext
@@ -100,6 +101,30 @@ final class ScreenBoundaryTests: XCTestCase {
         XCTAssertGreaterThan(startedOnTheServer, 0, "nothing ever started on the server, so this can't tell what's kept from it")
         XCTAssertGreaterThan(stayedHomeWithTheScreen, 0, "the screen never went anywhere, so this can't tell that it stays on this Mac")
         XCTAssertGreaterThan(reachedAllowed, 0, "the screen never reached anything it may, so this can't tell when it's there")
+    }
+
+    func testNothingFromYourScreenFollowsAThreadThatLivesOnTheServer() async {
+        var reachedTheServer = 0
+        var reachedThisMac = 0
+        for mode in RuntimeMode.allCases {
+            for route in Pass.allCases {
+                let steve = Kitten(name: "Steve Pawsniak", role: "Professional", covers: "their career", folder: "/k/steve", runsOn: .server)
+                let serverSide = FakeBackend()
+                let world = World(kittens: [steve], serverSide: serverSide)
+                await world.addOnTheServer(mode: mode, in: steve.folder)
+                await world.run(route)
+                let scene = "\(route) to a thread on the server in \(mode)"
+                for send in serverSide.sent {
+                    XCTAssertFalse(Self.carriesScreen(send.prompt), "\(scene): the server was sent something from your screen")
+                    XCTAssertEqual(send.threadID, "w", "\(scene): something new started on the server")
+                }
+                XCTAssertFalse(world.backend.sent.contains { $0.threadID == "w" }, "\(scene): words for the server's thread went to this Mac's T3")
+                reachedTheServer += serverSide.sent.count
+                reachedThisMac += world.sends.filter { Self.carriesScreen($0.prompt) }.count
+            }
+        }
+        XCTAssertGreaterThan(reachedTheServer, 0, "nothing ever reached the server's thread, so this can't tell what's kept from it")
+        XCTAssertGreaterThan(reachedThisMac, 0, "the screen never went anywhere, so this can't tell that it stays on this Mac")
     }
 
     func testNoThreadThatIsOrMightBeAScreenlessKittensGetsYourScreen() async {
@@ -430,7 +455,12 @@ private final class World {
     private var askedIn: [String: String] = [:]
     private var added: AgentThread?
 
-    init(kittens: [Kitten], frontierMode: RuntimeMode = .autoAcceptEdits, frontierModel: ModelChoice = .frontier, claudeIsOut: Bool = false, server: FakeServerBackend? = nil) {
+    private let serverSide: FakeBackend?
+    private let both: BothMachines?
+
+    init(kittens: [Kitten], frontierMode: RuntimeMode = .autoAcceptEdits, frontierModel: ModelChoice = .frontier, claudeIsOut: Bool = false, server: FakeServerBackend? = nil, serverSide: FakeBackend? = nil) {
+        self.serverSide = serverSide
+        both = serverSide.map { [backend] in BothMachines(mac: backend, server: $0) }
         self.kittens = kittens
         for kitten in kittens where server != nil {
             backend.repositories[kitten.folder] = "repository:\(kitten.folder)"
@@ -450,7 +480,7 @@ private final class World {
         let clock = clock
         controller = AppController(
             dependencies: AppDependencies(
-                backend: backend,
+                backend: both ?? backend,
                 server: server,
                 context: context,
                 voice: FakeVoice(),
@@ -523,6 +553,18 @@ private final class World {
         controller.threadsChanged([thread])
         _ = await controller.carriesOn(after: thread)
         await settle()
+    }
+
+    func addOnTheServer(mode: RuntimeMode, in path: String) async {
+        var thread = AgentThread(id: "w", title: "Fix routing", projectTitle: nil, status: .completed, model: "m", updatedAt: clock.addingTimeInterval(-60), runtimeMode: mode, projectPath: path)
+        serverSide?.origins["w"] = ThreadOrigin(title: thread.title, projectPath: path, startedBy: .person)
+        serverSide?.reports["w"] = "Worked on the page."
+        serverSide?.listed = [thread]
+        backend.listed = []
+        await until { await self.both?.allThreads()?.contains { $0.id == "w" } == true }
+        thread.machine = .server
+        added = thread
+        controller.threadsChanged([thread])
     }
 
     func endLaunchedTurn() async {

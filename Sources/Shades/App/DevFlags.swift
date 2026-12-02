@@ -141,7 +141,9 @@ enum DevFlags {
     }
 
     static func checkChannels() -> Never {
-        let backend = T3Backend(credentials: MemoryCredentialStore(), label: "Shades channels check", sessionTTL: "1h", renewBefore: 0)
+        let mac = T3Backend(credentials: MemoryCredentialStore(), label: "Shades channels check", sessionTTL: "1h", renewBefore: 0)
+        let server = Settings.load().server.map { T3Backend(server: $0, credentials: MemoryCredentialStore(), label: "Shades channels check", sessionTTL: "1h", renewBefore: 0) }
+        let backend: AgentBackend = server.map { BothMachines(mac: mac, server: $0) } ?? mac
         let feed = ChannelFeed(backend: backend, kittens: { Kittens.load() })
         let router = Settings.directory.appendingPathComponent("router", isDirectory: true).standardizedFileURL.path
         feed.isWithShades = { $0.projectPath.map { URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL.path } == router }
@@ -175,8 +177,14 @@ enum DevFlags {
             feed.close()
             print(checkLine(book, threadsRead: held, milliseconds: cold))
             print("first words: \(firstWords) ms\nreopened and shown: \(shown) ms\nreopened and caught up: \(caughtUp) ms")
-            await backend.signOut()
-            await backend.disconnect()
+            if server != nil {
+                let all = await backend.allThreads() ?? []
+                print("threads listed from both machines: \(all.count), on your server: \(all.filter { $0.machine == .server }.count)")
+            }
+            await server?.signOut()
+            await server?.disconnect()
+            await mac.signOut()
+            await mac.disconnect()
             exit(book.cantReachT3 ? 1 : 0)
         }
         dispatchMain()

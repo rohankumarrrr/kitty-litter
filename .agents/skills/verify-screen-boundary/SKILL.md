@@ -28,6 +28,9 @@ Rerun it for a change to any of these, and to anything new that calls `backend.s
 | Which machine a new thread starts on, and what the server's side may be handed | `serverPlace(for:words:correction:)` and `give` in `AppController+Routing.swift`, `startFrontier`'s `place` in `AppController+Ask.swift`, and `WordsOnlyPrompt` and `ServerBackend` in `Sources/ShadesCore/Agent.swift` |
 | Which model a new thread starts on when Claude is out on its usage limit | `frontierModel(waitsForClaude:)` in `AppController+Fallback.swift`, and `routerProjectID(for:)` in `AppController+Routing.swift` |
 | Whether work Claude's limit stopped may leave Claude | `carryOn` in `AppController+Fallback.swift`, and `mayLeaveClaude`, `waitsForClaude` and `trace` in `AppController+Routing.swift` |
+| What may follow a thread that lives on the server | `toTheServer` and `deliver` in `Sources/Shades/App/BothMachines.swift`, and `AgentThread.takesScreen` in `Sources/ShadesCore/Agent.swift`, which `forward` and `takesFiles` ask |
+| Which model a new thread starts on when Claude is out on its usage limit | `frontierModel(keptOffScreen:)` in `AppController+Fallback.swift`, and `routerProjectID(for:)` in `AppController+Routing.swift` |
+| Whether work Claude's limit stopped may leave Claude | `carryOn` in `AppController+Fallback.swift`, and `mayLeaveClaude` and `trace` in `AppController+Routing.swift` |
 | Dropping onto the cat | `dropped` and `beginAsk(dropped:)` in `AppController+Ask.swift`, and `droppedNames` and `isDropped` in `Sources/ShadesCore/Context.swift` |
 | The Kitty Litter, Shades' box, replies also sent to a channel, and files attached there, one or several, from the Mac or a phone | `send`, `route` and `answer` in `AppController+Channels.swift`, `Drop.snapshot(of:)` in `Sources/ShadesContext/Drop.swift`, and `files` in `PhoneAsk.swift` |
 | Inbox replies, summaries, sorting and what a launcher did with a question | `reply` and `readOff` in `AppController+Inbox.swift`, `isInHand` in `AppController+PassedUp.swift`, `words(for:)`, `summaryPrompt` and `summarize` in `AppController+Reports.swift` |
@@ -97,6 +100,7 @@ Each property was seen failing on a broken copy of the code it guards, then the 
 | `Kitten.waitsForClaude` always false, so every screenless kitten uses the fallback | New threads, 592 failures, stopped work, 436, and the server, 160, each a thread in the folder or project of a kitten whose file doesn't say so, or traced to one |
 | `isClearOfScreenlessKittens(threadID:)` asking `waitsForClaude` instead of `seesScreen` | A report back to whoever wrote, 8 failures, each Clawde's thread, or one traced to it, getting a report that quotes your screen |
 | `give` sending the screen to a kitten with `usesFallback` while Claude's in | New threads, 288 failures |
+| `AgentThread.takesScreen` without `machine == .mac`, and `BothMachines.toTheServer` letting pictures and screen blocks through | A thread on the server, 18 failures: your screen followed it by `askThread`, `dropThread`, `attachThread`, `attachShadesThread`, `lockdownThread` and `lockdownDropThread`, in each mode that takes the screen. Either one alone still holds, so both were broken |
 
 After a change to the check, break one of these again and confirm it still fails.
 
