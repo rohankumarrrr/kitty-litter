@@ -184,13 +184,18 @@ extension AppController {
         }
         forwardTask = Task {
             var heardBack = false
+            var noted: String?
             do {
                 for try await event in backend.forward(threadID: threadID, text: text, attachments: [], behavior: behavior) {
-                    if case .started = event { continue }
+                    if case .started = event {
+                        noted = noteSentToServer(words, in: threadID, withScreen: false)
+                        continue
+                    }
                     heardBack = true
                 }
             } catch {
                 if heardBack { return }
+                didntSendToServer(noted)
                 if let entryID {
                     inbox.markReplied(entryID, at: nil)
                     keepInbox()

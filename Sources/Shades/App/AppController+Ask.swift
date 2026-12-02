@@ -467,7 +467,7 @@ extension AppController {
         let model = frontierModel(waitsForClaude: waiter != nil)
         let displayName = kitten?.name ?? ModelNames.friendly(model)
         let asked = asked ?? questionsAsked
-        let mode = frontierMode(carrying: snapshot)
+        let mode = frontierMode(carrying: snapshot).carrying(screen: place.carriesOnWithScreen)
         let prompt = AgentPrompt(
             title: title.map { String($0.prefix(80)) },
             text: model.isClaude ? text : Prompts.offClaude(text, for: kittens.map(\.folder)),
@@ -512,12 +512,22 @@ extension AppController {
                         } else {
                             noteCorrection(in: threadID)
                         }
+                        if onServer != nil, let kitten, case .server(let prompt) = place {
+                            inbox.sentToServer.launched(threadID, for: kitten.id, at: now())
+                            if errand != .correctionCopy {
+                                inbox.sentToServer.sent(SentToServer.Message(prompt.words, in: threadID, for: kitten.id, withScreen: snapshot != nil, correction: errand == .correction, at: now()))
+                            }
+                            keepInbox()
+                        }
                         onStarted?(.reached(threadID))
                         if errand == .work, projectID == nil, messagesThreads[threadID] == nil { catsWork[threadID] = now() }
                         let ranHereInstead = place == .thisMacWithServerOutOfReach
                         let said = ranHereInstead ? CatWords.onThisMacInstead(displayName)
+                            : place.askedForBy != nil ? CatWords.needsThisMac(displayName)
                             : errand == .correctionCopy ? CatWords.correctionSent(to: displayName) : CatWords.onIt(modelName: displayName)
-                        if missesScreen {
+                        if let first = place.askedForBy {
+                            if mayPopUp(.thread(first)) { tell(said, threadID: threadID, as: errand, fades: true) }
+                        } else if missesScreen {
                             warning = sayPassedOn(said, threadID: threadID, missesScreen: true, asked: asked)
                         } else if ranHereInstead || !youPicked {
                             tell(said, threadID: threadID, as: errand, fades: true)
@@ -531,11 +541,11 @@ extension AppController {
                         guard onServer != nil || frontierModel(waitsForClaude: waiter != nil) == model else { continue }
                         if let warning { takeBackNotice(warning) }
                         let waits = waiter.flatMap { waiter in claudeLimit.resetAt.map { CatWords.waitsForClaude(waiter.name, until: $0, startsThen: resetAt != nil && startedThread != nil) } }
-                        tell(waits ?? message, as: errand, unasked: startedThread != nil)
+                        tell(waits ?? message, as: errand, unasked: startedThread != nil || place.askedForBy != nil)
                     case .failed(let message):
                         runEnded(asking: raised)
                         if let warning { takeBackNotice(warning) }
-                        tell(message, as: errand, unasked: startedThread != nil)
+                        tell(message, as: errand, unasked: startedThread != nil || place.askedForBy != nil)
                     case .finished:
                         runEnded(asking: raised)
                     case .text:
@@ -545,13 +555,13 @@ extension AppController {
                 if startedThread == nil {
                     guard onServer == nil else { return onThisMacInstead() }
                     onStarted?(.stopped(CatWords.noReply))
-                    tell(CatWords.noReply, as: errand)
+                    tell(CatWords.noReply, as: errand, unasked: place.askedForBy != nil)
                 }
             } catch {
                 if startedThread == nil, onServer != nil { return onThisMacInstead() }
                 let problem = CatWords.problem(error, while: .agents)
                 if startedThread == nil { onStarted?(.stopped(problem)) }
-                tell(problem, as: errand, unasked: startedThread != nil)
+                tell(problem, as: errand, unasked: startedThread != nil || place.askedForBy != nil)
             }
         }
     }

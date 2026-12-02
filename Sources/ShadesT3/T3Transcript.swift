@@ -43,7 +43,7 @@ enum T3Transcript {
                 let files = item.isFromPerson ? T3Wire.files(of: item) : []
                 let passedOn = item.isFromPerson ? item.text.flatMap(Prompts.threadWhoseReportIsPassedOn(in:)) : nil
                 let opened = item.runId.flatMap { askedInRun[$0] == item.messageId ? $0 : nil }
-                exchanges.append(Exchange(id: item.id, asker: asker, askedAt: item.when, ask: ask, files: files, passesOnReportOf: passedOn, opensRun: opened))
+                exchanges.append(Exchange(id: item.id, asker: asker, askedAt: item.when, ask: ask, files: files, passesOnReportOf: passedOn, opensRun: opened, steersRun: opened == nil ? item.runId : nil))
             } else if item.isSpoken, let words = shown(item.text) {
                 let index = exchange(answeredBy: item)
                 if exchanges[index].reply != nil { exchanges[index].earlierNotes += 1 }

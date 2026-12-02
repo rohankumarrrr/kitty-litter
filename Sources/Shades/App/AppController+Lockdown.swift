@@ -102,7 +102,7 @@ extension AppController {
         return AgentThread(id: id, title: kitten.name, projectTitle: kitten.name, status: .running, model: frontierModel(waitsForClaude: kittens(behind: kitten).contains(where: \.waitsForClaude)).model, updatedAt: now(), projectPath: kitten.workspace)
     }
 
-    private func keepLockdownThread(_ id: String, of kitten: Kitten) {
+    func keepLockdownThread(_ id: String, of kitten: Kitten) {
         guard settings.lockdown?.kitten == kitten.id else { return }
         lockdownStarted = id
         var updated = settings

@@ -9,7 +9,7 @@ extension AppController {
     }
 
     func readable(_ report: String?) -> String? {
-        report.map { ChangeRequests.withoutBlocks($0, saying: Prompts.changeCardLine, withdrawn: Prompts.withdrawnLine) }
+        report.map { ChangeRequests.withoutBlocks($0, saying: Prompts.changeCardLine, withdrawn: Prompts.withdrawnLine, needsMac: Prompts.needsMacLine) }
     }
 
     func lookForRequests() {
@@ -40,13 +40,22 @@ extension AppController {
             _ = await launcher(of: thread)
             var asked: [[InboxEntry]] = []
             for run in runs { asked.append(await changeRequests(in: run.report, of: thread, by: kitten)) }
+            let coming: ComingHere?
+            do {
+                coming = try await comingHere(in: runs, of: thread)
+            } catch {
+                looks[thread.id] = nil
+                return
+            }
             for (run, cards) in zip(runs, asked) {
                 withdrawRequests(in: run.report, of: thread)
                 cards.forEach { inbox.ask($0, startedBy: starter(of: thread), held: thread.turnEnded, title: title(ofThread:)) }
                 inbox.filedRequests(of: run, at: now())
             }
+            if let coming { inbox.sentToServer.take(coming.move) }
             keepInbox()
             inboxChanged()
+            if let coming { await bringHere(coming) }
         }
     }
 
@@ -109,7 +118,7 @@ extension AppController {
                 var change = ChangeRequest(file: "", replace: nil, with: "", why: nil)
                 change.problem = problem.reason
                 entries.append(entry(CatWords.changeRow(change), change, nil))
-            case .success(.withdraw):
+            case .success(.withdraw), .success(.needsMac):
                 break
             }
         }

@@ -32,9 +32,11 @@ public enum ChangeRequests {
         case change(ChangeRequest)
         case ask(AskRequest)
         case withdraw(String)
+        case needsMac
 
         public var change: ChangeRequest? { if case .change(let change) = self { change } else { nil } }
         public var ask: AskRequest? { if case .ask(let ask) = self { ask } else { nil } }
+        public var isCard: Bool { change != nil || ask != nil }
         public var withdrawn: String? { if case .withdraw(let asked) = self { asked } else { nil } }
     }
 
@@ -43,20 +45,28 @@ public enum ChangeRequests {
     }
 
     public static func cards(in reply: String) -> [Result<Request, Problem>] {
-        all(in: reply).filter { (try? $0.get().withdrawn) == nil }
+        all(in: reply).filter { (try? $0.get().isCard) != false }
     }
 
     public static func withdrawals(in reply: String) -> [String] {
         all(in: reply).compactMap { try? $0.get().withdrawn }
     }
 
-    public static func withoutBlocks(_ reply: String, saying placeholder: String, withdrawn: String) -> String {
+    public static func needsMac(in reply: String?) -> Bool {
+        reply.map { all(in: $0).contains(.success(.needsMac)) } == true
+    }
+
+    public static func withoutBlocks(_ reply: String, saying placeholder: String, withdrawn: String, needsMac: String) -> String {
         let lines = reply.split(separator: "\n", omittingEmptySubsequences: false)
         var kept: [Substring] = []
         var next = 0
         for block in scan(lines) {
             kept += lines[next..<block.lines.lowerBound]
-            kept.append(Substring((try? read(block.body).get().withdrawn) == nil ? placeholder : withdrawn))
+            switch read(block.body) {
+            case .success(.withdraw): kept.append(Substring(withdrawn))
+            case .success(.needsMac): kept.append(Substring(needsMac))
+            case .success(.change), .success(.ask), .failure: kept.append(Substring(placeholder))
+            }
             next = block.lines.upperBound
         }
         kept += lines[next...]
@@ -84,9 +94,10 @@ public enum ChangeRequests {
         var ask: String?
         var why: String?
         var withdraw: String?
+        var needs: String?
 
         private enum CodingKeys: String, CodingKey, CaseIterable {
-            case file, replace, with, create, ask, why, withdraw
+            case file, replace, with, create, ask, why, withdraw, needs
         }
 
         init(from decoder: Decoder) throws {
@@ -102,6 +113,7 @@ public enum ChangeRequests {
             ask = try container.decodeIfPresent(String.self, forKey: .ask)
             why = try container.decodeIfPresent(String.self, forKey: .why)
             withdraw = try container.decodeIfPresent(String.self, forKey: .withdraw)
+            needs = try container.decodeIfPresent(String.self, forKey: .needs)
         }
     }
 
@@ -119,11 +131,18 @@ public enum ChangeRequests {
         } catch let problem as Problem {
             return .failure(problem)
         } catch {
-            return .failure(Problem("It isn't JSON in The Kitty Litter's request form, with a `file`, an `ask` or a `withdraw`."))
+            return .failure(Problem("It isn't JSON in The Kitty Litter's request form, with a `file`, an `ask`, a `withdraw` or a `needs`."))
         }
         let why = written.why.map(oneLine)
         let shortWhy = why.map { $0.count > whyLimit ? String($0.prefix(whyLimit - 1)) + "…" : $0 }.flatMap { $0.isEmpty ? nil : $0 }
         guard !(why ?? "").unicodeScalars.contains(where: hides) else { return .failure(hidden) }
+        if let needs = written.needs {
+            guard written.file == nil, written.replace == nil, written.with == nil, written.create == nil, written.ask == nil, written.withdraw == nil else {
+                return .failure(Problem("A `needs` goes alone, with only a `why`. What starts on the Mac is the person's own message, so it takes no other words."))
+            }
+            guard needs == "mac" else { return .failure(Problem("Its `needs` can only be `mac`.")) }
+            return .success(.needsMac)
+        }
         if let withdraw = written.withdraw.map(oneLine) {
             guard written.file == nil, written.replace == nil, written.with == nil, written.create == nil, written.ask == nil, written.why == nil else {
                 return .failure(Problem("A `withdraw` goes alone, naming the `file` or the `ask` it takes back."))

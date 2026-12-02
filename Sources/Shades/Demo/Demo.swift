@@ -18,6 +18,7 @@ final class DemoBackend: AgentBackend, @unchecked Sendable {
     private var reports: [String: String] = [:]
     private var said: [String: [Exchange]] = [:]
     private var moved: [String: Date] = [:]
+    private var opened: [String: String] = [:]
     var connectFails = false
     var stuck = false
     var onOpen: ((String) -> Void)?
@@ -89,10 +90,12 @@ final class DemoBackend: AgentBackend, @unchecked Sendable {
             return AsyncThrowingStream { $0.finish(throwing: DemoError(errorDescription: CatWords.cantReachT3Yet)) }
         }
         print("[demo] forwarded to \(threadID) with \(attachments.count) attachments, to \(behavior.rawValue): \(Self.oneLine(text))")
-        let asked = Exchange(id: UUID().uuidString, asker: .you, askedAt: Date(), ask: Prompts.ownWords(in: text), files: Prompts.droppedNames(in: text).map { ExchangeFile(name: $0) })
+        let run = UUID().uuidString
+        let asked = Exchange(id: UUID().uuidString, asker: .you, askedAt: Date(), ask: Prompts.ownWords(in: text), files: Prompts.droppedNames(in: text).map { ExchangeFile(name: $0) }, opensRun: run)
         lock.withLock {
             said[threadID, default: DemoChannels.transcripts[threadID] ?? DemoBusy.transcripts[threadID] ?? []].append(asked)
             moved[threadID] = Date()
+            opened[threadID] = run
         }
         update { threads in
             guard let index = threads.firstIndex(where: { $0.id == threadID }) else { return }
@@ -276,7 +279,7 @@ final class DemoBackend: AgentBackend, @unchecked Sendable {
                 threads[index].updatedAt = Date()
                 return
             }
-            Self.end(&threads[index], status: waiting ? .running : status)
+            Self.end(&threads[index], status: waiting ? .running : status, run: opened.removeValue(forKey: threadID))
             threads[index].turnEnded = waiting
         }
     }
@@ -298,15 +301,25 @@ final class DemoBackend: AgentBackend, @unchecked Sendable {
             "withdraw": ("demo-settings", "Clawde: Fix the install", "\(Prompts.noteMarker) It found another way, so it took back its request.", Demo.withdrawReport),
             "ask": ("demo-invite", "Clawde: Invite the tester", "\(Prompts.noteMarker) The tester's invite is written.", Demo.askReport),
             "plain": ("demo-docs", "Steve Pawsniak: Tidy the docs", "\(Prompts.decisionMarker) Merge pull request #12, which tidies the docs? Its tests pass.", "The docs are tidied in pull request #12, and its tests pass. Should I merge it?"),
+            "mac": ("demo-notes", "Steve Pawsniak: Draft the notes", "\(Prompts.noteMarker) The notes are drafted, and it needs the Mac to move them.", Demo.needsMacReport),
         ]
         if let (threadID, _, _, report) = asks[kind] {
             lock.withLock { reports[threadID] = report }
         }
         guard let (threadID, title, reply) = asks[kind].map({ ($0.0, $0.1, $0.2) }) ?? replies[kind] else { return }
         sortedReplies[title] = reply
+        if kind == "mac" {
+            lock.withLock {
+                guard said[threadID] == nil else { return }
+                said[threadID] = [Exchange(id: "demo-notes-ask", asker: .schedule, askedAt: Date(), ask: "Draft the notes", reply: "The notes are drafted.", repliedAt: Date())]
+            }
+        }
         update { threads in
             guard !threads.contains(where: { $0.id == threadID }) else { return }
             threads.append(AgentThread(id: threadID, title: title, projectTitle: nil, status: .running, model: "claude-opus-5-5", updatedAt: Date(), runtimeMode: .auto))
+            guard kind == "mac" else { return }
+            threads[threads.count - 1].projectPath = "/demo/steve"
+            threads[threads.count - 1].machine = .server
         }
         finish(threadID: threadID, waiting: waiting)
     }
@@ -319,10 +332,10 @@ final class DemoBackend: AgentBackend, @unchecked Sendable {
         }
     }
 
-    private static func end(_ thread: inout AgentThread, status: AgentStatus) {
+    private static func end(_ thread: inout AgentThread, status: AgentStatus, run: String? = nil) {
         thread.status = status
         thread.updatedAt = Date()
-        thread.lastRunID = UUID().uuidString
+        thread.lastRunID = run ?? UUID().uuidString
         thread.lastRunEndedAt = thread.updatedAt
         thread.pendingQuestion = nil
     }
@@ -638,7 +651,7 @@ enum Demo {
     }
 
     static let kittens = [
-        Kitten(name: "Steve Pawsniak", role: "Professional", covers: "Their career, resume and interviews.", folder: "/demo/steve"),
+        Kitten(name: "Steve Pawsniak", role: "Professional", covers: "Their career, resume and interviews.", folder: "/demo/steve", runsOn: .server),
         Kitten(name: "Pepper", role: "Finance", covers: "Their money.", folder: "/demo/pepper", color: Opal.kittens[4], seesScreen: false),
         Kitten(name: "Clawde", role: "The system", covers: "The Kitty Litter and the other kittens.", folder: "/demo/clawde", color: Opal.kittens[3], seesScreen: false, usesInbox: true),
         Kitten(name: "Cali", role: "Scheduling", covers: "Their time.", folder: "/demo/cali", planned: true, color: Opal.kittens[1]),
@@ -659,6 +672,10 @@ enum Demo {
     static var askReport: String {
         let json = (try? JSONSerialization.data(withJSONObject: ["ask": "Email the invite to tester@example.com.", "why": "They asked to try the app this week."], options: [.prettyPrinted, .sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
         return "The tester's invite is written.\n\n```\(ChangeRequests.fence)\n\(json)\n```"
+    }
+
+    static var needsMacReport: String {
+        "The notes are drafted. Moving them into your notes app takes your Mac.\n\n\(block(["needs": "mac", "why": "The notes app is only there."]))"
     }
 
     static var changeReport: String {

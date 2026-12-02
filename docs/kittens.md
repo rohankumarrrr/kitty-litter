@@ -33,7 +33,7 @@ Seven more fields are optional:
 - `seesScreen: false` means The Kitty Litter never sends it your screen. Any other kitten gets your screen when your question carries it, in a new thread that runs in Auto. Stopping it from finding a copy by itself takes [the screen block](#keeping-a-kitten-off-your-screen) as well. If your words point at your screen, like "read this thread" with no link, the cat tells you as it passes them on, so you can send the link or paste the text. That goes by a short list of phrases in `ScreenWords.swift`, which only reads your words, so it can miss one or warn when it didn't need to. A follow-up only warns if your words name something like a thread or an article, because "this" there usually means the session's own work. Your words go through either way.
 - `usesFallback: true` lets a kitten with `seesScreen: false` work on `fallbackModel` while Claude is out on its usage limit, like any other kitten, and go back to Claude at the reset. Without it, that kitten waits for Claude, and [picks its work up again](#waiting-for-claude) after the reset. It's still never sent your screen. But nothing on the fallback reads the screen block or anything else in its settings, so read [what that leaves open](#a-kitten-kept-off-your-screen-on-the-fallback) first.
 - `inbox: true` puts its reports in [the inbox](#the-inbox), rather than giving each one a turn in the bubble.
-- `runsOn: "server"` starts its new threads on your own always-on server, set up in [T3 Code](t3-integration.md#a-server-of-your-own), when nothing from your screen goes with them. Without it, or with any other word, they start on this Mac. [Where a thread starts](#where-a-thread-starts) says what still starts here.
+- `runsOn: "server"` starts its new threads on your own always-on server, set up in [T3 Code](t3-integration.md#a-server-of-your-own), when nothing from your screen goes with them. Without it, or with any other word, they start on this Mac. [Where a thread starts](#where-a-thread-starts) says what still starts here, and [When it needs your Mac](#when-it-needs-your-mac) how it gets back to your Mac for something only your Mac can do.
 
 Shades reads `covers` to decide what goes to a kitten, so write it the way you'd brief someone new. The folder is read fresh for every question, so adding a kitten only takes the folder and this:
 
@@ -200,13 +200,53 @@ A kitten with `runsOn: "server"` starts a new thread on your server when all of 
 - **Where it works is on the server too.** The Kitty Litter finds the project there by its repository, the way T3 Code matches projects across machines, so the kitten's folder has to be a git repository of its own with a remote, cloned on the server and added to T3 Code on both machines. A kitten with a `project` elsewhere needs both there: the thread starts in the project with the same repository as its `project`, and it's told where its own folder is by the server's path, since this Mac's means nothing there. If either is missing, it just starts here.
 - **Claude isn't out on its usage limit.** While it is, `runsOn` is ignored and everything starts here as before.
 - **The server answers.** If it can't be found within 5 seconds, hasn't started the thread 5 seconds after that, or drops the launch, the thread starts here instead, with the same kitten, model and provider, and the cat says so in a line that fades: "Steve Pawsniak has this, on this Mac, since I couldn't reach your server." The server being down never moves a kitten to another model.
-- **Before a thread falls back to this Mac,** The Kitty Litter can bring the kitten's folder level with the server's, if you keep one in step between the two. `swift run shades --sync-command /usr/bin/python3 -I ~/sync/kitten-sync.py --only` keeps the command in `settings.json` as `syncCommand`, a list of words, and `--sync-command off` takes it out. The kitten's folder name is added as its last word. It's off unless you set it, it runs only for a thread that fell back, it gets 10 seconds, and the thread starts whatever it says. The first word has to be a full path to something that runs, nothing goes through a shell, and a folder name that isn't plain letters, digits, dots, dashes and underscores is never handed to it.
+- **Before a thread falls back to this Mac,** The Kitty Litter can bring the kitten's folder level with the server's, if you keep one in step between the two. `swift run shades --sync-command /usr/bin/python3 -I ~/sync/kitten-sync.py --only` keeps the command in `settings.json` as `syncCommand`, a list of words, and `--sync-command off` takes it out. The kitten's folder name is added as its last word. It's off unless you set it, it runs only for a thread that fell back or that [needs your Mac](#when-it-needs-your-mac), it gets 10 seconds, and the thread starts whatever it says. The first word has to be a full path to something that runs, nothing goes through a shell, and a folder name that isn't plain letters, digits, dots, dashes and underscores is never handed to it.
 
 Out of the box, only your own words and The Kitty Litter's usual note to the kitten go to the server. The app's side of the server takes a `ServerPrompt`, and `serverPlace(for:words:correction:screen:)` is the one place that builds it. `ScreenBoundaryTests` tries every way of starting a thread against a server, up and down, with your screen kept here and with it allowed there, and `ServerBoundaryTests` fails a change that gives the server's side anything else to take.
 
 **One feed.** A thread on the server shows wherever a thread on this Mac would: its kitten's channel, Activity, Waiting on you, the inbox, notifications and your phone. The Kitty Litter keeps a connection to each machine and lists both together. A thread there counts as its kitten's by the same folder, since its project there is matched to the kitten's folder here by its repository. A reply, an approval, an answer, settling and archiving go to the machine the thread lives on, and Open in T3 uses that machine's environment.
 
 Out of the box, nothing from your screen follows a thread to the server. A reply into one goes as your words alone, with a line saying your screen was left out when you asked from the cat, and a file can't be attached to it. `BothMachines`, the one thing that sends into a thread on the server, turns away anything with a picture, a file or a screen block, whatever asked it to.
+
+#### When it needs your Mac
+
+Some things can only be done on your Mac, such as clicking and typing in your apps. A thread on the server can't reach it, so it ends its run by saying so, in the same kind of block as [its other requests](#asking-for-a-change):
+
+````markdown
+```shades-request
+{
+  "needs": "mac",
+  "why": "The notes app is only on their Mac."
+}
+```
+````
+
+The Kitty Litter then starts the same kitten on this Mac with the message you sent, and the cat says so in one line that fades: "Steve Pawsniak needs this Mac for that, so it's carrying on here." It doesn't matter whether you asked the cat, in the kitten's channel or from your phone, or replied in a thread it already had on the server. Everything else of that kitten still starts on the server.
+
+- **The server's thread supplies no words.** The new thread gets your message as The Kitty Litter kept it when you sent it, and The Kitty Litter's own note under the `---` line, with a link to the first thread if its ID is a plain one of T3's. The `why` isn't passed on, and nor is the first thread's title or anything else it wrote. A block with any other words in it, such as an `ask` or a `prompt`, starts nothing and makes a card that only takes Deny. So a page the server's kitten read can't start work on your Mac in your name.
+- **Only for a message you sent, once.** The run that ends with the block has to be the one your message started. A routine, another agent's message, The Kitty Litter's own note after Allow or Deny, and words you typed in T3 Code itself, which The Kitty Litter never saw, can't bring a kitten here. Words you added while it worked come too, in order. If you've written to the thread again before it starts here, nothing starts, as you may have changed your mind. A correction is still passed on as one.
+- **Only for a kitten that runs on the server.** It needs `runsOn: "server"` and has to be allowed to see your screen. It's the kitten you asked, as The Kitty Litter kept it when it started the thread, whatever the thread's title or folder says since. A reply into a thread it didn't start goes by that thread's folder when you sent it, and starts nothing if the thread is, or might be, the work of a kitten kept off your screen.
+- **It's sent nothing from your screen.** What you were looking at when you asked is old by then, so the new thread gets no picture, text or file, even if the first one did, and it's told that was left out. It runs in Frontier's mode, as any thread without your screen does. If your screen was with what you asked, it runs in Auto, or in Frontier's mode if that's stricter, so you can show it your screen when you next ask.
+- **The rest is as for any launch.** It starts on `fallbackModel` while Claude is out, its folder is brought level first if you've set `syncCommand`, and Do Not Disturb and Lockdown hold the line but not the work. If the thread Lockdown carries on in is the one that needed your Mac, your next ask goes to the new one.
+
+A message is kept in `inbox.json` for a day, or until it's handed to T3 here. After that the block starts nothing. If the server goes down before The Kitty Litter can read who asked, it looks again once the server's back. Whenever a block starts nothing, even because T3 here didn't take it, the first thread's report comes to you as any report does, with a line saying nothing started here for it. When it does start, that report isn't announced as well, and the new thread's is.
+
+Tell the kitten when to use it. This goes in its `CLAUDE.md`, changed to fit what it does:
+
+````markdown
+If you're on the server and what they asked needs their Mac itself, such as clicking or typing in one
+of its apps or looking at what's on its screen now, don't try it from here and don't ask them to do it.
+Do the parts you can do here first, save them where your folder syncs, then end that same run with this
+block, with nothing in it but a short `why`:
+
+```shades-request
+{"needs": "mac", "why": "The notes app is only on their Mac."}
+```
+
+The Kitty Litter starts you again on their Mac with their own message. Only use it in the run their
+message started. It does nothing in a routine or for another agent's message, so there, say in your
+report what needs the Mac. On the Mac, do it, and never send this block.
+````
 
 #### Your screen on the server
 
@@ -354,7 +394,7 @@ A kitten's sandbox keeps it out of its own settings, which is the point: an agen
 - `file` is the file's full path, and `~` works.
 - `replace` is text that's in the file exactly once, and `with` is what takes its place. Or `create`, on its own, is the whole of a file that isn't there yet.
 - `why` is one short line, shown on the card in the kitten's own words.
-- Nothing else. A key The Kitty Litter doesn't know, a character that doesn't show, such as one that reverses the text around it, or a block it can't read still makes a card, one that only takes Deny, which tells the kitten why. Only a closed block of its own counts, so a reply that talks about the form, or quotes it inside another code block, asks for nothing.
+- Nothing else. The other forms are an [`ask`](#asking-for-your-yes), a [`withdraw`](#taking-a-request-back) and, on a server, [`needs`](#when-it-needs-your-mac). A key The Kitty Litter doesn't know, a character that doesn't show, such as one that reverses the text around it, or a block it can't read still makes a card, one that only takes Deny, which tells the kitten why. Only a closed block of its own counts, so a reply that talks about the form, or quotes it inside another code block, asks for nothing.
 
 Only these files can change:
 

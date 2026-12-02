@@ -91,12 +91,13 @@ public struct Inbox: Codable, Equatable, Sendable {
     private var requests: FiledRequests?
     private var upward: [String: PassedUp]?
     private var readingsAreChecked: Bool?
+    private var toServer: SentToServer?
     public var record = WaitingRecord()
     private var appWrites: [String: Date] = [:]
 
     private enum CodingKeys: String, CodingKey {
         case entries, since, handled, read, readTo, markedUnread, corrections, general, withShades, answeredInGeneral
-        case alsoShownInGeneral, missed, alsoShown, shownOnPhone, reacted, forYou, requests, upward, readingsAreChecked
+        case alsoShownInGeneral, missed, alsoShown, shownOnPhone, reacted, forYou, requests, upward, readingsAreChecked, toServer
     }
 
     public static let placesKept = 300
@@ -227,6 +228,11 @@ public struct Inbox: Codable, Equatable, Sendable {
         var requests = filedRequests
         requests.file(run, at: date)
         self.requests = requests
+    }
+
+    public var sentToServer: SentToServer {
+        get { toServer ?? SentToServer() }
+        set { toServer = newValue }
     }
 
     private static let lookBack: TimeInterval = 3600
@@ -420,7 +426,7 @@ public struct Inbox: Codable, Equatable, Sendable {
         let listed = Dictionary(threads.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let before = waiting
         var exits: [String: WaitingVisit.Exit] = [:]
-        var changed = false
+        var changed = toServer?.forgetOld(at: date) == true
         for index in entries.indices.reversed() where !entries[index].isStanding {
             let entry = entries[index]
             guard let thread = listed[entry.threadID] else {

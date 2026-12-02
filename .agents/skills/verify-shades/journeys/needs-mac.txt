@@ -1,0 +1,18 @@
+front
+report mac
+wait 8
+channels
+channel steve
+wait 3
+thread notes
+wait 1
+send Put the notes in my notes app
+wait 2
+report mac
+wait 7
+draw .verify/shades/needs-mac/0-came-here
+report mac
+wait 8
+draw .verify/shades/needs-mac/1-only-once
+front
+windows

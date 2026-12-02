@@ -347,6 +347,7 @@ public struct Exchange: Sendable, Equatable, Identifiable {
     public var files: [ExchangeFile]
     public var passesOnReportOf: String?
     public var opensRun: String?
+    public var steersRun: String?
 
     public init(
         id: String,
@@ -359,7 +360,8 @@ public struct Exchange: Sendable, Equatable, Identifiable {
         failure: String? = nil,
         files: [ExchangeFile] = [],
         passesOnReportOf: String? = nil,
-        opensRun: String? = nil
+        opensRun: String? = nil,
+        steersRun: String? = nil
     ) {
         self.id = id
         self.asker = asker
@@ -372,6 +374,7 @@ public struct Exchange: Sendable, Equatable, Identifiable {
         self.files = files
         self.passesOnReportOf = passesOnReportOf
         self.opensRun = opensRun
+        self.steersRun = steersRun
     }
 
     public var isTheKittyLittersOwnNote: Bool { asker == .you && ask == nil && files.isEmpty }
@@ -451,6 +454,7 @@ public protocol AgentBackend: AnyObject, Sendable {
 }
 
 public struct ServerPrompt: Sendable, Equatable {
+    public let words: String
     public let text: String
     public let attachments: [AgentAttachment]
     public let model: ModelChoice
@@ -458,6 +462,7 @@ public struct ServerPrompt: Sendable, Equatable {
     public let projectID: String
 
     public init(for kitten: Kitten, words: String, correction: Bool, model: ModelChoice, runtimeMode: RuntimeMode, projectID: String) {
+        self.words = words
         text = Prompts.forKitten(kitten, words: words, snapshot: nil, screenshotPath: nil, screenLeftOut: false, correction: correction)
         attachments = []
         self.model = model
@@ -467,6 +472,7 @@ public struct ServerPrompt: Sendable, Equatable {
 
     public init?(for kitten: Kitten, words: String, screen: ScreenSnapshot, correction: Bool, model: ModelChoice, frontierMode: RuntimeMode, projectID: String) {
         guard kitten.seesScreen else { return nil }
+        self.words = words
         text = Prompts.forKitten(kitten, words: words, snapshot: screen.withoutPathsOnThisMac, screenshotPath: nil, screenLeftOut: false, correction: correction)
         attachments = screen.attachments
         self.model = model

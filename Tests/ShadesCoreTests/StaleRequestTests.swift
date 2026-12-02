@@ -56,7 +56,7 @@ final class StaleRequestTests: XCTestCase {
     func testTheSorterAndBubbleHearAWithdrawIsntACard() {
         let reply = block(["withdraw": "x"]) + "\n" + block(["ask": "Merge it."])
         XCTAssertEqual(
-            ChangeRequests.withoutBlocks(reply, saying: "(card)", withdrawn: "(taken back)"),
+            ChangeRequests.withoutBlocks(reply, saying: "(card)", withdrawn: "(taken back)", needsMac: "(needs the Mac)"),
             "Done.\n\n(taken back)\nDone.\n\n(card)"
         )
     }

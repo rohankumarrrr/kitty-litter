@@ -13,6 +13,7 @@ A kitten with `inbox: true` keeps its reports in one place instead of a bubble e
 - `inbox-change` shows a settings change a kitten asked for as a card with Shades' look at it, and Allow, Deny and Ignore.
 - `inbox-stale` takes away an approval or a request card with Ignore, replaces a card when the same thread asks again for the same place, stops offering Allow on a card whose file changed, and lets the thread that asked withdraw it.
 - `inbox-ask` shows what a kitten asks your yes for, in the form or read from a decision in plain words, and sends only The Kitty Litter's note on Allow or Deny.
+- `inbox-needs-mac` starts a kitten again on this Mac, in your words, when its thread on the server says it needs the Mac.
 - `inbox-waiting` reads a run whose turn ended while it watches its pull request, and only calls it done once the watch is over.
 
 ## How to get to it (user POV)
@@ -63,6 +64,12 @@ Journey: `journeys/inbox-ask.txt`.
 - **Cards.** `inbox`, then `wait 1`. `channels.png` in `0-cards` shows "Steve Pawsniak · Tidy the docs" starting "**If you allow it, Steve Pawsniak will:** Merge pull request #12 in the site's repo, which tidies the docs.", then "Its report said:" and the decision in quotes, "I looked into it. ..." in the reply's place, and Deny, Allow, Reply and Open in T3. Under it, "Clawde · Invite the tester" starts "**If you allow it, Clawde will:** Email the invite to tester@example.com.", then its reason in quotes and Shades' look, with Deny, Allow and Open in T3.
 - **Allow.** `card Allow`, then `wait 2`. It presses the first card's Allow. The output has `[demo] forwarded to demo-docs with 0 attachments, to queue: --- / The Kitty Litter wrote this, not the user`, and `1-allowed` shows only the invite's card left.
 - **Deny.** `card Deny`, then `wait 2`. The output has a forward to `demo-invite`, and `2-denied` shows "Nothing needs you."
+
+Journey: `journeys/needs-mac.txt`.
+
+- **Not yours.** `report mac`, then `wait 8`. "Steve Pawsniak: Draft the notes", a thread on the server nobody here wrote to, ends with a `shades-request` block that `needs` the Mac. The only thing started is the reading of its report.
+- **Yours.** Open that thread, `send Put the notes in my notes app`, then `report mac` again. The output has one `[demo] started ... Put the notes in my notes app / --- / Shades, the user's desktop cat`, with 0 attachments and no second reading of the report. `bubble.png` in `0-came-here` says "Steve Pawsniak needs this Mac for that, so it's carrying on here."
+- **Once.** `report mac` a third time, with nothing new from you, starts nothing but the reading of its report.
 
 Journey: `journeys/inbox-waiting.txt`.
 
