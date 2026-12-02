@@ -69,6 +69,7 @@ MainActor.assumeIsolated {
                 },
                 kittensCheckSummary: { KittensCheck.readSummary() },
                 inbox: keepsToItself ? Inbox(since: .distantFuture) : Inbox.load(from: inboxFile, now: Date()),
+                lastRan: Inbox.lastSaved(in: inboxFile) ?? .distantPast,
                 saveInbox: { inbox in
                     if !keepsToItself { try inbox.save(to: inboxFile) }
                 },

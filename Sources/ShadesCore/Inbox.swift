@@ -88,18 +88,20 @@ public struct Inbox: Codable, Equatable, Sendable {
     private var shownOnPhone: [String: Date]?
     private var reacted: [String: Reacted]?
     private var forYou: [String: Date]?
+    private var requests: FiledRequests?
     public var record = WaitingRecord()
     private var appWrites: [String: Date] = [:]
 
     private enum CodingKeys: String, CodingKey {
         case entries, since, handled, read, readTo, markedUnread, corrections, general, withShades, answeredInGeneral
-        case alsoShownInGeneral, missed, alsoShown, shownOnPhone, reacted, forYou
+        case alsoShownInGeneral, missed, alsoShown, shownOnPhone, reacted, forYou, requests
     }
 
     public static let placesKept = 300
 
     public init(since: Date) {
         self.since = since
+        requests = FiledRequests(since: since)
     }
 
     public var messagesThreads: [String: Date] {
@@ -174,6 +176,26 @@ public struct Inbox: Codable, Equatable, Sendable {
         else { return false }
         return (thread.lastRunEndedAt ?? thread.updatedAt) >= since
     }
+
+    public func mayHoldMissingRequests(_ thread: AgentThread, at date: Date, lastRan: Date = .distantPast) -> Bool {
+        let start = filedRequests.start(at: date)
+        if thread.status.isActive { return start <= date }
+        return (thread.lastRunEndedAt ?? thread.updatedAt) >= max(start, lastRan.addingTimeInterval(-Self.lookBack))
+    }
+
+    public func missingRequests(in ended: [EndedRun], at date: Date) -> [EndedRun] {
+        filedRequests.missing(from: ended, at: date)
+    }
+
+    public mutating func filedRequests(of run: EndedRun, at date: Date) {
+        var requests = filedRequests
+        requests.file(run, at: date)
+        self.requests = requests
+    }
+
+    private static let lookBack: TimeInterval = 3600
+
+    private var filedRequests: FiledRequests { requests ?? FiledRequests(since: since) }
 
     private var waiting: [InboxEntry] { entries.filter(\.needsYou) }
 
@@ -543,12 +565,19 @@ public struct Inbox: Codable, Equatable, Sendable {
         return inbox
     }
 
+    public static func lastSaved(in file: URL) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date
+    }
+
     private static func read(from file: URL, now: Date) -> Inbox {
         let manager = FileManager.default
         guard manager.fileExists(atPath: file.path) else { return Inbox(since: now) }
-        if let data = try? Data(contentsOf: file), let inbox = try? JSONDecoder().decode(Inbox.self, from: data) { return inbox }
+        let written = lastSaved(in: file)
+        if let data = try? Data(contentsOf: file), var inbox = try? JSONDecoder().decode(Inbox.self, from: data) {
+            if inbox.requests == nil { inbox.requests = FiledRequests(since: written ?? now) }
+            return inbox
+        }
 
-        let written = (try? manager.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date
         let broken = file.deletingLastPathComponent().appendingPathComponent("inbox.broken.json")
         try? manager.removeItem(at: broken)
         try? manager.moveItem(at: file, to: broken)

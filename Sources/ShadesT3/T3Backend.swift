@@ -250,10 +250,25 @@ public final class T3Backend: AgentBackend, @unchecked Sendable {
         ) { lists in lists.first?.scheduledTasks }
     }
 
-    // Outside the repo: T3's getThreadProjection answers with only a thread's latest 75 or so rows.
     public func exchanges(threadID: String) async -> [Exchange]? {
         if !lock.withLock({ catalog.isLoaded }) { _ = await allThreads() }
-        let projection = await firstSnapshot(
+        guard let projection = await wholeThread(threadID) else { return nil }
+        let known = lock.withLock { catalog }
+        return T3Transcript.exchanges(
+            in: projection.turnItems.compactMap(\.value),
+            runs: projection.runs.compactMap(\.value),
+            sender: known.listedThreadID(of:)
+        )
+    }
+
+    public func endedRuns(of thread: AgentThread) async throws -> [EndedRun] {
+        guard let projection = await wholeThread(thread.id) else { throw T3Error.connectionLost }
+        return T3Wire.endedRuns(in: projection)
+    }
+
+    // Outside the repo: T3's getThreadProjection answers with only a thread's latest 75 or so rows.
+    private func wholeThread(_ threadID: String) async -> T3Wire.Projection? {
+        await firstSnapshot(
             T3Wire.Method.subscribeThread,
             payload: T3Wire.encode(T3Wire.SubscribeThread.whole(threadID: threadID)),
             of: T3Wire.ThreadItem.self
@@ -261,13 +276,6 @@ public final class T3Backend: AgentBackend, @unchecked Sendable {
             for case let .snapshot(projection, _) in items { return projection }
             return nil
         }
-        guard let projection else { return nil }
-        let known = lock.withLock { catalog }
-        return T3Transcript.exchanges(
-            in: projection.turnItems.compactMap(\.value),
-            runs: projection.runs.compactMap(\.value),
-            sender: known.listedThreadID(of:)
-        )
     }
 
     private func firstSnapshot<Snapshot, Item: Decodable>(

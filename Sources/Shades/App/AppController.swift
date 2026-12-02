@@ -30,6 +30,7 @@ final class AppController {
     let reportHealth: ([HealthFinding], String?) -> Void
     let kittensCheckSummary: () -> Data?
     let saveInbox: (Inbox) throws -> Void
+    let lastRan: Date
     let saveClaudeLimit: (ClaudeUsageLimit) -> Void
     let hidesTestThreads: Bool
     let notify: (NeedsYouAlert) -> Void
@@ -101,6 +102,8 @@ final class AppController {
     var leftoverSummaries: Set<String> = []
     var notForInbox: Set<String> = []
     var notForInboxSince = Date.distantPast
+    var looks: [String: RunLook] = [:]
+    var notKittens: Set<String> = []
     var inboxNudge = false
     var nudgeOnClose = false
     var away: [Missed] = [] {
@@ -159,6 +162,7 @@ final class AppController {
     var readPriorities: ([Kitten]) -> Priorities = { _ in Priorities() }
     // Outside the repo: a T3 thread can stop for a moment and pick up again, as when a reviewer it started hands back.
     var reportDelay: TimeInterval = 5
+    var reviewTimeout: TimeInterval = 90
     var lineSeconds: TimeInterval = 5
     var threadListWait: TimeInterval = 2
     var t3Wait: TimeInterval = 10
@@ -197,6 +201,8 @@ final class AppController {
     var health: [HealthFinding]?
     var forwardTask: Task<Void, Never>?
     var changeFiling: [String: Task<Void, Never>] = [:]
+    var sweeps: Task<Void, Never>?
+    var missedAsks: [String] = []
     var attachTask: Task<Void, Never>?
     var voiceTask: Task<Void, Never>?
     private var listeners: [Task<Void, Never>] = []
@@ -221,6 +227,7 @@ final class AppController {
         inbox = dependencies.inbox
         away = dependencies.inbox.away
         saveInbox = dependencies.saveInbox
+        lastRan = dependencies.lastRan
         claudeLimit = dependencies.claudeLimit
         saveClaudeLimit = dependencies.saveClaudeLimit
         hidesTestThreads = dependencies.hidesTestThreads

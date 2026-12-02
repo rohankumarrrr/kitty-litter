@@ -204,6 +204,7 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
     var forwardError: Error?
     var droppedAfterReply: Error?
     var runReports: [String: String] = [:]
+    var runs: [String: [EndedRun]] = [:]
     var silentRuns: Set<String> = []
     var readFails = false
     var addedProjects: [String] = []
@@ -409,10 +410,24 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
             if readFails { return (true, nil) }
             if let run, silentRuns.contains(run) { return (false, nil) }
             if let run, let said = runReports[run] { return (false, said) }
+            if let runs = runs[threadID] { return (false, runs.last { run == nil || $0.id == run }?.report) }
             return (false, reports[threadID])
         }
         if found.fails { throw URLError(.networkConnectionLost) }
         return found.report
+    }
+
+    @MainActor func endedRuns(of thread: AgentThread) async throws -> [EndedRun] {
+        try lock.withLock {
+            if readFails { throw URLError(.networkConnectionLost) }
+            if let runs = runs[thread.id] { return runs }
+            guard thread.status == .completed || thread.turnEnded else { return [] }
+            guard let run = thread.lastRunID else {
+                let said = reports[thread.id]
+                return [EndedRun(id: "\(thread.id) \(said ?? "")", report: said, endedAt: thread.lastRunEndedAt)]
+            }
+            return [EndedRun(id: run, report: silentRuns.contains(run) ? nil : runReports[run] ?? reports[thread.id], endedAt: thread.lastRunEndedAt)]
+        }
     }
 
     var keptPictures: [String: Data] = [:]

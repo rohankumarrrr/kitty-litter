@@ -155,6 +155,11 @@ final class DemoBackend: AgentBackend, @unchecked Sendable {
         """
     }
 
+    func endedRuns(of thread: AgentThread) async throws -> [EndedRun] {
+        guard thread.status == .completed || thread.turnEnded, let run = thread.lastRunID else { return [] }
+        return [EndedRun(id: run, report: try await report(threadID: thread.id, run: run), endedAt: thread.lastRunEndedAt)]
+    }
+
     func allThreads() async -> [AgentThread]? {
         if connectFails { return nil }
         return lock.withLock {
