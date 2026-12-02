@@ -7,6 +7,8 @@ import ShadesVoice
 MainActor.assumeIsolated {
     Launch.began = .now()
     if let server = DevFlags.serverWords { DevFlags.saveServer(server) }
+    if let word = DevFlags.serverScreenWord { DevFlags.saveServerScreen(word) }
+    if let words = DevFlags.syncCommandWords { DevFlags.saveSyncCommand(words) }
     let app = NSApplication.shared
     app.appearance = NSAppearance(named: .darkAqua)
 
@@ -52,7 +54,7 @@ MainActor.assumeIsolated {
         }
         let real = AppController(
             dependencies: AppDependencies(
-                backend: server.map { BothMachines(mac: backend, server: $0) } ?? backend,
+                backend: server.map { BothMachines(mac: backend, server: $0, sendsScreen: settings.server?.sendsScreen == true) } ?? backend,
                 server: server,
                 runSync: { await SyncCommand.run($0) },
                 context: context,
@@ -60,7 +62,7 @@ MainActor.assumeIsolated {
                 inserter: TextInserter(),
                 keys: keys,
                 settings: settings,
-                saveSettings: { if !DevFlags.wantsFlow { try? $0.save() } },
+                saveSettings: { if !DevFlags.wantsFlow { try? $0.saveKeepingWhatOnlyTheFlagsSet() } },
                 screenTip: { context.takeJavaScriptTip() },
                 kittens: { Kittens.load() },
                 systemFacts: { await SystemHealth.facts() },

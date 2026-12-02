@@ -25,7 +25,7 @@ Rerun it for a change to any of these, and to anything new that calls `backend.s
 |---|---|
 | Passing your words to a kitten or a session | `give`, `forward` and `traceIsClear` in `Sources/Shades/App/AppController+Routing.swift` |
 | Ask, its router turn and hand-off | `runQuickTurn`, `finish`, `handOff` and `startFrontier` in `AppController+Ask.swift`, and `sendFix` in `AppController+Fix.swift` |
-| Which machine a new thread starts on, and what the server's side may be handed | `serverPlace(for:words:correction:)` and `give` in `AppController+Routing.swift`, `startFrontier`'s `place` in `AppController+Ask.swift`, and `WordsOnlyPrompt` and `ServerBackend` in `Sources/ShadesCore/Agent.swift` |
+| Which machine a new thread starts on, and what the server's side may be handed | `serverPlace(for:words:correction:)` and `give` in `AppController+Routing.swift`, `startFrontier`'s `place` in `AppController+Ask.swift`, and `ServerPrompt` and `ServerBackend` in `Sources/ShadesCore/Agent.swift` |
 | Which model a new thread starts on when Claude is out on its usage limit | `frontierModel(waitsForClaude:)` in `AppController+Fallback.swift`, and `routerProjectID(for:)` in `AppController+Routing.swift` |
 | Whether work Claude's limit stopped may leave Claude | `carryOn` in `AppController+Fallback.swift`, and `kittensLeavingClaude(with:)`, `kittens(behind:)` and `trace` in `AppController+Routing.swift` |
 | What may follow a thread that lives on the server | `toTheServer` and `deliver` in `Sources/Shades/App/BothMachines.swift`, and `AgentThread.takesScreen` in `Sources/ShadesCore/Agent.swift`, which `forward` and `takesFiles` ask |
@@ -102,6 +102,7 @@ Each property was seen failing on a broken copy of the code it guards, then the 
 | `give` sending the screen to a kitten with `usesFallback` while Claude's in | New threads, 288 failures |
 | `Prompts.offClaude` giving the prompt back as it was, and `carryOn` naming no kitten's folder | New threads, 632 failures, the server, 56, and stopped work, 3, each a kitten's thread off Claude that isn't told to keep to its settings |
 | `AgentThread.takesScreen` without `machine == .mac`, and `BothMachines.toTheServer` letting pictures and screen blocks through | A thread on the server, 18 failures: your screen followed it by `askThread`, `dropThread`, `attachThread`, `attachShadesThread`, `lockdownThread` and `lockdownDropThread`, in each mode that takes the screen. Either one alone still holds, so both were broken |
+| `give` sending anything to `serverPlace`, `serverPlace` not asking whether your screen may go there, and `ServerPrompt` without its `seesScreen` guard or its own mode | The server, 376 failures: a thread in Clawde's folder started there 144 times, your screen went there 20 times with that turned off, and 20 threads started there with full access and your screen. `ServerBoundaryTests` named both missing lines, and four `ServerLaunchTests` failed |
 
 After a change to the check, break one of these again and confirm it still fails.
 

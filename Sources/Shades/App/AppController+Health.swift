@@ -171,6 +171,7 @@ extension AppController {
         facts.kittensCheck = KittensCheck(summary: kittensCheckSummary(), kittens: kittens, now: now())
         facts.claudeFallback = activeClaudeFallback
         facts.server = serverHealth
+        facts.serverGetsScreen = settings.server?.sendsScreen == true
         facts.lockdownKittenGone = settings.lockdown != nil && lockedDownKitten == nil
         facts.t3GivesRunIDs = !latestThreads.contains { $0.status == .completed && $0.lastRunID == nil }
         switch t3.frontDoorError {

@@ -64,34 +64,47 @@ final class ScreenBoundaryTests: XCTestCase {
         XCTAssertGreaterThan(clawdeRanOnTheFallback, 0, "Clawde's file lets it use the fallback, and it never did")
     }
 
-    func testNothingFromYourScreenEverReachesTheServerAndOnlyAKittenThatMayRunThereDoes() async {
+    private static func carriesScreen(_ prompt: ServerPrompt) -> Bool {
+        carriesScreen(AgentPrompt(text: prompt.text, attachments: prompt.attachments, model: prompt.model, runtimeMode: prompt.runtimeMode))
+    }
+
+    func testYourScreenReachesTheServerOnlyWhenYouTurnedThatOnAndOnlyForAKittenThatMaySeeItInAModeThatTakesIt() async {
         var startedOnTheServer = 0
         var stayedHomeWithTheScreen = 0
         var reachedAllowed = 0
-        for steveSees in [true, false] {
-            for steveProject in [nil, "/code/site", "/k/clawde"] {
-                for claudeIsOut in [false, true] {
-                    for serverIsDown in [false, true] {
-                        for route in Give.allCases {
-                            for target in ["Clawde", "Steve Pawsniak"] where route.picksAKitten || target == "Clawde" {
-                                let clawde = Kitten(name: "Clawde", role: "The system", covers: "Shades itself", folder: "/k/clawde", seesScreen: false, runsOn: .server)
-                                let steve = Kitten(name: "Steve Pawsniak", role: "Professional", covers: "their career", folder: "/k/steve", project: steveProject, seesScreen: steveSees, runsOn: .server)
-                                let server = FakeServerBackend()
-                                server.isDown = serverIsDown
-                                let world = World(kittens: [clawde, steve], claudeIsOut: claudeIsOut, server: server)
-                                await world.run(route, to: target)
-                                let scene = "\(route) to \(target), Steve in \(steve.project) seeing \(steveSees), Claude out \(claudeIsOut), server down \(serverIsDown)"
-                                for prompt in server.started {
-                                    XCTAssertFalse(prompt.text.contains(Self.mark) || prompt.text.contains(FakeContext.savedPath), "\(scene): the server was sent something from your screen")
-                                    XCTAssertEqual(prompt.projectID, "server:\(steve.project)", "\(scene): only where Steve works runs there, never the router or a kitten kept off your screen")
-                                    XCTAssertTrue(steveSees && steveProject != "/k/clawde", "\(scene): Steve started on the server")
-                                    XCTAssertFalse(claudeIsOut, "\(scene): something started on the server with Claude out")
-                                    XCTAssertEqual(prompt.model, .frontier, "\(scene)")
+        var wentThereWithTheScreen = 0
+        for sendsScreen in [false, true] {
+            for frontierMode in sendsScreen ? [RuntimeMode.autoAcceptEdits, .fullAccess] : [.autoAcceptEdits] {
+                for steveSees in [true, false] {
+                    for steveProject in [nil, "/code/site", "/k/clawde"] {
+                        for claudeIsOut in [false, true] {
+                            for serverIsDown in [false, true] {
+                                for route in Give.allCases {
+                                    for target in ["Clawde", "Steve Pawsniak"] where route.picksAKitten || target == "Clawde" {
+                                        let clawde = Kitten(name: "Clawde", role: "The system", covers: "Shades itself", folder: "/k/clawde", seesScreen: false, runsOn: .server)
+                                        let steve = Kitten(name: "Steve Pawsniak", role: "Professional", covers: "their career", folder: "/k/steve", project: steveProject, seesScreen: steveSees, runsOn: .server)
+                                        let server = FakeServerBackend()
+                                        server.isDown = serverIsDown
+                                        let world = World(kittens: [clawde, steve], frontierMode: frontierMode, claudeIsOut: claudeIsOut, server: server, sendsScreen: sendsScreen)
+                                        await world.run(route, to: target)
+                                        let scene = "\(route) to \(target), Steve in \(steve.project) seeing \(steveSees), frontier \(frontierMode), Claude out \(claudeIsOut), server down \(serverIsDown), screen to the server \(sendsScreen)"
+                                        for prompt in server.started {
+                                            XCTAssertFalse(prompt.text.contains(FakeContext.savedPath) || prompt.text.contains("file://"), "\(scene): the server was told a path on this Mac")
+                                            XCTAssertEqual(prompt.projectID, "server:\(steve.project)", "\(scene): only where Steve works runs there, never the router or a kitten kept off your screen")
+                                            XCTAssertTrue(steveSees && steveProject != "/k/clawde", "\(scene): Steve started on the server")
+                                            XCTAssertFalse(claudeIsOut, "\(scene): something started on the server with Claude out")
+                                            XCTAssertEqual(prompt.model, .frontier, "\(scene)")
+                                            guard Self.carriesScreen(prompt) else { continue }
+                                            XCTAssertTrue(sendsScreen, "\(scene): the server was sent something from your screen, which you never turned on")
+                                            XCTAssertTrue(prompt.runtimeMode.takesScreen, "\(scene): a thread with full access was started with your screen")
+                                            wentThereWithTheScreen += 1
+                                        }
+                                        if claudeIsOut { XCTAssertEqual(server.lookups, 0, "\(scene): the server was asked with Claude out") }
+                                        startedOnTheServer += server.started.count
+                                        stayedHomeWithTheScreen += world.sends.filter { Self.carriesScreen($0.prompt) }.count
+                                        reachedAllowed += world.check(scene, threads: [:])
+                                    }
                                 }
-                                if claudeIsOut { XCTAssertEqual(server.lookups, 0, "\(scene): the server was asked with Claude out") }
-                                startedOnTheServer += server.started.count
-                                stayedHomeWithTheScreen += world.sends.filter { Self.carriesScreen($0.prompt) }.count
-                                reachedAllowed += world.check(scene, threads: [:])
                             }
                         }
                     }
@@ -100,31 +113,40 @@ final class ScreenBoundaryTests: XCTestCase {
         }
         XCTAssertGreaterThan(startedOnTheServer, 0, "nothing ever started on the server, so this can't tell what's kept from it")
         XCTAssertGreaterThan(stayedHomeWithTheScreen, 0, "the screen never went anywhere, so this can't tell that it stays on this Mac")
+        XCTAssertGreaterThan(wentThereWithTheScreen, 0, "with it turned on the screen never went to the server, so this can't tell where it's allowed")
         XCTAssertGreaterThan(reachedAllowed, 0, "the screen never reached anything it may, so this can't tell when it's there")
     }
 
-    func testNothingFromYourScreenFollowsAThreadThatLivesOnTheServer() async {
+    func testYourScreenFollowsAThreadToTheServerOnlyWhenYouTurnedThatOnAndItsModeTakesIt() async {
         var reachedTheServer = 0
         var reachedThisMac = 0
-        for mode in RuntimeMode.allCases {
-            for route in Pass.allCases {
-                let steve = Kitten(name: "Steve Pawsniak", role: "Professional", covers: "their career", folder: "/k/steve", runsOn: .server)
-                let serverSide = FakeBackend()
-                let world = World(kittens: [steve], serverSide: serverSide)
-                await world.addOnTheServer(mode: mode, in: steve.folder)
-                await world.run(route)
-                let scene = "\(route) to a thread on the server in \(mode)"
-                for send in serverSide.sent {
-                    XCTAssertFalse(Self.carriesScreen(send.prompt), "\(scene): the server was sent something from your screen")
-                    XCTAssertEqual(send.threadID, "w", "\(scene): something new started on the server")
+        var followedWithTheScreen = 0
+        for sendsScreen in [false, true] {
+            for mode in RuntimeMode.allCases {
+                for route in Pass.allCases {
+                    let steve = Kitten(name: "Steve Pawsniak", role: "Professional", covers: "their career", folder: "/k/steve", runsOn: .server)
+                    let serverSide = FakeBackend()
+                    let world = World(kittens: [steve], serverSide: serverSide, sendsScreen: sendsScreen)
+                    await world.addOnTheServer(mode: mode, in: steve.folder)
+                    await world.run(route)
+                    let scene = "\(route) to a thread on the server in \(mode), screen to the server \(sendsScreen)"
+                    for send in serverSide.sent {
+                        XCTAssertEqual(send.threadID, "w", "\(scene): something new started on the server")
+                        XCTAssertFalse(send.prompt.text.contains(FakeContext.savedPath) || send.prompt.text.contains("file://"), "\(scene): the server was told a path on this Mac")
+                        guard Self.carriesScreen(send.prompt) else { continue }
+                        XCTAssertTrue(sendsScreen, "\(scene): the server was sent something from your screen, which you never turned on")
+                        XCTAssertTrue(mode.takesScreen, "\(scene): a thread with full access was sent your screen")
+                        followedWithTheScreen += 1
+                    }
+                    XCTAssertFalse(world.backend.sent.contains { $0.threadID == "w" }, "\(scene): words for the server's thread went to this Mac's T3")
+                    reachedTheServer += serverSide.sent.count
+                    reachedThisMac += world.sends.filter { Self.carriesScreen($0.prompt) }.count
                 }
-                XCTAssertFalse(world.backend.sent.contains { $0.threadID == "w" }, "\(scene): words for the server's thread went to this Mac's T3")
-                reachedTheServer += serverSide.sent.count
-                reachedThisMac += world.sends.filter { Self.carriesScreen($0.prompt) }.count
             }
         }
         XCTAssertGreaterThan(reachedTheServer, 0, "nothing ever reached the server's thread, so this can't tell what's kept from it")
         XCTAssertGreaterThan(reachedThisMac, 0, "the screen never went anywhere, so this can't tell that it stays on this Mac")
+        XCTAssertGreaterThan(followedWithTheScreen, 0, "with it turned on the screen never followed a thread there, so this can't tell where it's allowed")
     }
 
     func testNoThreadThatIsOrMightBeAScreenlessKittensGetsYourScreen() async {
@@ -460,11 +482,13 @@ private final class World {
     private var added: AgentThread?
 
     private let serverSide: FakeBackend?
+    private let sendsScreen: Bool
     private let both: BothMachines?
 
-    init(kittens: [Kitten], frontierMode: RuntimeMode = .autoAcceptEdits, frontierModel: ModelChoice = .frontier, claudeIsOut: Bool = false, server: FakeServerBackend? = nil, serverSide: FakeBackend? = nil) {
+    init(kittens: [Kitten], frontierMode: RuntimeMode = .autoAcceptEdits, frontierModel: ModelChoice = .frontier, claudeIsOut: Bool = false, server: FakeServerBackend? = nil, serverSide: FakeBackend? = nil, sendsScreen: Bool = false) {
         self.serverSide = serverSide
-        both = serverSide.map { [backend] in BothMachines(mac: backend, server: $0) }
+        self.sendsScreen = sendsScreen
+        both = serverSide.map { [backend] in BothMachines(mac: backend, server: $0, sendsScreen: sendsScreen) }
         self.kittens = kittens
         for path in Set(kittens.flatMap { [$0.folder, $0.project] }) where server != nil {
             backend.repositories[path] = "repository:\(path)"
@@ -482,6 +506,9 @@ private final class World {
         settings.quickMode = .approvalRequired
         settings.frontierMode = frontierMode
         settings.frontierModel = frontierModel
+        if server != nil || serverSide != nil {
+            settings.server = Server(address: URL(string: "https://box.example.ts.net")!, environmentID: "e", signInHost: "box", sendsScreen: sendsScreen)
+        }
         let clock = clock
         controller = AppController(
             dependencies: AppDependencies(
@@ -565,9 +592,12 @@ private final class World {
         serverSide?.origins["w"] = ThreadOrigin(title: thread.title, projectPath: path, startedBy: .person)
         serverSide?.reports["w"] = "Worked on the page."
         serverSide?.listed = [thread]
+        serverSide?.repositories[path] = "repository:\(path)"
+        backend.repositories[path] = "repository:\(path)"
         backend.listed = []
         await until { await self.both?.allThreads()?.contains { $0.id == "w" } == true }
         thread.machine = .server
+        thread.mayBeSentScreen = sendsScreen
         added = thread
         controller.threadsChanged([thread])
     }

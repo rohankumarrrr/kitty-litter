@@ -11,6 +11,8 @@ final class ServerLaunchTests: XCTestCase {
     private var server: FakeServerBackend!
     private var controller: AppController!
     private var claudeIsOut = false
+    private var sendsScreen = false
+    private var frontierMode = RuntimeMode.autoAcceptEdits
     private var syncCommand: [String]?
     private var synced: Synced!
 
@@ -44,6 +46,8 @@ final class ServerLaunchTests: XCTestCase {
         server = FakeServerBackend()
         server.projects = ["github.com/someone/kitten-steve": "server-steve"]
         claudeIsOut = false
+        sendsScreen = false
+        frontierMode = .autoAcceptEdits
         syncCommand = nil
         synced = Synced()
         synced.startsSoFar = { [backend] in backend!.sent.count }
@@ -55,7 +59,8 @@ final class ServerLaunchTests: XCTestCase {
         let kitten = steve
         let clock = clock
         var settings = Settings()
-        settings.frontierMode = .autoAcceptEdits
+        settings.frontierMode = frontierMode
+        settings.server = Server(address: URL(string: "https://box.example.ts.net")!, environmentID: "e", signInHost: "box", sendsScreen: sendsScreen)
         settings.syncCommand = syncCommand
         let synced = synced!
         controller = AppController(
@@ -265,6 +270,56 @@ final class ServerLaunchTests: XCTestCase {
         await start()
         XCTAssertEqual(synced.all, [])
         XCTAssertEqual(startedOnThisMac.count, 1)
+    }
+
+    func testWithYourScreenTurnedOnAnAskThatCarriesItStartsOnTheServerInAutoWithThePictureAttached() async {
+        sendsScreen = true
+        frontierMode = .fullAccess
+        await start(snapshot: ScreenBoundaryTests.screen)
+        let prompt = server.started.first
+        XCTAssertEqual(server.started.count, 1)
+        XCTAssertEqual(startedOnThisMac.count, 0)
+        XCTAssertEqual(prompt?.runtimeMode, .auto, "Frontier is full access, and a thread that carries your screen never is")
+        XCTAssertEqual(prompt?.attachments.map(\.name), ["screen.jpg"], "the picture goes as an attachment")
+        XCTAssertTrue(prompt?.text.contains("<screen>") == true && prompt?.text.contains("Page-5ad1") == true, "marked as data, as it is here")
+        XCTAssertFalse(prompt?.text.contains("Screenshot file:") == true, "never as a path on this Mac")
+    }
+
+    func testAFileYouDroppedGoesToTheServerByItsNameNeverByItsPathOnThisMac() async {
+        sendsScreen = true
+        await start(snapshot: ScreenBoundaryTests.dropped)
+        let text = server.started.first?.text ?? ""
+        XCTAssertEqual(server.started.count, 1)
+        XCTAssertTrue(text.contains("statement-5ad1.pdf"), "its name goes")
+        XCTAssertFalse(text.contains("file://") || text.contains("/files/"), "where it sits on this Mac doesn't")
+    }
+
+    func testWithYourScreenTurnedOnAServerThatsDownMeansTheSameScreenStartsHere() async {
+        sendsScreen = true
+        server.isDown = true
+        await start(snapshot: ScreenBoundaryTests.screen)
+        XCTAssertEqual(server.started.count, 0)
+        XCTAssertEqual(startedOnThisMac.count, 1)
+        XCTAssertTrue(startedOnThisMac.first?.text.contains("Page-5ad1") == true)
+        XCTAssertEqual(startedOnThisMac.first?.attachments.map(\.name), ["screen.jpg"])
+    }
+
+    func testWithYourScreenTurnedOnAKittenKeptOffItStillStartsHereWithoutIt() async {
+        sendsScreen = true
+        steve.seesScreen = false
+        await start(snapshot: ScreenBoundaryTests.screen)
+        XCTAssertEqual(server.lookups, 0)
+        XCTAssertEqual(startedOnThisMac.count, 1)
+        XCTAssertFalse(startedOnThisMac.first?.text.contains("Page-5ad1") == true)
+        XCTAssertEqual(ServerPrompt(for: steve, words: "hi", screen: ScreenBoundaryTests.screen, correction: false, model: .frontier, frontierMode: .auto, projectID: "p")?.text, nil, "no prompt with a screen can be made for it at all")
+    }
+
+    func testAnAppOnThePrivacyListSendsNoPictureAndNoneOfItsWords() {
+        var hidden = ScreenBoundaryTests.screen
+        hidden.isPrivate = true
+        let prompt = ServerPrompt(for: steve, words: "hi", screen: hidden, correction: false, model: .frontier, frontierMode: .auto, projectID: "p")
+        XCTAssertEqual(prompt?.attachments.count, 0)
+        XCTAssertFalse(prompt?.text.contains("5ad1") == true)
     }
 
     func testWhatCarriesYourScreenStartsHereWhateverTheKittenSays() async {

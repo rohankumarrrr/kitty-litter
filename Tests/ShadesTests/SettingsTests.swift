@@ -62,6 +62,56 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(read, changed)
     }
 
+    func testSendingYourScreenToTheServerIsOffUntilYouTurnItOnAndSettingTheServerAgainKeepsYourChoice() throws {
+        let file = try settingsFolder().appendingPathComponent("settings.json")
+        XCTAssertThrowsError(try DevFlags.keepServerScreen("on", in: file), "there's no server to send it to")
+        _ = try DevFlags.keepServer(["https://box.example.ts.net", "e-1", "box"], in: file)
+        XCTAssertEqual(Settings.load(from: file).server?.sendsScreen, false)
+        let saved = #"{"server": {"address": "https://box.example.ts.net", "environmentID": "e-1", "signInHost": "box"}}"#
+        XCTAssertEqual(try JSONDecoder().decode(Settings.self, from: Data(saved.utf8)).server?.sendsScreen, false, "a server saved before this never sends it")
+
+        XCTAssertThrowsError(try DevFlags.keepServerScreen("yes", in: file))
+        _ = try DevFlags.keepServerScreen("on", in: file)
+        XCTAssertEqual(Settings.load(from: file).server?.sendsScreen, true)
+        _ = try DevFlags.keepServer(["https://box.example.ts.net", "e-2", "box"], in: file)
+        XCTAssertEqual(Settings.load(from: file).server?.sendsScreen, true)
+        _ = try DevFlags.keepServerScreen("off", in: file)
+        XCTAssertEqual(Settings.load(from: file).server?.sendsScreen, false)
+    }
+
+    func testTheRunningAppNeverWritesBackWhatOnlyTheFlagsSet() throws {
+        let file = try settingsFolder().appendingPathComponent("settings.json")
+        _ = try DevFlags.keepServer(["https://box.example.ts.net", "e-1", "box"], in: file)
+        _ = try DevFlags.keepServerScreen("on", in: file)
+        var heldByTheApp = Settings.load(from: file)
+        XCTAssertEqual(heldByTheApp.server?.sendsScreen, true)
+
+        _ = try DevFlags.keepServerScreen("off", in: file)
+        heldByTheApp.textSize = .larger
+        try heldByTheApp.saveKeepingWhatOnlyTheFlagsSet(to: file)
+        XCTAssertEqual(Settings.load(from: file).server?.sendsScreen, false, "the running app turned your screen back on")
+        XCTAssertEqual(Settings.load(from: file).textSize, .larger)
+
+        _ = try DevFlags.keepServer(["off"], in: file)
+        try heldByTheApp.saveKeepingWhatOnlyTheFlagsSet(to: file)
+        XCTAssertNil(Settings.load(from: file).server, "or put back a server you took out")
+    }
+
+    func testTheSyncCommandFlagKeepsItsWordsAndTurnsAwayOneThatIsntAFullPath() throws {
+        let file = try settingsFolder().appendingPathComponent("settings.json")
+        var before = Settings()
+        before.vocabulary = ["Pawsniak"]
+        try before.save(to: file)
+        _ = try DevFlags.keepSyncCommand(["/usr/bin/python3", "-I", "~/sync/kitten-sync.py", "--only"], in: file)
+        XCTAssertEqual(Settings.load(from: file).syncCommand, ["/usr/bin/python3", "-I", "~/sync/kitten-sync.py", "--only"])
+        XCTAssertEqual(Settings.load(from: file).vocabulary, ["Pawsniak"])
+        XCTAssertThrowsError(try DevFlags.keepSyncCommand(["python3", "sync.py"], in: file))
+        XCTAssertThrowsError(try DevFlags.keepSyncCommand([], in: file))
+        XCTAssertNotNil(Settings.load(from: file).syncCommand, "a refused one changes nothing")
+        _ = try DevFlags.keepSyncCommand(["off"], in: file)
+        XCTAssertNil(Settings.load(from: file).syncCommand)
+    }
+
     func testAServerThatCantBeReadLeavesTheRestOfTheSettingsAsTheyWere() throws {
         let saved = #"{"phone": true, "server": {"address": "not an address", "environmentID": 7}}"#
         let read = try JSONDecoder().decode(Settings.self, from: Data(saved.utf8))

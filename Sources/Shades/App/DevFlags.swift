@@ -44,12 +44,14 @@ enum DevFlags {
     }
 
     enum ServerFlagProblem: LocalizedError {
-        case usage, settingsUnreadable
+        case usage, settingsUnreadable, screenUsage, syncUsage
 
         var errorDescription: String? {
             switch self {
             case .usage: "Give me its https address, its T3 environment id and its ssh name, or the one word off."
             case .settingsUnreadable: "I couldn't read settings.json, so I left it as it was."
+            case .screenUsage: "Say on or off, once a server is set with --server."
+            case .syncUsage: "Give me the command as words, starting with the full path of what to run, or the one word off."
             }
         }
     }
@@ -64,19 +66,71 @@ enum DevFlags {
         }
     }
 
-    static func keepServer(_ words: [String], in file: URL) throws -> String {
-        var settings = Settings()
-        if let saved = try? Data(contentsOf: file) {
-            guard let read = try? JSONDecoder().decode(Settings.self, from: saved) else { throw ServerFlagProblem.settingsUnreadable }
-            settings = read
+    static var serverScreenWord: String? { value(after: "--server-screen") }
+
+    static var syncCommandWords: [String]? {
+        guard let flag = CommandLine.arguments.firstIndex(of: "--sync-command") else { return nil }
+        return Array(CommandLine.arguments.dropFirst(flag + 1))
+    }
+
+    static func saveSyncCommand(_ words: [String]) -> Never {
+        do {
+            print(try keepSyncCommand(words, in: Settings.fileURL))
+            exit(0)
+        } catch {
+            print(error.localizedDescription)
+            exit(1)
         }
+    }
+
+    static func keepSyncCommand(_ words: [String], in file: URL) throws -> String {
+        var settings = try savedSettings(in: file)
+        if words == ["off"] {
+            settings.syncCommand = nil
+            try settings.save(to: file)
+            return "From my next start, nothing runs before a thread falls back to this Mac."
+        }
+        guard let tool = words.first, NSString(string: tool).expandingTildeInPath.hasPrefix("/") else { throw ServerFlagProblem.syncUsage }
+        settings.syncCommand = words
+        try settings.save(to: file)
+        return "Saved. From my next start, I run it with a kitten's folder name before a thread of theirs falls back to this Mac."
+    }
+
+    static func saveServerScreen(_ word: String) -> Never {
+        do {
+            print(try keepServerScreen(word, in: Settings.fileURL))
+            exit(0)
+        } catch {
+            print(error.localizedDescription)
+            exit(1)
+        }
+    }
+
+    static func keepServerScreen(_ word: String, in file: URL) throws -> String {
+        var settings = try savedSettings(in: file)
+        guard ["on", "off"].contains(word), settings.server != nil else { throw ServerFlagProblem.screenUsage }
+        settings.server?.sendsScreen = word == "on"
+        try settings.save(to: file)
+        return word == "on"
+            ? "From my next start, your screen goes to your server with what you ask a kitten that runs there. T3 Code keeps those pictures there and never deletes them."
+            : "From my next start, nothing from your screen goes to your server."
+    }
+
+    private static func savedSettings(in file: URL) throws -> Settings {
+        guard let saved = try? Data(contentsOf: file) else { return Settings() }
+        guard let read = try? JSONDecoder().decode(Settings.self, from: saved) else { throw ServerFlagProblem.settingsUnreadable }
+        return read
+    }
+
+    static func keepServer(_ words: [String], in file: URL) throws -> String {
+        var settings = try savedSettings(in: file)
         if words == ["off"] {
             settings.server = nil
             try settings.save(to: file)
             return "Took your server out. Every kitten runs on this Mac from my next start."
         }
         guard words.count == 3, let address = URL(string: words[0]) else { throw ServerFlagProblem.usage }
-        let server = Server(address: address, environmentID: words[1], signInHost: words[2])
+        let server = Server(address: address, environmentID: words[1], signInHost: words[2], sendsScreen: settings.server?.sendsScreen ?? false)
         if let problem = server.problem { throw problem }
         settings.server = server
         try settings.save(to: file)
@@ -143,7 +197,7 @@ enum DevFlags {
     static func checkChannels() -> Never {
         let mac = T3Backend(credentials: MemoryCredentialStore(), label: "Shades channels check", sessionTTL: "1h", renewBefore: 0)
         let server = Settings.load().server.map { T3Backend(server: $0, credentials: MemoryCredentialStore(), label: "Shades channels check", sessionTTL: "1h", renewBefore: 0) }
-        let backend: AgentBackend = server.map { BothMachines(mac: mac, server: $0) } ?? mac
+        let backend: AgentBackend = server.map { BothMachines(mac: mac, server: $0, sendsScreen: Settings.load().server?.sendsScreen == true) } ?? mac
         let feed = ChannelFeed(backend: backend, kittens: { Kittens.load() })
         let router = Settings.directory.appendingPathComponent("router", isDirectory: true).standardizedFileURL.path
         feed.isWithShades = { $0.projectPath.map { URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL.path } == router }

@@ -1036,10 +1036,15 @@ func probeServerLaunch() async throws {
     let here = makeBackend()
     let there = T3Backend(server: server, credentials: MemoryCredentialStore(), label: "Shades probe", sessionTTL: "1h", renewBefore: 0)
     do {
-        let mine = try await here.projects().filter { $0.repository != nil }
+        var mine: [T3Project] = []
         var matched: [(project: T3Project, there: String)] = []
-        for project in mine {
-            if let repository = project.repository, let id = try await there.projectID(forRepository: repository) { matched.append((project, id)) }
+        // Outside the repo: T3 names each project's repository in a second list, a moment after the first.
+        for _ in 0..<50 where matched.isEmpty {
+            mine = try await here.projects().filter { $0.repository != nil }
+            for project in mine {
+                if let repository = project.repository, let id = try await there.projectID(forRepository: repository) { matched.append((project, id)) }
+            }
+            if matched.isEmpty { try await Task.sleep(for: .milliseconds(100)) }
         }
         say("\(mine.count) projects here have a repository, and \(matched.count) of them have exactly one project on the server")
         guard let first = matched.first else {
@@ -1049,7 +1054,7 @@ func probeServerLaunch() async throws {
             return
         }
         let kitten = Kitten(name: "Probe", role: "Testing", covers: "nothing", folder: first.project.path)
-        let words = WordsOnlyPrompt(
+        let words = ServerPrompt(
             for: kitten,
             words: "Shades test: reply with only the word ok, and do nothing else.",
             correction: false,
@@ -1058,9 +1063,68 @@ func probeServerLaunch() async throws {
             projectID: first.there
         )
         let turn = try await runTurn(there.start(words))
+        let madeUp = ScreenSnapshot(appName: "Probe", screenshotJPEG: noisyJPEG())
+        if let withPicture = ServerPrompt(
+            for: kitten,
+            words: "Shades test: reply with only the word ok, and do nothing else.",
+            screen: madeUp,
+            correction: false,
+            model: ModelChoice(provider: "claudeAgent", model: "claude-haiku-5-5", effort: "low"),
+            frontierMode: .fullAccess,
+            projectID: first.there
+        ) {
+            say("with a made-up picture of \(withPicture.attachments.first?.data.count ?? 0) bytes, in \(withPicture.runtimeMode.rawValue):")
+            let pictured = try await runTurn(there.start(withPicture))
+            try await there.archive(threadID: pictured.threadID)
+        }
         let listedHere = await here.allThreads()?.contains { $0.id == turn.threadID } ?? false
         let listedThere = await there.allThreads()?.contains { $0.id == turn.threadID } ?? false
         say("the thread is listed on the server: \(listedThere), and on this Mac: \(listedHere)")
+        try await there.archive(threadID: turn.threadID)
+        say("archived it there")
+    } catch {
+        say("stopped: \(error.localizedDescription)")
+    }
+    await there.signOut()
+    await there.disconnect()
+    await here.signOut()
+}
+
+func probeServerKitten() async throws {
+    let asked = Array(CommandLine.arguments.dropFirst(2))
+    let settings = Settings.load()
+    guard asked.count == 3, asked[1].hasPrefix("Shades test:") else { throw NSError(domain: "usage: server-kitten <kitten's name> \"Shades test: <title>\" <words>", code: 2) }
+    guard let server = settings.server else { return say("no server in settings.json") }
+    guard let kitten = Kittens.load().first(where: { $0.name.lowercased() == asked[0].lowercased() }) else { return say("no kitten by that name") }
+    let here = makeBackend()
+    let there = T3Backend(server: server, credentials: MemoryCredentialStore(), label: "Shades probe", sessionTTL: "1h", renewBefore: 0)
+    let worksElsewhere = kitten.workspace != kitten.folder
+    say("set to run on the server: \(kitten.runsOn == .server), may see your screen: \(kitten.seesScreen), works in another project: \(worksElsewhere)")
+    do {
+        var projectID: String?
+        var folderThere: String?
+        // Outside the repo: T3 names each project's repository in a second list, a moment after the first.
+        for _ in 0..<50 where projectID == nil || folderThere == nil {
+            if let workedIn = await here.repository(atPath: kitten.workspace) { projectID = try await there.projectID(forRepository: workedIn) }
+            if let own = await here.repository(atPath: kitten.folder) { folderThere = try await there.folder(forRepository: own) }
+            if projectID == nil || folderThere == nil { try await Task.sleep(for: .milliseconds(100)) }
+        }
+        say("where it works is one project on each machine: \(projectID != nil), and so is its own folder: \(folderThere != nil)")
+        guard let projectID, let folderThere else {
+            await there.signOut()
+            await there.disconnect()
+            await here.signOut()
+            return
+        }
+        var kittenThere = kitten
+        if worksElsewhere { kittenThere.folder = folderThere }
+        let prompt = ServerPrompt(for: kittenThere, words: asked[2], correction: false, model: settings.frontierModel, runtimeMode: settings.frontierMode.carrying(screen: false), projectID: projectID)
+        say("the prompt names a folder on this Mac: \(prompt.text.contains(kitten.folder)), and its folder on the server: \(!worksElsewhere || prompt.text.contains(folderThere))")
+        let turn = try await runTurn(there.start(AgentPrompt(title: asked[1], text: prompt.text, model: prompt.model, runtimeMode: prompt.runtimeMode, projectID: prompt.projectID)))
+        let listed = await there.allThreads()?.first { $0.id == turn.threadID }
+        var placedHere: String?
+        if let path = listed?.projectPath, let repository = await there.repository(atPath: path) { placedHere = await here.projectPath(forRepository: repository) }
+        say("listed on the server: \(listed != nil), in the folder this Mac knows as where the kitten works: \(placedHere == kitten.workspace)")
         try await there.archive(threadID: turn.threadID)
         say("archived it there")
     } catch {
@@ -1341,6 +1405,7 @@ let probes: [String: () async throws -> Void] = [
     "routines": probeRoutines,
     "server": probeServer,
     "server-launch": probeServerLaunch,
+    "server-kitten": probeServerKitten,
     "picture": probePicture,
 ]
 
