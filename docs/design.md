@@ -82,6 +82,7 @@ Selected words in a message are drawn the other way round, so they read whatever
 - **No orange anywhere, warnings included.** The only warm warning colour is pale yellow. `DesignTests` fails on any orange in the code.
 - Status colours and kitten colours never stand in for each other. A kitten's colour says who, and a status colour says how it's doing.
 - A count of what needs you is a rose capsule with page-coloured figures in it (8:1).
+- Unfinished work that isn't running has a `secondary` dot, or a `warning` one, with its line in `warning` too, when nothing will wake it.
 - The cat's glint and a kitten's status dot use the same four: lilac while it works, rose when it needs you or failed, mint when it's done. Its glint flashes the rim's cyan when it celebrates.
 
 ### The rim

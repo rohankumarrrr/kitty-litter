@@ -71,7 +71,7 @@ enum ChannelRow: Equatable {
     case new(Int)
     case section(String, clearing: InboxEntry.Kind?)
     case heading(KittenStatus)
-    case issue(AgentThread)
+    case issue(AgentThread, WaitingOn? = nil)
     case approval(ApprovalRequest)
     case question(AgentQuestion)
     case report(InboxEntry)
@@ -195,7 +195,7 @@ enum ChannelRows {
             case .question(let question):
                 return MessageTarget.takesWords(question, answered: answered) ? book.thread(holding: question.id, else: question.threadID) : nil
             case .report(let entry): return entry.threadID
-            case .issue(let thread): return book.threads[thread.id] == nil ? nil : thread.id
+            case .issue(let thread, _): return book.threads[thread.id] == nil ? nil : thread.id
             case .digest(let digest): return digest.threadID
             default: return nil
             }
@@ -249,7 +249,7 @@ enum ChannelRows {
                 let reports = waiting.reports.filter { $0.threadID == id }
                 if !reports.isEmpty { return Inbox.panelOrder(reports).map(ChannelRow.report) }
                 if let thread = book.threads[id] { return [.digest(digest(of: thread, in: book))] }
-                return book.listed[id].map { [.issue($0)] } ?? []
+                return book.listed[id].map { [.issue($0, book.waitingOn[id])] } ?? []
             case .line(let text):
                 return [.note(text)]
             }
@@ -262,10 +262,10 @@ enum ChannelRows {
             if book.cantReachT3 { return [] }
             if book.isReading { return [.note(CatWords.readingMessages)] }
         }
-        let own: [ChannelRow] = shades.isEmpty ? [] : [.heading(KittenBoard.shadesStatus(shades))] + shades.map(ChannelRow.issue)
+        let own: [ChannelRow] = shades.isEmpty ? [] : [.heading(KittenBoard.shadesStatus(shades))] + shades.map { .issue($0, book.waitingOn[$0.id]) }
         return own + book.issues.flatMap { issues -> [ChannelRow] in
             guard let status = book.status(of: .kitten(issues.kitten.id)) else { return [] }
-            let open: [ChannelRow] = issues.threads.isEmpty ? [.note(CatWords.nothingOpen)] : issues.threads.map(ChannelRow.issue)
+            let open: [ChannelRow] = issues.threads.isEmpty ? [.note(CatWords.nothingOpen)] : issues.threads.map { .issue($0, book.waitingOn[$0.id]) }
             return [.heading(status)] + open
         }
     }

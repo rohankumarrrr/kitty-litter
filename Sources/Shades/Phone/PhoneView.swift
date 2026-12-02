@@ -247,6 +247,7 @@ struct PhoneView: Encodable, Equatable {
         var markup: [Markup.Block]?
         var reactions: [Choice]?
         var t3: String?
+        var stalled: Bool?
     }
 
     var key: String
@@ -341,7 +342,7 @@ struct PhoneView: Encodable, Equatable {
             case .approval(let request): thread = book.thread(holding: request.id, else: request.threadID)
             case .question(let question): thread = book.thread(holding: question.id, else: question.threadID)
             case .report(let entry): thread = entry.threadID
-            case .issue(let issue): thread = row.open == nil ? issue.id : nil
+            case .issue(let issue, _): thread = row.open == nil ? issue.id : nil
             default: thread = nil
             }
             row.t3 = environment.flatMap { environment in thread.flatMap { t3(environment, thread: $0, in: book) } }
@@ -517,14 +518,15 @@ struct PhoneView: Encodable, Equatable {
                 detail: "\(status.kitten.role) · \(CatWords.kittenState(status.state))",
                 cat: PhoneCat.key(PhoneCat.Pose(status.state), jacket: ChannelSpeakerLook.color(of: status.kitten))
             )
-        case .issue(let thread):
-            let details = [CatWords.age(of: thread.updatedAt, now: now), CatWords.status(thread), thread.pullRequest.map(CatWords.pullRequest)]
+        case .issue(let thread, let waiting):
             return Row(
                 kind: "issue",
                 title: Self.title(ofThread: thread.id, thread.title, in: book),
-                detail: details.compactMap { $0 }.joined(separator: " · "),
-                dot: thread.dot.map(hex),
-                open: book.threads[thread.id] == nil ? nil : PhonePlace.key(.thread(thread.id, in: .activity))
+                detail: CatWords.details(thread, waiting, now: now).joined(separator: " · "),
+                text: waiting.map { CatWords.waitingOn($0, now: now) },
+                dot: thread.dot(waiting).map(hex),
+                open: book.threads[thread.id] == nil ? nil : PhonePlace.key(.thread(thread.id, in: .activity)),
+                stalled: waiting == .nothing ? true : nil
             )
         case .approval(let request):
             let kitten = book.kitten(of: request.id)

@@ -127,7 +127,7 @@ final class ChannelsWindowTests: XCTestCase {
     func testAFinishedThreadIsInItsChannelAndOutOfActivity() throws {
         let view = view()
         view.show(book())
-        let issues = { view.pane.shown.compactMap { row -> String? in if case .issue(let thread) = row { thread.id } else { nil } } }
+        let issues = { view.pane.shown.compactMap { row -> String? in if case .issue(let thread, _) = row { thread.id } else { nil } } }
         XCTAssertEqual(issues(), [])
         try XCTUnwrap(view.sidebar.row(for: .channel(.of(steve)))).press()
         XCTAssertEqual(view.pane.shown.compactMap { row -> String? in if case .parent(let post) = row { post.threadID } else { nil } }, ["t"])

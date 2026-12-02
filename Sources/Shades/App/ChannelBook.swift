@@ -115,6 +115,7 @@ struct ChannelBook: Equatable {
     var channels: [Channel]
     var threads: [String: ChannelThread]
     var issues: [KittenIssues]
+    var waitingOn: [String: WaitingOn] = [:]
     var waiting: Waiting
     var unreadThreads: Set<String>
     var newFrom: [String: String] = [:]
@@ -167,6 +168,7 @@ struct ChannelBook: Equatable {
         let catsWork: Set<String>
         let couldntRead: Set<String>
         let reactions: [String: [Reaction]]
+        let record: WorkRecord
         let places: [String: String]
 
         init(
@@ -177,7 +179,8 @@ struct ChannelBook: Equatable {
             withShades: Set<String> = [],
             catsWork: Set<String> = [],
             couldntRead: Set<String> = [],
-            reactions: [String: [Reaction]] = [:]
+            reactions: [String: [Reaction]] = [:],
+            record: WorkRecord = WorkRecord()
         ) {
             self.kittens = kittens
             self.threads = threads
@@ -187,6 +190,7 @@ struct ChannelBook: Equatable {
             self.catsWork = catsWork
             self.couldntRead = couldntRead
             self.reactions = reactions
+            self.record = record
             let paths = Set(kittens.flatMap { [$0.folder, $0.project] } + threads.compactMap { withShades.contains($0.id) ? nil : $0.projectPath })
             places = Dictionary(uniqueKeysWithValues: paths.map { ($0, KittenBoard.standard($0)) })
         }
@@ -204,6 +208,7 @@ struct ChannelBook: Equatable {
         fileprivate let built: [String: ChannelThread]
         fileprivate let leftOut: Set<ChannelID>
         fileprivate let issues: [KittenIssues]
+        fileprivate let unfinished: UnfinishedWork
         fileprivate let named: [String: AgentThread]
         fileprivate let homes: [String: ChannelID]
 
@@ -234,11 +239,13 @@ struct ChannelBook: Equatable {
         loadingOlder: Set<ChannelID> = [],
         couldntRead: Set<String> = [],
         reactions: [String: [Reaction]] = [:],
+        record: WorkRecord = WorkRecord(),
         searchingT3: String? = nil,
+        now: Date = Date(),
         said: (String) -> String? = ChannelBook.said
     ) -> ChannelBook {
         build(
-            gather(Sources(kittens: kittens, threads: threads, transcripts: transcripts, messagesThreads: messagesThreads, withShades: withShades, catsWork: catsWork, couldntRead: couldntRead, reactions: reactions), said: said),
+            gather(Sources(kittens: kittens, threads: threads, transcripts: transcripts, messagesThreads: messagesThreads, withShades: withShades, catsWork: catsWork, couldntRead: couldntRead, reactions: reactions, record: record), said: said),
             isReading: isReading,
             unreadable: unreadable,
             cantReachT3: cantReachT3,
@@ -252,7 +259,8 @@ struct ChannelBook: Equatable {
             alsoSent: alsoSent,
             olderPages: olderPages,
             loadingOlder: loadingOlder,
-            searchingT3: searchingT3
+            searchingT3: searchingT3,
+            now: now
         )
     }
 
@@ -269,7 +277,12 @@ struct ChannelBook: Equatable {
         let lookup = KittenBoard.Owners(kittens) { sources.places[$0] ?? KittenBoard.standard($0) }
         let owners = Dictionary(threads.map { ($0.id, lookup.of($0)) }, uniquingKeysWith: { first, _ in first })
         let ownerOf = { (thread: AgentThread) in owners[thread.id] ?? nil }
-        let byOwner = Dictionary(grouping: threads) { ownerOf($0)?.id }
+        let unfinished = UnfinishedWork(threadsByID, record: sources.record)
+        let byOwner = Dictionary(grouping: threads) { thread -> String? in
+            if let owner = ownerOf(thread) { return owner.id }
+            guard !thread.isLiveTest, messagesThreads[thread.id] == nil, !catsWork.contains(thread.id), unfinished.contains(thread) else { return nil }
+            return unfinished.launcher(of: thread) { ownerOf($0) != nil }.flatMap(ownerOf)?.id ?? sources.record.doing[thread.id]
+        }
         let statuses = KittenBoard.statuses(kittens: kittens, byOwner: byOwner)
         let channelIDs = [ChannelID.shades] + statuses.map { .of($0.kitten) }
 
@@ -309,7 +322,7 @@ struct ChannelBook: Equatable {
 
         let issues = statuses.compactMap { status -> KittenIssues? in
             let mine = owned(by: status.kitten, in: byOwner[status.kitten.id] ?? [])
-            let open = mine.filter(isOpen).sorted { (urgency($0), $1.updatedAt, $0.id) < (urgency($1), $0.updatedAt, $1.id) }
+            let open = mine.filter(unfinished.contains).sorted { (urgency($0), $1.updatedAt, $0.id) < (urgency($1), $0.updatedAt, $1.id) }
             return status.state == .notSetUp && open.isEmpty ? nil : KittenIssues(kitten: status.kitten, threads: open)
         }
         var named: [String: AgentThread] = [:]
@@ -333,6 +346,7 @@ struct ChannelBook: Equatable {
             built: Dictionary(uniqueKeysWithValues: gathered.compactMap { id, thread in channelThread(id, thread, in: channelIDs).map { (id, $0) } }),
             leftOut: leftOut,
             issues: issues,
+            unfinished: unfinished,
             named: named,
             homes: homes
         )
@@ -353,7 +367,8 @@ struct ChannelBook: Equatable {
         alsoSent: Set<String> = [],
         olderPages: [ChannelID: Int] = [:],
         loadingOlder: Set<ChannelID> = [],
-        searchingT3: String? = nil
+        searchingT3: String? = nil,
+        now: Date = Date()
     ) -> ChannelBook {
         let threadsByID = gathering.threadsByID
         let ownerOf = gathering.owner(of:)
@@ -455,6 +470,13 @@ struct ChannelBook: Equatable {
         for entry in waiting.reports {
             waiting.owners[entry.id] = threadsByID[entry.threadID].flatMap(ownerOf)?.id
         }
+        let underKittens = Set(gathering.issues.flatMap(\.threads).map(\.id))
+        waiting.shadesWork.removeAll { underKittens.contains($0.id) }
+        let asksYou = Set(waiting.approvals.map { waiting.listed[$0.id] ?? $0.threadID } + waiting.questions.map { waiting.listed[$0.id] ?? $0.threadID } + waiting.reports.filter(\.needsYou).map(\.threadID))
+        var waitingOn: [String: WaitingOn] = [:]
+        for thread in gathering.issues.flatMap(\.threads) + waiting.shadesWork {
+            waitingOn[thread.id] = gathering.unfinished.waitingOn(thread, asksYou: asksYou, title: { gathering.named[$0.id]?.title ?? $0.title }, now: now)
+        }
         let unreadShown = Set(built.keys.filter { threadsByID[$0].map(isUnread) == true })
         let newFrom = Dictionary(uniqueKeysWithValues: unreadShown.compactMap { id -> (String, String)? in
             guard let listed = threadsByID[id], let thread = built[id] else { return nil }
@@ -468,6 +490,7 @@ struct ChannelBook: Equatable {
             channels: channels,
             threads: built,
             issues: gathering.issues,
+            waitingOn: waitingOn,
             waiting: waiting,
             unreadThreads: unreadShown,
             newFrom: newFrom,
@@ -624,10 +647,6 @@ struct ChannelBook: Equatable {
                 thread.title = title(of: thread, owner: kitten)
                 return thread
             }
-    }
-
-    private static func isOpen(_ thread: AgentThread) -> Bool {
-        thread.status.isActive || KittenBoard.needsYou(thread) || (!thread.isSettled && thread.status != .completed)
     }
 
     private static func urgency(_ thread: AgentThread) -> Int {

@@ -188,6 +188,15 @@ final class ChannelFeedTests: XCTestCase {
         backend.releaseReads()
     }
 
+    func testAThreadUnderDoingStaysInProgressOnceItsTurnEnds() async {
+        backend.threads = [thread("a"), thread("b")]
+        feed.readRecord = { [steve] _ in WorkRecord(doing: ["a": steve.id], schedules: []) }
+        _ = feed.open(threads: [])
+        await eventually { self.latest?.isReading == false }
+        XCTAssertEqual(latest?.issues.first?.threads.map(\.id), ["a"])
+        XCTAssertEqual(latest?.waitingOn, ["a": .nothing])
+    }
+
     func testTheLiveListShowsBeforeTheFirstReadLands() async {
         backend.holdsReads = true
         backend.threads = [thread("a")]

@@ -465,13 +465,14 @@ enum T3Wire {
             let schedule: Schedule
             let projectId: String
             let threadId: String?
+            let nextRunAt: Date?
         }
 
         let tasks: [Lossy<Entry>]
 
         var scheduledTasks: [ScheduledTask] {
             tasks.compactMap(\.value).map {
-                ScheduledTask(title: $0.title, projectID: $0.projectId, enabled: $0.enabled, runsAtSetTime: $0.schedule.type == "fixed_time", threadID: $0.threadId)
+                ScheduledTask(title: $0.title, projectID: $0.projectId, enabled: $0.enabled, runsAtSetTime: $0.schedule.type == "fixed_time", threadID: $0.threadId, nextRunAt: $0.nextRunAt)
             }
         }
     }
@@ -610,6 +611,10 @@ enum T3Wire {
                     watched: $0.watch != nil
                 )
             }
+        }
+
+        var watchedPullRequest: PullRequest? {
+            (pullRequests ?? []).compactMap(\.value).last { $0.watch != nil && $0.snapshot.state == "open" }
         }
 
         var isListed: Bool {

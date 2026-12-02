@@ -270,7 +270,7 @@ final class ChannelRowsTests: XCTestCase {
 
     private func issueIDs(_ rows: [ChannelRow]) -> [String] {
         rows.compactMap {
-            if case .issue(let thread) = $0 { return thread.id }
+            if case .issue(let thread, _) = $0 { return thread.id }
             return nil
         }
     }

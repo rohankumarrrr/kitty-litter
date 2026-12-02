@@ -171,6 +171,8 @@ final class DemoBackend: AgentBackend, @unchecked Sendable {
         }
     }
 
+    func scheduledTasks() async -> [ScheduledTask]? { DemoChannels.schedules }
+
     func origin(of threadID: String) async -> ThreadOrigin? {
         guard let thread = await allThreads()?.first(where: { $0.id == threadID }) else { return nil }
         let askedBy = ["demo-steve-from-clawde": "demo-clawde-main", "demo-clawde-from-steve": "demo-steve-fonts", "demo-steve-from-pepper": "demo-pepper-plans"]

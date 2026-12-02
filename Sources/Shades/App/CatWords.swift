@@ -430,6 +430,30 @@ enum CatWords {
         }
     }
 
+    static func waitingOn(_ waiting: WaitingOn, now: Date) -> String {
+        switch waiting {
+        case .you: return "Waiting on you, above"
+        case .claude(let reset): return "Waiting for Claude until \(clock(reset, now: now))"
+        case .pullRequest(let number, checking: true): return "Waiting on CI for PR #\(number)"
+        case .pullRequest(let number, checking: false): return "Watching PR #\(number)"
+        case .worker(let title): return "Waiting on “\(title)”"
+        case .backgroundTask: return "Waiting on a background task"
+        case .schedule(let next?): return "Next check \(clock(next, now: now))"
+        case .schedule(nil): return "Waiting on its schedule"
+        case .nothing: return "Nothing will wake this"
+        }
+    }
+
+    private static func clock(_ date: Date, now: Date) -> String {
+        let time = date.formatted(date: .omitted, time: .shortened)
+        return Calendar.current.isDate(date, inSameDayAs: now) ? time : "\(date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())), \(time)"
+    }
+
+    static func details(_ thread: AgentThread, _ waiting: WaitingOn?, now: Date) -> [String] {
+        let betweenSteps = waiting != nil && (thread.status == .completed || thread.turnEnded)
+        return [age(of: thread.updatedAt, now: now), betweenSteps ? nil : status(thread), thread.pullRequest.map(pullRequest)].compactMap { $0 }
+    }
+
     static func status(_ thread: AgentThread) -> String {
         if !thread.pendingApprovals.isEmpty { return "Needs you" }
         switch thread.status {

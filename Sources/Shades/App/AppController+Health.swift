@@ -16,6 +16,7 @@ private struct T3Answers {
     var frontDoorError: Error?
     var kittensNotInT3: [Kitten] = []
     var routinesT3CanLose: [KittenRoutines] = []
+    var doingGaps: [DoingGaps] = []
 }
 
 extension AppController {
@@ -129,6 +130,7 @@ extension AppController {
             if await backend.projectID(atPath: kitten.workspace) == nil { answers.kittensNotInT3.append(kitten) }
         }
         answers.routinesT3CanLose = await routinesT3CanLose(of: kittens)
+        answers.doingGaps = DoingGaps.found(for: kittens, backlogs: readPriorities(kittens).backlogs, threads: latestThreads, schedules: await backend.scheduledTasks())
         return answers
     }
 
@@ -158,6 +160,7 @@ extension AppController {
         facts.reachedT3 = t3.reached
         facts.kittensNotInT3 = t3.kittensNotInT3
         facts.routinesT3CanLose = t3.routinesT3CanLose
+        facts.doingGaps = t3.doingGaps
         facts.kittensCheck = KittensCheck(summary: kittensCheckSummary(), kittens: kittens, now: now())
         facts.claudeFallback = activeClaudeFallback
         facts.server = serverHealth

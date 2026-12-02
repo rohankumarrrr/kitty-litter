@@ -23,6 +23,7 @@ final class ChannelFeed {
     var alsoSent: () -> Set<String> = { [] }
     var reactions: () -> [String: [Reaction]] = { [:] }
     var keepAlsoSent: ([String: ChannelBook.HeardAlsoSent]) -> Void = { _ in }
+    var readRecord: ([AgentThread]) async -> WorkRecord = { _ in WorkRecord() }
     var lookingAt: ChannelSelection?
 
     private let backend: AgentBackend
@@ -32,6 +33,7 @@ final class ChannelFeed {
     private var threads: [AgentThread] = []
     private var transcripts: [String: [Exchange]] = [:]
     private var readStamps: [String: Date] = [:]
+    private var record = WorkRecord()
     private var unreadNew: Set<String> = []
     private var couldntRead: Set<String> = []
     private var sent: [SentMessage] = []
@@ -265,6 +267,7 @@ final class ChannelFeed {
             publish()
             return
         }
+        record = await readRecord(listed)
 
         let owners = KittenBoard.Owners(kittens())
         let talks = listed.filter(isWithShades)
@@ -387,7 +390,8 @@ final class ChannelFeed {
             withShades: Set(threads.filter(isWithShades).map(\.id)),
             catsWork: Set(threads.filter(isCatsWork).map(\.id)),
             couldntRead: couldntRead,
-            reactions: reactions()
+            reactions: reactions(),
+            record: record
         )
         let gathering = gathering.flatMap { $0.sources == sources ? $0 : nil } ?? gather(sources)
         self.gathering = gathering

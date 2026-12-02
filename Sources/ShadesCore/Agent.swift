@@ -197,6 +197,12 @@ public struct ThreadPullRequest: Sendable, Hashable {
     public var isOpen: Bool { state == "open" }
 }
 
+public enum AwaitedWork: Sendable, Hashable {
+    case worker(title: String)
+    case pullRequest(number: Int, checking: Bool)
+    case backgroundTask
+}
+
 public struct AgentThread: Identifiable, Sendable, Hashable {
     public var id: String
     public var title: String
@@ -204,6 +210,7 @@ public struct AgentThread: Identifiable, Sendable, Hashable {
     public var projectPath: String?
     public var status: AgentStatus
     public var turnEnded: Bool
+    public var awaiting: AwaitedWork?
     public var model: String
     public var provider: String?
     public var usageLimitResetAt: Date?
@@ -239,6 +246,7 @@ public struct AgentThread: Identifiable, Sendable, Hashable {
         projectTitle: String?,
         status: AgentStatus,
         turnEnded: Bool = false,
+        awaiting: AwaitedWork? = nil,
         model: String,
         updatedAt: Date,
         pendingApprovals: [ApprovalRequest] = [],
@@ -265,6 +273,7 @@ public struct AgentThread: Identifiable, Sendable, Hashable {
         self.projectPath = projectPath
         self.status = status
         self.turnEnded = turnEnded
+        self.awaiting = awaiting
         self.model = model
         self.provider = provider
         self.usageLimitResetAt = usageLimitResetAt

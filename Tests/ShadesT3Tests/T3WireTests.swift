@@ -251,6 +251,7 @@ final class T3WireTests: XCTestCase {
             entry("At eight", schedule: #"{"type":"fixed_time","timeOfDay":"08:00","weekdays":[1,2,3,4,5]}"#, thread: nil),
             entry("Every hour", enabled: false, schedule: #"{"type":"interval","everyMs":3600000}"#, thread: "t"),
             entry("On a push", schedule: #"{"type":"webhook","signature":null}"#, thread: nil),
+            entry("Next check", schedule: #"{"type":"interval","everyMs":7200000}"#, thread: "t").replacingOccurrences(of: #""nextRunAt":null"#, with: #""nextRunAt":"2026-11-20T10:00:00.000Z""#),
             #"{"title":"From the future"}"#,
         ]
         let frame = #"{"_tag":"Chunk","requestId":"1","values":[{"tasks":[\#(tasks.joined(separator: ","))]}]}"#
@@ -260,6 +261,7 @@ final class T3WireTests: XCTestCase {
             ScheduledTask(title: "At eight", projectID: "p", runsAtSetTime: true, threadID: nil),
             ScheduledTask(title: "Every hour", projectID: "p", enabled: false, runsAtSetTime: false, threadID: "t"),
             ScheduledTask(title: "On a push", projectID: "p", runsAtSetTime: false, threadID: nil),
+            ScheduledTask(title: "Next check", projectID: "p", runsAtSetTime: false, threadID: "t", nextRunAt: T3Wire.parseDate("2026-11-20T10:00:00.000Z")),
         ])
     }
 
