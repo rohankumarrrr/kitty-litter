@@ -18,7 +18,7 @@ extension AppController {
         lookForRequests()
         let candidates = watch.threads.filter { thread in
             inbox.owes(thread) && readers[thread.id] == nil && !hiddenThreads.contains(thread.id)
-                && !notForInbox.contains(thread.lastRunID ?? "") && (sortAgainAt[thread.id] ?? .distantPast) <= now()
+                && !notForInbox.contains(thread.lastRunID ?? "") && !claudeLimit.isWaiting(thread) && (sortAgainAt[thread.id] ?? .distantPast) <= now()
         }
         guard !candidates.isEmpty else { return }
         let kittens = loadKittens()

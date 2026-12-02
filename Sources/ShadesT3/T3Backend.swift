@@ -158,15 +158,15 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
     }
 
     // Outside the repo: T3 takes a message that carries on a run only while that run is the thread's last, and one command ID only once.
-    public func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice) async throws -> Bool {
+    public func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice?) async throws -> Bool {
         try await connect()
         let message = T3Wire.DispatchMessage(
-            commandId: T3Wire.carryOnID(after: run),
+            commandId: model == nil ? T3Wire.resumeID(after: run) : T3Wire.carryOnID(after: run),
             threadId: threadID,
             messageId: T3Wire.carryOnID(after: run),
             text: text,
-            attachments: (try? await upload(await pictures(sentIn: run, of: threadID))) ?? [],
-            modelSelection: T3Wire.ModelSelection(model),
+            attachments: model == nil ? [] : (try? await upload(await pictures(sentIn: run, of: threadID))) ?? [],
+            modelSelection: model.map(T3Wire.ModelSelection.init),
             manualContinuationOfRunId: run,
             createdBy: "agent"
         )

@@ -365,7 +365,7 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
     struct CarryOn: Equatable {
         var threadID: String
         var run: String
-        var model: ModelChoice
+        var model: ModelChoice?
     }
 
     var refusesCarryOns = false
@@ -383,9 +383,9 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
     var switchesAsked: Int { lock.withLock { _switchesAsked } }
     var modesSet: [RuntimeMode] { lock.withLock { _modesSet } }
 
-    @MainActor func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice) async throws -> Bool {
+    @MainActor func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice?) async throws -> Bool {
         XCTAssertTrue(text.hasPrefix("---\n"), "nothing above the line, so none of it passes for your own words")
-        if let mode = modes[threadID] { XCTAssertEqual(mode.held(on: model.provider), mode, "in \(mode.rawValue) on \(model.provider), T3 allows everything without asking") }
+        if let mode = modes[threadID], let model { XCTAssertEqual(mode.held(on: model.provider), mode, "in \(mode.rawValue) on \(model.provider), T3 allows everything without asking") }
         lock.withLock {
             _carriedOn.append(CarryOn(threadID: threadID, run: run, model: model))
             _carryOnNotes.append(text)

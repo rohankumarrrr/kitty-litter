@@ -31,6 +31,7 @@ extension AppController {
         claudeLimitResetTask?.cancel()
         claudeLimitResetTask = nil
         bringThreadsBack()
+        resumeStoppedWork()
         return true
     }
 
@@ -58,6 +59,7 @@ extension AppController {
             }
         }
         bringThreadsBack()
+        resumeStoppedWork()
     }
 
     func carriesOn(after thread: AgentThread) async -> Bool {
@@ -69,9 +71,14 @@ extension AppController {
         let own = ModelChoice(provider: ModelChoice.frontier.provider, model: thread.model, effort: "")
         while claudeLimit.isActive(at: now()) {
             do {
-                let kittens = try await kittensLeavingClaude(with: thread)
-                let next = model(for: own, waitsForClaude: kittens == nil)
-                guard !next.isClaude, let kittens else { break }
+                let standing = try await withClaudeOut(thread)
+                if standing == .waits, claudeLimit.moves[thread.id]?.after != run, claudeLimit.resumesAt(thread) != nil {
+                    claudeLimit.wait(thread)
+                    return true
+                }
+                guard case .leaves(let kittens) = standing else { break }
+                let next = model(for: own, waitsForClaude: false)
+                guard !next.isClaude else { break }
                 let usesAuto = thread.runtimeMode == .auto || claudeLimit.heldFromAuto.contains(thread.id)
                 while let giving = autoReturns[thread.id] { await giving.value }
                 claudeLimit.willCarryOn(thread, on: next)
@@ -101,6 +108,43 @@ extension AppController {
             }
             try? await Task.sleep(for: .seconds(askT3AgainAfter))
         }
+    }
+
+    private func resumeStoppedWork() {
+        guard threadListArrived else { return }
+        for thread in claudeLimit.takeWorkToResume(in: latestThreads.filter { !wasReported($0) }, at: now()) {
+            guard let run = thread.lastRunID else { continue }
+            carryOns[run] = Task {
+                let waited = claudeLimit.isWaiting(thread)
+                let goesOn = await resume(thread, after: run)
+                claudeLimit.stopWaiting(thread)
+                if waited, !goesOn { reportWhatStopped(thread.id, after: run) }
+                return goesOn
+            }
+        }
+    }
+
+    private func resume(_ thread: AgentThread, after run: String) async -> Bool {
+        while true {
+            do {
+                if try await withClaudeOut(thread) == .leftAlone { return false }
+                claudeLimit.willResume(thread)
+                if try await backend.carryOn(threadID: thread.id, after: run, text: Prompts.claudesBack, on: nil) { return true }
+                claudeLimit.wontResume(thread)
+                return latestThreads.first { $0.id == thread.id }?.lastRunID != run
+            } catch {
+                try? await Task.sleep(for: .seconds(askT3AgainAfter))
+            }
+        }
+    }
+
+    private func wasReported(_ thread: AgentThread) -> Bool {
+        !claudeLimit.isWaiting(thread) && (kitten(of: thread) == nil || !inbox.owes(thread))
+    }
+
+    private func reportWhatStopped(_ id: String, after run: String) {
+        guard let thread = latestThreads.first(where: { $0.id == id }), thread.lastRunID == run else { return }
+        if goesToInbox(thread) { fileOwedReports() } else { reportOn(thread) }
     }
 
     private func bringThreadsBack() {

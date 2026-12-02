@@ -170,7 +170,7 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
         try await onTheServer(threadID) { try await $0.deliver(threadID: threadID, text: text) }
     }
 
-    func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice) async throws -> Bool {
+    func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice?) async throws -> Bool {
         guard !isOnServer(threadID) else { return false }
         return try await mac.carryOn(threadID: threadID, after: run, text: text, on: model)
     }

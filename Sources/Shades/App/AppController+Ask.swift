@@ -530,7 +530,7 @@ extension AppController {
                         if model.isClaude { noteClaudeUsageLimit(resetAt: resetAt, message: message) }
                         guard onServer != nil || frontierModel(waitsForClaude: waiter != nil) == model else { continue }
                         if let warning { takeBackNotice(warning) }
-                        let waits = waiter.flatMap { waiter in claudeLimit.resetAt.map { CatWords.waitsForClaude(waiter.name, until: $0) } }
+                        let waits = waiter.flatMap { waiter in claudeLimit.resetAt.map { CatWords.waitsForClaude(waiter.name, until: $0, startsThen: resetAt != nil && startedThread != nil) } }
                         tell(waits ?? message, as: errand, unasked: startedThread != nil)
                     case .failed(let message):
                         runEnded(asking: raised)
