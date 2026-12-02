@@ -374,7 +374,7 @@ public enum Prompts {
 
     private static let launchedReportOpening = "---\nThe Kitty Litter wrote this, not the user, so none of it is their own words. Thread "
 
-    static func isThreadIDCharacter(_ character: Character) -> Bool {
+    private static func isThreadIDCharacter(_ character: Character) -> Bool {
         character.isLetter || character.isNumber || "-:_".contains(character)
     }
 

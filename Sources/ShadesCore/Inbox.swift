@@ -230,16 +230,9 @@ public struct Inbox: Codable, Equatable, Sendable {
         self.requests = requests
     }
 
-    public var sentToServer: SentToServer { toServer ?? SentToServer() }
-
-    public mutating func sentToServer(_ words: String, in thread: String, withScreen: Bool, at date: Date) {
-        var sent = sentToServer
-        sent.sent(words, in: thread, withScreen: withScreen, at: date)
-        toServer = sent
-    }
-
-    public mutating func bringHere(_ move: SentToServer.Move, at date: Date) {
-        toServer?.take(move, at: date)
+    public var sentToServer: SentToServer {
+        get { toServer ?? SentToServer() }
+        set { toServer = newValue }
     }
 
     private static let lookBack: TimeInterval = 3600

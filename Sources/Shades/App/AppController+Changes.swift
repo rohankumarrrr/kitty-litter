@@ -40,27 +40,22 @@ extension AppController {
             _ = await launcher(of: thread)
             var asked: [[InboxEntry]] = []
             for run in runs { asked.append(await changeRequests(in: run.report, of: thread, by: kitten)) }
-            var said: [Exchange] = []
-            if thread.machine == .server, runs.contains(where: { ChangeRequests.needsMac(in: $0.report) }) {
-                guard let read = await backend.exchanges(threadID: thread.id) else {
-                    looks[thread.id] = nil
-                    return
-                }
-                said = read
+            let coming: ComingHere?
+            do {
+                coming = try await comingHere(in: runs, of: thread)
+            } catch {
+                looks[thread.id] = nil
+                return
             }
-            var coming: (move: SentToServer.Move, kitten: Kitten)?
             for (run, cards) in zip(runs, asked) {
                 withdrawRequests(in: run.report, of: thread)
                 cards.forEach { inbox.ask($0, startedBy: starter(of: thread), held: thread.turnEnded, title: title(ofThread:)) }
                 inbox.filedRequests(of: run, at: now())
-                if let found = moveHere(of: run, in: thread, said: said) {
-                    inbox.bringHere(found.move, at: now())
-                    coming = found
-                }
             }
+            if let coming { inbox.sentToServer.take(coming.move) }
             keepInbox()
             inboxChanged()
-            if let coming { await bringHere(coming.move, coming.kitten) }
+            if let coming { await bringHere(coming) }
         }
     }
 

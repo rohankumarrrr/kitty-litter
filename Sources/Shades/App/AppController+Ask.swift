@@ -467,7 +467,7 @@ extension AppController {
         let model = frontierModel(waitsForClaude: waiter != nil)
         let displayName = kitten?.name ?? ModelNames.friendly(model)
         let asked = asked ?? questionsAsked
-        let mode = frontierMode(carrying: snapshot)
+        let mode = frontierMode(carrying: snapshot).carrying(screen: place.carriesOnWithScreen)
         let prompt = AgentPrompt(
             title: title.map { String($0.prefix(80)) },
             text: model.isClaude ? text : Prompts.offClaude(text, for: kittens.map(\.folder)),
@@ -496,7 +496,7 @@ extension AppController {
                     onStarted: onStarted
                 )
             }
-            if place.bringsFolderLevel, let kitten { await bringLevel(kitten.folder) }
+            if place == .thisMacWithServerOutOfReach, let kitten { await bringLevel(kitten.folder) }
             var onServer: AsyncThrowingStream<AgentReplyEvent, Error>?
             if case .server(let words) = place, let server { onServer = givingUp(after: serverWait, onTheFirstOf: server.start(words)) }
             do {
@@ -512,8 +512,11 @@ extension AppController {
                         } else {
                             noteCorrection(in: threadID)
                         }
-                        if onServer != nil, errand != .correctionCopy, case .server(let prompt) = place {
-                            inbox.sentToServer(prompt.words, in: threadID, withScreen: snapshot != nil, at: now())
+                        if onServer != nil, let kitten, case .server(let prompt) = place {
+                            inbox.sentToServer.launched(threadID, for: kitten.id, at: now())
+                            if errand != .correctionCopy {
+                                inbox.sentToServer.sent(SentToServer.Message(prompt.words, in: threadID, for: kitten.id, withScreen: snapshot != nil, correction: errand == .correction, at: now()))
+                            }
                             keepInbox()
                         }
                         onStarted?(.reached(threadID))
