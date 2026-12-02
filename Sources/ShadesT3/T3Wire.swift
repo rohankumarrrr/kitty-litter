@@ -329,6 +329,7 @@ enum T3Wire {
         let attachments: [ImageAttachment]
         let modelSelection: ModelSelection?
         var deliveryIntent: String?
+        var manualContinuationOfRunId: String?
         var dispatchMode = Mode()
         var createdBy = "user"
         var creationSource = "web"
@@ -339,6 +340,22 @@ enum T3Wire {
         let commandId: String
         let threadId: String
         let runtimeMode: String
+    }
+
+    struct SwitchModel: Encodable {
+        var type = "provider.switch"
+        let commandId: String
+        let threadId: String
+        let modelSelection: ModelSelection
+    }
+
+    private static let carryOnPrefix = "shades-carry-on:"
+
+    static func carryOnID(after run: String) -> String { carryOnPrefix + run }
+
+    static func runCarriedOn(by messageID: String?) -> String? {
+        guard let messageID, messageID.hasPrefix(carryOnPrefix) else { return nil }
+        return String(messageID.dropFirst(carryOnPrefix.count))
     }
 
     struct RespondToRequest: Encodable {
@@ -498,8 +515,16 @@ enum T3Wire {
         }
 
         struct SelectedModel: Decodable {
+            struct Option: Decodable {
+                let id: String
+                let value: String
+            }
+
             let instanceId: String?
             let model: String
+            let options: [Lossy<Option>]?
+
+            var effort: String? { options?.compactMap(\.value).first { $0.id == "effort" }?.value }
         }
 
         struct PendingRequest: Decodable {
@@ -532,6 +557,7 @@ enum T3Wire {
         let providerInstanceId: String?
         let runtimeMode: String?
         let modelSelection: SelectedModel
+        let lastErrorClass: String?
         let usageLimitResetAt: Date?
         let lineage: Lineage
         let pendingRuntimeRequest: PendingRequest?
@@ -731,6 +757,7 @@ enum T3Wire {
         struct Attachment: Decodable {
             let id: String
             let name: String
+            var mimeType: String?
         }
 
         let id: String

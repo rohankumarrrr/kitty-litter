@@ -194,6 +194,7 @@ final class AppController {
     var reportTask: Task<Void, Never>?
     var healthTask: Task<Void, Never>?
     var claudeLimitResetTask: Task<Void, Never>?
+    var carryOns: [String: Task<Bool, Never>] = [:]
     var health: [HealthFinding]?
     var forwardTask: Task<Void, Never>?
     var changeFiling: [String: Task<Void, Never>] = [:]

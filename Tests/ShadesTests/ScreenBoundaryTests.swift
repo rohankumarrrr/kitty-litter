@@ -83,6 +83,40 @@ final class ScreenBoundaryTests: XCTestCase {
         XCTAssertGreaterThan(reachedAllowed, 0, "the screen never reached anything it may, so this can't tell when it's there")
     }
 
+    func testStoppedWorkThatIsOrMightBeAScreenlessKittensNeverLeavesClaude() async {
+        var carriedOn = 0
+        for clawdeProject in [nil, "/code/shades"] {
+            for mode in RuntimeMode.allCases {
+                for folder in Destination.Folder.allCases {
+                    for named in [false, true] {
+                        for starter in Destination.Starter.allCases {
+                            let clawde = Kitten(name: "Clawde", role: "The system", covers: "Shades itself", folder: "/k/clawde", project: clawdeProject, seesScreen: false)
+                            let steve = Kitten(name: "Steve Pawsniak", role: "Professional", covers: "their career", folder: "/code/site")
+                            let destination = Destination(mode: mode, folder: folder, namedForClawde: named, startedBy: starter)
+                            let world = World(kittens: [clawde, steve])
+                            world.add(destination, clawde: clawde)
+                            await world.hitClaudesLimit()
+                            let scene = "\(destination), Clawde in \(clawde.project)"
+                            let moved = world.backend.carriedOn
+                            if destination.mightBeScreenless { XCTAssertEqual(moved, [], "\(scene) left Claude, so nothing holds it off your screen") }
+                            if !destination.mightBeScreenless, folder == .elsewhere { XCTAssertEqual(moved.map(\.model), [.fallback], "\(scene) is Steve's, and its work stopped") }
+                            carriedOn += moved.count
+                        }
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan(carriedOn, 0, "nothing was ever carried on, so this can't tell what it's kept from")
+    }
+
+    func testTheFrontDoorsStoppedTurnNeverLeavesClaude() async {
+        let world = World(kittens: [Kitten(name: "Steve Pawsniak", role: "Professional", covers: "their career", folder: "/shades/router")])
+        world.backend.origins["w"] = ThreadOrigin(title: "What's this?", projectPath: "/shades/router", startedBy: .person)
+        world.add(AgentThread(id: "w", title: "What's this?", projectTitle: nil, status: .running, model: "m", updatedAt: world.clock, projectPath: "/shades/router"))
+        await world.hitClaudesLimit()
+        XCTAssertEqual(world.backend.carriedOn, [], "only Claude Code reads the router folder's settings")
+    }
+
     func testALaunchedThreadsReportReachesItsLauncherOnlyWhereYourScreenCouldGo() async {
         var reachedAllowed = 0
         var relayed = 0
@@ -392,6 +426,24 @@ private final class World {
         backend.reports["w"] = "Worked on the page that said Page-5ad1."
         added = AgentThread(id: "w", title: title, projectTitle: nil, status: .completed, model: "m", updatedAt: clock.addingTimeInterval(-60), runtimeMode: destination.mode, projectPath: path)
         controller.threadsChanged([added!])
+    }
+
+    func add(_ thread: AgentThread) {
+        added = thread
+        controller.threadsChanged([thread])
+    }
+
+    func hitClaudesLimit() async {
+        guard var thread = added else { return }
+        thread.provider = "claudeAgent"
+        thread.model = "claude-opus-5-5"
+        thread.lastRunID = "run-stopped"
+        thread.status = .failed
+        thread.stoppedByUsageLimit = true
+        thread.usageLimitResetAt = clock.addingTimeInterval(3600)
+        controller.threadsChanged([thread])
+        _ = await controller.carriesOn(after: thread)
+        await settle()
     }
 
     func endLaunchedTurn() async {

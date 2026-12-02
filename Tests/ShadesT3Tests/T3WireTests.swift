@@ -91,6 +91,20 @@ final class T3WireTests: XCTestCase {
         XCTAssertNil(json["modelSelection"], "the thread keeps its own model")
     }
 
+    func testCarryingOnIsTiedToTheStoppedRunAndAskingAgainIsTheSameCommand() throws {
+        func carryOn() throws -> [String: Any] {
+            let id = T3Wire.carryOnID(after: "run-1")
+            return try decoded(T3Wire.encode(T3Wire.DispatchMessage(commandId: id, threadId: "t", messageId: id, text: Prompts.carryOn, attachments: [], modelSelection: .init(.fallback), manualContinuationOfRunId: "run-1")))
+        }
+        let json = try carryOn()
+        XCTAssertEqual(json["manualContinuationOfRunId"] as? String, "run-1", "T3 takes it only while that run is the thread's last")
+        XCTAssertEqual((json["dispatchMode"] as? [String: String])?["type"], "start_immediately", "T3 takes a continuation no other way")
+        XCTAssertEqual((json["modelSelection"] as? [String: Any])?["instanceId"] as? String, "antigravity")
+        XCTAssertEqual(json["commandId"] as? String, try carryOn()["commandId"] as? String, "T3 runs one command ID once")
+        XCTAssertEqual(T3Wire.runCarriedOn(by: json["messageId"] as? String), "run-1")
+        XCTAssertNil(json["runtimeMode"], "the thread stays in the mode it's in")
+    }
+
     func testMessagesGoOutAsTheUser() throws {
         let message = T3Wire.DispatchMessage(commandId: "c", threadId: "t", messageId: "m", text: "hi", attachments: [], modelSelection: nil)
         XCTAssertEqual(try decoded(T3Wire.encode(message))["createdBy"] as? String, "user")

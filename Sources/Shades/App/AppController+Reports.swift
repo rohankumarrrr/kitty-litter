@@ -17,6 +17,13 @@ extension AppController {
             if current.status.isActive && !current.turnEnded { return }
 
             let toInbox = filing.contains(thread.id)
+            if await carriesOn(after: thread) {
+                if toInbox {
+                    inbox.skip(thread)
+                    keepInbox()
+                }
+                return
+            }
             let done = !current.turnEnded
             let wasRead = toInbox ? nil : readRuns[thread.id].flatMap { $0.run == current.lastRunID ? $0.done : nil }
             if wasRead == true || wasRead == false && !done { return }
@@ -174,7 +181,7 @@ extension AppController {
         await launcher(of: thread).flatMap { isForYou($0) ? nil : $0 }
     }
 
-    private func isForYou(_ threadID: String) -> Bool {
+    func isForYou(_ threadID: String) -> Bool {
         dispatchers.contains(threadID) || inbox.wasStartedForYou(threadID)
     }
 

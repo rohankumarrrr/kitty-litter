@@ -1,6 +1,6 @@
 import Foundation
 
-public struct ClaudeUsageLimit: Codable, Sendable, Equatable {
+public struct ClaudeUsageLimit: Codable, Sendable, Hashable {
     public struct Detection: Equatable, Sendable {
         public let resetAt: Date?
 
@@ -13,10 +13,30 @@ public struct ClaudeUsageLimit: Codable, Sendable, Equatable {
     // Outside the repo: Claude's longest limit is the weekly one, so a reset further off than that was read wrong.
     public static let longestLimit: TimeInterval = 8 * 24 * 60 * 60
 
+    public struct Move: Codable, Sendable, Hashable {
+        public var from: ModelChoice
+        public var to: ModelChoice
+        public var after: String
+        public var stoppedThere: String?
+
+        func holds(_ thread: AgentThread) -> Bool { thread.provider == to.provider && thread.model == to.model }
+    }
+
     public var resetAt: Date?
+    public internal(set) var moves: [String: Move] = [:]
+    var asked: Set<String> = []
+    var comingBack: Set<String> = []
+
+    private enum CodingKeys: String, CodingKey { case resetAt, moves }
 
     public init(resetAt: Date? = nil) {
         self.resetAt = resetAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let saved = try decoder.container(keyedBy: CodingKeys.self)
+        resetAt = try saved.decodeIfPresent(Date.self, forKey: .resetAt)
+        moves = try saved.decodeIfPresent([String: Move].self, forKey: .moves) ?? [:]
     }
 
     public func isActive(at now: Date) -> Bool {
@@ -46,8 +66,9 @@ public struct ClaudeUsageLimit: Codable, Sendable, Equatable {
     @discardableResult
     public mutating func noteThreads(_ threads: [AgentThread], now: Date) -> Bool {
         var changed = false
-        for thread in threads where thread.isClaude {
-            if let reset = thread.usageLimitResetAt, noteLimit(resetAt: reset, now: now) { changed = true }
+        for thread in threads {
+            if thread.stoppedByUsageLimit, moves[thread.id]?.holds(thread) == true { moves[thread.id]?.stoppedThere = thread.lastRunID }
+            if let end = end(for: thread), noteLimit(resetAt: end, now: now) { changed = true }
         }
         return changed
     }
@@ -237,7 +258,7 @@ public struct ClaudeUsageLimit: Codable, Sendable, Equatable {
     }
 
     public func save(to file: URL = fileURL) throws {
-        if resetAt == nil {
+        if resetAt == nil, moves.isEmpty {
             if FileManager.default.fileExists(atPath: file.path) {
                 try FileManager.default.removeItem(at: file)
             }

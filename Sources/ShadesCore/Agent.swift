@@ -206,6 +206,8 @@ public struct AgentThread: Identifiable, Sendable, Hashable {
     public var turnEnded: Bool
     public var model: String
     public var provider: String?
+    public var effort: String?
+    public var stoppedByUsageLimit: Bool
     public var usageLimitResetAt: Date?
     public var updatedAt: Date
     public var pendingApprovals: [ApprovalRequest]
@@ -257,6 +259,8 @@ public struct AgentThread: Identifiable, Sendable, Hashable {
         lastWordsFromYouAt: Date? = nil,
         lastMessageAt: Date? = nil,
         provider: String? = nil,
+        effort: String? = nil,
+        stoppedByUsageLimit: Bool = false,
         usageLimitResetAt: Date? = nil
     ) {
         self.id = id
@@ -267,6 +271,8 @@ public struct AgentThread: Identifiable, Sendable, Hashable {
         self.turnEnded = turnEnded
         self.model = model
         self.provider = provider
+        self.effort = effort
+        self.stoppedByUsageLimit = stoppedByUsageLimit
         self.usageLimitResetAt = usageLimitResetAt
         self.updatedAt = updatedAt
         self.pendingApprovals = pendingApprovals
@@ -380,6 +386,8 @@ public protocol AgentBackend: AnyObject, Sendable {
     func exchanges(threadID: String) async -> [Exchange]?
     func origin(of threadID: String) async -> ThreadOrigin?
     func deliver(threadID: String, text: String) async throws
+    func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice) async throws -> Bool
+    func switchModel(of threadID: String, to model: ModelChoice) async throws -> Bool
     func threads(matching words: String) async -> [String]?
     func picture(attachmentID: String) async -> Data?
     func picture(threadID: String, path: String) async -> Data?
@@ -402,6 +410,8 @@ public extension AgentBackend {
     func finalReport(threadID: String) async -> String? { (try? await report(threadID: threadID, run: nil)) ?? nil }
     func origin(of threadID: String) async -> ThreadOrigin? { nil }
     func deliver(threadID: String, text: String) async throws { throw CocoaError(.featureUnsupported) }
+    func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice) async throws -> Bool { false }
+    func switchModel(of threadID: String, to model: ModelChoice) async throws -> Bool { false }
     func threads(matching words: String) async -> [String]? { nil }
     func picture(attachmentID: String) async -> Data? { nil }
     func picture(threadID: String, path: String) async -> Data? { nil }

@@ -71,6 +71,7 @@ final class ClaudeFallbackTests: XCTestCase {
                 model: "claude-opus-5-5",
                 updatedAt: clock,
                 provider: "claudeAgent",
+                stoppedByUsageLimit: true,
                 usageLimitResetAt: resetAt
             )
         ])
@@ -197,7 +198,7 @@ final class ClaudeFallbackTests: XCTestCase {
         XCTAssertEqual(started[1].model, .fallback)
     }
 
-    func testAKittenKeptOffYourScreenIsNeverRetriedOnTheFallbackAndTheCatSaysWhenClaudesBack() async {
+    func testAKittenKeptOffYourScreenIsNeverCarriedOnOnTheFallbackAndTheCatSaysWhenClaudesBack() async {
         let resetAt = clock.addingTimeInterval(7200)
         controller.threadsChanged([])
         await until { self.controller.threadListArrived }
@@ -210,67 +211,15 @@ final class ClaudeFallbackTests: XCTestCase {
         XCTAssertTrue(catSaid.contains { $0.contains("Rules") && $0.contains("Claude") && $0.contains(when) }, "the cat says Rules waits for Claude and when it's back, not \(catSaid)")
         XCTAssertEqual(started.map(\.model), [.frontier])
         XCTAssertEqual(controller.claudeLimit.resetAt, resetAt)
-    }
 
-    func testAKittenThatSeesYourScreenIsRetriedOnTheFallbackInItsOwnProject() async {
-        let resetAt = clock.addingTimeInterval(7200)
-        controller.threadsChanged([])
-        await until { self.controller.threadListArrived }
-
-        backend.replies = [
-            [.usageLimited(message: "Claude API rate limit reached.", resetAt: resetAt)],
-            [.finished(fullText: "Finished on Neon.")]
-        ]
-        controller.messagesAction(.startTopic("Fix the build", with: builder, id: "sent-builder"))
-        await until { self.started.count == 2 }
-
-        XCTAssertEqual(started.map(\.model), [.frontier, .fallback])
-        XCTAssertEqual(started.map(\.projectID), ["project-builder", "project-builder"])
-        await until { self.backend.archived.contains("thread-1") }
-    }
-
-    func testAHandOffRetriedOnTheFallbackShowsOnceInTheKittyLitterAsTheThreadDoingTheWork() async {
-        let resetAt = clock.addingTimeInterval(3600)
-        controller.threadsChanged([])
-        await until { self.controller.threadListArrived }
-        backend.replyTo = { prompt in
-            if prompt.text.hasPrefix("You are Shades,") { return nil }
-            return prompt.model.isClaude ? [.usageLimited(message: "Claude API rate limit reached. Try again later.", resetAt: resetAt)] : [.finished(fullText: "Done.")]
-        }
-        backend.routerSays["fix the build"] = "HANDOFF: Fix the build"
-        controller.messagesAction(.send("fix the build", to: .router, shownIn: .shades))
-        await until { self.controller.messagesThreads["thread-3"] != nil }
-        XCTAssertEqual(started.map(\.model), [.quick, .frontier, .fallback])
-
-        let working = AgentThread(id: "thread-3", title: "Fix the build", projectTitle: nil, status: .completed, model: ModelChoice.fallback.model, updatedAt: clock)
-        backend.said["thread-3"] = [Exchange(id: "x", asker: .you, askedAt: clock, ask: started.last?.text, reply: "Done.", repliedAt: clock)]
-        backend.listed = [working]
-        controller.threadsChanged([working])
-        _ = controller.channels.open(threads: [working])
-        await until { self.controller.channels.passes > 0 }
-        let posts = controller.channels.open(threads: [working]).channel(.shades)?.posts ?? []
-        let threads = posts.compactMap { post -> String? in
-            if case .thread(let id) = post { return id }
-            return nil
-        }
-        XCTAssertEqual(threads, ["thread-3"], "the Claude thread that hit the limit is archived, so only the one doing the work shows")
-        controller.channels.close()
-    }
-
-    func testFrontierUsageLimitRetriesImmediatelyOnNeon() async {
-        let resetAt = clock.addingTimeInterval(7200)
-        controller.threadsChanged([])
-        await until { self.controller.threadListArrived }
-
-        backend.replies = [
-            [.usageLimited(message: "Claude API rate limit reached.", resetAt: resetAt)],
-            [.finished(fullText: "Finished on Neon.")]
-        ]
-        controller.startFrontier(title: "Ship it", text: "Ship it", snapshot: nil)
-        await until { self.started.count == 2 }
-
-        XCTAssertEqual(started.map(\.model), [.frontier, .fallback])
-        XCTAssertEqual(controller.claudeLimit.resetAt, resetAt)
-        await until { self.backend.archived.contains("thread-1") }
+        let stopped = AgentThread(
+            id: "thread-1", title: "Tighten the rules", projectTitle: nil, status: .failed, model: "claude-opus-5-5", updatedAt: clock,
+            projectPath: rules.folder, lastRunID: "run-1", provider: "claudeAgent", stoppedByUsageLimit: true, usageLimitResetAt: resetAt
+        )
+        backend.origins["thread-1"] = ThreadOrigin(title: stopped.title, projectPath: rules.folder, startedBy: .person)
+        controller.threadsChanged([stopped])
+        let carriesOn = await controller.carriesOn(after: stopped)
+        XCTAssertFalse(carriesOn)
+        XCTAssertEqual(backend.carriedOn, [])
     }
 }

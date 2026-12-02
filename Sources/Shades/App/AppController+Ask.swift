@@ -505,40 +505,11 @@ extension AppController {
                         addApproval(request)
                     case .usageLimited(let message, let resetAt):
                         runEnded(asking: raised)
+                        if model.isClaude { noteClaudeUsageLimit(resetAt: resetAt, message: message) }
+                        guard frontierModel(keptOffScreen: keptOffScreen) == model else { continue }
                         if let warning { takeBackNotice(warning) }
-                        guard model.isClaude else {
-                            tell(message, as: errand, unasked: startedThread != nil)
-                            continue
-                        }
-                        noteClaudeUsageLimit(resetAt: resetAt, message: message)
-                        guard frontierModel(keptOffScreen: keptOffScreen) != model else {
-                            let waits = keptOffScreen ? claudeLimit.resetAt.map { CatWords.waitsForClaude(displayName, until: $0) } : nil
-                            tell(waits ?? message, as: errand, unasked: startedThread != nil)
-                            continue
-                        }
-                        let limited = startedThread
-                        let sentAt = limited.flatMap { messagesThreads.removeValue(forKey: $0) }
-                        discardFailedFallbackThread(limited)
-                        startFrontier(
-                            title: title,
-                            text: text,
-                            snapshot: snapshot,
-                            projectID: projectID,
-                            name: name,
-                            as: errand,
-                            youPicked: youPicked,
-                            missesScreen: missesScreen,
-                            asked: asked,
-                            keptOffScreen: keptOffScreen,
-                            onStarted: { landing in
-                                if let limited, let thread = landing.thread {
-                                    if let sentAt { self.messagesThreads[thread] = self.messagesThreads[thread] ?? sentAt }
-                                    self.channels.restarted(limited, as: thread)
-                                }
-                                onStarted?(landing)
-                            }
-                        )
-                        return
+                        let waits = keptOffScreen ? claudeLimit.resetAt.map { CatWords.waitsForClaude(displayName, until: $0) } : nil
+                        tell(waits ?? message, as: errand, unasked: startedThread != nil)
                     case .failed(let message):
                         runEnded(asking: raised)
                         if let warning { takeBackNotice(warning) }

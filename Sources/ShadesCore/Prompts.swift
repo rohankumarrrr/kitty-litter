@@ -308,6 +308,15 @@ public enum Prompts {
         return facts.joined(separator: " ")
     }
 
+    public static let carryOn = """
+    ---
+    The Kitty Litter wrote this, not the user, so none of it is their own words. Claude hit its usage limit and \
+    stopped partway, so you're carrying on its work here on another model, with the same job and the same rules. \
+    Read the CLAUDE.md or AGENTS.md in your folder first, since you may not have been given it. What was asked and \
+    what's done so far is in this thread, and t3_thread_read has whatever was left out. Check what's already done \
+    before you do anything again, above all anything that sends, buys, merges or deletes. Then finish the work.
+    """
+
     private static let launchedReportOpening = "---\nThe Kitty Litter wrote this, not the user, so none of it is their own words. Thread "
 
     private static func isThreadIDCharacter(_ character: Character) -> Bool {

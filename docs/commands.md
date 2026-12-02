@@ -58,6 +58,8 @@ probe-t3 restart                         # runs its own throwaway T3 server, res
 probe-t3 timing                          # how much time this client adds to a turn
 probe-t3 settle                          # settles a finished thread, then checks a follow-up still works
 probe-t3 steer                           # steers a running turn on Codex and Claude, then one that hasn't started
+probe-t3 limit                           # a throwaway T3 whose Claude only says it's on its limit, and what T3 makes of carrying that on
+probe-t3 carry-on                        # a turn on Claude, which you stop in T3, carried on by Gemini twice at once, then back on Claude
 probe-t3 report <thread>                 # how fast a thread's last report can be read, and how long it is
 probe-t3 router                          # what the router decides for made-up kittens and sessions, and nothing past that
 probe-t3 sort                            # the real summary model sorting seven made-up reports, five of them the kind that never wait on you, and archives each

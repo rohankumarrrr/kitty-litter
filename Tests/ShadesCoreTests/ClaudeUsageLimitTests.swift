@@ -71,6 +71,47 @@ final class ClaudeUsageLimitTests: XCTestCase {
         XCTAssertNil(limit.resetAt)
     }
 
+    func testALimitWithNoResetTimeCountsFifteenMinutesFromWhenItStoppedTheTurnHoweverOftenTheListIsRead() throws {
+        let stoppedAt = try utc("2026-12-02T02:00:00Z")
+        let thread = AgentThread(
+            id: "t", title: "Check", projectTitle: nil, status: .failed, model: "claude-opus-5-5", updatedAt: stoppedAt,
+            lastRunID: "run-1", lastRunEndedAt: stoppedAt, provider: "claudeAgent", stoppedByUsageLimit: true
+        )
+        var limit = ClaudeUsageLimit()
+        for minutes in [0, 5, 14] { limit.noteThreads([thread], now: stoppedAt.addingTimeInterval(Double(minutes) * 60)) }
+        XCTAssertEqual(limit.resetAt, stoppedAt.addingTimeInterval(15 * 60))
+        let after = stoppedAt.addingTimeInterval(16 * 60)
+        limit.clearIfReset(at: after)
+        XCTAssertFalse(limit.noteThreads([thread], now: after), "the old failure started the limit again")
+    }
+
+    func testThreadsMovedOffClaudeAreRememberedThroughARestartAndAfterTheLimitIsOver() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("claude-fallback-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let now = try utc("2026-12-02T02:00:00Z")
+        let thread = AgentThread(
+            id: "t", title: "Check", projectTitle: nil, status: .failed, model: "claude-sonnet-5-5", updatedAt: now,
+            lastRunID: "run-1", provider: "claudeAgent", effort: "max", stoppedByUsageLimit: true, usageLimitResetAt: now.addingTimeInterval(60)
+        )
+        var limit = ClaudeUsageLimit()
+        limit.noteThreads([thread], now: now)
+        limit.willCarryOn(thread, on: .fallback)
+        limit.clearIfReset(at: now.addingTimeInterval(61))
+        try limit.save(to: file)
+
+        let move = try XCTUnwrap(ClaudeUsageLimit.load(from: file).moves["t"], "the thread would stay on the fallback for good")
+        XCTAssertEqual(move.from, ModelChoice(provider: "claudeAgent", model: "claude-sonnet-5-5", effort: "max"))
+        XCTAssertEqual(move.to, .fallback)
+        XCTAssertEqual(move.after, "run-1")
+    }
+
+    func testALimitSavedBeforeThreadsWereMovedStillLoads() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("claude-fallback-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data(#"{"resetAt":"2026-12-02T02:00:00Z"}"#.utf8).write(to: file)
+        XCTAssertEqual(ClaudeUsageLimit.load(from: file).resetAt, try utc("2026-12-02T02:00:00Z"))
+    }
+
     func testOnlyAClaudeThreadsOwnResetTimeFromT3CountsAndOnlyUntilItPasses() throws {
         let failedAt = try utc("2026-11-26T20:00:00Z")
         let resetAt = try utc("2026-12-02T02:00:00Z")
@@ -84,6 +125,7 @@ final class ClaudeUsageLimitTests: XCTestCase {
             model: "claude-opus-5-5",
             updatedAt: failedAt,
             provider: "claudeAgent",
+            stoppedByUsageLimit: true,
             usageLimitResetAt: resetAt
         )
         let failedForAnotherReason = AgentThread(
@@ -103,6 +145,7 @@ final class ClaudeUsageLimitTests: XCTestCase {
             model: "gpt-6.1-sol",
             updatedAt: failedAt,
             provider: "codex",
+            stoppedByUsageLimit: true,
             usageLimitResetAt: resetAt
         )
 

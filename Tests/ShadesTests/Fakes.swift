@@ -350,6 +350,33 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
         lock.withLock { _sent.append(Sent(mode: .forward, threadID: threadID, prompt: prompt, behavior: .queue)) }
     }
 
+    struct CarryOn: Equatable {
+        var threadID: String
+        var run: String
+        var model: ModelChoice
+    }
+
+    var refusesCarryOns = false
+    var carryOnError: Error?
+    var switchError: Error?
+    private var _carriedOn: [CarryOn] = []
+    private var _switched: [String: ModelChoice] = [:]
+    var carriedOn: [CarryOn] { lock.withLock { _carriedOn } }
+    var switched: [String: ModelChoice] { lock.withLock { _switched } }
+
+    @MainActor func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice) async throws -> Bool {
+        XCTAssertTrue(text.hasPrefix("---\n"), "nothing above the line, so none of it passes for your own words")
+        lock.withLock { _carriedOn.append(CarryOn(threadID: threadID, run: run, model: model)) }
+        if let carryOnError { throw carryOnError }
+        return !refusesCarryOns
+    }
+
+    @MainActor func switchModel(of threadID: String, to model: ModelChoice) async throws -> Bool {
+        if let switchError { throw switchError }
+        lock.withLock { _switched[threadID] = model }
+        return true
+    }
+
     func watchThreads() -> AsyncStream<[AgentThread]> {
         AsyncStream { continuation in watcher = continuation }
     }

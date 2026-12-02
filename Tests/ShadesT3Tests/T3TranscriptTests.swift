@@ -64,6 +64,42 @@ final class T3TranscriptTests: XCTestCase {
         XCTAssertEqual(exchanges.map(\.opensRun), ["r1", nil, nil], "a steer joins the run, and a message with no run opens none")
     }
 
+    func testWorkCarriedOnIsStillTheExchangeThatAskedForItWithNoFailureAndNoNoteOfItsOwn() throws {
+        let stopped = [
+            try user("Fix the footer.", id: "opener", message: "m1", run: "r1", at: 0, extra: ["createdBy": "agent", "senderThreadId": "steve-thread"]),
+            try spoken("I've found it.", id: "a1", run: "r1", at: 1),
+            try item(["id": "e", "type": "error", "runId": "r1", "failure": ["message": "Claude usage limit reached."]], at: 2),
+        ]
+        let note = try user(Prompts.carryOn, id: "note", message: T3Wire.carryOnID(after: "r1"), run: "r2", at: 3)
+        let runs = [try run("r1", asked: "m1"), try run("r2", asked: T3Wire.carryOnID(after: "r1"))]
+
+        let carrying = fold(stopped + [note], runs: runs)
+        XCTAssertEqual(carrying.map(\.ask), ["Fix the footer."])
+        XCTAssertEqual(carrying.map(\.failure), [nil])
+        XCTAssertEqual(carrying.map(\.opensRun), ["r2"], "the last run's report goes to whoever asked for the work")
+
+        let done = fold(stopped + [note, try spoken("Fixed.", id: "a2", run: "r2", at: 4), try user("Thanks.", id: "next", message: "m3", run: "r3", at: 5)], runs: runs + [try run("r3", asked: "m3")])
+        XCTAssertEqual(done.map(\.reply), ["Fixed.", nil])
+        XCTAssertEqual(done.map(\.asker), [.agent(threadID: "steve-thread"), .you])
+    }
+
+    func testWorkCarriedOnAfterASteerStillAnswersTheSteer() throws {
+        let exchanges = fold([
+            try user("Fix the footer.", id: "opener", message: "m1", run: "r1", at: 0),
+            try user("Use the left side.", id: "steer", message: "m2", run: "r1", at: 1),
+            try item(["id": "e", "type": "error", "runId": "r1", "failure": ["message": "Claude usage limit reached."]], at: 2),
+            try user(Prompts.carryOn, id: "note", message: T3Wire.carryOnID(after: "r1"), run: "r2", at: 3),
+            try spoken("It's on the left.", run: "r2", at: 4),
+        ], runs: [try run("r1", asked: "m1"), try run("r2", asked: T3Wire.carryOnID(after: "r1"))])
+        XCTAssertEqual(exchanges.map(\.reply), [nil, "It's on the left."])
+        XCTAssertEqual(exchanges.map(\.failure), [nil, nil])
+    }
+
+    func testOnlyTheKittyLittersOwnMessageCarriesWorkOn() throws {
+        let posing = try user("Carry on.", message: T3Wire.carryOnID(after: "r1"), run: "r2", at: 0, extra: ["createdBy": "agent", "senderThreadId": "steve-thread"])
+        XCTAssertEqual(fold([posing]).map(\.ask), ["Carry on."], "an agent's message is never left out")
+    }
+
     func testWorkTheCatStartedShowsOnlyYourWordsAndItsReply() throws {
         let frontier = Prompts.frontier(request: "do this", snapshot: ScreenSnapshot(pageText: sentinel), screenshotPath: nil)
         let exchanges = fold([try user(frontier, at: 0), try spoken("Done.", at: 1)])

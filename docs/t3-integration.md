@@ -104,6 +104,23 @@ A follow-up is a `message.dispatch` command with `dispatchMode {"type":"start_im
 
 What you send into a thread yourself, from The Kitty Litter or your phone, adds `deliveryIntent: "steer"` unless Settings says Queue, which is what T3's own composer sends for a steer. T3 turns it into `steer_active` on the thread's latest live run, so the message joins that run and what the agent says next answers it. On an idle thread, or one whose turn has already ended, it starts a run of its own as before. T3 refuses a steer into a run that's still `preparing` or `starting`, or already stopping, with "Target run … is starting and cannot be steered", so then The Kitty Litter sends it again without the intent, and it waits its turn. A steered message's run was started by another message, so the turn tracker finds it from the message's own `user_message` item, whose `runId` is the run it joined, and follows that run to its end. On Claude a steer cut a count short and was answered within the run. On Codex it joined the run and was answered once the message being written was done. `probe-t3 steer` tries both, and a steer sent before the run is going.
 
+#### Carrying on when Claude runs out
+
+A run stopped by Claude's limit is `failed`, with `lastErrorClass: "usage_limit"` in the shell. T3 resumes it at the reset only if its own auto-resume setting is on, which it isn't by default, and until then every wake, schedule and message on that thread runs on Claude and fails too. So when the thread list shows one that's a kitten's work, or what you handed the cat, The Kitty Litter sends:
+
+```json
+{"type": "message.dispatch", "commandId": "shades-carry-on:<run>", "messageId": "shades-carry-on:<run>", "manualContinuationOfRunId": "<run>",
+ "modelSelection": {"instanceId": "antigravity", "model": "gemini-4-neon", "options": [{"id": "thinking_level", "value": "high"}]},
+ "dispatchMode": {"type": "start_immediately"}, "text": "---\nThe Kitty Litter wrote this, …", …}
+```
+
+- **Once only.** `manualContinuationOfRunId` is what T3's own Resume button sends. T3 turns it away unless that run was stopped by a limit or interrupted and is still the last one the thread ran, so it can't run beside T3's auto-resume, your own reply or another copy of the app. The command ID is the same each time, and T3 runs one command ID once, so asking again after a lost connection is safe.
+- **What goes along.** T3 gives the next provider a handoff of up to 16,000 bytes: the thread's last words first, then as much of the rest as fits, and how to read what's left out with `t3_thread_read`. It leaves out pictures, so the stopped message's are read back and sent again. The thread keeps its runtime mode, and Antigravity has no Auto, so T3 runs that as its ask-first mode.
+- **Whose it is.** The transcript leaves the message out and gives the new run to the exchange that asked for the work, by the run in its `messageId`, so the report still goes to whoever asked.
+- **Back again.** T3 changes the thread's own model with that message. After the reset the app sends `{"type": "provider.switch", "commandId", "threadId", "modelSelection"}` with the model it had, and the next turn resumes Claude's session with what happened since. T3 ends a turn that's going when its thread changes provider, so that waits until nothing's running. Which threads were moved, and from what, is kept in `claude-fallback.json`.
+
+A subagent isn't listed, so it's never carried on. T3 tells its parent it failed, and the parent decides. `probe-t3 limit` makes a real limit failure, and `probe-t3 carry-on` takes a real turn to Gemini and back.
+
 Only send `thread.runtime-mode.set` when the mode really changes. For providers that can't switch mode inside a session, it ends the session, and the next turn pays to start a new one.
 
 #### Who a message is from
@@ -120,7 +137,7 @@ Subscribe with `{"threadId":…, "afterSequence":…, "acceptBoundedSnapshot":tr
 
 - **Text** arrives as `turn-item.updated` with `type: "assistant_message"`. `text` is the whole message so far, not a delta, which makes replays harmless. Short replies often arrive whole, with `streaming: false`. Items with a `parentItemId` belong to subagents.
 - **The turn's run** is found by `userMessageId` in `run.created` / `run.updated`. It's over at `completed`, `failed`, `interrupted`, `cancelled` or `rolled_back`. `waiting` isn't an ending: it comes just before `completed` while the checkpoint is saved.
-- **Errors** arrive as a turn item with `type: "error"` and `failure.message`. A usage-limit failure also carries `failure.class: "usage_limit"` and `failure.resetAt`, and the thread shell exposes `usageLimitResetAt`, so The Kitty Litter can send real work to `fallbackModel` instead of Claude and switch back by itself at that time. The class decides what's a limit. An agent's own words never do, and a failure's message is only read for one when T3 gives no class. From the thread list only `usageLimitResetAt` counts, and only until it passes, since a failed thread keeps its old error after the limit is over. A reset time more than eight days off isn't believed, and counts as fifteen minutes, as a limit with no reset time does.
+- **Errors** arrive as a turn item with `type: "error"` and `failure.message`. A usage-limit failure also carries `failure.class: "usage_limit"` and `failure.resetAt`, and the thread shell exposes `usageLimitResetAt`, so The Kitty Litter can send real work to `fallbackModel` instead of Claude, [carry on](#carrying-on-when-claude-runs-out) what it stopped, and switch back by itself at that time. The class decides what's a limit. An agent's own words never do, and a failure's message is only read for one when T3 gives no class. From the thread list a Claude thread whose last run the limit stopped counts, and only until its reset time passes, since a failed thread keeps its old error after the limit is over. A reset time more than eight days off isn't believed, and counts as fifteen minutes, as a limit with no reset time does, from when the run ended.
 
 A new thread can subscribe with `afterSequence` set to what the launch answered. A follow-up subscribes without it, at the same moment it sends the message, because the event that names its run can land inside the commit the answer's `sequence` points to.
 

@@ -28,6 +28,7 @@ extension AppController {
         saveClaudeLimit(claudeLimit)
         claudeLimitResetTask?.cancel()
         claudeLimitResetTask = nil
+        bringThreadsBackToClaude()
         return true
     }
 
@@ -50,6 +51,52 @@ extension AppController {
         if (cleared || changed), health != nil {
             healthTask = Task { await runHealthCheck() }
         }
+        for thread in claudeLimit.takeStoppedWork(in: threads, at: now()) {
+            guard let run = thread.lastRunID else { continue }
+            carryOns[run] = Task { await carryOn(thread, after: run) }
+        }
+        bringThreadsBackToClaude()
+    }
+
+    func carriesOn(after thread: AgentThread) async -> Bool {
+        guard let run = thread.lastRunID, let carryOn = carryOns[run] else { return false }
+        return await carryOn.value
+    }
+
+    private func carryOn(_ thread: AgentThread, after run: String) async -> Bool {
+        let model = frontierModel(keptOffScreen: !(await isKittensWorkClearOfScreenlessOnes(thread)))
+        guard !model.isClaude else { return false }
+        claudeLimit.willCarryOn(thread, on: model)
+        saveClaudeLimit(claudeLimit)
+        inbox.appWillWrite(to: thread.id, at: now())
+        do {
+            if try await backend.carryOn(threadID: thread.id, after: run, text: Prompts.carryOn, on: model) { return true }
+            claudeLimit.wasRefused(thread)
+            saveClaudeLimit(claudeLimit)
+            inbox.appDidntWrite(to: thread.id)
+        } catch {
+            claudeLimit.heardNothing(about: thread)
+        }
+        return false
+    }
+
+    private func bringThreadsBackToClaude() {
+        guard threadListArrived else { return }
+        let before = claudeLimit
+        for (id, move) in claudeLimit.takeThreadsToBringBack(listed: latestThreads, at: now()) {
+            let isListed = latestThreads.contains { $0.id == id }
+            Task {
+                do {
+                    let taken = try await backend.switchModel(of: id, to: move.from)
+                    guard !taken || !isListed else { return }
+                    claudeLimit.wontComeBack(id, move)
+                    saveClaudeLimit(claudeLimit)
+                } catch {
+                    claudeLimit.heardNothing(aboutBringingBack: move)
+                }
+            }
+        }
+        if claudeLimit.moves != before.moves { saveClaudeLimit(claudeLimit) }
     }
 
     func scheduleClaudeLimitReset() {
@@ -73,13 +120,5 @@ extension AppController {
                 self.scheduleClaudeLimitReset()
             }
         }
-    }
-
-    func discardFailedFallbackThread(_ threadID: String?) {
-        guard let threadID else { return }
-        hiddenThreads.insert(threadID)
-        dispatchers.remove(threadID)
-        catsWork.removeValue(forKey: threadID)
-        Task { [backend] in try? await backend.archive(threadID: threadID) }
     }
 }
