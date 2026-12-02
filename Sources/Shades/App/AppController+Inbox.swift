@@ -59,7 +59,7 @@ extension AppController {
         if owed, lines.decision == nil, !thread.turnEnded { notifyFinished(thread, by: kitten(of: thread)) }
         if !failed, !hasCards, readable?.contains(where: { !$0.isWhitespace }) == true, let decision = sorted?.decision,
            let row = inbox.entries.last(where: { $0.threadID == thread.id && $0.kind == .decision && !$0.isStanding }) {
-            readDecision(row.id, decision: decision, of: thread)
+            readDecision(row.id, decision: decision, report: report, of: thread)
         }
     }
 
@@ -85,12 +85,11 @@ extension AppController {
     }
 
     func flag(_ decision: String, of thread: AgentThread, report: String?) {
-        let id = UUID().uuidString
-        inbox.flag(decision, from: thread, startedBy: starter(of: thread), at: now(), id: id)
+        let id = inbox.flag(decision, from: thread, startedBy: starter(of: thread), at: now(), id: UUID().uuidString)
         inbox.follow(latestThreads, at: now())
         keepInbox()
         inboxChanged()
-        if ChangeRequests.cards(in: report ?? "").isEmpty { readDecision(id, decision: decision, of: thread) }
+        if ChangeRequests.cards(in: report ?? "").isEmpty { readDecision(id, decision: decision, report: report, of: thread) }
     }
 
     private func unsorted(_ report: String?) -> SortedReport {

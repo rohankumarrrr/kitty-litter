@@ -169,7 +169,7 @@ final class StaleRequestTests: XCTestCase {
         inbox.ask(card("a", "t", ask: AskRequest(ask: "Merge it.", readFromWords: false)), startedBy: .you, held: false)
         inbox.ask(card("theirs", "u", ask: AskRequest(ask: "Merge it.", readFromWords: false)), startedBy: .you, held: false)
         inbox.file(SortedReport(decision: "Merge it?"), from: AgentThread(id: "t", title: "Work t", projectTitle: nil, status: .completed, model: "m", updatedAt: at, lastRunID: "r"), startedBy: .you, at: at, id: { "decision" })
-        _ = inbox.attach(AskRequest(ask: "Merge it.", readFromWords: true), to: "decision")
+        _ = inbox.entries.first { $0.id == "decision" }.map { inbox.attach(AskRequest(ask: "Merge it.", readFromWords: true), to: $0) }
         let before = inbox.entries.map(\.id)
 
         inbox.withdraw("~/k/.claude/settings.json", file: nil, by: "nobody", at: Date())

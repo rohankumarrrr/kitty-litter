@@ -90,12 +90,13 @@ public struct Inbox: Codable, Equatable, Sendable {
     private var forYou: [String: Date]?
     private var requests: FiledRequests?
     private var upward: [String: PassedUp]?
+    private var readingsAreChecked: Bool?
     public var record = WaitingRecord()
     private var appWrites: [String: Date] = [:]
 
     private enum CodingKeys: String, CodingKey {
         case entries, since, handled, read, readTo, markedUnread, corrections, general, withShades, answeredInGeneral
-        case alsoShownInGeneral, missed, alsoShown, shownOnPhone, reacted, forYou, requests, upward
+        case alsoShownInGeneral, missed, alsoShown, shownOnPhone, reacted, forYou, requests, upward, readingsAreChecked
     }
 
     public static let placesKept = 300
@@ -103,6 +104,7 @@ public struct Inbox: Codable, Equatable, Sendable {
     public init(since: Date) {
         self.since = since
         requests = FiledRequests(since: since)
+        readingsAreChecked = true
     }
 
     public var messagesThreads: [String: Date] {
@@ -391,10 +393,18 @@ public struct Inbox: Codable, Equatable, Sendable {
     }
 
     @discardableResult
-    public mutating func attach(_ ask: AskRequest, to id: String) -> Bool {
-        guard let index = entries.firstIndex(where: { $0.id == id }), entries[index].kind == .decision, !entries[index].isStanding,
+    public mutating func attach(_ ask: AskRequest, to asked: InboxEntry) -> Bool {
+        guard let index = entries.firstIndex(where: { $0.id == asked.id }), entries[index].kind == .decision, !entries[index].isStanding,
+              entries[index].text == asked.text, entries[index].raisedAt == asked.raisedAt,
               entries[index].ask == nil, entries[index].repliedAt == nil, entries[index].answer == nil else { return false }
         entries[index].ask = ask
+        return true
+    }
+
+    @discardableResult
+    public mutating func takeBackReading(of id: String) -> Bool {
+        guard let index = entries.firstIndex(where: { $0.id == id }), entries[index].ask?.readFromWords == true else { return false }
+        entries[index].ask = nil
         return true
     }
 
@@ -609,6 +619,10 @@ public struct Inbox: Codable, Equatable, Sendable {
         let written = lastSaved(in: file)
         if let data = try? Data(contentsOf: file), var inbox = try? JSONDecoder().decode(Inbox.self, from: data) {
             if inbox.requests == nil { inbox.requests = FiledRequests(since: written ?? now) }
+            if inbox.readingsAreChecked != true {
+                for entry in inbox.entries { inbox.takeBackReading(of: entry.id) }
+                inbox.readingsAreChecked = true
+            }
             return inbox
         }
 

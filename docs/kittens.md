@@ -373,6 +373,19 @@ When there is one, the decision's card starts with "If you allow it, Clawde will
 
 On your phone, an ask's card has **Deny**, **Allow** and **Ignore** too, and Reply for one read from a decision. A yes to something the kitten does itself is no more than your own words could already say from a paired phone. A settings change stays on the Mac.
 
+Some words only you can answer, so they never become an Allow, and the decision keeps just Reply and Done. The Kitty Litter checks that itself, so it doesn't matter what the model makes of them:
+
+- **Anything in plain words from a kitten with `seesScreen: false`,** or from a thread traced back to one through whoever started it. That kitten can change the rules every kitten works by, and it takes your own typed words to loosen what holds it, so a sentence a model read out of its report can't. It can still ask with the form above, where the card shows exactly what it wrote.
+- **Anything but a plain act.** The reading has to start with one of a short list: archive, book, buy, cancel, close, delete, deploy, email, install, invite, merge, open, order, post, publish, push, release, renew, revert, schedule, send, share or submit. "Switch", "change", "apply" or "let" could be anything.
+- **A report that wants your own words,** such as "write back to request it", "reply here", "your written OK" or "an Allow isn't enough", anywhere in the report, even if the decision line leaves it out.
+- **A choice,** such as "A or B?", or "do nothing to keep it".
+- **Anything about what keeps a kitten off your screen.** In the decision or the reading, that's the kitten's name or folder, any kitten at all, the screen, or a sandbox, settings, permissions, deny rules, hooks, safeguards, the fallback or full access. In the rest of the report, it's only that kitten's name or folder and the names of the holds themselves, such as `seesScreen` or a sandbox, since ordinary work mentions screens and settings.
+- **A reading that drops a condition,** such as "only once", since a yes to it would say yes to more than the report asked.
+
+It looks at words, so it also refuses some that would have been fine, such as merging a pull request whose decision line mentions a login screen, and those still have Reply.
+
+The reading only goes on the question it was made from, so a slow one never lands on what the thread asked next. Pressing Allow checks again that the thread's kitten sees the screen, as does anything it's traced to. If The Kitty Litter can't tell yet, just after it starts or while a `kitten.json` can't be read, the cat says to try again and the card stays. An Allow made by a version from before these checks goes when the inbox loads, and its decision stays.
+
 ### Taking a request back
 
 A kitten that no longer needs what it asked for, because it found another way or the work moved on, takes it back the same way it asked, with a block naming the `file` or the `ask` as it wrote it:

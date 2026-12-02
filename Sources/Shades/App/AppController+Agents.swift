@@ -65,6 +65,7 @@ extension AppController {
         fileOwedReports()
         raiseWhatNobodyTookUp()
         retireStaleChanges()
+        takeBackReadingsOnlyYouCanAnswer()
     }
 
     private func hideTestThreads(_ threads: [AgentThread]) {

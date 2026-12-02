@@ -147,8 +147,11 @@ final class StaleRequestFlowTests: XCTestCase {
 
     func testAWithdrawOnlyReportStillHasItsDecisionReadInTheInbox() async throws {
         decisionReplies()
+        var seeing = clawde
+        seeing.seesScreen = true
+        kittens = [seeing, steve]
         backend.reports["w"] = withdrawAndDecide
-        controller.threadsChanged([thread("w", of: clawde, run: "run-1", status: .completed)])
+        controller.threadsChanged([thread("w", of: seeing, run: "run-1", status: .completed)])
         await until { controller.filing.isEmpty }
         await until { controller.inbox.entries.contains(where: { $0.ask != nil }) }
         XCTAssertTrue(controller.inbox.entries.contains { $0.ask?.ask == "Merge pull request #3." })

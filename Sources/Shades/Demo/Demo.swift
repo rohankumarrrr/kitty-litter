@@ -297,7 +297,7 @@ final class DemoBackend: AgentBackend, @unchecked Sendable {
             "again": ("demo-settings", "Clawde: Fix the install", "\(Prompts.noteMarker) It asks again for the comma, and to run the tests.", Demo.againReport),
             "withdraw": ("demo-settings", "Clawde: Fix the install", "\(Prompts.noteMarker) It found another way, so it took back its request.", Demo.withdrawReport),
             "ask": ("demo-invite", "Clawde: Invite the tester", "\(Prompts.noteMarker) The tester's invite is written.", Demo.askReport),
-            "plain": ("demo-docs", "Clawde: Tidy the docs", "\(Prompts.decisionMarker) Merge pull request #12, which tidies the docs? Its tests pass.", "The docs are tidied in pull request #12, and its tests pass. Should I merge it?"),
+            "plain": ("demo-docs", "Steve Pawsniak: Tidy the docs", "\(Prompts.decisionMarker) Merge pull request #12, which tidies the docs? Its tests pass.", "The docs are tidied in pull request #12, and its tests pass. Should I merge it?"),
         ]
         if let (threadID, _, _, report) = asks[kind] {
             lock.withLock { reports[threadID] = report }

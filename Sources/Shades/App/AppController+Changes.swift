@@ -133,7 +133,7 @@ extension AppController {
 
     func allow(_ id: String) {
         guard let entry = inbox.entries.first(where: { $0.id == id }) else { return }
-        if entry.change != nil { allowChange(entry) } else if entry.ask != nil { answerAsk(entry, .allowed) }
+        if entry.change != nil { allowChange(entry) } else if entry.ask != nil { allowAsk(entry) }
     }
 
     func deny(_ id: String) {
