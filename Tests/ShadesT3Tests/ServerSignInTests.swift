@@ -116,7 +116,8 @@ final class ServerSignInTests: XCTestCase {
     }
 
     func testAnAddressThatIsntHTTPSIsNeverAsked() async throws {
-        for address in ["http://box.example.ts.net", "http://10.0.0.2:3773", "ftp://box.example.ts.net", "https://someone:secret@box.example.ts.net"] {
+        for address in ["http://box.example.ts.net", "http://10.0.0.2:3773", "ftp://box.example.ts.net", "https://someone:secret@box.example.ts.net", "http://localhost:3773", "http://127.0.0.1:3773", "http://[::1]:3773"] {
+            XCTAssertEqual(server(address: address).problem, .serverAddressNotSecure, "\(address) can't be saved as your server")
             do {
                 _ = try await auth(server(address: address)).socketRequest(forceNewSession: false)
                 XCTFail("\(address) was asked")
@@ -126,6 +127,15 @@ final class ServerSignInTests: XCTestCase {
         }
         XCTAssertEqual(FakeServer.asked.count, 0)
         XCTAssertEqual(sshCalls, [])
+    }
+
+    func testALineTheServersShellPrintsFirstDoesntLoseTheSignIn() async throws {
+        try answerSSH(with: #"echo "Welcome to the box"; printf '{"sessionId":"new-1","token":"t-new","expiresAt":"2030-01-01T00:00:00.000Z"}\n'; echo "bye""#)
+        FakeServer.sessions = ["t-new": Self.usable]
+        let store = MemoryCredentialStore()
+        let request = try await auth(server(), store: store).socketRequest(forceNewSession: false)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer t-new")
+        XCTAssertEqual(store.load()?.sessionID, "new-1", "the session it made on the server is the one it keeps")
     }
 
     func testASignInThatFailedIsntTriedAgainUntilItsAskedFor() async throws {
@@ -171,8 +181,8 @@ final class ServerSignInTests: XCTestCase {
         return soon
     }
 
-    private func token(sessionID: String) -> String {
-        let claims = Data(#"{"v":1,"kind":"session","sid":"\#(sessionID)"}"#.utf8).base64EncodedString()
+    private func token(sessionID: String, kind: String = "session") -> String {
+        let claims = Data(#"{"v":1,"kind":"\#(kind)","sid":"\#(sessionID)"}"#.utf8).base64EncodedString()
             .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
         return "\(claims).signature"
     }
@@ -237,16 +247,57 @@ final class ServerSignInTests: XCTestCase {
     }
 
     func testAnAnswerThatIsntASessionTokenIsNeverKept() async throws {
-        _ = dueSoon("t-saved")
-        FakeServer.sessions["t-new"] = Self.usable
+        for notASession in ["no claims here", token(sessionID: "ticket", kind: "websocket")] {
+            FakeServer.asked = []
+            _ = dueSoon("t-saved")
+            FakeServer.sessions["t-new"] = Self.usable
+            FakeServer.sessions[notASession] = Self.usable
+            FakeServer.posts = [
+                "/api/auth/pairing-token": { _, _ in (200, #"{"id":"p","credential":"code","expiresAt":"2030-01-01T00:00:00.000Z"}"#) },
+                "/oauth/token": { _, _ in (200, #"{"access_token":"\#(notASession)","expires_in":10}"#) },
+            ]
+            let store = MemoryCredentialStore()
+            store.save(T3Credential(sessionID: "saved", token: "t-saved"))
+            let request = try await auth(server(), store: store, renewBefore: 7 * 24 * 60 * 60).socketRequest(forceNewSession: false)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer t-new", "it fell back to ssh")
+            XCTAssertNotEqual(store.load()?.token, notASession)
+        }
+    }
+
+    func testASignInThatComesDueWhileItsConnectedRenewsItself() async throws {
+        let renewed = token(sessionID: "renewed-1")
+        let nearlyDue = ISO8601DateFormatter().string(from: Date().addingTimeInterval(3602))
+        FakeServer.sessions["t-saved"] = Self.usable.replacingOccurrences(of: "}", with: #","expiresAt":"\#(nearlyDue)"}"#)
+        FakeServer.sessions[renewed] = Self.usable
         FakeServer.posts = [
             "/api/auth/pairing-token": { _, _ in (200, #"{"id":"p","credential":"code","expiresAt":"2030-01-01T00:00:00.000Z"}"#) },
-            "/oauth/token": { _, _ in (200, #"{"access_token":"no claims here","expires_in":10}"#) },
+            "/oauth/token": { _, _ in (200, #"{"access_token":"\#(renewed)","expires_in":2592000}"#) },
+            "/api/auth/clients/revoke": { _, _ in (200, #"{"revoked":true}"#) },
         ]
         let store = MemoryCredentialStore()
         store.save(T3Credential(sessionID: "saved", token: "t-saved"))
-        let request = try await auth(server(), store: store, renewBefore: 7 * 24 * 60 * 60).socketRequest(forceNewSession: false)
-        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer t-new", "it fell back to ssh")
+        let auth = auth(server(), store: store, renewBefore: 3600)
+        let first = try await auth.socketRequest(forceNewSession: false)
+        XCTAssertEqual(first.value(forHTTPHeaderField: "Authorization"), "Bearer t-saved", "not due yet")
+        await until(seconds: 20) { store.load()?.sessionID == "renewed-1" }
+        XCTAssertEqual(store.load()?.sessionID, "renewed-1", "it renewed by itself once it came due, with no new connection asking")
+        XCTAssertEqual(sshCalls, [])
+    }
+
+    func testACopyTryingAFlowOutNeverRevokesASignInItDidntMake() async throws {
+        FakeServer.sessions = ["t-saved": Self.usable.replacingOccurrences(of: #","access:write""#, with: ""), "t-new": Self.usable]
+        let revokes = { FakeServer.asked.filter { $0.url?.path == "/api/auth/clients/revoke" }.map { FakeServer.body(of: $0) } }
+        FakeServer.posts = ["/api/auth/clients/revoke": { _, _ in (200, #"{"revoked":true}"#) }]
+
+        let store = MemoryCredentialStore()
+        store.save(T3Credential(sessionID: "saved", token: "t-saved"))
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FakeServer.self]
+        let trial = T3Auth(machine: .server(server(), ssh: ssh), store: store, label: "Shades trial", ttl: "30d", renewBefore: 0, revokesSignInsItDidntMake: false, http: URLSession(configuration: configuration))
+        _ = try await trial.socketRequest(forceNewSession: false)
+        _ = try await trial.socketRequest(forceNewSession: true)
+        await until { revokes().count == 1 }
+        XCTAssertEqual(revokes(), [#"{"sessionId":"new-1"}"#], "only the one it made itself, never the one another copy saved")
     }
 
     func testASignInThatCantBeRenewedIsUsedUntilItEnds() async throws {

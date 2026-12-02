@@ -980,6 +980,49 @@ func probeServer() async throws {
     }
 }
 
+func probeServerLaunch() async throws {
+    guard let server = Settings.load().server else {
+        say("no server in settings.json")
+        return
+    }
+    let here = makeBackend()
+    let there = T3Backend(server: server, credentials: MemoryCredentialStore(), label: "Shades probe", sessionTTL: "1h", renewBefore: 0)
+    do {
+        let mine = try await here.projects().filter { $0.repository != nil }
+        var matched: [(project: T3Project, there: String)] = []
+        for project in mine {
+            if let repository = project.repository, let id = try await there.projectID(forRepository: repository) { matched.append((project, id)) }
+        }
+        say("\(mine.count) projects here have a repository, and \(matched.count) of them have exactly one project on the server")
+        guard let first = matched.first else {
+            await there.signOut()
+            await there.disconnect()
+            await here.signOut()
+            return
+        }
+        let kitten = Kitten(name: "Probe", role: "Testing", covers: "nothing", folder: first.project.path)
+        let words = WordsOnlyPrompt(
+            for: kitten,
+            words: "Shades test: reply with only the word ok, and do nothing else.",
+            correction: false,
+            model: ModelChoice(provider: "claudeAgent", model: "claude-haiku-5-5", effort: "low"),
+            runtimeMode: .approvalRequired,
+            projectID: first.there
+        )
+        let turn = try await runTurn(there.start(words))
+        let listedHere = await here.allThreads()?.contains { $0.id == turn.threadID } ?? false
+        let listedThere = await there.allThreads()?.contains { $0.id == turn.threadID } ?? false
+        say("the thread is listed on the server: \(listedThere), and on this Mac: \(listedHere)")
+        try await there.archive(threadID: turn.threadID)
+        say("archived it there")
+    } catch {
+        say("stopped: \(error.localizedDescription)")
+    }
+    await there.signOut()
+    await there.disconnect()
+    await here.signOut()
+}
+
 func minutes(_ until: Date?) -> Int {
     until.map { Int(($0.timeIntervalSinceNow / 60).rounded()) } ?? 0
 }
@@ -1222,6 +1265,7 @@ let probes: [String: () async throws -> Void] = [
     "limit": probeLimit,
     "routines": probeRoutines,
     "server": probeServer,
+    "server-launch": probeServerLaunch,
     "picture": probePicture,
 ]
 

@@ -6,7 +6,7 @@ actor T3Auth {
     private let label: String
     private let ttl: String
     private let renewBefore: TimeInterval
-    private let revokesWhatItCantRead: Bool
+    private let revokesSignInsItDidntMake: Bool
     private let http: URLSession
 
     private var credential: T3Credential?
@@ -14,17 +14,18 @@ actor T3Auth {
     private(set) var sessionEndsAt: Date?
     private var savedHere: Set<String> = []
     private var signInFailed: (at: Date, error: Error)?
+    private var renewal: Task<Void, Never>?
 
-    init(machine: T3Machine, store: T3CredentialStoring, label: String, ttl: String, renewBefore: TimeInterval, revokesWhatItCantRead: Bool = true, http: URLSession? = nil) {
+    init(machine: T3Machine, store: T3CredentialStoring, label: String, ttl: String, renewBefore: TimeInterval, revokesSignInsItDidntMake: Bool = true, http: URLSession? = nil) {
         self.machine = machine
         self.store = store
         self.label = label
         self.ttl = ttl
         self.renewBefore = renewBefore
-        self.revokesWhatItCantRead = revokesWhatItCantRead
+        self.revokesSignInsItDidntMake = revokesSignInsItDidntMake
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = machine.probeTimeout
-        self.http = http ?? URLSession(configuration: configuration)
+        self.http = http ?? URLSession(configuration: configuration, delegate: StaysAtTheOrigin(), delegateQueue: nil)
     }
 
     static var defaultHome: URL {
@@ -90,7 +91,7 @@ actor T3Auth {
         do {
             return try await signInAgain(renewing: saved?.credential, origin: origin)
         } catch {
-            guard let saved else { throw error }
+            guard let saved, machine.usesADueSignInUntilItEnds else { throw error }
             return saved.credential.token
         }
     }
@@ -98,7 +99,7 @@ actor T3Auth {
     private func signInAgain(renewing saved: T3Credential?, origin: URL) async throws -> String {
         if let failed = signInFailed, Date().timeIntervalSince(failed.at) < machine.waitsAfterAFailedSignIn { throw failed.error }
         let previous = credential ?? (try? store.load())
-        let leftByLastBuild = revokesWhatItCantRead ? try? store.newestUnreadableSessionID() : nil
+        let leftByLastBuild = revokesSignInsItDidntMake ? try? store.newestUnreadableSessionID() : nil
         let (issued, endsAt): (T3Credential, Date?)
         do {
             (issued, endsAt) = try await newSession(renewing: saved, origin: origin)
@@ -113,7 +114,9 @@ actor T3Auth {
 
         // Outside the repo: deleting a Keychain item another build saved shows a dialog and waits on it, even with prompts off.
         if let previous, savedHere.contains(previous.sessionID) { try? store.delete(sessionID: previous.sessionID) }
-        let replaced = [previous?.sessionID, leftByLastBuild].compactMap { $0 }
+        let replacedHere = previous.flatMap { revokesSignInsItDidntMake || savedHere.contains($0.sessionID) ? $0.sessionID : nil }
+        let replaced = [replacedHere, leftByLastBuild].compactMap { $0 }
+        renewWhenDue()
         if !replaced.isEmpty {
             Task { [machine, http] in
                 for sessionID in replaced {
@@ -144,7 +147,25 @@ actor T3Auth {
         }
         credential = candidate
         sessionEndsAt = state.expiresAt
+        renewWhenDue()
         return (candidate, state.expiresAt.map { $0.timeIntervalSinceNow < renewBefore } ?? false)
+    }
+
+    private func renewWhenDue() {
+        renewal?.cancel()
+        guard machine.renewsOverHTTPS, let endsAt = sessionEndsAt else { return }
+        let untilDue = endsAt.timeIntervalSinceNow - renewBefore
+        let wait = untilDue > 0 ? untilDue : max(machine.waitsAfterAFailedSignIn, 60)
+        renewal = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled else { return }
+            Task { await self?.renewNow() }
+        }
+    }
+
+    private func renewNow() async {
+        guard let origin = try? await reachableOrigin() else { return renewWhenDue() }
+        _ = try? await token(origin: origin, forceNew: false)
     }
 
     private func newSession(renewing saved: T3Credential?, origin: URL) async throws -> (T3Credential, endsAt: Date?) {
@@ -181,9 +202,19 @@ actor T3Auth {
 
     private func issueSession() async throws -> (T3Credential, endsAt: Date?) {
         let output = try await machine.run(.issueSession(ttl: ttl, label: label, scopes: machine.scopes))
-        guard let session = try? T3Wire.decoder().decode(T3Wire.IssuedSession.self, from: output) else {
+        // Outside the repo: a shell on the far side of ssh can print lines of its own before the command's answer.
+        guard let opens = output.firstIndex(of: UInt8(ascii: "{")), let closes = output.lastIndex(of: UInt8(ascii: "}")), opens < closes,
+              let session = try? T3Wire.decoder().decode(T3Wire.IssuedSession.self, from: output[opens...closes])
+        else {
             throw T3Error.signInFailed
         }
         return (T3Credential(sessionID: session.sessionId, token: session.token), session.expiresAt)
+    }
+}
+
+// Outside the repo: URLSession follows a redirect by itself, to any host, and a 307 takes the request's body with it.
+final class StaysAtTheOrigin: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest) async -> URLRequest? {
+        nil
     }
 }

@@ -16,6 +16,9 @@ final class ServerHealthTests: XCTestCase {
             if holds { await withCheckedContinuation { held = $0 } }
             return try answer.get()
         }
+
+        func projectID(forRepository repository: String) async throws -> String? { nil }
+        func start(_ prompt: WordsOnlyPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> { AsyncThrowingStream { $0.finish() } }
     }
 
     private var server: FakeServer!

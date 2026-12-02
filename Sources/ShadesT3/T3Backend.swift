@@ -24,7 +24,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         label: String = "Shades",
         sessionTTL: String = "30d",
         renewBefore: TimeInterval = 7 * 24 * 60 * 60,
-        revokesWhatItCantRead: Bool = true,
+        revokesSignInsItDidntMake: Bool = true,
         openLink: @escaping @Sendable (URL) async throws -> Void = T3Backend.openInT3
     ) {
         self.init(
@@ -33,7 +33,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
             label: label,
             sessionTTL: sessionTTL,
             renewBefore: renewBefore,
-            revokesWhatItCantRead: revokesWhatItCantRead,
+            revokesSignInsItDidntMake: revokesSignInsItDidntMake,
             openLink: openLink
         )
     }
@@ -44,7 +44,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         label: String = "Shades",
         sessionTTL: String = "30d",
         renewBefore: TimeInterval = 7 * 24 * 60 * 60,
-        revokesWhatItCantRead: Bool = true,
+        revokesSignInsItDidntMake: Bool = true,
         openLink: @escaping @Sendable (URL) async throws -> Void = T3Backend.openInT3
     ) {
         self.init(
@@ -53,7 +53,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
             label: label,
             sessionTTL: sessionTTL,
             renewBefore: renewBefore,
-            revokesWhatItCantRead: revokesWhatItCantRead,
+            revokesSignInsItDidntMake: revokesSignInsItDidntMake,
             openLink: openLink
         )
     }
@@ -64,11 +64,11 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         label: String,
         sessionTTL: String,
         renewBefore: TimeInterval,
-        revokesWhatItCantRead: Bool,
+        revokesSignInsItDidntMake: Bool,
         http: URLSession? = nil,
         openLink: @escaping @Sendable (URL) async throws -> Void
     ) {
-        let auth = T3Auth(machine: machine, store: credentials, label: label, ttl: sessionTTL, renewBefore: renewBefore, revokesWhatItCantRead: revokesWhatItCantRead, http: http)
+        let auth = T3Auth(machine: machine, store: credentials, label: label, ttl: sessionTTL, renewBefore: renewBefore, revokesSignInsItDidntMake: revokesSignInsItDidntMake, http: http)
         let socket = T3Socket(slowestRetry: machine.slowestRetry) { forceNewSession in
             try await auth.socketRequest(forceNewSession: forceNewSession)
         }
@@ -274,6 +274,23 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
     public func projectID(atPath path: String) async -> String? {
         let wanted = URL(fileURLWithPath: path).standardizedFileURL.path
         return (try? await projects())?.first { URL(fileURLWithPath: $0.path).standardizedFileURL.path == wanted }?.id
+    }
+
+    public func repository(atPath path: String) async -> String? {
+        let wanted = URL(fileURLWithPath: path).standardizedFileURL.path
+        guard let all = try? await projects(),
+              let repository = all.first(where: { URL(fileURLWithPath: $0.path).standardizedFileURL.path == wanted })?.repository,
+              T3Project.onlyProject(in: all, forRepository: repository) != nil
+        else { return nil }
+        return repository
+    }
+
+    public func projectID(forRepository repository: String) async throws -> String? {
+        T3Project.onlyProject(in: try await projects(), forRepository: repository)?.id
+    }
+
+    public func start(_ prompt: WordsOnlyPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> {
+        start(AgentPrompt(text: prompt.text, model: prompt.model, runtimeMode: prompt.runtimeMode, projectID: prompt.projectID))
     }
 
     public func addProject(atPath path: String, title: String) async throws -> String {

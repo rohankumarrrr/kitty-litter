@@ -172,6 +172,7 @@ extension AppController {
                 tell(CatWords.notSetUp(kitten), as: errand)
                 return
             }
+            let place = seesScreen && shared == nil ? await serverPlace(for: kitten, words: words, correction: errand != .work) : .thisMac
             startFrontier(
                 title: nil,
                 text: Prompts.forKitten(
@@ -190,8 +191,40 @@ extension AppController {
                 missesScreen: missesScreen,
                 asked: asked,
                 keptOffScreen: !seesScreen,
+                place: place,
                 onStarted: onStarted
             )
+        }
+    }
+
+    enum Place: Equatable {
+        case thisMac
+        case server(WordsOnlyPrompt)
+        case thisMacWithServerOutOfReach
+    }
+
+    func serverPlace(for kitten: Kitten, words: String, correction: Bool) async -> Place {
+        guard let server, kitten.runsOn == .server, kitten.workspace == kitten.folder, activeClaudeFallback == nil,
+              let repository = await backend.repository(atPath: kitten.folder)
+        else { return .thisMac }
+        let found = await firstOf(seconds: serverWait) { () -> Result<String?, Error> in
+            do { return .success(try await server.projectID(forRepository: repository)) } catch { return .failure(error) }
+        }
+        guard activeClaudeFallback == nil else { return .thisMac }
+        switch found {
+        case .success(let projectID?):
+            return .server(WordsOnlyPrompt(
+                for: kitten,
+                words: words,
+                correction: correction,
+                model: settings.frontierModel,
+                runtimeMode: frontierMode(carrying: nil),
+                projectID: projectID
+            ))
+        case .success(nil):
+            return .thisMac
+        case .failure, nil:
+            return .thisMacWithServerOutOfReach
         }
     }
 

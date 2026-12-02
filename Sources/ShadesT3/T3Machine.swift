@@ -26,6 +26,7 @@ struct T3Machine: Sendable {
     var waitsAfterAFailedSignIn: TimeInterval = 0
     var scopes = T3Wire.scopes
     var renewsOverHTTPS = false
+    var usesADueSignInUntilItEnds = false
 
     static func thisMac(home: URL) -> T3Machine {
         T3Machine(
@@ -56,10 +57,10 @@ struct T3Machine: Sendable {
         )
     }
 
-    static func server(_ server: Server, ssh: URL = SecureShell.tool) -> T3Machine {
+    static func server(_ server: Server, ssh: URL = SecureShell.tool, takesPlainHTTPToThisMac: Bool = false) -> T3Machine {
         T3Machine(
             origin: {
-                guard server.address.isSafeForASignIn else { throw T3Error.serverAddressNotSecure }
+                guard server.address.isSafeForASignIn || (takesPlainHTTPToThisMac && server.address.isPlainHTTPToThisMac) else { throw T3Error.serverAddressNotSecure }
                 return server.address
             },
             run: { command in
@@ -77,7 +78,8 @@ struct T3Machine: Sendable {
             slowestRetry: 30,
             waitsAfterAFailedSignIn: 6 * 60 * 60,
             scopes: T3Wire.scopes + [T3Wire.mintsSessions],
-            renewsOverHTTPS: true
+            renewsOverHTTPS: true,
+            usesADueSignInUntilItEnds: true
         )
     }
 }
@@ -123,8 +125,11 @@ public extension Server {
 
 extension URL {
     var isSafeForASignIn: Bool {
-        guard let host = host(), user() == nil, password() == nil else { return false }
-        return scheme == "https" || (scheme == "http" && ["127.0.0.1", "localhost", "::1"].contains(host))
+        scheme == "https" && host() != nil && user() == nil && password() == nil
+    }
+
+    var isPlainHTTPToThisMac: Bool {
+        scheme == "http" && user() == nil && password() == nil && ["127.0.0.1", "localhost", "::1"].contains(host() ?? "")
     }
 }
 
