@@ -6,6 +6,22 @@ final class T3AuthTests: XCTestCase {
         nonisolated(unsafe) static var sessions: [String: String] = [:]
         nonisolated(unsafe) static var issued: URL?
         nonisolated(unsafe) static var asked: [URLRequest] = []
+        nonisolated(unsafe) static var posts: [String: (URLRequest, String) -> (Int, String)] = [:]
+
+        static func body(of request: URLRequest) -> String {
+            if let data = request.httpBody { return String(decoding: data, as: UTF8.self) }
+            guard let stream = request.httpBodyStream else { return "" }
+            stream.open()
+            defer { stream.close() }
+            var data = Data()
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while stream.hasBytesAvailable {
+                let read = stream.read(&buffer, maxLength: buffer.count)
+                if read <= 0 { break }
+                data.append(buffer, count: read)
+            }
+            return String(decoding: data, as: UTF8.self)
+        }
 
         override class func canInit(with request: URLRequest) -> Bool { true }
         override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -16,6 +32,8 @@ final class T3AuthTests: XCTestCase {
             let token = request.value(forHTTPHeaderField: "Authorization")?.replacingOccurrences(of: "Bearer ", with: "") ?? ""
             let (status, body) = request.url?.path == "/.well-known/t3/environment"
                 ? (200, #"{"environmentId":"e","serverVersion":"1","orchestrationProtocolVersion":2}"#)
+                : request.httpMethod == "POST"
+                ? Self.posts[request.url?.path ?? ""].map { $0(request, Self.body(of: request)) } ?? (404, "")
                 : Self.sessions[token].map { (200, $0) } ?? (Self.stillIssued(token) ? (200, T3AuthTests.newScopes) : (401, ""))
             let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)

@@ -2,13 +2,13 @@ import Foundation
 import ShadesCore
 
 enum T3Command: Sendable, Equatable {
-    case issueSession(ttl: String, label: String)
+    case issueSession(ttl: String, label: String, scopes: [String])
     case revokeSession(id: String)
 
     var arguments: [String] {
         switch self {
-        case let .issueSession(ttl, label):
-            return ["auth", "session", "issue", "--ttl", ttl, "--label", label, "--json"] + T3Wire.scopes.flatMap { ["--scope", $0] }
+        case let .issueSession(ttl, label, scopes):
+            return ["auth", "session", "issue", "--ttl", ttl, "--label", label, "--json"] + scopes.flatMap { ["--scope", $0] }
         case let .revokeSession(id):
             return ["auth", "session", "revoke", id]
         }
@@ -24,6 +24,8 @@ struct T3Machine: Sendable {
     var probeTimeout: TimeInterval = 5
     var slowestRetry: Double = 5
     var waitsAfterAFailedSignIn: TimeInterval = 0
+    var scopes = T3Wire.scopes
+    var renewsOverHTTPS = false
 
     static func thisMac(home: URL) -> T3Machine {
         T3Machine(
@@ -73,7 +75,9 @@ struct T3Machine: Sendable {
             scratchRoot: nil,
             probeTimeout: 4,
             slowestRetry: 30,
-            waitsAfterAFailedSignIn: 6 * 60 * 60
+            waitsAfterAFailedSignIn: 6 * 60 * 60,
+            scopes: T3Wire.scopes + [T3Wire.mintsSessions],
+            renewsOverHTTPS: true
         )
     }
 }
@@ -84,7 +88,7 @@ enum SecureShell {
     // Outside the repo: ssh exits 255 for its own failures, and with the remote command's status otherwise.
     static let couldntConnect: Int32 = 255
     private static let options = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-T"]
-    private static let remoteTool = #"PATH="$HOME/.t3/bin:$PATH" t3"#
+    private static let remoteTool = #"PATH="$HOME/.local/bin:$HOME/.t3/bin:$PATH" t3"#
 
     static func arguments(for command: T3Command, on host: String) throws -> [String] {
         guard isPlainHostName(host) else { throw T3Error.serverSignInHostRefused }

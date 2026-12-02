@@ -285,10 +285,10 @@ final class T3WireTests: XCTestCase {
             try T3Wire.decoder().decode(T3Wire.SessionState.self, from: Data(json.utf8))
         }
         let issued = #"{"authenticated":true,"scopes":["orchestration:read","orchestration:operate"],"permissions":["orchestration:read","orchestration:operate","filesystem:read"]}"#
-        XCTAssertTrue(try state(issued).isUsable)
-        XCTAssertFalse(try state(#"{"authenticated":true,"scopes":["orchestration:read","orchestration:operate"],"permissions":["orchestration:read","orchestration:operate"]}"#).isUsable, "one from before pictures in folders signs in again")
-        XCTAssertFalse(try state(#"{"authenticated":true,"scopes":["orchestration:read"]}"#).isUsable)
-        XCTAssertFalse(try state(#"{"authenticated":false}"#).isUsable)
+        XCTAssertTrue(try state(issued).grants(T3Wire.scopes))
+        XCTAssertFalse(try state(#"{"authenticated":true,"scopes":["orchestration:read","orchestration:operate"],"permissions":["orchestration:read","orchestration:operate"]}"#).grants(T3Wire.scopes), "one from before pictures in folders signs in again")
+        XCTAssertFalse(try state(#"{"authenticated":true,"scopes":["orchestration:read"]}"#).grants(T3Wire.scopes))
+        XCTAssertFalse(try state(#"{"authenticated":false}"#).grants(T3Wire.scopes))
     }
 
     func testIssuedSessionDecodes() throws {

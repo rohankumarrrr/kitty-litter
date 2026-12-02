@@ -88,20 +88,20 @@ actor T3Auth {
         let saved = forceNew ? nil : try await savedSignIn(origin: origin)
         if let saved, !saved.isDueForRenewal { return saved.credential.token }
         do {
-            return try await signInAgain()
+            return try await signInAgain(renewing: saved?.credential, origin: origin)
         } catch {
             guard let saved else { throw error }
             return saved.credential.token
         }
     }
 
-    private func signInAgain() async throws -> String {
+    private func signInAgain(renewing saved: T3Credential?, origin: URL) async throws -> String {
         if let failed = signInFailed, Date().timeIntervalSince(failed.at) < machine.waitsAfterAFailedSignIn { throw failed.error }
         let previous = credential ?? (try? store.load())
         let leftByLastBuild = revokesWhatItCantRead ? try? store.newestUnreadableSessionID() : nil
         let (issued, endsAt): (T3Credential, Date?)
         do {
-            (issued, endsAt) = try await issueSession()
+            (issued, endsAt) = try await newSession(renewing: saved, origin: origin)
         } catch {
             signInFailed = (Date(), error)
             throw error
@@ -115,9 +115,14 @@ actor T3Auth {
         if let previous, savedHere.contains(previous.sessionID) { try? store.delete(sessionID: previous.sessionID) }
         let replaced = [previous?.sessionID, leftByLastBuild].compactMap { $0 }
         if !replaced.isEmpty {
-            Task { [machine] in
+            Task { [machine, http] in
                 for sessionID in replaced {
-                    _ = try? await machine.run(.revokeSession(id: sessionID))
+                    if machine.renewsOverHTTPS {
+                        let revoke = Self.post(T3Wire.RevokeClient(sessionId: sessionID), to: T3Wire.Route.revokeClient, at: origin, as: issued.token)
+                        _ = try? await http.data(for: revoke)
+                    } else {
+                        _ = try? await machine.run(.revokeSession(id: sessionID))
+                    }
                 }
             }
         }
@@ -134,7 +139,7 @@ actor T3Auth {
         }
         if status == 401 { return nil }
         guard status == 200 else { throw T3Error.notRunning }
-        guard let state = try? T3Wire.decoder().decode(T3Wire.SessionState.self, from: data), state.isUsable else {
+        guard let state = try? T3Wire.decoder().decode(T3Wire.SessionState.self, from: data), state.grants(machine.scopes) else {
             return nil
         }
         credential = candidate
@@ -142,8 +147,40 @@ actor T3Auth {
         return (candidate, state.expiresAt.map { $0.timeIntervalSinceNow < renewBefore } ?? false)
     }
 
+    private func newSession(renewing saved: T3Credential?, origin: URL) async throws -> (T3Credential, endsAt: Date?) {
+        if machine.renewsOverHTTPS, let saved, let renewed = await renewOverHTTPS(saved, origin: origin) { return renewed }
+        return try await issueSession()
+    }
+
+    private func renewOverHTTPS(_ saved: T3Credential, origin: URL) async -> (T3Credential, endsAt: Date?)? {
+        let pairing = Self.post(T3Wire.PairingRequest(label: label, scopes: machine.scopes), to: T3Wire.Route.pairingToken, at: origin, as: saved.token)
+        guard let made: T3Wire.PairingCredential = await answer(to: pairing) else { return nil }
+        var exchange = URLRequest(url: origin.appendingPathComponent(T3Wire.Route.token))
+        exchange.httpMethod = "POST"
+        exchange.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        exchange.httpBody = T3Wire.tokenExchange(credential: made.credential, scopes: machine.scopes, label: label)
+        guard let issued: T3Wire.AccessToken = await answer(to: exchange),
+              let sessionID = T3Wire.sessionID(inToken: issued.access_token)
+        else { return nil }
+        return (T3Credential(sessionID: sessionID, token: issued.access_token), Date().addingTimeInterval(issued.expires_in))
+    }
+
+    private static func post(_ body: some Encodable, to route: String, at origin: URL, as token: String) -> URLRequest {
+        var request = URLRequest(url: origin.appendingPathComponent(route))
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = T3Wire.encode(body)
+        return request
+    }
+
+    private func answer<Answer: Decodable>(to request: URLRequest) async -> Answer? {
+        guard let (data, response) = try? await http.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return try? T3Wire.decoder().decode(Answer.self, from: data)
+    }
+
     private func issueSession() async throws -> (T3Credential, endsAt: Date?) {
-        let output = try await machine.run(.issueSession(ttl: ttl, label: label))
+        let output = try await machine.run(.issueSession(ttl: ttl, label: label, scopes: machine.scopes))
         guard let session = try? T3Wire.decoder().decode(T3Wire.IssuedSession.self, from: output) else {
             throw T3Error.signInFailed
         }
