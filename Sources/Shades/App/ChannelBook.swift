@@ -192,7 +192,7 @@ struct ChannelBook: Equatable {
             self.reactions = reactions
             self.record = record
             let paths = Set(kittens.flatMap { [$0.folder, $0.project] } + threads.compactMap { withShades.contains($0.id) ? nil : $0.projectPath })
-            places = Dictionary(uniqueKeysWithValues: paths.map { ($0, KittenBoard.standard($0)) })
+            places = Dictionary(uniqueKeysWithValues: paths.map { ($0, FolderPath.standard($0)) })
         }
     }
 
@@ -274,7 +274,7 @@ struct ChannelBook: Equatable {
             return waiting
         }
         let threadsByID = Dictionary(threads.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let lookup = KittenBoard.Owners(kittens) { sources.places[$0] ?? KittenBoard.standard($0) }
+        let lookup = KittenBoard.Owners(kittens) { sources.places[$0] ?? FolderPath.standard($0) }
         let owners = Dictionary(threads.map { ($0.id, lookup.of($0)) }, uniquingKeysWith: { first, _ in first })
         let ownerOf = { (thread: AgentThread) in owners[thread.id] ?? nil }
         let unfinished = UnfinishedWork(threadsByID, record: sources.record)

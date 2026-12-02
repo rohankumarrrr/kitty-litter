@@ -6,8 +6,8 @@ public struct SettingsFiles: Sendable {
     public var kittenFolders: [String]
 
     public init(home: String, kittenFolders: [String]) {
-        self.home = Self.standardized(home)
-        self.kittenFolders = kittenFolders.map(Self.standardized)
+        self.home = FolderPath.standard(home)
+        self.kittenFolders = kittenFolders.map(FolderPath.standard)
     }
 
     public typealias Problem = ChangeRequests.Problem
@@ -111,7 +111,7 @@ public struct SettingsFiles: Sendable {
     func allowed(_ written: String) throws -> Place {
         let expanded = written == "~" || written.hasPrefix("~/") ? home + written.dropFirst() : written
         guard expanded.hasPrefix("/") else { throw Problem("`\(written)` isn't a full path.") }
-        let file = URL(fileURLWithPath: Self.standardized(expanded))
+        let file = URL(fileURLWithPath: FolderPath.standard(expanded))
         let claude = file.deletingLastPathComponent()
         let folder = claude.deletingLastPathComponent()
         let project = folder.deletingLastPathComponent()
@@ -195,9 +195,5 @@ public struct SettingsFiles: Sendable {
 
     static func hash(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    }
-
-    private static func standardized(_ path: String) -> String {
-        URL(fileURLWithPath: path).standardizedFileURL.path
     }
 }

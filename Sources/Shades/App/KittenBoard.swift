@@ -44,15 +44,12 @@ enum KittenBoard {
     }
 
     static func belongs(title: String, projectPath: String?, to kitten: Kitten) -> Bool {
-        let standard = { URL(fileURLWithPath: $0).standardizedFileURL.path }
-        let inFolder = projectPath.map { [kitten.folder, kitten.project].map(standard).contains(standard($0)) }
+        let inFolder = projectPath.map { [kitten.folder, kitten.project].map(FolderPath.standard).contains(FolderPath.standard($0)) }
         return inFolder == true || title.hasPrefix("\(kitten.name):")
     }
 
     static func isInFolder(_ projectPath: String?, of kitten: Kitten) -> Bool {
-        projectPath.map {
-            URL(fileURLWithPath: $0).standardizedFileURL.path == URL(fileURLWithPath: kitten.folder).standardizedFileURL.path
-        } == true
+        projectPath.map { FolderPath.standard($0) == FolderPath.standard(kitten.folder) } == true
     }
 
     static func owner(of thread: AgentThread, among kittens: [Kitten]) -> Kitten? {
@@ -66,7 +63,7 @@ enum KittenBoard {
         private let standard: (String) -> String
         private var byFolder: [String: Kitten?] = [:]
 
-        init(_ kittens: [Kitten], standard: @escaping (String) -> String = KittenBoard.standard) {
+        init(_ kittens: [Kitten], standard: @escaping (String) -> String = FolderPath.standard) {
             self.kittens = kittens
             self.standard = standard
             prefixes = kittens.map { "\($0.name):" }
@@ -82,10 +79,6 @@ enum KittenBoard {
             byFolder[folder] = owner
             return owner
         }
-    }
-
-    static func standard(_ path: String) -> String {
-        URL(fileURLWithPath: path).standardizedFileURL.path
     }
 
     static func needsYou(_ thread: AgentThread) -> Bool {
