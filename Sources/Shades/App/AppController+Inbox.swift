@@ -11,8 +11,11 @@ extension AppController {
     func fileOwedReports() {
         if now().timeIntervalSince(notForInboxSince) > Self.kittenRecheck {
             notForInbox = []
+            for id in notKittens { looks[id] = nil }
+            notKittens = []
             notForInboxSince = now()
         }
+        lookForRequests()
         let candidates = watch.threads.filter { thread in
             inbox.owes(thread) && !filing.contains(thread.id) && !hiddenThreads.contains(thread.id)
                 && !notForInbox.contains(thread.lastRunID ?? "")
@@ -43,12 +46,11 @@ extension AppController {
             keepInbox()
             return
         }
-        async let asked = failed ? [] : changeRequests(in: report, of: thread)
+        let hasCards = !failed && !ChangeRequests.cards(in: report ?? "").isEmpty
         let readable = readable(report)
         let sorted = await sort(readable, of: thread, failed: failed)
-        let changes = await asked
-        if !failed { withdrawRequests(in: report, of: thread) }
-        if let next, !failed, changes.isEmpty, onlyPassedOn(sorted, report: readable, of: thread) {
+        await changeFiling[thread.id]?.value
+        if let next, !failed, !hasCards, onlyPassedOn(sorted, report: readable, of: thread) {
             passedOn(thread, to: next)
             inbox.skip(thread)
             keepInbox()
@@ -56,14 +58,12 @@ extension AppController {
         }
         let lines = sorted.flatMap { $0.hasLines ? $0 : nil } ?? unsorted(readable)
         let owed = inbox.owes(thread)
-        let starter = starter(of: thread)
-        if inbox.file(lines, from: thread, startedBy: starter, at: now(), id: { UUID().uuidString }) { nudgeInbox(about: [.thread(thread.id)]) }
-        changes.forEach { inbox.ask($0, startedBy: starter, held: thread.turnEnded, title: title(ofThread:)) }
+        if inbox.file(lines, from: thread, startedBy: starter(of: thread), at: now(), id: { UUID().uuidString }) { nudgeInbox(about: [.thread(thread.id)]) }
         inbox.follow(latestThreads, at: now())
         keepInbox()
         inboxChanged()
         if owed, lines.decision == nil, !thread.turnEnded { notifyFinished(thread, by: kitten(of: thread)) }
-        if !failed, changes.isEmpty, readable?.contains(where: { !$0.isWhitespace }) == true, let decision = sorted?.decision,
+        if !failed, !hasCards, readable?.contains(where: { !$0.isWhitespace }) == true, let decision = sorted?.decision,
            let row = inbox.entries.last(where: { $0.threadID == thread.id && $0.kind == .decision && !$0.isStanding }) {
             readDecision(row.id, decision: decision, of: thread)
         }

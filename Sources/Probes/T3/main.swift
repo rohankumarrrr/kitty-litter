@@ -751,6 +751,49 @@ func probeReport() async throws {
     await backend.disconnect()
 }
 
+func probeRuns() async throws {
+    let backend = makeBackend()
+    let seen = Task {
+        var seen: [String] = []
+        for await threads in backend.watchThreads() {
+            guard let thread = threads.first(where: { $0.title == "Shades test: runs" }) else { continue }
+            let run = thread.lastRunID?.components(separatedBy: ":").last ?? "none"
+            let now = "run \(run) \(thread.status.rawValue)\(thread.lastRunStartedAt == nil ? ", not started" : "")"
+            if seen.last != now {
+                seen.append(now)
+                say("  listed: \(now)")
+            }
+            if run == "2", thread.status == .completed { break }
+        }
+        return seen
+    }
+    try await backend.connect()
+    let ask = "Count from 1 to 60 in words, one number per line. Then, after a blank line, end your reply with exactly this block:\n\n```\(ChangeRequests.fence)\n{\"ask\": \"Shades test: do nothing.\"}\n```"
+    let started = AsyncStream<String>.makeStream()
+    let first = Task {
+        for try await event in backend.start(prompt("runs", ask)) {
+            if case let .started(id) = event { started.continuation.yield(id) }
+        }
+    }
+    var threadID: String?
+    for await id in started.stream { threadID = id; break }
+    guard let threadID else { throw NSError(domain: "the thread never started", code: 1) }
+    while await backend.allThreads()?.first(where: { $0.id == threadID })?.status != .running { try await Task.sleep(for: .milliseconds(100)) }
+    for try await _ in backend.forward(threadID: threadID, text: "Reply with exactly: nothing new", attachments: [], behavior: .queue) {}
+    try await first.value
+    let listed = await seen.value
+    guard let thread = await backend.allThreads()?.first(where: { $0.id == threadID }) else { throw NSError(domain: "the thread is gone", code: 1) }
+    let ended = try await backend.endedRuns(of: thread)
+    for run in ended {
+        say("  ended: run \(run.id.components(separatedBy: ":").last ?? "?"), \(ChangeRequests.all(in: run.report ?? "").count) requests, \(run.endedAt == nil ? "no" : "an") end time")
+    }
+    say("run 1 was \(listed.contains("run 1 completed") ? "" : "never ")listed as ended")
+    say(ended.map { ChangeRequests.all(in: $0.report ?? "").count } == [1, 0] ? "pass: its request is in its own last words" : "FAIL: expected one request, then none")
+    try await backend.archive(threadID: threadID)
+    await backend.signOut()
+    await backend.disconnect()
+}
+
 func probeOrigin() async throws {
     guard CommandLine.arguments.count > 2 else { throw NSError(domain: "usage: origin <thread>", code: 2) }
     let backend = makeBackend()
@@ -1037,6 +1080,7 @@ let probes: [String: () async throws -> Void] = [
     "settle": probeSettle,
     "steer": probeSteer,
     "report": probeReport,
+    "runs": probeRuns,
     "origin": probeOrigin,
     "router": probeRouter,
     "sort": probeSort,

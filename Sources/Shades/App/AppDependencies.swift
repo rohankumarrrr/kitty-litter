@@ -20,6 +20,7 @@ struct AppDependencies {
     var reportHealth: ([HealthFinding], String?) -> Void = { _, _ in }
     var kittensCheckSummary: () -> Data? = { nil }
     var inbox = Inbox(since: .distantPast)
+    var lastRan = Date.distantPast
     var saveInbox: (Inbox) throws -> Void = { _ in }
     var claudeLimit = ClaudeUsageLimit()
     var saveClaudeLimit: (ClaudeUsageLimit) -> Void = { _ in }

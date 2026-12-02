@@ -2,7 +2,6 @@ import Foundation
 import ShadesCore
 
 extension AppController {
-    static let reviewTimeout: TimeInterval = 90
     static let reviewTitle = "Shades review:"
 
     var settingsFiles: SettingsFiles {
@@ -13,30 +12,51 @@ extension AppController {
         report.map { ChangeRequests.withoutBlocks($0, saying: Prompts.changeCardLine, withdrawn: Prompts.withdrawnLine) }
     }
 
-    func fileChangeRequests(in report: String, of thread: AgentThread) {
+    func lookForRequests() {
+        let due = watch.threads.filter { looks[$0.id] != RunLook($0) && !hiddenThreads.contains($0.id) && inbox.mayHoldMissingRequests($0, at: now(), lastRan: lastRan) }
+        guard !due.isEmpty else { return }
+        let kittens = loadKittens()
+        for thread in due {
+            looks[thread.id] = RunLook(thread)
+            if kittens.contains(where: { KittenBoard.belongs(thread, to: $0) }) {
+                fileRequests(of: thread)
+            } else {
+                notKittens.insert(thread.id)
+            }
+        }
+    }
+
+    func fileRequests(of thread: AgentThread) {
         let earlier = changeFiling[thread.id]
         changeFiling[thread.id] = Task {
+            try? await Task.sleep(nanoseconds: UInt64(reportDelay * 1_000_000_000))
             await earlier?.value
-            let asked = await changeRequests(in: report, of: thread)
-            let withdrew = withdrawRequests(in: report, of: thread)
-            guard withdrew || !asked.isEmpty else { return }
-            asked.forEach { inbox.ask($0, startedBy: starter(of: thread), held: thread.turnEnded, title: title(ofThread:)) }
+            guard let ended = try? await backend.endedRuns(of: thread), let kitten = kitten(of: thread) else {
+                looks[thread.id] = nil
+                return
+            }
+            let runs = inbox.missingRequests(in: ended, at: now())
+            guard !runs.isEmpty else { return }
+            _ = await launcher(of: thread)
+            var asked: [[InboxEntry]] = []
+            for run in runs { asked.append(await changeRequests(in: run.report, of: thread, by: kitten)) }
+            for (run, cards) in zip(runs, asked) {
+                withdrawRequests(in: run.report, of: thread)
+                cards.forEach { inbox.ask($0, startedBy: starter(of: thread), held: thread.turnEnded, title: title(ofThread:)) }
+                inbox.filedRequests(of: run, at: now())
+            }
             keepInbox()
             inboxChanged()
         }
     }
 
-    @discardableResult
-    func withdrawRequests(in report: String?, of thread: AgentThread) -> Bool {
-        guard let report, kitten(of: thread) != nil else { return false }
-        let withdrawn = ChangeRequests.withdrawals(in: report)
-        guard !withdrawn.isEmpty else { return false }
+    private func withdrawRequests(in report: String?, of thread: AgentThread) {
+        let withdrawn = ChangeRequests.withdrawals(in: report ?? "")
+        guard !withdrawn.isEmpty else { return }
         let files = settingsFiles
-        let before = inbox.entries
         for asked in withdrawn {
             inbox.withdraw(asked, file: files.shown(listed: asked), by: thread.id, at: now(), title: title(ofThread:))
         }
-        return inbox.entries != before
     }
 
     func title(ofThread id: String) -> String? {
@@ -63,9 +83,8 @@ extension AppController {
         inboxChanged()
     }
 
-    func changeRequests(in report: String?, of thread: AgentThread) async -> [InboxEntry] {
-        guard let report, let kitten = kitten(of: thread) else { return [] }
-        let asked = ChangeRequests.cards(in: report)
+    private func changeRequests(in report: String?, of thread: AgentThread, by kitten: Kitten) async -> [InboxEntry] {
+        let asked = ChangeRequests.cards(in: report ?? "")
         guard !asked.isEmpty else { return [] }
         let files = settingsFiles
         var entries: [InboxEntry] = []
@@ -96,15 +115,16 @@ extension AppController {
 
     func lookInto(_ prompt: String, about subject: String) async -> String? {
         let model = settings.quickModel
-        guard let projectID = try? await routerProjectID(for: model) else { return nil }
-        let prompt = AgentPrompt(
-            title: String("\(Self.reviewTitle) \(subject)".prefix(80)),
-            text: prompt,
-            model: model,
-            runtimeMode: .approvalRequired,
-            projectID: projectID
-        )
-        let said = await firstOf(seconds: Self.reviewTimeout) { [self] in await summarize(prompt) }
+        let said = await firstOf(seconds: reviewTimeout) { [self] () -> String? in
+            guard let projectID = try? await routerProjectID(for: model) else { return nil }
+            return await summarize(AgentPrompt(
+                title: String("\(Self.reviewTitle) \(subject)".prefix(80)),
+                text: prompt,
+                model: model,
+                runtimeMode: .approvalRequired,
+                projectID: projectID
+            ))
+        }
         return said ?? nil
     }
 
