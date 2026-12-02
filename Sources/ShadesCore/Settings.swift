@@ -53,6 +53,7 @@ public struct Settings: Codable, Sendable, Equatable {
     public var followUpBehavior: FollowUpBehavior
     public var lockdown: Lockdown?
     public var server: Server?
+    public var syncCommand: [String]?
 
     public var summaryStandIn: ModelChoice {
         ModelChoice(provider: quickModel.provider, model: quickModel.model, effort: "low")
@@ -78,7 +79,8 @@ public struct Settings: Codable, Sendable, Equatable {
         messagesFont: String? = nil,
         followUpBehavior: FollowUpBehavior = .steer,
         lockdown: Lockdown? = nil,
-        server: Server? = nil
+        server: Server? = nil,
+        syncCommand: [String]? = nil
     ) {
         self.quickModel = quickModel
         self.frontierModel = frontierModel
@@ -100,10 +102,11 @@ public struct Settings: Codable, Sendable, Equatable {
         self.followUpBehavior = followUpBehavior
         self.lockdown = lockdown
         self.server = server
+        self.syncCommand = syncCommand
     }
 
     private enum CodingKeys: String, CodingKey {
-        case quickModel, frontierModel, fallbackModel, summaryModel, quickMode, frontierMode, privateApps, vocabulary, talkKey, dictateKey, phone, notifyFinished, doNotDisturb, channelNotifications, textSize, openInMessages, messagesFont, followUpBehavior, lockdown, server
+        case quickModel, frontierModel, fallbackModel, summaryModel, quickMode, frontierMode, privateApps, vocabulary, talkKey, dictateKey, phone, notifyFinished, doNotDisturb, channelNotifications, textSize, openInMessages, messagesFont, followUpBehavior, lockdown, server, syncCommand
     }
 
     public init(from decoder: Decoder) throws {
@@ -129,6 +132,7 @@ public struct Settings: Codable, Sendable, Equatable {
         followUpBehavior = try saved.decodeIfPresent(FollowUpBehavior.self, forKey: .followUpBehavior) ?? defaults.followUpBehavior
         lockdown = try saved.decodeIfPresent(Lockdown.self, forKey: .lockdown)
         server = (try? saved.decodeIfPresent(Server.self, forKey: .server)) ?? nil
+        syncCommand = (try? saved.decodeIfPresent([String].self, forKey: .syncCommand)) ?? nil
     }
 
     public func notifications(for channel: String) -> ChannelNotifications {

@@ -83,8 +83,8 @@ final class ScreenBoundaryTests: XCTestCase {
                                 let scene = "\(route) to \(target), Steve in \(steve.project) seeing \(steveSees), Claude out \(claudeIsOut), server down \(serverIsDown)"
                                 for prompt in server.started {
                                     XCTAssertFalse(prompt.text.contains(Self.mark) || prompt.text.contains(FakeContext.savedPath), "\(scene): the server was sent something from your screen")
-                                    XCTAssertEqual(prompt.projectID, "server:/k/steve", "\(scene): only Steve's own folder runs there, never the router or a kitten kept off your screen")
-                                    XCTAssertTrue(steveSees && steveProject == nil, "\(scene): Steve started on the server")
+                                    XCTAssertEqual(prompt.projectID, "server:\(steve.project)", "\(scene): only where Steve works runs there, never the router or a kitten kept off your screen")
+                                    XCTAssertTrue(steveSees && steveProject != "/k/clawde", "\(scene): Steve started on the server")
                                     XCTAssertFalse(claudeIsOut, "\(scene): something started on the server with Claude out")
                                     XCTAssertEqual(prompt.model, .frontier, "\(scene)")
                                 }
@@ -462,9 +462,10 @@ private final class World {
         self.serverSide = serverSide
         both = serverSide.map { [backend] in BothMachines(mac: backend, server: $0) }
         self.kittens = kittens
-        for kitten in kittens where server != nil {
-            backend.repositories[kitten.folder] = "repository:\(kitten.folder)"
-            server?.projects["repository:\(kitten.folder)"] = "server:\(kitten.folder)"
+        for path in Set(kittens.flatMap { [$0.folder, $0.project] }) where server != nil {
+            backend.repositories[path] = "repository:\(path)"
+            server?.projects["repository:\(path)"] = "server:\(path)"
+            server?.folders["repository:\(path)"] = "/home/someone\(path)"
         }
         stage = FakeStage(log: log)
         context = FakeContext(log: log)

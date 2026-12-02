@@ -123,6 +123,8 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
 
     func projectID(forRepository repository: String) async throws -> String? { try await server.projectID(forRepository: repository) }
 
+    func folder(forRepository repository: String) async throws -> String? { try await server.folder(forRepository: repository) }
+
     func followUp(threadID: String, _ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> {
         toTheServer(threadID, text: prompt.text, attachments: prompt.attachments) { $0.followUp(threadID: threadID, prompt) }
     }

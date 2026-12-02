@@ -54,6 +54,7 @@ MainActor.assumeIsolated {
             dependencies: AppDependencies(
                 backend: server.map { BothMachines(mac: backend, server: $0) } ?? backend,
                 server: server,
+                runSync: { await SyncCommand.run($0) },
                 context: context,
                 voice: voice,
                 inserter: TextInserter(),

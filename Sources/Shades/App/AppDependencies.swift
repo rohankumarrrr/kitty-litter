@@ -4,6 +4,7 @@ import ShadesCore
 struct AppDependencies {
     var backend: AgentBackend
     var server: ServerBackend?
+    var runSync: @Sendable ([String]) async -> Void = { _ in }
     var context: ScreenContextProviding
     var voice: VoiceEngine
     var inserter: TextInserting

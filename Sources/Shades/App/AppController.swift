@@ -210,6 +210,8 @@ final class AppController {
     var healthTask: Task<Void, Never>?
     var serverHealth: ServerHealth?
     var serverWait: TimeInterval = 5
+    var syncWait: TimeInterval = 10
+    let runSync: @Sendable ([String]) async -> Void
     var serverCheck: Task<Void, Never>?
     var claudeLimitResetTask: Task<Void, Never>?
     var carryOns: [String: Task<Bool, Never>] = [:]
@@ -226,6 +228,7 @@ final class AppController {
     init(dependencies: AppDependencies, stage: CatStage, now: @escaping () -> Date = Date.init) {
         backend = dependencies.backend
         server = dependencies.server
+        runSync = dependencies.runSync
         context = dependencies.context
         voice = dependencies.voice
         inserter = dependencies.inserter

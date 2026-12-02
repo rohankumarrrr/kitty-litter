@@ -466,6 +466,7 @@ public struct WordsOnlyPrompt: Sendable, Equatable {
 public protocol ServerBackend: AnyObject, Sendable {
     func signedInUntil(tryingAgain: Bool) async throws -> Date?
     func projectID(forRepository repository: String) async throws -> String?
+    func folder(forRepository repository: String) async throws -> String?
     func start(_ prompt: WordsOnlyPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error>
 }
 

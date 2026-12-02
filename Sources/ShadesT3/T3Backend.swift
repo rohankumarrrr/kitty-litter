@@ -305,6 +305,10 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         return T3Project.onlyProject(in: all, forRepository: repository)?.path
     }
 
+    public func folder(forRepository repository: String) async throws -> String? {
+        T3Project.onlyProject(in: try await projects(), forRepository: repository)?.path
+    }
+
     public func projectID(forRepository repository: String) async throws -> String? {
         T3Project.onlyProject(in: try await projects(), forRepository: repository)?.id
     }
