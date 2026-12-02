@@ -245,7 +245,7 @@ The line under its title is worked out from T3 and the app each time it's shown,
 | Waiting on CI for PR #12, or Watching PR #12 | It's watching that pull request, while its checks run or after |
 | Waiting on “…” | A subagent, or a thread it launched, that's working or will be woken |
 | Waiting on a background task | It told T3 it's waiting on one |
-| Waiting for Claude until 5:30 PM | Claude's usage limit stopped it |
+| Waiting for Claude until 5:30 PM | Claude's usage limit stopped it, and it only works on Claude |
 | Next check 5:09 PM | T3 has a schedule on that thread |
 | Nothing will wake this | None of those, so it's stalled. It's in pale yellow |
 
