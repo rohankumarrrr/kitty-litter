@@ -207,8 +207,6 @@ public struct AgentThread: Identifiable, Sendable, Hashable {
     public var model: String
     public var provider: String?
     public var usageLimitResetAt: Date?
-    public var lastError: String?
-    public var lastErrorClass: String?
     public var updatedAt: Date
     public var pendingApprovals: [ApprovalRequest]
     public var pendingQuestion: AgentQuestion?
@@ -259,9 +257,7 @@ public struct AgentThread: Identifiable, Sendable, Hashable {
         lastWordsFromYouAt: Date? = nil,
         lastMessageAt: Date? = nil,
         provider: String? = nil,
-        usageLimitResetAt: Date? = nil,
-        lastError: String? = nil,
-        lastErrorClass: String? = nil
+        usageLimitResetAt: Date? = nil
     ) {
         self.id = id
         self.title = title
@@ -272,8 +268,6 @@ public struct AgentThread: Identifiable, Sendable, Hashable {
         self.model = model
         self.provider = provider
         self.usageLimitResetAt = usageLimitResetAt
-        self.lastError = lastError
-        self.lastErrorClass = lastErrorClass
         self.updatedAt = updatedAt
         self.pendingApprovals = pendingApprovals
         self.pendingQuestion = pendingQuestion

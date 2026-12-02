@@ -55,12 +55,7 @@ struct T3TurnTracker {
         case .failed:
             isFinished = true
             let message = lastError ?? "The agent ran into a problem."
-            if let detected = ClaudeUsageLimit.detect(
-                errorClass: lastErrorClass,
-                message: lastError,
-                text: fullText,
-                resetAt: lastUsageLimitResetAt
-            ) {
+            if let detected = ClaudeUsageLimit.detect(errorClass: lastErrorClass, message: lastError, resetAt: lastUsageLimitResetAt) {
                 return [.usageLimited(message: message, resetAt: detected.resetAt)]
             }
             return [.failed(message: message)]
@@ -84,8 +79,8 @@ struct T3TurnTracker {
         }
         if item.isError {
             lastError = item.failure?.message ?? lastError
-            lastErrorClass = item.failure?.errorClass ?? lastErrorClass
-            lastUsageLimitResetAt = item.failure?.resetAt ?? lastUsageLimitResetAt
+            lastErrorClass = item.failure?.errorClass
+            lastUsageLimitResetAt = item.failure?.resetAt
             return []
         }
         if item.isCommandOrFileChange, let nativeID = item.nativeItemRef?.nativeId {

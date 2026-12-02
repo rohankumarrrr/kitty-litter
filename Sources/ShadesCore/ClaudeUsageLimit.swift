@@ -10,6 +10,8 @@ public struct ClaudeUsageLimit: Codable, Sendable, Equatable {
     }
 
     public static let defaultCooldown: TimeInterval = 15 * 60
+    // Outside the repo: Claude's longest limit is the weekly one, so a reset further off than that was read wrong.
+    public static let longestLimit: TimeInterval = 8 * 24 * 60 * 60
 
     public var resetAt: Date?
 
@@ -33,7 +35,8 @@ public struct ClaudeUsageLimit: Codable, Sendable, Equatable {
 
     @discardableResult
     public mutating func noteLimit(resetAt candidate: Date?, now: Date) -> Bool {
-        let target = candidate ?? now.addingTimeInterval(Self.defaultCooldown)
+        let believed = candidate.flatMap { $0 <= now.addingTimeInterval(Self.longestLimit) ? $0 : nil }
+        let target = believed ?? now.addingTimeInterval(Self.defaultCooldown)
         guard target > now else { return false }
         if let current = resetAt, current >= target { return false }
         resetAt = target
@@ -44,20 +47,7 @@ public struct ClaudeUsageLimit: Codable, Sendable, Equatable {
     public mutating func noteThreads(_ threads: [AgentThread], now: Date) -> Bool {
         var changed = false
         for thread in threads where thread.isClaude {
-            if let reset = thread.usageLimitResetAt, reset > now {
-                if noteLimit(resetAt: reset, now: now) { changed = true }
-                continue
-            }
-            guard thread.status == .failed else { continue }
-            guard let detected = Self.detect(
-                errorClass: thread.lastErrorClass,
-                message: thread.lastError,
-                text: nil,
-                resetAt: nil,
-                reference: thread.updatedAt
-            ) else { continue }
-            let target = detected.resetAt ?? thread.updatedAt.addingTimeInterval(Self.defaultCooldown)
-            if target > now, noteLimit(resetAt: target, now: now) { changed = true }
+            if let reset = thread.usageLimitResetAt, noteLimit(resetAt: reset, now: now) { changed = true }
         }
         return changed
     }
@@ -72,20 +62,13 @@ public struct ClaudeUsageLimit: Codable, Sendable, Equatable {
     public static func detect(
         errorClass: String? = nil,
         message: String? = nil,
-        text: String? = nil,
         resetAt: Date? = nil,
         reference: Date = Date(),
         defaultTimeZone: TimeZone = .current
     ) -> Detection? {
-        let matched = errorClass == "usage_limit"
-            || resetAt != nil
-            || isLimitText(message)
-            || isLimitText(text)
+        let matched = errorClass == "usage_limit" || resetAt != nil || (errorClass == nil && isLimitText(message))
         guard matched else { return nil }
-        let parsed = resetAt
-            ?? parseReset(in: text, relativeTo: reference, defaultTimeZone: defaultTimeZone)
-            ?? parseReset(in: message, relativeTo: reference, defaultTimeZone: defaultTimeZone)
-        return Detection(resetAt: parsed)
+        return Detection(resetAt: resetAt ?? parseReset(in: message, relativeTo: reference, defaultTimeZone: defaultTimeZone))
     }
 
     public static func isLimitText(_ text: String?) -> Bool {

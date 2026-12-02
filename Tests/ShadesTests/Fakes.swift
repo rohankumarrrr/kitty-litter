@@ -220,7 +220,10 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
     }
 
     func start(_ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> {
-        if prompt.text.hasPrefix("You are Shades,") { XCTAssertEqual(prompt.projectID, "project-router") }
+        if prompt.text.hasPrefix("You are Shades,") {
+            XCTAssertEqual(prompt.projectID, "project-router")
+            XCTAssertTrue(prompt.model.isClaude, "the router started on \(prompt.model.provider), which reads none of the router folder's settings, so nothing holds it to replying")
+        }
         let id = lock.withLock { () -> Int in
             count += 1
             _sent.append(Sent(mode: .start, threadID: nil, prompt: prompt))

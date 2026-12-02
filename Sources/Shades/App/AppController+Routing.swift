@@ -126,9 +126,9 @@ extension AppController {
         renderBubble()
     }
 
-    // Outside the repo: only Claude Code reads the router folder's settings, so another provider only runs here during Claude fallback.
+    // Outside the repo: only Claude Code reads the router folder's settings, so no other provider can be the router.
     func routerProjectID(for model: ModelChoice) async throws -> String {
-        guard model.isClaude || isFallbackFrontDoor(model) else { throw FrontDoorProblem.notClaude }
+        guard model.isClaude else { throw FrontDoorProblem.notClaude }
         guard let folder = routerFolder() else { throw FrontDoorProblem.noFolder }
         if let id = await backend.projectID(atPath: folder) { return id }
         do {
@@ -189,6 +189,7 @@ extension AppController {
                 youPicked: youPicked,
                 missesScreen: missesScreen,
                 asked: asked,
+                keptOffScreen: !seesScreen,
                 onStarted: onStarted
             )
         }
@@ -293,9 +294,6 @@ extension AppController {
                         if let warning { takeBackNotice(warning) }
                         if isQuick { say(message, unasked: true) }
                     case .failed(let message):
-                        if thread.isClaude, let detected = ClaudeUsageLimit.detect(message: message, reference: now()) {
-                            noteClaudeUsageLimit(resetAt: detected.resetAt, message: message)
-                        }
                         if let warning { takeBackNotice(warning) }
                         if isQuick { say(message, unasked: true) }
                     default:

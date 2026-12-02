@@ -51,19 +51,44 @@ final class T3ThreadListTests: XCTestCase {
         XCTAssertNil(old.lastRunEndedAt)
     }
 
-    func testUsageLimitFieldsComeThroughFromTheThreadShell() throws {
-        let limited = thread(id: "limited", status: "failed")
-            .replacingOccurrences(of: #""lastError":null"#, with: #""lastError":"Claude API rate limit reached.""#)
+    private func limitedThread(updatedAt: String, resetAt: String, error: String = "Claude API rate limit reached. Try again later.") -> String {
+        thread(id: "limited", status: "failed", updatedAt: updatedAt)
+            .replacingOccurrences(of: #""lastError":null"#, with: #""lastError":"\#(error)""#)
             .replacingOccurrences(of: #""lastErrorClass":null"#, with: #""lastErrorClass":"usage_limit""#)
-            .replacingOccurrences(of: #""usageLimitResetAt":null"#, with: #""usageLimitResetAt":"2026-12-02T02:00:00.000Z""#)
+            .replacingOccurrences(of: #""usageLimitResetAt":null"#, with: #""usageLimitResetAt":"\#(resetAt)""#)
+    }
+
+    private func limit(from thread: String, at now: String) throws -> ClaudeUsageLimit {
+        var list = T3ThreadList()
+        list.apply(try snapshot(threads: [thread]))
+        var limit = ClaudeUsageLimit()
+        limit.noteThreads(list.agentThreads(summaries: [:]), now: try XCTUnwrap(T3Wire.parseDate(now)))
+        return limit
+    }
+
+    func testAClaudeThreadsUsageLimitComesThroughFromTheThreadShellWithT3sResetTime() throws {
+        let limited = limitedThread(updatedAt: "2026-12-01T20:00:00.000Z", resetAt: "2026-12-02T02:00:00.000Z")
         var list = T3ThreadList()
         list.apply(try snapshot(threads: [limited]))
         let item = try XCTUnwrap(list.agentThreads(summaries: [:]).first)
         XCTAssertEqual(item.provider, "claudeAgent")
         XCTAssertTrue(item.isClaude)
-        XCTAssertEqual(item.lastErrorClass, "usage_limit")
-        XCTAssertEqual(item.lastError, "Claude API rate limit reached.")
         XCTAssertEqual(item.usageLimitResetAt, T3Wire.parseDate("2026-12-02T02:00:00.000Z"))
+        XCTAssertEqual(try limit(from: limited, at: "2026-12-01T20:01:00.000Z").resetAt, T3Wire.parseDate("2026-12-02T02:00:00.000Z"))
+    }
+
+    func testALimitedThreadStopsCountingOnceT3sResetTimePasses() throws {
+        let limited = limitedThread(updatedAt: "2026-12-01T20:00:00.000Z", resetAt: "2026-12-01T20:05:00.000Z")
+        XCTAssertNil(try limit(from: limited, at: "2026-12-01T20:05:01.000Z").resetAt, "the same failed thread put the limit back after T3's own reset time")
+    }
+
+    func testAnOldLimitedThreadYouRenameAfterItsResetIsNotANewLimit() throws {
+        let renamed = limitedThread(
+            updatedAt: "2026-12-02T03:59:00.000Z",
+            resetAt: "2026-12-02T03:00:00.000Z",
+            error: "You've hit your weekly limit · resets Dec 1 at 9pm (America/Chicago)"
+        )
+        XCTAssertNil(try limit(from: renamed, at: "2026-12-02T04:00:00.000Z").resetAt, "a thread that failed before the reset and was touched after it started a new limit")
     }
 
     func testWhenYouLastLookedAtAThreadInT3IsKept() throws {

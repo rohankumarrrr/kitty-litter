@@ -2,13 +2,9 @@ import Foundation
 import ShadesCore
 
 extension AppController {
-    var effectiveQuickModel: ModelChoice {
+    func frontierModel(keptOffScreen: Bool) -> ModelChoice {
         clearExpiredClaudeLimit()
-        return claudeLimit.effectiveModel(for: settings.quickModel, fallback: settings.fallbackModel, at: now())
-    }
-
-    var effectiveFrontierModel: ModelChoice {
-        clearExpiredClaudeLimit()
+        guard !keptOffScreen else { return settings.frontierModel }
         return claudeLimit.effectiveModel(for: settings.frontierModel, fallback: settings.fallbackModel, at: now())
     }
 
@@ -26,51 +22,29 @@ extension AppController {
         )
     }
 
-    func isFallbackFrontDoor(_ model: ModelChoice) -> Bool {
-        clearExpiredClaudeLimit()
-        return claudeLimit.usesFallback(for: settings.quickModel, at: now()) && model == settings.fallbackModel
-    }
-
     @discardableResult
     func clearExpiredClaudeLimit() -> Bool {
         guard claudeLimit.clearIfReset(at: now()) else { return false }
         saveClaudeLimit(claudeLimit)
         claudeLimitResetTask?.cancel()
         claudeLimitResetTask = nil
-        quick.reset()
-        messagesQuick.reset()
         return true
     }
 
-    @discardableResult
-    func noteClaudeUsageLimit(resetAt: Date?, message: String? = nil, text: String? = nil) -> Bool {
+    func noteClaudeUsageLimit(resetAt: Date?, message: String) {
         let at = now()
-        let resolved = resetAt
-            ?? ClaudeUsageLimit.parseReset(in: text, relativeTo: at)
-            ?? ClaudeUsageLimit.parseReset(in: message, relativeTo: at)
-        let wasActive = claudeLimit.isActive(at: at)
-        guard claudeLimit.noteLimit(resetAt: resolved, now: at) else { return false }
+        let reset = resetAt ?? ClaudeUsageLimit.parseReset(in: message, relativeTo: at)
+        guard claudeLimit.noteLimit(resetAt: reset, now: at) else { return }
         saveClaudeLimit(claudeLimit)
-        if !wasActive {
-            quick.reset()
-            messagesQuick.reset()
-        }
         scheduleClaudeLimitReset()
         if health != nil { healthTask = Task { await runHealthCheck() } }
-        return true
     }
 
     func updateClaudeLimit(from threads: [AgentThread]) {
-        let at = now()
         let cleared = clearExpiredClaudeLimit()
-        let wasActive = claudeLimit.isActive(at: at)
-        let changed = claudeLimit.noteThreads(threads, now: at)
+        let changed = claudeLimit.noteThreads(threads, now: now())
         if changed {
             saveClaudeLimit(claudeLimit)
-            if !wasActive {
-                quick.reset()
-                messagesQuick.reset()
-            }
             scheduleClaudeLimitReset()
         }
         if (cleared || changed), health != nil {

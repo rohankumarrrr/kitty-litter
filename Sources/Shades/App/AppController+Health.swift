@@ -64,7 +64,7 @@ extension AppController {
 
     private func askT3(about kittens: [Kitten]) async -> T3Answers {
         var answers = T3Answers()
-        do { _ = try await routerProjectID(for: effectiveQuickModel) } catch { answers.frontDoorError = error }
+        do { _ = try await routerProjectID(for: settings.quickModel) } catch { answers.frontDoorError = error }
         await waitForThreadList()
         answers.reached = threadListArrived
         guard answers.reached else { return answers }

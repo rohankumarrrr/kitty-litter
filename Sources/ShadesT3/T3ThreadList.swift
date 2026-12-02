@@ -154,9 +154,7 @@ struct T3ThreadList {
                     lastWordsFromYouAt: thread.latestUserAuthoredMessageAt,
                     lastMessageAt: thread.latestUserMessageAt,
                     provider: thread.providerInstanceId ?? thread.modelSelection.instanceId,
-                    usageLimitResetAt: thread.usageLimitResetAt,
-                    lastError: thread.lastError,
-                    lastErrorClass: thread.lastErrorClass
+                    usageLimitResetAt: thread.usageLimitResetAt
                 )
             }
             .sorted { ($0.updatedAt, $0.id) > ($1.updatedAt, $1.id) }

@@ -71,32 +71,29 @@ final class ClaudeUsageLimitTests: XCTestCase {
         XCTAssertNil(limit.resetAt)
     }
 
-    func testNoteThreadsDetectsActiveClaudeLimitsAndIgnoresExpiredOnes() throws {
+    func testOnlyAClaudeThreadsOwnResetTimeFromT3CountsAndOnlyUntilItPasses() throws {
         let failedAt = try utc("2026-11-26T20:00:00Z")
         let resetAt = try utc("2026-12-02T02:00:00Z")
         let afterReset = try utc("2026-12-02T02:05:00Z")
 
-        let structured = AgentThread(
+        let limited = AgentThread(
             id: "t1",
             title: "Daily check",
-            projectTitle: "William",
+            projectTitle: "Site",
             status: .failed,
             model: "claude-opus-5-5",
             updatedAt: failedAt,
             provider: "claudeAgent",
-            usageLimitResetAt: resetAt,
-            lastError: "Claude API rate limit reached.",
-            lastErrorClass: "usage_limit"
+            usageLimitResetAt: resetAt
         )
-        let textOnly = AgentThread(
+        let failedForAnotherReason = AgentThread(
             id: "t2",
             title: "Weekly",
-            projectTitle: "Clawde",
+            projectTitle: "Site",
             status: .failed,
             model: "claude-opus-5-5",
             updatedAt: failedAt,
-            provider: "claudeAgent",
-            lastError: "You've hit your weekly limit · resets Dec 1 at 9pm (America/New_York)"
+            provider: "claudeAgent"
         )
         let codex = AgentThread(
             id: "t3",
@@ -109,17 +106,39 @@ final class ClaudeUsageLimitTests: XCTestCase {
             usageLimitResetAt: resetAt
         )
 
-        var fromStructured = ClaudeUsageLimit()
-        XCTAssertTrue(fromStructured.noteThreads([codex, structured], now: failedAt))
-        XCTAssertEqual(fromStructured.resetAt, resetAt)
+        var fromClaude = ClaudeUsageLimit()
+        XCTAssertTrue(fromClaude.noteThreads([codex, failedForAnotherReason, limited], now: failedAt))
+        XCTAssertEqual(fromClaude.resetAt, resetAt)
 
-        var fromText = ClaudeUsageLimit()
-        XCTAssertTrue(fromText.noteThreads([textOnly], now: failedAt))
-        XCTAssertEqual(fromText.resetAt, resetAt)
+        var fromOthers = ClaudeUsageLimit()
+        XCTAssertFalse(fromOthers.noteThreads([codex, failedForAnotherReason], now: failedAt))
+        XCTAssertNil(fromOthers.resetAt)
 
         var after = ClaudeUsageLimit()
-        XCTAssertFalse(after.noteThreads([structured, textOnly], now: afterReset))
+        XCTAssertFalse(after.noteThreads([limited], now: afterReset))
         XCTAssertNil(after.resetAt)
+    }
+
+    func testAProvidersOwnClassDecidesWhatsALimitAndItsWordsOnlyWhenItGivesNone() throws {
+        let now = try utc("2026-11-26T20:00:00Z")
+        XCTAssertNil(ClaudeUsageLimit.detect(errorClass: "provider_error", message: "The tool hit a rate limit. It resets 9pm (UTC).", reference: now))
+        XCTAssertEqual(ClaudeUsageLimit.detect(errorClass: "usage_limit", message: "Claude API rate limit reached.", reference: now), .init(resetAt: nil))
+        XCTAssertEqual(
+            ClaudeUsageLimit.detect(message: "You've hit your weekly limit · resets Dec 1 at 9pm (America/New_York)", reference: now),
+            .init(resetAt: try utc("2026-12-02T02:00:00Z"))
+        )
+        XCTAssertNil(ClaudeUsageLimit.detect(message: "The agent ran into a problem.", reference: now))
+    }
+
+    func testAResetTimeFurtherOffThanAnyClaudeLimitRunsIsntBelieved() throws {
+        let now = try utc("2026-11-26T20:00:00Z")
+        var limit = ClaudeUsageLimit()
+        XCTAssertTrue(limit.noteLimit(resetAt: try utc("2027-11-01T14:00:00Z"), now: now))
+        XCTAssertEqual(limit.resetAt, now.addingTimeInterval(ClaudeUsageLimit.defaultCooldown), "a reset eleven months off would keep the fallback on through every restart")
+
+        var weekly = ClaudeUsageLimit()
+        XCTAssertTrue(weekly.noteLimit(resetAt: try utc("2026-12-03T20:00:00Z"), now: now))
+        XCTAssertEqual(weekly.resetAt, try utc("2026-12-03T20:00:00Z"))
     }
 
     func testPersistsAndRemovesWhenCleared() throws {

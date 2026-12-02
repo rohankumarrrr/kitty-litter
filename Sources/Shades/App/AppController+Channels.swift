@@ -267,7 +267,7 @@ extension AppController {
         }
         let briefs = await briefs(for: sessions)
         let kittens = owners.filter { !$0.planned }
-        let model = effectiveQuickModel
+        let model = settings.quickModel
         if file != nil, settings.quickMode == .fullAccess {
             return channels.failed(echoID, because: CatWords.cantTakeFiles(ModelNames.friendly(model)))
         }
@@ -278,36 +278,26 @@ extension AppController {
             notSent(CatWords.problem(error, while: .agents))
             return
         }
-        let makePrompt: (ModelChoice, String) -> AgentPrompt = { chosen, project in
-            AgentPrompt(
-                title: String(words.prefix { !$0.isNewline }.prefix(60)),
-                text: Prompts.quick(question: words, snapshot: file, sessions: briefs, kittens: kittens, notSetUp: owners.filter(\.planned)),
-                attachments: self.attachments(for: file),
-                model: chosen,
-                runtimeMode: self.settings.quickMode,
-                projectID: project
-            )
-        }
-        let prompt = makePrompt(model, projectID)
+        let prompt = AgentPrompt(
+            title: String(words.prefix { !$0.isNewline }.prefix(60)),
+            text: Prompts.quick(question: words, snapshot: file, sessions: briefs, kittens: kittens, notSetUp: owners.filter(\.planned)),
+            attachments: attachments(for: file),
+            model: model,
+            runtimeMode: settings.quickMode,
+            projectID: projectID
+        )
         var outcome: RouterTurnOutcome = .failed
-        if let current { outcome = await routerTurn(backend.followUp(threadID: current, prompt), echoID: echoID, model: model) }
+        if let current { outcome = await routerTurn(backend.followUp(threadID: current, prompt), echoID: echoID) }
         var isFresh = false
         if case .failed = outcome {
             isFresh = true
             if file == nil { messagesQuick.reset() }
-            outcome = await routerTurn(backend.start(prompt), joins: file == nil, echoID: echoID, model: model)
+            outcome = await routerTurn(backend.start(prompt), joins: file == nil, echoID: echoID)
         }
-        if case let .usageLimited(message, resetAt, failedThread) = outcome, model.isClaude {
+        if case let .usageLimited(message, resetAt) = outcome {
+            guard model.isClaude else { return notSent(message) }
             noteClaudeUsageLimit(resetAt: resetAt, message: message)
-            let fallback = effectiveQuickModel
-            if fallback != model {
-                discardFailedFallbackThread(failedThread)
-                isFresh = true
-                if file == nil { messagesQuick.reset() }
-                if let fallbackProjectID = try? await routerProjectID(for: fallback) {
-                    outcome = await routerTurn(backend.start(makePrompt(fallback, fallbackProjectID)), joins: file == nil, echoID: echoID, model: fallback)
-                }
-            }
+            return notSent(claudeLimit.resetAt.map(CatWords.claudeIsOut) ?? message)
         }
         guard case let .finished(reading, threadID) = outcome else {
             notSent(CatWords.noReply)
@@ -402,11 +392,11 @@ extension AppController {
 
     private enum RouterTurnOutcome {
         case finished(ReplyHoldback.Reading, threadID: String)
-        case usageLimited(message: String, resetAt: Date?, threadID: String?)
+        case usageLimited(message: String, resetAt: Date?)
         case failed
     }
 
-    private func routerTurn(_ stream: AsyncThrowingStream<AgentReplyEvent, Error>, joins: Bool = true, echoID: String, model: ModelChoice) async -> RouterTurnOutcome {
+    private func routerTurn(_ stream: AsyncThrowingStream<AgentReplyEvent, Error>, joins: Bool = true, echoID: String) async -> RouterTurnOutcome {
         var holdback = ReplyHoldback()
         var fullText: String?
         var thread: String?
@@ -429,13 +419,9 @@ extension AppController {
                     fullText = text
                 case .usageLimited(let message, let resetAt):
                     runEnded(asking: raised)
-                    let detected = ClaudeUsageLimit.detect(errorClass: "usage_limit", message: message, text: holdback.text, resetAt: resetAt, reference: now())
-                    return .usageLimited(message: message, resetAt: detected?.resetAt ?? resetAt, threadID: thread)
-                case .failed(let message):
+                    return .usageLimited(message: message, resetAt: resetAt)
+                case .failed:
                     runEnded(asking: raised)
-                    if model.isClaude, let detected = ClaudeUsageLimit.detect(message: message, text: holdback.text, reference: now()) {
-                        return .usageLimited(message: message, resetAt: detected.resetAt, threadID: thread)
-                    }
                     return .failed
                 }
             }

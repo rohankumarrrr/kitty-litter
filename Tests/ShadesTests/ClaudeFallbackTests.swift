@@ -12,11 +12,14 @@ final class ClaudeFallbackTests: XCTestCase {
     private var clock = Date(timeIntervalSince1970: 1_795_723_200)
     private var savedLimits: [ClaudeUsageLimit] = []
     private var controller: AppController!
+    private let builder = Kitten(name: "Builder", role: "Coding", covers: "the app being built", folder: "/k/builder")
+    private let rules = Kitten(name: "Rules", role: "The system", covers: "the rules", folder: "/k/rules", seesScreen: false)
 
     override func setUp() async throws {
         log = Log()
         stage = FakeStage(log: log)
         backend = FakeBackend()
+        backend.projects = ["/k/builder": "project-builder", "/k/rules": "project-rules"]
         var settings = Settings()
         settings.quickModel = .quick
         settings.frontierModel = .frontier
@@ -31,7 +34,7 @@ final class ClaudeFallbackTests: XCTestCase {
                 keys: FakeKeys(),
                 settings: settings,
                 saveSettings: { _ in },
-                kittens: { [] },
+                kittens: { [unowned self] in [self.builder, self.rules] },
                 systemFacts: { HealthFacts() },
                 fileExists: { _ in true },
                 screenBlockGaps: { _ in [] },
@@ -49,13 +52,16 @@ final class ClaudeFallbackTests: XCTestCase {
         backend.sent.filter { $0.mode == .start }.map(\.prompt)
     }
 
-    func testGeminiFriendlyName() {
-        XCTAssertEqual(ModelNames.friendly(.fallback), "Gemini 4 Neon")
-        XCTAssertEqual(ModelNames.friendly(model: "gemini-4-neon"), "Gemini 4 Neon")
+    private var catSaid: [String] {
+        stage.bubbles.compactMap { bubble in
+            switch bubble {
+            case .line(let text, _), .notice(_, let text, _, _), .reply(let text, _, _, _, _): text
+            default: nil
+            }
+        }
     }
 
-    func testThreadListLimitActivatesOptionCFallbackAndRevertsAtReset() async throws {
-        let resetAt = clock.addingTimeInterval(3600)
+    private func claudeGoesOut(until resetAt: Date) async {
         controller.threadsChanged([
             AgentThread(
                 id: "failed-claude",
@@ -65,12 +71,20 @@ final class ClaudeFallbackTests: XCTestCase {
                 model: "claude-opus-5-5",
                 updatedAt: clock,
                 provider: "claudeAgent",
-                usageLimitResetAt: resetAt,
-                lastError: "Claude API rate limit reached.",
-                lastErrorClass: "usage_limit"
+                usageLimitResetAt: resetAt
             )
         ])
         await until { self.controller.claudeLimit.resetAt == resetAt }
+    }
+
+    func testGeminiFriendlyName() {
+        XCTAssertEqual(ModelNames.friendly(.fallback), "Gemini 4 Neon")
+        XCTAssertEqual(ModelNames.friendly(model: "gemini-4-neon"), "Gemini 4 Neon")
+    }
+
+    func testWithClaudeOutWorkGoesToTheFallbackWhileTheFrontDoorStaysOnClaudeAndBothAreBackAtReset() async throws {
+        let resetAt = clock.addingTimeInterval(3600)
+        await claudeGoesOut(until: resetAt)
         XCTAssertEqual(savedLimits.last?.resetAt, resetAt)
 
         backend.replies = [
@@ -82,7 +96,7 @@ final class ClaudeFallbackTests: XCTestCase {
         stage.submitInput("Fix the build")
         await until { self.started.count == 2 }
 
-        XCTAssertEqual(started[0].model, .fallback)
+        XCTAssertEqual(started[0].model, .quick, "only Claude Code reads the router folder's settings, so the router never leaves Claude")
         XCTAssertEqual(started[0].projectID, backend.projects["/shades/router"])
         XCTAssertEqual(started[1].model, .fallback)
         XCTAssertEqual(controller.frontierName, "Gemini 4 Neon")
@@ -114,29 +128,133 @@ final class ClaudeFallbackTests: XCTestCase {
         XCTAssertNil(afterFindings.first { $0.check == HealthCheck.claudeFallback })
     }
 
-    func testQuickTurnUsageLimitRetriesImmediatelyOnNeon() async {
+    func testTheFrontDoorWaitsForClaudeAndSaysWhenItsBack() async {
+        let resetAt = clock.addingTimeInterval(7200)
+        controller.threadsChanged([])
+        await until { self.controller.threadListArrived }
+
+        backend.replies = [[.usageLimited(message: "Claude API rate limit reached.", resetAt: resetAt)]]
+        controller.askPressed()
+        await until { self.stage.isInputVisible }
+        stage.submitInput("What is 2 + 2?")
+        let when = resetAt.formatted(date: .abbreviated, time: .shortened)
+        await until { self.catSaid.contains { $0.contains("Claude") && $0.contains(when) } }
+
+        XCTAssertTrue(catSaid.contains { $0.contains("Claude") && $0.contains(when) }, "the cat says Claude's out and when it's back, not \(catSaid)")
+        XCTAssertEqual(started.map(\.model), [.quick], "the router waits for Claude and never starts on the fallback")
+        XCTAssertEqual(controller.claudeLimit.resetAt, resetAt)
+    }
+
+    func testAFollowUpThatHitsTheLimitKeepsTheConversationItFollowed() async {
         let resetAt = clock.addingTimeInterval(7200)
         controller.threadsChanged([])
         await until { self.controller.threadListArrived }
 
         backend.replies = [
-            [
-                .text(delta: "You've hit your weekly limit · resets Dec 1 at 9pm (America/New_York)"),
-                .usageLimited(message: "Claude API rate limit reached.", resetAt: resetAt)
-            ],
-            [.finished(fullText: "Here is your answer.")]
+            [.finished(fullText: "Four.")],
+            [.usageLimited(message: "Claude API rate limit reached.", resetAt: resetAt)]
         ]
         controller.askPressed()
         await until { self.stage.isInputVisible }
         stage.submitInput("What is 2 + 2?")
-        await until {
-            if case .reply(let text, true, _, _, _) = self.stage.bubble { return text == "Here is your answer." }
-            return false
-        }
+        await until { self.catSaid.contains("Four.") }
+        controller.askPressed()
+        await until { self.stage.isInputVisible }
+        stage.submitInput("And 3 + 3?")
+        let when = resetAt.formatted(date: .abbreviated, time: .shortened)
+        await until { self.catSaid.contains { $0.contains(when) } }
 
-        XCTAssertEqual(started.map(\.model), [.quick, .fallback])
+        XCTAssertEqual(backend.sent.map(\.mode), [.start, .followUp])
+        XCTAssertEqual(backend.archived, [], "the thread it followed already holds an answer")
+    }
+
+    func testShadesBoxInTheKittyLitterWaitsForClaudeToo() async {
+        let resetAt = clock.addingTimeInterval(7200)
+        controller.threadsChanged([])
+        await until { self.controller.threadListArrived }
+
+        backend.replies = [[.usageLimited(message: "Claude API rate limit reached.", resetAt: resetAt)]]
+        controller.messagesAction(.send("What is 2 + 2?", to: .router, shownIn: .shades))
+        let when = resetAt.formatted(date: .abbreviated, time: .shortened)
+        await until { self.catSaid.contains { $0.contains("Claude") && $0.contains(when) } }
+
+        XCTAssertTrue(catSaid.contains { $0.contains("Claude") && $0.contains(when) }, "the cat says Claude's out and when it's back, not \(catSaid)")
+        XCTAssertEqual(started.map(\.model), [.quick])
         XCTAssertEqual(controller.claudeLimit.resetAt, resetAt)
+    }
+
+    func testAKittenKeptOffYourScreenStartsOnClaudeWithClaudeOut() async {
+        await claudeGoesOut(until: clock.addingTimeInterval(3600))
+
+        controller.messagesAction(.startTopic("Tighten the rules", with: rules, id: "sent-rules"))
+        await until { self.started.count == 1 }
+        controller.messagesAction(.startTopic("Fix the build", with: builder, id: "sent-builder"))
+        await until { self.started.count == 2 }
+
+        XCTAssertEqual(started[0].projectID, "project-rules")
+        XCTAssertEqual(started[0].model, .frontier, "only Claude Code reads a folder's screen block, so a kitten kept off the screen never leaves Claude")
+        XCTAssertEqual(started[1].projectID, "project-builder")
+        XCTAssertEqual(started[1].model, .fallback)
+    }
+
+    func testAKittenKeptOffYourScreenIsNeverRetriedOnTheFallbackAndTheCatSaysWhenClaudesBack() async {
+        let resetAt = clock.addingTimeInterval(7200)
+        controller.threadsChanged([])
+        await until { self.controller.threadListArrived }
+
+        backend.replies = [[.usageLimited(message: "Claude API rate limit reached.", resetAt: resetAt)]]
+        controller.messagesAction(.startTopic("Tighten the rules", with: rules, id: "sent-rules"))
+        let when = resetAt.formatted(date: .abbreviated, time: .shortened)
+        await until { self.catSaid.contains { $0.contains("Rules") && $0.contains(when) } }
+
+        XCTAssertTrue(catSaid.contains { $0.contains("Rules") && $0.contains("Claude") && $0.contains(when) }, "the cat says Rules waits for Claude and when it's back, not \(catSaid)")
+        XCTAssertEqual(started.map(\.model), [.frontier])
+        XCTAssertEqual(controller.claudeLimit.resetAt, resetAt)
+    }
+
+    func testAKittenThatSeesYourScreenIsRetriedOnTheFallbackInItsOwnProject() async {
+        let resetAt = clock.addingTimeInterval(7200)
+        controller.threadsChanged([])
+        await until { self.controller.threadListArrived }
+
+        backend.replies = [
+            [.usageLimited(message: "Claude API rate limit reached.", resetAt: resetAt)],
+            [.finished(fullText: "Finished on Neon.")]
+        ]
+        controller.messagesAction(.startTopic("Fix the build", with: builder, id: "sent-builder"))
+        await until { self.started.count == 2 }
+
+        XCTAssertEqual(started.map(\.model), [.frontier, .fallback])
+        XCTAssertEqual(started.map(\.projectID), ["project-builder", "project-builder"])
         await until { self.backend.archived.contains("thread-1") }
+    }
+
+    func testAHandOffRetriedOnTheFallbackShowsOnceInTheKittyLitterAsTheThreadDoingTheWork() async {
+        let resetAt = clock.addingTimeInterval(3600)
+        controller.threadsChanged([])
+        await until { self.controller.threadListArrived }
+        backend.replyTo = { prompt in
+            if prompt.text.hasPrefix("You are Shades,") { return nil }
+            return prompt.model.isClaude ? [.usageLimited(message: "Claude API rate limit reached. Try again later.", resetAt: resetAt)] : [.finished(fullText: "Done.")]
+        }
+        backend.routerSays["fix the build"] = "HANDOFF: Fix the build"
+        controller.messagesAction(.send("fix the build", to: .router, shownIn: .shades))
+        await until { self.controller.messagesThreads["thread-3"] != nil }
+        XCTAssertEqual(started.map(\.model), [.quick, .frontier, .fallback])
+
+        let working = AgentThread(id: "thread-3", title: "Fix the build", projectTitle: nil, status: .completed, model: ModelChoice.fallback.model, updatedAt: clock)
+        backend.said["thread-3"] = [Exchange(id: "x", asker: .you, askedAt: clock, ask: started.last?.text, reply: "Done.", repliedAt: clock)]
+        backend.listed = [working]
+        controller.threadsChanged([working])
+        _ = controller.channels.open(threads: [working])
+        await until { self.controller.channels.passes > 0 }
+        let posts = controller.channels.open(threads: [working]).channel(.shades)?.posts ?? []
+        let threads = posts.compactMap { post -> String? in
+            if case .thread(let id) = post { return id }
+            return nil
+        }
+        XCTAssertEqual(threads, ["thread-3"], "the Claude thread that hit the limit is archived, so only the one doing the work shows")
+        controller.channels.close()
     }
 
     func testFrontierUsageLimitRetriesImmediatelyOnNeon() async {

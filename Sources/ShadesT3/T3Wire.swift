@@ -532,9 +532,6 @@ enum T3Wire {
         let providerInstanceId: String?
         let runtimeMode: String?
         let modelSelection: SelectedModel
-        let lastError: String?
-        let lastErrorClass: String?
-        let lastErrorCode: String?
         let usageLimitResetAt: Date?
         let lineage: Lineage
         let pendingRuntimeRequest: PendingRequest?
@@ -706,16 +703,11 @@ enum T3Wire {
         struct Failure: Decodable {
             let message: String?
             let errorClass: String?
-            let code: String?
             let resetAt: Date?
 
             private enum CodingKeys: String, CodingKey {
-                case message, code, resetAt
+                case message, resetAt
                 case errorClass = "class"
-            }
-
-            var isUsageLimit: Bool {
-                errorClass == "usage_limit" || resetAt != nil
             }
         }
 
