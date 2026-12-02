@@ -441,7 +441,7 @@ public protocol AgentBackend: AnyObject, Sendable {
     func exchanges(threadID: String) async -> [Exchange]?
     func origin(of threadID: String) async -> ThreadOrigin?
     func deliver(threadID: String, text: String) async throws
-    func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice) async throws -> Bool
+    func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice?) async throws -> Bool
     func switchModel(of threadID: String, to usual: UsualModel) async throws -> Bool
     func setMode(_ mode: RuntimeMode, of threadID: String) async throws -> Bool
     func threads(matching words: String) async -> [String]?
@@ -501,7 +501,7 @@ public extension AgentBackend {
     func finalReport(threadID: String) async -> String? { (try? await report(threadID: threadID, run: nil)) ?? nil }
     func origin(of threadID: String) async -> ThreadOrigin? { nil }
     func deliver(threadID: String, text: String) async throws { throw CocoaError(.featureUnsupported) }
-    func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice) async throws -> Bool { false }
+    func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice?) async throws -> Bool { false }
     func switchModel(of threadID: String, to usual: UsualModel) async throws -> Bool { false }
     func setMode(_ mode: RuntimeMode, of threadID: String) async throws -> Bool { false }
     func threads(matching words: String) async -> [String]? { nil }

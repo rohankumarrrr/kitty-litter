@@ -12,6 +12,7 @@ final class CarryOnTests: XCTestCase {
     private var savedLimit = ClaudeUsageLimit()
     private var savedInbox = Inbox(since: .distantPast)
     private let builder = Kitten(name: "Builder", role: "Coding", covers: "the app being built", folder: "/k/builder", usesInbox: true)
+    private let rules = Kitten(name: "Rules", role: "The system", covers: "the rules", folder: "/k/rules", seesScreen: false, usesInbox: true)
     private let own = ModelChoice(provider: "claudeAgent", model: "claude-sonnet-5-5", effort: "")
     private var settings = Settings()
     private var resetAt: Date { Date(timeIntervalSince1970: 1_795_723_200 + 3600) }
@@ -21,6 +22,13 @@ final class CarryOnTests: XCTestCase {
         backend.projects = ["/k/builder": "project-builder"]
         stage = FakeStage(log: Log())
         controller = launch()
+    }
+
+    private static func onDisk(_ limit: ClaudeUsageLimit) -> ClaudeUsageLimit {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("claude-fallback-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        XCTAssertNoThrow(try limit.save(to: file))
+        return .load(from: file)
     }
 
     private func launch() -> AppController {
@@ -33,12 +41,12 @@ final class CarryOnTests: XCTestCase {
                 keys: FakeKeys(),
                 settings: settings,
                 saveSettings: { _ in },
-                kittens: { [unowned self] in [self.builder] },
+                kittens: { [unowned self] in [self.builder, self.rules] },
                 routerFolder: { "/shades/router" },
                 inbox: savedInbox,
                 saveInbox: { [unowned self] in self.savedInbox = $0 },
                 claudeLimit: savedLimit,
-                saveClaudeLimit: { [unowned self] in self.savedLimit = $0 }
+                saveClaudeLimit: { [unowned self] in self.savedLimit = Self.onDisk($0) }
             ),
             stage: stage,
             now: { [unowned self] in self.clock }
@@ -432,11 +440,167 @@ final class CarryOnTests: XCTestCase {
         XCTAssertEqual(backend.carriedOn.map(\.model), [.fallback])
 
         backend.untraceable = ["lost"]
-        for (id, folder) in [("router", "/shades/router"), ("yours", "/code/mine"), ("lost", "/k/builder")] {
-            let left = await stop(id, in: folder)
-            XCTAssertFalse(left, id)
+        for (id, folder, waits) in [("router", "/shades/router", false), ("yours", "/code/mine", false), ("lost", "/k/builder", true)] {
+            let goesOn = await stop(id, in: folder)
+            XCTAssertEqual(goesOn, waits, id)
         }
         XCTAssertEqual(backend.carriedOn.count, 1)
+    }
+
+    private func claudeComesBack(_ listed: AgentThread) {
+        clock = resetAt.addingTimeInterval(1)
+        controller.threadsChanged([listed])
+    }
+
+    private func waitingInRules(run: Int = 1) -> AgentThread { thread(run: run, .failed, stopped: true, in: "/k/rules") }
+
+    func testWorkThatWaitsForClaudeIsResumedOnceOnItsOwnModelAndOnlyReportedWhenItsDone() async {
+        backend.replyTo = { $0.text.hasPrefix("Below is the final report") ? [.finished(fullText: "SHIPPED: The rules are in.")] : nil }
+        backend.runReports = ["run-1": "Error: Claude usage limit reached.", "run-2": "The rules are in."]
+        let waits = await stop(in: "/k/rules")
+        XCTAssertTrue(waits)
+        let stopped = waitingInRules()
+        for _ in 0..<3 { controller.threadsChanged([stopped]) }
+        XCTAssertEqual(backend.carriedOn, [], "it only works on Claude")
+        XCTAssertTrue(controller.filing.isEmpty)
+
+        for _ in 0..<3 { claudeComesBack(stopped) }
+        await until { !self.backend.carriedOn.isEmpty }
+        _ = await controller.carriesOn(after: stopped)
+        XCTAssertEqual(backend.carriedOn, [.init(threadID: "w", run: "run-1", model: nil)])
+        XCTAssertEqual(backend.carryOnNotes, [Prompts.claudesBack])
+        XCTAssertTrue(controller.inbox.entries.isEmpty, "it isn't over, so it didn't fail")
+
+        controller.threadsChanged([thread(run: 2, .running, in: "/k/rules")])
+        let last = thread(run: 2, .completed, in: "/k/rules")
+        controller.threadsChanged([last])
+        await until { !self.controller.inbox.owes(last) && self.controller.filing.isEmpty }
+        XCTAssertEqual(controller.inbox.entries.map(\.text), ["The rules are in."])
+        XCTAssertEqual(backend.carriedOn.count, 1)
+        XCTAssertTrue(savedLimit.moves.isEmpty)
+    }
+
+    func testARestartWhileItWaitsOrAfterTheResetStillResumesIt() async {
+        for (isHandOff, restartsAfterTheReset) in [(false, false), (false, true), (true, false), (true, true)] {
+            backend = FakeBackend()
+            savedInbox = Inbox(since: .distantPast)
+            savedLimit = ClaudeUsageLimit()
+            clock = resetAt.addingTimeInterval(-3600)
+            controller = launch()
+            let folder = isHandOff ? "/code/mine" : "/k/rules"
+            if isHandOff {
+                backend.untraceable = ["w"]
+                controller.inbox.startedForYou("w", at: clock)
+                controller.keepInbox()
+            }
+            _ = await stop(in: folder)
+            let stopped = thread(run: 1, .failed, stopped: true, in: folder)
+            if restartsAfterTheReset { clock = resetAt.addingTimeInterval(8 * 3600) }
+            controller = launch()
+            controller.threadsChanged([stopped])
+            let goesOn = await controller.carriesOn(after: stopped)
+            XCTAssertTrue(goesOn, "a hand-off: \(isHandOff), restarted after the reset: \(restartsAfterTheReset)")
+            if !restartsAfterTheReset { claudeComesBack(stopped) }
+            await until { !self.backend.carriedOn.isEmpty }
+            XCTAssertEqual(backend.carriedOn, [.init(threadID: "w", run: "run-1", model: nil)])
+            XCTAssertTrue(controller.inbox.entries.isEmpty)
+        }
+    }
+
+    func testWorkNobodyCanResumeIsReportedAsStopped() async {
+        func reported(_ stopped: AgentThread) async {
+            controller.threadsChanged([stopped])
+            await until { !self.controller.inbox.entries.isEmpty && !self.controller.inbox.owes(stopped) }
+        }
+        backend.runReports = ["run-1": "Error: Claude usage limit reached."]
+        controller.threadsChanged([thread(run: 1, .running, in: "/k/rules")])
+        var noReset = waitingInRules()
+        noReset.usageLimitResetAt = nil
+        await reported(noReset)
+
+        savedInbox = Inbox(since: .distantPast)
+        controller = launch()
+        let stopped = waitingInRules()
+        _ = await stop(in: "/k/rules")
+        XCTAssertFalse(savedLimit.waiting.isEmpty)
+        clock = resetAt.addingTimeInterval(ClaudeUsageLimit.longestWaitToResume + 1)
+        controller = launch()
+        await reported(stopped)
+        XCTAssertTrue(savedLimit.waiting.isEmpty)
+
+        savedInbox = Inbox(since: .distantPast)
+        clock = resetAt.addingTimeInterval(-3600)
+        controller = launch()
+        backend.refusesCarryOns = true
+        _ = await stop(in: "/k/rules")
+        XCTAssertTrue(controller.inbox.entries.isEmpty)
+        claudeComesBack(stopped)
+        await reported(stopped)
+        XCTAssertEqual(backend.carriedOn.count, 1)
+        XCTAssertTrue(savedLimit.resumed.isEmpty)
+    }
+
+    func testAStopAlreadyReportedIsNeverResumedOnTopOfWhateverCameOfIt() async {
+        let stopped = waitingInRules()
+        controller.inbox.skip(stopped)
+        claudeComesBack(stopped)
+        for (id, folder) in [("router", "/shades/router"), ("yours", "/code/mine"), ("handedOver", "/code/mine")] {
+            clock = resetAt.addingTimeInterval(-3600)
+            if id != "handedOver" { _ = await stop(id, in: folder) }
+            let left = thread(id, run: 1, .failed, stopped: true, in: folder)
+            controller.inbox.startedForYou("handedOver", at: clock)
+            claudeComesBack(left)
+            let goesOn = await controller.carriesOn(after: left)
+            XCTAssertFalse(goesOn, id)
+        }
+        XCTAssertEqual(backend.carriedOn, [])
+    }
+
+    func testOnlyTheLastOfSeveralStoppedTurnsIsResumed() async {
+        _ = await stop(in: "/k/rules")
+        for run in 2...6 { _ = await stop(run: run, in: "/k/rules") }
+        claudeComesBack(waitingInRules(run: 6))
+        await until { !self.backend.carriedOn.isEmpty }
+        XCTAssertEqual(backend.carriedOn.map(\.run), ["run-6"], "a schedule asked six times while Claude was out, and once is enough")
+    }
+
+    func testLosingT3AtTheResetAsksAgainUntilItAnswers() async {
+        _ = await stop(in: "/k/rules")
+        backend.carryOnError = URLError(.networkConnectionLost)
+        claudeComesBack(waitingInRules())
+        await until { self.backend.carriedOn.count > 2 }
+        backend.carryOnError = nil
+        let goesOn = await controller.carriesOn(after: waitingInRules())
+        XCTAssertTrue(goesOn)
+        XCTAssertEqual(Set(backend.carriedOn.map(\.run)), ["run-1"])
+    }
+
+    func testAnAnswerYouGaveStaysGivenWhenTheAppResumesTheWork() async {
+        let asked = thread(run: 1, .completed, in: "/k/rules")
+        controller.inbox.skip(asked)
+        controller.threadsChanged([asked])
+        controller.inbox.flag("Which colour?", from: asked, startedBy: .you, at: clock, id: "row")
+        controller.inbox.markReplied("row", at: clock + 60)
+        controller.keepInbox()
+        clock += 60
+        let replied = clock
+        func turn(_ status: AgentStatus, run: Int, stopped: Bool = false, at: Date) -> AgentThread {
+            var turn = thread(run: run, status, stopped: stopped, in: "/k/rules")
+            (turn.lastWordsFromYouAt, turn.lastMessageAt, turn.lastRunStartedAt) = (replied, at, at)
+            return turn
+        }
+        controller.threadsChanged([turn(.running, run: 2, at: replied)])
+        let stopped = turn(.failed, run: 2, stopped: true, at: replied)
+        controller.threadsChanged([stopped])
+        _ = await controller.carriesOn(after: stopped)
+        claudeComesBack(stopped)
+        await until { !self.backend.carriedOn.isEmpty }
+        _ = await controller.carriesOn(after: stopped)
+        controller.threadsChanged([turn(.running, run: 3, at: clock)])
+        XCTAssertEqual(controller.inbox.entries.first?.repliedAt, replied, "the new turn is the rest of the one you started")
+        controller = launch()
+        controller.threadsChanged([turn(.running, run: 3, at: clock)])
+        XCTAssertEqual(controller.inbox.entries.first?.repliedAt, replied)
     }
 
     func testAThreadTracedToTheFrontDoorStaysOnClaude() async {

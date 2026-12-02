@@ -422,6 +422,9 @@ enum T3Wire {
 
     static func carryOnID(after run: String) -> String { carryOnPrefix + run }
 
+    // Outside the repo: T3 turns a command it once refused away for good, so this can't share the ID of one it refused while Claude was out.
+    static func resumeID(after run: String) -> String { "shades-resume:" + run }
+
     static func runCarriedOn(by messageID: String?) -> String? {
         guard let messageID, messageID.hasPrefix(carryOnPrefix) else { return nil }
         return String(messageID.dropFirst(carryOnPrefix.count))

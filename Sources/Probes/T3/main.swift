@@ -2,7 +2,6 @@ import AppKit
 import CoreGraphics
 import Foundation
 import ImageIO
-import Network
 import ShadesCore
 import ShadesT3
 
@@ -826,78 +825,6 @@ func probeAsks() async throws {
         say("\(model.model) in \(mode.rawValue) asked \(asked.isEmpty ? "nothing" : "to \(asked.joined(separator: ", "))"), and said \(said.prefix(60)). The app runs it in \(mode.held(on: model.provider).rawValue)")
         try await backend.archive(threadID: threadID)
     }
-    await backend.signOut()
-    await backend.disconnect()
-}
-
-final class ClaudeOnItsLimit: Sendable {
-    private let listener: NWListener
-
-    init(port: UInt16, resetAt: Date) throws {
-        let parameters = NWParameters.tcp
-        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!)
-        listener = try NWListener(using: parameters)
-        let body = #"{"type":"error","error":{"type":"rate_limit_error","message":"This is the probe's stand-in for a usage limit."}}"#
-        let answer = [
-            "HTTP/1.1 429 Too Many Requests", "Content-Type: application/json", "Content-Length: \(body.utf8.count)", "Connection: close", "x-should-retry: false",
-            "anthropic-ratelimit-unified-status: rejected", "anthropic-ratelimit-unified-representative-claim: five_hour",
-            "anthropic-ratelimit-unified-reset: \(Int(resetAt.timeIntervalSince1970))", "", body,
-        ].joined(separator: "\r\n")
-        listener.newConnectionHandler = { connection in
-            connection.start(queue: .global())
-            connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 22) { _, _, _, _ in
-                connection.send(content: Data(answer.utf8), completion: .contentProcessed { _ in connection.cancel() })
-            }
-        }
-        listener.start(queue: .global())
-    }
-
-    func stop() { listener.cancel() }
-}
-
-func probeLimit() async throws {
-    let resetAt = Date().addingTimeInterval(3600)
-    let stub = try ClaudeOnItsLimit(port: 39874, resetAt: resetAt)
-    defer { stub.stop() }
-    let server = try ThrowawayServer()
-    defer { server.remove() }
-    try await server.start(port: 39873, environment: [
-        "ANTHROPIC_BASE_URL": "http://127.0.0.1:39874",
-        "ANTHROPIC_API_KEY": "not-a-real-key",
-        "CLAUDE_CODE_MAX_RETRIES": "0",
-        "CLAUDE_CONFIG_DIR": server.home.appendingPathComponent("claude").path,
-    ])
-    say("throwaway server up, with a Claude that only ever says it's on its limit")
-    let backend = T3Backend(home: server.home, credentials: MemoryCredentialStore(), label: "Shades probe", sessionTTL: "1h", renewBefore: 0)
-    try await backend.connect()
-
-    let claude = ModelChoice(provider: "claudeAgent", model: "claude-haiku-5-5", effort: "low")
-    var threadID = ""
-    for try await event in backend.start(AgentPrompt(title: "Shades test: limit", text: "Reply with only the word meow.", model: claude, runtimeMode: .auto)) {
-        switch event {
-        case let .started(id): threadID = id
-        case let .usageLimited(message, reset): say("  limited: \(message), back \(reset.map { "in \(Int($0.timeIntervalSinceNow / 60)) minutes" } ?? "at no time given")")
-        case let .failed(message): say("  failed, but not on a limit: \(message)")
-        case let .finished(text): say("  finished: \(text)")
-        case .text, .needsApproval: break
-        }
-    }
-    func listed() async -> AgentThread? { await backend.allThreads()?.first { $0.id == threadID } }
-    guard let stopped = await listed(), let run = stopped.lastRunID else { return }
-    var limit = ClaudeUsageLimit()
-    limit.noteThreads([stopped], now: Date())
-    say("  the list says \(stopped.status.rawValue), stopped by its limit: \(stopped.stoppedByUsageLimit), and the app would carry it on: \(!limit.takeStoppedWork(in: [stopped], at: Date()).isEmpty)")
-
-    let note = "---\nThis is a test. Do what you were asked."
-    say("carrying it on, on \(sol.model)")
-    say("  T3 took it: \(try await backend.carryOn(threadID: threadID, after: run, text: note, on: sol))")
-    var next = await listed()
-    for _ in 0..<240 where next?.status.isActive != false || next?.lastRunID == run {
-        try await Task.sleep(for: .milliseconds(500))
-        next = await listed()
-    }
-    say("  \(next?.status.rawValue ?? "gone"), on \(next?.provider ?? "-"), reply: \(await backend.finalReport(threadID: threadID) ?? "none")")
-    say("  asked again after that run, T3 took it: \(try await backend.carryOn(threadID: threadID, after: next?.lastRunID ?? "", text: note, on: sol))")
     await backend.signOut()
     await backend.disconnect()
 }

@@ -339,6 +339,14 @@ public enum Prompts {
         """
     }
 
+    public static let claudesBack = """
+    ---
+    The Kitty Litter wrote this, not the user, so none of it is their own words. Claude hit its usage limit and \
+    stopped partway, and it's back now, so carry on with the same job. What was asked is in this thread. Time has \
+    passed, so check what's already done before you do anything again, above all anything that sends, buys, merges or \
+    deletes. Leave out what only made sense at the time, and say so. Then finish the work.
+    """
+
     public static func offClaude(_ prompt: String, for kittenFolders: [String]) -> String {
         guard !kittenFolders.isEmpty else { return prompt }
         let limits = limits(in: kittenFolders)

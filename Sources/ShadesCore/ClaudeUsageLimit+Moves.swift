@@ -9,7 +9,8 @@ public extension ClaudeUsageLimit {
 
     mutating func followMoves(in threads: [AgentThread]) -> [AgentThread] {
         threads.map { thread in
-            guard var move = moves[thread.id], let run = thread.lastRunID else { return thread }
+            if let run = waiting[thread.id], run != thread.lastRunID { waiting[thread.id] = nil }
+            guard var move = moves[thread.id], let run = thread.lastRunID else { return followResumed(thread) }
             if run == move.after {
                 if !asked.contains(run) { moves[thread.id] = nil }
                 return thread
@@ -21,11 +22,62 @@ public extension ClaudeUsageLimit {
             }
             moves[thread.id] = move.isBack && run != move.lastRunThere ? nil : move
             guard run == move.carriedOnBy else { return thread }
-            var turn = thread
-            turn.lastRunStartedAt = move.startedAt ?? thread.lastRunStartedAt
-            if thread.lastMessageAt == move.notedAt { turn.lastMessageAt = move.lastMessageAt }
-            return turn
+            return thread.sameTurn(startedAt: move.startedAt, lastMessageAt: move.lastMessageAt, notedAt: move.notedAt)
         }
+    }
+
+    private mutating func followResumed(_ thread: AgentThread) -> AgentThread {
+        guard var turn = resumed[thread.id], let run = thread.lastRunID, run != turn.after else { return thread }
+        if turn.by == nil {
+            (turn.by, turn.notedAt) = (run, thread.lastMessageAt)
+            resumed[thread.id] = turn
+        }
+        guard run == turn.by else {
+            resumed[thread.id] = nil
+            return thread
+        }
+        return thread.sameTurn(startedAt: turn.startedAt, lastMessageAt: turn.lastMessageAt, notedAt: turn.notedAt)
+    }
+
+    func resumesAt(_ thread: AgentThread) -> Date? {
+        guard end(for: thread) != nil, let reset = thread.usageLimitResetAt, let ended = thread.lastRunEndedAt,
+              reset > ended, reset <= ended.addingTimeInterval(Self.longestLimit)
+        else { return nil }
+        return reset
+    }
+
+    func isWaiting(_ thread: AgentThread) -> Bool {
+        thread.lastRunID != nil && waiting[thread.id] == thread.lastRunID
+    }
+
+    mutating func wait(_ thread: AgentThread) {
+        waiting[thread.id] = thread.lastRunID
+    }
+
+    mutating func stopWaiting(_ thread: AgentThread) {
+        if isWaiting(thread) { waiting[thread.id] = nil }
+    }
+
+    mutating func takeWorkToResume(in threads: [AgentThread], at now: Date) -> [AgentThread] {
+        guard !isActive(at: now) else { return [] }
+        return threads.filter { thread in
+            guard let run = thread.lastRunID, !thread.isSettled, moves[thread.id]?.after != run else { return false }
+            guard let reset = resumesAt(thread), now.timeIntervalSince(reset) < Self.longestWaitToResume else {
+                stopWaiting(thread)
+                return false
+            }
+            return reset <= now && resuming.insert(run).inserted
+        }
+    }
+
+    mutating func willResume(_ thread: AgentThread) {
+        guard let run = thread.lastRunID else { return }
+        moves[thread.id] = nil
+        resumed[thread.id] = Resumed(after: run, startedAt: thread.lastRunStartedAt, lastMessageAt: thread.lastMessageAt)
+    }
+
+    mutating func wontResume(_ thread: AgentThread) {
+        if resumed[thread.id]?.after == thread.lastRunID { resumed[thread.id] = nil }
     }
 
     mutating func takeStoppedWork(in threads: [AgentThread], at now: Date) -> [AgentThread] {
@@ -38,6 +90,7 @@ public extension ClaudeUsageLimit {
 
     mutating func willCarryOn(_ thread: AgentThread, on model: ModelChoice) {
         guard let run = thread.lastRunID else { return }
+        resumed[thread.id] = nil
         moves[thread.id] = Move(to: model, after: run, insteadOf: nil, startedAt: thread.lastRunStartedAt, lastMessageAt: thread.lastMessageAt)
     }
 
@@ -93,5 +146,14 @@ public extension ClaudeUsageLimit {
     mutating func triedToGiveAutoBack(to id: String, isOver: Bool) {
         gettingAutoBack.remove(id)
         if isOver { heldFromAuto.remove(id) }
+    }
+}
+
+private extension AgentThread {
+    func sameTurn(startedAt: Date?, lastMessageAt: Date?, notedAt: Date?) -> AgentThread {
+        var turn = self
+        turn.lastRunStartedAt = startedAt ?? lastRunStartedAt
+        if self.lastMessageAt == notedAt { turn.lastMessageAt = lastMessageAt }
+        return turn
     }
 }

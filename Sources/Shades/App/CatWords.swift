@@ -28,8 +28,8 @@ enum CatWords {
     static func claudeIsOut(until reset: Date) -> String {
         "Claude's out until \(reset.formatted(date: .abbreviated, time: .shortened)), and I need it to answer or pass things on. You can still message a kitten yourself."
     }
-    static func waitsForClaude(_ name: String, until reset: Date) -> String {
-        "\(name) only works on Claude, and Claude's out until \(reset.formatted(date: .abbreviated, time: .shortened)). Send it again then."
+    static func waitsForClaude(_ name: String, until reset: Date, startsThen: Bool) -> String {
+        "\(name) only works on Claude, and Claude's out until \(reset.formatted(date: .abbreviated, time: .shortened)). \(startsThen ? "\(name) will start on this then." : "Send it again then.")"
     }
     static let frontDoorNotClaude = "My front door model isn't Claude, so nothing would stop it passing your screen on. Pick a Claude one in my settings."
 

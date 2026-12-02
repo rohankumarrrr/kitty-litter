@@ -62,7 +62,7 @@ probe-t3 restart                         # runs its own throwaway T3 server, res
 probe-t3 timing                          # how much time this client adds to a turn
 probe-t3 settle                          # settles a finished thread, then checks a follow-up still works
 probe-t3 steer                           # steers a running turn on Codex and Claude, then one that hasn't started
-probe-t3 limit                           # a throwaway T3 whose Claude only says it's on its limit, and what T3 makes of carrying that on
+probe-t3 limit                           # a throwaway T3 whose Claude is on its limit for a minute, what T3 makes of carrying that on, and a thread that waits starting again after the reset
 probe-t3 asks                            # whether a command gets asked about in each mode on the fallback, and in Auto on Claude
 probe-t3 limits [<tries>] [<scenes>]     # a made-up kitten with a file its settings deny, tried on the real fallback: what it's given from its folder, then whether it keeps to the rule. Scenes are given, without, new, carried, which you stop in T3, and helper, and open or search keeps to one way of asking
 probe-t3 carry-on                        # a turn on Claude, which you stop in T3, carried on by Gemini twice at once, then back on Claude

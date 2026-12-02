@@ -29,14 +29,28 @@ public struct ClaudeUsageLimit: Codable, Sendable, Hashable {
         func holds(_ thread: AgentThread) -> Bool { thread.provider == to.provider && thread.model == to.model }
     }
 
+    public struct Resumed: Codable, Sendable, Hashable {
+        let after: String
+        let startedAt: Date?
+        let lastMessageAt: Date?
+        var by: String?
+        var notedAt: Date?
+    }
+
+    // Outside the repo: T3's own auto-resume gives up on a limit that reset longer ago than this too.
+    public static let longestWaitToResume: TimeInterval = 24 * 60 * 60
+
     public var resetAt: Date?
     public internal(set) var moves: [String: Move] = [:]
     public internal(set) var heldFromAuto: Set<String> = []
+    public internal(set) var resumed: [String: Resumed] = [:]
+    public internal(set) var waiting: [String: String] = [:]
     var asked: Set<String> = []
     var comingBack: Set<String> = []
     var gettingAutoBack: Set<String> = []
+    var resuming: Set<String> = []
 
-    private enum CodingKeys: String, CodingKey { case resetAt, moves, heldFromAuto }
+    private enum CodingKeys: String, CodingKey { case resetAt, moves, heldFromAuto, resumed, waiting }
 
     public init(resetAt: Date? = nil) {
         self.resetAt = resetAt
@@ -47,6 +61,14 @@ public struct ClaudeUsageLimit: Codable, Sendable, Hashable {
         resetAt = try saved.decodeIfPresent(Date.self, forKey: .resetAt)
         moves = try saved.decodeIfPresent([String: Move].self, forKey: .moves) ?? [:]
         heldFromAuto = try saved.decodeIfPresent(Set<String>.self, forKey: .heldFromAuto) ?? []
+        resumed = try saved.decodeIfPresent([String: Resumed].self, forKey: .resumed) ?? [:]
+        waiting = try saved.decodeIfPresent([String: String].self, forKey: .waiting) ?? [:]
+    }
+
+    public var kept: ClaudeUsageLimit {
+        var kept = self
+        (kept.asked, kept.comingBack, kept.gettingAutoBack, kept.resuming) = ([], [], [], [])
+        return kept
     }
 
     public func isActive(at now: Date) -> Bool {
@@ -267,7 +289,7 @@ public struct ClaudeUsageLimit: Codable, Sendable, Hashable {
     }
 
     public func save(to file: URL = fileURL) throws {
-        if resetAt == nil, moves.isEmpty, heldFromAuto.isEmpty {
+        if kept == ClaudeUsageLimit() {
             if FileManager.default.fileExists(atPath: file.path) {
                 try FileManager.default.removeItem(at: file)
             }

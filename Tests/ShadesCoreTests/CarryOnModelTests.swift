@@ -16,6 +16,13 @@ final class CarryOnModelTests: XCTestCase {
         XCTAssertTrue(exploration.reachedEveryState, "every order fits in the bound")
     }
 
+    func testWorkThatWaitsForClaudeIsResumedOnceAfterTheResetAndNeverLeavesIt() throws {
+        let exploration = try explore(from: World(waits: true), steps: World.steps, upTo: 60, checking: \.problem)
+        XCTAssertNil(exploration.counterexample, "\n\(exploration.counterexample?.description ?? "")")
+        XCTAssertTrue(exploration.reachedEveryState, "every order fits in the bound")
+        XCTAssertGreaterThan(exploration.statesSeen, 1_000, "it explored too little to mean anything")
+    }
+
     func testAPlainMessageInsteadOfOneT3TiesToTheStoppedRunCarriesWorkOnTwice() throws {
         let exploration = try explore(from: World(isTiedToItsRun: false), steps: World.steps, upTo: 60, checking: \.problem)
         XCTAssertEqual(exploration.counterexample?.problem, "run 1 was carried on twice", "the model can't tell when work runs twice")
@@ -34,6 +41,7 @@ private struct World: Hashable {
     enum Command: Hashable {
         case hold(after: Int)
         case carryOn(after: Int)
+        case resume(after: Int)
         case giveAutoBack
         case bringBack(ClaudeUsageLimit.Move)
     }
@@ -51,10 +59,11 @@ private struct World: Hashable {
     static let mostRuns = 3
 
     var isTiedToItsRun = true
+    var waits = false
     var runs = [Run(on: own)]
     var model = own
     var mode = RuntimeMode.auto
-    var taken: Set<Int> = []
+    var taken: Set<Command> = []
     var youPicked: ModelChoice?
     var phase = 0
     var app = ClaudeUsageLimit()
@@ -90,17 +99,14 @@ private struct World: Hashable {
             updatedAt: .distantPast,
             runtimeMode: mode,
             lastRunID: "run-\(runs.count)",
+            lastRunEndedAt: reset.map { $0.addingTimeInterval(-1) },
             provider: model.provider,
             stoppedByUsageLimit: reset != nil,
             usageLimitResetAt: reset
         )
     }
 
-    mutating func save() {
-        saved = ClaudeUsageLimit(resetAt: app.resetAt)
-        saved.moves = app.moves
-        saved.heldFromAuto = app.heldFromAuto
-    }
+    mutating func save() { saved = app.kept }
 
     func stopped(_ run: Int) -> AgentThread {
         AgentThread(id: "thread", title: "Work", projectTitle: nil, status: .failed, model: Self.own.model, updatedAt: .distantPast, lastRunID: "run-\(run)", provider: Self.own.provider)
@@ -124,6 +130,10 @@ private struct World: Hashable {
             world.sending.append(Sending(command: .bringBack(move)))
         }
         if !world.app.takeThreadsToGiveAutoBack(listed: [thread]).isEmpty { world.sending.append(Sending(command: .giveAutoBack)) }
+        if !world.app.takeWorkToResume(in: [thread], at: world.now).isEmpty {
+            world.app.willResume(thread)
+            world.sending.append(Sending(command: .resume(after: world.runs.count)))
+        }
         world.save()
     }
 
@@ -131,6 +141,10 @@ private struct World: Hashable {
         guard let run = world.tracing else { return }
         world.tracing = nil
         guard world.app.isActive(at: world.now) else { return }
+        guard !world.waits else {
+            world.app.wait(world.stopped(run))
+            return world.save()
+        }
         world.app.willCarryOn(world.stopped(run), on: .fallback)
         world.app.holdFromAuto("thread")
         world.sending.append(Sending(command: .hold(after: run)))
@@ -149,19 +163,22 @@ private struct World: Hashable {
             if takes { world.mode = .auto }
             world.sending[index].taken = takes
         case .carryOn(let run):
-            var takes = world.isTiedToItsRun && world.taken.contains(run)
-            let isLastRun = world.runs.count == run && world.last.end != .working
-            if !takes, isLastRun || !world.isTiedToItsRun {
-                takes = true
-                world.taken.insert(run)
-                world.runs.append(Run(on: .fallback, carriesOn: run))
-                world.model = .fallback
-            }
-            world.sending[index].taken = takes
+            world.sending[index].taken = world.start(after: run, .carryOn(after: run)) { $0.model = .fallback }
+        case .resume(let run):
+            world.sending[index].taken = world.start(after: run, .resume(after: run)) { _ in }
         case .bringBack:
             world.model = own
             world.sending[index].taken = true
         }
+    }
+
+    mutating func start(after run: Int, _ command: Command, _ change: (inout World) -> Void) -> Bool {
+        if isTiedToItsRun, taken.contains(command) { return true }
+        guard !isTiedToItsRun || runs.count == run && last.end != .working else { return false }
+        taken.insert(command)
+        change(&self)
+        runs.append(Run(on: model, carriesOn: run))
+        return true
     }
 
     static func hear(_ world: inout World) {
@@ -176,6 +193,9 @@ private struct World: Hashable {
             }
         case .giveAutoBack: world.app.triedToGiveAutoBack(to: "thread", isOver: heard.taken == true)
         case .carryOn(let run): if heard.taken == false { world.app.wontCarryOn(world.stopped(run)) }
+        case .resume(let run):
+            if heard.taken == false { world.app.wontResume(world.stopped(run)) }
+            world.app.stopWaiting(world.stopped(run))
         case .bringBack(let move): if heard.taken == false { world.app.isNotBack(move, of: "thread") }
         }
         world.save()
@@ -194,6 +214,8 @@ private struct World: Hashable {
                 } else {
                     world.app.wontCarryOn(world.stopped(run))
                 }
+            case .resume(let run):
+                askingAgain.append(Sending(command: .resume(after: run)))
             case .bringBack(let move):
                 world.app.isNotBack(move, of: "thread")
             }
@@ -262,9 +284,13 @@ private struct World: Hashable {
         var read = self
         Self.read(&read)
         guard sending.isEmpty, tracing == nil, read == self, last.end != .working else { return nil }
-        if last.on.isClaude, model.isClaude, last.end == .stopped(phase: phase) {
+        if !waits, last.on.isClaude, model.isClaude, last.end == .stopped(phase: phase) {
             return "Claude's limit stopped run \(runs.count), the app read the list, and nothing carries it on"
         }
+        if !claudeIsOut, last.on.isClaude, model.isClaude, case .stopped = last.end {
+            return "Claude's back, the app read the list, and run \(runs.count) is still stopped"
+        }
+        if waits, runs.contains(where: { !$0.on.isClaude }), youPicked == nil { return "it waits for Claude, and ran on another model" }
         if !claudeIsOut, youPicked == nil, model != Self.own {
             return "Claude's back, the app read the list, and the thread's next turn is on \(model.model)"
         }

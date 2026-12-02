@@ -99,7 +99,7 @@ final class AppController {
     var inbox: Inbox
     var claudeLimit: ClaudeUsageLimit {
         didSet {
-            if claudeLimit.resetAt != oldValue.resetAt || claudeLimit.moves != oldValue.moves || claudeLimit.heldFromAuto != oldValue.heldFromAuto { saveClaudeLimit(claudeLimit) }
+            if claudeLimit.kept != oldValue.kept { saveClaudeLimit(claudeLimit) }
         }
     }
     var filing: Set<String> = []

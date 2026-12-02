@@ -1,13 +1,13 @@
 ---
 name: verify-carry-on
-description: Check every order in which Claude's limit, T3, the app and you can act on one thread, against the real ClaudeUsageLimit inside swift test, so work stopped by the limit is carried on once, and its thread is back on its own model after the reset. Use for any change to ClaudeUsageLimit, AppController+Fallback, or T3Backend's carryOn and switchModel.
+description: Check every order in which Claude's limit, T3, the app and you can act on one thread, against the real ClaudeUsageLimit inside swift test, so work stopped by the limit is carried on once, or started again once after the reset if it waits for Claude, and its thread is back on its own model then. Use for any change to ClaudeUsageLimit, AppController+Fallback, or T3Backend's carryOn and switchModel.
 ---
 
 # Verify carrying on
 
 ## What it proves
 
-When Claude's limit stops a turn, that run is carried on once, by The Kitty Litter or by T3, never by both. Once Claude's back and nothing is running, the thread is on the model it had before, unless you picked another. And a stop on the fallback's own limit is never taken for Claude's. A thread in Auto never works on the fallback in Auto, where T3 allows everything without asking, and has it back on Claude. A thread that started on the fallback goes to its usual model too.
+When Claude's limit stops a turn, that run is carried on once, by The Kitty Litter or by T3, never by both. Once Claude's back and nothing is running, the thread is on the model it had before, unless you picked another. And a stop on the fallback's own limit is never taken for Claude's. A thread in Auto never works on the fallback in Auto, where T3 allows everything without asking, and has it back on Claude. A thread that started on the fallback goes to its usual model too. A thread that waits for Claude never leaves it, and its stopped turn is started again once after the reset. So is any the app didn't see until then.
 
 The harm it guards against: work done twice, such as a pull request opened or an email sent twice, work that stops until the reset, or a kitten left on the fallback for good.
 
@@ -22,10 +22,10 @@ The harm it guards against: work done twice, such as a pull request opened or an
 | you pick another model, you pick the fallback yourself | The model picker in T3 |
 | Claude's limit resets, or it runs out again | The clock |
 | T3 resumes the stopped run itself | T3's own auto-resume setting, at the reset |
-| the app reads the thread list | `threadsChanged`, which follows the moves, then `updateClaudeLimit(from:)`, which notes the limit, takes the work it stopped and takes the threads to bring back |
-| the app has traced the thread it stopped | The trace in `kittensLeavingClaude(with:)`, then holding the thread from Auto before carrying it on. It waits for an earlier `giveAutoBack` on the same thread |
-| what the app sent reaches T3, T3's answer reaches the app, the app loses T3 before it hears back, T3 won't put the thread back yet | `setMode`, `carryOn` and `switchModel` on their way, each as a step of its own. `carryOn` asks again until T3 answers or the limit's over |
-| the app restarts | Only what's in `claude-fallback.json` is left |
+| the app reads the thread list | `threadsChanged`, which follows the moves, then `updateClaudeLimit(from:)`, which notes the limit, takes the work it stopped, the threads to bring back and the work to start again |
+| the app has traced the thread it stopped | The trace in `withClaudeOut(_:)`, then putting it on hold if it waits, or holding the thread from Auto before carrying it on. It waits for an earlier `giveAutoBack` on the same thread |
+| what the app sent reaches T3, T3's answer reaches the app, the app loses T3 before it hears back, T3 won't put the thread back yet | `setMode`, `carryOn` and `switchModel` on their way, each as a step of its own. `carryOn` asks again until T3 answers or the limit's over, and starting work again asks until T3 answers |
+| the app restarts | Only `ClaudeUsageLimit.kept` is left, which is what's in `claude-fallback.json` |
 
 T3 is a stand-in that takes a carry-on the way T3 0.1.6 does: only while the stopped run is the thread's last, and one command ID only once. `probe-t3 limit` and `probe-t3 carry-on` check the real T3 still does.
 
@@ -34,11 +34,11 @@ T3 is a stand-in that takes a carry-on the way T3 0.1.6 does: only while the sto
 ```bash
 swift test --filter CarryOnModelTests
 swift test --filter CarryOnTests        # the app around it, through a fake T3
-swift run probe-t3 limit                # a real limit failure, in a throwaway T3 with a stand-in for Claude
+swift run probe-t3 limit                # a real limit failure and its reset, in a throwaway T3 with a stand-in for Claude
 swift run probe-t3 carry-on             # a real turn on Claude, carried on by Gemini and back, once you stop it in T3
 ```
 
-Run `swift` on its own, with no pipe and no `cd`. The model takes about 9 seconds, and fails if it stops before reaching every one.
+Run `swift` on its own, with no pipe and no `cd`. The model takes about 40 seconds, and fails if it stops before reaching every one.
 
 ## Proving it can fail
 
@@ -49,8 +49,11 @@ Run `swift` on its own, with no pipe and no `cd`. The model takes about 9 second
 | `end(for:)` counting a stop on the fallback as Claude's | 11 steps, with a restart: the fallback's own limit stops the carried-on run, the thread goes back, and "Claude's back, and the app still takes it for out" |
 | `followMoves` never marking a thread as back | 6 steps: you start a turn on Claude before the app's ask arrives, and "Claude's limit stopped run 2, the app read the list, and nothing carries it on" |
 | `isNotBack` not asking again | 7 steps: the app loses T3 while putting the thread back, and "the thread's next turn is on gemini-4-neon" |
+| `takeWorkToResume` taking a thread the app may still be moving | 18 steps, with a restart: the limit resets with the app's ask still on its way to T3, and "the thread's next turn is on gemini-4-neon" |
+| `wasReported` always false | `CarryOnTests`, 2 failures: a stop that had already been reported, and one you handed the cat long before, both start again |
+| `waiting` left out of what's read back from the file | `CarryOnTests`, 2 failures: work you handed the cat waits, the app restarts after the reset, and nothing starts it again |
 
-While this was written it found two bugs in the code itself. T3 can list a thread back on Claude before its answer reaches the app, and the app then took the fallback's limit for Claude's. And a thread on its way back was remembered by its ID, so an old trip could block a later one. A review then found the app forgetting to save what the model always saved, so `claudeLimit` now saves itself whenever it changes.
+While this was written it found two bugs in the code itself. T3 can list a thread back on Claude before its answer reaches the app, and the app then took the fallback's limit for Claude's. And a thread on its way back was remembered by its ID, so an old trip could block a later one. A review then found the app forgetting to save what the model always saved, so `claudeLimit` now saves itself whenever it changes. Adding the work that waits then found it comparing three fields by hand to see whether it had, so a fourth was never saved. `kept` replaced that.
 
 ## Reading a failure
 
