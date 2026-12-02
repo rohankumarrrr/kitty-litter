@@ -17,26 +17,20 @@ extension AppController {
         }
         lookForRequests()
         let candidates = watch.threads.filter { thread in
-            inbox.owes(thread) && !filing.contains(thread.id) && !hiddenThreads.contains(thread.id)
-                && !notForInbox.contains(thread.lastRunID ?? "")
+            inbox.owes(thread) && readers[thread.id] == nil && !hiddenThreads.contains(thread.id)
+                && !notForInbox.contains(thread.lastRunID ?? "") && (sortAgainAt[thread.id] ?? .distantPast) <= now()
         }
         guard !candidates.isEmpty else { return }
         let kittens = loadKittens()
-        var skipped = false
         for thread in candidates {
             let owners = kittens.filter { KittenBoard.belongs(thread, to: $0) }
-            if owners.contains(where: \.usesInbox) {
-                filing.insert(thread.id)
-                reportOn(thread, failed: thread.status == .failed)
+            guard !owners.isEmpty else {
+                if let run = thread.lastRunID { notForInbox.insert(run) }
                 continue
             }
-            if let run = thread.lastRunID { notForInbox.insert(run) }
-            if !owners.isEmpty {
-                inbox.skip(thread)
-                skipped = true
-            }
+            if owners.contains(where: \.usesInbox) { filing.insert(thread.id) }
+            reportOn(thread, aloud: false)
         }
-        if skipped { keepInbox() }
     }
 
     func file(_ report: String?, of thread: AgentThread, failed: Bool, startedAnother next: String?) async {
@@ -77,17 +71,17 @@ extension AppController {
         return sorted.passedOn && sorted.decision == nil && sorted.shipped == nil
     }
 
-    private func sort(_ report: String?, of thread: AgentThread, failed: Bool) async -> SortedReport? {
+    func sort(_ report: String?, of thread: AgentThread, failed: Bool) async -> SortedReport? {
         if failed { return SortedReport(decision: opening(of: report).map(CatWords.failedRow) ?? CatWords.failedWithoutReport) }
         guard let report, report.contains(where: { !$0.isWhitespace }) else { return nil }
-        if let sorted = await sorted(report, of: thread) { return sorted }
-        return await sorted(report, of: thread)
+        return await readOff(Prompts.sortReport(report, of: thread), about: thread, SortedReport.init(reply:))
     }
 
-    func sorted(_ report: String, of thread: AgentThread) async -> SortedReport? {
-        let prompt = summaryPrompt(Prompts.sortReport(report, of: thread), about: thread)
+    func readOff<Answer>(_ text: String, about thread: AgentThread, _ parse: (String) -> Answer?) async -> Answer? {
+        let prompt = summaryPrompt(text, about: thread)
         let reply = await firstOf(seconds: Self.summaryTimeout) { [self] in await summarize(prompt) }
-        return (reply ?? nil).flatMap(SortedReport.init(reply:))
+        if let answer = (reply ?? nil).flatMap(parse) { return answer }
+        return await lookInto(text, about: thread.title, by: settings.summaryStandIn).flatMap(parse)
     }
 
     func flag(_ decision: String, of thread: AgentThread, report: String?) {

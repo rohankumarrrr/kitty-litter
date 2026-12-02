@@ -456,17 +456,22 @@ final class WaitingOnYouTests: XCTestCase {
     }
 
     func testAReportThatCantBeReadIsntPassedOnAsNoReport() async {
-        let quiet = Kitten(name: "Quinn", role: "", covers: "", folder: "/k/quinn")
         backend.readFails = true
-        let thread = work("q", of: quiet, launchedBy: "main")
+        let thread = work("q", of: clawde, launchedBy: "main")
         var running = thread
         running.status = .running
         show([running])
         show([thread])
-        let read = await until { self.controller.readRuns["q"] != nil && self.controller.filing.isEmpty }
         await controller.reportTask?.value
-        XCTAssertTrue(read)
         XCTAssertTrue(relays.isEmpty, "it can't say there was no report")
+        XCTAssertTrue(controller.inbox.owes(thread))
+
+        backend.readFails = false
+        backend.reports["q"] = "All done."
+        show([thread])
+        await controller.reportTask?.value
+        XCTAssertEqual(relays.map(\.threadID), ["main"], "and it's passed on once it can be read")
+        XCTAssertFalse(controller.inbox.owes(thread))
     }
 
     func testAQuietKittensRowStaysWhenItsChecksWakeIt() async {

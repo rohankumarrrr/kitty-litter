@@ -47,12 +47,12 @@ extension AppController {
             switch event {
             case .finished(let thread):
                 stage.catCelebrate()
-                if !goesToInbox(thread) { reportOn(thread, failed: false) }
+                if !goesToInbox(thread) { reportOn(thread) }
             case .turnEnded(let thread):
-                if !goesToInbox(thread) { reportOn(thread, failed: false) }
+                if !goesToInbox(thread) { reportOn(thread) }
             case .failed(let thread):
                 dropScreenWarning(for: thread.id, run: thread.lastRunID)
-                if !goesToInbox(thread) { reportOn(thread, failed: true) }
+                if !goesToInbox(thread) { reportOn(thread) }
             case .hasQuestion(let question):
                 announce(question)
             }
@@ -63,6 +63,7 @@ extension AppController {
             inboxChanged()
         }
         fileOwedReports()
+        raiseWhatNobodyTookUp()
         retireStaleChanges()
     }
 

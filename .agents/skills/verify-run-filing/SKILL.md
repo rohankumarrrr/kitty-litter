@@ -26,7 +26,7 @@ The harm: your Allow is asked for and never shown. Three were lost that way on 2
 
 Each state is turned into real T3 shell JSON and read by the real `T3ThreadList.agentThreads`, and filing goes through the real `Inbox.owes` and `Inbox.file`. Exploration is breadth first, so a counterexample is the shortest order that breaks the property, written as numbered steps in these words.
 
-`Tests/ShadesT3Tests/RequestFilingModelTests.swift` does the same for requests, with up to 3 runs, a message queued behind a run, and a restart. Each state becomes real T3 shell JSON, read by `T3ThreadList` and compared by `RunLook`, and a real projection, read by `T3Wire.endedRuns` and `Inbox.missingRequests`. Hearing the list, reading the thread and filing the cards are separate steps, so runs can start and end between them.
+`Tests/ShadesT3Tests/RequestFilingModelTests.swift` does the same for requests, with up to 3 runs, one or two messages queued behind a run, and a restart. Each state becomes real T3 shell JSON, read by `T3ThreadList` and compared by `RunLook`, and a real projection, read by `T3Wire.endedRuns` and `Inbox.missingRequests`. Hearing the list, reading the thread and filing the cards are separate steps, so runs can start and end between them.
 
 Swift and `swift test` were chosen over TLA+ because the question is whether the real code mishandles some order of a few events. This runs that code, needs no Java, and runs in CI with everything else.
 
@@ -77,3 +77,4 @@ Last confirmed against the code at the commit that last changed this file, which
 - #131's bug. With `awaitedWork(of:)` counting any background task and `turnEnded` always false, as at 157df070, it fails in 2 steps: a run starts, and its turn ends watching its pull request, so its report never reaches the inbox.
 - 4abf1cd4's bug. With `awaitedWork(of:)` always nil, as before 4abf1cd4, it fails in 3 steps: the run is filed as done while what it waits on still works.
 - The three lost cards. With `FiledRequests.missing` looking at only the newest ended run, as the app did, `RequestFilingModelTests` fails in 6 steps: a run starts, a message waits behind it, it ends asking you for something, the next run ends, and the app reads only that one. With `RunLook` blind to when a run started, it fails in 5: the app reads the thread while the next run is queued, and nothing tells it to read again once the first one ends.
+- A card held up for as long as several messages were queued, seen in the running app: with `RunLook` blind to the active run, it fails in 6 steps, two messages waiting as the run that asked ends.

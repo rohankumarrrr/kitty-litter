@@ -55,7 +55,7 @@ A failure prints the path, such as `a ends with decision, you reply to a's row, 
 
 ## What it leaves out
 
-- **Who started the thread.** Which threads file rows at all is `WaitingOnYouTests` in `Tests/ShadesTests`, through the real `AppController`.
+- **Who started the thread.** Which threads file rows at all is `WaitingOnYouTests` in `Tests/ShadesTests`, through the real `AppController`. A question from a launched thread that its launcher left is `PassedUpTests`, which tries every order of four steps there: the thread asks or reports something else, its launcher takes note, deals with it or writes back, you write to it, and the app restarts. With nothing ever raised, as before, it fails at "the coordinator asks …, its launcher takes note", and with only the latest turn's words kept, at "asks, asks, reports something else, takes note". Run `swift test --filter PassedUpTests` for a change to `raiseWhatNobodyTookUp`, `handOver`, `read` or `Inbox.passUp`.
 - **Request cards.** Standing rows never follow their thread. `StaleRequestTests` covers when they go.
 - **Timing within T3.** It assumes a run's start and the words that started it reach the app in the same list, as T3 sends them together.
 - **Bounds.** Two threads, five events, which holds the longest bug it replays. The rules are per thread, so a longer path only repeats these steps.

@@ -317,7 +317,7 @@ extension AppController {
                     heardBack = true
                     switch event {
                     case .finished where isQuick:
-                        reportOn(thread, failed: false)
+                        reportOn(thread)
                     case .usageLimited(let message, let resetAt):
                         if thread.isClaude { noteClaudeUsageLimit(resetAt: resetAt, message: message) }
                         if let warning { takeBackNotice(warning) }

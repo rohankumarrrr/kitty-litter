@@ -107,6 +107,19 @@ final class RequestFilingTests: XCTestCase {
         }
     }
 
+    func testACardIsFiledWhileSeveralMessagesAreStillQueued() async {
+        backend.runs["w"] = []
+        var busy = thread(of: quiet, run: 3, .starting)
+        busy.activeRunID = "run-1"
+        controller.threadsChanged([busy])
+        await settle()
+        backend.runs["w"] = [ended(1, asking("Merge #1."))]
+        busy.activeRunID = "run-2"
+        controller.threadsChanged([busy])
+        await until { !self.cards.isEmpty }
+        XCTAssertEqual(cards, ["Merge #1."], "T3 goes on naming the last of them, so only the active run says one ended")
+    }
+
     func testARunsCardComesOnceEvenAfterYouAllowedIt() async throws {
         backend.runs["w"] = [ended(1, asking("Merge #1."))]
         controller.threadsChanged([thread(of: quiet, run: 1, .completed)])
@@ -211,7 +224,7 @@ final class RequestFilingTests: XCTestCase {
         await settle()
         backend.runs["w"] = [EndedRun(id: "run-1", report: asking("Merge #1."), endedAt: clock.addingTimeInterval(-60))]
         await controller.sweepForMissedAsks()
-        XCTAssertEqual(controller.missedAsks, [])
+        XCTAssertEqual(controller.missedAsks, MissedAsks())
     }
 
     func testACardComesEvenIfT3NeverFindsTheFolderItsLookedIntoIn() async {

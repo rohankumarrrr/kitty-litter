@@ -30,7 +30,7 @@ Rerun it for a change to any of these, and to anything new that calls `backend.s
 | Whether work Claude's limit stopped may leave Claude | `carryOn` in `AppController+Fallback.swift`, and `mayLeaveClaude` and `trace` in `AppController+Routing.swift` |
 | Dropping onto the cat | `dropped` and `beginAsk(dropped:)` in `AppController+Ask.swift`, and `droppedNames` and `isDropped` in `Sources/ShadesCore/Context.swift` |
 | The Kitty Litter, Shades' box, replies also sent to a channel, and files attached there, one or several, from the Mac or a phone | `send`, `route` and `answer` in `AppController+Channels.swift`, `Drop.snapshot(of:)` in `Sources/ShadesContext/Drop.swift`, and `files` in `PhoneAsk.swift` |
-| Inbox replies, summaries and sorting | `reply` in `AppController+Inbox.swift`, `words(for:)`, `summaryPrompt` and `summarize` in `AppController+Reports.swift` |
+| Inbox replies, summaries, sorting and what a launcher did with a question | `reply` and `readOff` in `AppController+Inbox.swift`, `isInHand` in `AppController+PassedUp.swift`, `words(for:)`, `summaryPrompt` and `summarize` in `AppController+Reports.swift` |
 | A kitten's report going to the thread it worked for, its launcher or whoever wrote to it | `audience(of:)`, `launcher(of:)` and `tell` in `AppController+Reports.swift`, `isClearOfScreenlessKittens(threadID:)` in `AppController+Routing.swift`, `Prompts.launchedReport`, and `deliver` in `Sources/ShadesT3/T3Backend.swift` |
 | Who a thread belongs to | `KittenBoard.belongs` in `Sources/Shades/App/KittenBoard.swift`, and `Kitten.workspace` in `Sources/ShadesCore/Kitten.swift` |
 | What the prompts carry | `forKitten`, `forwarded` and `passedOn` (`screenLeftOut`) in `Sources/ShadesCore/Prompts.swift` |

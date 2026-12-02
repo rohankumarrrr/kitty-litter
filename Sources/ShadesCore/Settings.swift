@@ -54,6 +54,10 @@ public struct Settings: Codable, Sendable, Equatable {
     public var lockdown: Lockdown?
     public var server: Server?
 
+    public var summaryStandIn: ModelChoice {
+        ModelChoice(provider: quickModel.provider, model: quickModel.model, effort: "low")
+    }
+
     public init(
         quickModel: ModelChoice = .quick,
         frontierModel: ModelChoice = .frontier,

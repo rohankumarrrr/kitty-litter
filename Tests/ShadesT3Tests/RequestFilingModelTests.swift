@@ -7,7 +7,7 @@ final class RequestFilingModelTests: XCTestCase {
     struct World: Hashable {
         var run = 0
         var running = false
-        var messageWaits = false
+        var messagesWaiting = 0
         var asked: Set<Int> = []
         var look: RunLook?
         var readsWaiting = 0
@@ -38,9 +38,9 @@ final class RequestFilingModelTests: XCTestCase {
             return world
         },
         Step("a message waits for the run to end") { world in
-            guard world.running, !world.messageWaits, world.run < runs else { return nil }
+            guard world.running, world.run + world.messagesWaiting < runs else { return nil }
             var world = world
-            world.messageWaits = true
+            world.messagesWaiting += 1
             return world
         },
         Step("the run ends asking you for something") { world in end(world, asking: true) },
@@ -88,9 +88,11 @@ final class RequestFilingModelTests: XCTestCase {
         guard world.running else { return nil }
         var world = world
         if asking { world.asked.insert(world.run) }
-        world.running = world.messageWaits
-        if world.messageWaits { world.run += 1 }
-        world.messageWaits = false
+        world.running = world.messagesWaiting > 0
+        if world.running {
+            world.run += 1
+            world.messagesWaiting -= 1
+        }
         return world
     }
 
@@ -107,10 +109,11 @@ final class RequestFilingModelTests: XCTestCase {
     }
 
     static func listed(_ world: World) throws -> AgentThread {
-        let latest = world.messageWaits ? world.run + 1 : world.run
-        let status = world.messageWaits ? "queued" : world.running ? "running" : "completed"
+        let latest = world.run + world.messagesWaiting
+        let status = world.messagesWaiting > 0 ? "queued" : world.running ? "running" : "completed"
         let shell = RunFilingModelTests.shell(id: "kitten-thread", status: status, run: latest)
-            .replacingOccurrences(of: #""latestRunStartedAt":"2026-11-02T19:05:59.784Z""#, with: #""latestRunStartedAt":\#(world.messageWaits ? "null" : #""2026-11-05T04:0\#(latest):00.000Z""#)"#)
+            .replacingOccurrences(of: #""latestRunStartedAt":"2026-11-02T19:05:59.784Z""#, with: #""latestRunStartedAt":\#(world.messagesWaiting > 0 ? "null" : #""2026-11-05T04:0\#(latest):00.000Z""#)"#)
+            .replacingOccurrences(of: #""activeRunId":null"#, with: #""activeRunId":\#(world.running ? #""run-\#(world.run)""# : "null")"#)
         var list = T3ThreadList()
         let snapshot = #"{"kind":"snapshot","snapshot":{"schemaVersion":2,"snapshotSequence":1,"threads":[\#(shell)],"archivedThreads":[],"projects":[]}}"#
         list.apply(try T3Wire.decoder().decode(T3Wire.ShellItem.self, from: Data(snapshot.utf8)))
@@ -118,7 +121,7 @@ final class RequestFilingModelTests: XCTestCase {
     }
 
     static func projection(_ world: World) throws -> T3Wire.Projection {
-        let last = world.messageWaits ? world.run + 1 : world.run
+        let last = world.run + world.messagesWaiting
         let runs = (1...max(last, 1)).map { run in
             let status = run > world.run ? "queued" : run == world.run && world.running ? "running" : "completed"
             let ended = status == "completed" ? #""2026-11-05T05:0\#(run):00.000Z""# : "null"

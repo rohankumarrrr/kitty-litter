@@ -104,6 +104,11 @@ final class AppController {
     }
     var filing: Set<String> = []
     var readRuns: [String: (run: String, done: Bool)] = [:]
+    var reading: [String: Task<Void, Never>] = [:]
+    var readers: [String: Int] = [:]
+    var sortAgainAt: [String: Date] = [:]
+    var judged: [String: Judged] = [:]
+    var judging: Set<String> = []
     var leftoverSummaries: Set<String> = []
     var notForInbox: Set<String> = []
     var notForInboxSince = Date.distantPast
@@ -213,7 +218,7 @@ final class AppController {
     var forwardTask: Task<Void, Never>?
     var changeFiling: [String: Task<Void, Never>] = [:]
     var sweeps: Task<Void, Never>?
-    var missedAsks: [String] = []
+    var missedAsks = MissedAsks()
     var attachTask: Task<Void, Never>?
     var voiceTask: Task<Void, Never>?
     private var listeners: [Task<Void, Never>] = []

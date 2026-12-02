@@ -630,6 +630,7 @@ enum T3Wire {
         let pendingRuntimeRequest: PendingRequest?
         let pendingBackgroundTasks: [Lossy<BackgroundTask>]?
         let latestRunId: String?
+        let activeRunId: String?
         let latestRunStartedAt: Date?
         let latestRunCompletedAt: Date?
         let latestUserAuthoredMessageAt: Date?
@@ -787,6 +788,7 @@ enum T3Wire {
         let userMessageId: String
         let status: String
         let ordinal: Int?
+        let startedAt: Date?
         let completedAt: Date?
         let modelSelection: Lossy<ModelSelection>?
 
@@ -921,9 +923,9 @@ enum T3Wire {
         let spoken = ownItems(projection.turnItems.compactMap(\.value)).filter(\.isSpoken)
         let lastWords = Dictionary(spoken.compactMap { item in item.runId.map { ($0, item.text) } }, uniquingKeysWith: { $1 })
         return projection.runs.compactMap(\.value)
-            .filter { $0.outcome == .completed }
+            .filter { $0.outcome != nil }
             .sorted { ($0.ordinal ?? 0) < ($1.ordinal ?? 0) }
-            .map { EndedRun(id: $0.id, report: lastWords[$0.id] ?? nil, endedAt: $0.completedAt) }
+            .map { EndedRun(id: $0.id, report: $0.outcome == .completed ? lastWords[$0.id] ?? nil : nil, startedAt: $0.startedAt, endedAt: $0.completedAt) }
     }
 
     // Outside the repo: T3 files one answer under each question ID, so questions sharing an ID take one answer.

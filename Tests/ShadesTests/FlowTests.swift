@@ -3539,7 +3539,7 @@ final class FlowTests: XCTestCase {
 
     func testASortThatWorksTheSecondTimeIsUsed() async {
         kittens = [inboxKitten]
-        backend.replies = [[.failed(message: "Nope")], [.finished(fullText: "DECISION: Pick A or B?")]]
+        backend.replyTo = { [settings] in $0.model == settings.summaryModel ? [.failed(message: "429 Too Many Requests")] : [.finished(fullText: "DECISION: Pick A or B?")] }
         await finish(work(), report: "A or B?")
         XCTAssertEqual(rows.map(\.text), ["Pick A or B?"])
         XCTAssertEqual(rows.map(\.needsYou), [true])
@@ -4069,7 +4069,7 @@ final class FlowTests: XCTestCase {
         kittens = [off]
         controller = makeController(inbox: Inbox(since: clock.addingTimeInterval(-86_400)))
         await finish(work("s", title: "Steve: Resume", status: .running), report: "Your resume is ready.")
-        await finish(work("s", title: "Steve: Resume"), report: "Your resume is ready.")
+        await finish(work("s", title: "Steve: Resume"), report: "Your resume is ready.", sorted: "SHIPPED: Your resume is ready.")
         XCTAssertEqual(stage.bubble, .notice(caption: "Steve: Resume", text: "Your resume is ready.", threadID: "s"))
 
         kittens = [Kitten(name: "Steve", role: "r", covers: "c", folder: "/k/steve", usesInbox: true)]
@@ -6020,7 +6020,7 @@ extension FlowTests {
         let handoff = "Started <t3-thread://v2/env/project-worker>"
         backend.reports[dispatcherID] = handoff
         controller.threadsChanged([dispatcher, worker])
-        controller.reportOn(dispatcher, failed: false)
+        controller.reportOn(dispatcher)
         await controller.reportTask?.value
         XCTAssertTrue(controller.hiddenThreads.contains(dispatcherID), "the normal dispatcher handoff ran")
         XCTAssertTrue(controller.dispatchers.contains(worker.id))
@@ -6050,7 +6050,7 @@ extension FlowTests {
             "reviewer": [Exchange(id: "review", asker: .agent(threadID: workID), askedAt: clock.addingTimeInterval(5), ask: "Review the diff", reply: "No issues.", repliedAt: clock.addingTimeInterval(10))],
         ]
         controller.threadsChanged([work, reviewer])
-        controller.reportOn(work, failed: false)
+        controller.reportOn(work)
         await controller.reportTask?.value
 
         controller.channelsPressed()
@@ -6071,7 +6071,7 @@ extension FlowTests {
 
         let second = "One bag included, per <t3-thread://v2/env/airline-notes>."
         backend.reports[workID] = second
-        controller.reportOn(work, failed: false)
+        controller.reportOn(work)
         await controller.reportTask?.value
         let notes = AgentThread(id: "airline-notes", title: "Airline notes", projectTitle: nil, status: .completed, model: "m", updatedAt: clock.addingTimeInterval(-3600))
         backend.listed = [work, notes]
@@ -6184,7 +6184,7 @@ extension FlowTests {
         let handoff = "Started <t3-thread://v2/env/booking-worker>"
         backend.reports[dispatcherID] = handoff
         controller.threadsChanged([dispatcher, worker])
-        controller.reportOn(dispatcher, failed: false)
+        controller.reportOn(dispatcher)
         await controller.reportTask?.value
         XCTAssertTrue(controller.hiddenThreads.contains(dispatcherID))
         let second = Exchange(id: "passed-on", asker: .you, askedAt: clock, ask: "Book that flight", reply: handoff, repliedAt: clock)
@@ -6206,7 +6206,7 @@ extension FlowTests {
         let worker = AgentThread(id: "budget-worker", title: "Budget result", projectTitle: "Penny", status: .completed, model: "m", updatedAt: clock, projectPath: penny.folder)
         backend.reports[dispatcherID] = "Started <t3-thread://v2/env/budget-worker>"
         controller.threadsChanged([dispatcher, worker])
-        controller.reportOn(dispatcher, failed: false)
+        controller.reportOn(dispatcher)
         await controller.reportTask?.value
         XCTAssertTrue(controller.messagesThreads.keys.contains(worker.id))
         let result = Exchange(id: "budget-result", asker: .agent(threadID: dispatcherID), askedAt: clock, ask: "Check their budget", reply: "The budget balances.", repliedAt: clock.addingTimeInterval(30))

@@ -89,12 +89,13 @@ public struct Inbox: Codable, Equatable, Sendable {
     private var reacted: [String: Reacted]?
     private var forYou: [String: Date]?
     private var requests: FiledRequests?
+    private var upward: [String: PassedUp]?
     public var record = WaitingRecord()
     private var appWrites: [String: Date] = [:]
 
     private enum CodingKeys: String, CodingKey {
         case entries, since, handled, read, readTo, markedUnread, corrections, general, withShades, answeredInGeneral
-        case alsoShownInGeneral, missed, alsoShown, shownOnPhone, reacted, forYou, requests
+        case alsoShownInGeneral, missed, alsoShown, shownOnPhone, reacted, forYou, requests, upward
     }
 
     public static let placesKept = 300
@@ -175,6 +176,39 @@ public struct Inbox: Codable, Equatable, Sendable {
               handled[thread.id] != run
         else { return false }
         return (thread.lastRunEndedAt ?? thread.updatedAt) >= since
+    }
+
+    public func unreadRuns(in ended: [EndedRun], before thread: AgentThread, at date: Date) -> [EndedRun] {
+        let earlier = ended.prefix { $0.id != thread.lastRunID }
+        guard let last = handled[thread.id] else {
+            let start = max(since, date.addingTimeInterval(-Self.newThreadReach))
+            return earlier.filter { ($0.endedAt ?? .distantPast) >= start }
+        }
+        return earlier.lastIndex { $0.id == last }.map { Array(earlier[($0 + 1)...]) } ?? []
+    }
+
+    private static let newThreadReach: TimeInterval = 24 * 3600
+
+    public var passedUp: [String: PassedUp] { upward ?? [:] }
+
+    public mutating func passUp(_ threadID: String, _ passed: PassedUp?) {
+        var upward = passedUp
+        upward[threadID] = passed
+        self.upward = upward.isEmpty ? nil : upward
+    }
+
+    public func isAskingYou(_ threadID: String) -> Bool {
+        entries.contains { $0.threadID == threadID && $0.followsItsThread && $0.needsYou }
+    }
+
+    public func askedYou(_ threadID: String, since date: Date) -> Bool {
+        entries.contains { $0.threadID == threadID && $0.followsItsThread && ($0.raisedAt ?? $0.at) >= date }
+    }
+
+    public mutating func stoppedAsking(_ threadID: String, at date: Date) {
+        let before = waiting
+        entries.removeAll { $0.threadID == threadID && $0.followsItsThread && $0.needsYou }
+        log(since: before, at: date, leaving: .reportDidntAsk)
     }
 
     public func mayHoldMissingRequests(_ thread: AgentThread, at date: Date, lastRan: Date = .distantPast) -> Bool {

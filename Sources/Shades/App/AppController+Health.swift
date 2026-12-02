@@ -22,7 +22,6 @@ private struct T3Answers {
 extension AppController {
     private static let sweepEvery: TimeInterval = 3600
     private static let sweepBack: TimeInterval = 24 * 3600
-    private static let lateAfter: TimeInterval = 600
 
     func startHealthChecks() {
         healthTask = Task {
@@ -42,14 +41,14 @@ extension AppController {
 
     func checkMyselfPressed() {
         healthTask = Task {
-            missedAsks = await within(t3Wait) { await self.findMissedRequests() } ?? missedAsks
+            missedAsks = await within(t3Wait) { await self.findMissedAsks() } ?? missedAsks
             await runHealthCheck(each: { [weak self] in self?.sayHowItWent($0) })
         }
     }
 
     func sweepForMissedAsks() async {
         let known = missedAsks
-        missedAsks = await findMissedRequests()
+        missedAsks = await findMissedAsks()
         guard missedAsks != known else { return }
         let findings = await runHealthCheck()
         if let missed = findings.first(where: { $0.check == HealthCheck.asks && !$0.ok }) {
@@ -57,19 +56,25 @@ extension AppController {
         }
     }
 
-    private func findMissedRequests() async -> [String] {
+    private func findMissedAsks() async -> MissedAsks {
         let kittens = loadKittens()
         let recent = now().addingTimeInterval(-Self.sweepBack)
         let late = now().addingTimeInterval(-Self.lateAfter)
-        var missed: [String] = []
+        var missed = MissedAsks()
         for thread in watch.threads where !hiddenThreads.contains(thread.id) && (thread.status.isActive || thread.updatedAt >= recent) {
-            guard kittens.contains(where: { KittenBoard.belongs(thread, to: $0) }),
-                  let ended = try? await backend.endedRuns(of: thread),
+            guard kittens.contains(where: { KittenBoard.belongs(thread, to: $0) }) else { continue }
+            let owed = inbox.owes(thread) && (thread.lastRunEndedAt ?? thread.updatedAt) < late
+            let held = inbox.passedUp[thread.id].map { isStuck($0, by: thread) } == true
+            if owed || held { missed.unread.append(thread.title) }
+            guard let ended = try? await backend.endedRuns(of: thread),
                   inbox.missingRequests(in: ended, at: now()).contains(where: { ($0.endedAt ?? .distantFuture) < late })
             else { continue }
-            missed.append(thread.title)
+            missed.requests.append(thread.title)
             fileRequests(of: thread)
         }
+        judged = [:]
+        fileOwedReports()
+        raiseWhatNobodyTookUp()
         return missed
     }
 
