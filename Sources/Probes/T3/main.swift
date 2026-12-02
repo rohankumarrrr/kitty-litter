@@ -774,6 +774,25 @@ func probeRoutines() async throws {
     await backend.disconnect()
 }
 
+func probeServer() async throws {
+    guard let server = Settings.load().server else {
+        say("no server in settings.json")
+        return
+    }
+    let backend = T3Backend(server: server, credentials: MemoryCredentialStore(), label: "Shades probe", sessionTTL: "1h", renewBefore: 0)
+    do {
+        say("the server answers as the environment in settings, T3 Code \(try await backend.reach() ?? "of no version")")
+        let began = clock.now
+        let until = try await backend.signedInUntil(tryingAgain: true)
+        say("signed in over ssh and connected in \(milliseconds(clock.now - began)), until \(until.map { "\($0)" } ?? "no end it names")")
+        say("\(try await backend.projects().count) projects, \(await backend.allThreads()?.count ?? 0) threads")
+    } catch {
+        say("stopped: \(error.localizedDescription)")
+    }
+    await backend.signOut()
+    await backend.disconnect()
+}
+
 func probeSearch() async throws {
     let words = CommandLine.arguments.dropFirst(2).joined(separator: " ")
     guard words.count >= 2 else { throw NSError(domain: "usage: search <words>", code: 2) }
@@ -1008,6 +1027,7 @@ let probes: [String: () async throws -> Void] = [
     "sort": probeSort,
     "search": probeSearch,
     "routines": probeRoutines,
+    "server": probeServer,
     "picture": probePicture,
 ]
 

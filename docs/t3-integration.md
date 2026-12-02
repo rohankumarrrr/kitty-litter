@@ -1,6 +1,6 @@
 # Talking to T3 Code
 
-The Kitty Litter runs every agent through [T3 Code](https://t3.codes), a local app with a server inside. There's no public API for this. Everything below was read from the app's own bundle and checked against the running server, version 0.1.6, orchestration protocol 2.
+The Kitty Litter runs every agent through [T3 Code](https://t3.codes), a local app with a server inside. There's no public API for this. Everything below was read from the app's own bundle and checked against the running server, version 0.1.6, orchestration protocol 2. A headless 0.1.13 on Linux answers the same protocol 2 at `/.well-known/t3/environment`.
 
 All wire formats live in `Sources/ShadesT3/T3Wire.swift`, so a T3 update should only ever mean changing that one file. When T3 updates, run the probes in `Sources/Probes/T3`.
 
@@ -48,6 +48,27 @@ A few things learned the hard way:
 - **Take turns with the prompt switch.** `SecKeychainSetUserInteractionAllowed` is process-wide, and at launch the phone's keys load on the main thread while signing in reads T3's off it, so one store turning prompts back on when it finished turned them on in the middle of the other's read. Both go through `KeychainPrompts.off`, which one caller holds at a time. `T3CredentialsTests` covers that.
 - **Keychain failures aren't fatal.** Sign-in then only lasts until the app quits, and each launch leaves a session behind until it expires. This was seen once, with error -25293, just after a process was killed in the middle of a dialog. It cleared up by itself within minutes.
 - The data protection Keychain isn't an option: it needs an entitlement an open-source build can't have (error -34018).
+
+## A server of your own
+
+The Kitty Litter can sign in to a second T3 Code, on a machine of yours that stays on, such as a Linux box running T3 Code headless on your tailnet. A kitten with [`runsOn: "server"`](kittens.md#what-one-is) is meant to start its threads there. For now the app only signs in and says how that went in the self-check. Nothing starts there yet.
+
+Tell the app where the server is, then restart it:
+
+```bash
+swift run shades --server https://box.example.ts.net 0f8fad5b-d9cb-469f-a165-70867728950e box
+swift run shades --server off
+```
+
+That's the server's HTTPS address, its T3 environment ID, which `/.well-known/t3/environment` there gives, and the name you'd give `ssh` to reach it. They're kept in `settings.json` as `server`, with `address`, `environmentID` and `signInHost`, and nowhere else. A `server` the app can't read counts as none, and the rest of your settings stay as they are.
+
+- **It's the same client.** The server's T3 answers the same WebSocket, `/api/auth/session` and `/.well-known/t3/environment`, so `T3Backend` talks to either machine. Where the origin and the command line come from is a `T3Machine`: this Mac's are `server-runtime.json` and `~/.t3/bin/t3`, and the server's are the address in settings and `ssh`.
+- **Only your server is told anything.** The address has to be `https`, and whatever answers there has to give the environment ID in settings before the app sends its sign-in. Anything else gets nothing.
+- **Signing in.** A session is made on the machine it's for, so the app runs T3's own command there, over `ssh`: `t3 auth session issue` with the same three scopes, 30 days and label as on this Mac. The token comes back down the pipe into memory and goes into the login Keychain under `dev.shades.t3-server-session`, a service of its own, with `.trial` on the end for any copy but the installed app. It's never logged or written anywhere else, and no agent runs the command or sees what it prints.
+- **What reaches `ssh`.** `/usr/bin/ssh -o BatchMode=yes -o ConnectTimeout=5 -T -- <host> <command>`, and nothing else. `BatchMode` makes `ssh` fail where it would have asked you something, and the whole call gets 20 seconds, off the main thread. The host comes only from settings, and has to be a plain name of letters, digits, dots, dashes and underscores that starts with a letter or digit, so it can't be read as an option, and `--` comes before it. The command is built from a `T3Command`, which is only ever issuing a session or revoking one, and each word of it has to be plain too, so nothing from a thread, a `kitten.json`, a reply or the network can end a word and start another. Your own `ssh` settings and known hosts decide which server is trusted, and the app never changes how they're checked. `SecureShell.arguments(for:on:)` is the one place that builds it, and `SecureShellTests` fails any other file that names `ssh`.
+- **Renewing.** With 7 days left the app signs in again the same way and revokes the old session. If that fails, it keeps using the session it has until that ends. A sign-in that failed isn't tried again for six hours, so a server that keeps turning `ssh` away isn't asked all day, and Check Myself or a restart tries at once.
+- **When it can't.** If the server doesn't answer, answers as another environment, runs a T3 this client can't work with, or `ssh` can't get in without asking, the app carries on with this Mac alone. The self-check's `server` finding says which, as advice that never makes `health.json`'s `ok` false. When it's signed in, the finding's `note` says so and when the session ends. A server whose `ssh` wants a check in a browser, as Tailscale SSH does in check mode, holds `ssh` until the 20 seconds are up, so it can't be signed in to this way while that check is due.
+- `swift run probe-t3 server` tries all of it against the server in your settings and signs out again. It says the server's T3 version and counts its projects and threads, and never its address.
 
 ## The RPC
 

@@ -15,6 +15,7 @@ final class AppController {
     private static let longestLine = 200
 
     let backend: AgentBackend
+    let server: ServerBackend?
     let context: ScreenContextProviding
     let voice: VoiceEngine
     let inserter: TextInserting
@@ -193,6 +194,8 @@ final class AppController {
     var frontierTask: Task<Void, Never>?
     var reportTask: Task<Void, Never>?
     var healthTask: Task<Void, Never>?
+    var serverHealth: ServerHealth?
+    var serverCheck: Task<Void, Never>?
     var claudeLimitResetTask: Task<Void, Never>?
     var health: [HealthFinding]?
     var forwardTask: Task<Void, Never>?
@@ -203,6 +206,7 @@ final class AppController {
 
     init(dependencies: AppDependencies, stage: CatStage, now: @escaping () -> Date = Date.init) {
         backend = dependencies.backend
+        server = dependencies.server
         context = dependencies.context
         voice = dependencies.voice
         inserter = dependencies.inserter

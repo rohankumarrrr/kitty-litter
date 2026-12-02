@@ -2,42 +2,80 @@ import AppKit
 import Foundation
 import ShadesCore
 
-public final class T3Backend: AgentBackend, @unchecked Sendable {
+public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
     private static let outageLimit: Duration = .seconds(30)
 
     private let auth: T3Auth
     private let socket: T3Socket
     private let hub: T3ThreadHub
-    private let home: URL
     private let uploads: URLSession
     private let openLink: @Sendable (URL) async throws -> Void
-    private let scratchRoot: String
+    private let scratchRoot: String?
     private let lock = NSLock()
     private var scratchProjectID: String?
     private var catalog = T3ThreadList()
 
     public static var defaultHome: URL { T3Auth.defaultHome }
+    public static let openInT3: @Sendable (URL) async throws -> Void = { _ = try await NSWorkspace.shared.open($0, configuration: NSWorkspace.OpenConfiguration()) }
 
-    public init(
+    public convenience init(
         home: URL? = nil,
         credentials: T3CredentialStoring = KeychainCredentialStore(),
         label: String = "Shades",
         sessionTTL: String = "30d",
         renewBefore: TimeInterval = 7 * 24 * 60 * 60,
         revokesWhatItCantRead: Bool = true,
-        openLink: @escaping @Sendable (URL) async throws -> Void = { _ = try await NSWorkspace.shared.open($0, configuration: NSWorkspace.OpenConfiguration()) }
+        openLink: @escaping @Sendable (URL) async throws -> Void = T3Backend.openInT3
     ) {
-        let home = home ?? T3Auth.defaultHome
-        let auth = T3Auth(home: home, store: credentials, label: label, ttl: sessionTTL, renewBefore: renewBefore, revokesWhatItCantRead: revokesWhatItCantRead)
-        let socket = T3Socket { forceNewSession in
+        self.init(
+            machine: .thisMac(home: home ?? T3Auth.defaultHome),
+            credentials: credentials,
+            label: label,
+            sessionTTL: sessionTTL,
+            renewBefore: renewBefore,
+            revokesWhatItCantRead: revokesWhatItCantRead,
+            openLink: openLink
+        )
+    }
+
+    public convenience init(
+        server: Server,
+        credentials: T3CredentialStoring,
+        label: String = "Shades",
+        sessionTTL: String = "30d",
+        renewBefore: TimeInterval = 7 * 24 * 60 * 60,
+        revokesWhatItCantRead: Bool = true,
+        openLink: @escaping @Sendable (URL) async throws -> Void = T3Backend.openInT3
+    ) {
+        self.init(
+            machine: .server(server),
+            credentials: credentials,
+            label: label,
+            sessionTTL: sessionTTL,
+            renewBefore: renewBefore,
+            revokesWhatItCantRead: revokesWhatItCantRead,
+            openLink: openLink
+        )
+    }
+
+    init(
+        machine: T3Machine,
+        credentials: T3CredentialStoring,
+        label: String,
+        sessionTTL: String,
+        renewBefore: TimeInterval,
+        revokesWhatItCantRead: Bool,
+        http: URLSession? = nil,
+        openLink: @escaping @Sendable (URL) async throws -> Void
+    ) {
+        let auth = T3Auth(machine: machine, store: credentials, label: label, ttl: sessionTTL, renewBefore: renewBefore, revokesWhatItCantRead: revokesWhatItCantRead, http: http)
+        let socket = T3Socket(slowestRetry: machine.slowestRetry) { forceNewSession in
             try await auth.socketRequest(forceNewSession: forceNewSession)
         }
-        self.home = home
         self.auth = auth
         self.socket = socket
-        let scratchRoot = home.appendingPathComponent("scratch", isDirectory: true).standardizedFileURL.path
-        self.scratchRoot = scratchRoot
-        hub = T3ThreadHub(socket: socket, scratchRoot: scratchRoot)
+        scratchRoot = machine.scratchRoot
+        hub = T3ThreadHub(socket: socket, scratchRoot: machine.scratchRoot)
         uploads = URLSession(configuration: .ephemeral)
         self.openLink = openLink
     }
@@ -506,9 +544,18 @@ public final class T3Backend: AgentBackend, @unchecked Sendable {
     }
 
     public func environmentID() async -> String? {
-        if let known = await auth.environmentID { return known }
-        let file = home.appendingPathComponent("userdata/environment-id")
-        return (try? String(contentsOf: file, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        await auth.environmentID
+    }
+
+    public func reach() async throws -> String? {
+        _ = try await auth.reachableOrigin()
+        return await auth.serverVersion
+    }
+
+    public func signedInUntil(tryingAgain: Bool) async throws -> Date? {
+        if tryingAgain { await auth.forgetFailedSignIn() }
+        try await socket.connect()
+        return await auth.sessionEndsAt
     }
 
     private static func newID() -> String { UUID().uuidString.lowercased() }

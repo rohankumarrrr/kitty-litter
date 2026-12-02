@@ -5,12 +5,14 @@ final class T3AuthTests: XCTestCase {
     final class FakeServer: URLProtocol {
         nonisolated(unsafe) static var sessions: [String: String] = [:]
         nonisolated(unsafe) static var issued: URL?
+        nonisolated(unsafe) static var asked: [URLRequest] = []
 
         override class func canInit(with request: URLRequest) -> Bool { true }
         override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
         override func stopLoading() {}
 
         override func startLoading() {
+            Self.asked.append(request)
             let token = request.value(forHTTPHeaderField: "Authorization")?.replacingOccurrences(of: "Bearer ", with: "") ?? ""
             let (status, body) = request.url?.path == "/.well-known/t3/environment"
                 ? (200, #"{"environmentId":"e","serverVersion":"1","orchestrationProtocolVersion":2}"#)
@@ -120,7 +122,7 @@ final class T3AuthTests: XCTestCase {
     private func auth(_ store: T3CredentialStoring, revokesWhatItCantRead: Bool = true) -> T3Auth {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [FakeServer.self]
-        return T3Auth(home: home, store: store, label: "Shades test", ttl: "1h", renewBefore: 0, revokesWhatItCantRead: revokesWhatItCantRead, http: URLSession(configuration: configuration))
+        return T3Auth(machine: .thisMac(home: home), store: store, label: "Shades test", ttl: "1h", renewBefore: 0, revokesWhatItCantRead: revokesWhatItCantRead, http: URLSession(configuration: configuration))
     }
 
     private func toolOutput(_ name: String) -> String {

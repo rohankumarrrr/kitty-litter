@@ -43,9 +43,10 @@ extension AppController {
     }
 
     @discardableResult
-    func runHealthCheck(each: (([HealthFinding]) -> Void)? = nil) async -> [HealthFinding] {
+    func runHealthCheck(each: (([HealthFinding]) -> Void)? = nil, asksServer: Bool = true) async -> [HealthFinding] {
         healthChecks += 1
         let check = healthChecks
+        if asksServer { askServer(tryingAgain: each != nil, each: each) }
         let kittens = loadKittens().filter { !$0.planned }
         let asking = Task { await askT3(about: kittens) }
         if let answers = await within(t3Wait, { await asking.value }) {
@@ -60,6 +61,25 @@ extension AppController {
             }
         }
         return await report(T3Answers(silence: .connecting), kittens: kittens, check: check, each: each)
+    }
+
+    static let serverSignInRenewsBefore: TimeInterval = 7 * 24 * 60 * 60
+
+    private func askServer(tryingAgain: Bool, each: (([HealthFinding]) -> Void)?) {
+        guard let server, serverCheck == nil else { return }
+        serverCheck = Task {
+            let found: ServerHealth
+            do {
+                let until = try await server.signedInUntil(tryingAgain: tryingAgain)
+                found = .signedIn(until: until, renews: until.map { $0.timeIntervalSince(now()) > Self.serverSignInRenewsBefore } ?? true)
+            } catch {
+                found = .outOfReach(error.localizedDescription)
+            }
+            serverCheck = nil
+            guard found != serverHealth else { return }
+            serverHealth = found
+            if health != nil { await runHealthCheck(each: each, asksServer: false) }
+        }
     }
 
     private func askT3(about kittens: [Kitten]) async -> T3Answers {
@@ -102,6 +122,7 @@ extension AppController {
         facts.routinesT3CanLose = t3.routinesT3CanLose
         facts.kittensCheck = KittensCheck(summary: kittensCheckSummary(), kittens: kittens, now: now())
         facts.claudeFallback = activeClaudeFallback
+        facts.server = serverHealth
         facts.lockdownKittenGone = settings.lockdown != nil && lockedDownKitten == nil
         facts.t3GivesRunIDs = !latestThreads.contains { $0.status == .completed && $0.lastRunID == nil }
         switch t3.frontDoorError {

@@ -103,8 +103,9 @@ final class PromptsTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("kittens-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         for (name, json) in [
-            ("steve", #"{"name":"Steve","role":"Professional","covers":"resumes"}"#),
+            ("steve", #"{"name":"Steve","role":"Professional","covers":"resumes","runsOn":"server"}"#),
             ("pepper", ##"{"name":"Pepper","role":"Finance","covers":"money","planned":true,"color":"#b3261e","seesScreen":false}"##),
+            ("tabby", #"{"name":"Tabby","role":"Travel","covers":"trips","runsOn":"the moon"}"#),
             ("broken", "not json"),
             ("empty", ""),
         ] {
@@ -113,7 +114,8 @@ final class PromptsTests: XCTestCase {
             if !json.isEmpty { try Data(json.utf8).write(to: folder.appendingPathComponent("kitten.json")) }
         }
         let kittens = Kittens.load(from: root)
-        XCTAssertEqual(kittens.map(\.name), ["Pepper", "Steve"])
+        XCTAssertEqual(kittens.map(\.name), ["Pepper", "Steve", "Tabby"])
+        XCTAssertEqual(kittens.map(\.runsOn), [.mac, .server, .mac], "only the word server sends a kitten there")
         XCTAssertEqual(kittens[1].covers, "resumes")
         XCTAssertTrue(kittens[1].folder.hasSuffix("/steve"))
         XCTAssertFalse(kittens[1].planned)

@@ -25,13 +25,14 @@ A kitten is a folder in `~/kittens`, registered as a T3 project:
 }
 ```
 
-Five more fields are optional:
+Six more fields are optional:
 
 - `project` is the folder of a T3 project the kitten works in, for a kitten that looks after an app that already has one. It's an absolute path, and `~` works, like `"~/code/my-app"`. Its threads start there, and Shades tells it where its own folder is, since its `CLAUDE.md` won't load by itself from another folder. Without it, the kitten's own folder is its project. A kitten with `seesScreen: false` still starts its threads in its own folder, so a change to its `project` can't leave them counting as nobody's.
 - `color` is its one colour, from the kitten palette in [design.md](design.md#kittens), like `"#6a8bcf"`: its jacket on the pixel cat, its tile's light, and its bubbles in The Kitty Litter. Without one, it gets a colour from that palette picked from its folder.
 - `planned: true` means it shows up with the others but isn't taking work yet, which is handy for a kitten you've named but haven't written instructions for. Its channel in The Kitty Litter says to take it out once the kitten's ready. The router can't pick it, but still sees its area, so a correction about that area goes to whichever set-up kitten's `covers` says it takes those. See [Corrections](#corrections).
 - `seesScreen: false` means The Kitty Litter never sends it your screen. Any other kitten gets your screen when your question carries it, in a new thread that runs in Auto. Stopping it from finding a copy by itself takes [the screen block](#keeping-a-kitten-off-your-screen) as well. If your words point at your screen, like "read this thread" with no link, the cat tells you as it passes them on, so you can send the link or paste the text. That goes by a short list of phrases in `ScreenWords.swift`, which only reads your words, so it can miss one or warn when it didn't need to. A follow-up only warns if your words name something like a thread or an article, because "this" there usually means the session's own work. Your words go through either way.
 - `inbox: true` puts its reports in [the inbox](#the-inbox), rather than giving each one a turn in the bubble.
+- `runsOn: "server"` names the machine its threads are meant to start on: your own always-on server, set up in [T3 Code](t3-integration.md#a-server-of-your-own). Without it, or with any other word, that's this Mac. For now The Kitty Litter only reads the field and signs in to the server. Every thread still starts on this Mac.
 
 Shades reads `covers` to decide what goes to a kitten, so write it the way you'd brief someone new. The folder is read fresh for every question, so adding a kitten only takes the folder and this:
 

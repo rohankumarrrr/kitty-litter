@@ -13,6 +13,11 @@ public enum T3Error: LocalizedError, Equatable {
     case keychain(status: Int32)
     case noEnvironment
     case couldntOpen(code: Int)
+    case wrongServer
+    case serverAddressNotSecure
+    case serverSignInHostRefused
+    case serverOutOfReachBySSH
+    case serverSignInFailed
 
     public var errorDescription: String? {
         switch self {
@@ -40,6 +45,16 @@ public enum T3Error: LocalizedError, Equatable {
             return "I can't open that in T3 Code until I've reached it. Open T3 Code and try again."
         case let .couldntOpen(code):
             return "macOS didn't open T3 Code to show that thread (error \(code)). Check it's installed, then try again."
+        case .wrongServer:
+            return "Something else answered at your server's address, so I told it nothing."
+        case .serverAddressNotSecure:
+            return "Your server's address isn't https, so I won't send my sign-in there."
+        case .serverSignInHostRefused:
+            return "Your server's ssh name isn't a plain host name, so I won't run ssh with it."
+        case .serverOutOfReachBySSH:
+            return "I couldn't get into your server over ssh without being asked something, so I couldn't sign in."
+        case .serverSignInFailed:
+            return "Your server's T3 Code wouldn't give me a sign-in."
         }
     }
 }
