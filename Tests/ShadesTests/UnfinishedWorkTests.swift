@@ -93,6 +93,12 @@ final class UnfinishedWorkTests: XCTestCase {
         var running = routines
         running[0].status = .running
         XCTAssertEqual(lines(book(running, schedules: [check(on: "daily")])), ["daily": "Working"], "while it runs it's there, as any thread is")
+        for ended in [AgentStatus.failed, .interrupted] {
+            let last = [thread("daily", status: ended)]
+            XCTAssertEqual(lines(book(last, schedules: [check(on: "daily")])), [:], "its next run tries again")
+            XCTAssertEqual(lines(book(last, doing: ["daily"], schedules: [check(on: "daily")])), ["daily": "Next check \(nextTime)"], "unless it's under Doing")
+            XCTAssertEqual(lines(book(last, schedules: [check(on: "daily", enabled: false)])), ["daily": "Nothing will wake this"], "a routine that's off won't")
+        }
     }
 
     func testEachThingItCanWaitOnHasItsOwnLine() {

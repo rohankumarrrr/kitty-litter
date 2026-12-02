@@ -29,6 +29,10 @@ struct WorkRecord: Equatable {
         }
     }
 
+    func schedules(on thread: AgentThread) -> [ScheduledTask] {
+        (schedules ?? []).filter { $0.enabled && $0.threadID == thread.id }
+    }
+
     func keepsGoing(_ thread: AgentThread) -> Bool {
         thread.status.isActive || doing[thread.id] != nil || (!thread.isSettled && thread.pullRequest?.isOpen == true)
     }
@@ -55,7 +59,7 @@ struct UnfinishedWork {
     }
 
     func contains(_ thread: AgentThread) -> Bool {
-        unfinished.contains(thread.id) || KittenBoard.needsYou(thread) || (!thread.isSettled && thread.status != .completed)
+        unfinished.contains(thread.id) || KittenBoard.needsYou(thread) || (!thread.isSettled && thread.status != .completed && record.schedules(on: thread).isEmpty)
     }
 
     func launcher(of thread: AgentThread, where isFound: (AgentThread) -> Bool) -> AgentThread? {
@@ -93,8 +97,8 @@ struct UnfinishedWork {
             return next != nil && next != .nothing
         }
         if let moving { return .worker(title(moving)) }
-        guard let schedules = record.schedules else { return nil }
-        let own = schedules.filter { $0.enabled && $0.threadID == thread.id }
+        guard record.schedules != nil else { return nil }
+        let own = record.schedules(on: thread)
         return own.isEmpty ? .nothing : .schedule(own.compactMap(\.nextRunAt).min())
     }
 }
