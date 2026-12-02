@@ -160,6 +160,7 @@ final class AppController {
         }
     }
     var latestThreads: [AgentThread] = []
+    var updateTimes: [Duration] = []
     var threadListArrived = false
     var notified: Set<String> = []
     var showing: Set<String> = []

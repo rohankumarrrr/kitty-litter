@@ -162,6 +162,7 @@ extension AppController {
         (facts.waitingLeft, facts.waitingLeftWithoutYou) = inbox.record.leftSince(now().addingTimeInterval(-7 * 24 * 3600))
         facts.missedAsks = missedAsks
         facts.shortcutsTaken = takenShortcuts
+        facts.quickestUpdate = quickestUpdate
         facts.phoneNeedsPairingAgain = phone?.door.needsPairingAgain ?? false
         facts.t3Silence = t3.silence
         facts.reachedT3 = t3.reached
