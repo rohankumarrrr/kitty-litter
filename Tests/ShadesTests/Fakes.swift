@@ -187,6 +187,7 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
     var heldProject: Task<Void, Never>?
     var reports: [String: String] = [:]
     var projects: [String: String] = [:]
+    var repositories: [String: String] = [:]
     var scheduled: [ScheduledTask]?
     private var _settled: [String] = []
     private var _archived: [String] = []
@@ -418,6 +419,10 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
     var neverAnswers = false
     var silentUntil: Task<Void, Never>?
 
+    @MainActor func repository(atPath path: String) async -> String? {
+        repositories[path]
+    }
+
     @MainActor func projectID(atPath path: String) async -> String? {
         if lock.withLock({ neverAnswers }) { try? await Task.sleep(nanoseconds: 3_600_000_000_000) }
         if let silent = lock.withLock({ silentUntil }) { await silent.value }
@@ -594,5 +599,54 @@ private extension NSLock {
         lock()
         defer { unlock() }
         return body()
+    }
+}
+
+final class FakeServerBackend: ServerBackend, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _started: [WordsOnlyPrompt] = []
+    private var _lookups = 0
+    var projects: [String: String] = [:]
+    var isDown = false
+    var failsToStart = false
+    var neverAnswers = false
+    var neverStarts = false
+    var whileLookingUp: (() async -> Void)?
+    private let never = AsyncStream<Void>.makeStream()
+
+    var started: [WordsOnlyPrompt] { lock.withLock { _started } }
+    var lookups: Int { lock.withLock { _lookups } }
+
+    func signedInUntil(tryingAgain: Bool) async throws -> Date? {
+        if isDown { throw URLError(.cannotConnectToHost) }
+        return nil
+    }
+
+    func projectID(forRepository repository: String) async throws -> String? {
+        lock.withLock { _lookups += 1 }
+        if neverAnswers { for await _ in never.stream {} }
+        if isDown { throw URLError(.cannotConnectToHost) }
+        await whileLookingUp?()
+        return projects[repository]
+    }
+
+    func start(_ prompt: WordsOnlyPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> {
+        let count = lock.withLock { () -> Int in
+            _started.append(prompt)
+            return _started.count
+        }
+        if failsToStart { return AsyncThrowingStream { $0.finish(throwing: URLError(.networkConnectionLost)) } }
+        if neverStarts {
+            let never = never
+            return AsyncThrowingStream { continuation in
+                let waiting = Task { for await _ in never.stream {} }
+                continuation.onTermination = { _ in waiting.cancel() }
+            }
+        }
+        return AsyncThrowingStream { continuation in
+            continuation.yield(.started(threadID: "server-thread-\(count)"))
+            continuation.yield(.finished(fullText: "Done."))
+            continuation.finish()
+        }
     }
 }

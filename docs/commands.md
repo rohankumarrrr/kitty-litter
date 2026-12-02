@@ -70,6 +70,7 @@ probe-t3 sort                            # the real summary model sorting seven 
 
 probe-t3 search <words>                  # how many threads T3's search names for those words, and how fast
 probe-t3 routines                        # how many of T3's scheduled tasks are on, run at a set time, or have no thread, and never their titles
+probe-t3 server-launch                   # how many projects here match one on the server by repository, then one test thread started there, read back and archived
 probe-t3 server                          # whether the server in your settings answers, a sign-in over ssh, a renewal over HTTPS, and how many projects and threads it has
 probe-t3 picture [<thread> <path>]       # a made-up picture sent and read back, or a picture in a thread's folder
 ```

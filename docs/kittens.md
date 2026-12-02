@@ -32,7 +32,7 @@ Six more fields are optional:
 - `planned: true` means it shows up with the others but isn't taking work yet, which is handy for a kitten you've named but haven't written instructions for. Its channel in The Kitty Litter says to take it out once the kitten's ready. The router can't pick it, but still sees its area, so a correction about that area goes to whichever set-up kitten's `covers` says it takes those. See [Corrections](#corrections).
 - `seesScreen: false` means The Kitty Litter never sends it your screen. Any other kitten gets your screen when your question carries it, in a new thread that runs in Auto. Stopping it from finding a copy by itself takes [the screen block](#keeping-a-kitten-off-your-screen) as well. If your words point at your screen, like "read this thread" with no link, the cat tells you as it passes them on, so you can send the link or paste the text. That goes by a short list of phrases in `ScreenWords.swift`, which only reads your words, so it can miss one or warn when it didn't need to. A follow-up only warns if your words name something like a thread or an article, because "this" there usually means the session's own work. Your words go through either way.
 - `inbox: true` puts its reports in [the inbox](#the-inbox), rather than giving each one a turn in the bubble.
-- `runsOn: "server"` names the machine its threads are meant to start on: your own always-on server, set up in [T3 Code](t3-integration.md#a-server-of-your-own). Without it, or with any other word, that's this Mac. For now The Kitty Litter only reads the field and signs in to the server. Every thread still starts on this Mac.
+- `runsOn: "server"` starts its new threads on your own always-on server, set up in [T3 Code](t3-integration.md#a-server-of-your-own), when nothing from your screen goes with them. Without it, or with any other word, they start on this Mac. [Where a thread starts](#where-a-thread-starts) says what still starts here.
 
 Shades reads `covers` to decide what goes to a kitten, so write it the way you'd brief someone new. The folder is read fresh for every question, so adding a kitten only takes the folder and this:
 
@@ -189,6 +189,23 @@ The same script puts four skills for design passes in `~/kittens/_skills/design`
 2. **The kitten starts a fresh thread.** It reads its folder, and looks up anything else it needs. It should only ask you what it can't find out.
 3. **Shades tells you how it went,** in a few sentences, with **Open**, which shows that thread in The Kitty Litter beside the kitten's channel. Only a thread The Kitty Litter doesn't follow opens in T3.
 4. **Follow-ups go back to that thread,** because Shades can see which one you mean.
+
+### Where a thread starts
+
+A kitten with `runsOn: "server"` starts a new thread on your server when all of this holds, and on this Mac otherwise:
+
+- **Nothing from your screen goes with it.** A thread that carries your screen, a file you dropped or attached, or a picture always starts on this Mac, whatever the kitten's file says. So an ask from the cat, which looks at your screen, starts here, and words typed in a kitten's channel, sent from your phone or passed on by Shades in The Kitty Litter can start there. The router itself always runs here.
+- **The kitten may see your screen.** A kitten with `seesScreen: false` always starts here, since the settings that keep it off your screen are in its folder on this Mac.
+- **Its folder is its project.** A kitten with a `project` elsewhere starts here, since its instructions are named by a path on this Mac.
+- **Its folder is on the server too.** The Kitty Litter finds the project there by its repository, the way T3 Code matches projects across machines, so the kitten's folder has to be a git repository of its own with a remote, cloned on the server and added to T3 Code there. A kitten with no project there yet just starts here.
+- **Claude isn't out on its usage limit.** While it is, `runsOn` is ignored and everything starts here as before.
+- **The server answers.** If it can't be found within 5 seconds, hasn't started the thread 5 seconds after that, or drops the launch, the thread starts here instead, with the same kitten, model and provider, and the cat says so in a line that fades: "Steve Pawsniak has this, on this Mac, since I couldn't reach your server." The server being down never moves a kitten to another model.
+
+Only your own words and The Kitty Litter's usual note to the kitten go to the server. The app's side of the server takes a `WordsOnlyPrompt`, which can only be built from your words and a kitten, with no screen, file or picture, and `serverPlace(for:words:correction:)` is the one place that builds it. `ScreenBoundaryTests` tries every way of starting a thread against a server, up and down, and `ServerBoundaryTests` fails a change that gives the server's side anything else to take.
+
+For now a thread that starts on the server shows in The Kitty Litter only while it starts. Seeing it in a channel, replying to it and its reports are the next step, so don't set `runsOn` in a real kitten's file until that's in.
+
+If the server takes a launch and doesn't say so within those 5 seconds, because it went down or was slow, the thread can start in both places. One on a server that went down stops when the server does.
 
 ### Lockdown
 

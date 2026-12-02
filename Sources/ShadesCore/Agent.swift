@@ -412,6 +412,7 @@ public protocol AgentBackend: AnyObject, Sendable {
     func open(threadID: String) async throws
     func environmentID() async -> String?
     func projectID(atPath path: String) async -> String?
+    func repository(atPath path: String) async -> String?
     func addProject(atPath path: String, title: String) async throws -> String
     func archive(threadID: String) async throws
     func settle(threadID: String) async throws
@@ -430,8 +431,24 @@ public protocol AgentBackend: AnyObject, Sendable {
     func scheduledTasks() async -> [ScheduledTask]?
 }
 
+public struct WordsOnlyPrompt: Sendable, Equatable {
+    public let text: String
+    public let model: ModelChoice
+    public let runtimeMode: RuntimeMode
+    public let projectID: String
+
+    public init(for kitten: Kitten, words: String, correction: Bool, model: ModelChoice, runtimeMode: RuntimeMode, projectID: String) {
+        text = Prompts.forKitten(kitten, words: words, snapshot: nil, screenshotPath: nil, screenLeftOut: false, correction: correction)
+        self.model = model
+        self.runtimeMode = runtimeMode
+        self.projectID = projectID
+    }
+}
+
 public protocol ServerBackend: AnyObject, Sendable {
     func signedInUntil(tryingAgain: Bool) async throws -> Date?
+    func projectID(forRepository repository: String) async throws -> String?
+    func start(_ prompt: WordsOnlyPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error>
 }
 
 public extension AgentBackend {
@@ -439,6 +456,7 @@ public extension AgentBackend {
         AsyncThrowingStream { $0.finish() }
     }
     func projectID(atPath path: String) async -> String? { nil }
+    func repository(atPath path: String) async -> String? { nil }
     func environmentID() async -> String? { nil }
     func addProject(atPath path: String, title: String) async throws -> String { throw CocoaError(.featureUnsupported) }
     func archive(threadID: String) async throws {}

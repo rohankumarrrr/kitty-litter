@@ -60,6 +60,45 @@ final class ScreenBoundaryTests: XCTestCase {
         XCTAssertGreaterThan(ranOnTheFallback, 0, "nothing ran on the fallback with Claude out, so this can't tell what it's kept from")
     }
 
+    func testNothingFromYourScreenEverReachesTheServerAndOnlyAKittenThatMayRunThereDoes() async {
+        var startedOnTheServer = 0
+        var stayedHomeWithTheScreen = 0
+        var reachedAllowed = 0
+        for steveSees in [true, false] {
+            for steveProject in [nil, "/code/site", "/k/clawde"] {
+                for claudeIsOut in [false, true] {
+                    for serverIsDown in [false, true] {
+                        for route in Give.allCases {
+                            for target in ["Clawde", "Steve Pawsniak"] where route.picksAKitten || target == "Clawde" {
+                                let clawde = Kitten(name: "Clawde", role: "The system", covers: "Shades itself", folder: "/k/clawde", seesScreen: false, runsOn: .server)
+                                let steve = Kitten(name: "Steve Pawsniak", role: "Professional", covers: "their career", folder: "/k/steve", project: steveProject, seesScreen: steveSees, runsOn: .server)
+                                let server = FakeServerBackend()
+                                server.isDown = serverIsDown
+                                let world = World(kittens: [clawde, steve], claudeIsOut: claudeIsOut, server: server)
+                                await world.run(route, to: target)
+                                let scene = "\(route) to \(target), Steve in \(steve.project) seeing \(steveSees), Claude out \(claudeIsOut), server down \(serverIsDown)"
+                                for prompt in server.started {
+                                    XCTAssertFalse(prompt.text.contains(Self.mark) || prompt.text.contains(FakeContext.savedPath), "\(scene): the server was sent something from your screen")
+                                    XCTAssertEqual(prompt.projectID, "server:/k/steve", "\(scene): only Steve's own folder runs there, never the router or a kitten kept off your screen")
+                                    XCTAssertTrue(steveSees && steveProject == nil, "\(scene): Steve started on the server")
+                                    XCTAssertFalse(claudeIsOut, "\(scene): something started on the server with Claude out")
+                                    XCTAssertEqual(prompt.model, .frontier, "\(scene)")
+                                }
+                                if claudeIsOut { XCTAssertEqual(server.lookups, 0, "\(scene): the server was asked with Claude out") }
+                                startedOnTheServer += server.started.count
+                                stayedHomeWithTheScreen += world.sends.filter { Self.carriesScreen($0.prompt) }.count
+                                reachedAllowed += world.check(scene, threads: [:])
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan(startedOnTheServer, 0, "nothing ever started on the server, so this can't tell what's kept from it")
+        XCTAssertGreaterThan(stayedHomeWithTheScreen, 0, "the screen never went anywhere, so this can't tell that it stays on this Mac")
+        XCTAssertGreaterThan(reachedAllowed, 0, "the screen never reached anything it may, so this can't tell when it's there")
+    }
+
     func testNoThreadThatIsOrMightBeAScreenlessKittensGetsYourScreen() async {
         var reachedAllowed = 0
         for clawdeProject in [nil, "/code/shades"] {
@@ -358,8 +397,12 @@ private final class World {
     private var askedIn: [String: String] = [:]
     private var added: AgentThread?
 
-    init(kittens: [Kitten], frontierMode: RuntimeMode = .autoAcceptEdits, frontierModel: ModelChoice = .frontier, claudeIsOut: Bool = false) {
+    init(kittens: [Kitten], frontierMode: RuntimeMode = .autoAcceptEdits, frontierModel: ModelChoice = .frontier, claudeIsOut: Bool = false, server: FakeServerBackend? = nil) {
         self.kittens = kittens
+        for kitten in kittens where server != nil {
+            backend.repositories[kitten.folder] = "repository:\(kitten.folder)"
+            server?.projects["repository:\(kitten.folder)"] = "server:\(kitten.folder)"
+        }
         stage = FakeStage(log: log)
         context = FakeContext(log: log)
         context.snapshotValue = ScreenBoundaryTests.screen
@@ -375,6 +418,7 @@ private final class World {
         controller = AppController(
             dependencies: AppDependencies(
                 backend: backend,
+                server: server,
                 context: context,
                 voice: FakeVoice(),
                 inserter: FakeInserter(),

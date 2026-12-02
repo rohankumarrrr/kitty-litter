@@ -5,11 +5,18 @@ public struct T3Project: Identifiable, Sendable, Hashable {
     public var id: String
     public var title: String
     public var path: String
+    public var repository: String?
 
-    public init(id: String, title: String, path: String) {
+    public init(id: String, title: String, path: String, repository: String? = nil) {
         self.id = id
         self.title = title
         self.path = path
+        self.repository = repository
+    }
+
+    public static func onlyProject(in projects: [T3Project], forRepository repository: String) -> T3Project? {
+        let sharing = projects.filter { $0.repository == repository }
+        return sharing.count == 1 ? sharing[0] : nil
     }
 }
 
@@ -72,7 +79,7 @@ struct T3ThreadList {
     var projects: [T3Project] {
         projectsByID.values
             .filter { !isScratch($0) }
-            .map { T3Project(id: $0.id, title: $0.title, path: $0.workspaceRoot) }
+            .map { T3Project(id: $0.id, title: $0.title, path: $0.workspaceRoot, repository: $0.repositoryIdentity?.value?.canonicalKey) }
             .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
     }
 
