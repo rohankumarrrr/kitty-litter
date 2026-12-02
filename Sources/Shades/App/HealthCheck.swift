@@ -51,6 +51,7 @@ struct HealthFacts: Equatable {
     var waitingLeftWithoutYou = 0
     var missedAsks = MissedAsks()
     var t3GivesRunIDs = true
+    var quickestUpdate: Duration?
     var shortcutsTaken: [String] = []
     var otherCopies: [Int32] = []
     var phoneNeedsPairingAgain = false
@@ -187,6 +188,7 @@ enum HealthCheck {
         if let finding = kittensCheckFinding(facts.kittensCheck) { results.append(finding) }
         if let fallback = facts.claudeFallback { results.append(claudeFallbackFinding(fallback)) }
         if let server = facts.server { results.append(serverFinding(server, getsScreen: facts.serverGetsScreen)) }
+        if let took = facts.quickestUpdate, took > slowUpdate { results.append(keepingUpFinding(took)) }
         if facts.lockdownKittenGone {
             results.append(HealthFinding(
                 check: "lockdown",
@@ -295,6 +297,19 @@ enum HealthCheck {
             ok: false,
             problem: "Claude hit its usage limit until \(when). Until then kittens' work goes to \(fallbackName), work under way included, and I can't answer or pass things on, since my front door only runs on Claude. A kitten kept off your screen waits too, unless its kitten.json has usesFallback.",
             fix: "When it resets I'll switch back to \(primaryName) and start whatever waited, on my own.",
+            advice: true
+        )
+    }
+
+    static let keepingUp = "keeping up"
+    static let slowUpdate = Duration.milliseconds(100)
+
+    private static func keepingUpFinding(_ took: Duration) -> HealthFinding {
+        HealthFinding(
+            check: keepingUp,
+            ok: false,
+            problem: "Each update from T3 Code holds me up for at least \(took.formatted(.units(allowed: [.seconds, .milliseconds], width: .wide))), so my window and your phone stop answering while agents work.",
+            fix: "Ask Clawde to find out what's slow.",
             advice: true
         )
     }

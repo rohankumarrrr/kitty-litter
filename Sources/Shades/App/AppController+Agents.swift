@@ -11,7 +11,15 @@ extension AppController {
         }
     }
 
+    private static let updatesTimed = 10
+
+    var quickestUpdate: Duration? {
+        updateTimes.count < Self.updatesTimed ? nil : updateTimes.min()
+    }
+
     func threadsChanged(_ threads: [AgentThread]) {
+        let started = SuspendingClock.now
+        defer { updateTimes = Array((updateTimes + [SuspendingClock.now - started]).suffix(Self.updatesTimed)) }
         tidyLeftoverSummaries(threads)
         hideTestThreads(threads)
         let threads = claudeLimit.followMoves(in: threads)
