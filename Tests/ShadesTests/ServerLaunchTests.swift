@@ -130,6 +130,14 @@ final class ServerLaunchTests: XCTestCase {
         XCTAssertEqual(startedOnThisMac.first?.model, .fallback)
     }
 
+    func testWorkClaudesLimitStopsOnTheServerIsSaidSinceNothingHereCarriesItOn() async {
+        server.reply = .usageLimited(message: "Claude usage limit reached.", resetAt: clock.addingTimeInterval(3600))
+        await start()
+        XCTAssertEqual(server.started.count, 1)
+        XCTAssertEqual(catSaid.last, "Claude usage limit reached.")
+        XCTAssertEqual(startedOnThisMac.count, 0, "what it already did there isn't done again here")
+    }
+
     func testWordsThatPointAtYourScreenStillHearItRanHere() async {
         server.isDown = true
         await start("what's on my screen?")

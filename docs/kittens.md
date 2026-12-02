@@ -205,6 +205,8 @@ Only your own words and The Kitty Litter's usual note to the kitten go to the se
 
 For now a thread that starts on the server shows in The Kitty Litter only while it starts. Seeing it in a channel, replying to it and its reports are the next step, so don't set `runsOn` in a real kitten's file until that's in.
 
+Work on the server that Claude's usage limit stops isn't carried on anywhere, since only this Mac's T3 is watched for that. The cat says it stopped.
+
 If the server takes a launch and doesn't say so within those 5 seconds, because it went down or was slow, the thread can start in both places. One on a server that went down stops when the server does.
 
 ### Lockdown

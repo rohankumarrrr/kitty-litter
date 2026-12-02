@@ -612,6 +612,7 @@ final class FakeServerBackend: ServerBackend, @unchecked Sendable {
     var neverAnswers = false
     var neverStarts = false
     var whileLookingUp: (() async -> Void)?
+    var reply = AgentReplyEvent.finished(fullText: "Done.")
     private let never = AsyncStream<Void>.makeStream()
 
     var started: [WordsOnlyPrompt] { lock.withLock { _started } }
@@ -645,7 +646,7 @@ final class FakeServerBackend: ServerBackend, @unchecked Sendable {
         }
         return AsyncThrowingStream { continuation in
             continuation.yield(.started(threadID: "server-thread-\(count)"))
-            continuation.yield(.finished(fullText: "Done."))
+            continuation.yield(self.reply)
             continuation.finish()
         }
     }

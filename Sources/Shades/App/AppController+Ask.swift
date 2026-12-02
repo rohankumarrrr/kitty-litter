@@ -530,7 +530,7 @@ extension AppController {
                     case .usageLimited(let message, let resetAt):
                         runEnded(asking: raised)
                         if model.isClaude { noteClaudeUsageLimit(resetAt: resetAt, message: message) }
-                        guard frontierModel(keptOffScreen: keptOffScreen) == model else { continue }
+                        guard onServer != nil || frontierModel(keptOffScreen: keptOffScreen) == model else { continue }
                         if let warning { takeBackNotice(warning) }
                         let waits = keptOffScreen ? claudeLimit.resetAt.map { CatWords.waitsForClaude(displayName, until: $0) } : nil
                         tell(waits ?? message, as: errand, unasked: startedThread != nil)
