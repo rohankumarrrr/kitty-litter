@@ -336,13 +336,17 @@ extension AppController {
         } ?? false
     }
 
-    func isKittensWorkClearOfScreenlessOnes(_ thread: AgentThread) async -> Bool {
-        guard !inRouterFolder(thread), !watch.isQuick(thread.id), thread.isLiveTest != hidesTestThreads else { return false }
+    func mayLeaveClaude(_ thread: AgentThread) async throws -> Bool {
+        guard !inRouterFolder(thread.projectPath), !watch.isQuick(thread.id), thread.isLiveTest != hidesTestThreads else { return false }
+        var traced = await Self.trace(from: thread.id, backend: backend)
+        if traced == nil {
+            try await backend.connect()
+            traced = await Self.trace(from: thread.id, backend: backend)
+        }
+        guard let traced else { return false }
+        let origins = traced + [ThreadOrigin(title: thread.title, projectPath: thread.projectPath, startedBy: .unknown)]
         let kittens = loadKittens()
-        let listed = ThreadOrigin(title: thread.title, projectPath: thread.projectPath, startedBy: .unknown)
-        guard let origins = await Self.trace(from: thread.id, backend: backend).map({ $0 + [listed] }),
-              Self.areClear(origins, of: kittens.filter { !$0.seesScreen })
-        else { return false }
+        guard !origins.contains(where: { inRouterFolder($0.projectPath) }), Self.areClear(origins, of: kittens.filter { !$0.seesScreen }) else { return false }
         return isForYou(thread.id) || !Self.areClear(origins, of: kittens)
     }
 

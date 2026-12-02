@@ -97,7 +97,11 @@ final class AppController {
     var relayLimit = RelayLimit()
     var correctionSends = CorrectionSends()
     var inbox: Inbox
-    var claudeLimit: ClaudeUsageLimit
+    var claudeLimit: ClaudeUsageLimit {
+        didSet {
+            if claudeLimit.resetAt != oldValue.resetAt || claudeLimit.moves != oldValue.moves { saveClaudeLimit(claudeLimit) }
+        }
+    }
     var filing: Set<String> = []
     var readRuns: [String: (run: String, done: Bool)] = [:]
     var leftoverSummaries: Set<String> = []
@@ -163,6 +167,7 @@ final class AppController {
     var readPriorities: ([Kitten]) -> Priorities = { _ in Priorities() }
     // Outside the repo: a T3 thread can stop for a moment and pick up again, as when a reviewer it started hands back.
     var reportDelay: TimeInterval = 5
+    var askT3AgainAfter: TimeInterval = 10
     var reviewTimeout: TimeInterval = 90
     var lineSeconds: TimeInterval = 5
     var threadListWait: TimeInterval = 2

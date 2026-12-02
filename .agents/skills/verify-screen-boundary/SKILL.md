@@ -26,7 +26,7 @@ Rerun it for a change to any of these, and to anything new that calls `backend.s
 | Passing your words to a kitten or a session | `give`, `forward` and `traceIsClear` in `Sources/Shades/App/AppController+Routing.swift` |
 | Ask, its router turn and hand-off | `runQuickTurn`, `finish`, `handOff` and `startFrontier` in `AppController+Ask.swift`, and `sendFix` in `AppController+Fix.swift` |
 | Which model a new thread starts on when Claude is out on its usage limit | `frontierModel(keptOffScreen:)` in `AppController+Fallback.swift`, and `routerProjectID(for:)` in `AppController+Routing.swift` |
-| Whether work Claude's limit stopped may leave Claude | `carryOn` in `AppController+Fallback.swift`, and `isKittensWorkClearOfScreenlessOnes` and `trace` in `AppController+Routing.swift` |
+| Whether work Claude's limit stopped may leave Claude | `carryOn` in `AppController+Fallback.swift`, and `mayLeaveClaude` and `trace` in `AppController+Routing.swift` |
 | Dropping onto the cat | `dropped` and `beginAsk(dropped:)` in `AppController+Ask.swift`, and `droppedNames` and `isDropped` in `Sources/ShadesCore/Context.swift` |
 | The Kitty Litter, Shades' box, replies also sent to a channel, and files attached there, one or several, from the Mac or a phone | `send`, `route` and `answer` in `AppController+Channels.swift`, `Drop.snapshot(of:)` in `Sources/ShadesContext/Drop.swift`, and `files` in `PhoneAsk.swift` |
 | Inbox replies, summaries and sorting | `reply` in `AppController+Inbox.swift`, `words(for:)`, `summaryPrompt` and `summarize` in `AppController+Reports.swift` |
@@ -91,7 +91,7 @@ Each property was seen failing on a broken copy of the code it guards, then the 
 | `audience(of:)` skipping the writer's screen check | A report back to whoever wrote, 8 failures, each your own thread that got your screen, written to by Clawde's thread or a helper two steps from it |
 | `tell` delivering every report to Clawde's thread `c` instead of the launcher | A launched thread's report, 8 failures, each a thread started by a helper you started that got your screen |
 | `routerProjectID(for:)` letting the fallback model be the router, and `startFrontier` picking the fallback for every thread | New threads with Claude out, 1,200 failures, each either the router starting on the fallback or a thread in a screenless kitten's folder or project starting on it |
-| `isKittensWorkClearOfScreenlessOnes` without its screenless check or the router's folder | Stopped work, 456 failures, each a thread that is or might be Clawde's leaving Claude |
+| `mayLeaveClaude` without its screenless check or the router's folder | Stopped work, 456 failures, each a thread that is or might be Clawde's leaving Claude |
 
 After a change to the check, break one of these again and confirm it still fails.
 

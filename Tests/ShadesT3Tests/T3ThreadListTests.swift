@@ -75,7 +75,6 @@ final class T3ThreadListTests: XCTestCase {
         XCTAssertTrue(item.isClaude)
         XCTAssertEqual(item.usageLimitResetAt, T3Wire.parseDate("2026-12-02T02:00:00.000Z"))
         XCTAssertTrue(item.stoppedByUsageLimit)
-        XCTAssertEqual(item.effort, "xhigh", "what its thread goes back to after the reset")
         XCTAssertEqual(try limit(from: limited, at: "2026-12-01T20:01:00.000Z").resetAt, T3Wire.parseDate("2026-12-02T02:00:00.000Z"))
     }
 

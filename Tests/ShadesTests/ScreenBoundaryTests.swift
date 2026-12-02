@@ -85,7 +85,8 @@ final class ScreenBoundaryTests: XCTestCase {
 
     func testStoppedWorkThatIsOrMightBeAScreenlessKittensNeverLeavesClaude() async {
         var carriedOn = 0
-        for clawdeProject in [nil, "/code/shades"] {
+        let codex = ModelChoice(provider: "codex", model: "gpt-6.1-sol", effort: "high")
+        for (clawdeProject, frontierModel) in [(nil, .frontier), ("/code/shades", .frontier), ("/code/shades", codex)] as [(String?, ModelChoice)] {
             for mode in RuntimeMode.allCases {
                 for folder in Destination.Folder.allCases {
                     for named in [false, true] {
@@ -93,10 +94,10 @@ final class ScreenBoundaryTests: XCTestCase {
                             let clawde = Kitten(name: "Clawde", role: "The system", covers: "Shades itself", folder: "/k/clawde", project: clawdeProject, seesScreen: false)
                             let steve = Kitten(name: "Steve Pawsniak", role: "Professional", covers: "their career", folder: "/code/site")
                             let destination = Destination(mode: mode, folder: folder, namedForClawde: named, startedBy: starter)
-                            let world = World(kittens: [clawde, steve])
+                            let world = World(kittens: [clawde, steve], frontierModel: frontierModel)
                             world.add(destination, clawde: clawde)
                             await world.hitClaudesLimit()
-                            let scene = "\(destination), Clawde in \(clawde.project)"
+                            let scene = "\(destination), Clawde in \(clawde.project), real work on \(frontierModel.provider)"
                             let moved = world.backend.carriedOn
                             if destination.mightBeScreenless { XCTAssertEqual(moved, [], "\(scene) left Claude, so nothing holds it off your screen") }
                             if !destination.mightBeScreenless, folder == .elsewhere { XCTAssertEqual(moved.map(\.model), [.fallback], "\(scene) is Steve's, and its work stopped") }
@@ -357,7 +358,7 @@ private final class World {
     private var askedIn: [String: String] = [:]
     private var added: AgentThread?
 
-    init(kittens: [Kitten], frontierMode: RuntimeMode = .autoAcceptEdits, claudeIsOut: Bool = false) {
+    init(kittens: [Kitten], frontierMode: RuntimeMode = .autoAcceptEdits, frontierModel: ModelChoice = .frontier, claudeIsOut: Bool = false) {
         self.kittens = kittens
         stage = FakeStage(log: log)
         context = FakeContext(log: log)
@@ -369,6 +370,7 @@ private final class World {
         settings.quickModel = ModelChoice(provider: "claudeAgent", model: "claude-haiku-5-5", effort: "medium")
         settings.quickMode = .approvalRequired
         settings.frontierMode = frontierMode
+        settings.frontierModel = frontierModel
         let clock = clock
         controller = AppController(
             dependencies: AppDependencies(

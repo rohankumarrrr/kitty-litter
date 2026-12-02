@@ -19,11 +19,11 @@ The harm it guards against: work done twice, such as a pull request opened or an
 |---|---|
 | Claude's limit stops the turn, the fallback's own limit stops the turn, the turn finishes | A run ending in T3 |
 | you, a schedule or a wake starts a turn | A new run on whatever model the thread is on |
-| you pick another model | The model picker in T3 |
+| you pick another model, you pick the fallback yourself | The model picker in T3 |
 | Claude's limit resets, or it runs out again | The clock |
 | T3 resumes the stopped run itself | T3's own auto-resume setting, at the reset |
-| the app reads the thread list | `updateClaudeLimit(from:)`, which notes the limit, takes the work it stopped and takes the threads to bring back |
-| what the app sent reaches T3, T3's answer reaches the app, the app loses T3 before it hears back | `carryOn` and `switchModel` on their way, each as a step of its own |
+| the app reads the thread list | `threadsChanged`, which follows the moves, then `updateClaudeLimit(from:)`, which notes the limit, takes the work it stopped and takes the threads to bring back |
+| what the app sent reaches T3, T3's answer reaches the app, the app loses T3 before it hears back, T3 won't put the thread back yet | `carryOn` and `switchModel` on their way, each as a step of its own. `carryOn` asks again until T3 answers or the limit's over |
 | the app restarts | Only what's in `claude-fallback.json` is left |
 
 T3 is a stand-in that takes a carry-on the way T3 0.1.6 does: only while the stopped run is the thread's last, and one command ID only once. `probe-t3 limit` and `probe-t3 carry-on` check the real T3 still does.
@@ -37,7 +37,7 @@ swift run probe-t3 limit                # a real limit failure, in a throwaway T
 swift run probe-t3 carry-on             # a real turn on Claude, carried on by Gemini and back, once you stop it in T3
 ```
 
-Run `swift` on its own, with no pipe and no `cd`. The model takes about 5 seconds for about 100,000 states, and fails if it stops before reaching every one.
+Run `swift` on its own, with no pipe and no `cd`. The model takes about 8 seconds, and fails if it stops before reaching every one.
 
 ## Proving it can fail
 
@@ -45,11 +45,11 @@ Run `swift` on its own, with no pipe and no `cd`. The model takes about 5 second
 
 | Broken on purpose | What it found |
 |---|---|
-| `end(for:)` counting a stop on the fallback as Claude's | 10 steps: the thread goes back, T3 lists it on Claude before its answer comes, and "Claude's back, and the app still takes it for out" |
-| `heardNothing(about:)` forgetting the move when T3's answer is lost | 7 steps: T3 took it, the app never heard, and "the thread's next turn is on gemini-4-neon" |
-| `heardNothing(about:)` not asking again | 3 steps: "Claude's limit stopped run 1, the app read the list, and nothing carries it on" |
+| `end(for:)` counting a stop on the fallback as Claude's | 11 steps, with a restart: the fallback's own limit stops the carried-on run, the thread goes back, and "Claude's back, and the app still takes it for out" |
+| `followMoves` never marking a thread as back | 6 steps: you start a turn on Claude before the app's ask arrives, and "Claude's limit stopped run 2, the app read the list, and nothing carries it on" |
+| `isNotBack` not asking again | 7 steps: the app loses T3 while putting the thread back, and "the thread's next turn is on gemini-4-neon" |
 
-While this was written it found two bugs in the code itself. T3 can list a thread back on Claude before its answer reaches the app, and the app then took the fallback's limit for Claude's. And a thread on its way back was remembered by its ID, so an old trip could block a later one.
+While this was written it found two bugs in the code itself. T3 can list a thread back on Claude before its answer reaches the app, and the app then took the fallback's limit for Claude's. And a thread on its way back was remembered by its ID, so an old trip could block a later one. A review then found the app forgetting to save what the model always saved, so `claudeLimit` now saves itself whenever it changes.
 
 ## Reading a failure
 

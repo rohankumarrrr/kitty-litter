@@ -34,10 +34,12 @@ private struct World: Hashable {
         var command: Command
         var listed: AgentThread
         var taken: Bool?
+
+        var isWayBack: Bool { if case .bringBack = command { taken == nil } else { false } }
     }
 
     static let own = ModelChoice(provider: "claudeAgent", model: "claude-opus-5-5", effort: "xhigh")
-    static let yourPick = ModelChoice(provider: "codex", model: "gpt-6.1-sol", effort: "low")
+    static let another = ModelChoice(provider: "codex", model: "gpt-6.1-sol", effort: "low")
     static let phases = 4
     static let mostRuns = 4
 
@@ -45,7 +47,7 @@ private struct World: Hashable {
     var runs = [Run(on: own)]
     var model = own
     var taken: Set<Int> = []
-    var youPicked = false
+    var youPicked: ModelChoice?
     var phase = 0
     var app = ClaudeUsageLimit()
     var saved = ClaudeUsageLimit()
@@ -69,7 +71,6 @@ private struct World: Hashable {
             updatedAt: .distantPast,
             lastRunID: "run-\(runs.count)",
             provider: model.provider,
-            effort: model.effort,
             stoppedByUsageLimit: reset != nil,
             usageLimitResetAt: reset
         )
@@ -79,6 +80,8 @@ private struct World: Hashable {
         saved = ClaudeUsageLimit(resetAt: app.resetAt)
         saved.moves = app.moves
     }
+
+    func isLast(_ run: String?) -> Bool { run == "run-\(runs.count)" }
 
     static func step(_ name: String, when isPossible: @escaping (World) -> Bool, _ change: @escaping (inout World) -> Void) -> Step<World> {
         Step(name) { world in
@@ -90,7 +93,7 @@ private struct World: Hashable {
     }
 
     static func read(_ world: inout World) {
-        let thread = world.listed
+        let thread = world.app.followMoves(in: [world.listed])[0]
         world.app.clearIfReset(at: world.now)
         world.app.noteThreads([thread], now: world.now)
         for stopped in world.app.takeStoppedWork(in: [thread], at: world.now) {
@@ -116,8 +119,8 @@ private struct World: Hashable {
                 world.model = .fallback
             }
             world.sending[index].taken = takes
-        case .bringBack(let move):
-            world.model = move.from
+        case .bringBack:
+            world.model = own
             world.sending[index].taken = true
         }
     }
@@ -126,20 +129,29 @@ private struct World: Hashable {
         guard let index = world.sending.firstIndex(where: { $0.taken != nil }) else { return }
         let heard = world.sending.remove(at: index)
         switch heard.command {
-        case .carryOn: if heard.taken == false { world.app.wasRefused(heard.listed) }
-        case .bringBack: break
+        case .carryOn: if heard.taken == false { world.app.wontCarryOn(heard.listed) }
+        case .bringBack(let move): if heard.taken == false { world.app.isNotBack(move) }
         }
         world.save()
     }
 
     static func lose(_ world: inout World) {
+        var askingAgain: [Sending] = []
         for lost in world.sending {
             switch lost.command {
-            case .carryOn: world.app.heardNothing(about: lost.listed)
-            case .bringBack(let move): world.app.heardNothing(aboutBringingBack: move)
+            case .carryOn:
+                guard world.isLast(lost.listed.lastRunID) else { continue }
+                if world.app.isActive(at: world.now) {
+                    askingAgain.append(Sending(command: lost.command, listed: lost.listed))
+                } else {
+                    world.app.wontCarryOn(lost.listed)
+                }
+            case .bringBack(let move):
+                world.app.isNotBack(move)
             }
         }
-        world.sending = []
+        world.sending = askingAgain
+        world.save()
     }
 
     static func startRun(_ world: inout World, carryingOn run: Int? = nil) {
@@ -157,9 +169,19 @@ private struct World: Hashable {
             world.runs[world.runs.count - 1].end = .finished
         },
         step("you, a schedule or a wake starts a turn", when: { $0.last.end != .working && $0.runs.count < mostRuns && !$0.isComingBack }) { startRun(&$0) },
-        step("you pick another model", when: { $0.last.end != .working && !$0.youPicked && $0.sending.isEmpty }) { world in
-            world.youPicked = true
-            world.model = yourPick
+        step("you pick another model", when: { $0.last.end != .working && $0.youPicked == nil && $0.sending.isEmpty }) { world in
+            world.youPicked = another
+            world.model = another
+        },
+        step("you pick the fallback yourself", when: { world in
+            world.last.end != .working && world.youPicked == nil && world.sending.isEmpty && world.model == own && !world.claudeIsOut && world.app.moves.values.allSatisfy(\.isBack)
+        }) { world in
+            world.youPicked = .fallback
+            world.model = .fallback
+        },
+        step("T3 won't put the thread back yet", when: { $0.isComingBack }) { world in
+            guard let index = world.sending.firstIndex(where: \.isWayBack) else { return }
+            world.sending[index].taken = false
         },
         step("Claude's limit resets, or it runs out again", when: { $0.phase + 1 < phases }) { $0.phase += 1 },
         step("T3 resumes the stopped run itself", when: { world in
@@ -176,23 +198,21 @@ private struct World: Hashable {
         },
     ]
 
-    var isComingBack: Bool {
-        sending.contains { if case .bringBack = $0.command { $0.taken == nil } else { false } }
-    }
+    var isComingBack: Bool { sending.contains(where: \.isWayBack) }
 
     var problem: String? {
         let carriedOn = runs.compactMap(\.carriesOn)
         if let twice = carriedOn.first(where: { run in carriedOn.filter { $0 == run }.count > 1 }) {
             return "run \(twice) was carried on twice"
         }
-        if youPicked, model != Self.yourPick { return "you picked \(Self.yourPick.model), and the app put the thread on \(model.model)" }
+        if let youPicked, model != youPicked { return "you picked \(youPicked.model), and the app put the thread on \(model.model)" }
         var read = self
         Self.read(&read)
         guard sending.isEmpty, read == self, last.end != .working else { return nil }
         if last.on.isClaude, model.isClaude, last.end == .stopped(phase: phase) {
             return "Claude's limit stopped run \(runs.count), the app read the list, and nothing carries it on"
         }
-        if !claudeIsOut, !youPicked, model != Self.own {
+        if !claudeIsOut, youPicked == nil, model != Self.own {
             return "Claude's back, the app read the list, and the thread's next turn is on \(model.model)"
         }
         if !claudeIsOut, app.isActive(at: now) { return "Claude's back, and the app still takes it for out" }

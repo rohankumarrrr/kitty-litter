@@ -741,7 +741,8 @@ func probeSteer() async throws {
 }
 
 func probeCarryOn() async throws {
-    let backend = makeBackend()
+    let store = MemoryCredentialStore()
+    let backend = makeBackend(credentials: store)
     try await backend.connect()
     let claude = ModelChoice(provider: "claudeAgent", model: "claude-haiku-5-5", effort: "low")
     func listed(_ id: String) async -> AgentThread? { await backend.allThreads()?.first { $0.id == id } }
@@ -752,8 +753,12 @@ func probeCarryOn() async throws {
         }
         return nil
     }
-    func show(_ thread: AgentThread?) {
-        say("  \(thread?.status.rawValue ?? "gone"), on \(thread?.provider ?? "-") \(thread?.model ?? "-") \(thread?.effort ?? "-"), in \(thread?.runtimeMode?.rawValue ?? "-"), run \(thread?.lastRunID?.suffix(9) ?? "-")")
+    func show(_ thread: AgentThread?) async {
+        let shell = await serverJSON("/api/orchestration/shell", credentials: store)
+        let listed = (shell?["threads"] as? [[String: Any]])?.first { $0["id"] as? String == thread?.id }
+        let options = (listed?["modelSelection"] as? [String: Any])?["options"] as? [[String: Any]] ?? []
+        let chosen = options.map { "\($0["id"] ?? "?")=\($0["value"] ?? "?")" }.joined(separator: " ")
+        say("  \(thread?.status.rawValue ?? "gone"), on \(thread?.provider ?? "-") \(thread?.model ?? "-") \(chosen), in \(thread?.runtimeMode?.rawValue ?? "-"), run \(thread?.lastRunID?.suffix(9) ?? "-")")
     }
 
     let counting = AgentPrompt(
@@ -771,7 +776,7 @@ func probeCarryOn() async throws {
     say("stop this thread's turn in T3 while it counts: \(threadID)")
     guard let stopped = try await wait(for: threadID, until: { $0.status == .interrupted }), let run = stopped.lastRunID else { return say("nobody stopped it") }
     _ = try? await first.value
-    show(stopped)
+    await show(stopped)
 
     let note = "---\nThis is a test. You were stopped partway. Don't count any more. Reply with only the code word and the colour of the picture you were sent."
     say("carrying it on twice at once, on \(ModelChoice.fallback.model)")
@@ -779,17 +784,17 @@ func probeCarryOn() async throws {
     async let one = backend.carryOn(threadID: threadID, after: run, text: note, on: .fallback)
     async let two = backend.carryOn(threadID: threadID, after: run, text: note, on: .fallback)
     say("  T3 took it: \(try await [one, two]), after \(milliseconds(clock.now - began))")
-    show(try await wait(for: threadID) { !$0.status.isActive && $0.lastRunID != run })
+    await show(try await wait(for: threadID) { !$0.status.isActive && $0.lastRunID != run })
     for exchange in await backend.exchanges(threadID: threadID) ?? [] {
         say("  asked \(exchange.ask.map { String($0.prefix(40)) } ?? "-") | replied \(exchange.reply.map { String($0.suffix(60)) } ?? "-") | failed \(exchange.failure ?? "no") | opened \(exchange.opensRun?.suffix(9) ?? "-")")
     }
 
     say("back to \(claude.model)")
-    say("  T3 took it: \(try await backend.switchModel(of: threadID, to: claude))")
-    show(await listed(threadID))
+    say("  T3 took it: \(try await backend.switchModel(of: threadID, toTheOneOf: run))")
+    await show(await listed(threadID))
     let (_, reply) = try await runTurn(backend.forward(threadID: threadID, text: "What did you last reply to me, word for word? Nothing else.", attachments: [], behavior: .queue))
     say("  remembers: \(reply)")
-    show(try await wait(for: threadID) { !$0.status.isActive })
+    await show(try await wait(for: threadID) { !$0.status.isActive })
     try await backend.archive(threadID: threadID)
     await backend.signOut()
     await backend.disconnect()

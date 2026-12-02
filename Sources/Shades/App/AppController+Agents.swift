@@ -14,6 +14,7 @@ extension AppController {
     func threadsChanged(_ threads: [AgentThread]) {
         tidyLeftoverSummaries(threads)
         hideTestThreads(threads)
+        let threads = claudeLimit.followMoves(in: threads)
         latestThreads = threads
         if !threadListArrived, health?.contains(HealthCheck.cantReachT3) == true {
             healthTask = Task { await runHealthCheck() }

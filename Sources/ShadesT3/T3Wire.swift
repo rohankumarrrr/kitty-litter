@@ -250,8 +250,25 @@ enum T3Wire {
 
     struct ModelSelection: Codable, Equatable {
         struct Option: Codable, Equatable {
+            enum Value: Codable, Equatable {
+                case text(String), flag(Bool)
+
+                init(from decoder: Decoder) throws {
+                    let value = try decoder.singleValueContainer()
+                    self = try (try? value.decode(Bool.self)).map(Value.flag) ?? .text(value.decode(String.self))
+                }
+
+                func encode(to encoder: Encoder) throws {
+                    var container = encoder.singleValueContainer()
+                    switch self {
+                    case .text(let value): try container.encode(value)
+                    case .flag(let value): try container.encode(value)
+                    }
+                }
+            }
+
             let id: String
-            let value: String
+            let value: Value
         }
         let instanceId: String
         let model: String
@@ -268,7 +285,7 @@ enum T3Wire {
             } else {
                 optionID = "effort"
             }
-            options = choice.effort.isEmpty ? nil : [Option(id: optionID, value: choice.effort)]
+            options = choice.effort.isEmpty ? nil : [Option(id: optionID, value: .text(choice.effort))]
         }
     }
 
@@ -565,16 +582,8 @@ enum T3Wire {
         }
 
         struct SelectedModel: Decodable {
-            struct Option: Decodable {
-                let id: String
-                let value: String
-            }
-
             let instanceId: String?
             let model: String
-            let options: [Lossy<Option>]?
-
-            var effort: String? { options?.compactMap(\.value).first { $0.id == "effort" }?.value }
         }
 
         struct PendingRequest: Decodable {
@@ -740,6 +749,7 @@ enum T3Wire {
         let turnItems: [Lossy<TurnItem>]
 
         var isFromPerson: Bool { thread.createdBy == "user" }
+        var isWorking: Bool { runs.compactMap(\.value).contains { $0.outcome == nil && $0.status != "queued" } }
 
         // Outside the repo: t3_thread_launch gives a thread's first message the thread's own ID, a restart points run 1 at its own message marked as a steer, and a long thread's projection leaves run 1 out.
         func firstMessageItemIDs(threadID: String) -> [String] {
@@ -765,6 +775,7 @@ enum T3Wire {
         let status: String
         let ordinal: Int?
         let completedAt: Date?
+        let modelSelection: Lossy<ModelSelection>?
 
         var outcome: Outcome? {
             switch status {

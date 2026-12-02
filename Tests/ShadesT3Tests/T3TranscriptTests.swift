@@ -70,7 +70,7 @@ final class T3TranscriptTests: XCTestCase {
             try spoken("I've found it.", id: "a1", run: "r1", at: 1),
             try item(["id": "e", "type": "error", "runId": "r1", "failure": ["message": "Claude usage limit reached."]], at: 2),
         ]
-        let note = try user(Prompts.carryOn, id: "note", message: T3Wire.carryOnID(after: "r1"), run: "r2", at: 3)
+        let note = try user(Prompts.carryOn, id: "note", message: T3Wire.carryOnID(after: "r1"), run: "r2", at: 3, extra: ["createdBy": "agent"])
         let runs = [try run("r1", asked: "m1"), try run("r2", asked: T3Wire.carryOnID(after: "r1"))]
 
         let carrying = fold(stopped + [note], runs: runs)
@@ -88,7 +88,7 @@ final class T3TranscriptTests: XCTestCase {
             try user("Fix the footer.", id: "opener", message: "m1", run: "r1", at: 0),
             try user("Use the left side.", id: "steer", message: "m2", run: "r1", at: 1),
             try item(["id": "e", "type": "error", "runId": "r1", "failure": ["message": "Claude usage limit reached."]], at: 2),
-            try user(Prompts.carryOn, id: "note", message: T3Wire.carryOnID(after: "r1"), run: "r2", at: 3),
+            try user(Prompts.carryOn, id: "note", message: T3Wire.carryOnID(after: "r1"), run: "r2", at: 3, extra: ["createdBy": "agent"]),
             try spoken("It's on the left.", run: "r2", at: 4),
         ], runs: [try run("r1", asked: "m1"), try run("r2", asked: T3Wire.carryOnID(after: "r1"))])
         XCTAssertEqual(exchanges.map(\.reply), [nil, "It's on the left."])

@@ -14,10 +14,14 @@ public struct ClaudeUsageLimit: Codable, Sendable, Hashable {
     public static let longestLimit: TimeInterval = 8 * 24 * 60 * 60
 
     public struct Move: Codable, Sendable, Hashable {
-        public var from: ModelChoice
-        public var to: ModelChoice
-        public var after: String
-        public var stoppedThere: String?
+        public let to: ModelChoice
+        public let after: String
+        let startedAt: Date?
+        let lastMessageAt: Date?
+        var carriedOnBy: String?
+        var notedAt: Date?
+        var lastRunThere: String?
+        var isBack = false
 
         func holds(_ thread: AgentThread) -> Bool { thread.provider == to.provider && thread.model == to.model }
     }
@@ -67,7 +71,6 @@ public struct ClaudeUsageLimit: Codable, Sendable, Hashable {
     public mutating func noteThreads(_ threads: [AgentThread], now: Date) -> Bool {
         var changed = false
         for thread in threads {
-            if thread.stoppedByUsageLimit, moves[thread.id]?.holds(thread) == true { moves[thread.id]?.stoppedThere = thread.lastRunID }
             if let end = end(for: thread), noteLimit(resetAt: end, now: now) { changed = true }
         }
         return changed

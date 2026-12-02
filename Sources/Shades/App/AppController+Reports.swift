@@ -13,9 +13,6 @@ extension AppController {
                 if !unread { fileOwedReports() }
             }
             try? await Task.sleep(nanoseconds: UInt64(reportDelay * 1_000_000_000))
-            let current = latestThreads.first { $0.id == thread.id } ?? thread
-            if current.status.isActive && !current.turnEnded { return }
-
             let toInbox = filing.contains(thread.id)
             if await carriesOn(after: thread) {
                 if toInbox {
@@ -24,6 +21,9 @@ extension AppController {
                 }
                 return
             }
+            let current = latestThreads.first { $0.id == thread.id } ?? thread
+            if current.status.isActive && !current.turnEnded { return }
+
             let done = !current.turnEnded
             let wasRead = toInbox ? nil : readRuns[thread.id].flatMap { $0.run == current.lastRunID ? $0.done : nil }
             if wasRead == true || wasRead == false && !done { return }
@@ -268,7 +268,7 @@ extension AppController {
     func tidyLeftoverSummaries(_ threads: [AgentThread]) {
         let leftover = { (thread: AgentThread) in
             thread.title.hasPrefix(Self.summaryTitle) && thread.projectPath == nil
-                || thread.title.hasPrefix(Self.reviewTitle) && self.inRouterFolder(thread)
+                || thread.title.hasPrefix(Self.reviewTitle) && self.inRouterFolder(thread.projectPath)
         }
         for thread in threads where leftover(thread) {
             if hiddenThreads.insert(thread.id).inserted {

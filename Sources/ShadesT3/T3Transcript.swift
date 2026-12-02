@@ -31,7 +31,7 @@ enum T3Transcript {
         for item in T3Wire.ownItems(items) {
             if item.isUserMessage {
                 guard !item.isWrittenByT3 else { continue }
-                if item.isFromPerson, let stopped = T3Wire.runCarriedOn(by: item.messageId) {
+                if item.senderThreadId == nil, let stopped = T3Wire.runCarriedOn(by: item.messageId) {
                     carryOn(stopped, in: item)
                     continue
                 }
