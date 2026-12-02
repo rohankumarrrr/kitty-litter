@@ -463,6 +463,7 @@ extension AppController {
         missesScreen: Bool = false,
         asked: Int? = nil,
         keptOffScreen: Bool = false,
+        place: Place = .thisMac,
         onStarted: ((Landing) -> Void)? = nil
     ) {
         let model = frontierModel(keptOffScreen: keptOffScreen)
@@ -481,8 +482,26 @@ extension AppController {
             var startedThread: String?
             var warning: Int?
             var raised: Set<String> = []
+            let onThisMacInstead = {
+                self.startFrontier(
+                    title: title,
+                    text: text,
+                    snapshot: snapshot,
+                    projectID: projectID,
+                    name: name,
+                    as: errand,
+                    youPicked: youPicked,
+                    missesScreen: missesScreen,
+                    asked: asked,
+                    keptOffScreen: keptOffScreen,
+                    place: .thisMacWithServerOutOfReach,
+                    onStarted: onStarted
+                )
+            }
+            var onServer: AsyncThrowingStream<AgentReplyEvent, Error>?
+            if case .server(let words) = place, let server { onServer = givingUp(after: serverWait, onTheFirstOf: server.start(words)) }
             do {
-                for try await event in backend.start(prompt) {
+                for try await event in onServer ?? backend.start(prompt) {
                     switch event {
                     case .started(let threadID):
                         startedThread = threadID
@@ -494,10 +513,12 @@ extension AppController {
                         }
                         onStarted?(.reached(threadID))
                         if errand == .work, projectID == nil, messagesThreads[threadID] == nil { catsWork[threadID] = now() }
-                        let said = errand == .correctionCopy ? CatWords.correctionSent(to: displayName) : CatWords.onIt(modelName: displayName)
+                        let ranHereInstead = place == .thisMacWithServerOutOfReach
+                        let said = ranHereInstead ? CatWords.onThisMacInstead(displayName)
+                            : errand == .correctionCopy ? CatWords.correctionSent(to: displayName) : CatWords.onIt(modelName: displayName)
                         if missesScreen {
                             warning = sayPassedOn(said, threadID: threadID, missesScreen: true, asked: asked)
-                        } else if !youPicked {
+                        } else if ranHereInstead || !youPicked {
                             tell(said, threadID: threadID, as: errand, fades: true)
                         }
                     case .needsApproval(let request):
@@ -521,10 +542,12 @@ extension AppController {
                     }
                 }
                 if startedThread == nil {
+                    guard onServer == nil else { return onThisMacInstead() }
                     onStarted?(.stopped(CatWords.noReply))
                     tell(CatWords.noReply, as: errand)
                 }
             } catch {
+                if startedThread == nil, onServer != nil { return onThisMacInstead() }
                 let problem = CatWords.problem(error, while: .agents)
                 if startedThread == nil { onStarted?(.stopped(problem)) }
                 tell(problem, as: errand, unasked: startedThread != nil)

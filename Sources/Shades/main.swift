@@ -33,7 +33,7 @@ MainActor.assumeIsolated {
     } else {
         let keepsToItself = !DevFlags.isInstalledApp()
         let signIn = DevFlags.signInService()
-        let backend = T3Backend(credentials: KeychainCredentialStore(service: signIn), label: keepsToItself ? "Shades trial" : "Shades", revokesWhatItCantRead: !keepsToItself)
+        let backend = T3Backend(credentials: KeychainCredentialStore(service: signIn), label: keepsToItself ? "Shades trial" : "Shades", revokesSignInsItDidntMake: !keepsToItself)
         let context = ScreenContextProvider(regionLook: .opal)
         let voice = ParakeetVoiceEngine()
         let keys = KeyHoldMonitor()
@@ -48,7 +48,7 @@ MainActor.assumeIsolated {
         }
         let tailscale = keepsToItself ? nil : TailscaleServe(port: PhoneLink.port)
         let server = settings.server.map {
-            T3Backend(server: $0, credentials: KeychainCredentialStore(service: DevFlags.serverSignInService()), label: keepsToItself ? "Shades trial" : "Shades", revokesWhatItCantRead: !keepsToItself)
+            T3Backend(server: $0, credentials: KeychainCredentialStore(service: DevFlags.serverSignInService()), label: keepsToItself ? "Shades trial" : "Shades", revokesSignInsItDidntMake: !keepsToItself)
         }
         let real = AppController(
             dependencies: AppDependencies(

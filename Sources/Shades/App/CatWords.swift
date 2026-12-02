@@ -82,6 +82,7 @@ enum CatWords {
     static func fixCaption(modelName: String) -> String { "\(modelName) will take a look." }
     static func handingOff(modelName: String) -> String { "Passing it to \(modelName)…" }
     static func onIt(modelName: String) -> String { "\(modelName) has this." }
+    static func onThisMacInstead(_ name: String) -> String { "\(name) has this, on this Mac, since I couldn't reach your server." }
     static func finishedCaption(_ thread: AgentThread, kitten: Kitten? = nil) -> String {
         guard let kitten else { return "Done: \(thread.title)" }
         let prefix = "\(kitten.name):"

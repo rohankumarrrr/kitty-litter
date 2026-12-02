@@ -128,6 +128,7 @@ enum T3Wire {
 
     struct SessionClaims: Decodable {
         let sid: String
+        let kind: String
     }
 
     // Outside the repo: T3 writes a session token as its claims in base64url, a dot, then a signature.
@@ -136,7 +137,8 @@ enum T3Wire {
         var base64 = payload.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
         base64 += String(repeating: "=", count: (4 - base64.count % 4) % 4)
         guard let claims = Data(base64Encoded: base64) else { return nil }
-        return (try? JSONDecoder().decode(SessionClaims.self, from: claims))?.sid
+        guard let read = try? JSONDecoder().decode(SessionClaims.self, from: claims), read.kind == "session" else { return nil }
+        return read.sid
     }
 
     static func tokenExchange(credential: String, scopes: [String], label: String) -> Data {
@@ -569,9 +571,14 @@ enum T3Wire {
     }
 
     struct ProjectShell: Decodable {
+        struct Repository: Decodable {
+            let canonicalKey: String
+        }
+
         let id: String
         let title: String
         let workspaceRoot: String
+        let repositoryIdentity: Lossy<Repository>?
     }
 
     struct ThreadShell: Decodable {

@@ -204,6 +204,7 @@ final class AppController {
     var reportTask: Task<Void, Never>?
     var healthTask: Task<Void, Never>?
     var serverHealth: ServerHealth?
+    var serverWait: TimeInterval = 5
     var serverCheck: Task<Void, Never>?
     var claudeLimitResetTask: Task<Void, Never>?
     var carryOns: [String: Task<Bool, Never>] = [:]

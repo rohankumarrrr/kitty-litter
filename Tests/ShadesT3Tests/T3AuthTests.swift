@@ -5,7 +5,12 @@ final class T3AuthTests: XCTestCase {
     final class FakeServer: URLProtocol {
         nonisolated(unsafe) static var sessions: [String: String] = [:]
         nonisolated(unsafe) static var issued: URL?
-        nonisolated(unsafe) static var asked: [URLRequest] = []
+        private static let turn = NSLock()
+        nonisolated(unsafe) private static var everyRequest: [URLRequest] = []
+        static var asked: [URLRequest] {
+            get { turn.withLock { everyRequest } }
+            set { turn.withLock { everyRequest = newValue } }
+        }
         nonisolated(unsafe) static var posts: [String: (URLRequest, String) -> (Int, String)] = [:]
 
         static func body(of request: URLRequest) -> String {
@@ -28,7 +33,7 @@ final class T3AuthTests: XCTestCase {
         override func stopLoading() {}
 
         override func startLoading() {
-            Self.asked.append(request)
+            Self.turn.withLock { Self.everyRequest.append(request) }
             let token = request.value(forHTTPHeaderField: "Authorization")?.replacingOccurrences(of: "Bearer ", with: "") ?? ""
             let (status, body) = request.url?.path == "/.well-known/t3/environment"
                 ? (200, #"{"environmentId":"e","serverVersion":"1","orchestrationProtocolVersion":2}"#)
@@ -137,10 +142,10 @@ final class T3AuthTests: XCTestCase {
         try? FileManager.default.removeItem(at: home)
     }
 
-    private func auth(_ store: T3CredentialStoring, revokesWhatItCantRead: Bool = true) -> T3Auth {
+    private func auth(_ store: T3CredentialStoring, revokesSignInsItDidntMake: Bool = true) -> T3Auth {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [FakeServer.self]
-        return T3Auth(machine: .thisMac(home: home), store: store, label: "Shades test", ttl: "1h", renewBefore: 0, revokesWhatItCantRead: revokesWhatItCantRead, http: URLSession(configuration: configuration))
+        return T3Auth(machine: .thisMac(home: home), store: store, label: "Shades test", ttl: "1h", renewBefore: 0, revokesSignInsItDidntMake: revokesSignInsItDidntMake, http: URLSession(configuration: configuration))
     }
 
     private func toolOutput(_ name: String) -> String {
@@ -211,10 +216,26 @@ final class T3AuthTests: XCTestCase {
         XCTAssertEqual(keychain.saved, ["new-1"])
     }
 
+    func testOnThisMacASignInThatsDueAndCantBeRenewedStillFailsAsItAlwaysDid() async throws {
+        let soon = ISO8601DateFormatter().string(from: Date().addingTimeInterval(3 * 24 * 60 * 60))
+        FakeServer.sessions = ["t-old": Self.newScopes.replacingOccurrences(of: "}", with: #","expiresAt":"\#(soon)"}"#)]
+        try Data("#!/bin/sh\nexit 1\n".utf8).write(to: home.appendingPathComponent("bin/t3"))
+        let keychain = Keychain(build: "fixed", items: [(fromOldBuild, "32d9263")])
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FakeServer.self]
+        let auth = T3Auth(machine: .thisMac(home: home), store: keychain, label: "Shades test", ttl: "30d", renewBefore: 7 * 24 * 60 * 60, http: URLSession(configuration: configuration))
+        do {
+            _ = try await auth.socketRequest(forceNewSession: false)
+            XCTFail("it connected")
+        } catch {
+            XCTAssertEqual(error as? T3Error, .signInFailed)
+        }
+    }
+
     func testTwoCopiesRunningAtOnceKeepTheirOwnSignIns() async throws {
         let service = Service()
-        let x = auth(service.seenBy("x"), revokesWhatItCantRead: false)
-        let y = auth(service.seenBy("y"), revokesWhatItCantRead: false)
+        let x = auth(service.seenBy("x"), revokesSignInsItDidntMake: false)
+        let y = auth(service.seenBy("y"), revokesSignInsItDidntMake: false)
         _ = try await x.socketRequest(forceNewSession: false)
         _ = try await y.socketRequest(forceNewSession: false)
         let revoked = try await revoked()

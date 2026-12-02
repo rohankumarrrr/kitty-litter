@@ -438,4 +438,15 @@ extension T3WireTests {
             AnswerForm.Part(key: "Which colour?", text: "Which colour?", options: ["Red"], values: ["Red"], takesOwnWords: true),
         ], "the same question twice, as Claude's IDs are their words, is asked once")
     }
+
+    func testARepositoryNamesAProjectOnlyWhenOneProjectHasIt() {
+        let steve = T3Project(id: "steve", title: "Steve", path: "/kittens/steve", repository: "github.com/someone/kittens")
+        let purrcy = T3Project(id: "purrcy", title: "Purrcy", path: "/kittens/purrcy", repository: "github.com/someone/kittens")
+        let cali = T3Project(id: "cali", title: "Cali", path: "/kitten-cali", repository: "github.com/someone/kitten-cali")
+        let plain = T3Project(id: "plain", title: "Plain", path: "/plain")
+        XCTAssertEqual(T3Project.onlyProject(in: [steve, cali, plain], forRepository: "github.com/someone/kittens")?.id, "steve")
+        XCTAssertNil(T3Project.onlyProject(in: [steve, purrcy, cali], forRepository: "github.com/someone/kittens"), "two kittens kept in one repository can't be told apart by it, so neither is matched")
+        XCTAssertEqual(T3Project.onlyProject(in: [steve, purrcy, cali], forRepository: "github.com/someone/kitten-cali")?.id, "cali")
+        XCTAssertNil(T3Project.onlyProject(in: [plain], forRepository: "github.com/someone/kittens"))
+    }
 }

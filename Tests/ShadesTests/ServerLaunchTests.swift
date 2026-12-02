@@ -1,0 +1,186 @@
+@testable import Shades
+import ShadesContext
+import ShadesCore
+import TestSupport
+import XCTest
+
+@MainActor
+final class ServerLaunchTests: XCTestCase {
+    private var stage: FakeStage!
+    private var backend: FakeBackend!
+    private var server: FakeServerBackend!
+    private var controller: AppController!
+    private var claudeIsOut = false
+    private let clock = Date(timeIntervalSince1970: 1_795_723_200)
+    private var steve = Kitten(name: "Steve Pawsniak", role: "Professional", covers: "their career", folder: "/k/steve", runsOn: .server)
+
+    override func setUp() async throws {
+        backend = FakeBackend()
+        backend.projects = ["/k/steve": "mac-steve", "/code/site": "mac-site"]
+        backend.repositories = ["/k/steve": "github.com/someone/kitten-steve"]
+        server = FakeServerBackend()
+        server.projects = ["github.com/someone/kitten-steve": "server-steve"]
+        claudeIsOut = false
+    }
+
+    private func start(_ words: String = "tailor my resume", snapshot: ScreenSnapshot? = nil) async {
+        let log = Log()
+        stage = FakeStage(log: log)
+        let kitten = steve
+        let clock = clock
+        var settings = Settings()
+        settings.frontierMode = .autoAcceptEdits
+        controller = AppController(
+            dependencies: AppDependencies(
+                backend: backend,
+                server: server,
+                context: FakeContext(log: log),
+                voice: FakeVoice(),
+                inserter: FakeInserter(),
+                keys: FakeKeys(),
+                settings: settings,
+                saveSettings: { _ in },
+                kittens: { [kitten] },
+                routerFolder: { "/shades/router" },
+                claudeLimit: ClaudeUsageLimit(resetAt: claudeIsOut ? clock.addingTimeInterval(3600) : nil)
+            ),
+            stage: stage,
+            now: { clock }
+        )
+        controller.serverWait = 0.05
+        controller.give(words, to: kitten, snapshot: snapshot)
+        await controller.flow?.value
+        await controller.frontierTask?.value
+        await until { self.controller.frontierTask == nil || !self.backend.sent.isEmpty || !self.server.started.isEmpty }
+        await controller.frontierTask?.value
+    }
+
+    private var startedOnThisMac: [AgentPrompt] { backend.sent.filter { $0.mode == .start }.map(\.prompt) }
+
+    private var catSaid: [String] {
+        stage.bubbles.compactMap { bubble in
+            switch bubble {
+            case .line(let text, _), .notice(_, let text, _, _), .reply(let text, _, _, _, _): text
+            default: nil
+            }
+        }
+    }
+
+    func testAKittenSetToRunOnTheServerStartsThereWithYourWordsAndNothingStartsHere() async {
+        await start()
+        XCTAssertEqual(server.started.count, 1)
+        XCTAssertEqual(server.started.first?.projectID, "server-steve", "the project there with the same repository")
+        XCTAssertEqual(server.started.first?.model, .frontier, "the same model and provider as here")
+        XCTAssertEqual(server.started.first?.runtimeMode, .autoAcceptEdits)
+        XCTAssertEqual(Prompts.ownWords(in: server.started.first?.text ?? ""), "tailor my resume")
+        XCTAssertEqual(startedOnThisMac.count, 0)
+        XCTAssertFalse(catSaid.contains { $0.contains("on this Mac") })
+    }
+
+    func testAKittenThatIsntSetToRunThereStartsHereAndTheServerIsNeverAsked() async {
+        steve.runsOn = .mac
+        await start()
+        XCTAssertEqual(server.lookups, 0)
+        XCTAssertEqual(server.started.count, 0)
+        XCTAssertEqual(startedOnThisMac.map(\.projectID), ["mac-steve"])
+    }
+
+    func testWithTheServerDownItStartsHereOnTheSameModelAndSaysSoQuietly() async {
+        server.isDown = true
+        await start()
+        XCTAssertEqual(server.started.count, 0)
+        XCTAssertEqual(startedOnThisMac.map(\.projectID), ["mac-steve"])
+        XCTAssertEqual(startedOnThisMac.first?.model, .frontier, "the server being down never moves a kitten to another model")
+        XCTAssertEqual(catSaid.last, "Steve Pawsniak has this, on this Mac, since I couldn't reach your server.")
+    }
+
+    func testAServerThatDoesntAnswerInTimeIsntWaitedOn() async {
+        server.neverAnswers = true
+        await start()
+        XCTAssertEqual(server.started.count, 0)
+        XCTAssertEqual(startedOnThisMac.map(\.projectID), ["mac-steve"])
+        XCTAssertEqual(catSaid.last, "Steve Pawsniak has this, on this Mac, since I couldn't reach your server.")
+    }
+
+    func testALaunchTheServerDropsStartsHereOnce() async {
+        server.failsToStart = true
+        await start()
+        XCTAssertEqual(server.started.count, 1, "it was tried there")
+        XCTAssertEqual(startedOnThisMac.map(\.projectID), ["mac-steve"], "and started here once")
+        XCTAssertEqual(catSaid.last, "Steve Pawsniak has this, on this Mac, since I couldn't reach your server.")
+    }
+
+    func testAServerThatTakesTheLaunchAndGoesQuietIsntWaitedOnEither() async {
+        server.neverStarts = true
+        await start()
+        await until { !self.startedOnThisMac.isEmpty }
+        await controller.frontierTask?.value
+        XCTAssertEqual(server.started.count, 1, "it was tried there")
+        XCTAssertEqual(startedOnThisMac.map(\.projectID), ["mac-steve"], "and started here once the wait was up")
+        XCTAssertEqual(catSaid.last, "Steve Pawsniak has this, on this Mac, since I couldn't reach your server.")
+    }
+
+    func testClaudeRunningOutWhileTheServerIsAskedStartsHere() async {
+        let clock = clock
+        server.whileLookingUp = { [unowned self] in
+            await MainActor.run { self.controller.noteClaudeUsageLimit(resetAt: clock.addingTimeInterval(3600), message: "limit") }
+        }
+        await start()
+        XCTAssertEqual(server.started.count, 0, "nothing starts there with Claude out")
+        XCTAssertEqual(startedOnThisMac.first?.model, .fallback)
+    }
+
+    func testWordsThatPointAtYourScreenStillHearItRanHere() async {
+        server.isDown = true
+        await start("what's on my screen?")
+        XCTAssertEqual(startedOnThisMac.count, 1)
+        guard case .notice(let caption, _, _, _)? = stage.bubble else { return XCTFail("no notice") }
+        XCTAssertEqual(caption, "Steve Pawsniak has this, on this Mac, since I couldn't reach your server.")
+    }
+
+    func testAKittenWithNoProjectOnTheServerYetJustRunsHere() async {
+        server.projects = [:]
+        await start()
+        XCTAssertEqual(server.started.count, 0)
+        XCTAssertEqual(startedOnThisMac.map(\.projectID), ["mac-steve"])
+        XCTAssertFalse(catSaid.contains { $0.contains("on this Mac") }, "nothing went wrong, so nothing is said about it")
+    }
+
+    func testAKittenWhoseFolderHasNoRepositoryHereRunsHere() async {
+        backend.repositories = [:]
+        await start()
+        XCTAssertEqual(server.lookups, 0)
+        XCTAssertEqual(startedOnThisMac.map(\.projectID), ["mac-steve"])
+    }
+
+    func testAKittenThatWorksInAnotherProjectRunsHereSinceItsFolderIsOnThisMac() async {
+        steve.project = "/code/site"
+        backend.repositories["/code/site"] = "github.com/someone/kitten-steve"
+        await start()
+        XCTAssertEqual(server.started.count, 0)
+        XCTAssertEqual(startedOnThisMac.map(\.projectID), ["mac-site"])
+    }
+
+    func testWhatCarriesYourScreenStartsHereWhateverTheKittenSays() async {
+        await start(snapshot: ScreenBoundaryTests.screen)
+        XCTAssertEqual(server.lookups, 0, "the server isn't even asked")
+        XCTAssertEqual(server.started.count, 0)
+        XCTAssertEqual(startedOnThisMac.count, 1)
+        XCTAssertTrue(startedOnThisMac.first?.text.contains("Page-5ad1") == true)
+    }
+
+    func testAKittenKeptOffYourScreenStartsHere() async {
+        steve.seesScreen = false
+        await start()
+        XCTAssertEqual(server.lookups, 0)
+        XCTAssertEqual(startedOnThisMac.map(\.projectID), ["mac-steve"])
+    }
+
+    func testWhileClaudeIsOutEverythingStartsHereAsItDidBefore() async {
+        claudeIsOut = true
+        await start()
+        XCTAssertEqual(server.lookups, 0)
+        XCTAssertEqual(server.started.count, 0)
+        XCTAssertEqual(startedOnThisMac.first?.model, .fallback)
+    }
+}
