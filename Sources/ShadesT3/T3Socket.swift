@@ -13,6 +13,11 @@ actor T3Socket {
         var requestID: String?
     }
 
+    private struct OpenWaiter {
+        let continuation: CheckedContinuation<Void, Error>
+        let firstTryThatCounts: Int
+    }
+
     private static let callTimeout: Duration = .seconds(30)
     private static let pingInterval: Duration = .seconds(10)
     private static let silenceLimit: TimeInterval = 25
@@ -20,6 +25,7 @@ actor T3Socket {
 
     private let requestProvider: @Sendable (Bool) async throws -> URLRequest
     private let session: URLSession
+    private let quickestRetry: Double
     private let slowestRetry: Double
 
     private var runner: Task<Void, Never>?
@@ -28,24 +34,29 @@ actor T3Socket {
     private var socket: URLSessionWebSocketTask?
     private var lastFrameAt = Date()
     private var lastFailure: Error?
+    private var tries = 0
+    private var lastTryFailed = false
     private var nextRequestID = 0
     private var calls: [String: CheckedContinuation<Data, Error>] = [:]
     private var subscriptions: [UUID: Subscription] = [:]
     private var subscriptionByRequest: [String: UUID] = [:]
-    private var openWaiters: [CheckedContinuation<Void, Error>] = []
+    private var openWaiters: [OpenWaiter] = []
 
-    init(slowestRetry: Double = 5, requestProvider: @escaping @Sendable (Bool) async throws -> URLRequest) {
+    init(quickestRetry: Double = 0.2, slowestRetry: Double = 5, requestProvider: @escaping @Sendable (Bool) async throws -> URLRequest) {
+        self.quickestRetry = quickestRetry
         self.slowestRetry = slowestRetry
         self.requestProvider = requestProvider
         session = URLSession(configuration: .ephemeral)
     }
 
-    func connect() async throws {
+    func connect(isSomeoneWaiting: Bool = false) async throws {
         if socket != nil { return }
         if isShutDown { throw T3Error.connectionLost }
+        if !isSomeoneWaiting, lastTryFailed, let lastFailure { throw lastFailure }
         startRunning()
-        retryDelay?.cancel()
-        try await withCheckedThrowingContinuation { openWaiters.append($0) }
+        if isSomeoneWaiting { retryDelay?.cancel() }
+        let firstTryThatCounts = isSomeoneWaiting ? tries + 1 : 0
+        try await withCheckedThrowingContinuation { openWaiters.append(OpenWaiter(continuation: $0, firstTryThatCounts: firstTryThatCounts)) }
     }
 
     func call<Result: Decodable>(_ method: String, _ payload: some Encodable, as type: Result.Type = Result.self) async throws -> Result {
@@ -111,7 +122,7 @@ actor T3Socket {
         socket?.cancel(with: .normalClosure, reason: nil)
         socket = nil
         failCalls(T3Error.connectionLost)
-        for waiter in openWaiters { waiter.resume(throwing: T3Error.connectionLost) }
+        for waiter in openWaiters { waiter.continuation.resume(throwing: T3Error.connectionLost) }
         openWaiters = []
         let ended = subscriptions.values
         subscriptions = [:]
@@ -126,14 +137,14 @@ actor T3Socket {
     }
 
     private func run() async {
-        var delay = 0.2
+        var delay = quickestRetry
         var forceNewSession = false
 
         while !Task.isCancelled {
             do {
-                let socket = try await open(forceNewSession: forceNewSession)
+                let socket = try await tryToOpen(forceNewSession: forceNewSession)
                 forceNewSession = false
-                delay = 0.2
+                delay = quickestRetry
                 didOpen(socket)
                 let keepAlive = Task { [weak self] in await self?.keepAlive(socket) }
                 defer { keepAlive.cancel() }
@@ -153,10 +164,21 @@ actor T3Socket {
     }
 
     private func waitBeforeRetrying(_ delay: Double) async {
+        guard openWaiters.isEmpty else { return }
         let wait = Task<Void, Never> { try? await Task.sleep(for: .seconds(delay)) }
         retryDelay = wait
         await wait.value
         retryDelay = nil
+    }
+
+    private func tryToOpen(forceNewSession: Bool) async throws -> URLSessionWebSocketTask {
+        tries += 1
+        do {
+            return try await open(forceNewSession: forceNewSession)
+        } catch {
+            lastTryFailed = true
+            throw error
+        }
     }
 
     private func open(forceNewSession: Bool) async throws -> URLSessionWebSocketTask {
@@ -184,8 +206,9 @@ actor T3Socket {
     private func didOpen(_ socket: URLSessionWebSocketTask) {
         self.socket = socket
         lastFailure = nil
+        lastTryFailed = false
         lastFrameAt = Date()
-        for waiter in openWaiters { waiter.resume() }
+        for waiter in openWaiters { waiter.continuation.resume() }
         openWaiters = []
         for id in subscriptions.keys {
             subscriptions[id]?.onConnectionChange?(true)
@@ -195,8 +218,9 @@ actor T3Socket {
 
     private func didFail(_ error: Error) {
         lastFailure = error
-        for waiter in openWaiters { waiter.resume(throwing: error) }
-        openWaiters = []
+        let answered = openWaiters.filter { $0.firstTryThatCounts <= tries }
+        openWaiters.removeAll { $0.firstTryThatCounts <= tries }
+        for waiter in answered { waiter.continuation.resume(throwing: error) }
     }
 
     private func didClose() {

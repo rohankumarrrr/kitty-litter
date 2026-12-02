@@ -69,7 +69,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         openLink: @escaping @Sendable (URL) async throws -> Void
     ) {
         let auth = T3Auth(machine: machine, store: credentials, label: label, ttl: sessionTTL, renewBefore: renewBefore, revokesSignInsItDidntMake: revokesSignInsItDidntMake, http: http)
-        let socket = T3Socket(slowestRetry: machine.slowestRetry) { forceNewSession in
+        let socket = T3Socket(quickestRetry: machine.quickestRetry, slowestRetry: machine.slowestRetry) { forceNewSession in
             try await auth.socketRequest(forceNewSession: forceNewSession)
         }
         self.auth = auth
@@ -81,7 +81,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
     }
 
     public func connect() async throws {
-        try await socket.connect()
+        try await socket.connect(isSomeoneWaiting: true)
         await hub.start()
     }
 
@@ -266,6 +266,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
     }
 
     public func respond(to request: ApprovalRequest, with decision: ApprovalDecision) async throws {
+        try await connect()
         let command = T3Wire.RespondToRequest(
             commandId: Self.newID(),
             threadId: request.threadID,
@@ -277,6 +278,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
 
     public func answer(_ question: AgentQuestion, with answers: [[String]]) async throws {
         guard let form = question.form, let answers = T3Wire.answers(answers, to: form) else { throw T3Error.rejected("That question can't be answered from here.") }
+        try await connect()
         let command = T3Wire.RespondToRequest(
             commandId: Self.newID(),
             threadId: question.threadID,
@@ -293,7 +295,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
 
     public func repository(atPath path: String) async -> String? {
         let wanted = FolderPath.standard(path)
-        guard let all = try? await projects(),
+        guard let all = try? await projectsIfConnected(),
               let repository = all.first(where: { FolderPath.standard($0.path) == wanted })?.repository,
               T3Project.onlyProject(in: all, forRepository: repository) != nil
         else { return nil }
@@ -301,7 +303,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
     }
 
     public func projectPath(forRepository repository: String) async -> String? {
-        guard let all = try? await projects() else { return nil }
+        guard let all = try? await projectsIfConnected() else { return nil }
         return T3Project.onlyProject(in: all, forRepository: repository)?.path
     }
 
@@ -325,11 +327,13 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
     }
 
     public func archive(threadID: String) async throws {
+        try await connect()
         let command = T3Wire.ArchiveThread(commandId: Self.newID(), threadId: threadID)
         let _: T3Wire.DispatchResult = try await socket.call(T3Wire.Method.dispatchCommand, command)
     }
 
     public func settle(threadID: String) async throws {
+        try await connect()
         let command = T3Wire.SettleThread(commandId: Self.newID(), threadId: threadID)
         let _: T3Wire.DispatchResult = try await socket.call(T3Wire.Method.dispatchCommand, command)
     }
@@ -482,6 +486,12 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
 
     public func projects() async throws -> [T3Project] {
         try await connect()
+        return await hub.projects()
+    }
+
+    private func projectsIfConnected() async throws -> [T3Project] {
+        try await socket.connect()
+        await hub.start()
         return await hub.projects()
     }
 
@@ -649,7 +659,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
 
     public func signedInUntil(tryingAgain: Bool) async throws -> Date? {
         if tryingAgain { await auth.forgetFailedSignIn() }
-        try await socket.connect()
+        try await connect()
         return await auth.sessionEndsAt
     }
 

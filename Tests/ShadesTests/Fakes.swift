@@ -428,8 +428,13 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
     var neverAnswers = false
     var silentUntil: Task<Void, Never>?
 
+    var repositoriesAsked: [String] = []
+    var neverSaysRepositories = false
+
     @MainActor func repository(atPath path: String) async -> String? {
-        repositories[path]
+        repositoriesAsked.append(path)
+        if neverSaysRepositories { await withUnsafeContinuation { (_: UnsafeContinuation<Void, Never>) in } }
+        return repositories[path]
     }
 
     @MainActor func projectPath(forRepository repository: String) async -> String? {
