@@ -220,6 +220,23 @@ final class ClaudeFallbackTests: XCTestCase {
         XCTAssertEqual(started.first?.attachments, [])
     }
 
+    func testAKittensThreadIsToldToKeepToItsOwnSettingsOnlyWhereNothingEnforcesThem() async {
+        controller.give("Fix the build", to: builder, snapshot: nil, youPicked: true)
+        await until { self.started.count == 1 }
+        await claudeGoesOut(until: clock.addingTimeInterval(3600))
+        controller.give("Fix the build", to: builder, snapshot: nil, youPicked: true)
+        await until { self.started.count == 2 }
+        controller.handOff(task: "Builder: fix the build", question: "Builder: fix the build", snapshot: nil)
+        await until { self.started.count == 3 }
+        controller.handOff(task: "Book a table", question: "Book a table", snapshot: nil)
+        await until { self.started.count == 4 }
+
+        XCTAssertEqual(started.map(\.model), [.frontier, .fallback, .fallback, .fallback])
+        XCTAssertEqual(started.map { $0.text.contains("/k/builder/.claude/settings.json") }, [false, true, true, false])
+        XCTAssertEqual(Prompts.ownWords(in: started[1].text), "Fix the build", "the note is the app's, not yours")
+        XCTAssertEqual(Prompts.dispatched(in: started[2].text), "Builder: fix the build")
+    }
+
     func testAKittenKeptOffYourScreenIsNeverCarriedOnOnTheFallbackAndTheCatSaysWhenClaudesBack() async {
         let resetAt = clock.addingTimeInterval(7200)
         controller.threadsChanged([])

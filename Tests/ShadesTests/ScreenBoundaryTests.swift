@@ -199,6 +199,9 @@ final class ScreenBoundaryTests: XCTestCase {
             world.add(AgentThread(id: "w", title: scene.title, projectTitle: nil, status: .running, model: "m", updatedAt: world.clock, runtimeMode: .auto, projectPath: scene.folder))
             await world.hitClaudesLimit()
             XCTAssertEqual(world.backend.carriedOn.map(\.model), scene.leaves ? [.fallback] : [], scene.name)
+            for note in world.backend.carryOnNotes {
+                XCTAssertTrue(note.contains("\(clawde.folder)/CLAUDE.md") && note.contains("\(clawde.folder)/.claude/settings.json"), "\(scene.name) wasn't told to keep to the settings nothing enforces there")
+            }
         }
     }
 
@@ -442,6 +445,7 @@ private final class World {
         var place: Place
         var title: String
         var prompt: AgentPrompt
+        var starts = false
     }
 
     let clock = Date(timeIntervalSince1970: 100_000)
@@ -776,7 +780,7 @@ private final class World {
                 let place: Place = id == nil ? .scratch : id == "project-router" ? .router : .project(String(id!.dropFirst(2)))
                 let title = sent.prompt.title ?? String(sent.prompt.text.prefix { !$0.isNewline })
                 started["thread-\(started.count + 1)"] = (place, title)
-                return Send(place: place, title: title, prompt: sent.prompt)
+                return Send(place: place, title: title, prompt: sent.prompt, starts: true)
             case .followUp, .forward:
                 let thread = started[sent.threadID ?? ""] ?? (.thread(sent.threadID ?? ""), "")
                 return Send(place: thread.place, title: thread.title, prompt: sent.prompt)
@@ -800,6 +804,11 @@ private final class World {
             }
             if case .project(let path) = send.place, waiting.contains(path) {
                 XCTAssertTrue(send.prompt.model.isClaude, "\(scene): a thread in \(path), which is kept off the screen and waits for Claude, started on \(send.prompt.model.provider), which reads none of its folder's screen block", file: file, line: line)
+            }
+            if send.starts, !send.prompt.model.isClaude {
+                for kitten in kittens where send.title.hasPrefix("\(kitten.name):") || [kitten.folder, kitten.project].contains(where: { send.place == .project($0) }) {
+                    XCTAssertTrue(send.prompt.text.contains("\(kitten.folder)/.claude/settings.json"), "\(scene): \(kitten.name)'s thread in \(send.place) started on \(send.prompt.model.provider), which enforces none of its settings, without being told to keep to them", file: file, line: line)
+                }
             }
             guard ScreenBoundaryTests.carriesScreen(send.prompt) else { continue }
             let named = names.contains { send.title.hasPrefix($0) }

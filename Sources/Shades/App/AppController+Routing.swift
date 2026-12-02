@@ -185,12 +185,11 @@ extension AppController {
                 ),
                 snapshot: shared,
                 projectID: projectID,
-                name: kitten.name,
+                kitten: kitten,
                 as: errand,
                 youPicked: youPicked,
                 missesScreen: missesScreen,
                 asked: asked,
-                waitsForClaude: waitsForClaude(kitten),
                 place: place,
                 kittensFolder: kitten.folder,
                 onStarted: onStarted
@@ -261,10 +260,11 @@ extension AppController {
         return kitten.seesScreen && !sharesWithScreenless
     }
 
-    func waitsForClaude(_ kitten: Kitten) -> Bool {
-        kitten.waitsForClaude || loadKittens().contains {
-            $0.waitsForClaude && KittenBoard.belongs(title: "", projectPath: kitten.workspace, to: $0)
+    func kittens(behind kitten: Kitten?, title: String = "") -> [Kitten] {
+        let others = loadKittens().filter {
+            $0.folder != kitten?.folder && KittenBoard.belongs(title: title, projectPath: kitten?.workspace, to: $0)
         }
+        return (kitten.map { [$0] } ?? []) + others
     }
 
     func takesFiles(_ target: MessageTarget) -> Bool {
@@ -397,18 +397,18 @@ extension AppController {
         } ?? false
     }
 
-    func mayLeaveClaude(_ thread: AgentThread) async throws -> Bool {
-        guard !inRouterFolder(thread.projectPath), !watch.isQuick(thread.id), thread.isLiveTest != hidesTestThreads else { return false }
+    func kittensLeavingClaude(with thread: AgentThread) async throws -> [Kitten]? {
+        guard !inRouterFolder(thread.projectPath), !watch.isQuick(thread.id), thread.isLiveTest != hidesTestThreads else { return nil }
         var traced = await Self.trace(from: thread.id, backend: backend)
         if traced == nil {
             try await backend.connect()
             traced = await Self.trace(from: thread.id, backend: backend)
         }
-        guard let traced else { return false }
+        guard let traced else { return nil }
         let origins = traced + [ThreadOrigin(title: thread.title, projectPath: thread.projectPath, startedBy: .unknown)]
-        let kittens = loadKittens()
-        guard !origins.contains(where: { inRouterFolder($0.projectPath) }), Self.areClear(origins, of: kittens.filter(\.waitsForClaude)) else { return false }
-        return isForYou(thread.id) || !Self.areClear(origins, of: kittens)
+        let kittens = loadKittens().filter { !Self.areClear(origins, of: [$0]) }
+        guard !origins.contains(where: { inRouterFolder($0.projectPath) }), !kittens.contains(where: \.waitsForClaude) else { return nil }
+        return isForYou(thread.id) || !kittens.isEmpty ? kittens : nil
     }
 
     private nonisolated static func traceIsClear(from threadID: String, of screenless: [Kitten], backend: AgentBackend) async -> Bool {
