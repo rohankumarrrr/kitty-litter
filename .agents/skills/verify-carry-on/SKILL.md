@@ -23,7 +23,7 @@ The harm it guards against: work done twice, such as a pull request opened or an
 | Claude's limit resets, or it runs out again | The clock |
 | T3 resumes the stopped run itself | T3's own auto-resume setting, at the reset |
 | the app reads the thread list | `threadsChanged`, which follows the moves, then `updateClaudeLimit(from:)`, which notes the limit, takes the work it stopped and takes the threads to bring back |
-| the app has traced the thread it stopped | The trace in `mayLeaveClaude`, then holding the thread from Auto before carrying it on. It waits for an earlier `giveAutoBack` on the same thread |
+| the app has traced the thread it stopped | The trace in `kittensLeavingClaude(with:)`, then holding the thread from Auto before carrying it on. It waits for an earlier `giveAutoBack` on the same thread |
 | what the app sent reaches T3, T3's answer reaches the app, the app loses T3 before it hears back, T3 won't put the thread back yet | `setMode`, `carryOn` and `switchModel` on their way, each as a step of its own. `carryOn` asks again until T3 answers or the limit's over |
 | the app restarts | Only what's in `claude-fallback.json` is left |
 

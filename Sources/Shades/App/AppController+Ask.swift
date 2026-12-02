@@ -463,7 +463,6 @@ extension AppController {
         missesScreen: Bool = false,
         asked: Int? = nil,
         place: Place = .thisMac,
-        kittensFolder: String? = nil,
         onStarted: ((Landing) -> Void)? = nil
     ) {
         let kittens = kittens(behind: kitten, title: title ?? String(text.prefix { !$0.isNewline }))
@@ -497,11 +496,10 @@ extension AppController {
                     missesScreen: missesScreen,
                     asked: asked,
                     place: .thisMacWithServerOutOfReach,
-                    kittensFolder: kittensFolder,
                     onStarted: onStarted
                 )
             }
-            if place == .thisMacWithServerOutOfReach, let kittensFolder { await bringLevel(kittensFolder) }
+            if place == .thisMacWithServerOutOfReach, let kitten { await bringLevel(kitten.folder) }
             var onServer: AsyncThrowingStream<AgentReplyEvent, Error>?
             if case .server(let words) = place, let server { onServer = givingUp(after: serverWait, onTheFirstOf: server.start(words)) }
             do {

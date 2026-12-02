@@ -191,7 +191,6 @@ extension AppController {
                 missesScreen: missesScreen,
                 asked: asked,
                 place: place,
-                kittensFolder: kitten.folder,
                 onStarted: onStarted
             )
         }
@@ -261,9 +260,7 @@ extension AppController {
     }
 
     func kittens(behind kitten: Kitten?, title: String = "") -> [Kitten] {
-        let others = loadKittens().filter {
-            $0.folder != kitten?.folder && KittenBoard.belongs(title: title, projectPath: kitten?.workspace, to: $0)
-        }
+        let others = loadKittens().filter { $0 != kitten && KittenBoard.belongs(title: title, projectPath: kitten?.workspace, to: $0) }
         return (kitten.map { [$0] } ?? []) + others
     }
 
