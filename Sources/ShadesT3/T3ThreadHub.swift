@@ -8,6 +8,7 @@ actor T3ThreadHub {
     private var isStarted = false
     private var subscription: UUID?
     private var published: [AgentThread]?
+    private var publishedProjects: [T3Project] = []
     private var summaries: [String: String] = [:]
     private var questions: [String: T3ThreadList.QuestionWords] = [:]
     private var fetching: Set<String> = []
@@ -65,7 +66,10 @@ actor T3ThreadHub {
 
     private func apply(_ items: [T3Wire.ShellItem]) {
         guard !items.isEmpty else { return }
-        for item in items { list.apply(item) }
+        for item in items {
+            list.apply(item)
+            if case .snapshot = item { published = nil }
+        }
         if list.isLoaded {
             for waiter in loadWaiters { waiter.resume() }
             loadWaiters = []
@@ -78,8 +82,10 @@ actor T3ThreadHub {
     private func publish() {
         guard list.isLoaded else { return }
         let threads = list.agentThreads(summaries: summaries, questions: questions)
-        guard threads != published else { return }
+        let projects = list.projects
+        guard threads != published || projects != publishedProjects else { return }
         published = threads
+        publishedProjects = projects
         for watcher in watchers.values { watcher.yield(threads) }
     }
 

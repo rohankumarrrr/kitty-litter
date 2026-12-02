@@ -178,11 +178,47 @@ final class BothMachinesTests: XCTestCase {
         XCTAssertEqual(latest.first?.projectPath, "/home/someone/kittens/steve", "not placed yet")
 
         server.repositories = known
+        server.show([thread("there", at: "/home/someone/kittens/steve")])
+        while latest.first?.projectPath != steve.folder, let next = await lists.next() { latest = next }
+        XCTAssertTrue(latest.first.map { KittenBoard.belongs($0, to: steve) } == true, "the server passes its list on again once it knows")
+    }
+
+    func testAServerThreadListedBeforeThisMacKnowsItsRepositoriesIsPlacedOnceItDoes() async {
+        let known = mac.repositories
+        mac.repositories = [:]
+        var lists = both.watchThreads().makeAsyncIterator()
+        let showing = Task { [mac, server] in
+            await until { mac!.isWatched && server!.isWatched }
+            server!.show([thread("there", at: "/home/someone/kittens/steve")])
+        }
+        var latest: [AgentThread] = []
+        while latest.isEmpty, let next = await lists.next() { latest = next }
+        await showing.value
+        let asked = server.repositoriesAsked.count
+
+        mac.repositories = known
         mac.show([thread("here", at: steve.folder)])
         while latest.count < 2, let next = await lists.next() { latest = next }
-        let there = latest.first { $0.id == "there" }
-        XCTAssertEqual(there?.projectPath, steve.folder, "placed by the time this Mac's list next changes")
-        XCTAssertTrue(there.map { KittenBoard.belongs($0, to: steve) } == true)
+        XCTAssertEqual(latest.first { $0.id == "there" }?.projectPath, steve.folder)
+        XCTAssertEqual(server.repositoriesAsked.count, asked, "the server had already said which repository it is")
+    }
+
+    func testThisMacsUpdatesNeverAskTheServerAboutAThreadItCantPlaceOrWaitOnIt() async {
+        var latest: [AgentThread] = []
+        let lists = both.watchThreads()
+        let reading = Task { for await next in lists { latest = next } }
+        defer { reading.cancel() }
+        await until { self.mac.isWatched && self.server.isWatched }
+        server.show((0..<5).map { thread("elsewhere-\($0)", at: "/home/someone/code/app") })
+        await until { latest.count == 5 }
+        XCTAssertEqual(server.repositoriesAsked, ["/home/someone/code/app"], "once for the folder, not for each thread in it")
+
+        server.neverSaysRepositories = true
+        for update in 1...50 { mac.show([thread("here-\(update)", at: steve.folder)]) }
+        let arrived = await until { latest.contains { $0.id == "here-50" } }
+        XCTAssertTrue(arrived, "this Mac's threads wait for nobody")
+        XCTAssertEqual(latest.count, 6)
+        XCTAssertEqual(server.repositoriesAsked.count, 1, "each ask while the server's away is another try at reaching it")
     }
 
     func testAReplyToAThreadOnAServerThatsDownSaysSoAndGoesNowhere() async {

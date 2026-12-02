@@ -19,13 +19,19 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
     private let server: ServerSide
     private let sendsScreen: Bool
     private var takingScreen: Set<String> = []
-    private var lastFromServer: [AgentThread] = []
-    private var hasUnplaced = false
+    private var listsFromServer = 0
+    private var toPlaceHere: ServerList?
     private let lock = NSLock()
     private var onServer: Set<String> = []
     private var everyThreadThere: [AgentThread] = []
     private var isAskingTheServer = false
     private var pathsHere: [String: String] = [:]
+    private var repositoriesThere: [String: String] = [:]
+
+    private struct ServerList {
+        let number: Int
+        let threads: [AgentThread]
+    }
 
     init(mac: AgentBackend, server: ServerSide, sendsScreen: Bool = false) {
         self.mac = mac
@@ -46,42 +52,60 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
         isOnServer(threadID) ? server : mac
     }
 
-    private func onThisMac(_ threads: [AgentThread]) async -> (here: [AgentThread], unplaced: Bool) {
-        var here: [AgentThread] = []
-        var unplaced = false
-        for var thread in threads {
+    private func asOnThisMac(_ threads: [AgentThread], asksTheServer: Bool = true, from list: Int? = nil) async -> [AgentThread] {
+        var folders: [String: String] = [:]
+        for path in Set(threads.compactMap(\.projectPath)) { folders[path] = await pathHere(forServerPath: path, asksTheServer: asksTheServer) }
+        let here = threads.map { thread in
+            var thread = thread
+            let folderHere = thread.projectPath.flatMap { folders[$0] }
             thread.machine = .server
-            let folderHere = await thread.projectPath.asyncMap { await self.pathHere(forServerPath: $0) } ?? nil
             thread.mayBeSentScreen = sendsScreen && folderHere != nil
-            if thread.projectPath != nil, folderHere == nil { unplaced = true }
             if let folderHere { thread.projectPath = folderHere }
-            here.append(thread)
+            return thread
         }
         lock.withLock {
             onServer.formUnion(here.map(\.id))
+            if let list, list != listsFromServer { return }
             for thread in here {
                 if thread.takesScreen { takingScreen.insert(thread.id) } else { takingScreen.remove(thread.id) }
             }
         }
-        return (here, unplaced)
-    }
-
-    private func placed(_ fromServer: [AgentThread]) async -> [AgentThread] {
-        let (here, unplaced) = await onThisMac(fromServer)
-        lock.withLock {
-            lastFromServer = fromServer
-            hasUnplaced = unplaced
-        }
         return here
     }
 
-    private func asOnThisMac(_ threads: [AgentThread]) async -> [AgentThread] {
-        await onThisMac(threads).here
+    private func place(_ fromServer: [AgentThread]) async -> ServerList {
+        let number = lock.withLock { () -> Int in
+            listsFromServer += 1
+            toPlaceHere = nil
+            return listsFromServer
+        }
+        let here = await asOnThisMac(fromServer, from: number)
+        keepToPlace(ServerList(number: number, threads: fromServer))
+        return ServerList(number: number, threads: here)
     }
 
-    private func pathHere(forServerPath path: String) async -> String? {
+    private func placeWhatThisMacCouldnt() async -> ServerList? {
+        guard let list = lock.withLock({ toPlaceHere }) else { return nil }
+        let here = await asOnThisMac(list.threads, asksTheServer: false, from: list.number)
+        keepToPlace(list)
+        return ServerList(number: list.number, threads: here)
+    }
+
+    private func keepToPlace(_ list: ServerList) {
+        lock.withLock {
+            guard list.number == listsFromServer else { return }
+            let waitsForThisMac = list.threads.contains { $0.projectPath.map { pathsHere[$0] == nil && repositoriesThere[$0] != nil } == true }
+            toPlaceHere = waitsForThisMac ? list : nil
+        }
+    }
+
+    private func pathHere(forServerPath path: String, asksTheServer: Bool = true) async -> String? {
         if let known = lock.withLock({ pathsHere[path] }) { return known }
-        guard let repository = await server.repository(atPath: path), let here = await mac.projectPath(forRepository: repository) else { return nil }
+        if asksTheServer {
+            let repository = await server.repository(atPath: path)
+            lock.withLock { repositoriesThere[path] = repository }
+        }
+        guard let repository = lock.withLock({ repositoriesThere[path] }), let here = await mac.projectPath(forRepository: repository) else { return nil }
         lock.withLock { pathsHere[path] = here }
         return here
     }
@@ -191,17 +215,14 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
             let lists = Lists()
             let here = Task { [weak self] in
                 for await threads in fromMac {
-                    guard let self, let unplaced = self.lock.withLock({ self.hasUnplaced ? self.lastFromServer : nil }) else {
-                        continuation.yield(lists.both(mac: threads))
-                        continue
-                    }
-                    continuation.yield(lists.both(mac: threads, server: await self.placed(unplaced)))
+                    let placed = await self?.placeWhatThisMacCouldnt()
+                    continuation.yield(lists.both(mac: threads, server: placed?.threads, number: placed?.number))
                 }
             }
             let there = Task { [weak self] in
                 for await threads in fromServer {
-                    guard let self else { return }
-                    continuation.yield(lists.both(server: await self.placed(threads)))
+                    guard let placed = await self?.place(threads) else { return }
+                    continuation.yield(lists.both(server: placed.threads, number: placed.number))
                 }
             }
             continuation.onTermination = { _ in
@@ -304,11 +325,12 @@ private final class Lists: @unchecked Sendable {
     private let lock = NSLock()
     private var mac: [AgentThread] = []
     private var server: [AgentThread] = []
+    private var number = 0
 
-    func both(mac: [AgentThread]? = nil, server: [AgentThread]? = nil) -> [AgentThread] {
+    func both(mac: [AgentThread]? = nil, server: [AgentThread]? = nil, number: Int? = nil) -> [AgentThread] {
         lock.withLock {
             if let mac { self.mac = mac }
-            if let server { self.server = server }
+            if let server, let number, number >= self.number { (self.server, self.number) = (server, number) }
             return self.mac + self.server
         }
     }

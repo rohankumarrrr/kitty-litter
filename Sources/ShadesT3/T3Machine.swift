@@ -22,6 +22,7 @@ struct T3Machine: Sendable {
     var savedEnvironmentID: @Sendable () -> String?
     var scratchRoot: String?
     var probeTimeout: TimeInterval = 5
+    var quickestRetry: Double = 0.2
     var slowestRetry: Double = 5
     var waitsAfterAFailedSignIn: TimeInterval = 0
     var scopes = T3Wire.scopes
