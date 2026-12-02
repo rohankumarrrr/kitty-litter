@@ -216,7 +216,10 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
     var responses: [(String, ApprovalDecision)] { lock.withLock { _responses } }
     var opened: [String] { lock.withLock { _opened } }
 
+    private(set) var connects = 0
+
     @MainActor func connect() async throws {
+        connects += 1
         if let connectError { throw connectError }
     }
 
@@ -278,7 +281,11 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
     var listed: [AgentThread]?
     var said: [String: [Exchange]] = [:]
     var unreadableTranscripts: Set<String> = []
-    @MainActor func allThreads() async -> [AgentThread]? { listed }
+    private(set) var listsAsked = 0
+    @MainActor func allThreads() async -> [AgentThread]? {
+        listsAsked += 1
+        return listed
+    }
     @MainActor func scheduledTasks() async -> [ScheduledTask]? { scheduled }
     @MainActor func exchanges(threadID: String) async -> [Exchange]? { unreadableTranscripts.contains(threadID) ? nil : said[threadID] ?? [] }
 
@@ -349,6 +356,36 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
         if let forwardError { throw forwardError }
         let prompt = AgentPrompt(text: text, model: .quick, runtimeMode: .auto)
         lock.withLock { _sent.append(Sent(mode: .forward, threadID: threadID, prompt: prompt, behavior: .queue)) }
+    }
+
+    struct CarryOn: Equatable {
+        var threadID: String
+        var run: String
+        var model: ModelChoice
+    }
+
+    var refusesCarryOns = false
+    var carryOnError: Error?
+    var refusesSwitches = false
+    private var _carriedOn: [CarryOn] = []
+    private var _switched: [String: String] = [:]
+    private var _switchesAsked = 0
+    var carriedOn: [CarryOn] { lock.withLock { _carriedOn } }
+    var switched: [String: String] { lock.withLock { _switched } }
+    var switchesAsked: Int { lock.withLock { _switchesAsked } }
+
+    @MainActor func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice) async throws -> Bool {
+        XCTAssertTrue(text.hasPrefix("---\n"), "nothing above the line, so none of it passes for your own words")
+        lock.withLock { _carriedOn.append(CarryOn(threadID: threadID, run: run, model: model)) }
+        if let carryOnError { throw carryOnError }
+        return !refusesCarryOns
+    }
+
+    @MainActor func switchModel(of threadID: String, toTheOneOf run: String) async throws -> Bool {
+        lock.withLock { _switchesAsked += 1 }
+        if refusesSwitches { return false }
+        lock.withLock { _switched[threadID] = run }
+        return true
     }
 
     func watchThreads() -> AsyncStream<[AgentThread]> {

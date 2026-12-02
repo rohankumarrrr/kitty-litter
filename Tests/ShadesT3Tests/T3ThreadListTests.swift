@@ -74,6 +74,7 @@ final class T3ThreadListTests: XCTestCase {
         XCTAssertEqual(item.provider, "claudeAgent")
         XCTAssertTrue(item.isClaude)
         XCTAssertEqual(item.usageLimitResetAt, T3Wire.parseDate("2026-12-02T02:00:00.000Z"))
+        XCTAssertTrue(item.stoppedByUsageLimit)
         XCTAssertEqual(try limit(from: limited, at: "2026-12-01T20:01:00.000Z").resetAt, T3Wire.parseDate("2026-12-02T02:00:00.000Z"))
     }
 

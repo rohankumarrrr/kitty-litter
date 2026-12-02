@@ -155,6 +155,7 @@ struct T3ThreadList {
                     lastWordsFromYouAt: thread.latestUserAuthoredMessageAt,
                     lastMessageAt: thread.latestUserMessageAt,
                     provider: thread.providerInstanceId ?? thread.modelSelection.instanceId,
+                    stoppedByUsageLimit: thread.status == "failed" && thread.lastErrorClass == "usage_limit",
                     usageLimitResetAt: thread.usageLimitResetAt
                 )
             }

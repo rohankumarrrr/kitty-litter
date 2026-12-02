@@ -1,0 +1,458 @@
+@testable import Shades
+import ShadesCore
+import TestSupport
+import XCTest
+
+@MainActor
+final class CarryOnTests: XCTestCase {
+    private var backend: FakeBackend!
+    private var stage: FakeStage!
+    private var controller: AppController!
+    private var clock = Date(timeIntervalSince1970: 1_795_723_200)
+    private var savedLimit = ClaudeUsageLimit()
+    private var savedInbox = Inbox(since: .distantPast)
+    private let builder = Kitten(name: "Builder", role: "Coding", covers: "the app being built", folder: "/k/builder", usesInbox: true)
+    private let own = ModelChoice(provider: "claudeAgent", model: "claude-sonnet-5-5", effort: "")
+    private var settings = Settings()
+    private var resetAt: Date { Date(timeIntervalSince1970: 1_795_723_200 + 3600) }
+
+    override func setUp() async throws {
+        backend = FakeBackend()
+        backend.projects = ["/k/builder": "project-builder"]
+        stage = FakeStage(log: Log())
+        controller = launch()
+    }
+
+    private func launch() -> AppController {
+        let controller = AppController(
+            dependencies: AppDependencies(
+                backend: backend,
+                context: FakeContext(log: Log()),
+                voice: FakeVoice(),
+                inserter: FakeInserter(),
+                keys: FakeKeys(),
+                settings: settings,
+                saveSettings: { _ in },
+                kittens: { [unowned self] in [self.builder] },
+                routerFolder: { "/shades/router" },
+                inbox: savedInbox,
+                saveInbox: { [unowned self] in self.savedInbox = $0 },
+                claudeLimit: savedLimit,
+                saveClaudeLimit: { [unowned self] in self.savedLimit = $0 }
+            ),
+            stage: stage,
+            now: { [unowned self] in self.clock }
+        )
+        controller.threadListWait = 0
+        controller.reportDelay = 0
+        controller.askT3AgainAfter = 0.002
+        return controller
+    }
+
+    private func thread(_ id: String = "w", run: Int, _ status: AgentStatus, on model: ModelChoice? = nil, stopped: Bool = false, in folder: String? = "/k/builder") -> AgentThread {
+        let model = model ?? own
+        if backend.origins[id] == nil { backend.origins[id] = ThreadOrigin(title: "Work", projectPath: folder, startedBy: .person) }
+        return AgentThread(
+            id: id,
+            title: "Work",
+            projectTitle: nil,
+            status: status,
+            model: model.model,
+            updatedAt: clock,
+            projectPath: folder,
+            lastRunID: id == "w" ? "run-\(run)" : "\(id)-run-\(run)",
+            lastRunEndedAt: status.isActive ? nil : clock,
+            lastRunStartedAt: clock.addingTimeInterval(-30),
+            provider: model.provider,
+            stoppedByUsageLimit: stopped,
+            usageLimitResetAt: stopped ? resetAt : nil
+        )
+    }
+
+    private func stop(_ id: String = "w", run: Int = 1, in folder: String? = "/k/builder") async -> Bool {
+        controller.threadsChanged([thread(id, run: run, .running, in: folder)])
+        let stopped = thread(id, run: run, .failed, stopped: true, in: folder)
+        controller.threadsChanged([stopped])
+        return await controller.carriesOn(after: stopped)
+    }
+
+    private var started: [AgentPrompt] { backend.sent.filter { $0.mode == .start }.map(\.prompt) }
+
+    func testAKittensTurnStoppedPartwayIsCarriedOnAtOnceInItsOwnThreadAndOnlyOnce() async {
+        let carriedOn = await stop()
+        XCTAssertTrue(carriedOn)
+        for _ in 0..<3 { controller.threadsChanged([thread(run: 1, .failed, stopped: true)]) }
+        controller.threadsChanged([thread(run: 2, .running, on: .fallback)])
+        controller.threadsChanged([thread(run: 2, .completed, on: .fallback)])
+
+        XCTAssertEqual(backend.carriedOn, [.init(threadID: "w", run: "run-1", model: .fallback)])
+        XCTAssertTrue(started.isEmpty)
+    }
+
+    func testAHandOffStoppedPartwayKeepsItsThreadAndEverythingDoneInIt() async {
+        controller.threadsChanged([])
+        backend.replies = [[.text(delta: "I've opened the pull request."), .usageLimited(message: "Claude usage limit reached.", resetAt: resetAt)]]
+        controller.startFrontier(title: "Ship it", text: "Ship it", snapshot: nil)
+        await until { self.controller.claudeLimit.resetAt != nil }
+        let carriedOn = await stop("thread-1", in: nil)
+
+        XCTAssertTrue(carriedOn)
+        XCTAssertEqual(backend.carriedOn.map(\.threadID), ["thread-1"])
+        XCTAssertEqual(started.count, 1, "the work was started over, which opens the pull request twice")
+        XCTAssertEqual(backend.archived, [], "its thread holds what it already did")
+    }
+
+    func testAThreadYouReplyToAndOneAScheduleWakesWithClaudeOutAreCarriedOnToo() async {
+        _ = await stop()
+        controller.threadsChanged([thread(run: 2, .completed, on: .fallback), thread("idle", run: 5, .completed)])
+        controller.messagesAction(.send("And the tests?", to: .thread(id: "idle", title: "Work"), shownIn: .of(builder)))
+        await until { self.backend.sent.contains { $0.mode == .forward && $0.threadID == "idle" } }
+        let carriedOn = await stop("idle", run: 6)
+
+        XCTAssertTrue(carriedOn)
+        XCTAssertEqual(backend.carriedOn.map(\.run), ["run-1", "idle-run-6"])
+    }
+
+    func testItsNextTurnAfterTheResetIsOnTheModelItHad() async {
+        _ = await stop()
+        controller.threadsChanged([thread(run: 2, .running, on: .fallback)])
+        clock = resetAt.addingTimeInterval(1)
+        controller.threadsChanged([thread(run: 2, .running, on: .fallback)])
+        XCTAssertEqual(backend.switched, [:], "T3 ends a turn that's going when its thread changes model")
+
+        controller.threadsChanged([thread(run: 2, .completed, on: .fallback)])
+        await until { self.backend.switched["w"] != nil }
+        XCTAssertEqual(backend.switched, ["w": "run-1"])
+        controller.threadsChanged([thread(run: 2, .completed)])
+        controller.threadsChanged([thread(run: 3, .running)])
+        XCTAssertEqual(savedLimit.moves, [:])
+        XCTAssertEqual(backend.switchesAsked, 1)
+    }
+
+    func testAThreadWaitingOnItsPullRequestIsBackBeforeThatWakesIt() async {
+        _ = await stop()
+        clock = resetAt.addingTimeInterval(1)
+        var waiting = thread(run: 2, .running, on: .fallback)
+        waiting.turnEnded = true
+        controller.threadsChanged([waiting])
+        await until { self.backend.switched["w"] != nil }
+        XCTAssertEqual(backend.switched, ["w": "run-1"])
+    }
+
+    func testAThreadMovedBeforeARestartIsBackAfterTheResetAndSoIsOneT3NoLongerLists() async {
+        _ = await stop()
+        controller = launch()
+        clock = resetAt.addingTimeInterval(1)
+        controller.threadsChanged([thread(run: 2, .completed, on: .fallback)])
+        await until { self.backend.switched["w"] != nil }
+        XCTAssertEqual(backend.switched, ["w": "run-1"])
+
+        clock = resetAt.addingTimeInterval(-60)
+        controller = launch()
+        _ = await stop("settled")
+        clock = resetAt.addingTimeInterval(1)
+        controller.threadsChanged([])
+        await until { self.backend.switched["settled"] != nil && self.savedLimit.moves["settled"] == nil }
+        XCTAssertEqual(backend.switched["settled"], "settled-run-1")
+    }
+
+    func testAModelYouPickYourselfWhileClaudesOutStays() async {
+        _ = await stop()
+        clock = resetAt.addingTimeInterval(1)
+        controller.threadsChanged([thread(run: 2, .completed, on: ModelChoice(provider: "codex", model: "gpt-6.1-sol", effort: "low"))])
+        XCTAssertEqual(savedLimit.moves, [:])
+        XCTAssertEqual(backend.switched, [:])
+    }
+
+    func testOnlyAKittensWorkAndWhatYouHandedTheCatMoves() async {
+        let yours = await stop("yours", in: "/code/mine")
+        XCTAssertFalse(yours, "a thread you started in T3, in a project of your own, is on the model you picked")
+
+        backend.origins["launched"] = ThreadOrigin(title: "Work", projectPath: "/code/mine", startedBy: .thread("w"))
+        backend.origins["w"] = ThreadOrigin(title: "Work", projectPath: "/k/builder", startedBy: .person)
+        let launched = await stop("launched", in: "/code/mine")
+        XCTAssertTrue(launched, "a kitten started it")
+    }
+
+    func testASettledThreadAndOneWhoseLimitIsOverStayPut() async {
+        var settled = thread("settled", run: 1, .failed, stopped: true)
+        settled.settledAt = clock
+        controller.threadsChanged([settled])
+        clock = resetAt.addingTimeInterval(1)
+        controller.threadsChanged([thread("late", run: 1, .failed, stopped: true)])
+        XCTAssertTrue(controller.carryOns.isEmpty)
+    }
+
+    func testCarriedOnWorkReachesTheInboxOnceWhenItsDoneAndNeverAsAFailure() async {
+        backend.replyTo = { $0.text.hasPrefix("Below is the final report") ? [.finished(fullText: "SHIPPED: The build works.")] : nil }
+        backend.runReports = ["run-1": "Error: Claude usage limit reached.", "run-2": "The build works."]
+        _ = await stop()
+        controller.threadsChanged([thread(run: 2, .running, on: .fallback)])
+        let last = thread(run: 2, .completed, on: .fallback)
+        controller.threadsChanged([last])
+        await until { !self.controller.inbox.owes(last) && self.controller.filing.isEmpty }
+
+        XCTAssertEqual(controller.inbox.entries.map(\.text), ["The build works."])
+    }
+
+    func testWhatCarriedOnWorkAsksYouForBecomesOneCardAndOneReportHoweverOftenTheListIsRead() async {
+        let asks = "Ready.\n\n```shades-request\n{\"ask\": \"Merge #1.\"}\n```"
+        backend.replyTo = { $0.text.hasPrefix("Below is the final report") ? [.finished(fullText: "NOTE: Ready.")] : nil }
+        backend.runReports = ["run-1": "Error: Claude usage limit reached.\n\n\(asks)", "run-2": asks]
+        backend.runs["w"] = []
+        _ = await stop()
+        for _ in 0..<2 { controller.threadsChanged([thread(run: 1, .failed, stopped: true)]) }
+        controller.threadsChanged([thread(run: 2, .running, on: .fallback)])
+        backend.runs["w"] = [EndedRun(id: "run-2", report: asks, endedAt: clock)]
+        let last = thread(run: 2, .completed, on: .fallback)
+        for _ in 0..<2 { controller.threadsChanged([last]) }
+        await until { !self.controller.inbox.owes(last) && self.controller.filing.isEmpty && self.controller.inbox.entries.contains { $0.ask != nil } }
+        clock = resetAt.addingTimeInterval(1)
+        controller.threadsChanged([last])
+        controller.threadsChanged([thread(run: 2, .completed)])
+        for task in controller.changeFiling.values { await task.value }
+
+        XCTAssertEqual(controller.inbox.entries.compactMap(\.ask?.ask), ["Merge #1."])
+        XCTAssertEqual(controller.inbox.entries.filter { $0.ask == nil }.map(\.text), ["Ready."])
+    }
+
+    func testWorkT3WontCarryOnIsReportedAsStoppedAndNotAskedForAgain() async {
+        backend.refusesCarryOns = true
+        backend.runReports = ["run-1": "Error: Claude usage limit reached."]
+        let carriedOn = await stop()
+        XCTAssertFalse(carriedOn)
+        await until { !self.controller.inbox.entries.isEmpty }
+        controller.threadsChanged([thread(run: 1, .failed, stopped: true)])
+
+        XCTAssertEqual(controller.inbox.entries.count, 1)
+        XCTAssertEqual(backend.carriedOn.count, 1)
+        XCTAssertEqual(savedLimit.moves, [:])
+    }
+
+    func testLosingT3PartwayAsksAgainUntilItAnswersAndNeverReportsAFailureMeanwhile() async {
+        backend.runReports = ["run-1": "Error: Claude usage limit reached."]
+        backend.carryOnError = URLError(.networkConnectionLost)
+        controller.threadsChanged([thread(run: 1, .running)])
+        let stopped = thread(run: 1, .failed, stopped: true)
+        controller.threadsChanged([stopped])
+        await until { self.backend.carriedOn.count > 2 }
+        XCTAssertNotNil(savedLimit.moves["w"], "T3 may have taken it before the connection went, and then it still has to come back")
+        XCTAssertEqual(controller.inbox.entries, [])
+
+        backend.carryOnError = nil
+        let carriedOn = await controller.carriesOn(after: stopped)
+        XCTAssertTrue(carriedOn)
+        XCTAssertEqual(Set(backend.carriedOn.map(\.run)), ["run-1"])
+        await until { self.controller.filing.isEmpty }
+        XCTAssertEqual(controller.inbox.entries, [])
+    }
+
+    func testLosingT3WhileTracingAThreadTracesItAgain() async {
+        backend.untraceable = ["w"]
+        backend.connectError = URLError(.networkConnectionLost)
+        controller.threadsChanged([thread(run: 1, .running)])
+        let stopped = thread(run: 1, .failed, stopped: true)
+        controller.threadsChanged([stopped])
+        await until { self.backend.connects > 2 }
+        XCTAssertEqual(backend.carriedOn, [], "it may be a screenless kitten's")
+        backend.untraceable = []
+        backend.connectError = nil
+        let carriedOn = await controller.carriesOn(after: stopped)
+        XCTAssertTrue(carriedOn)
+    }
+
+    func testWorkT3NeverAnsweredAboutBeforeTheResetIsReportedAndForgotten() async {
+        backend.runReports = ["run-1": "Error: Claude usage limit reached."]
+        backend.carryOnError = URLError(.networkConnectionLost)
+        controller.threadsChanged([thread(run: 1, .running)])
+        let stopped = thread(run: 1, .failed, stopped: true)
+        controller.threadsChanged([stopped])
+        await until { !self.backend.carriedOn.isEmpty }
+        clock = resetAt.addingTimeInterval(1)
+        await until { self.backend.listsAsked > 2 }
+        XCTAssertNotNil(savedLimit.moves["w"], "nobody knows yet whether T3 took it")
+        backend.listed = [stopped]
+        let carriedOn = await controller.carriesOn(after: stopped)
+        XCTAssertFalse(carriedOn)
+        await until { !self.controller.inbox.entries.isEmpty }
+        XCTAssertEqual(controller.inbox.entries.count, 1)
+
+        controller.threadsChanged([thread(run: 2, .running, on: .fallback)])
+        controller.threadsChanged([thread(run: 2, .completed, on: .fallback)])
+        XCTAssertEqual(savedLimit.moves, [:])
+        XCTAssertEqual(backend.switchesAsked, 0, "you picked the fallback yourself, so it stays")
+    }
+
+    func testWorkT3TookJustBeforeTheConnectionWentIsPutBackAfterTheReset() async {
+        backend.carryOnError = URLError(.networkConnectionLost)
+        controller.threadsChanged([thread(run: 1, .running)])
+        let stopped = thread(run: 1, .failed, stopped: true)
+        controller.threadsChanged([stopped])
+        await until { !self.backend.carriedOn.isEmpty }
+        clock = resetAt.addingTimeInterval(1)
+        let carried = thread(run: 2, .completed, on: .fallback)
+        backend.listed = [carried]
+        let carriedOn = await controller.carriesOn(after: stopped)
+        XCTAssertTrue(carriedOn)
+        controller.threadsChanged([carried])
+        await until { !self.backend.switched.isEmpty }
+        XCTAssertEqual(backend.switched, ["w": "run-1"])
+    }
+
+    func testAMoveAnEarlierCopyNeverSentIsForgottenAfterTheReset() async {
+        let stopped = thread(run: 1, .failed, stopped: true)
+        savedLimit.noteThreads([stopped], now: clock)
+        savedLimit.willCarryOn(stopped, on: .fallback)
+        controller = launch()
+        clock = resetAt.addingTimeInterval(1)
+        controller.threadsChanged([stopped])
+        XCTAssertEqual(savedLimit.moves, [:])
+    }
+
+    func testT3NotPuttingAThreadBackYetIsAskedAgain() async {
+        _ = await stop()
+        backend.refusesSwitches = true
+        controller.threadsChanged([thread(run: 2, .running, on: .fallback)])
+        clock = resetAt.addingTimeInterval(1)
+        controller.threadsChanged([thread(run: 2, .completed, on: .fallback)])
+        await until { self.backend.switchesAsked > 1 }
+        backend.refusesSwitches = false
+        await until { !self.backend.switched.isEmpty }
+        XCTAssertEqual(backend.switched, ["w": "run-1"])
+    }
+
+    func testAStopOnTheFallbacksOwnLimitIsNeverTakenForClaudesEvenAfterARestart() async throws {
+        _ = await stop()
+        controller.threadsChanged([thread(run: 2, .running, on: .fallback)])
+        clock = resetAt.addingTimeInterval(1)
+        var onTheFallback = thread(run: 2, .failed, on: .fallback, stopped: true)
+        onTheFallback.usageLimitResetAt = clock.addingTimeInterval(7200)
+        controller.threadsChanged([onTheFallback])
+        await until { !self.backend.switched.isEmpty }
+        var back = thread(run: 2, .failed, stopped: true)
+        back.usageLimitResetAt = onTheFallback.usageLimitResetAt
+        for isAfterARestart in [false, true] {
+            if isAfterARestart { controller = launch() }
+            controller.threadsChanged([back])
+            _ = await controller.carriesOn(after: back)
+            XCTAssertNil(controller.claudeLimit.resetAt, "after a restart: \(isAfterARestart)")
+            XCTAssertEqual(backend.carriedOn.map(\.run), ["run-1"])
+        }
+    }
+
+    func testWhateverFrontierIsSetToWorkGoesToTheFallbackAndWhatWaitsStays() async {
+        settings.frontierModel = ModelChoice(provider: "codex", model: "gpt-6.1-sol", effort: "high")
+        controller = launch()
+        let carriedOn = await stop()
+        XCTAssertTrue(carriedOn)
+        XCTAssertEqual(backend.carriedOn.map(\.model), [.fallback])
+
+        backend.untraceable = ["lost"]
+        for (id, folder) in [("router", "/shades/router"), ("yours", "/code/mine"), ("lost", "/k/builder")] {
+            let left = await stop(id, in: folder)
+            XCTAssertFalse(left, id)
+        }
+        XCTAssertEqual(backend.carriedOn.count, 1)
+    }
+
+    func testAThreadTracedToTheFrontDoorStaysOnClaude() async {
+        backend.origins["router"] = ThreadOrigin(title: "What's this?", projectPath: "/shades/router", startedBy: .person)
+        backend.origins["w"] = ThreadOrigin(title: "Work", projectPath: "/k/builder", startedBy: .thread("router"))
+        let carriedOn = await stop()
+        XCTAssertFalse(carriedOn)
+    }
+
+    private func askWhichColour() {
+        let asked = thread(run: 1, .completed)
+        controller.inbox.skip(asked)
+        controller.threadsChanged([asked])
+        controller.inbox.flag("Which colour?", from: asked, startedBy: .you, at: clock, id: "row")
+        controller.keepInbox()
+        clock += 60
+    }
+
+    private func carriedOnBy(run: Int, _ status: AgentStatus, noted: Date) -> AgentThread {
+        var carried = thread(run: run, status, on: .fallback)
+        carried.lastRunStartedAt = noted
+        carried.lastMessageAt = noted
+        return carried
+    }
+
+    func testCarryingItOnNeverAnswersWhatItAskedYouEvenWhenTheAppRestartsRightAfter() async throws {
+        askWhichColour()
+        _ = await stop(run: 2)
+        savedInbox = try JSONDecoder().decode(Inbox.self, from: JSONEncoder().encode(savedInbox))
+        controller = launch()
+        clock += 1
+        controller.threadsChanged([carriedOnBy(run: 3, .running, noted: clock)])
+        XCTAssertTrue(controller.inbox.entries.contains { $0.id == "row" && $0.needsYou })
+    }
+
+    func testYourOwnReplyAnswersItWhetherOrNotT3TookTheNote() async {
+        for refuses in [false, true] {
+            savedInbox = Inbox(since: .distantPast)
+            savedLimit = ClaudeUsageLimit()
+            controller = launch()
+            backend.refusesCarryOns = refuses
+            askWhichColour()
+            _ = await stop(run: 2)
+            clock += 30
+            var replied = thread(run: 4, .running, on: refuses ? nil : .fallback)
+            replied.lastWordsFromYouAt = clock
+            replied.lastMessageAt = clock
+            replied.lastRunStartedAt = clock
+            controller.threadsChanged([replied])
+            XCTAssertFalse(controller.inbox.entries.contains { $0.id == "row" && $0.needsYou }, "T3 refused the note: \(refuses)")
+        }
+    }
+
+    func testTheAnswerToYourReplyComesBackOnItsRowWhenItWasCarriedOn() async {
+        backend.replyTo = { $0.text.hasPrefix("Below is the final report") ? [.finished(fullText: "NOTE: Blue is in.")] : nil }
+        backend.runReports = ["run-2": "Error: Claude usage limit reached.", "run-3": "Blue is in."]
+        askWhichColour()
+        controller.inbox.markReplied("row", at: clock)
+        let replied = clock
+        func turn(_ status: AgentStatus, stopped: Bool = false) -> AgentThread {
+            var turn = thread(run: 2, status, stopped: stopped)
+            (turn.lastWordsFromYouAt, turn.lastMessageAt, turn.lastRunStartedAt) = (replied, replied, replied)
+            return turn
+        }
+        controller.threadsChanged([turn(.running)])
+        controller.threadsChanged([turn(.failed, stopped: true)])
+        _ = await controller.carriesOn(after: turn(.failed, stopped: true))
+        await until { self.controller.filing.isEmpty }
+        clock += 1
+        let noted = clock
+        for status in [AgentStatus.running, .completed] {
+            clock += 60
+            var carried = carriedOnBy(run: 3, status, noted: noted)
+            carried.lastWordsFromYouAt = replied
+            controller.threadsChanged([carried])
+        }
+        await until { self.controller.inbox.entries.first?.answer != nil }
+        XCTAssertEqual(controller.inbox.entries.map(\.id), ["row"])
+        XCTAssertEqual(controller.inbox.entries.first?.answer, "Blue is in.")
+    }
+
+    func testAnAgentAlreadyToldBeforeTheLimitIsntToldAgainByTheRestOfTheWork() async {
+        let boss = ThreadOrigin(title: "Boss", projectPath: "/k/builder", startedBy: .person)
+        backend.origins = ["boss": boss, "w": ThreadOrigin(title: "Work", projectPath: "/k/builder", startedBy: .thread("boss"))]
+        backend.runReports = ["run-1": "The build works.", "run-2": "Nothing left to do."]
+        backend.said["boss"] = [Exchange(id: "told", asker: .agent(threadID: "w"), askedAt: clock - 5, ask: "The build works.")]
+        backend.said["w"] = [Exchange(id: "asked", asker: .agent(threadID: "boss"), askedAt: clock - 30, ask: "Fix the build", opensRun: "run-2")]
+        func launched(_ thread: AgentThread) -> AgentThread {
+            var thread = thread
+            thread.startedByAgent = true
+            return thread
+        }
+        controller.threadsChanged([launched(thread(run: 1, .running))])
+        controller.threadsChanged([launched(thread(run: 1, .failed, stopped: true))])
+        _ = await controller.carriesOn(after: thread(run: 1, .failed, stopped: true))
+        clock += 60
+        controller.threadsChanged([launched(carriedOnBy(run: 2, .running, noted: clock))])
+        let last = launched(carriedOnBy(run: 2, .completed, noted: clock))
+        controller.threadsChanged([last])
+        await until { !self.controller.inbox.owes(last) && self.controller.filing.isEmpty }
+        XCTAssertEqual(backend.sent.filter { $0.threadID == "boss" }.count, 0)
+    }
+}

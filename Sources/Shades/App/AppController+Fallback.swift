@@ -3,9 +3,12 @@ import ShadesCore
 
 extension AppController {
     func frontierModel(keptOffScreen: Bool) -> ModelChoice {
+        model(for: settings.frontierModel, staysOnClaude: keptOffScreen)
+    }
+
+    private func model(for usual: ModelChoice, staysOnClaude: Bool) -> ModelChoice {
         clearExpiredClaudeLimit()
-        guard !keptOffScreen else { return settings.frontierModel }
-        return claudeLimit.effectiveModel(for: settings.frontierModel, fallback: settings.fallbackModel, at: now())
+        return staysOnClaude ? usual : claudeLimit.effectiveModel(for: usual, fallback: settings.fallbackModel, at: now())
     }
 
     var activeClaudeFallback: ClaudeFallbackStatus? {
@@ -25,9 +28,9 @@ extension AppController {
     @discardableResult
     func clearExpiredClaudeLimit() -> Bool {
         guard claudeLimit.clearIfReset(at: now()) else { return false }
-        saveClaudeLimit(claudeLimit)
         claudeLimitResetTask?.cancel()
         claudeLimitResetTask = nil
+        bringThreadsBackToClaude()
         return true
     }
 
@@ -35,7 +38,6 @@ extension AppController {
         let at = now()
         let reset = resetAt ?? ClaudeUsageLimit.parseReset(in: message, relativeTo: at)
         guard claudeLimit.noteLimit(resetAt: reset, now: at) else { return }
-        saveClaudeLimit(claudeLimit)
         scheduleClaudeLimitReset()
         if health != nil { healthTask = Task { await runHealthCheck() } }
     }
@@ -43,12 +45,64 @@ extension AppController {
     func updateClaudeLimit(from threads: [AgentThread]) {
         let cleared = clearExpiredClaudeLimit()
         let changed = claudeLimit.noteThreads(threads, now: now())
-        if changed {
-            saveClaudeLimit(claudeLimit)
-            scheduleClaudeLimitReset()
-        }
+        if changed { scheduleClaudeLimitReset() }
         if (cleared || changed), health != nil {
             healthTask = Task { await runHealthCheck() }
+        }
+        for thread in claudeLimit.takeStoppedWork(in: threads, at: now()) {
+            guard let run = thread.lastRunID else { continue }
+            carryOns[run] = Task { await carryOn(thread, after: run) }
+        }
+        bringThreadsBackToClaude()
+    }
+
+    func carriesOn(after thread: AgentThread) async -> Bool {
+        guard let run = thread.lastRunID, let carryOn = carryOns[run] else { return false }
+        return await carryOn.value
+    }
+
+    private func carryOn(_ thread: AgentThread, after run: String) async -> Bool {
+        let own = ModelChoice(provider: ModelChoice.frontier.provider, model: thread.model, effort: "")
+        while claudeLimit.isActive(at: now()) {
+            do {
+                let next = model(for: own, staysOnClaude: !(try await mayLeaveClaude(thread)))
+                guard !next.isClaude else { break }
+                claudeLimit.willCarryOn(thread, on: next)
+                if try await backend.carryOn(threadID: thread.id, after: run, text: Prompts.carryOn, on: next) { return true }
+                claudeLimit.wontCarryOn(thread)
+                return false
+            } catch {
+                try? await Task.sleep(for: .seconds(askT3AgainAfter))
+                guard latestThreads.first(where: { $0.id == thread.id })?.lastRunID == run else { return true }
+            }
+        }
+        guard claudeLimit.moves[thread.id]?.after == run else { return false }
+        return await tookTheLastAsk(thread, after: run)
+    }
+
+    private func tookTheLastAsk(_ thread: AgentThread, after run: String) async -> Bool {
+        while true {
+            if let listed = await backend.allThreads() {
+                guard listed.first(where: { $0.id == thread.id })?.lastRunID == run else { return true }
+                claudeLimit.wontCarryOn(thread)
+                return false
+            }
+            try? await Task.sleep(for: .seconds(askT3AgainAfter))
+        }
+    }
+
+    private func bringThreadsBackToClaude() {
+        guard threadListArrived else { return }
+        for (id, move) in claudeLimit.takeThreadsToBringBack(listed: latestThreads, at: now()) {
+            let isListed = latestThreads.contains { $0.id == id }
+            Task {
+                let taken = try? await backend.switchModel(of: id, toTheOneOf: move.after)
+                if !isListed, taken != nil { return claudeLimit.isDone(with: move, of: id) }
+                if taken == true { return }
+                try? await Task.sleep(for: .seconds(askT3AgainAfter))
+                claudeLimit.isNotBack(move)
+                bringThreadsBackToClaude()
+            }
         }
     }
 
@@ -73,13 +127,5 @@ extension AppController {
                 self.scheduleClaudeLimitReset()
             }
         }
-    }
-
-    func discardFailedFallbackThread(_ threadID: String?) {
-        guard let threadID else { return }
-        hiddenThreads.insert(threadID)
-        dispatchers.remove(threadID)
-        catsWork.removeValue(forKey: threadID)
-        Task { [backend] in try? await backend.archive(threadID: threadID) }
     }
 }

@@ -14,8 +14,8 @@ extension AppController {
     func threadsChanged(_ threads: [AgentThread]) {
         tidyLeftoverSummaries(threads)
         hideTestThreads(threads)
+        let threads = claudeLimit.followMoves(in: threads)
         latestThreads = threads
-        updateClaudeLimit(from: threads)
         if !threadListArrived, health?.contains(HealthCheck.cantReachT3) == true {
             healthTask = Task { await runHealthCheck() }
         }
@@ -27,6 +27,7 @@ extension AppController {
             }
         }
         threadListArrived = true
+        updateClaudeLimit(from: threads)
         for thread in threads where isWithShades(thread) { watch.markQuick(thread.id) }
         let asked = Set(threads.compactMap(\.pendingQuestion?.id))
         answeredQuestions.formIntersection(asked)

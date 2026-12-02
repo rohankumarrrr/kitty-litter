@@ -16,20 +16,20 @@ final class T3WireTests: XCTestCase {
         let selection = T3Wire.ModelSelection(ModelChoice(provider: "codex", model: "gpt-6.1-sol", effort: "medium"))
         XCTAssertEqual(selection.instanceId, "codex")
         XCTAssertEqual(selection.model, "gpt-6.1-sol")
-        XCTAssertEqual(selection.options, [.init(id: "reasoningEffort", value: "medium")])
+        XCTAssertEqual(selection.options, [.init(id: "reasoningEffort", value: .text("medium"))])
     }
 
     func testClaudeEffortUsesEffort() {
         let selection = T3Wire.ModelSelection(.frontier)
         XCTAssertEqual(selection.instanceId, "claudeAgent")
-        XCTAssertEqual(selection.options, [.init(id: "effort", value: "xhigh")])
+        XCTAssertEqual(selection.options, [.init(id: "effort", value: .text("xhigh"))])
     }
 
     func testAntigravityEffortUsesThinkingLevel() {
         let selection = T3Wire.ModelSelection(.fallback)
         XCTAssertEqual(selection.instanceId, "antigravity")
         XCTAssertEqual(selection.model, "gemini-4-neon")
-        XCTAssertEqual(selection.options, [.init(id: "thinking_level", value: "high")])
+        XCTAssertEqual(selection.options, [.init(id: "thinking_level", value: .text("high"))])
     }
 
     func testNoEffortSendsNoOptions() {
@@ -89,6 +89,48 @@ final class T3WireTests: XCTestCase {
         XCTAssertEqual(json["deliveryIntent"] as? String, "steer")
         XCTAssertEqual((json["dispatchMode"] as? [String: String])?["type"], "start_immediately")
         XCTAssertNil(json["modelSelection"], "the thread keeps its own model")
+    }
+
+    func testCarryingOnIsTiedToTheStoppedRunAndAskingAgainIsTheSameCommand() throws {
+        func carryOn() throws -> [String: Any] {
+            let id = T3Wire.carryOnID(after: "run-1")
+            return try decoded(T3Wire.encode(T3Wire.DispatchMessage(commandId: id, threadId: "t", messageId: id, text: Prompts.carryOn, attachments: [], modelSelection: .init(.fallback), manualContinuationOfRunId: "run-1", createdBy: "agent")))
+        }
+        let json = try carryOn()
+        XCTAssertEqual(json["manualContinuationOfRunId"] as? String, "run-1", "T3 takes it only while that run is the thread's last")
+        XCTAssertEqual((json["dispatchMode"] as? [String: String])?["type"], "start_immediately", "T3 takes a continuation no other way")
+        XCTAssertEqual((json["modelSelection"] as? [String: Any])?["instanceId"] as? String, "antigravity")
+        XCTAssertEqual(json["commandId"] as? String, try carryOn()["commandId"] as? String, "T3 runs one command ID once")
+        XCTAssertEqual(T3Wire.runCarriedOn(by: json["messageId"] as? String), "run-1")
+        XCTAssertNil(json["runtimeMode"], "the thread stays in the mode it's in")
+        XCTAssertEqual(json["createdBy"] as? String, "agent", "T3 counts a user's message as your own words, and none of it is")
+    }
+
+    func testTheModelARunHadGoesBackWithEveryOptionItHad() throws {
+        let had = #"{"instanceId":"claudeAgent","model":"claude-opus-5-5","options":[{"id":"effort","value":"xhigh"},{"id":"fastMode","value":true},{"id":"contextWindow","value":"1m"}]}"#
+        let run = try T3Wire.decoder().decode(T3Wire.Run.self, from: Data(#"{"id":"r","userMessageId":"m","status":"failed","modelSelection":\#(had)}"#.utf8))
+        let back = T3Wire.SwitchModel(commandId: "c", threadId: "t", modelSelection: try XCTUnwrap(run.modelSelection?.value))
+        let sent = try XCTUnwrap(try decoded(T3Wire.encode(back))["modelSelection"] as? NSDictionary)
+        XCTAssertEqual(sent, try JSONSerialization.jsonObject(with: Data(had.utf8)) as? NSDictionary)
+    }
+
+    func testAThreadIsWorkingOnlyWhileARunIsGoing() throws {
+        for (status, works) in [("preparing", true), ("starting", true), ("running", true), ("waiting", true), ("queued", false), ("completed", false), ("failed", false), ("interrupted", false), ("cancelled", false)] {
+            let runs = #"[{"id":"r1","userMessageId":"m1","status":"completed"},{"id":"r2","userMessageId":"m2","status":"\#(status)"}]"#
+            XCTAssertEqual(try projection(createdBy: nil, runs: runs).isWorking, works, status)
+        }
+    }
+
+    func testARunTheLimitStoppedHasNoLastWordsAndTheOneThatCarriedItOnHasItsOwn() throws {
+        let json = #"""
+        {"thread":{"title":"Work"},
+         "runs":[{"id":"r1","userMessageId":"m1","status":"failed","ordinal":1},{"id":"r2","userMessageId":"shades-carry-on:r1","status":"completed","ordinal":2}],
+         "turnItems":[
+          {"id":"a1","type":"assistant_message","status":"completed","runId":"r1","text":"Asking, then stopped","startedAt":"2026-12-01T20:00:00.000Z"},
+          {"id":"a2","type":"assistant_message","status":"completed","runId":"r2","text":"Asking","startedAt":"2026-12-01T20:05:00.000Z"}]}
+        """#
+        let projection = try T3Wire.decoder().decode(T3Wire.Projection.self, from: Data(json.utf8))
+        XCTAssertEqual(T3Wire.endedRuns(in: projection), [EndedRun(id: "r2", report: "Asking", endedAt: nil)], "what it asked you for would become two cards")
     }
 
     func testMessagesGoOutAsTheUser() throws {

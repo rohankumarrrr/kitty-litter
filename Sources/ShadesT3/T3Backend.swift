@@ -157,6 +157,50 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         let _: T3Wire.DispatchResult = try await socket.call(T3Wire.Method.dispatchCommand, message)
     }
 
+    // Outside the repo: T3 takes a message that carries on a run only while that run is the thread's last, and one command ID only once.
+    public func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice) async throws -> Bool {
+        try await connect()
+        let message = T3Wire.DispatchMessage(
+            commandId: T3Wire.carryOnID(after: run),
+            threadId: threadID,
+            messageId: T3Wire.carryOnID(after: run),
+            text: text,
+            attachments: (try? await upload(await pictures(sentIn: run, of: threadID))) ?? [],
+            modelSelection: T3Wire.ModelSelection(model),
+            manualContinuationOfRunId: run,
+            createdBy: "agent"
+        )
+        return try await isTaken(message)
+    }
+
+    // Outside the repo: T3 hands a thread's words to the next provider, but never the pictures that came with them.
+    private func pictures(sentIn run: String, of threadID: String) async -> [AgentAttachment] {
+        let sent = await wholeThread(threadID)?.turnItems.compactMap(\.value).filter { $0.isUserMessage && $0.runId == run } ?? []
+        var pictures: [AgentAttachment] = []
+        for file in sent.flatMap({ $0.attachments?.compactMap(\.value) ?? [] }) {
+            guard let type = file.mimeType, T3Wire.imageTypes.contains(type.lowercased()), let data = await picture(attachmentID: file.id) else { continue }
+            pictures.append(AgentAttachment(name: file.name, mimeType: type, data: data))
+        }
+        return pictures
+    }
+
+    // Outside the repo: T3 ends a turn that's going when its thread changes provider.
+    public func switchModel(of threadID: String, toTheOneOf run: String) async throws -> Bool {
+        try await connect()
+        guard let thread = await wholeThread(threadID) else { throw T3Error.connectionLost }
+        guard !thread.isWorking, let had = thread.runs.compactMap(\.value).first(where: { $0.id == run })?.modelSelection?.value else { return false }
+        return try await isTaken(T3Wire.SwitchModel(commandId: Self.newID(), threadId: threadID, modelSelection: had))
+    }
+
+    private func isTaken(_ command: some Encodable & Sendable) async throws -> Bool {
+        do {
+            let _: T3Wire.DispatchResult = try await socket.call(T3Wire.Method.dispatchCommand, command)
+            return true
+        } catch T3Error.rejected {
+            return false
+        }
+    }
+
     private func send(
         _ text: String,
         attachments: [T3Wire.ImageAttachment],

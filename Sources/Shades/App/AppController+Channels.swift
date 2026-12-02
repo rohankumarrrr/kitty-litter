@@ -57,11 +57,11 @@ extension AppController {
     }
 
     func isWithShades(_ thread: AgentThread) -> Bool {
-        inRouterFolder(thread) && !thread.title.hasPrefix(Self.reviewTitle)
+        inRouterFolder(thread.projectPath) && !thread.title.hasPrefix(Self.reviewTitle)
     }
 
-    func inRouterFolder(_ thread: AgentThread) -> Bool {
-        guard let path = thread.projectPath else { return false }
+    func inRouterFolder(_ path: String?) -> Bool {
+        guard let path else { return false }
         if let known = inRouterFolderByPath[path] { return known }
         if knownRouterFolder == nil { knownRouterFolder = routerFolder().map(Self.standardized) }
         guard let folder = knownRouterFolder else { return false }

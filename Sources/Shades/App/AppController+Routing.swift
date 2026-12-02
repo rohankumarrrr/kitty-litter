@@ -336,19 +336,43 @@ extension AppController {
         } ?? false
     }
 
+    func mayLeaveClaude(_ thread: AgentThread) async throws -> Bool {
+        guard !inRouterFolder(thread.projectPath), !watch.isQuick(thread.id), thread.isLiveTest != hidesTestThreads else { return false }
+        var traced = await Self.trace(from: thread.id, backend: backend)
+        if traced == nil {
+            try await backend.connect()
+            traced = await Self.trace(from: thread.id, backend: backend)
+        }
+        guard let traced else { return false }
+        let origins = traced + [ThreadOrigin(title: thread.title, projectPath: thread.projectPath, startedBy: .unknown)]
+        let kittens = loadKittens()
+        guard !origins.contains(where: { inRouterFolder($0.projectPath) }), Self.areClear(origins, of: kittens.filter { !$0.seesScreen }) else { return false }
+        return isForYou(thread.id) || !Self.areClear(origins, of: kittens)
+    }
+
     private nonisolated static func traceIsClear(from threadID: String, of screenless: [Kitten], backend: AgentBackend) async -> Bool {
+        guard let origins = await trace(from: threadID, backend: backend) else { return false }
+        return areClear(origins, of: screenless)
+    }
+
+    private nonisolated static func areClear(_ origins: [ThreadOrigin], of kittens: [Kitten]) -> Bool {
+        !origins.contains { origin in
+            kittens.contains { KittenBoard.belongs(title: origin.title, projectPath: origin.projectPath, to: $0) }
+        }
+    }
+
+    private nonisolated static func trace(from threadID: String, backend: AgentBackend) async -> [ThreadOrigin]? {
         var next = threadID
-        var seen: Set<String> = []
-        while seen.insert(next).inserted {
-            guard let origin = await backend.origin(of: next),
-                  !screenless.contains(where: { KittenBoard.belongs(title: origin.title, projectPath: origin.projectPath, to: $0) })
-            else { return false }
+        var origins: [String: ThreadOrigin] = [:]
+        while origins[next] == nil {
+            guard let origin = await backend.origin(of: next) else { return nil }
+            origins[next] = origin
             switch origin.startedBy {
-            case .person: return true
+            case .person: return Array(origins.values)
             case .thread(let starter): next = starter
-            case .unknown: return false
+            case .unknown: return nil
             }
         }
-        return false
+        return nil
     }
 }

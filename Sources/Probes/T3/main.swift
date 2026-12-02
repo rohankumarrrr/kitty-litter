@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import ImageIO
+import Network
 import ShadesCore
 import ShadesT3
 
@@ -437,11 +438,11 @@ final class ThrowawayServer {
         try FileManager.default.createSymbolicLink(at: bin.appendingPathComponent("t3"), withDestinationURL: tool)
     }
 
-    func start(port: Int) async throws {
+    func start(port: Int, environment: [String: String] = [:]) async throws {
         let process = Process()
         process.executableURL = tool
         process.arguments = ["serve", "--port", String(port), "--host", "127.0.0.1", "--no-browser"]
-        process.environment = ProcessInfo.processInfo.environment.merging(["T3CODE_HOME": home.path]) { $1 }
+        process.environment = ProcessInfo.processInfo.environment.merging(environment.merging(["T3CODE_HOME": home.path]) { $1 }) { $1 }
         process.currentDirectoryURL = home
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
@@ -735,6 +736,138 @@ func probeSteer() async throws {
     }
     for id in threads { try? await backend.archive(threadID: id) }
     say("archived \(threads.count) threads")
+    await backend.signOut()
+    await backend.disconnect()
+}
+
+func probeCarryOn() async throws {
+    let store = MemoryCredentialStore()
+    let backend = makeBackend(credentials: store)
+    try await backend.connect()
+    let claude = ModelChoice(provider: "claudeAgent", model: "claude-haiku-5-5", effort: "low")
+    func listed(_ id: String) async -> AgentThread? { await backend.allThreads()?.first { $0.id == id } }
+    func wait(for id: String, until isThere: (AgentThread) -> Bool) async throws -> AgentThread? {
+        for _ in 0..<600 {
+            if let thread = await listed(id), isThere(thread) { return thread }
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        return nil
+    }
+    func show(_ thread: AgentThread?) async {
+        let shell = await serverJSON("/api/orchestration/shell", credentials: store)
+        let listed = (shell?["threads"] as? [[String: Any]])?.first { $0["id"] as? String == thread?.id }
+        let options = (listed?["modelSelection"] as? [String: Any])?["options"] as? [[String: Any]] ?? []
+        let chosen = options.map { "\($0["id"] ?? "?")=\($0["value"] ?? "?")" }.joined(separator: " ")
+        say("  \(thread?.status.rawValue ?? "gone"), on \(thread?.provider ?? "-") \(thread?.model ?? "-") \(chosen), in \(thread?.runtimeMode?.rawValue ?? "-"), run \(thread?.lastRunID?.suffix(9) ?? "-")")
+    }
+
+    let counting = AgentPrompt(
+        title: "Shades test: carry on",
+        text: "The code word is marmalade-42. Count from 1 to 1500 in words, one number per line. Then say the code word and what colour the picture is.",
+        attachments: [AgentAttachment(name: "square.png", mimeType: "image/png", data: redSquarePNG)],
+        model: claude,
+        runtimeMode: .auto
+    )
+    let started = AsyncStream<String>.makeStream()
+    let first = Task { for try await event in backend.start(counting) { if case let .started(id) = event { started.continuation.yield(id) } } }
+    var threadID: String?
+    for await id in started.stream { threadID = id; break }
+    guard let threadID else { return }
+    say("stop this thread's turn in T3 while it counts: \(threadID)")
+    guard let stopped = try await wait(for: threadID, until: { $0.status == .interrupted }), let run = stopped.lastRunID else { return say("nobody stopped it") }
+    _ = try? await first.value
+    await show(stopped)
+
+    let note = "---\nThis is a test. You were stopped partway. Don't count any more. Reply with only the code word and the colour of the picture you were sent."
+    say("carrying it on twice at once, on \(ModelChoice.fallback.model)")
+    let began = clock.now
+    async let one = backend.carryOn(threadID: threadID, after: run, text: note, on: .fallback)
+    async let two = backend.carryOn(threadID: threadID, after: run, text: note, on: .fallback)
+    say("  T3 took it: \(try await [one, two]), after \(milliseconds(clock.now - began))")
+    await show(try await wait(for: threadID) { !$0.status.isActive && $0.lastRunID != run })
+    for exchange in await backend.exchanges(threadID: threadID) ?? [] {
+        say("  asked \(exchange.ask.map { String($0.prefix(40)) } ?? "-") | replied \(exchange.reply.map { String($0.suffix(60)) } ?? "-") | failed \(exchange.failure ?? "no") | opened \(exchange.opensRun?.suffix(9) ?? "-")")
+    }
+
+    say("back to \(claude.model)")
+    say("  T3 took it: \(try await backend.switchModel(of: threadID, toTheOneOf: run))")
+    await show(await listed(threadID))
+    let (_, reply) = try await runTurn(backend.forward(threadID: threadID, text: "What did you last reply to me, word for word? Nothing else.", attachments: [], behavior: .queue))
+    say("  remembers: \(reply)")
+    await show(try await wait(for: threadID) { !$0.status.isActive })
+    try await backend.archive(threadID: threadID)
+    await backend.signOut()
+    await backend.disconnect()
+}
+
+final class ClaudeOnItsLimit: Sendable {
+    private let listener: NWListener
+
+    init(port: UInt16, resetAt: Date) throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!)
+        listener = try NWListener(using: parameters)
+        let body = #"{"type":"error","error":{"type":"rate_limit_error","message":"This is the probe's stand-in for a usage limit."}}"#
+        let answer = [
+            "HTTP/1.1 429 Too Many Requests", "Content-Type: application/json", "Content-Length: \(body.utf8.count)", "Connection: close", "x-should-retry: false",
+            "anthropic-ratelimit-unified-status: rejected", "anthropic-ratelimit-unified-representative-claim: five_hour",
+            "anthropic-ratelimit-unified-reset: \(Int(resetAt.timeIntervalSince1970))", "", body,
+        ].joined(separator: "\r\n")
+        listener.newConnectionHandler = { connection in
+            connection.start(queue: .global())
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 22) { _, _, _, _ in
+                connection.send(content: Data(answer.utf8), completion: .contentProcessed { _ in connection.cancel() })
+            }
+        }
+        listener.start(queue: .global())
+    }
+
+    func stop() { listener.cancel() }
+}
+
+func probeLimit() async throws {
+    let resetAt = Date().addingTimeInterval(3600)
+    let stub = try ClaudeOnItsLimit(port: 39874, resetAt: resetAt)
+    defer { stub.stop() }
+    let server = try ThrowawayServer()
+    defer { server.remove() }
+    try await server.start(port: 39873, environment: [
+        "ANTHROPIC_BASE_URL": "http://127.0.0.1:39874",
+        "ANTHROPIC_API_KEY": "not-a-real-key",
+        "CLAUDE_CODE_MAX_RETRIES": "0",
+        "CLAUDE_CONFIG_DIR": server.home.appendingPathComponent("claude").path,
+    ])
+    say("throwaway server up, with a Claude that only ever says it's on its limit")
+    let backend = T3Backend(home: server.home, credentials: MemoryCredentialStore(), label: "Shades probe", sessionTTL: "1h", renewBefore: 0)
+    try await backend.connect()
+
+    let claude = ModelChoice(provider: "claudeAgent", model: "claude-haiku-5-5", effort: "low")
+    var threadID = ""
+    for try await event in backend.start(AgentPrompt(title: "Shades test: limit", text: "Reply with only the word meow.", model: claude, runtimeMode: .auto)) {
+        switch event {
+        case let .started(id): threadID = id
+        case let .usageLimited(message, reset): say("  limited: \(message), back \(reset.map { "in \(Int($0.timeIntervalSinceNow / 60)) minutes" } ?? "at no time given")")
+        case let .failed(message): say("  failed, but not on a limit: \(message)")
+        case let .finished(text): say("  finished: \(text)")
+        case .text, .needsApproval: break
+        }
+    }
+    func listed() async -> AgentThread? { await backend.allThreads()?.first { $0.id == threadID } }
+    guard let stopped = await listed(), let run = stopped.lastRunID else { return }
+    var limit = ClaudeUsageLimit()
+    limit.noteThreads([stopped], now: Date())
+    say("  the list says \(stopped.status.rawValue), stopped by its limit: \(stopped.stoppedByUsageLimit), and the app would carry it on: \(!limit.takeStoppedWork(in: [stopped], at: Date()).isEmpty)")
+
+    let note = "---\nThis is a test. Do what you were asked."
+    say("carrying it on, on \(sol.model)")
+    say("  T3 took it: \(try await backend.carryOn(threadID: threadID, after: run, text: note, on: sol))")
+    var next = await listed()
+    for _ in 0..<240 where next?.status.isActive != false || next?.lastRunID == run {
+        try await Task.sleep(for: .milliseconds(500))
+        next = await listed()
+    }
+    say("  \(next?.status.rawValue ?? "gone"), on \(next?.provider ?? "-"), reply: \(await backend.finalReport(threadID: threadID) ?? "none")")
+    say("  asked again after that run, T3 took it: \(try await backend.carryOn(threadID: threadID, after: next?.lastRunID ?? "", text: note, on: sol))")
     await backend.signOut()
     await backend.disconnect()
 }
@@ -1085,6 +1218,8 @@ let probes: [String: () async throws -> Void] = [
     "router": probeRouter,
     "sort": probeSort,
     "search": probeSearch,
+    "carry-on": probeCarryOn,
+    "limit": probeLimit,
     "routines": probeRoutines,
     "server": probeServer,
     "picture": probePicture,
