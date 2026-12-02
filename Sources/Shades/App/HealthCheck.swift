@@ -43,6 +43,7 @@ struct HealthFacts: Equatable {
     var kittensCheck = KittensCheck.found([])
     var claudeFallback: ClaudeFallbackStatus?
     var server: ServerHealth?
+    var serverGetsScreen = false
     var frontDoorProblem: FrontDoorProblem?
     var frontDoorProjectTrouble: String?
     var inboxSaves = true
@@ -185,7 +186,7 @@ enum HealthCheck {
         results += facts.doingGaps.map(\.finding)
         if let finding = kittensCheckFinding(facts.kittensCheck) { results.append(finding) }
         if let fallback = facts.claudeFallback { results.append(claudeFallbackFinding(fallback)) }
-        if let server = facts.server { results.append(serverFinding(server)) }
+        if let server = facts.server { results.append(serverFinding(server, getsScreen: facts.serverGetsScreen)) }
         if facts.lockdownKittenGone {
             results.append(HealthFinding(
                 check: "lockdown",
@@ -300,7 +301,9 @@ enum HealthCheck {
 
     static let server = "server"
 
-    private static func serverFinding(_ health: ServerHealth) -> HealthFinding {
+    static let serverGetsScreen = " Your screen goes there with what you ask a kitten that runs there, and T3 Code keeps those pictures on it."
+
+    private static func serverFinding(_ health: ServerHealth, getsScreen: Bool) -> HealthFinding {
         switch health {
         case .signedIn(let until?, false):
             let when = until.formatted(date: .abbreviated, time: .shortened)
@@ -313,7 +316,7 @@ enum HealthCheck {
             )
         case .signedIn(let until, _):
             let ends = until.map { " My sign-in there ends \($0.formatted(date: .abbreviated, time: .shortened)), and I renew it a week before." } ?? ""
-            return HealthFinding(check: server, ok: true, advice: true, note: "Your server answers, and I'm signed in to it.\(ends)")
+            return HealthFinding(check: server, ok: true, advice: true, note: "Your server answers, and I'm signed in to it.\(ends)\(getsScreen ? serverGetsScreen : "")")
         case .outOfReach(let why):
             return HealthFinding(
                 check: server,

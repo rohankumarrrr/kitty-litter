@@ -32,6 +32,7 @@ And the rest:
 shades --picture photo.jpg                        # keeps a small copy of your picture in the app's folder, then quits
 shades --server https://box.example.ts.net <environment id> box   # keeps your server's address, T3 environment ID and ssh name in settings.json, then quits
 shades --server off                               # takes it out again, then quits
+shades --server-screen on                         # lets your screen go to your server with asks to kittens that run there. `off` takes it back
 shades --draw-icon assets                         # draws AppIcon.icns into a folder from the app's own drawing, then quits
 shades --demo --no-script --commands steps.txt    # drives the demo from a file of its commands, one a line, such as `wait 2` or `draw out`
 shades --demo --show                              # shows the demo on your screen, with its menu bar item, for a person to watch

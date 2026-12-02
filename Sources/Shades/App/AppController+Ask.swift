@@ -432,10 +432,7 @@ extension AppController {
     }
 
     func attachments(for snapshot: ScreenSnapshot?) -> [AgentAttachment] {
-        guard let snapshot, !snapshot.isPrivate else { return [] }
-        if snapshot.isDropped { return snapshot.pictures }
-        guard let jpeg = snapshot.screenshotJPEG else { return [] }
-        return [AgentAttachment(name: "screen.jpg", mimeType: "image/jpeg", data: jpeg)]
+        snapshot?.attachments ?? []
     }
 
     enum Errand {

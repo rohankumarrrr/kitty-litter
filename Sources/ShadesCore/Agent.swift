@@ -242,12 +242,13 @@ public struct AgentThread: Identifiable, Sendable, Hashable {
     public var lastWordsFromYouAt: Date?
     public var lastMessageAt: Date?
     public var machine = Machine.mac
+    public var mayBeSentScreen = true
     public var isClaude: Bool {
         if let provider { return provider == "claudeAgent" }
         return model.lowercased().hasPrefix("claude")
     }
     public var isWorking: Bool { status.isActive && !turnEnded }
-    public var takesScreen: Bool { machine == .mac && runtimeMode?.takesScreen(on: provider ?? ModelChoice.frontier.provider) == true }
+    public var takesScreen: Bool { mayBeSentScreen && runtimeMode?.takesScreen(on: provider ?? ModelChoice.frontier.provider) == true }
     public var isLiveTest: Bool { Self.isLiveTest(title: title) }
     public static func isLiveTest(title: String) -> Bool { title.hasPrefix("Shades test:") }
     public var wasSeenInT3: Bool {
@@ -449,16 +450,27 @@ public protocol AgentBackend: AnyObject, Sendable {
     func scheduledTasks() async -> [ScheduledTask]?
 }
 
-public struct WordsOnlyPrompt: Sendable, Equatable {
+public struct ServerPrompt: Sendable, Equatable {
     public let text: String
+    public let attachments: [AgentAttachment]
     public let model: ModelChoice
     public let runtimeMode: RuntimeMode
     public let projectID: String
 
     public init(for kitten: Kitten, words: String, correction: Bool, model: ModelChoice, runtimeMode: RuntimeMode, projectID: String) {
         text = Prompts.forKitten(kitten, words: words, snapshot: nil, screenshotPath: nil, screenLeftOut: false, correction: correction)
+        attachments = []
         self.model = model
         self.runtimeMode = runtimeMode
+        self.projectID = projectID
+    }
+
+    public init?(for kitten: Kitten, words: String, screen: ScreenSnapshot, correction: Bool, model: ModelChoice, frontierMode: RuntimeMode, projectID: String) {
+        guard kitten.seesScreen else { return nil }
+        text = Prompts.forKitten(kitten, words: words, snapshot: screen, screenshotPath: nil, screenLeftOut: false, correction: correction)
+        attachments = screen.attachments
+        self.model = model
+        runtimeMode = frontierMode.carrying(screen: true).held(on: model.provider)
         self.projectID = projectID
     }
 }
@@ -467,7 +479,7 @@ public protocol ServerBackend: AnyObject, Sendable {
     func signedInUntil(tryingAgain: Bool) async throws -> Date?
     func projectID(forRepository repository: String) async throws -> String?
     func folder(forRepository repository: String) async throws -> String?
-    func start(_ prompt: WordsOnlyPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error>
+    func start(_ prompt: ServerPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error>
 }
 
 public extension AgentBackend {

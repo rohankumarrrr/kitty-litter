@@ -19,7 +19,7 @@ final class ServerHealthTests: XCTestCase {
 
         func projectID(forRepository repository: String) async throws -> String? { nil }
         func folder(forRepository repository: String) async throws -> String? { nil }
-        func start(_ prompt: WordsOnlyPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> { AsyncThrowingStream { $0.finish() } }
+        func start(_ prompt: ServerPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> { AsyncThrowingStream { $0.finish() } }
     }
 
     private var server: FakeServer!
@@ -80,6 +80,13 @@ final class ServerHealthTests: XCTestCase {
         XCTAssertTrue(found.advice)
         XCTAssertEqual(found.note, "Your server answers, and I'm signed in to it. My sign-in there ends \(ends.formatted(date: .abbreviated, time: .shortened)), and I renew it a week before.")
         XCTAssertNil(found.problem)
+    }
+
+    func testItSaysSoWhileYourScreenGoesToTheServer() {
+        let quiet = HealthCheck.findings(from: HealthFacts(server: .signedIn(until: nil, renews: true)))
+        let sending = HealthCheck.findings(from: HealthFacts(server: .signedIn(until: nil, renews: true), serverGetsScreen: true))
+        XCTAssertEqual(finding(in: quiet)?.note, "Your server answers, and I'm signed in to it.")
+        XCTAssertEqual(finding(in: sending)?.note, "Your server answers, and I'm signed in to it. Your screen goes there with what you ask a kitten that runs there, and T3 Code keeps those pictures on it.")
     }
 
     func testAServerOutOfReachIsAdviceThatNeverMakesTheReportNotOk() async throws {

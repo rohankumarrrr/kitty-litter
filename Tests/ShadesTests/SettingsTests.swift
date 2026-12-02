@@ -62,6 +62,23 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(read, changed)
     }
 
+    func testSendingYourScreenToTheServerIsOffUntilYouTurnItOnAndSettingTheServerAgainKeepsYourChoice() throws {
+        let file = try settingsFolder().appendingPathComponent("settings.json")
+        XCTAssertThrowsError(try DevFlags.keepServerScreen("on", in: file), "there's no server to send it to")
+        _ = try DevFlags.keepServer(["https://box.example.ts.net", "e-1", "box"], in: file)
+        XCTAssertEqual(Settings.load(from: file).server?.sendsScreen, false)
+        let saved = #"{"server": {"address": "https://box.example.ts.net", "environmentID": "e-1", "signInHost": "box"}}"#
+        XCTAssertEqual(try JSONDecoder().decode(Settings.self, from: Data(saved.utf8)).server?.sendsScreen, false, "a server saved before this never sends it")
+
+        XCTAssertThrowsError(try DevFlags.keepServerScreen("yes", in: file))
+        _ = try DevFlags.keepServerScreen("on", in: file)
+        XCTAssertEqual(Settings.load(from: file).server?.sendsScreen, true)
+        _ = try DevFlags.keepServer(["https://box.example.ts.net", "e-2", "box"], in: file)
+        XCTAssertEqual(Settings.load(from: file).server?.sendsScreen, true)
+        _ = try DevFlags.keepServerScreen("off", in: file)
+        XCTAssertEqual(Settings.load(from: file).server?.sendsScreen, false)
+    }
+
     func testAServerThatCantBeReadLeavesTheRestOfTheSettingsAsTheyWere() throws {
         let saved = #"{"phone": true, "server": {"address": "not an address", "environmentID": 7}}"#
         let read = try JSONDecoder().decode(Settings.self, from: Data(saved.utf8))

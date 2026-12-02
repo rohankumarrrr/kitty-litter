@@ -76,7 +76,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         self.socket = socket
         scratchRoot = machine.scratchRoot
         hub = T3ThreadHub(socket: socket, scratchRoot: machine.scratchRoot)
-        uploads = URLSession(configuration: .ephemeral)
+        uploads = URLSession(configuration: .ephemeral, delegate: StaysAtTheOrigin(), delegateQueue: nil)
         self.openLink = openLink
     }
 
@@ -313,8 +313,8 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         T3Project.onlyProject(in: try await projects(), forRepository: repository)?.id
     }
 
-    public func start(_ prompt: WordsOnlyPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> {
-        start(AgentPrompt(text: prompt.text, model: prompt.model, runtimeMode: prompt.runtimeMode, projectID: prompt.projectID))
+    public func start(_ prompt: ServerPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> {
+        start(AgentPrompt(text: prompt.text, attachments: prompt.attachments, model: prompt.model, runtimeMode: prompt.runtimeMode, projectID: prompt.projectID))
     }
 
     public func addProject(atPath path: String, title: String) async throws -> String {

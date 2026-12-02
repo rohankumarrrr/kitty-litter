@@ -17,15 +17,23 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
 
     private let mac: AgentBackend
     private let server: ServerSide
+    private let sendsScreen: Bool
+    private var modes: [String: RuntimeMode] = [:]
     private let lock = NSLock()
     private var onServer: Set<String> = []
     private var everyThreadThere: [AgentThread] = []
     private var isAskingTheServer = false
     private var pathsHere: [String: String] = [:]
 
-    init(mac: AgentBackend, server: ServerSide) {
+    init(mac: AgentBackend, server: ServerSide, sendsScreen: Bool = false) {
         self.mac = mac
         self.server = server
+        self.sendsScreen = sendsScreen
+    }
+
+    private func mayGo(to threadID: String, text: String, attachments: [AgentAttachment]) -> Bool {
+        if attachments.isEmpty, Prompts.withoutScreenBlocks(text) == text { return true }
+        return sendsScreen && lock.withLock { modes[threadID] }?.takesScreen == true
     }
 
     private func isOnServer(_ threadID: String) -> Bool {
@@ -40,10 +48,14 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
         var here: [AgentThread] = []
         for var thread in threads {
             thread.machine = .server
+            thread.mayBeSentScreen = sendsScreen
             if let path = thread.projectPath { thread.projectPath = await pathHere(forServerPath: path) ?? path }
             here.append(thread)
         }
-        lock.withLock { onServer.formUnion(here.map(\.id)) }
+        lock.withLock {
+            onServer.formUnion(here.map(\.id))
+            for thread in here { modes[thread.id] = thread.runtimeMode }
+        }
         return here
     }
 
@@ -80,7 +92,7 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
         _ send: (AgentBackend) -> AsyncThrowingStream<AgentReplyEvent, Error>
     ) -> AsyncThrowingStream<AgentReplyEvent, Error> {
         guard isOnServer(threadID) else { return send(mac) }
-        guard attachments.isEmpty, Prompts.withoutScreenBlocks(text) == text else {
+        guard mayGo(to: threadID, text: text, attachments: attachments) else {
             return AsyncThrowingStream { $0.finish(throwing: ScreenStaysOnThisMac()) }
         }
         let sent = send(server)
@@ -101,7 +113,7 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
 
     func start(_ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> { mac.start(prompt) }
 
-    func start(_ prompt: WordsOnlyPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> {
+    func start(_ prompt: ServerPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> {
         let started = server.start(prompt)
         return AsyncThrowingStream { continuation in
             let passing = Task { [weak self] in
@@ -134,7 +146,7 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
     }
 
     func deliver(threadID: String, text: String) async throws {
-        guard !isOnServer(threadID) || Prompts.withoutScreenBlocks(text) == text else { throw ScreenStaysOnThisMac() }
+        guard !isOnServer(threadID) || mayGo(to: threadID, text: text, attachments: []) else { throw ScreenStaysOnThisMac() }
         try await onTheServer(threadID) { try await $0.deliver(threadID: threadID, text: text) }
     }
 

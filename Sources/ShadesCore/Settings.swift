@@ -24,11 +24,25 @@ public struct Server: Codable, Sendable, Equatable {
     public var address: URL
     public var environmentID: String
     public var signInHost: String
+    public var sendsScreen: Bool
 
-    public init(address: URL, environmentID: String, signInHost: String) {
+    public init(address: URL, environmentID: String, signInHost: String, sendsScreen: Bool = false) {
         self.address = address
         self.environmentID = environmentID
         self.signInHost = signInHost
+        self.sendsScreen = sendsScreen
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case address, environmentID, signInHost, sendsScreen
+    }
+
+    public init(from decoder: Decoder) throws {
+        let saved = try decoder.container(keyedBy: CodingKeys.self)
+        address = try saved.decode(URL.self, forKey: .address)
+        environmentID = try saved.decode(String.self, forKey: .environmentID)
+        signInHost = try saved.decode(String.self, forKey: .signInHost)
+        sendsScreen = (try? saved.decodeIfPresent(Bool.self, forKey: .sendsScreen)) ?? false
     }
 }
 

@@ -172,7 +172,8 @@ extension AppController {
                 tell(CatWords.notSetUp(kitten), as: errand)
                 return
             }
-            let place = seesScreen && shared == nil ? await serverPlace(for: kitten, words: words, correction: errand != .work) : .thisMac
+            let mayStartThere = seesScreen && (shared == nil || settings.server?.sendsScreen == true)
+            let place = mayStartThere ? await serverPlace(for: kitten, words: words, correction: errand != .work, screen: shared) : .thisMac
             startFrontier(
                 title: nil,
                 text: Prompts.forKitten(
@@ -198,7 +199,7 @@ extension AppController {
 
     enum Place: Equatable {
         case thisMac
-        case server(WordsOnlyPrompt)
+        case server(ServerPrompt)
         case thisMacWithServerOutOfReach
     }
 
@@ -207,8 +208,8 @@ extension AppController {
         var kittensFolder: String?
     }
 
-    func serverPlace(for kitten: Kitten, words: String, correction: Bool) async -> Place {
-        guard let server, kitten.runsOn == .server, activeClaudeFallback == nil,
+    func serverPlace(for kitten: Kitten, words: String, correction: Bool, screen: ScreenSnapshot? = nil) async -> Place {
+        guard let server, kitten.runsOn == .server, activeClaudeFallback == nil, screen == nil || settings.server?.sendsScreen == true,
               let workedIn = await backend.repository(atPath: kitten.workspace)
         else { return .thisMac }
         let worksElsewhere = kitten.workspace != kitten.folder
@@ -229,14 +230,26 @@ extension AppController {
         case .success(let there?):
             var kittenThere = kitten
             if let folder = there.kittensFolder { kittenThere.folder = folder }
-            return .server(WordsOnlyPrompt(
+            guard let screen else {
+                return .server(ServerPrompt(
+                    for: kittenThere,
+                    words: words,
+                    correction: correction,
+                    model: settings.frontierModel,
+                    runtimeMode: frontierMode(carrying: nil),
+                    projectID: there.projectID
+                ))
+            }
+            let withScreen = ServerPrompt(
                 for: kittenThere,
                 words: words,
+                screen: screen,
                 correction: correction,
                 model: settings.frontierModel,
-                runtimeMode: frontierMode(carrying: nil),
+                frontierMode: frontierMode(carrying: screen),
                 projectID: there.projectID
-            ))
+            )
+            return withScreen.map(Place.server) ?? .thisMac
         case .success(nil):
             return .thisMac
         case .failure, nil:
@@ -326,7 +339,7 @@ extension AppController {
             let text = Prompts.forwarded(
                 words: words,
                 snapshot: shared,
-                screenshotPath: saveScreenshot(of: shared),
+                screenshotPath: thread.machine == .server ? nil : saveScreenshot(of: shared),
                 screenLeftOut: !seesScreen && snapshot != nil,
                 correction: correction
             )

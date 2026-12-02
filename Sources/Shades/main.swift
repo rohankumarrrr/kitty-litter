@@ -7,6 +7,7 @@ import ShadesVoice
 MainActor.assumeIsolated {
     Launch.began = .now()
     if let server = DevFlags.serverWords { DevFlags.saveServer(server) }
+    if let word = DevFlags.serverScreenWord { DevFlags.saveServerScreen(word) }
     let app = NSApplication.shared
     app.appearance = NSAppearance(named: .darkAqua)
 
@@ -52,7 +53,7 @@ MainActor.assumeIsolated {
         }
         let real = AppController(
             dependencies: AppDependencies(
-                backend: server.map { BothMachines(mac: backend, server: $0) } ?? backend,
+                backend: server.map { BothMachines(mac: backend, server: $0, sendsScreen: settings.server?.sendsScreen == true) } ?? backend,
                 server: server,
                 runSync: { await SyncCommand.run($0) },
                 context: context,

@@ -92,6 +92,28 @@ final class BothMachinesTests: XCTestCase {
         XCTAssertEqual(toTheMac, "sent", "a thread on this Mac takes it as before")
     }
 
+    func testWithYourScreenTurnedOnItFollowsAServerThreadOnlyInAModeThatTakesIt() async {
+        both = BothMachines(mac: mac, server: server, sendsScreen: true)
+        var lists = both.watchThreads().makeAsyncIterator()
+        let showing = Task { [mac, server] in
+            await until { mac!.isWatched && server!.isWatched }
+            mac!.show([])
+            server!.show([thread("careful", at: "/home/someone/kittens/steve", mode: .auto), thread("free", at: "/home/someone/kittens/steve", mode: .fullAccess)])
+        }
+        var latest: [AgentThread] = []
+        while latest.count < 2, let next = await lists.next() { latest = next }
+        await showing.value
+        XCTAssertEqual(latest.first { $0.id == "careful" }?.takesScreen, true)
+        XCTAssertEqual(latest.first { $0.id == "free" }?.takesScreen, false, "full access never gets your screen, there either")
+
+        let picture = AgentAttachment(name: "screen.jpg", mimeType: "image/jpeg", data: Data("Picture-5ad1".utf8))
+        let toCareful = await outcome(of: both.forward(threadID: "careful", text: "this one", attachments: [picture], behavior: .queue))
+        let toFree = await outcome(of: both.forward(threadID: "free", text: "this one", attachments: [picture], behavior: .queue))
+        XCTAssertEqual(toCareful, "sent")
+        XCTAssertEqual(toFree, CatWords.screenStaysOnThisMac)
+        XCTAssertEqual(sent(to: server), ["careful"])
+    }
+
     func testAReplyToAThreadOnAServerThatsDownSaysSoAndGoesNowhere() async {
         _ = await listed()
         server.forwardError = URLError(.cannotConnectToHost)
@@ -118,7 +140,7 @@ final class BothMachinesTests: XCTestCase {
     }
 
     func testAThreadJustStartedOnTheServerIsRepliedToThereBeforeAnyListNamesIt() async {
-        let prompt = WordsOnlyPrompt(for: steve, words: "tailor my resume", correction: false, model: .frontier, runtimeMode: .auto, projectID: "server-steve")
+        let prompt = ServerPrompt(for: steve, words: "tailor my resume", correction: false, model: .frontier, runtimeMode: .auto, projectID: "server-steve")
         var started: String?
         do {
             for try await event in both.start(prompt) {

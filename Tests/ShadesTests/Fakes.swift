@@ -622,7 +622,7 @@ private extension NSLock {
 
 final class FakeServerBackend: ServerBackend, @unchecked Sendable {
     private let lock = NSLock()
-    private var _started: [WordsOnlyPrompt] = []
+    private var _started: [ServerPrompt] = []
     private var _lookups = 0
     var projects: [String: String] = [:]
     var folders: [String: String] = [:]
@@ -634,7 +634,7 @@ final class FakeServerBackend: ServerBackend, @unchecked Sendable {
     var reply = AgentReplyEvent.finished(fullText: "Done.")
     private let never = AsyncStream<Void>.makeStream()
 
-    var started: [WordsOnlyPrompt] { lock.withLock { _started } }
+    var started: [ServerPrompt] { lock.withLock { _started } }
     var lookups: Int { lock.withLock { _lookups } }
 
     func signedInUntil(tryingAgain: Bool) async throws -> Date? {
@@ -655,7 +655,7 @@ final class FakeServerBackend: ServerBackend, @unchecked Sendable {
         return folders[repository]
     }
 
-    func start(_ prompt: WordsOnlyPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> {
+    func start(_ prompt: ServerPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> {
         let count = lock.withLock { () -> Int in
             _started.append(prompt)
             return _started.count
@@ -687,7 +687,7 @@ extension FakeBackend: ServerBackend {
         repositories.first { $0.value == repository }?.key
     }
 
-    func start(_ prompt: WordsOnlyPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> {
+    func start(_ prompt: ServerPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> {
         start(AgentPrompt(text: prompt.text, model: prompt.model, runtimeMode: prompt.runtimeMode, projectID: prompt.projectID))
     }
 }

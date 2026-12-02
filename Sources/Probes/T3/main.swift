@@ -1036,10 +1036,15 @@ func probeServerLaunch() async throws {
     let here = makeBackend()
     let there = T3Backend(server: server, credentials: MemoryCredentialStore(), label: "Shades probe", sessionTTL: "1h", renewBefore: 0)
     do {
-        let mine = try await here.projects().filter { $0.repository != nil }
+        var mine: [T3Project] = []
         var matched: [(project: T3Project, there: String)] = []
-        for project in mine {
-            if let repository = project.repository, let id = try await there.projectID(forRepository: repository) { matched.append((project, id)) }
+        // Outside the repo: T3 names each project's repository in a second list, a moment after the first.
+        for _ in 0..<50 where matched.isEmpty {
+            mine = try await here.projects().filter { $0.repository != nil }
+            for project in mine {
+                if let repository = project.repository, let id = try await there.projectID(forRepository: repository) { matched.append((project, id)) }
+            }
+            if matched.isEmpty { try await Task.sleep(for: .milliseconds(100)) }
         }
         say("\(mine.count) projects here have a repository, and \(matched.count) of them have exactly one project on the server")
         guard let first = matched.first else {
@@ -1049,7 +1054,7 @@ func probeServerLaunch() async throws {
             return
         }
         let kitten = Kitten(name: "Probe", role: "Testing", covers: "nothing", folder: first.project.path)
-        let words = WordsOnlyPrompt(
+        let words = ServerPrompt(
             for: kitten,
             words: "Shades test: reply with only the word ok, and do nothing else.",
             correction: false,
@@ -1058,6 +1063,20 @@ func probeServerLaunch() async throws {
             projectID: first.there
         )
         let turn = try await runTurn(there.start(words))
+        let madeUp = ScreenSnapshot(appName: "Probe", screenshotJPEG: noisyJPEG())
+        if let withPicture = ServerPrompt(
+            for: kitten,
+            words: "Shades test: reply with only the word ok, and do nothing else.",
+            screen: madeUp,
+            correction: false,
+            model: ModelChoice(provider: "claudeAgent", model: "claude-haiku-5-5", effort: "low"),
+            frontierMode: .fullAccess,
+            projectID: first.there
+        ) {
+            say("with a made-up picture of \(withPicture.attachments.first?.data.count ?? 0) bytes, in \(withPicture.runtimeMode.rawValue):")
+            let pictured = try await runTurn(there.start(withPicture))
+            try await there.archive(threadID: pictured.threadID)
+        }
         let listedHere = await here.allThreads()?.contains { $0.id == turn.threadID } ?? false
         let listedThere = await there.allThreads()?.contains { $0.id == turn.threadID } ?? false
         say("the thread is listed on the server: \(listedThere), and on this Mac: \(listedHere)")
