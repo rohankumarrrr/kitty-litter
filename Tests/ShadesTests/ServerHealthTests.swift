@@ -123,10 +123,10 @@ final class ServerHealthTests: XCTestCase {
         server.answer = .failure(CocoaError(.fileNoSuchFile))
         let controller = controller(server: server)
         controller.checkMyselfPressed()
-        await controller.healthTask?.value
-        await controller.serverCheck?.value
-        guard case .notice(let caption, let text, _, _)? = stage.bubble else { return XCTFail("no notice") }
-        XCTAssertEqual(caption, CatWords.selfCheckCaption)
-        XCTAssertTrue(text.contains("I can't use your server right now"))
+        let said = await until {
+            guard case .notice(CatWords.selfCheckCaption, let text, _, _)? = self.stage.bubble else { return false }
+            return text.contains("I can't use your server right now")
+        }
+        XCTAssertTrue(said, "\(String(describing: stage.bubble))")
     }
 }

@@ -129,13 +129,15 @@ extension AppController {
         for kitten in kittens {
             if await backend.projectID(atPath: kitten.workspace) == nil { answers.kittensNotInT3.append(kitten) }
         }
-        answers.routinesT3CanLose = await routinesT3CanLose(of: kittens)
-        answers.doingGaps = DoingGaps.found(for: kittens, backlogs: readPriorities(kittens).backlogs, threads: latestThreads, schedules: await backend.scheduledTasks())
+        let schedules = await backend.scheduledTasks()
+        answers.routinesT3CanLose = await routinesT3CanLose(of: kittens, among: schedules ?? [])
+        answers.doingGaps = DoingGaps.found(for: kittens, backlogs: readPriorities(kittens).backlogs, threads: latestThreads, schedules: schedules)
         return answers
     }
 
-    private func routinesT3CanLose(of kittens: [Kitten]) async -> [KittenRoutines] {
-        guard let tasks = await backend.scheduledTasks()?.filter(\.canBeLost), !tasks.isEmpty else { return [] }
+    private func routinesT3CanLose(of kittens: [Kitten], among schedules: [ScheduledTask]) async -> [KittenRoutines] {
+        let tasks = schedules.filter(\.canBeLost)
+        guard !tasks.isEmpty else { return [] }
         var found: [KittenRoutines] = []
         for kitten in kittens {
             var projects: Set<String> = []
