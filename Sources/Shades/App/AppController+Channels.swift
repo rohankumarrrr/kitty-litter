@@ -286,14 +286,20 @@ extension AppController {
             runtimeMode: settings.quickMode,
             projectID: projectID
         )
-        var turn: (reading: ReplyHoldback.Reading, threadID: String)?
-        if let current { turn = await routerTurn(backend.followUp(threadID: current, prompt), echoID: echoID) }
-        let isFresh = turn == nil
-        if turn == nil {
+        var outcome: RouterTurnOutcome = .failed
+        if let current { outcome = await routerTurn(backend.followUp(threadID: current, prompt), echoID: echoID) }
+        var isFresh = false
+        if case .failed = outcome {
+            isFresh = true
             if file == nil { messagesQuick.reset() }
-            turn = await routerTurn(backend.start(prompt), joins: file == nil, echoID: echoID)
+            outcome = await routerTurn(backend.start(prompt), joins: file == nil, echoID: echoID)
         }
-        guard let (reading, threadID) = turn else {
+        if case let .usageLimited(message, resetAt) = outcome {
+            guard model.isClaude else { return notSent(message) }
+            noteClaudeUsageLimit(resetAt: resetAt, message: message)
+            return notSent(claudeLimit.resetAt.map(CatWords.claudeIsOut) ?? message)
+        }
+        guard case let .finished(reading, threadID) = outcome else {
             notSent(CatWords.noReply)
             return
         }
@@ -384,7 +390,13 @@ extension AppController {
         })
     }
 
-    private func routerTurn(_ stream: AsyncThrowingStream<AgentReplyEvent, Error>, joins: Bool = true, echoID: String) async -> (reading: ReplyHoldback.Reading, threadID: String)? {
+    private enum RouterTurnOutcome {
+        case finished(ReplyHoldback.Reading, threadID: String)
+        case usageLimited(message: String, resetAt: Date?)
+        case failed
+    }
+
+    private func routerTurn(_ stream: AsyncThrowingStream<AgentReplyEvent, Error>, joins: Bool = true, echoID: String) async -> RouterTurnOutcome {
         var holdback = ReplyHoldback()
         var fullText: String?
         var thread: String?
@@ -405,16 +417,19 @@ extension AppController {
                 case .finished(let text):
                     runEnded(asking: raised)
                     fullText = text
+                case .usageLimited(let message, let resetAt):
+                    runEnded(asking: raised)
+                    return .usageLimited(message: message, resetAt: resetAt)
                 case .failed:
                     runEnded(asking: raised)
-                    return nil
+                    return .failed
                 }
             }
         } catch {
-            if fullText == nil { return nil }
+            if fullText == nil { return .failed }
         }
-        guard let thread else { return nil }
-        return (holdback.read(fullText: fullText), thread)
+        guard let thread else { return .failed }
+        return .finished(holdback.read(fullText: fullText), threadID: thread)
     }
 
     private func catSays(_ text: String, thread: String? = nil) {

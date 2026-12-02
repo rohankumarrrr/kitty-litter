@@ -25,6 +25,12 @@ enum CatWords {
     static let cantPoint = "I couldn't find it on screen to point at."
     static let approvalFailed = "That answer didn't go through. It's still waiting."
     static let frontDoorNoFolder = "I can't get the folder I answer from ready, so I can't take questions. Choose Check Myself from my menu."
+    static func claudeIsOut(until reset: Date) -> String {
+        "Claude's out until \(reset.formatted(date: .abbreviated, time: .shortened)), and I need it to answer or pass things on. You can still message a kitten yourself."
+    }
+    static func waitsForClaude(_ name: String, until reset: Date) -> String {
+        "\(name) only works on Claude, and Claude's out until \(reset.formatted(date: .abbreviated, time: .shortened)). Send it again then."
+    }
     static let frontDoorNotClaude = "My front door model isn't Claude, so nothing would stop it passing your screen on. Pick a Claude one in my settings."
 
     static let setUp = "Turn those on in System Settings, then choose Restart from my menu."
@@ -476,6 +482,9 @@ enum ModelNames {
         if first == "gpt", parts.count > 1 {
             let rest = parts.dropFirst(2).map(\.capitalized).joined(separator: " ")
             return "GPT-\(parts[1])" + (rest.isEmpty ? "" : " \(rest)")
+        }
+        if first == "gemini", parts.count > 1 {
+            return parts.map(\.capitalized).joined(separator: " ")
         }
         return model
     }

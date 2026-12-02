@@ -295,7 +295,7 @@ extension AppController {
                     try? await backend.respond(to: request, with: .decline)
                 case .finished(let fullText):
                     text = fullText
-                case .text, .failed:
+                case .text, .failed, .usageLimited:
                     break
                 }
             }

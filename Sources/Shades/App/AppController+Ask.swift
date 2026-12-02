@@ -112,6 +112,7 @@ extension AppController {
     enum TurnEnd {
         case finished
         case failed(message: String?, error: Error?, sawText: Bool)
+        case usageLimited(message: String, resetAt: Date?)
     }
 
     func runQuickTurn(_ question: String, snapshot: ScreenSnapshot?, generation: Int) async {
@@ -185,11 +186,25 @@ extension AppController {
             end = await consume(start(), turn: turn)
         }
 
+        if case let .usageLimited(message, resetAt) = end, model.isClaude {
+            noteClaudeUsageLimit(resetAt: resetAt, message: message)
+        }
         quickTurnFailed(end, generation: generation)
     }
 
     private func quickTurnFailed(_ end: TurnEnd, generation: Int) {
-        guard case .failed(let message, let error, _) = end else { return }
+        let message: String?
+        let error: Error?
+        switch end {
+        case .finished:
+            return
+        case .failed(let text, let failure, _):
+            message = text
+            error = failure
+        case .usageLimited(let text, _):
+            message = claudeLimit.resetAt.map(CatWords.claudeIsOut) ?? text
+            error = nil
+        }
         guard generation == replyGeneration else {
             if !takenBack.contains(generation) {
                 post(caption: CatWords.earlierMessageCaption, text: CatWords.earlierMessageFailed, threadID: nil)
@@ -232,6 +247,9 @@ extension AppController {
                     finished = true
                     runEnded(asking: raised)
                     finish(holdback.read(fullText: fullText), turn: turn, thread: thread)
+                case .usageLimited(let message, let resetAt):
+                    runEnded(asking: raised)
+                    return .usageLimited(message: message, resetAt: resetAt)
                 case .failed(let message):
                     runEnded(asking: raised)
                     return .failed(message: message, error: nil, sawText: !holdback.text.isEmpty)
@@ -378,7 +396,7 @@ extension AppController {
         }
     }
 
-    var frontierName: String { ModelNames.friendly(settings.frontierModel) }
+    var frontierName: String { ModelNames.friendly(frontierModel(keptOffScreen: false)) }
 
     func frontierMode(carrying snapshot: ScreenSnapshot?) -> RuntimeMode {
         settings.frontierMode.carrying(screen: carriesScreen(snapshot))
@@ -444,19 +462,21 @@ extension AppController {
         youPicked: Bool = false,
         missesScreen: Bool = false,
         asked: Int? = nil,
+        keptOffScreen: Bool = false,
         onStarted: ((Landing) -> Void)? = nil
     ) {
-        let name = name ?? frontierName
+        let model = frontierModel(keptOffScreen: keptOffScreen)
+        let displayName = name ?? ModelNames.friendly(model)
         let asked = asked ?? questionsAsked
         let prompt = AgentPrompt(
             title: title.map { String($0.prefix(80)) },
             text: text,
             attachments: attachments(for: snapshot),
-            model: settings.frontierModel,
+            model: model,
             runtimeMode: frontierMode(carrying: snapshot),
             projectID: projectID
         )
-        if errand != .correctionCopy, !youPicked { say(CatWords.handingOff(modelName: name)) }
+        if errand != .correctionCopy, !youPicked { say(CatWords.handingOff(modelName: displayName)) }
         frontierTask = Task {
             var startedThread: String?
             var warning: Int?
@@ -474,7 +494,7 @@ extension AppController {
                         }
                         onStarted?(.reached(threadID))
                         if errand == .work, projectID == nil, messagesThreads[threadID] == nil { catsWork[threadID] = now() }
-                        let said = errand == .correctionCopy ? CatWords.correctionSent(to: name) : CatWords.onIt(modelName: name)
+                        let said = errand == .correctionCopy ? CatWords.correctionSent(to: displayName) : CatWords.onIt(modelName: displayName)
                         if missesScreen {
                             warning = sayPassedOn(said, threadID: threadID, missesScreen: true, asked: asked)
                         } else if !youPicked {
@@ -483,6 +503,42 @@ extension AppController {
                     case .needsApproval(let request):
                         raised.insert(request.id)
                         addApproval(request)
+                    case .usageLimited(let message, let resetAt):
+                        runEnded(asking: raised)
+                        if let warning { takeBackNotice(warning) }
+                        guard model.isClaude else {
+                            tell(message, as: errand, unasked: startedThread != nil)
+                            continue
+                        }
+                        noteClaudeUsageLimit(resetAt: resetAt, message: message)
+                        guard frontierModel(keptOffScreen: keptOffScreen) != model else {
+                            let waits = keptOffScreen ? claudeLimit.resetAt.map { CatWords.waitsForClaude(displayName, until: $0) } : nil
+                            tell(waits ?? message, as: errand, unasked: startedThread != nil)
+                            continue
+                        }
+                        let limited = startedThread
+                        let sentAt = limited.flatMap { messagesThreads.removeValue(forKey: $0) }
+                        discardFailedFallbackThread(limited)
+                        startFrontier(
+                            title: title,
+                            text: text,
+                            snapshot: snapshot,
+                            projectID: projectID,
+                            name: name,
+                            as: errand,
+                            youPicked: youPicked,
+                            missesScreen: missesScreen,
+                            asked: asked,
+                            keptOffScreen: keptOffScreen,
+                            onStarted: { landing in
+                                if let limited, let thread = landing.thread {
+                                    if let sentAt { self.messagesThreads[thread] = self.messagesThreads[thread] ?? sentAt }
+                                    self.channels.restarted(limited, as: thread)
+                                }
+                                onStarted?(landing)
+                            }
+                        )
+                        return
                     case .failed(let message):
                         runEnded(asking: raised)
                         if let warning { takeBackNotice(warning) }

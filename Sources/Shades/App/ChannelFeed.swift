@@ -136,6 +136,13 @@ final class ChannelFeed {
         publish()
     }
 
+    func restarted(_ thread: String, as next: String) {
+        for index in sent.indices where sent[index].message.threadID == thread { sent[index].message.threadID = next }
+        for (talk, destination) in passedOn where destination == thread { passedOn[talk] = next }
+        isDirty = true
+        publish()
+    }
+
     func toTryAgain(_ exchangeID: String) -> SentMessage? {
         sent.first { $0.message.exchangeID == exchangeID && $0.message.canTryAgain && $0.target != nil }
     }

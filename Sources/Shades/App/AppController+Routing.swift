@@ -128,7 +128,7 @@ extension AppController {
 
     // Outside the repo: only Claude Code reads the router folder's settings, so no other provider can be the router.
     func routerProjectID(for model: ModelChoice) async throws -> String {
-        guard model.provider == "claudeAgent" else { throw FrontDoorProblem.notClaude }
+        guard model.isClaude else { throw FrontDoorProblem.notClaude }
         guard let folder = routerFolder() else { throw FrontDoorProblem.noFolder }
         if let id = await backend.projectID(atPath: folder) { return id }
         do {
@@ -189,6 +189,7 @@ extension AppController {
                 youPicked: youPicked,
                 missesScreen: missesScreen,
                 asked: asked,
+                keptOffScreen: !seesScreen,
                 onStarted: onStarted
             )
         }
@@ -288,6 +289,10 @@ extension AppController {
                     switch event {
                     case .finished where isQuick:
                         reportOn(thread, failed: false)
+                    case .usageLimited(let message, let resetAt):
+                        if thread.isClaude { noteClaudeUsageLimit(resetAt: resetAt, message: message) }
+                        if let warning { takeBackNotice(warning) }
+                        if isQuick { say(message, unasked: true) }
                     case .failed(let message):
                         if let warning { takeBackNotice(warning) }
                         if isQuick { say(message, unasked: true) }
