@@ -15,7 +15,8 @@ public struct ClaudeUsageLimit: Codable, Sendable, Hashable {
 
     public struct Move: Codable, Sendable, Hashable {
         public let to: ModelChoice
-        public let after: String
+        public let after: String?
+        let insteadOf: ModelChoice?
         let startedAt: Date?
         let lastMessageAt: Date?
         var carriedOnBy: String?
@@ -23,15 +24,19 @@ public struct ClaudeUsageLimit: Codable, Sendable, Hashable {
         var lastRunThere: String?
         var isBack = false
 
+        public var usual: UsualModel { insteadOf.map(UsualModel.model) ?? .theOneOf(run: after ?? "") }
+
         func holds(_ thread: AgentThread) -> Bool { thread.provider == to.provider && thread.model == to.model }
     }
 
     public var resetAt: Date?
     public internal(set) var moves: [String: Move] = [:]
+    public internal(set) var heldFromAuto: Set<String> = []
     var asked: Set<String> = []
     var comingBack: Set<String> = []
+    var gettingAutoBack: Set<String> = []
 
-    private enum CodingKeys: String, CodingKey { case resetAt, moves }
+    private enum CodingKeys: String, CodingKey { case resetAt, moves, heldFromAuto }
 
     public init(resetAt: Date? = nil) {
         self.resetAt = resetAt
@@ -41,6 +46,7 @@ public struct ClaudeUsageLimit: Codable, Sendable, Hashable {
         let saved = try decoder.container(keyedBy: CodingKeys.self)
         resetAt = try saved.decodeIfPresent(Date.self, forKey: .resetAt)
         moves = try saved.decodeIfPresent([String: Move].self, forKey: .moves) ?? [:]
+        heldFromAuto = try saved.decodeIfPresent(Set<String>.self, forKey: .heldFromAuto) ?? []
     }
 
     public func isActive(at now: Date) -> Bool {
@@ -261,7 +267,7 @@ public struct ClaudeUsageLimit: Codable, Sendable, Hashable {
     }
 
     public func save(to file: URL = fileURL) throws {
-        if resetAt == nil, moves.isEmpty {
+        if resetAt == nil, moves.isEmpty, heldFromAuto.isEmpty {
             if FileManager.default.fileExists(atPath: file.path) {
                 try FileManager.default.removeItem(at: file)
             }

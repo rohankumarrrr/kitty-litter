@@ -184,12 +184,27 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         return pictures
     }
 
-    // Outside the repo: T3 ends a turn that's going when its thread changes provider.
-    public func switchModel(of threadID: String, toTheOneOf run: String) async throws -> Bool {
+    public func switchModel(of threadID: String, to usual: UsualModel) async throws -> Bool {
+        let thread = try await idleThread(threadID)
+        let selection: T3Wire.ModelSelection? = switch usual {
+        case .theOneOf(let run): thread?.runs.compactMap(\.value).first { $0.id == run }?.modelSelection?.value
+        case .model(let model): thread.map { _ in T3Wire.ModelSelection(model) }
+        }
+        guard let selection else { return false }
+        return try await isTaken(T3Wire.SwitchModel(commandId: Self.newID(), threadId: threadID, modelSelection: selection))
+    }
+
+    public func setMode(_ mode: RuntimeMode, of threadID: String) async throws -> Bool {
+        guard let thread = try await idleThread(threadID)?.thread, mode.held(on: thread.modelSelection?.instanceId ?? "") == mode else { return false }
+        if thread.runtimeMode == mode.rawValue { return true }
+        return try await isTaken(T3Wire.SetRuntimeMode(commandId: Self.newID(), threadId: threadID, runtimeMode: mode.rawValue))
+    }
+
+    // Outside the repo: T3 can end a turn that's going when its thread changes provider or mode.
+    private func idleThread(_ threadID: String) async throws -> T3Wire.Projection? {
         try await connect()
         guard let thread = await wholeThread(threadID) else { throw T3Error.connectionLost }
-        guard !thread.isWorking, let had = thread.runs.compactMap(\.value).first(where: { $0.id == run })?.modelSelection?.value else { return false }
-        return try await isTaken(T3Wire.SwitchModel(commandId: Self.newID(), threadId: threadID, modelSelection: had))
+        return thread.isWorking ? nil : thread
     }
 
     private func isTaken(_ command: some Encodable & Sendable) async throws -> Bool {

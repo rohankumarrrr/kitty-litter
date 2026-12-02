@@ -99,7 +99,7 @@ final class AppController {
     var inbox: Inbox
     var claudeLimit: ClaudeUsageLimit {
         didSet {
-            if claudeLimit.resetAt != oldValue.resetAt || claudeLimit.moves != oldValue.moves { saveClaudeLimit(claudeLimit) }
+            if claudeLimit.resetAt != oldValue.resetAt || claudeLimit.moves != oldValue.moves || claudeLimit.heldFromAuto != oldValue.heldFromAuto { saveClaudeLimit(claudeLimit) }
         }
     }
     var filing: Set<String> = []
@@ -207,6 +207,7 @@ final class AppController {
     var serverCheck: Task<Void, Never>?
     var claudeLimitResetTask: Task<Void, Never>?
     var carryOns: [String: Task<Bool, Never>] = [:]
+    var autoReturns: [String: Task<Void, Never>] = [:]
     var health: [HealthFinding]?
     var forwardTask: Task<Void, Never>?
     var changeFiling: [String: Task<Void, Never>] = [:]

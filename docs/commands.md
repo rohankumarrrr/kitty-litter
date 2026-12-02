@@ -61,6 +61,7 @@ probe-t3 timing                          # how much time this client adds to a t
 probe-t3 settle                          # settles a finished thread, then checks a follow-up still works
 probe-t3 steer                           # steers a running turn on Codex and Claude, then one that hasn't started
 probe-t3 limit                           # a throwaway T3 whose Claude only says it's on its limit, and what T3 makes of carrying that on
+probe-t3 asks                            # whether a command gets asked about in each mode on the fallback, and in Auto on Claude
 probe-t3 carry-on                        # a turn on Claude, which you stop in T3, carried on by Gemini twice at once, then back on Claude
 probe-t3 report <thread>                 # how fast a thread's last report can be read, and how long it is
 probe-t3 runs                            # a test thread with a message queued behind its first run, what T3 lists meanwhile, and what each run asked for

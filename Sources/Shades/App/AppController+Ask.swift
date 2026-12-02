@@ -468,12 +468,13 @@ extension AppController {
         let model = frontierModel(keptOffScreen: keptOffScreen)
         let displayName = name ?? ModelNames.friendly(model)
         let asked = asked ?? questionsAsked
+        let mode = frontierMode(carrying: snapshot)
         let prompt = AgentPrompt(
             title: title.map { String($0.prefix(80)) },
             text: text,
             attachments: attachments(for: snapshot),
             model: model,
-            runtimeMode: frontierMode(carrying: snapshot),
+            runtimeMode: mode.held(on: model.provider),
             projectID: projectID
         )
         if errand != .correctionCopy, !youPicked { say(CatWords.handingOff(modelName: displayName)) }
@@ -486,6 +487,8 @@ extension AppController {
                     switch event {
                     case .started(let threadID):
                         startedThread = threadID
+                        if model != settings.frontierModel { claudeLimit.started(threadID, on: model, insteadOf: settings.frontierModel) }
+                        if prompt.runtimeMode != mode { claudeLimit.holdFromAuto(threadID) }
                         if errand == .work {
                             dispatchers.insert(threadID)
                             inbox.startedForYou(threadID, at: now())

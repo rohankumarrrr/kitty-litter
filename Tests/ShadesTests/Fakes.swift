@@ -367,24 +367,34 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
     var refusesCarryOns = false
     var carryOnError: Error?
     var refusesSwitches = false
+    var modes: [String: RuntimeMode] = [:]
     private var _carriedOn: [CarryOn] = []
-    private var _switched: [String: String] = [:]
+    private var _switched: [String: UsualModel] = [:]
     private var _switchesAsked = 0
+    private var _modesSet: [RuntimeMode] = []
     var carriedOn: [CarryOn] { lock.withLock { _carriedOn } }
-    var switched: [String: String] { lock.withLock { _switched } }
+    var switched: [String: UsualModel] { lock.withLock { _switched } }
     var switchesAsked: Int { lock.withLock { _switchesAsked } }
+    var modesSet: [RuntimeMode] { lock.withLock { _modesSet } }
 
     @MainActor func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice) async throws -> Bool {
         XCTAssertTrue(text.hasPrefix("---\n"), "nothing above the line, so none of it passes for your own words")
+        if let mode = modes[threadID] { XCTAssertEqual(mode.held(on: model.provider), mode, "in \(mode.rawValue) on \(model.provider), T3 allows everything without asking") }
         lock.withLock { _carriedOn.append(CarryOn(threadID: threadID, run: run, model: model)) }
         if let carryOnError { throw carryOnError }
         return !refusesCarryOns
     }
 
-    @MainActor func switchModel(of threadID: String, toTheOneOf run: String) async throws -> Bool {
+    @MainActor func switchModel(of threadID: String, to usual: UsualModel) async throws -> Bool {
         lock.withLock { _switchesAsked += 1 }
         if refusesSwitches { return false }
-        lock.withLock { _switched[threadID] = run }
+        lock.withLock { _switched[threadID] = usual }
+        return true
+    }
+
+    @MainActor func setMode(_ mode: RuntimeMode, of threadID: String) async throws -> Bool {
+        lock.withLock { _modesSet.append(mode) }
+        modes[threadID] = mode
         return true
     }
 

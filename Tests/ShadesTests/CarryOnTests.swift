@@ -49,7 +49,9 @@ final class CarryOnTests: XCTestCase {
         return controller
     }
 
-    private func thread(_ id: String = "w", run: Int, _ status: AgentStatus, on model: ModelChoice? = nil, stopped: Bool = false, in folder: String? = "/k/builder") -> AgentThread {
+    private func thread(
+        _ id: String = "w", run: Int, _ status: AgentStatus, on model: ModelChoice? = nil, stopped: Bool = false, in folder: String? = "/k/builder", mode: RuntimeMode = .fullAccess
+    ) -> AgentThread {
         let model = model ?? own
         if backend.origins[id] == nil { backend.origins[id] = ThreadOrigin(title: "Work", projectPath: folder, startedBy: .person) }
         return AgentThread(
@@ -59,6 +61,7 @@ final class CarryOnTests: XCTestCase {
             status: status,
             model: model.model,
             updatedAt: clock,
+            runtimeMode: mode,
             projectPath: folder,
             lastRunID: id == "w" ? "run-\(run)" : "\(id)-run-\(run)",
             lastRunEndedAt: status.isActive ? nil : clock,
@@ -122,11 +125,84 @@ final class CarryOnTests: XCTestCase {
 
         controller.threadsChanged([thread(run: 2, .completed, on: .fallback)])
         await until { self.backend.switched["w"] != nil }
-        XCTAssertEqual(backend.switched, ["w": "run-1"])
+        XCTAssertEqual(backend.switched, ["w": .theOneOf(run: "run-1")])
         controller.threadsChanged([thread(run: 2, .completed)])
         controller.threadsChanged([thread(run: 3, .running)])
         XCTAssertEqual(savedLimit.moves, [:])
         XCTAssertEqual(backend.switchesAsked, 1)
+    }
+
+    private func stopInAuto() async -> Bool {
+        backend.modes["w"] = .auto
+        controller.threadsChanged([thread(run: 1, .running, mode: .auto)])
+        let stopped = thread(run: 1, .failed, stopped: true, mode: .auto)
+        controller.threadsChanged([stopped])
+        return await controller.carriesOn(after: stopped)
+    }
+
+    func testWorkInAutoAsksFirstOnTheFallbackAndHasAutoBackOnClaude() async {
+        let carriedOn = await stopInAuto()
+        XCTAssertTrue(carriedOn)
+        XCTAssertEqual(backend.modesSet, [.approvalRequired], "set before it's carried on, or it runs commands without asking")
+        XCTAssertEqual(backend.carriedOn.count, 1)
+
+        controller.threadsChanged([thread(run: 2, .completed, on: .fallback, mode: .approvalRequired)])
+        XCTAssertEqual(backend.modes["w"], .approvalRequired)
+        clock = resetAt.addingTimeInterval(1)
+        controller = launch()
+        controller.threadsChanged([thread(run: 2, .completed, on: .fallback, mode: .approvalRequired)])
+        await until { !self.backend.switched.isEmpty }
+        controller.threadsChanged([thread(run: 2, .completed, mode: .approvalRequired)])
+        await until { self.savedLimit.heldFromAuto.isEmpty }
+        XCTAssertEqual(backend.modesSet, [.approvalRequired, .auto])
+    }
+
+    func testWorkT3WontCarryOnHasAutoBackAtOnce() async {
+        backend.refusesCarryOns = true
+        let carriedOn = await stopInAuto()
+        XCTAssertFalse(carriedOn)
+        await until { self.savedLimit.heldFromAuto.isEmpty }
+        XCTAssertEqual(backend.modes["w"], .auto)
+    }
+
+    func testAnyOtherModeGoesAlongAsItIs() async {
+        for mode in [RuntimeMode.fullAccess, .autoAcceptEdits, .approvalRequired] {
+            let stopped = thread("\(mode)", run: 1, .failed, stopped: true, mode: mode)
+            controller.threadsChanged([stopped])
+            let carriedOn = await controller.carriesOn(after: stopped)
+            XCTAssertTrue(carriedOn)
+        }
+        XCTAssertEqual(backend.modesSet, [])
+        XCTAssertEqual(savedLimit.heldFromAuto, [])
+    }
+
+    func testAHandOffStartedOnTheFallbackGoesToItsUsualModelAndModeAfterTheReset() async {
+        _ = await stop()
+        backend.replies = [[.finished(fullText: "Done.")]]
+        controller.startFrontier(title: "Look at this", text: "Look at this", snapshot: ScreenSnapshot(appName: "Safari", pageText: "a page"))
+        await until { self.controller.claudeLimit.moves["thread-1"] != nil }
+        XCTAssertEqual(started.first?.model, .fallback)
+        XCTAssertEqual(started.first?.runtimeMode, .approvalRequired, "it carries your screen, and Auto there allows everything")
+
+        controller.threadsChanged([thread("thread-1", run: 1, .completed, on: .fallback, in: nil, mode: .approvalRequired)])
+        clock = resetAt.addingTimeInterval(1)
+        controller.threadsChanged([thread("thread-1", run: 1, .completed, on: .fallback, in: nil, mode: .approvalRequired)])
+        await until { self.backend.switched["thread-1"] != nil }
+        XCTAssertEqual(backend.switched["thread-1"], .model(.frontier))
+        controller.threadsChanged([thread("thread-1", run: 1, .completed, on: .frontier, in: nil, mode: .approvalRequired)])
+        await until { self.backend.modes["thread-1"] == .auto }
+        XCTAssertEqual(backend.modes["thread-1"], .auto)
+    }
+
+    func testAThreadInAutoOnTheFallbackNeverGetsYourScreen() async {
+        for (model, gets) in [(ModelChoice.fallback, false), (.frontier, true)] {
+            let before = backend.sent.count
+            let open = thread("open", run: 1, .completed, on: model, mode: .auto)
+            controller.threadsChanged([open])
+            controller.forward("and this?", to: open, snapshot: ScreenSnapshot(appName: "Safari", pageText: "Page-5ad1"))
+            await until { self.backend.sent.count > before }
+            XCTAssertEqual(backend.sent.last?.prompt.text.contains("Page-5ad1"), gets, model.provider)
+        }
     }
 
     func testAThreadWaitingOnItsPullRequestIsBackBeforeThatWakesIt() async {
@@ -136,7 +212,7 @@ final class CarryOnTests: XCTestCase {
         waiting.turnEnded = true
         controller.threadsChanged([waiting])
         await until { self.backend.switched["w"] != nil }
-        XCTAssertEqual(backend.switched, ["w": "run-1"])
+        XCTAssertEqual(backend.switched, ["w": .theOneOf(run: "run-1")])
     }
 
     func testAThreadMovedBeforeARestartIsBackAfterTheResetAndSoIsOneT3NoLongerLists() async {
@@ -145,7 +221,7 @@ final class CarryOnTests: XCTestCase {
         clock = resetAt.addingTimeInterval(1)
         controller.threadsChanged([thread(run: 2, .completed, on: .fallback)])
         await until { self.backend.switched["w"] != nil }
-        XCTAssertEqual(backend.switched, ["w": "run-1"])
+        XCTAssertEqual(backend.switched, ["w": .theOneOf(run: "run-1")])
 
         clock = resetAt.addingTimeInterval(-60)
         controller = launch()
@@ -153,7 +229,7 @@ final class CarryOnTests: XCTestCase {
         clock = resetAt.addingTimeInterval(1)
         controller.threadsChanged([])
         await until { self.backend.switched["settled"] != nil && self.savedLimit.moves["settled"] == nil }
-        XCTAssertEqual(backend.switched["settled"], "settled-run-1")
+        XCTAssertEqual(backend.switched["settled"], .theOneOf(run: "settled-run-1"))
     }
 
     func testAModelYouPickYourselfWhileClaudesOutStays() async {
@@ -296,7 +372,7 @@ final class CarryOnTests: XCTestCase {
         XCTAssertTrue(carriedOn)
         controller.threadsChanged([carried])
         await until { !self.backend.switched.isEmpty }
-        XCTAssertEqual(backend.switched, ["w": "run-1"])
+        XCTAssertEqual(backend.switched, ["w": .theOneOf(run: "run-1")])
     }
 
     func testAMoveAnEarlierCopyNeverSentIsForgottenAfterTheReset() async {
@@ -318,7 +394,7 @@ final class CarryOnTests: XCTestCase {
         await until { self.backend.switchesAsked > 1 }
         backend.refusesSwitches = false
         await until { !self.backend.switched.isEmpty }
-        XCTAssertEqual(backend.switched, ["w": "run-1"])
+        XCTAssertEqual(backend.switched, ["w": .theOneOf(run: "run-1")])
     }
 
     func testAStopOnTheFallbacksOwnLimitIsNeverTakenForClaudesEvenAfterARestart() async throws {

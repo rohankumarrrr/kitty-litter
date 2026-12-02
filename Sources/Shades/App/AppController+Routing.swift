@@ -202,10 +202,6 @@ extension AppController {
         return kitten.seesScreen && !sharesWithScreenless
     }
 
-    static func mayHaveScreen(_ mode: RuntimeMode?) -> Bool {
-        mode?.takesScreen == true
-    }
-
     func takesFiles(_ target: MessageTarget) -> Bool {
         guard target.takesFiles else { return false }
         switch target {
@@ -224,7 +220,7 @@ extension AppController {
     }
 
     private func takesFiles(_ thread: AgentThread) -> Bool {
-        Self.mayHaveScreen(thread.runtimeMode) && !loadKittens().contains { !$0.seesScreen && KittenBoard.belongs(thread, to: $0) }
+        thread.takesScreen && !loadKittens().contains { !$0.seesScreen && KittenBoard.belongs(thread, to: $0) }
     }
 
     func forward(
@@ -242,7 +238,7 @@ extension AppController {
         let isQuick = watch.isQuick(thread.id)
         let asked = asked ?? questionsAsked
         forwardTask = Task {
-            var seesScreen = Self.mayHaveScreen(thread.runtimeMode)
+            var seesScreen = thread.takesScreen
             if seesScreen, snapshot != nil { seesScreen = await isClearOfScreenlessKittens(thread) }
             var landedAt: Landing?
             func land(_ landing: Landing) {

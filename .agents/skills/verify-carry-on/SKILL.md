@@ -7,7 +7,7 @@ description: Check every order in which Claude's limit, T3, the app and you can 
 
 ## What it proves
 
-When Claude's limit stops a turn, that run is carried on once, by The Kitty Litter or by T3, never by both. Once Claude's back and nothing is running, the thread is on the model it had before, unless you picked another. And a stop on the fallback's own limit is never taken for Claude's.
+When Claude's limit stops a turn, that run is carried on once, by The Kitty Litter or by T3, never by both. Once Claude's back and nothing is running, the thread is on the model it had before, unless you picked another. And a stop on the fallback's own limit is never taken for Claude's. A thread in Auto never works on the fallback in Auto, where T3 allows everything without asking, and has it back on Claude. A thread that started on the fallback goes to its usual model too.
 
 The harm it guards against: work done twice, such as a pull request opened or an email sent twice, work that stops until the reset, or a kitten left on the fallback for good.
 
@@ -23,7 +23,8 @@ The harm it guards against: work done twice, such as a pull request opened or an
 | Claude's limit resets, or it runs out again | The clock |
 | T3 resumes the stopped run itself | T3's own auto-resume setting, at the reset |
 | the app reads the thread list | `threadsChanged`, which follows the moves, then `updateClaudeLimit(from:)`, which notes the limit, takes the work it stopped and takes the threads to bring back |
-| what the app sent reaches T3, T3's answer reaches the app, the app loses T3 before it hears back, T3 won't put the thread back yet | `carryOn` and `switchModel` on their way, each as a step of its own. `carryOn` asks again until T3 answers or the limit's over |
+| the app has traced the thread it stopped | The trace in `mayLeaveClaude`, then holding the thread from Auto before carrying it on. It waits for an earlier `giveAutoBack` on the same thread |
+| what the app sent reaches T3, T3's answer reaches the app, the app loses T3 before it hears back, T3 won't put the thread back yet | `setMode`, `carryOn` and `switchModel` on their way, each as a step of its own. `carryOn` asks again until T3 answers or the limit's over |
 | the app restarts | Only what's in `claude-fallback.json` is left |
 
 T3 is a stand-in that takes a carry-on the way T3 0.1.6 does: only while the stopped run is the thread's last, and one command ID only once. `probe-t3 limit` and `probe-t3 carry-on` check the real T3 still does.
@@ -37,7 +38,7 @@ swift run probe-t3 limit                # a real limit failure, in a throwaway T
 swift run probe-t3 carry-on             # a real turn on Claude, carried on by Gemini and back, once you stop it in T3
 ```
 
-Run `swift` on its own, with no pipe and no `cd`. The model takes about 8 seconds, and fails if it stops before reaching every one.
+Run `swift` on its own, with no pipe and no `cd`. The model takes about 9 seconds, and fails if it stops before reaching every one.
 
 ## Proving it can fail
 
@@ -60,7 +61,7 @@ A failure prints the shortest order of steps that breaks it. If those steps can 
 - **A turn starting as its thread goes back.** T3 ends a turn that's going when its thread changes provider, and has no way to ask for the change only while it's idle. The app only asks once the list says nothing's running, so a turn would have to start in the moment between. The model has that moment take no time.
 - **Who may leave Claude.** `ScreenBoundaryTests` covers that, with `testStoppedWorkThatIsOrMightBeAScreenlessKittensNeverLeavesClaude` and `testTheFrontDoorsStoppedTurnNeverLeavesClaude`.
 - **The app around it.** That `AppController+Fallback` calls these in this order is run by `CarryOnTests`, not explored.
-- **Bounds.** One thread, up to 4 runs, and Claude out twice.
+- **Bounds.** One thread, up to 3 runs, and Claude out twice. Both starts passed once with 4 runs, which took two minutes.
 
 ## Sync
 
