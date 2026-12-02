@@ -18,7 +18,9 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
     private let mac: AgentBackend
     private let server: ServerSide
     private let sendsScreen: Bool
-    private var modes: [String: RuntimeMode] = [:]
+    private var takingScreen: Set<String> = []
+    private var lastFromServer: [AgentThread] = []
+    private var hasUnplaced = false
     private let lock = NSLock()
     private var onServer: Set<String> = []
     private var everyThreadThere: [AgentThread] = []
@@ -33,7 +35,7 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
 
     private func mayGo(to threadID: String, text: String, attachments: [AgentAttachment]) -> Bool {
         if attachments.isEmpty, Prompts.withoutScreenBlocks(text) == text { return true }
-        return sendsScreen && lock.withLock { modes[threadID] }?.takesScreen == true
+        return sendsScreen && lock.withLock { takingScreen.contains(threadID) }
     }
 
     private func isOnServer(_ threadID: String) -> Bool {
@@ -44,20 +46,37 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
         isOnServer(threadID) ? server : mac
     }
 
-    private func asOnThisMac(_ threads: [AgentThread]) async -> [AgentThread] {
+    private func onThisMac(_ threads: [AgentThread]) async -> (here: [AgentThread], unplaced: Bool) {
         var here: [AgentThread] = []
+        var unplaced = false
         for var thread in threads {
             thread.machine = .server
             let folderHere = await thread.projectPath.asyncMap { await self.pathHere(forServerPath: $0) } ?? nil
             thread.mayBeSentScreen = sendsScreen && folderHere != nil
+            if thread.projectPath != nil, folderHere == nil { unplaced = true }
             if let folderHere { thread.projectPath = folderHere }
             here.append(thread)
         }
         lock.withLock {
             onServer.formUnion(here.map(\.id))
-            for thread in here { modes[thread.id] = thread.mayBeSentScreen ? thread.runtimeMode : nil }
+            for thread in here {
+                if thread.takesScreen { takingScreen.insert(thread.id) } else { takingScreen.remove(thread.id) }
+            }
+        }
+        return (here, unplaced)
+    }
+
+    private func placed(_ fromServer: [AgentThread]) async -> [AgentThread] {
+        let (here, unplaced) = await onThisMac(fromServer)
+        lock.withLock {
+            lastFromServer = fromServer
+            hasUnplaced = unplaced
         }
         return here
+    }
+
+    private func asOnThisMac(_ threads: [AgentThread]) async -> [AgentThread] {
+        await onThisMac(threads).here
     }
 
     private func pathHere(forServerPath path: String) async -> String? {
@@ -170,13 +189,19 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
         let fromServer = server.watchThreads()
         return AsyncStream { continuation in
             let lists = Lists()
-            let here = Task {
-                for await threads in fromMac { continuation.yield(lists.both(mac: threads)) }
+            let here = Task { [weak self] in
+                for await threads in fromMac {
+                    guard let self, let unplaced = self.lock.withLock({ self.hasUnplaced ? self.lastFromServer : nil }) else {
+                        continuation.yield(lists.both(mac: threads))
+                        continue
+                    }
+                    continuation.yield(lists.both(mac: threads, server: await self.placed(unplaced)))
+                }
             }
             let there = Task { [weak self] in
                 for await threads in fromServer {
                     guard let self else { return }
-                    continuation.yield(lists.both(server: await self.asOnThisMac(threads)))
+                    continuation.yield(lists.both(server: await self.placed(threads)))
                 }
             }
             continuation.onTermination = { _ in

@@ -139,6 +139,52 @@ final class BothMachinesTests: XCTestCase {
         XCTAssertEqual(origin?.startedBy, .unknown, "so a thread it started can't be traced clear through it")
     }
 
+    func testTheLastCheckAsksTheSameRuleAsTheThreadItselfOnAProviderWithNoAutoOfItsOwn() async {
+        both = BothMachines(mac: mac, server: server, sendsScreen: true)
+        var onGemini = thread("gemini", at: "/home/someone/kittens/steve", mode: .auto)
+        onGemini.provider = "antigravity"
+        onGemini.model = "gemini-4-neon"
+        let onClaude = thread("claude", at: "/home/someone/kittens/steve", mode: .auto)
+        var lists = both.watchThreads().makeAsyncIterator()
+        let showing = Task { [mac, server] in
+            await until { mac!.isWatched && server!.isWatched }
+            mac!.show([])
+            server!.show([onGemini, onClaude])
+        }
+        var latest: [AgentThread] = []
+        while latest.count < 2, let next = await lists.next() { latest = next }
+        await showing.value
+        XCTAssertEqual(latest.first { $0.id == "gemini" }?.takesScreen, false, "T3 allows everything in Auto there without asking")
+
+        let picture = AgentAttachment(name: "screen.jpg", mimeType: "image/jpeg", data: Data("Picture-5ad1".utf8))
+        let toGemini = await outcome(of: both.forward(threadID: "gemini", text: "this one", attachments: [picture], behavior: .queue))
+        let toClaude = await outcome(of: both.forward(threadID: "claude", text: "this one", attachments: [picture], behavior: .queue))
+        XCTAssertEqual(toGemini, CatWords.screenStaysOnThisMac)
+        XCTAssertEqual(toClaude, "sent")
+        XCTAssertEqual(sent(to: server), ["claude"])
+    }
+
+    func testAServerThreadListedBeforeItsRepositoryIsKnownIsPlacedOnceItIs() async {
+        let known = server.repositories
+        server.repositories = [:]
+        var lists = both.watchThreads().makeAsyncIterator()
+        let showing = Task { [mac, server] in
+            await until { mac!.isWatched && server!.isWatched }
+            server!.show([thread("there", at: "/home/someone/kittens/steve")])
+        }
+        var latest: [AgentThread] = []
+        while latest.isEmpty, let next = await lists.next() { latest = next }
+        await showing.value
+        XCTAssertEqual(latest.first?.projectPath, "/home/someone/kittens/steve", "not placed yet")
+
+        server.repositories = known
+        mac.show([thread("here", at: steve.folder)])
+        while latest.count < 2, let next = await lists.next() { latest = next }
+        let there = latest.first { $0.id == "there" }
+        XCTAssertEqual(there?.projectPath, steve.folder, "placed by the time this Mac's list next changes")
+        XCTAssertTrue(there.map { KittenBoard.belongs($0, to: steve) } == true)
+    }
+
     func testAReplyToAThreadOnAServerThatsDownSaysSoAndGoesNowhere() async {
         _ = await listed()
         server.forwardError = URLError(.cannotConnectToHost)
