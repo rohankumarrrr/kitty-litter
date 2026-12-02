@@ -1118,7 +1118,7 @@ func probeServerKitten() async throws {
         }
         var kittenThere = kitten
         if worksElsewhere { kittenThere.folder = folderThere }
-        let prompt = ServerPrompt(for: kittenThere, words: asked[2], correction: false, model: settings.frontierModel, runtimeMode: settings.frontierMode, projectID: projectID)
+        let prompt = ServerPrompt(for: kittenThere, words: asked[2], correction: false, model: settings.frontierModel, runtimeMode: settings.frontierMode.carrying(screen: false), projectID: projectID)
         say("the prompt names a folder on this Mac: \(prompt.text.contains(kitten.folder)), and its folder on the server: \(!worksElsewhere || prompt.text.contains(folderThere))")
         let turn = try await runTurn(there.start(AgentPrompt(title: asked[1], text: prompt.text, model: prompt.model, runtimeMode: prompt.runtimeMode, projectID: prompt.projectID)))
         let listed = await there.allThreads()?.first { $0.id == turn.threadID }
