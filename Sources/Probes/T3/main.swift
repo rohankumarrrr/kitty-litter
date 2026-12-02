@@ -1020,46 +1020,135 @@ func probeServerLaunch() async throws {
 func probeServerKitten() async throws {
     let asked = Array(CommandLine.arguments.dropFirst(2))
     let settings = Settings.load()
-    guard asked.count == 3, asked[1].hasPrefix("Shades test:") else { throw NSError(domain: "usage: server-kitten <kitten's name> \"Shades test: <title>\" <words>", code: 2) }
-    guard let server = settings.server else { return say("no server in settings.json") }
+    guard (3...4).contains(asked.count), asked[1].hasPrefix("Shades test:") else {
+        throw NSError(domain: "usage: server-kitten <kitten's name> \"Shades test: <title>\" <words> [an address to try instead of your server's]", code: 2)
+    }
+    guard var server = settings.server else { return say("no server in settings.json") }
+    if asked.count == 4 {
+        guard let stand = URL(string: asked[3]) else { return say("that isn't an address") }
+        server.address = stand
+        say("trying the address you gave instead of your server's, with settings.json left alone")
+    }
     guard let kitten = Kittens.load().first(where: { $0.name.lowercased() == asked[0].lowercased() }) else { return say("no kitten by that name") }
     let here = makeBackend()
     let there = T3Backend(server: server, credentials: MemoryCredentialStore(), label: "Shades probe", sessionTTL: "1h", renewBefore: 0)
     let worksElsewhere = kitten.workspace != kitten.folder
     say("set to run on the server: \(kitten.runsOn == .server), may see your screen: \(kitten.seesScreen), works in another project: \(worksElsewhere)")
+    var workedIn: String?
+    var own: String?
+    // Outside the repo: T3 names each project's repository in a second list, a moment after the first.
+    for _ in 0..<50 where workedIn == nil || own == nil {
+        workedIn = await here.repository(atPath: kitten.workspace)
+        own = await here.repository(atPath: kitten.folder)
+        if workedIn == nil || own == nil { try await Task.sleep(for: .milliseconds(100)) }
+    }
+    guard let workedIn, let own else {
+        await here.signOut()
+        return say("where it works and its own folder are each one repository on this Mac: false")
+    }
+    let began = clock.now
+    let (found, took) = await withTaskGroup(of: Result<PlaceThere, Error>?.self) { group in
+        group.addTask {
+            do {
+                var place = PlaceThere()
+                for _ in 0..<50 where place.projectID == nil || place.kittensFolder == nil {
+                    place.projectID = try await there.projectID(forRepository: workedIn)
+                    place.kittensFolder = try await there.folder(forRepository: own)
+                    if place.projectID == nil || place.kittensFolder == nil { try await Task.sleep(for: .milliseconds(100)) }
+                }
+                return .success(place)
+            } catch {
+                return .failure(error)
+            }
+        }
+        group.addTask {
+            try? await Task.sleep(for: .seconds(serverWait))
+            return nil
+        }
+        let first = await group.next() ?? nil
+        let took = clock.now - began
+        group.cancelAll()
+        return (first, took)
+    }
     do {
-        var projectID: String?
-        var folderThere: String?
-        // Outside the repo: T3 names each project's repository in a second list, a moment after the first.
-        for _ in 0..<50 where projectID == nil || folderThere == nil {
-            if let workedIn = await here.repository(atPath: kitten.workspace) { projectID = try await there.projectID(forRepository: workedIn) }
-            if let own = await here.repository(atPath: kitten.folder) { folderThere = try await there.folder(forRepository: own) }
-            if projectID == nil || folderThere == nil { try await Task.sleep(for: .milliseconds(100)) }
+        switch found {
+        case .success(let place)?:
+            say("where it works is one project on each machine: \(place.projectID != nil), and so is its own folder: \(place.kittensFolder != nil)")
+            if let projectID = place.projectID, let folderThere = place.kittensFolder {
+                var kittenThere = kitten
+                if worksElsewhere { kittenThere.folder = folderThere }
+                let prompt = ServerPrompt(for: kittenThere, words: asked[2], correction: false, model: settings.frontierModel, runtimeMode: settings.frontierMode.carrying(screen: false), projectID: projectID)
+                say("the prompt names a folder on this Mac: \(prompt.text.contains(kitten.folder)), and its folder on the server: \(!worksElsewhere || prompt.text.contains(folderThere))")
+                let turn = try await runTurn(there.start(AgentPrompt(title: asked[1], text: prompt.text, model: prompt.model, runtimeMode: prompt.runtimeMode, projectID: prompt.projectID)))
+                let listed = await there.allThreads()?.first { $0.id == turn.threadID }
+                var placedHere: String?
+                if let path = listed?.projectPath, let repository = await there.repository(atPath: path) { placedHere = await here.projectPath(forRepository: repository) }
+                say("listed on the server: \(listed != nil), in the folder this Mac knows as where the kitten works: \(placedHere == kitten.workspace)")
+                try await there.archive(threadID: turn.threadID)
+                say("archived it there")
+            }
+        case .failure(let error)?:
+            say("couldn't reach the server: it said so itself after \(milliseconds(took)) (\(error.localizedDescription))")
+            try await startOnThisMacInstead(kitten, title: asked[1], words: asked[2], settings: settings, here: here)
+        case nil:
+            say("couldn't reach the server: it never answered, and the \(Int(serverWait)) second limit ended the wait after \(milliseconds(took))")
+            try await startOnThisMacInstead(kitten, title: asked[1], words: asked[2], settings: settings, here: here)
         }
-        say("where it works is one project on each machine: \(projectID != nil), and so is its own folder: \(folderThere != nil)")
-        guard let projectID, let folderThere else {
-            await there.signOut()
-            await there.disconnect()
-            await here.signOut()
-            return
-        }
-        var kittenThere = kitten
-        if worksElsewhere { kittenThere.folder = folderThere }
-        let prompt = ServerPrompt(for: kittenThere, words: asked[2], correction: false, model: settings.frontierModel, runtimeMode: settings.frontierMode.carrying(screen: false), projectID: projectID)
-        say("the prompt names a folder on this Mac: \(prompt.text.contains(kitten.folder)), and its folder on the server: \(!worksElsewhere || prompt.text.contains(folderThere))")
-        let turn = try await runTurn(there.start(AgentPrompt(title: asked[1], text: prompt.text, model: prompt.model, runtimeMode: prompt.runtimeMode, projectID: prompt.projectID)))
-        let listed = await there.allThreads()?.first { $0.id == turn.threadID }
-        var placedHere: String?
-        if let path = listed?.projectPath, let repository = await there.repository(atPath: path) { placedHere = await here.projectPath(forRepository: repository) }
-        say("listed on the server: \(listed != nil), in the folder this Mac knows as where the kitten works: \(placedHere == kitten.workspace)")
-        try await there.archive(threadID: turn.threadID)
-        say("archived it there")
     } catch {
         say("stopped: \(error.localizedDescription)")
     }
     await there.signOut()
     await there.disconnect()
     await here.signOut()
+}
+
+let serverWait = 5.0
+let syncWait = 10.0
+
+struct PlaceThere: Sendable {
+    var projectID: String?
+    var kittensFolder: String?
+}
+
+func startOnThisMacInstead(_ kitten: Kitten, title: String, words: String, settings: Settings, here: T3Backend) async throws {
+    let name = URL(fileURLWithPath: kitten.folder).lastPathComponent
+    if let command = settings.syncCommand, let tool = command.first, isPlainName(name) {
+        let began = clock.now
+        let status = exitStatus(of: tool, Array(command.dropFirst()) + [name], within: syncWait)
+        say("ran the sync command in settings.json for its folder first: exit \(status.map(String.init) ?? "none, it didn't start") after \(milliseconds(clock.now - began))")
+    } else {
+        say("no sync command in settings.json for its folder, so nothing was brought level first")
+    }
+    guard let projectID = await here.projectID(atPath: kitten.workspace) else { return say("where it works isn't a project on this Mac") }
+    let model = settings.frontierModel
+    let text = Prompts.forKitten(kitten, words: words, snapshot: nil, screenshotPath: nil, screenLeftOut: false, correction: false)
+    let mode = settings.frontierMode.carrying(screen: false).held(on: model.provider)
+    say("starting it on this Mac instead, on Claude: \(model.isClaude)")
+    let turn = try await runTurn(here.start(AgentPrompt(title: title, text: text, model: model, runtimeMode: mode, projectID: projectID)))
+    let listed = await here.allThreads()?.first { $0.id == turn.threadID }
+    say("listed on this Mac: \(listed != nil), in the folder where the kitten works: \(listed?.projectPath == kitten.workspace), on Claude: \(listed?.isClaude == true)")
+    try await here.archive(threadID: turn.threadID)
+    say("archived it here")
+}
+
+func isPlainName(_ name: String) -> Bool {
+    guard let first = name.unicodeScalars.first, first != "-", first != "." else { return false }
+    return name.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || "-_.".unicodeScalars.contains($0) }
+}
+
+func exitStatus(of tool: String, _ arguments: [String], within limit: Double) -> Int32? {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: NSString(string: tool).expandingTildeInPath)
+    process.arguments = arguments.map { NSString(string: $0).expandingTildeInPath }
+    process.standardInput = FileHandle.nullDevice
+    process.standardOutput = FileHandle.nullDevice
+    process.standardError = FileHandle.nullDevice
+    guard (try? process.run()) != nil else { return nil }
+    let stop = DispatchWorkItem { process.terminate() }
+    DispatchQueue.global().asyncAfter(deadline: .now() + limit, execute: stop)
+    process.waitUntilExit()
+    stop.cancel()
+    return process.terminationStatus
 }
 
 func minutes(_ until: Date?) -> Int {
