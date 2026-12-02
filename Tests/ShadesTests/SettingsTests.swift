@@ -97,6 +97,21 @@ final class SettingsTests: XCTestCase {
         XCTAssertNil(Settings.load(from: file).server, "or put back a server you took out")
     }
 
+    func testTheSyncCommandFlagKeepsItsWordsAndTurnsAwayOneThatIsntAFullPath() throws {
+        let file = try settingsFolder().appendingPathComponent("settings.json")
+        var before = Settings()
+        before.vocabulary = ["Pawsniak"]
+        try before.save(to: file)
+        _ = try DevFlags.keepSyncCommand(["/usr/bin/python3", "-I", "~/sync/kitten-sync.py", "--only"], in: file)
+        XCTAssertEqual(Settings.load(from: file).syncCommand, ["/usr/bin/python3", "-I", "~/sync/kitten-sync.py", "--only"])
+        XCTAssertEqual(Settings.load(from: file).vocabulary, ["Pawsniak"])
+        XCTAssertThrowsError(try DevFlags.keepSyncCommand(["python3", "sync.py"], in: file))
+        XCTAssertThrowsError(try DevFlags.keepSyncCommand([], in: file))
+        XCTAssertNotNil(Settings.load(from: file).syncCommand, "a refused one changes nothing")
+        _ = try DevFlags.keepSyncCommand(["off"], in: file)
+        XCTAssertNil(Settings.load(from: file).syncCommand)
+    }
+
     func testAServerThatCantBeReadLeavesTheRestOfTheSettingsAsTheyWere() throws {
         let saved = #"{"phone": true, "server": {"address": "not an address", "environmentID": 7}}"#
         let read = try JSONDecoder().decode(Settings.self, from: Data(saved.utf8))

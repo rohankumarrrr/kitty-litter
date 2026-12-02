@@ -44,13 +44,14 @@ enum DevFlags {
     }
 
     enum ServerFlagProblem: LocalizedError {
-        case usage, settingsUnreadable, screenUsage
+        case usage, settingsUnreadable, screenUsage, syncUsage
 
         var errorDescription: String? {
             switch self {
             case .usage: "Give me its https address, its T3 environment id and its ssh name, or the one word off."
             case .settingsUnreadable: "I couldn't read settings.json, so I left it as it was."
             case .screenUsage: "Say on or off, once a server is set with --server."
+            case .syncUsage: "Give me the command as words, starting with the full path of what to run, or the one word off."
             }
         }
     }
@@ -66,6 +67,34 @@ enum DevFlags {
     }
 
     static var serverScreenWord: String? { value(after: "--server-screen") }
+
+    static var syncCommandWords: [String]? {
+        guard let flag = CommandLine.arguments.firstIndex(of: "--sync-command") else { return nil }
+        return Array(CommandLine.arguments.dropFirst(flag + 1))
+    }
+
+    static func saveSyncCommand(_ words: [String]) -> Never {
+        do {
+            print(try keepSyncCommand(words, in: Settings.fileURL))
+            exit(0)
+        } catch {
+            print(error.localizedDescription)
+            exit(1)
+        }
+    }
+
+    static func keepSyncCommand(_ words: [String], in file: URL) throws -> String {
+        var settings = try savedSettings(in: file)
+        if words == ["off"] {
+            settings.syncCommand = nil
+            try settings.save(to: file)
+            return "From my next start, nothing runs before a thread falls back to this Mac."
+        }
+        guard let tool = words.first, NSString(string: tool).expandingTildeInPath.hasPrefix("/") else { throw ServerFlagProblem.syncUsage }
+        settings.syncCommand = words
+        try settings.save(to: file)
+        return "Saved. From my next start, I run it with a kitten's folder name before a thread of theirs falls back to this Mac."
+    }
 
     static func saveServerScreen(_ word: String) -> Never {
         do {

@@ -8,6 +8,7 @@ MainActor.assumeIsolated {
     Launch.began = .now()
     if let server = DevFlags.serverWords { DevFlags.saveServer(server) }
     if let word = DevFlags.serverScreenWord { DevFlags.saveServerScreen(word) }
+    if let words = DevFlags.syncCommandWords { DevFlags.saveSyncCommand(words) }
     let app = NSApplication.shared
     app.appearance = NSAppearance(named: .darkAqua)
 

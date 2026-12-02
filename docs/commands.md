@@ -32,6 +32,7 @@ And the rest:
 shades --picture photo.jpg                        # keeps a small copy of your picture in the app's folder, then quits
 shades --server https://box.example.ts.net <environment id> box   # keeps your server's address, T3 environment ID and ssh name in settings.json, then quits
 shades --server off                               # takes it out again, then quits
+shades --sync-command /usr/bin/python3 -I ~/sync/kitten-sync.py --only   # keeps the command to run before a thread falls back to this Mac. `off` takes it out
 shades --server-screen on                         # lets your screen go to your server with asks to kittens that run there. `off` takes it back
 shades --draw-icon assets                         # draws AppIcon.icns into a folder from the app's own drawing, then quits
 shades --demo --no-script --commands steps.txt    # drives the demo from a file of its commands, one a line, such as `wait 2` or `draw out`
@@ -72,6 +73,7 @@ probe-t3 sort [again] [<words>]          # the real summary model sorting nine m
 
 probe-t3 search <words>                  # how many threads T3's search names for those words, and how fast
 probe-t3 routines                        # how many of T3's scheduled tasks are on, run at a set time, or have no thread, and never their titles
+probe-t3 server-kitten <name> "Shades test: <title>" <words>   # starts one test thread for a real kitten on the server the way the app would, says where it landed, and archives it
 probe-t3 server-launch                   # how many projects here match one on the server by repository, then one test thread started there, read back and archived
 probe-t3 server                          # whether the server in your settings answers, a sign-in over ssh, a renewal over HTTPS, and how many projects and threads it has
 probe-t3 picture [<thread> <path>]       # a made-up picture sent and read back, or a picture in a thread's folder
