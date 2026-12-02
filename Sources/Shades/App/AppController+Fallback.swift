@@ -30,7 +30,7 @@ extension AppController {
         guard claudeLimit.clearIfReset(at: now()) else { return false }
         claudeLimitResetTask?.cancel()
         claudeLimitResetTask = nil
-        bringThreadsBackToClaude()
+        bringThreadsBack()
         return true
     }
 
@@ -51,9 +51,13 @@ extension AppController {
         }
         for thread in claudeLimit.takeStoppedWork(in: threads, at: now()) {
             guard let run = thread.lastRunID else { continue }
-            carryOns[run] = Task { await carryOn(thread, after: run) }
+            carryOns[run] = Task {
+                let carriesOn = await carryOn(thread, after: run)
+                if !carriesOn { giveAutoBack() }
+                return carriesOn
+            }
         }
-        bringThreadsBackToClaude()
+        bringThreadsBack()
     }
 
     func carriesOn(after thread: AgentThread) async -> Bool {
@@ -67,7 +71,14 @@ extension AppController {
             do {
                 let next = model(for: own, staysOnClaude: !(try await mayLeaveClaude(thread)))
                 guard !next.isClaude else { break }
+                let usesAuto = thread.runtimeMode == .auto || claudeLimit.heldFromAuto.contains(thread.id)
+                while let giving = autoReturns[thread.id] { await giving.value }
                 claudeLimit.willCarryOn(thread, on: next)
+                let held = RuntimeMode.auto.held(on: next.provider)
+                if usesAuto, held != .auto {
+                    claudeLimit.holdFromAuto(thread.id)
+                    guard try await backend.setMode(held, of: thread.id) else { break }
+                }
                 if try await backend.carryOn(threadID: thread.id, after: run, text: Prompts.carryOn, on: next) { return true }
                 claudeLimit.wontCarryOn(thread)
                 return false
@@ -91,17 +102,38 @@ extension AppController {
         }
     }
 
-    private func bringThreadsBackToClaude() {
+    private func bringThreadsBack() {
         guard threadListArrived else { return }
         for (id, move) in claudeLimit.takeThreadsToBringBack(listed: latestThreads, at: now()) {
             let isListed = latestThreads.contains { $0.id == id }
             Task {
-                let taken = try? await backend.switchModel(of: id, toTheOneOf: move.after)
-                if !isListed, taken != nil { return claudeLimit.isDone(with: move, of: id) }
+                let taken = try? await backend.switchModel(of: id, to: move.usual)
+                if !isListed, taken != nil {
+                    claudeLimit.isDone(with: move, of: id)
+                    return giveAutoBack()
+                }
                 if taken == true { return }
                 try? await Task.sleep(for: .seconds(askT3AgainAfter))
-                claudeLimit.isNotBack(move)
-                bringThreadsBackToClaude()
+                claudeLimit.isNotBack(move, of: id)
+                bringThreadsBack()
+            }
+        }
+        giveAutoBack()
+    }
+
+    private func giveAutoBack() {
+        for id in claudeLimit.takeThreadsToGiveAutoBack(listed: latestThreads) {
+            let isListed = latestThreads.contains { $0.id == id }
+            autoReturns[id] = Task {
+                let taken = try? await backend.setMode(.auto, of: id)
+                let isOver = taken == true || taken != nil && !isListed
+                claudeLimit.triedToGiveAutoBack(to: id, isOver: isOver)
+                autoReturns[id] = nil
+                guard !isOver else { return }
+                Task {
+                    try? await Task.sleep(for: .seconds(askT3AgainAfter))
+                    giveAutoBack()
+                }
             }
         }
     }

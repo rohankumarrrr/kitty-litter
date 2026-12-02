@@ -19,6 +19,11 @@ public struct ModelChoice: Codable, Sendable, Hashable {
     public static let summary = ModelChoice(provider: "codex", model: "gpt-6.1-sol", effort: "low")
 }
 
+public enum UsualModel: Codable, Sendable, Hashable {
+    case theOneOf(run: String)
+    case model(ModelChoice)
+}
+
 public enum RuntimeMode: String, Codable, Sendable, CaseIterable {
     case approvalRequired = "approval-required"
     case autoAcceptEdits = "auto-accept-edits"
@@ -29,6 +34,15 @@ public enum RuntimeMode: String, Codable, Sendable, CaseIterable {
 
     public func carrying(screen: Bool) -> RuntimeMode {
         screen && !takesScreen ? .auto : self
+    }
+
+    // Outside the repo: in Auto, T3 itself allows everything a provider asks for, unless the provider has an Auto of its own.
+    public func held(on provider: String) -> RuntimeMode {
+        self == .auto && !["claude", "codex"].contains(where: provider.hasPrefix) ? .approvalRequired : self
+    }
+
+    public func takesScreen(on provider: String) -> Bool {
+        takesScreen && held(on: provider) == self
     }
 }
 
@@ -231,6 +245,8 @@ public struct AgentThread: Identifiable, Sendable, Hashable {
         if let provider { return provider == "claudeAgent" }
         return model.lowercased().hasPrefix("claude")
     }
+    public var isWorking: Bool { status.isActive && !turnEnded }
+    public var takesScreen: Bool { runtimeMode?.takesScreen(on: provider ?? ModelChoice.frontier.provider) == true }
     public var isLiveTest: Bool { Self.isLiveTest(title: title) }
     public static func isLiveTest(title: String) -> Bool { title.hasPrefix("Shades test:") }
     public var wasSeenInT3: Bool {
@@ -407,7 +423,8 @@ public protocol AgentBackend: AnyObject, Sendable {
     func origin(of threadID: String) async -> ThreadOrigin?
     func deliver(threadID: String, text: String) async throws
     func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice) async throws -> Bool
-    func switchModel(of threadID: String, toTheOneOf run: String) async throws -> Bool
+    func switchModel(of threadID: String, to usual: UsualModel) async throws -> Bool
+    func setMode(_ mode: RuntimeMode, of threadID: String) async throws -> Bool
     func threads(matching words: String) async -> [String]?
     func picture(attachmentID: String) async -> Data?
     func picture(threadID: String, path: String) async -> Data?
@@ -453,7 +470,8 @@ public extension AgentBackend {
     func origin(of threadID: String) async -> ThreadOrigin? { nil }
     func deliver(threadID: String, text: String) async throws { throw CocoaError(.featureUnsupported) }
     func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice) async throws -> Bool { false }
-    func switchModel(of threadID: String, toTheOneOf run: String) async throws -> Bool { false }
+    func switchModel(of threadID: String, to usual: UsualModel) async throws -> Bool { false }
+    func setMode(_ mode: RuntimeMode, of threadID: String) async throws -> Bool { false }
     func threads(matching words: String) async -> [String]? { nil }
     func picture(attachmentID: String) async -> Data? { nil }
     func picture(threadID: String, path: String) async -> Data? { nil }

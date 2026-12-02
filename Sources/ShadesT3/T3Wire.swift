@@ -754,6 +754,7 @@ enum T3Wire {
             let runtimeMode: String?
             let projectId: String?
             let createdBy: String?
+            let modelSelection: ThreadShell.SelectedModel?
         }
 
         let thread: Thread

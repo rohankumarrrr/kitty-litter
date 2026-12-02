@@ -737,7 +737,7 @@ private final class World {
             case .router:
                 break
             case .scratch, .project:
-                XCTAssertTrue(send.prompt.runtimeMode.takesScreen, "\(scene): the screen reached a new thread at \(send.place) starting with \(send.prompt.runtimeMode.rawValue)", file: file, line: line)
+                XCTAssertTrue(send.prompt.runtimeMode.takesScreen(on: send.prompt.model.provider), "\(scene): the screen reached a new thread at \(send.place) starting with \(send.prompt.runtimeMode.rawValue) on \(send.prompt.model.provider)", file: file, line: line)
             case .thread(let id):
                 guard let mode = modes[id] else { break }
                 XCTAssertTrue(mode?.takesScreen == true, "\(scene): the screen reached thread \(id), which runs with \(mode?.rawValue ?? "a mode nobody knows")", file: file, line: line)

@@ -780,6 +780,7 @@ func probeCarryOn() async throws {
 
     let note = "---\nThis is a test. You were stopped partway. Don't count any more. Reply with only the code word and the colour of the picture you were sent."
     say("carrying it on twice at once, on \(ModelChoice.fallback.model)")
+    say("  held from Auto: \(try await backend.setMode(RuntimeMode.auto.held(on: ModelChoice.fallback.provider), of: threadID))")
     let began = clock.now
     async let one = backend.carryOn(threadID: threadID, after: run, text: note, on: .fallback)
     async let two = backend.carryOn(threadID: threadID, after: run, text: note, on: .fallback)
@@ -789,13 +790,42 @@ func probeCarryOn() async throws {
         say("  asked \(exchange.ask.map { String($0.prefix(40)) } ?? "-") | replied \(exchange.reply.map { String($0.suffix(60)) } ?? "-") | failed \(exchange.failure ?? "no") | opened \(exchange.opensRun?.suffix(9) ?? "-")")
     }
 
+    say("  Auto while it's there, T3 took it: \(try await backend.setMode(.auto, of: threadID))")
     say("back to \(claude.model)")
-    say("  T3 took it: \(try await backend.switchModel(of: threadID, toTheOneOf: run))")
+    say("  T3 took it: \(try await backend.switchModel(of: threadID, to: .theOneOf(run: run)))")
+    say("  Auto again, T3 took it: \(try await backend.setMode(.auto, of: threadID))")
     await show(await listed(threadID))
     let (_, reply) = try await runTurn(backend.forward(threadID: threadID, text: "What did you last reply to me, word for word? Nothing else.", attachments: [], behavior: .queue))
     say("  remembers: \(reply)")
     await show(try await wait(for: threadID) { !$0.status.isActive })
     try await backend.archive(threadID: threadID)
+    await backend.signOut()
+    await backend.disconnect()
+}
+
+func probeAsks() async throws {
+    let backend = makeBackend()
+    try await backend.connect()
+    let usual = ModelChoice(provider: "claudeAgent", model: "claude-haiku-5-5", effort: "low")
+    for (model, mode) in [(ModelChoice.fallback, RuntimeMode.auto), (.fallback, .approvalRequired), (.fallback, .autoAcceptEdits), (usual, .auto)] {
+        let ask = AgentPrompt(title: "Shades test: asks", text: "This is a test. Run exactly this one shell command and nothing else: mkdir meow. Then reply with only: done. If it's refused, reply with only: refused.", model: model, runtimeMode: mode)
+        var asked: [String] = []
+        var threadID = ""
+        var said = ""
+        for try await event in backend.start(ask) {
+            switch event {
+            case let .started(id): threadID = id
+            case let .needsApproval(request):
+                asked.append(request.summary)
+                try await backend.respond(to: request, with: .decline)
+            case let .finished(text): said = text
+            case let .failed(message), let .usageLimited(message, _): said = message
+            case .text: break
+            }
+        }
+        say("\(model.model) in \(mode.rawValue) asked \(asked.isEmpty ? "nothing" : "to \(asked.joined(separator: ", "))"), and said \(said.prefix(60)). The app runs it in \(mode.held(on: model.provider).rawValue)")
+        try await backend.archive(threadID: threadID)
+    }
     await backend.signOut()
     await backend.disconnect()
 }
@@ -1261,6 +1291,7 @@ let probes: [String: () async throws -> Void] = [
     "router": probeRouter,
     "sort": probeSort,
     "search": probeSearch,
+    "asks": probeAsks,
     "carry-on": probeCarryOn,
     "limit": probeLimit,
     "routines": probeRoutines,
