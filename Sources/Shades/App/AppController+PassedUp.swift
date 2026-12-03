@@ -69,7 +69,7 @@ extension AppController {
         let owner = launcher.flatMap(kitten(of:))
         let asksYouHere = owner != nil || launcher.map(isYourOwn) == true
         if asksYouHere, inbox.askedYou(passed.launcher, since: passed.at) { return true }
-        guard let launcher, mayRead(launcher, by: owner) else { return false }
+        guard await mayReadLauncher(passed.launcher) else { return false }
         let prompt = Prompts.whoHasIt(decision, title: thread.title, launcherSaid: readable(reply) ?? "")
         switch await readOff(prompt, about: thread, LauncherAnswer.init(reply:)) {
         case .handled?: return true

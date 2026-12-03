@@ -317,7 +317,7 @@ final class ScreenBoundaryTests: XCTestCase {
 
         let summed = World(kittens: [])
         var yours = AgentThread(id: "w", title: "Fix the page", projectTitle: nil, status: .completed, model: "m", updatedAt: summed.clock)
-        yours.folders = ["/code/site"]
+        yours.folders = [NSTemporaryDirectory()]
         await summed.finish(yours, report: quoted)
         let sorted = World(kittens: [Kitten(name: "Steve Pawsniak", role: "Professional", covers: "their career", folder: "/k/steve", usesInbox: true)])
         await sorted.finish(AgentThread(id: "w", title: "Steve Pawsniak: Fix the page", projectTitle: nil, status: .completed, model: "m", updatedAt: sorted.clock, lastRunID: "run-1", lastRunEndedAt: sorted.clock), report: quoted)

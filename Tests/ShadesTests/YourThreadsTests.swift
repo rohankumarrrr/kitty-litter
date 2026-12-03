@@ -16,7 +16,7 @@ final class YourThreadsTests: XCTestCase {
     private var settings = Settings()
     private var clock = Date(timeIntervalSince1970: 1_795_000_000)
     private let steve = Kitten(name: "Steve", role: "The website", covers: "", folder: "/k/steve")
-    private let scratch = "/t3/scratch"
+    private let scratch = NSTemporaryDirectory()
     private let report = "Three ways to show the notes:\n\n1. As a list\n2. As a map\n3. Both in one view\n\nWhich should I build first?"
     private let decision = "DECISION: Build the list, the map, or both in one view?"
 
@@ -139,6 +139,10 @@ final class YourThreadsTests: XCTestCase {
         let worktree = home.appendingPathComponent("elsewhere")
         try FileManager.default.createDirectory(at: worktree.appendingPathComponent("app"), withIntermediateDirectories: true)
         try Data("gitdir: /code/secret/.git/worktrees/elsewhere\n".utf8).write(to: worktree.appendingPathComponent(".git"))
+        let near = home.appendingPathComponent("secrets")
+        try FileManager.default.createDirectory(at: near, withIntermediateDirectories: true)
+        settings.privateFolders = PrivateFolders(["/code/secret", home.path + "/secret"])
+        controller = makeController()
         let places = [
             ["/code/secret"], ["/code/Secret/app"], ["/code/other", "/code/secret"], [worktree.path], [worktree.path + "/app"], [],
         ]
@@ -149,7 +153,7 @@ final class YourThreadsTests: XCTestCase {
         XCTAssertEqual(waiting, [])
         await turn("named", run: 1, openedBy: .you, says: long, in: ["/code/secret"]) { $0.title = "Steve: Work" }
         XCTAssertEqual(toAModel.count, 0, "not even one named for a kitten")
-        await turn("near", run: 1, openedBy: .you, says: long, in: ["/code/secrets"])
+        await turn("near", run: 1, openedBy: .you, says: long, in: [near.path])
         XCTAssertEqual(waiting.map(\.threadID), ["near"], "a folder that only starts the same isn't private")
     }
 
@@ -324,5 +328,217 @@ final class YourThreadsTests: XCTestCase {
         XCTAssertEqual(waiting, [], "its launcher hears first")
         await turn(run: 2, openedBy: .note(of: "worker"), says: report)
         XCTAssertEqual(waiting.map(\.threadID), ["mine"], "your own thread asks you, so the worker's row isn't there too")
+    }
+
+    private func leaks(_ secret: String) -> [String] {
+        toAModel.filter { $0.prompt.text.contains(secret) || $0.prompt.title?.contains(secret) == true }
+            .map { "\($0.prompt.model.provider)/\($0.prompt.model.model) title=\($0.prompt.title ?? "-") text has the secret=\($0.prompt.text.contains(secret))" }
+    }
+
+    private func settleAll() async {
+        await settle()
+        for task in controller.changeFiling.values { await task.value }
+        await settle()
+    }
+
+    private func git(_ arguments: String..., in folder: URL) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        process.arguments = ["-c", "user.name=a", "-c", "user.email=a@example.com"] + arguments
+        process.currentDirectoryURL = folder
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0, "git \(arguments)")
+    }
+
+    func testARequestCardFromAPrivateFolderIsLookedIntoByNobody() async {
+        let said = "Ready.\n\n```shades-request\n{\"ask\": \"Send ZEBRA to the buyer.\", \"why\": \"ZEBRA is signed.\"}\n```"
+        await turn("named", run: 1, openedBy: .you, says: said, in: ["/code/secret"]) { $0.title = "Steve: Work" }
+        await settleAll()
+        XCTAssertEqual(leaks("ZEBRA"), [])
+    }
+
+    func testAnEarlierRunInAPrivateFolderIsntSentEither() async {
+        backend.origins["other"] = ThreadOrigin(title: "Other", projectPath: nil, startedBy: .person)
+        let name: (inout AgentThread) -> Void = { $0.title = "Steve: Work" }
+        await turn("named", run: 1, openedBy: .you, says: "Started.", in: ["/code/secret"], change: name)
+        clock = clock.addingTimeInterval(60)
+        backend.said["named", default: []].append(Exchange(id: "named-2", asker: .you, askedAt: clock.addingTimeInterval(-11), ask: "Go on.", reply: "x", opensRun: "named-2"))
+        backend.runs["named"]?.append(EndedRun(id: "named-2", report: "Merge pull request ZEBRA? Its tests pass.", startedAt: clock.addingTimeInterval(-10), endedAt: clock))
+        await turn("named", run: 3, openedBy: .agent("other"), says: "Noted.", in: ["/code/secret"], change: name)
+        await settleAll()
+        XCTAssertEqual(leaks("ZEBRA"), [])
+    }
+
+    func testAskingTheCatSomethingSendsNoneOfAPrivateThreadsReport() async {
+        await turn("mine", run: 1, openedBy: .you, says: "The buyer is ZEBRA. " + String(repeating: "More about it here. ", count: 40), in: ["/code/secret"])
+        XCTAssertEqual(leaks("ZEBRA"), [], "before asking")
+        backend.projects["/shades/router"] = "project-router"
+        await controller.beginAsk()
+        stage.type("what's the weather?")
+        await controller.flow?.value
+        await settleAll()
+        XCTAssertEqual(leaks("ZEBRA"), [])
+    }
+
+    func testEveryWayGitLinksAFolderToAPrivateOneCounts() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("adversary-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: home) }
+        let make = { (name: String) -> URL in
+            let url = home.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            return url
+        }
+        let secret = try make("secret"), library = try make("library"), bare = try make("bare"), outside = try make("outside"), gitDirs = try make("gitdirs")
+        try git("init", "-q", in: secret)
+        try git("commit", "-q", "--allow-empty", "-m", "x", in: secret)
+        try git("init", "-q", in: library)
+        try git("commit", "-q", "--allow-empty", "-m", "x", in: library)
+        try git("-c", "protocol.file.allow=always", "submodule", "add", "-q", library.path, "lib", in: secret)
+        try git("commit", "-q", "-m", "lib", in: secret)
+
+        try git("worktree", "add", "-q", outside.appendingPathComponent("plain").path, in: secret)
+        try git("init", "-q", "vendor/nested", in: outside.appendingPathComponent("plain"))
+        try git("worktree", "add", "-q", outside.appendingPathComponent("of-submodule").path, in: secret.appendingPathComponent("lib"))
+        try git("worktree", "add", "-q", outside.appendingPathComponent("removed").path, in: secret)
+        try git("clone", "-q", "--bare", secret.path, ".bare", in: bare)
+        try git("worktree", "add", "-q", outside.appendingPathComponent("of-bare").path, "-b", "ofbare", in: bare.appendingPathComponent(".bare"))
+        let separate = try make("separate")
+        try git("init", "-q", "--separate-git-dir", gitDirs.appendingPathComponent("sep").path, in: separate)
+        try git("commit", "-q", "--allow-empty", "-m", "x", in: separate)
+        try git("worktree", "add", "-q", outside.appendingPathComponent("of-separate").path, in: separate)
+        try git("worktree", "add", "-q", outside.appendingPathComponent("linked").path, in: secret)
+        try git("worktree", "remove", "--force", outside.appendingPathComponent("removed").path, in: secret)
+
+        settings.privateFolders = PrivateFolders([secret.path, bare.path, separate.path])
+        controller = makeController()
+        let places = ["plain", "plain/vendor/nested", "of-submodule", "of-bare", "of-separate", "removed"]
+        var read: [String] = []
+        for (index, place) in places.enumerated() {
+            let before = sorts
+            await turn("w\(index)", run: 1, openedBy: .you, says: report, in: [outside.appendingPathComponent(place).path])
+            if sorts > before { read.append(place) }
+        }
+        XCTAssertEqual(read, [])
+    }
+
+    func testWithTheModelOutNothingIsTakenForADecisionAndItsReadAgainLater() async {
+        backend.origins["other"] = ThreadOrigin(title: "Other", projectPath: nil, startedBy: .person)
+        await turn("mine", run: 1, openedBy: .you, says: "Started.")
+        backend.replyTo = { _ in [.failed(message: "The model is out.")] }
+        clock = clock.addingTimeInterval(60)
+        backend.said["mine", default: []].append(Exchange(id: "mine-2", asker: .you, askedAt: clock.addingTimeInterval(-11), ask: "Go on.", reply: "x", opensRun: "mine-2"))
+        backend.runs["mine"]?.append(EndedRun(id: "mine-2", report: "It's all merged and live. Nothing is left to do.", startedAt: clock.addingTimeInterval(-10), endedAt: clock))
+        await turn("mine", run: 3, openedBy: .agent("other"), says: "Noted.")
+        await settleAll()
+        XCTAssertEqual(waiting, [], "it asked nothing")
+    }
+
+    func testTakingAFolderOffTheListBringsNothingOldBack() async throws {
+        for index in 0..<12 { await turn("old\(index)", run: 1, openedBy: .you, says: report, in: ["/code/secret"]) }
+        controller.keepInbox()
+        clock = clock.addingTimeInterval(30 * 24 * 3600)
+        settings.privateFolders = PrivateFolders([])
+        controller = makeController(inbox: try XCTUnwrap(savedInbox))
+        show()
+        await settleAll()
+        XCTAssertEqual(waiting.count, 0)
+    }
+
+    func testItsBubbleStillHasItsReportWhenItsMessagesCantBeRead() async {
+        backend.unreadableTranscripts = ["mine"]
+        await turn("mine", run: 1, openedBy: .you, says: "It's live.")
+        await settleAll()
+        guard case .notice(_, let text, _, _)? = controller.currentBubble else { return XCTFail("no bubble") }
+        XCTAssertEqual(text, "It's live.")
+    }
+
+    func testAMessageFromTheThreadThatLaunchedItLeavesTheRow() async {
+        backend.origins["launched"] = ThreadOrigin(title: "Work", projectPath: nil, startedBy: .thread("main"))
+        backend.origins["main"] = ThreadOrigin(title: "Main", projectPath: nil, startedBy: .person)
+        controller.inbox.startedForYou("main", at: clock)
+        let byAgent: (inout AgentThread) -> Void = { $0.startedByAgent = true }
+        await turn("launched", run: 1, openedBy: .agent("main"), says: "Started.", change: byAgent)
+        await turn("launched", run: 2, openedBy: .you, says: report, change: byAgent)
+        XCTAssertEqual(waiting.map(\.threadID), ["launched"])
+        await turn("launched", run: 3, openedBy: .agent("main"), says: "Noted, nothing new.", change: byAgent)
+        XCTAssertEqual(waiting.map(\.threadID), ["launched"], "you never answered")
+    }
+
+    func testAQuestionFromWhileTheAppWasOffIsReadHoweverLongThatWas() async throws {
+        controller.keepInbox()
+        backend.origins["helper"] = ThreadOrigin(title: "Read the notes", projectPath: nil, startedBy: .thread("mine"))
+        let asked = clock.addingTimeInterval(3600)
+        let noted = asked.addingTimeInterval(300)
+        backend.said["mine"] = [
+            Exchange(id: "mine-1", asker: .you, askedAt: asked.addingTimeInterval(-20), ask: "Look.", reply: report, opensRun: "mine-1"),
+            Exchange(id: "mine-2", asker: .agent(threadID: "helper"), askedAt: noted.addingTimeInterval(-20), ask: "Done.", reply: "Noted.", opensRun: "mine-2"),
+        ]
+        backend.runs["mine"] = [EndedRun(id: "mine-1", report: report, startedAt: asked.addingTimeInterval(-10), endedAt: asked), EndedRun(id: "mine-2", report: "Noted.", startedAt: noted.addingTimeInterval(-10), endedAt: noted)]
+        backend.reports["mine"] = "Noted."
+        for hours in [2.0, 48.0] {
+            let saved = try XCTUnwrap(savedInbox)
+            let start = clock
+            clock = noted
+            listed = ["mine": thread("mine", run: 2, .completed, folders: [scratch])]
+            clock = asked.addingTimeInterval(hours * 3600)
+            controller = makeController(inbox: saved)
+            show()
+            await settleAll()
+            XCTAssertEqual(waiting.map(\.threadID), ["mine"], "after \(hours) hours")
+            controller = makeController(inbox: saved)
+            clock = start
+            savedInbox = saved
+        }
+    }
+
+    func testTwoNotesFromTheAppThatLandTogetherLeaveTheRow() async {
+        for worker in ["w1", "w2"] {
+            backend.origins[worker] = ThreadOrigin(title: "Steve: \(worker)", projectPath: steve.folder, startedBy: .thread("mine"))
+            backend.said[worker] = [Exchange(id: "launch-\(worker)", asker: .agent(threadID: "mine"), askedAt: clock, ask: "Go.")]
+        }
+        await turn(run: 1, openedBy: .you, says: report)
+        XCTAssertEqual(waiting.map(\.threadID), ["mine"])
+        var notes: [Date] = []
+        for worker in ["w1", "w2"] {
+            await turn(worker, run: 1, openedBy: .nothing, says: "Finished \(worker).", in: [steve.folder]) {
+                $0.startedByAgent = true
+                $0.title = "Steve: \(worker)"
+            }
+            notes.append(clock)
+        }
+        for (index, at) in notes.enumerated() {
+            listed["mine"]?.lastWordsFromYouAt = at
+            listed["mine"]?.lastMessageAt = at
+            show()
+            await settle()
+        }
+        XCTAssertEqual(waiting.map(\.threadID), ["mine"], "you never answered")
+    }
+
+    func testAKittensArchivedLaunchersAnswerIsStillRead() async {
+        var asked = 0
+        backend.replyTo = { [unowned self] prompt in
+            if prompt.text.contains("I answered it myself") { asked += 1; return [.finished(fullText: "HANDLED")] }
+            return prompt.text.hasPrefix("Below is the final report") ? [.finished(fullText: self.decision)] : nil
+        }
+        backend.origins["boss"] = ThreadOrigin(title: "Steve: Boss", projectPath: steve.folder, startedBy: .person)
+        backend.origins["worker"] = ThreadOrigin(title: "Steve: Layout", projectPath: steve.folder, startedBy: .thread("boss"))
+        backend.said["worker"] = [Exchange(id: "launch", asker: .agent(threadID: "boss"), askedAt: clock, ask: "Lay it out.")]
+        var boss = thread("boss", run: 1, .running, folders: [steve.folder])
+        boss.title = "Steve: Boss"
+        listed["boss"] = boss
+        await turn("worker", run: 1, openedBy: .nothing, says: report, in: [steve.folder]) {
+            $0.startedByAgent = true
+            $0.title = "Steve: Layout"
+        }
+        backend.said["boss", default: []].append(Exchange(id: "boss-2", asker: .you, askedAt: clock.addingTimeInterval(1), reply: "I answered it myself: the list first.", passesOnReportOf: "worker", opensRun: "boss-2"))
+        listed["boss"] = nil
+        clock = clock.addingTimeInterval(700)
+        show()
+        await settleAll()
+        XCTAssertEqual(waiting, [], "its launcher dealt with it")
     }
 }

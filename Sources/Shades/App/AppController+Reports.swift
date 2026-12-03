@@ -49,16 +49,19 @@ extension AppController {
         do {
             async let ended = owed ? backend.endedRuns(of: current) : []
             latest = try await backend.report(threadID: current.id, run: toInbox ? current.lastRunID : nil)
-            earlier = inbox.unreadRuns(in: try await ended, before: current, at: now())
-            if isYours {
-                let words = try await yourLastWords(in: current)
-                isYours = words != nil
-                let start = max(words ?? .distantFuture, inbox.yourThreadsSince ?? .distantFuture)
-                earlier.removeAll { ($0.endedAt ?? .distantPast) <= start }
-            }
+            earlier = inbox.unreadRuns(in: try await ended, before: current, at: now(), since: isYours ? inbox.yourThreadsSince : nil)
         } catch {
             if aloud, !toInbox, done { await say(nil, of: current, by: kitten, sorted: nil) }
             return kitten == nil && !isYours ? .dealtWith : .later
+        }
+        var readsAgain = false
+        if isYours {
+            let said = await backend.exchanges(threadID: current.id)
+            readsAgain = said == nil
+            let words = said.flatMap(yourLastWords)
+            isYours = words != nil
+            let start = max(words ?? .distantFuture, inbox.yourThreadsSince ?? .distantFuture)
+            earlier.removeAll { ($0.endedAt ?? .distantPast) <= start }
         }
         if ([latest] + earlier.map(\.report)).contains(where: ChangeRequests.needsMac(in:)) {
             await changeFiling[current.id]?.value
@@ -73,9 +76,10 @@ extension AppController {
 
         let reportsTo = await audience(of: current)
         let heardBy = kitten == nil ? .you : reportsTo
-        let together = await passOn(earlier, unlessHeardBy: failed || reportsTo != heardBy ? nil : heardBy, of: current)
+        let (together, missed) = await passOn(earlier, unlessHeardBy: failed || reportsTo != heardBy ? nil : heardBy, of: current)
+        readsAgain = readsAgain || missed
         let report = together.isEmpty ? latest : (together.compactMap(\.report) + [latest].compactMap { $0 }).joined(separator: "\n\n")
-        let answered = firstRead && inbox.isAskingYou(current.id) ? await wasOpenedByItsLauncher(current) : false
+        let answered = kitten != nil && firstRead && inbox.isAskingYou(current.id) ? await wasOpenedByItsLauncher(current) : false
         if firstRead, await handOver(report, of: current, to: heardBy, firstRun: together.first?.id) {
             if answered { await askAgainOrStop(report, of: current) }
             return .dealtWith
@@ -101,7 +105,7 @@ extension AppController {
             stopAsking(current)
         }
         if aloud, done { await say(readable, of: current, by: kitten, sorted: sorted) }
-        guard sorts, sorted == nil, current.lastRunID != nil else { return .dealtWith }
+        guard readsAgain || sorts && sorted == nil, current.lastRunID != nil else { return .dealtWith }
         sortAgainAt[current.id] = now().addingTimeInterval(Self.sortAgainAfter)
         return .later
     }
@@ -119,20 +123,26 @@ extension AppController {
         if !failed, sorted?.decision == nil { notifyFinished(thread, by: kitten) }
     }
 
-    private func passOn(_ earlier: [EndedRun], unlessHeardBy listener: ReportAudience?, of thread: AgentThread) async -> [EndedRun] {
+    private func passOn(_ earlier: [EndedRun], unlessHeardBy listener: ReportAudience?, of thread: AgentThread) async -> (together: [EndedRun], missed: Bool) {
         var together: [EndedRun] = []
+        let owner = kitten(of: thread)
         for run in earlier where run.report != nil {
             let ran = thread.asOf(run)
             let heardBy = await audience(of: ran)
             if heardBy == listener {
                 together.append(run)
             } else if await !handOver(run.report, of: ran, to: heardBy, firstRun: nil) {
-                let sorted = await sort(readable(run.report), of: ran, failed: false) ?? SortedReport(decision: readable(run.report).map { ReportDigest.firstSentences(of: $0) })
-                if let decision = sorted.decision { flag(decision, of: ran, report: run.report) }
+                var sorted: SortedReport?
+                if mayRead(ran, by: owner), let report = readable(run.report), report.contains(where: { !$0.isWhitespace }) {
+                    sorted = await sort(report, of: ran, failed: false)
+                    if sorted == nil, owner == nil { return (together, true) }
+                    sorted = sorted ?? SortedReport(decision: ReportDigest.firstSentences(of: report))
+                }
+                if let decision = sorted?.decision { flag(decision, of: ran, report: run.report) }
             }
             if together.isEmpty { inbox.skip(ran) }
         }
-        return together
+        return (together, false)
     }
 
     private func handOver(_ report: String?, of thread: AgentThread, to heardBy: ReportAudience, firstRun: String?) async -> Bool {
@@ -301,7 +311,7 @@ extension AppController {
             relayLimit.record(thread.id, listener, at: now())
             return toldAt
         } catch {
-            inbox.appDidntWrite(to: listener)
+            inbox.appDidntWrite(to: listener, at: toldAt)
             return nil
         }
     }

@@ -3318,7 +3318,7 @@ final class FlowTests: XCTestCase {
         var work = thread(.running)
         work.id = "w"
         work.title = "Work"
-        work.folders = ["/code/site"]
+        work.folders = [NSTemporaryDirectory()]
         controller.threadsChanged([work])
         work.status = status
         controller.threadsChanged([work])

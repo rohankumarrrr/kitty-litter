@@ -23,11 +23,11 @@ public struct PrivateFolders: Codable, Sendable, Equatable {
     }
 
     public func hold(_ thread: AgentThread) -> Bool? {
-        if thread.folders.isEmpty { return nil }
-        let mine = folders.flatMap(Self.names)
-        return thread.folders.flatMap { Self.names($0) + (Self.checkout(ofWorktree: $0).map(Self.names) ?? []) }.contains { folder in
-            mine.contains { folder == $0 || folder.hasPrefix($0 == "/" ? $0 : $0 + "/") }
-        }
+        guard let first = thread.folders.first else { return nil }
+        let mine = folders.flatMap { Self.names($0) + (Self.gitFolder(of: $0).map(Self.names) ?? []) }
+        let places = thread.folders.flatMap { folder in ([folder] + Self.upward(from: folder).compactMap(Self.gitFolder)).flatMap(Self.names) }
+        if places.contains(where: { place in mine.contains { place == $0 || place.hasPrefix($0 == "/" ? $0 : $0 + "/") } }) { return true }
+        return FileManager.default.fileExists(atPath: first) ? false : nil
     }
 
     // Outside the repo: a Mac's disk usually ignores case, and one folder can have a second path through a symbolic link.
@@ -35,14 +35,18 @@ public struct PrivateFolders: Codable, Sendable, Equatable {
         [path, URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath().path].map { FolderPath.standard($0).lowercased() }
     }
 
-    // Outside the repo: a git worktree's .git is a file naming a folder inside the .git of the checkout it came from.
-    private static func checkout(ofWorktree folder: String) -> String? {
-        var root = FolderPath.standard(folder)
-        while root != "/", !FileManager.default.fileExists(atPath: root + "/.git") { root = NSString(string: root).deletingLastPathComponent }
-        guard let link = try? String(contentsOfFile: root + "/.git", encoding: .utf8), link.hasPrefix("gitdir: "),
-              let end = link.range(of: "/.git/worktrees/")
-        else { return nil }
-        let checkout = String(link[link.index(link.startIndex, offsetBy: 8)..<end.lowerBound])
-        return checkout.hasPrefix("/") ? checkout : root + "/" + checkout
+    private static func upward(from folder: String) -> [String] {
+        var folders = [FolderPath.standard(folder)]
+        while let last = folders.last, last != "/", !last.isEmpty { folders.append(NSString(string: last).deletingLastPathComponent) }
+        return folders
+    }
+
+    // Outside the repo: in a worktree, a submodule or a checkout kept apart from its history, .git is a file naming the folder git really uses, and a worktree's is worktrees/<name> inside its repository's.
+    private static func gitFolder(of folder: String) -> String? {
+        guard let link = try? String(contentsOfFile: folder + "/.git", encoding: .utf8), link.hasPrefix("gitdir: ") else { return nil }
+        let named = link.dropFirst(8).trimmingCharacters(in: .whitespacesAndNewlines)
+        let path = NSString(string: named.hasPrefix("/") ? named : folder + "/" + named)
+        let parent = NSString(string: path.deletingLastPathComponent)
+        return parent.lastPathComponent == "worktrees" ? parent.deletingLastPathComponent : path as String
     }
 }

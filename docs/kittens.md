@@ -358,9 +358,9 @@ It counts if you've written in it yourself, whether you or an agent started it. 
 
 **What's never read.** Sorting sends a thread's last words to the summary model, which can be another provider's, so `privateFolders` in `settings.json` says whose never go:
 
-- A thread in one of those folders, in a folder inside one, or in a git worktree of one is never sent to the summary model or its stand-in, by this or for the bubble, which shows the report's own first sentences instead. That's so even if its title names a kitten, so what that thread needs from you stays in T3, or goes under Also as its first sentences if the kitten has an inbox.
-- With no list, or one that can't be read, no thread without a kitten is sent to either. Nor is one whose folder can't be told, such as a thread on your server in a project this Mac doesn't have. A kitten's own work is read as before.
-- Only `--private-folders` changes the list, and it turns away a folder that isn't there. It counts from the app's next start.
+- A thread in one of those folders, in a folder inside one, or in a git worktree or submodule of one is never sent to the summary model or its stand-in, by this or for the bubble, which shows the report's own first sentences instead. A request from one gets its card without Shades' look at it, and when you ask the cat something, the router sees that thread's title but not what it last said. That's so even if its title names a kitten, so what that thread needs from you stays in T3, or goes under Also as its first sentences if the kitten has an inbox.
+- With no list, or one that can't be read, no thread without a kitten is sent to either. Nor is one whose folder can't be told, such as a thread on your server in a project this Mac doesn't have, or one whose project's folder is gone. A kitten's own work is read as before.
+- Only `--private-folders` changes the list, and it turns away a folder that isn't there. It counts from the app's next start, and taking a folder off brings up nothing that ended while it was on.
 - It's about where a thread works, not what it says. A thread somewhere else that talks about private work is read like any other.
 
 **Whose report it is.** A kitten's turn reports to whoever started that turn. Only the message T3 records as opening that run counts:

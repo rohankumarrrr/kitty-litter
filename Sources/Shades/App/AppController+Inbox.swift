@@ -26,6 +26,10 @@ extension AppController {
             let owners = kittens.filter { KittenBoard.belongs(thread, to: $0) }
             guard !owners.isEmpty || inbox.owesYours(thread) && isYourOwn(thread) else {
                 if let run = thread.lastRunID { notForInbox.insert(run) }
+                if inbox.owesYours(thread), isPrivate(thread) {
+                    inbox.skip(thread)
+                    keepInbox()
+                }
                 continue
             }
             if owners.contains(where: \.usesInbox) { filing.insert(thread.id) }
@@ -81,7 +85,7 @@ extension AppController {
         guard let prompt = summaryPrompt(text, about: thread) else { return nil }
         let reply = await firstOf(seconds: Self.summaryTimeout) { [self] in await summarize(prompt) }
         if let answer = (reply ?? nil).flatMap(parse) { return answer }
-        return await lookInto(text, about: thread.title, by: settings.summaryStandIn).flatMap(parse)
+        return await lookInto(text, about: thread, by: settings.summaryStandIn).flatMap(parse)
     }
 
     func flag(_ decision: String, of thread: AgentThread, report: String?) {

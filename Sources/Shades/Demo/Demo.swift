@@ -30,7 +30,7 @@ final class DemoBackend: AgentBackend, @unchecked Sendable {
             AgentThread(id: "demo-login", title: "Clawde: Fix login", projectTitle: nil, status: .idle, model: "claude-opus-5-5", updatedAt: Date(), runtimeMode: .auto),
             AgentThread(id: "demo-icon", title: "Clawde: New icon", projectTitle: nil, status: .idle, model: "claude-opus-5-5", updatedAt: Date(), runtimeMode: .auto),
         ]
-        threads[1].folders = ["/demo/scratch"]
+        threads[1].folders = [Demo.home]
         threads[1].lastWordsFromYouAt = Date()
         said["demo-research"] = [Exchange(id: "demo-research-ask", asker: .you, askedAt: Date(), ask: "Compare pixel fonts for the headings.")]
     }
