@@ -61,6 +61,7 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
             thread.machine = .server
             thread.mayBeSentScreen = sendsScreen && folderHere != nil
             if let folderHere { thread.projectPath = folderHere }
+            thread.folders = folderHere.map { [$0] } ?? []
             return thread
         }
         lock.withLock {

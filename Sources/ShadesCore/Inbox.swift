@@ -92,12 +92,13 @@ public struct Inbox: Codable, Equatable, Sendable {
     private var upward: [String: PassedUp]?
     private var readingsAreChecked: Bool?
     private var toServer: SentToServer?
+    public private(set) var yourThreadsSince: Date?
     public var record = WaitingRecord()
     private var appWrites: [String: Date] = [:]
 
     private enum CodingKeys: String, CodingKey {
         case entries, since, handled, read, readTo, markedUnread, corrections, general, withShades, answeredInGeneral
-        case alsoShownInGeneral, missed, alsoShown, shownOnPhone, reacted, forYou, requests, upward, readingsAreChecked, toServer
+        case alsoShownInGeneral, missed, alsoShown, shownOnPhone, reacted, forYou, requests, upward, readingsAreChecked, toServer, yourThreadsSince
     }
 
     public static let placesKept = 300
@@ -179,6 +180,15 @@ public struct Inbox: Codable, Equatable, Sendable {
               handled[thread.id] != run
         else { return false }
         return (thread.lastRunEndedAt ?? thread.updatedAt) >= since
+    }
+
+    public mutating func readYourThreads(_ isOn: Bool, from date: Date) {
+        yourThreadsSince = isOn ? yourThreadsSince ?? date : nil
+    }
+
+    public func owesYours(_ thread: AgentThread) -> Bool {
+        guard let start = yourThreadsSince else { return false }
+        return owes(thread) && (thread.lastRunEndedAt ?? thread.updatedAt) >= start
     }
 
     public func unreadRuns(in ended: [EndedRun], before thread: AgentThread, at date: Date) -> [EndedRun] {

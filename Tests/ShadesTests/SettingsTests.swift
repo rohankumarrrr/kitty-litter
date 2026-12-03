@@ -112,6 +112,32 @@ final class SettingsTests: XCTestCase {
         XCTAssertNil(Settings.load(from: file).syncCommand)
     }
 
+    func testOnlyTheFlagChangesThePrivateFoldersAndAListThatCantBeReadIsNoList() throws {
+        let folder = try settingsFolder()
+        let file = folder.appendingPathComponent("settings.json")
+        XCTAssertNil(Settings().privateFolders, "nothing of yours is read until you say")
+        let heldByTheApp = Settings()
+        _ = try DevFlags.keepPrivateFolders([folder.path], in: file)
+        XCTAssertEqual(Settings.load(from: file).privateFolders, PrivateFolders([folder.path]))
+        try heldByTheApp.saveKeepingWhatOnlyTheFlagsSet(to: file)
+        XCTAssertEqual(Settings.load(from: file).privateFolders, PrivateFolders([folder.path]), "the running app took it out")
+
+        for refused in [[], ["secret"], [folder.path, "/no/such/folder"]] { XCTAssertThrowsError(try DevFlags.keepPrivateFolders(refused, in: file)) }
+        XCTAssertEqual(Settings.load(from: file).privateFolders, PrivateFolders([folder.path]))
+        _ = try DevFlags.keepPrivateFolders(["none"], in: file)
+        XCTAssertEqual(Settings.load(from: file).privateFolders, PrivateFolders([]))
+        _ = try DevFlags.keepPrivateFolders(["off"], in: file)
+        XCTAssertNil(Settings.load(from: file).privateFolders)
+
+        for broken in [#"{"phone": true, "privateFolders": "/code/secret"}"#, #"{"phone": true, "privateFolders": ["/code/a", 7]}"#, #"{"phone": true, "privateFolders": ["secret"]}"#] {
+            try Data(broken.utf8).write(to: file)
+            XCTAssertNil(Settings.load(from: file).privateFolders, broken)
+            XCTAssertTrue(Settings.load(from: file).phone)
+        }
+        try Data("{".utf8).write(to: file)
+        XCTAssertNil(Settings.load(from: file).privateFolders)
+    }
+
     func testAServerThatCantBeReadLeavesTheRestOfTheSettingsAsTheyWere() throws {
         let saved = #"{"phone": true, "server": {"address": "not an address", "environmentID": 7}}"#
         let read = try JSONDecoder().decode(Settings.self, from: Data(saved.utf8))

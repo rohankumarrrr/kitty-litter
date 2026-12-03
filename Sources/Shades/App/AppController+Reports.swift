@@ -21,7 +21,7 @@ extension AppController {
             let outcome: Reading = carriedOn ? .later : current.isOver ? await read(current, aloud: aloud) : .stillGoing
             filing.remove(thread.id)
             readers[thread.id] = readers[thread.id].flatMap { $0 > 1 ? $0 - 1 : nil }
-            if outcome == .dealtWith, inbox.owes(current), kitten(of: current) != nil {
+            if outcome == .dealtWith, isOwed(current) {
                 inbox.skip(current)
                 keepInbox()
             }
@@ -38,7 +38,8 @@ extension AppController {
         let kitten = kitten(of: current)
         let failed = current.status == .failed
         let done = !current.turnEnded
-        let owed = kitten != nil && inbox.owes(current)
+        let owed = isOwed(current)
+        var isYours = kitten == nil && owed
         let wasRead = toInbox ? nil : readRuns[current.id].flatMap { $0.run == current.lastRunID ? $0.done : nil }
         if !owed, wasRead == true || wasRead == false && !done { return .dealtWith }
         let firstRead = owed || wasRead == nil && (kitten == nil || current.lastRunID == nil)
@@ -49,9 +50,15 @@ extension AppController {
             async let ended = owed ? backend.endedRuns(of: current) : []
             latest = try await backend.report(threadID: current.id, run: toInbox ? current.lastRunID : nil)
             earlier = inbox.unreadRuns(in: try await ended, before: current, at: now())
+            if isYours {
+                let words = try await yourLastWords(in: current)
+                isYours = words != nil
+                let start = max(words ?? .distantFuture, inbox.yourThreadsSince ?? .distantFuture)
+                earlier.removeAll { ($0.endedAt ?? .distantPast) <= start }
+            }
         } catch {
             if aloud, !toInbox, done { await say(nil, of: current, by: kitten, sorted: nil) }
-            return kitten == nil ? .dealtWith : .later
+            return kitten == nil && !isYours ? .dealtWith : .later
         }
         if ([latest] + earlier.map(\.report)).contains(where: ChangeRequests.needsMac(in:)) {
             await changeFiling[current.id]?.value
@@ -64,8 +71,9 @@ extension AppController {
         }
         if !toInbox, let run = current.lastRunID { readRuns[current.id] = (run, done) }
 
-        let heardBy = await audience(of: current)
-        let together = await passOn(earlier, unlessHeardBy: failed ? nil : heardBy, of: current)
+        let reportsTo = await audience(of: current)
+        let heardBy = kitten == nil ? .you : reportsTo
+        let together = await passOn(earlier, unlessHeardBy: failed || reportsTo != heardBy ? nil : heardBy, of: current)
         let report = together.isEmpty ? latest : (together.compactMap(\.report) + [latest].compactMap { $0 }).joined(separator: "\n\n")
         let answered = firstRead && inbox.isAskingYou(current.id) ? await wasOpenedByItsLauncher(current) : false
         if firstRead, await handOver(report, of: current, to: heardBy, firstRun: together.first?.id) {
@@ -85,7 +93,7 @@ extension AppController {
             return .dealtWith
         }
         let readable = readable(report)
-        let sorts = !failed && firstRead && kitten != nil && readable?.contains { !$0.isWhitespace } == true
+        let sorts = !failed && firstRead && (kitten != nil || isYours && reportsTo == .you) && mayRead(current, by: kitten) && readable?.contains { !$0.isWhitespace } == true
         let sorted = sorts ? await sort(readable, of: current, failed: false) : nil
         if let decision = sorted?.decision {
             flag(decision, of: current, report: report)
@@ -134,6 +142,7 @@ extension AppController {
         case .nobody: return true
         case .launcher(let id), .asker(let id): listener = id
         }
+        guard kitten(of: thread) != nil else { return true }
         guard let toldAt = await tell(listener, about: thread, report: report) else { return false }
         guard !thread.isDelegated, let run = thread.lastRunID, await launcher(of: thread) == listener else { return true }
         let waiting = inbox.passedUp[thread.id].flatMap { $0.launcher == listener && heardBy == .launcher(listener) ? $0.firstRun : nil }
@@ -174,7 +183,7 @@ extension AppController {
     }
 
     func audience(of thread: AgentThread) async -> ReportAudience {
-        guard kitten(of: thread) != nil, !isForYou(thread.id) else { return .you }
+        guard kitten(of: thread) != nil || isYourOwn(thread), !isForYou(thread.id) else { return .you }
         let said = await backend.exchanges(threadID: thread.id) ?? []
         guard let run = thread.lastRunID, let opener = said.first(where: { $0.opensRun == run }) else {
             return await owner(of: thread, said: said)
@@ -333,13 +342,14 @@ extension AppController {
         if ReportDigest.isShort(report) { return report.trimmingCharacters(in: .whitespacesAndNewlines) }
         if let sorted, sorted.hasLines { return [sorted.shipped, sorted.note, sorted.decision].compactMap { $0 }.joined(separator: " ") }
 
-        let prompt = summaryPrompt(Prompts.summary(of: report, title: thread.title, failed: failed), about: thread)
+        guard let prompt = summaryPrompt(Prompts.summary(of: report, title: thread.title, failed: failed), about: thread) else { return ReportDigest.firstSentences(of: report) }
         let summary = await firstOf(seconds: Self.summaryTimeout) { [self] in await summarize(prompt) }
         return (summary ?? nil) ?? ReportDigest.firstSentences(of: report)
     }
 
-    func summaryPrompt(_ text: String, about thread: AgentThread) -> AgentPrompt {
-        AgentPrompt(
+    func summaryPrompt(_ text: String, about thread: AgentThread) -> AgentPrompt? {
+        guard mayRead(thread, by: kitten(of: thread)) else { return nil }
+        return AgentPrompt(
             title: String("\(Self.summaryTitle) \(thread.title)".prefix(80)),
             text: text,
             model: settings.summaryModel,

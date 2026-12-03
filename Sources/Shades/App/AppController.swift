@@ -263,6 +263,7 @@ final class AppController {
         self.stage = stage
         self.now = now
         launchedAt = now()
+        inbox.readYourThreads(settings.privateFolders != nil, from: launchedAt)
         channels = ChannelFeed(backend: dependencies.backend, kittens: dependencies.kittens, web: dependencies.webPicture)
         channels.onChange = { [weak self] in self?.channelsChanged($0) }
         channels.waiting = { [weak self] in self?.waiting ?? Waiting() }

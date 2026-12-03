@@ -62,11 +62,11 @@ extension AppController {
         let late = now().addingTimeInterval(-Self.lateAfter)
         var missed = MissedAsks()
         for thread in watch.threads where !hiddenThreads.contains(thread.id) && (thread.status.isActive || thread.updatedAt >= recent) {
-            guard kittens.contains(where: { KittenBoard.belongs(thread, to: $0) }) else { continue }
-            let owed = inbox.owes(thread) && (thread.lastRunEndedAt ?? thread.updatedAt) < late
+            let isKittens = kittens.contains { KittenBoard.belongs(thread, to: $0) }
+            let owed = (isKittens ? inbox.owes(thread) : inbox.owesYours(thread) && isYourOwn(thread)) && (thread.lastRunEndedAt ?? thread.updatedAt) < late
             let held = inbox.passedUp[thread.id].map { isStuck($0, by: thread) } == true
             if owed || held { missed.unread.append(thread.title) }
-            guard let ended = try? await backend.endedRuns(of: thread),
+            guard isKittens, let ended = try? await backend.endedRuns(of: thread),
                   inbox.missingRequests(in: ended, at: now()).contains(where: { ($0.endedAt ?? .distantFuture) < late })
             else { continue }
             missed.requests.append(thread.title)

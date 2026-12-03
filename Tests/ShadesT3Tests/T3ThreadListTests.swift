@@ -296,6 +296,17 @@ final class T3ThreadListTests: XCTestCase {
         XCTAssertEqual(list.projects.map(\.title), ["Shades"])
     }
 
+    func testAThreadsFoldersAreItsProjectsAndItsWorktreesAndNoneWhenItsProjectIsntKnown() throws {
+        var list = T3ThreadList(scratchRoot: "/home/.t3/scratch")
+        let inWorktree = thread(id: "worktree").replacingOccurrences(of: #""worktreePath":null"#, with: #""worktreePath":"/trees/shades/one""#)
+        list.apply(try snapshot(
+            threads: [thread(id: "project"), inWorktree, thread(id: "loose", project: "scratch"), thread(id: "unknown", project: "gone")],
+            projects: [project(id: "scratch", title: "No project", root: "/home/.t3/scratch"), project()]
+        ))
+        let folders = Dictionary(uniqueKeysWithValues: list.agentThreads(summaries: [:]).map { ($0.id, $0.folders) })
+        XCTAssertEqual(folders, ["project": ["/code/shades"], "worktree": ["/code/shades", "/trees/shades/one"], "loose": ["/home/.t3/scratch"], "unknown": []])
+    }
+
     func testProjectUpdates() throws {
         var list = T3ThreadList()
         list.apply(try snapshot(threads: []))

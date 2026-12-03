@@ -30,6 +30,9 @@ final class DemoBackend: AgentBackend, @unchecked Sendable {
             AgentThread(id: "demo-login", title: "Clawde: Fix login", projectTitle: nil, status: .idle, model: "claude-opus-5-5", updatedAt: Date(), runtimeMode: .auto),
             AgentThread(id: "demo-icon", title: "Clawde: New icon", projectTitle: nil, status: .idle, model: "claude-opus-5-5", updatedAt: Date(), runtimeMode: .auto),
         ]
+        threads[1].folders = ["/demo/scratch"]
+        threads[1].lastWordsFromYouAt = Date()
+        said["demo-research"] = [Exchange(id: "demo-research-ask", asker: .you, askedAt: Date(), ask: "Compare pixel fonts for the headings.")]
     }
 
     func connect() async throws {
@@ -293,6 +296,7 @@ final class DemoBackend: AgentBackend, @unchecked Sendable {
             "note": ("demo-login", "Clawde: Fix login", "\(Prompts.noteMarker) The risk is low, since nothing else uses that page."),
             "long": ("demo-login", "Clawde: Fix login", "\(Prompts.decisionMarker) \(String(repeating: "Should the sign-in page keep its old layout for now? ", count: 12))"),
             "scheduled": ("demo-morning", "Clawde: Morning check", "\(Prompts.decisionMarker) Merge the package updates? The tests pass with both."),
+            "yours": ("demo-research", "Compare pixel fonts", "\(Prompts.decisionMarker) Use the round font, the square one, or one for each kind of heading?"),
             "asks": ("demo-budget", "Pepper: Tidy the budget", "\(Prompts.shippedMarker) The budget page is tidied and merged.\n\(Prompts.decisionMarker) Sign in to the bank again, since it logged me out."),
         ]
         let asks = [
@@ -720,7 +724,7 @@ enum Demo {
             voice: voice,
             inserter: inserter,
             keys: keys,
-            settings: Settings(),
+            settings: Settings(privateFolders: PrivateFolders([])),
             saveSettings: { _ in print("[demo] settings aren't saved in demo mode") },
             kittens: { Demo.kittens },
             systemFacts: { facts.found },

@@ -61,6 +61,8 @@ final class BothMachinesTests: XCTestCase {
         XCTAssertEqual(there?.projectPath, steve.folder, "the same repository's folder on this Mac, so it's Steve's thread here too")
         XCTAssertTrue(there.map { KittenBoard.belongs($0, to: steve) } == true)
         XCTAssertEqual(all.first { $0.id == "elsewhere" }?.projectPath, "/home/someone/code/app", "a folder this Mac doesn't have keeps the server's path")
+        XCTAssertEqual(there?.folders, [steve.folder])
+        XCTAssertEqual(all.first { $0.id == "elsewhere" }?.folders, [], "and can't be told from a private one here")
     }
 
     func testAReplyGoesToTheMachineItsThreadLivesOn() async {

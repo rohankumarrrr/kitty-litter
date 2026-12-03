@@ -68,6 +68,7 @@ public struct Settings: Codable, Sendable, Equatable {
     public var lockdown: Lockdown?
     public var server: Server?
     public var syncCommand: [String]?
+    public var privateFolders: PrivateFolders?
 
     public var summaryStandIn: ModelChoice {
         ModelChoice(provider: quickModel.provider, model: quickModel.model, effort: "low")
@@ -94,7 +95,8 @@ public struct Settings: Codable, Sendable, Equatable {
         followUpBehavior: FollowUpBehavior = .steer,
         lockdown: Lockdown? = nil,
         server: Server? = nil,
-        syncCommand: [String]? = nil
+        syncCommand: [String]? = nil,
+        privateFolders: PrivateFolders? = nil
     ) {
         self.quickModel = quickModel
         self.frontierModel = frontierModel
@@ -117,10 +119,11 @@ public struct Settings: Codable, Sendable, Equatable {
         self.lockdown = lockdown
         self.server = server
         self.syncCommand = syncCommand
+        self.privateFolders = privateFolders
     }
 
     private enum CodingKeys: String, CodingKey {
-        case quickModel, frontierModel, fallbackModel, summaryModel, quickMode, frontierMode, privateApps, vocabulary, talkKey, dictateKey, phone, notifyFinished, doNotDisturb, channelNotifications, textSize, openInMessages, messagesFont, followUpBehavior, lockdown, server, syncCommand
+        case quickModel, frontierModel, fallbackModel, summaryModel, quickMode, frontierMode, privateApps, vocabulary, talkKey, dictateKey, phone, notifyFinished, doNotDisturb, channelNotifications, textSize, openInMessages, messagesFont, followUpBehavior, lockdown, server, syncCommand, privateFolders
     }
 
     public init(from decoder: Decoder) throws {
@@ -147,6 +150,7 @@ public struct Settings: Codable, Sendable, Equatable {
         lockdown = try saved.decodeIfPresent(Lockdown.self, forKey: .lockdown)
         server = (try? saved.decodeIfPresent(Server.self, forKey: .server)) ?? nil
         syncCommand = (try? saved.decodeIfPresent([String].self, forKey: .syncCommand)) ?? nil
+        privateFolders = (try? saved.decodeIfPresent(PrivateFolders.self, forKey: .privateFolders)) ?? nil
     }
 
     public func notifications(for channel: String) -> ChannelNotifications {
@@ -203,6 +207,7 @@ public struct Settings: Codable, Sendable, Equatable {
         if let saved = try? Data(contentsOf: file), let onDisk = try? JSONDecoder().decode(Settings.self, from: saved) {
             next.server = onDisk.server
             next.syncCommand = onDisk.syncCommand
+            next.privateFolders = onDisk.privateFolders
         }
         try next.save(to: file)
     }

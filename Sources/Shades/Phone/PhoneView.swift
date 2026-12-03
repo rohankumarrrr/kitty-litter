@@ -20,7 +20,7 @@ struct PhonePlace: Equatable {
             return
         }
         if key.hasPrefix("r:") {
-            guard let id = Self.unescape(key.dropFirst(2)), let entry = book.waiting.reports.first(where: { $0.id == id && $0.change == nil }), !book.talks.contains(entry.threadID) else {
+            guard let id = Self.unescape(key.dropFirst(2)), let entry = book.waiting.reports.first(where: { $0.id == id && $0.change == nil }), !Self.staysOnMac(.thread(entry.threadID, in: .activity), in: book) else {
                 self.init(selection: .activity, in: book)
                 return
             }
@@ -41,7 +41,7 @@ struct PhonePlace: Equatable {
         self.init(selection: selection, in: book)
     }
 
-    private static func staysOnMac(_ selection: ChannelSelection, in book: ChannelBook) -> Bool {
+    static func staysOnMac(_ selection: ChannelSelection, in book: ChannelBook) -> Bool {
         if let thread = selection.thread, book.talks.contains(thread) || book.home(ofThread: thread) == .shades {
             return !book.onPhone.contains(thread)
         }
@@ -351,7 +351,7 @@ struct PhoneView: Encodable, Equatable {
     }
 
     private static func t3(_ environment: String, thread: String, in book: ChannelBook) -> String? {
-        guard case .kitten? = book.home(ofThread: thread) else { return nil }
+        guard book.listed[thread] != nil, book.home(ofThread: thread) != .shades else { return nil }
         // Outside the repo: T3 Code's page builds its addresses with JavaScript's encodeURIComponent, which leaves these unescaped.
         let plain = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_.!~*'()"))
         guard let place = environment.addingPercentEncoding(withAllowedCharacters: plain), let id = thread.addingPercentEncoding(withAllowedCharacters: plain) else { return nil }
@@ -551,6 +551,8 @@ struct PhoneView: Encodable, Equatable {
                 $0.parts = parts
                 $0.footer = question.form == nil ? CatWords.answerInT3 : nil
             }
+        case .report(let entry) where PhonePlace.staysOnMac(.thread(entry.threadID, in: .activity), in: book):
+            return card("report", id: entry.id, kitten: nil, title: CatWords.shades, text: CatWords.decisionIsOnMac, at: entry.at, in: book) { $0.done = true }
         case .report(let entry) where entry.change == nil && entry.ask != nil:
             let kitten = book.kitten(of: entry.id)
             let ask = entry.ask!

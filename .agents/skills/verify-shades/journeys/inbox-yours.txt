@@ -1,0 +1,23 @@
+front
+wait 1
+report yours
+wait 8
+inbox
+wait 3
+draw .verify/shades/inbox-yours/0-activity
+card Open in T3
+wait 1
+card Reply
+wait 2
+draw .verify/shades/inbox-yours/1-reply
+send The round one
+wait 4
+draw .verify/shades/inbox-yours/2-sent
+channel activity
+wait 1
+draw .verify/shades/inbox-yours/3-answered
+card Done
+wait 1
+draw .verify/shades/inbox-yours/4-done
+front
+windows

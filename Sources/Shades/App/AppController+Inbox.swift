@@ -24,7 +24,7 @@ extension AppController {
         let kittens = loadKittens()
         for thread in candidates {
             let owners = kittens.filter { KittenBoard.belongs(thread, to: $0) }
-            guard !owners.isEmpty else {
+            guard !owners.isEmpty || inbox.owesYours(thread) && isYourOwn(thread) else {
                 if let run = thread.lastRunID { notForInbox.insert(run) }
                 continue
             }
@@ -78,7 +78,7 @@ extension AppController {
     }
 
     func readOff<Answer>(_ text: String, about thread: AgentThread, _ parse: (String) -> Answer?) async -> Answer? {
-        let prompt = summaryPrompt(text, about: thread)
+        guard let prompt = summaryPrompt(text, about: thread) else { return nil }
         let reply = await firstOf(seconds: Self.summaryTimeout) { [self] in await summarize(prompt) }
         if let answer = (reply ?? nil).flatMap(parse) { return answer }
         return await lookInto(text, about: thread.title, by: settings.summaryStandIn).flatMap(parse)
@@ -189,6 +189,7 @@ extension AppController {
                 for try await event in backend.forward(threadID: threadID, text: text, attachments: [], behavior: behavior) {
                     if case .started = event {
                         noted = noteSentToServer(words, in: threadID, withScreen: false)
+                        if messagesHome(ofThread: threadID) == nil { channels.delivered(echoID) }
                         continue
                     }
                     heardBack = true
