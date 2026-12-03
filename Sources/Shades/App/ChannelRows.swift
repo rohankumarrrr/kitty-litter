@@ -182,7 +182,8 @@ enum ChannelRows {
             }
             rows += statusNotes(of: book)
         } else {
-            rows = [.note(emptyThreadNote(id, in: book))]
+            let asks = book.listed[id] != nil && book.home(ofThread: id) == nil ? book.waiting.reports.filter { $0.threadID == id && !$0.isStanding } : []
+            rows = asks.isEmpty ? [.note(emptyThreadNote(id, in: book))] : asks.map(ChannelRow.report)
         }
         let approvals = book.waiting.approvals.filter { book.thread(holding: $0.id, else: $0.threadID) == id }.map(ChannelRow.approval)
         return rows + approvals + book.waiting.questions.filter { book.thread(holding: $0.id, else: $0.threadID) == id }.map(ChannelRow.question)

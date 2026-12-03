@@ -41,6 +41,7 @@ final class FlowTests: XCTestCase {
         settings.frontierModel = ModelChoice(provider: "claudeAgent", model: "claude-fable-5-1", effort: "high")
         settings.quickMode = .approvalRequired
         settings.frontierMode = .autoAcceptEdits
+        settings.privateFolders = PrivateFolders([])
         return settings
     }
 
@@ -3317,6 +3318,7 @@ final class FlowTests: XCTestCase {
         var work = thread(.running)
         work.id = "w"
         work.title = "Work"
+        work.folders = [NSTemporaryDirectory()]
         controller.threadsChanged([work])
         work.status = status
         controller.threadsChanged([work])
@@ -3498,7 +3500,9 @@ final class FlowTests: XCTestCase {
         let since = clock
         controller = makeController(inbox: Inbox(since: since))
         controller.startInbox()
-        XCTAssertEqual(savedInbox, Inbox(since: since), "a run that ends before the next launch still has to count as news")
+        var started = Inbox(since: since)
+        started.readYourThreads(true, from: since)
+        XCTAssertEqual(savedInbox, started, "a run that ends before the next launch still has to count as news")
     }
 
     func testOldWorkIsntNews() async {

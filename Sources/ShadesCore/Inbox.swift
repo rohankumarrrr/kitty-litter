@@ -92,12 +92,13 @@ public struct Inbox: Codable, Equatable, Sendable {
     private var upward: [String: PassedUp]?
     private var readingsAreChecked: Bool?
     private var toServer: SentToServer?
+    public private(set) var yourThreadsSince: Date?
     public var record = WaitingRecord()
-    private var appWrites: [String: Date] = [:]
+    private var appWrites: [String: [Date]] = [:]
 
     private enum CodingKeys: String, CodingKey {
         case entries, since, handled, read, readTo, markedUnread, corrections, general, withShades, answeredInGeneral
-        case alsoShownInGeneral, missed, alsoShown, shownOnPhone, reacted, forYou, requests, upward, readingsAreChecked, toServer
+        case alsoShownInGeneral, missed, alsoShown, shownOnPhone, reacted, forYou, requests, upward, readingsAreChecked, toServer, yourThreadsSince
     }
 
     public static let placesKept = 300
@@ -181,10 +182,19 @@ public struct Inbox: Codable, Equatable, Sendable {
         return (thread.lastRunEndedAt ?? thread.updatedAt) >= since
     }
 
-    public func unreadRuns(in ended: [EndedRun], before thread: AgentThread, at date: Date) -> [EndedRun] {
+    public mutating func readYourThreads(_ isOn: Bool, from date: Date) {
+        yourThreadsSince = isOn ? yourThreadsSince ?? date : nil
+    }
+
+    public func owesYours(_ thread: AgentThread) -> Bool {
+        guard let start = yourThreadsSince else { return false }
+        return owes(thread) && (thread.lastRunEndedAt ?? thread.updatedAt) >= start
+    }
+
+    public func unreadRuns(in ended: [EndedRun], before thread: AgentThread, at date: Date, since reach: Date? = nil) -> [EndedRun] {
         let earlier = ended.prefix { $0.id != thread.lastRunID }
         guard let last = handled[thread.id] else {
-            let start = max(since, date.addingTimeInterval(-Self.newThreadReach))
+            let start = max(since, reach ?? date.addingTimeInterval(-Self.newThreadReach))
             return earlier.filter { ($0.endedAt ?? .distantPast) >= start }
         }
         return earlier.lastIndex { $0.id == last }.map { Array(earlier[($0 + 1)...]) } ?? []
@@ -435,7 +445,7 @@ public struct Inbox: Codable, Equatable, Sendable {
                 changed = true
                 continue
             }
-            switch Self.moved(entry, thread, appWroteAt: appWrites[entry.threadID]) {
+            switch Self.moved(entry, thread, appWroteAt: appWrites[entry.threadID]?.min()) {
             case nil:
                 continue
             case .left(let exit):
@@ -453,8 +463,9 @@ public struct Inbox: Codable, Equatable, Sendable {
             }
             changed = true
         }
-        for (threadID, wrote) in appWrites where (listed[threadID]?.lastRunStartedAt ?? .distantPast) > wrote {
-            appWrites[threadID] = nil
+        for (threadID, wrote) in appWrites {
+            let waiting = wrote.filter { $0 >= listed[threadID]?.lastRunStartedAt ?? .distantPast }
+            appWrites[threadID] = waiting.isEmpty ? nil : waiting
         }
         log(since: before, at: date, leaving: .settled, exits: exits)
         return changed
@@ -485,11 +496,11 @@ public struct Inbox: Codable, Equatable, Sendable {
     }
 
     public mutating func appWillWrite(to threadID: String, at date: Date) {
-        appWrites[threadID] = date
+        appWrites[threadID, default: []].append(date)
     }
 
-    public mutating func appDidntWrite(to threadID: String) {
-        appWrites[threadID] = nil
+    public mutating func appDidntWrite(to threadID: String, at date: Date) {
+        appWrites[threadID]?.removeAll { $0 == date }
     }
 
     public mutating func startedForYou(_ threadID: String, at date: Date) {

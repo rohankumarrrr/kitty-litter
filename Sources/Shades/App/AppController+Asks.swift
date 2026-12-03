@@ -8,7 +8,7 @@ extension AppController {
         else { return }
         Task {
             guard await allowable(thread.id) == .yes,
-                  let reply = await lookInto(Prompts.readDecision(decision, by: kitten.name, task: thread.title), about: thread.title),
+                  let reply = await lookInto(Prompts.readDecision(decision, by: kitten.name, task: thread.title), about: thread),
                   let ask = AskRequest(reading: reply, of: words),
                   await allowable(thread.id) == .yes, inbox.attach(ask, to: asked)
             else { return }

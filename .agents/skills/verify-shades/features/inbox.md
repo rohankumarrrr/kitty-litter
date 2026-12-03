@@ -14,6 +14,7 @@ A kitten with `inbox: true` keeps its reports in one place instead of a bubble e
 - `inbox-stale` takes away an approval or a request card with Ignore, replaces a card when the same thread asks again for the same place, stops offering Allow on a card whose file changed, and lets the thread that asked withdraw it.
 - `inbox-ask` shows what a kitten asks your yes for, in the form or read from a decision in plain words, and sends only The Kitty Litter's note on Allow or Deny.
 - `inbox-needs-mac` starts a kitten again on this Mac, in your words, when its thread on the server says it needs the Mac.
+- `inbox-yours` files what a thread of your own needs you to decide, named for the thread, and takes your reply.
 - `inbox-waiting` reads a run whose turn ended while it watches its pull request, and only calls it done once the watch is over.
 
 ## How to get to it (user POV)
@@ -70,6 +71,13 @@ Journey: `journeys/needs-mac.txt`.
 - **Not yours.** `report mac`, then `wait 8`. "Steve Pawsniak: Draft the notes", a thread on the server nobody here wrote to, ends with a `shades-request` block that `needs` the Mac. The only thing started is the reading of its report.
 - **Yours.** Open that thread, `send Put the notes in my notes app`, then `report mac` again. The output has one `[demo] started ... Put the notes in my notes app / --- / Shades, the user's desktop cat`, with 0 attachments and no second reading of the report. `bubble.png` in `0-came-here` says "Steve Pawsniak needs this Mac for that, so it's carrying on here."
 - **Once.** `report mac` a third time, with nothing new from you, starts nothing but the reading of its report.
+
+Journey: `journeys/inbox-yours.txt`.
+
+- **Asks.** `report yours`, then `wait 8`. "Compare pixel fonts", which no kitten owns and you wrote in, finishes. The output has one `[demo] started ... Below is the final report`, which is the sorting, and `[demo] notified: An agent needs a decision`. `channels.png` in `0-activity` shows "Compare pixel fonts" under Waiting on you, with Reply, Done and Open in T3, and nothing under Shipped or Also.
+- **Reply.** `card Open in T3` prints `[demo] would open demo-research in T3`. `card Reply`, then `wait 2`. `1-reply` shows the same card beside Shades, over a box that says "Replies in Compare pixel fonts".
+- **Send.** `send The round one`, then `wait 4`. The output has one `[demo] forwarded to demo-research`, and `2-sent` shows "The round one", sent, with no count on Activity.
+- **Done.** `channel activity`, then `card Done`. `3-answered` shows the row with "Sent" under it, and `4-done` shows it gone.
 
 Journey: `journeys/inbox-waiting.txt`.
 

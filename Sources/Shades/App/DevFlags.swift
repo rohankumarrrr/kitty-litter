@@ -44,7 +44,7 @@ enum DevFlags {
     }
 
     enum ServerFlagProblem: LocalizedError {
-        case usage, settingsUnreadable, screenUsage, syncUsage
+        case usage, settingsUnreadable, screenUsage, syncUsage, privateFoldersUsage
 
         var errorDescription: String? {
             switch self {
@@ -52,6 +52,7 @@ enum DevFlags {
             case .settingsUnreadable: "I couldn't read settings.json, so I left it as it was."
             case .screenUsage: "Say on or off, once a server is set with --server."
             case .syncUsage: "Give me the command as words, starting with the full path of what to run, or the one word off."
+            case .privateFoldersUsage: "Give me the full path of each folder to keep private, all of them folders that are there, or the one word none or off."
             }
         }
     }
@@ -94,6 +95,39 @@ enum DevFlags {
         settings.syncCommand = words
         try settings.save(to: file)
         return "Saved. From my next start, I run it with a kitten's folder name before a thread of theirs falls back to this Mac."
+    }
+
+    static var privateFolderWords: [String]? {
+        guard let flag = CommandLine.arguments.firstIndex(of: "--private-folders") else { return nil }
+        return Array(CommandLine.arguments.dropFirst(flag + 1))
+    }
+
+    static func savePrivateFolders(_ words: [String]) -> Never {
+        do {
+            print(try keepPrivateFolders(words, in: Settings.fileURL))
+            exit(0)
+        } catch {
+            print(error.localizedDescription)
+            exit(1)
+        }
+    }
+
+    static func keepPrivateFolders(_ words: [String], in file: URL) throws -> String {
+        var settings = try savedSettings(in: file)
+        if words == ["off"] {
+            settings.privateFolders = nil
+            try settings.save(to: file)
+            return "From my next start, I don't read threads no kitten owns."
+        }
+        guard !words.isEmpty, let kept = PrivateFolders(words == ["none"] ? [] : words), kept.folders.allSatisfy(isFolder) else { throw ServerFlagProblem.privateFoldersUsage }
+        settings.privateFolders = kept
+        try settings.save(to: file)
+        return "Saved \(kept.folders.count) private folder\(kept.folders.count == 1 ? "" : "s"). From my next start, I read your own threads for what waits on you, and never one in there."
+    }
+
+    private static func isFolder(_ path: String) -> Bool {
+        var isFolder: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isFolder) && isFolder.boolValue
     }
 
     static func saveServerScreen(_ word: String) -> Never {

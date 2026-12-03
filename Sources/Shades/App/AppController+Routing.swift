@@ -52,7 +52,7 @@ extension AppController {
 
     func briefs(for threads: [AgentThread]) async -> [SessionBrief] {
         let backend = self.backend
-        let ids = threads.map(\.id)
+        let ids = threads.filter { !isPrivate($0) }.map(\.id)
         let reports = await firstOf(seconds: Self.rosterWait) { () -> [String: String] in
             await withTaskGroup(of: (String, String?).self) { group in
                 for id in ids {

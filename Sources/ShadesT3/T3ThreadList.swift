@@ -138,7 +138,7 @@ struct T3ThreadList {
             .map { thread in
                 let approvals = (approvalsByListedThread[thread.id] ?? []).sorted { $0.createdAt < $1.createdAt }
                 let awaiting = awaitedWork(of: thread)
-                return AgentThread(
+                var listed = AgentThread(
                     id: thread.id,
                     title: thread.title,
                     projectTitle: projectsByID[thread.projectId].flatMap { isScratch($0) ? nil : $0.title },
@@ -166,6 +166,8 @@ struct T3ThreadList {
                     usageLimitResetAt: thread.usageLimitResetAt,
                     activeRunID: thread.activeRunId
                 )
+                listed.folders = projectsByID[thread.projectId].map { [$0.workspaceRoot] + [thread.worktreePath].compactMap { $0 } } ?? []
+                return listed
             }
             .sorted { ($0.updatedAt, $0.id) > ($1.updatedAt, $1.id) }
     }

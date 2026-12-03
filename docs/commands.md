@@ -33,6 +33,7 @@ shades --picture photo.jpg                        # keeps a small copy of your p
 shades --server https://box.example.ts.net <environment id> box   # keeps your server's address, T3 environment ID and ssh name in settings.json, then quits
 shades --server off                               # takes it out again, then quits
 shades --sync-command /usr/bin/python3 -I ~/sync/kitten-sync.py --only   # keeps the command to run before a thread falls back to this Mac. `off` takes it out
+shades --private-folders ~/code/secret            # keeps the folders whose threads no model sorts or sums up, and reads your other threads for what waits on you. `none` reads them all, `off` reads none
 shades --server-screen on                         # lets your screen go to your server with asks to kittens that run there. `off` takes it back
 shades --draw-icon assets                         # draws AppIcon.icns into a folder from the app's own drawing, then quits
 shades --demo --no-script --commands steps.txt    # drives the demo from a file of its commands, one a line, such as `wait 2` or `draw out`

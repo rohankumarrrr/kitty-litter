@@ -108,11 +108,11 @@ extension AppController {
             case .success(.change(let request)):
                 var change = files.check(request)
                 if change.problem == nil {
-                    change.review = await lookInto(Prompts.reviewChange(change, by: kitten.name, now: files.current(change)), about: change.file)
+                    change.review = await lookInto(Prompts.reviewChange(change, by: kitten.name, now: files.current(change)), about: thread, named: change.file)
                 }
                 entries.append(entry(CatWords.changeRow(change), change, nil))
             case .success(.ask(var ask)):
-                ask.review = await lookInto(Prompts.reviewAsk(ask, by: kitten.name, task: thread.title), about: thread.title)
+                ask.review = await lookInto(Prompts.reviewAsk(ask, by: kitten.name, task: thread.title), about: thread)
                 entries.append(entry(CatWords.askRow(ask, by: kitten.name), nil, ask))
             case .failure(let problem):
                 var change = ChangeRequest(file: "", replace: nil, with: "", why: nil)
@@ -125,12 +125,13 @@ extension AppController {
         return entries
     }
 
-    func lookInto(_ prompt: String, about subject: String, by model: ModelChoice? = nil) async -> String? {
+    func lookInto(_ prompt: String, about thread: AgentThread, named subject: String? = nil, by model: ModelChoice? = nil) async -> String? {
+        guard mayRead(thread, by: kitten(of: thread)) else { return nil }
         let model = model ?? settings.quickModel
         let said = await firstOf(seconds: reviewTimeout) { [self] () -> String? in
             guard let projectID = try? await routerProjectID(for: model) else { return nil }
             return await summarize(AgentPrompt(
-                title: String("\(Self.reviewTitle) \(subject)".prefix(80)),
+                title: String("\(Self.reviewTitle) \(subject ?? thread.title)".prefix(80)),
                 text: prompt,
                 model: model,
                 runtimeMode: .approvalRequired,

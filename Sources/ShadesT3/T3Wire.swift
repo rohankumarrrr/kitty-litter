@@ -632,6 +632,7 @@ enum T3Wire {
         let lineage: Lineage
         let pendingRuntimeRequest: PendingRequest?
         let pendingBackgroundTasks: [Lossy<BackgroundTask>]?
+        let worktreePath: String?
         let latestRunId: String?
         let activeRunId: String?
         let latestRunStartedAt: Date?

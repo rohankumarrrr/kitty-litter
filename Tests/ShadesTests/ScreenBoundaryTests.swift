@@ -316,7 +316,9 @@ final class ScreenBoundaryTests: XCTestCase {
         let quoted = "Done. The page said: Page-5ad1. " + String(repeating: "More about the work. ", count: 30)
 
         let summed = World(kittens: [])
-        await summed.finish(AgentThread(id: "w", title: "Fix the page", projectTitle: nil, status: .completed, model: "m", updatedAt: summed.clock), report: quoted)
+        var yours = AgentThread(id: "w", title: "Fix the page", projectTitle: nil, status: .completed, model: "m", updatedAt: summed.clock)
+        yours.folders = [NSTemporaryDirectory()]
+        await summed.finish(yours, report: quoted)
         let sorted = World(kittens: [Kitten(name: "Steve Pawsniak", role: "Professional", covers: "their career", folder: "/k/steve", usesInbox: true)])
         await sorted.finish(AgentThread(id: "w", title: "Steve Pawsniak: Fix the page", projectTitle: nil, status: .completed, model: "m", updatedAt: sorted.clock, lastRunID: "run-1", lastRunEndedAt: sorted.clock), report: quoted)
 
@@ -505,6 +507,7 @@ private final class World {
         settings.quickModel = ModelChoice(provider: "claudeAgent", model: "claude-haiku-5-5", effort: "medium")
         settings.quickMode = .approvalRequired
         settings.frontierMode = frontierMode
+        settings.privateFolders = PrivateFolders([])
         settings.frontierModel = frontierModel
         if server != nil || serverSide != nil {
             settings.server = Server(address: URL(string: "https://box.example.ts.net")!, environmentID: "e", signInHost: "box", sendsScreen: sendsScreen)

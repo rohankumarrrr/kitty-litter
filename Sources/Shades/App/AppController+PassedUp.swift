@@ -38,7 +38,7 @@ extension AppController {
     }
 
     private func isAtRest(_ thread: AgentThread) -> Bool {
-        thread.isOver && readers[thread.id] == nil && (kitten(of: thread) == nil || !inbox.owes(thread))
+        thread.isOver && readers[thread.id] == nil && !isOwed(thread)
     }
 
     private func dropPassedUp(_ id: String, _ passed: PassedUp) {
@@ -49,6 +49,7 @@ extension AppController {
     }
 
     private func raise(_ passed: PassedUp, by thread: AgentThread, isLate: Bool) async {
+        guard mayRead(thread, by: kitten(of: thread)) else { return dropPassedUp(thread.id, passed) }
         let said = await backend.exchanges(threadID: passed.launcher)
         let heard = said.flatMap { passed.heard(in: $0, from: thread.id) }
         guard heard?.reply != nil || heard?.failure != nil || isLate, let ended = try? await backend.endedRuns(of: thread) else { return }
@@ -65,12 +66,14 @@ extension AppController {
 
     private func isInHand(_ decision: String, of thread: AgentThread, passed: PassedUp, reply: String) async -> Bool {
         let launcher = latestThreads.first { $0.id == passed.launcher }
-        let isKittens = launcher.flatMap(kitten(of:)) != nil
-        if isKittens, inbox.askedYou(passed.launcher, since: passed.at) { return true }
+        let owner = launcher.flatMap(kitten(of:))
+        let asksYouHere = owner != nil || launcher.map(isYourOwn) == true
+        if asksYouHere, inbox.askedYou(passed.launcher, since: passed.at) { return true }
+        guard await mayReadLauncher(passed.launcher) else { return false }
         let prompt = Prompts.whoHasIt(decision, title: thread.title, launcherSaid: readable(reply) ?? "")
         switch await readOff(prompt, about: thread, LauncherAnswer.init(reply:)) {
         case .handled?: return true
-        case .passed?: return isKittens && inbox.passedUp[passed.launcher] != nil
+        case .passed?: return asksYouHere && inbox.passedUp[passed.launcher] != nil
         case .left?, nil: return false
         }
     }
