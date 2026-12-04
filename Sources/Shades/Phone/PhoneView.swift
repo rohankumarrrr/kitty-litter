@@ -232,7 +232,7 @@ struct PhoneView: Encodable, Equatable {
         var cat: String?
         var dot: String?
         var mine: Bool?
-        var going: Bool?
+        var working: String?
         var failure: String?
         var sending: Bool?
         var retry: Bool?
@@ -461,7 +461,6 @@ struct PhoneView: Encodable, Equatable {
             faded: message.isStillGoing || message.isSending ? true : nil,
             cat: cat(of: look),
             mine: look.isYou,
-            going: message.isStillGoing,
             failure: message.failure,
             sending: message.isSending ? true : nil,
             retry: message.canTryAgain ? true : nil,
@@ -477,6 +476,10 @@ struct PhoneView: Encodable, Equatable {
             markup: text.map { Markup($0, pulls: book.pulls).blocks },
             reactions: message.reactions?.map { Choice(label: $0.emoji, value: $0.rawValue) }
         )
+    }
+
+    private static func opens(_ thread: String, at place: ChannelPlace, in book: ChannelBook) -> Bool {
+        book.threads[thread] != nil && !PhonePlace.staysOnMac(.thread(thread, in: place), in: book)
     }
 
     private static func row(_ row: ChannelRow, at place: ChannelPlace, in book: ChannelBook, now: Date) -> Row {
@@ -497,7 +500,7 @@ struct PhoneView: Encodable, Equatable {
             }
             row.waiting = post.needsYou ? true : nil
             row.unread = post.isUnread ? true : nil
-            row.going = post.isGoing
+            row.working = post.isGoing ? CatWords.workingOn(post.workingOn, sayingItsWords: Self.opens(post.threadID, at: place, in: book), now: now) : nil
             return row
         case .alsoSent(let message, let threadID, let parent):
             var row = self.message(message, in: book)
@@ -539,13 +542,14 @@ struct PhoneView: Encodable, Equatable {
                 cat: PhoneCat.key(PhoneCat.Pose(status.state), jacket: ChannelSpeakerLook.color(of: status.kitten))
             )
         case .issue(let thread, let waiting):
+            let opens = Self.opens(thread.id, at: .activity, in: book)
             return Row(
                 kind: "issue",
                 title: Self.title(ofThread: thread.id, thread.title, in: book),
                 detail: CatWords.details(thread, waiting, now: now).joined(separator: " · "),
-                text: waiting.flatMap { if case .working = $0 { nil } else { CatWords.waitingOn($0, now: now) } },
+                text: waiting.map { CatWords.waitingOn($0, sayingItsWords: opens, now: now) },
                 dot: thread.dot(waiting).map(hex),
-                open: book.threads[thread.id] == nil ? nil : PhonePlace.key(.thread(thread.id, in: .activity)),
+                open: opens ? PhonePlace.key(.thread(thread.id, in: .activity)) : nil,
                 stalled: waiting == .nothing ? true : nil
             )
         case .approval(let request):
@@ -672,10 +676,10 @@ extension PhoneView {
 
     private static func pieces(of row: Row, _ encoder: JSONEncoder) -> [Data]? {
         var rest = row
-        (rest.title, rest.answer, rest.reply, rest.context) = (nil, nil, nil, nil)
+        (rest.title, rest.answer, rest.reply, rest.context, rest.working) = (nil, nil, nil, nil, nil)
         guard var body = try? encoder.encode(rest) else { return nil }
         var apart: [Data] = []
-        for (key, value) in [("title", row.title), ("answer", row.answer), ("context", row.context)] {
+        for (key, value) in [("title", row.title), ("answer", row.answer), ("context", row.context), ("working", row.working)] {
             guard let value else { continue }
             guard let json = try? encoder.encode(value) else { return nil }
             apart.append(Data(",\"\(key)\":".utf8) + json)

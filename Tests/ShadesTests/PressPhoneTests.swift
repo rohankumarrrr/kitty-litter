@@ -1047,6 +1047,73 @@ final class PressPhoneTests: XCTestCase {
         try await phone.until("a stream that's said nothing for a while is replaced", seconds: 8) { streams(of: steveKey) == 2 }
         XCTAssertEqual(phone.streamsOpen, 1)
     }
+
+    func testAWorkingThreadsLineNeverChangesRowHeightOrOverflowsThePhone() async throws {
+        let long = String(repeating: "Check the checkout button ", count: 8)
+        let steps: [RunWork?] = [
+            nil,
+            RunWork(id: "r", startedAt: noon.addingTimeInterval(-600), endedAt: nil, movedAt: noon, latest: RunWork.Latest(kind: .edit, inARow: 1, since: noon, endedAt: nil), checklist: []),
+            RunWork(id: "r", startedAt: noon.addingTimeInterval(-600), endedAt: nil, movedAt: noon, latest: nil, checklist: [RunWork.ListedStep(long, state: .underWay, since: noon.addingTimeInterval(-720))]),
+            RunWork(id: "r", startedAt: noon.addingTimeInterval(-36_000), endedAt: nil, movedAt: noon.addingTimeInterval(-36_000), latest: nil, checklist: [RunWork.ListedStep(long, state: .underWay, since: noon.addingTimeInterval(-36_000))]),
+        ]
+        func built(_ work: RunWork?) -> ChannelBook {
+            let withReplies = AgentThread(id: "a", title: "Work", projectTitle: steve.name, status: .running, model: "m", updatedAt: noon, projectPath: steve.folder, lastRunID: "r", activeRunID: "r")
+            let fresh = AgentThread(id: "b", title: "Fresh", projectTitle: steve.name, status: .running, model: "m", updatedAt: noon, projectPath: steve.folder, lastRunID: "r", activeRunID: "r")
+            let fromKitten = AgentThread(id: "c", title: "From Steve", projectTitle: steve.name, status: .running, model: "m", updatedAt: noon, projectPath: steve.folder, lastRunID: "r", activeRunID: "r")
+            let runs = work.map { ["a": [$0], "b": [$0], "c": [$0]] } ?? [:]
+            return ChannelBook.build(
+                kittens: [steve], threads: [withReplies, fresh, fromKitten],
+                transcripts: [
+                    "a": [Exchange(id: "e1", asker: .you, askedAt: noon, ask: "How's it going?", reply: "Looking now.", repliedAt: noon)],
+                    "b": [Exchange(id: "e2", asker: .you, askedAt: noon, ask: "Tidy the pricing page.")],
+                    "c": [Exchange(id: "e3", asker: .schedule, askedAt: noon, ask: nil, reply: "Checking the numbers.", repliedAt: noon)],
+                ],
+                runs: runs, isReading: false, unreadable: 0, cantReachT3: false, now: noon
+            )
+        }
+
+        phone = Phone(book: built(steps[0]), now: noon, paired: true)
+        phone.open("activity")
+        try await shows("activity")
+        var issueHeights: [Double] = []
+        for work in steps {
+            phone.book = built(work)
+            phone.push()
+            let expected = CatWords.workingOn(work?.workingOn(at: noon), sayingItsWords: true, now: noon)
+            try await phone.until("Activity shows \(expected)") {
+                try await phone.read("document.querySelector('.issue small')?.textContent") as? String == expected
+            }
+            let rawMeasured = try await phone.read("(() => { const r = document.querySelector('.issue').getBoundingClientRect(); return [Math.round(r.height), document.documentElement.scrollWidth, document.documentElement.clientWidth]; })()") as? [Double]
+            let measured = try XCTUnwrap(rawMeasured)
+            issueHeights.append(measured[0])
+            XCTAssertLessThanOrEqual(measured[1], measured[2], "Activity never overflows horizontally for \(expected)")
+        }
+        XCTAssertEqual(Set(issueHeights).count, 1, "Activity row heights stayed equal: \(issueHeights)")
+
+        phone.book = built(steps[0])
+        phone.open(steveKey)
+        try await shows(steveKey)
+        var replyHeights: [[Double]] = []
+        for work in steps {
+            phone.book = built(work)
+            phone.push()
+            let expected = CatWords.workingOn(work?.workingOn(at: noon), sayingItsWords: true, now: noon)
+            try await phone.until("channel shows \(expected)") {
+                try await phone.read("document.querySelector('.replybar .working')?.textContent") as? String == expected
+            }
+            let rawHeights = try await phone.read("[...document.querySelectorAll('.replybar')].map((b) => Math.round(b.getBoundingClientRect().height))") as? [Double]
+            let heights = try XCTUnwrap(rawHeights)
+            XCTAssertEqual(heights.count, 3)
+            for height in heights { XCTAssertGreaterThanOrEqual(height, 44, "each replybar stays at least 44pt high") }
+            replyHeights.append(heights)
+            let rawWidths = try await phone.read("[document.documentElement.scrollWidth, document.documentElement.clientWidth]") as? [Double]
+            let widths = try XCTUnwrap(rawWidths)
+            XCTAssertLessThanOrEqual(widths[0], widths[1], "channel never overflows horizontally for \(expected)")
+        }
+        XCTAssertEqual(Set(replyHeights).count, 1, "replybar heights stayed equal across every working line: \(replyHeights)")
+        try await phone.tap(".replybar")
+        try await phone.until("tapping the replybar opens its thread") { (try await phone.read("view.key") as? String)?.hasPrefix("t:") == true }
+    }
 }
 
 @MainActor

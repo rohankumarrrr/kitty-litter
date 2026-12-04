@@ -118,20 +118,78 @@ final class WorkingOnTests: XCTestCase {
         }
     }
 
-    func testThePhoneIsSentNothingOfWhatAThreadIsOn() throws {
-        let threads = [thread("t"), thread("cat", in: nil), thread("worker", in: "/code/app")]
-        let runs = Dictionary(uniqueKeysWithValues: threads.map { ($0.id, [work(list: listed(sentinel))]) })
-        for onPhone in [[], ["cat"]] as [Set<String>] {
-            let built = book(threads, runs: runs, waiting: Waiting(shadesWork: [threads[1], threads[2]]), catsWork: ["cat"], onPhone: onPhone)
-            let bare = book(threads, runs: [:], waiting: Waiting(shadesWork: [threads[1], threads[2]]), catsWork: ["cat"], onPhone: onPhone)
-            XCTAssertTrue(String(describing: built).contains(sentinel))
-            let places = ["home", "activity", "threads", "shades", "c:%2Fk%2Fsteve", "t:t@activity", "t:t@c:%2Fk%2Fsteve", "t:cat@shades", "t:worker@activity"]
-            for key in places {
-                let sent = { (book: ChannelBook) in PhoneView(PhonePlace(key, in: book), in: book, now: self.now) }
-                XCTAssertEqual(sent(built), sent(bare), key)
-                XCTAssertFalse(String(decoding: try JSONEncoder().encode(sent(built)), as: UTF8.self).contains(sentinel), key)
-            }
+    func testThePhoneSaysWhatAWorkingThreadIsOnAndOnlySaysAStepsWordsForThreadsItOpens() throws {
+        let cases: [(RunWork?, String)] = [
+            (work(list: listed("run the tests")), "Step 3 of 6: run the tests, 12 minutes"),
+            (work(.edit, inARow: 3), "Editing files, 4 minutes"),
+            (work(underWay: false, moved: 2), "Thinking, 2 minutes"),
+            (work(underWay: false, moved: 5), "Nothing new for 5 minutes"),
+            (nil, "Working on it"),
+        ]
+        let steveKey = PhonePlace.key(.channel(.of(steve)))
+        for (work, words) in cases {
+            let built = book([thread("t")], runs: work.map { ["t": [$0]] } ?? [:])
+            let activity = PhoneView(PhonePlace("activity", in: built), in: built, now: now)
+            let channel = PhoneView(PhonePlace(steveKey, in: built), in: built, now: now)
+            XCTAssertEqual(activity.rows.first { $0.kind == "issue" }?.text, words)
+            XCTAssertEqual(channel.rows.first { $0.kind == "parent" }?.working, words)
         }
+
+        var unread = thread("unread")
+        unread.title = "Unread work"
+        let cat = thread("cat", in: nil)
+        let hidden = thread("hidden", in: nil)
+        let talk = thread("talk", in: nil)
+        var worker = thread("worker", in: "/code/app")
+        worker.title = "Worker task"
+        let all = [thread("t"), unread, cat, hidden, talk, worker]
+        let runs = Dictionary(uniqueKeysWithValues: all.map { ($0.id, [work(list: listed($0.id == "t" ? "run the tests" : sentinel))]) })
+        let ask = { (id: String) in Exchange(id: "\(id)-e", asker: .you, askedAt: self.ago(40), ask: "Tidy \(id).") }
+        let transcripts = Dictionary(uniqueKeysWithValues: ["t", "cat", "hidden", "talk"].map { ($0, [ask($0)]) })
+
+        let offPhone = ChannelBook.build(
+            kittens: [steve], threads: all, transcripts: transcripts, runs: runs,
+            isReading: false, unreadable: 0, cantReachT3: false,
+            waiting: Waiting(shadesWork: [cat, hidden, talk, worker]),
+            withShades: ["talk"], catsWork: ["cat", "hidden"], onPhone: [], hasPhone: true, now: now
+        )
+        let offActivity = PhoneView(PhonePlace("activity", in: offPhone), in: offPhone, now: now)
+        let offIssues = Dictionary(uniqueKeysWithValues: offActivity.rows.filter { $0.kind == "issue" }.map { ($0.title ?? "", $0) })
+        XCTAssertEqual(offIssues["Tidy the page"]?.text, "Step 3 of 6: run the tests, 12 minutes", "a kitten's thread the phone opens gets the step's words")
+        XCTAssertEqual(offIssues["Tidy the page"]?.open, PhonePlace.key(.thread("t", in: .activity)))
+        for title in ["Unread work", "Worker task", "Tidy cat.", "Tidy hidden.", "Tidy talk."] {
+            let row = try XCTUnwrap(offIssues[title], title)
+            XCTAssertEqual(row.text, "Step 3 of 6, 12 minutes", "threads that stay on the Mac never get a step's words on the phone: \(title)")
+            XCTAssertNil(row.open, title)
+            XCTAssertFalse(row.text?.contains(sentinel) == true, title)
+        }
+        for key in ["home", "activity", "threads", "shades", "t:cat@shades", "t:cat@activity", "t:hidden@shades", "t:talk@shades", "t:worker@activity", "t:unread@activity"] {
+            let encoded = String(decoding: try JSONEncoder().encode(PhoneView(PhonePlace(key, in: offPhone), in: offPhone, now: now)), as: UTF8.self)
+            XCTAssertFalse(encoded.contains(sentinel), key)
+        }
+
+        let shownOnPhone = ChannelBook.build(
+            kittens: [steve], threads: all, transcripts: transcripts, runs: runs,
+            isReading: false, unreadable: 0, cantReachT3: false,
+            waiting: Waiting(shadesWork: [cat, hidden, talk, worker]),
+            withShades: ["talk"], catsWork: ["cat", "hidden"], onPhone: ["cat"], hasPhone: true, now: now
+        )
+        let onActivity = PhoneView(PhonePlace("activity", in: shownOnPhone), in: shownOnPhone, now: now)
+        let onIssues = Dictionary(uniqueKeysWithValues: onActivity.rows.filter { $0.kind == "issue" }.map { ($0.title ?? "", $0) })
+        XCTAssertEqual(onIssues["Tidy cat."]?.text, "Step 3 of 6: \(sentinel), 12 minutes", "the cat's work shown on the phone opens there, so it gets the step's words")
+        XCTAssertEqual(onIssues["Tidy cat."]?.open, PhonePlace.key(.thread("cat", in: .activity)))
+        XCTAssertEqual(onIssues["Tidy hidden."]?.text, "Step 3 of 6, 12 minutes", "another piece of the cat's work still doesn't")
+        XCTAssertNil(onIssues["Tidy hidden."]?.open)
+        let shadesChannel = PhoneView(PhonePlace("shades", in: shownOnPhone), in: shownOnPhone, now: now)
+        XCTAssertEqual(shadesChannel.rows.filter { $0.kind == "parent" }.map(\.working), ["Step 3 of 6: \(sentinel), 12 minutes"])
+    }
+
+    func testThePhonePacksAWorkingLineApartFromYourWords() throws {
+        let built = book([thread("t")], runs: ["t": [work(list: listed(sentinel))]])
+        let view = PhoneView(PhonePlace(PhonePlace.key(.channel(.of(steve))), in: built), in: built, now: now)
+        let parts = view.parts().map { String(decoding: $0, as: UTF8.self) }
+        XCTAssertTrue(parts.contains { $0.hasPrefix(#","working":"#) && $0.contains(sentinel) }, "the working line goes in a part of its own")
+        XCTAssertFalse(parts.contains { $0.contains("Tidy the pricing page.") && $0.contains(sentinel) }, "never in the same part as your words")
     }
 
     func testAStepsWordsReachNoModelNoOtherThreadAndNoNotification() async throws {

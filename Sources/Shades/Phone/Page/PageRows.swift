@@ -1,11 +1,15 @@
 enum PageRows {
     static let style = """
-        .replybar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; margin: 0 6px -4px; padding: 4px 8px; border-radius: 10px; font-size: calc(13em / 17);
-          white-space: nowrap; text-align: left; }
+        .replybar { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 2px; max-width: calc(100% - 12px); margin: 0 6px -4px; padding: 4px 8px; border-radius: 10px;
+          font-size: calc(13em / 17); white-space: nowrap; text-align: left; }
+        .mine .replybar { align-items: flex-end; text-align: right; }
+        .replybar .summary { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
+        .mine .replybar .summary { justify-content: flex-end; }
         .replybar b { color: var(--lilac); }
         .replybar .waiting { color: var(--error-text); font-weight: 600; }
         .replybar .unread { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--violet); }
         .replybar span { color: var(--secondary); }
+        .replybar .working { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
         .replies { display: flex; align-items: center; gap: 10px; color: var(--secondary); font-size: calc(13em / 17); margin: 14px 4px 4px; }
         .replies::after { content: ''; flex: 1; border-top: 1px solid var(--border); }
         .new { display: flex; align-items: center; gap: 10px; color: var(--error-text); font-size: calc(13em / 17); font-weight: 600; margin: 14px 4px 4px; }
@@ -27,7 +31,8 @@ enum PageRows {
         .heading p { margin: 0; color: var(--secondary); font-size: calc(14em / 17); }
         .issue { display: block; width: 100%; text-align: left; padding: 8px 4px 8px 52px; border-radius: 12px; }
         .issue .line { display: flex; align-items: center; gap: 8px; color: var(--body); }
-        .issue small { display: block; color: var(--secondary); font-size: calc(14em / 17); margin-left: 16px; }
+        .issue small { display: block; color: var(--secondary); font-size: calc(14em / 17); margin-left: 16px;
+          white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
         .issue small.stalled { color: var(--warning); }
         .note { color: var(--secondary); text-align: center; font-size: calc(15em / 17); margin: 28px 16px; }
         .backlog { padding: 10px 4px; }
@@ -41,15 +46,19 @@ enum PageRows {
         const time = (at) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
         function replybar(item) {
-          if (!item.replies && !item.going && !item.waiting) return null;
+          if (!item.replies && !item.working && !item.waiting) return null;
           const bar = el('button', 'replybar');
           bar.type = 'button';
-          for (const person of item.faces || []) bar.append(person.cat ? cat(person.cat, true) : face(person.color));
-          if (item.unread) bar.append(el('span', 'unread'));
-          if (item.waiting) bar.append(el('span', 'waiting', 'Needs you'));
-          if (item.replies) bar.append(el('b', null, item.replies === 1 ? '1 reply' : item.replies + ' replies'));
-          if (item.lastReply) bar.append(el('span', null, item.lastReply));
-          if (item.going) bar.append(el('span', null, 'Working on it'));
+          if (item.replies || item.waiting || item.unread || (item.faces && item.faces.length)) {
+            const line = el('span', 'summary');
+            for (const person of item.faces || []) line.append(person.cat ? cat(person.cat, true) : face(person.color));
+            if (item.unread) line.append(el('span', 'unread'));
+            if (item.waiting) line.append(el('span', 'waiting', 'Needs you'));
+            if (item.replies) line.append(el('b', null, item.replies === 1 ? '1 reply' : item.replies + ' replies'));
+            if (item.lastReply) line.append(el('span', null, item.lastReply));
+            bar.append(line);
+          }
+          if (item.working) bar.append(el('span', 'working', item.working));
           bar.onclick = () => go(item.open);
           return bar;
         }

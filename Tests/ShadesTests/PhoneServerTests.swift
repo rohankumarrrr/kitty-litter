@@ -619,6 +619,93 @@ final class PhoneServerTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(started), 5, "then a ping within seconds")
     }
 
+    func testAParentsWorkingLineDoesntPackAgainstYourMessage() async throws {
+        func packed(_ guess: String) async throws -> Int {
+            try await tearDown()
+            try await setUp()
+            let key = try await pair()
+            let day = Date(timeIntervalSince1970: 1_767_268_800)
+            let channel = PhonePlace.key(.channel(.of(penny)))
+            let (_, holding) = try await watch(channel, key: key)
+            defer { holding.cancel() }
+            let thread = AgentThread(
+                id: "bank",
+                title: "Bank",
+                projectTitle: "Penny",
+                status: .running,
+                model: "m",
+                updatedAt: day,
+                projectPath: penny.folder,
+                lastRunID: "r",
+                activeRunID: "r"
+            )
+            backend.listed = [thread]
+            backend.said["bank"] = [Exchange(id: "turn-1", asker: .you, askedAt: day, ask: "Your code for the bank is 4F7QPL2K9X, and nobody else should see it.", reply: nil, repliedAt: nil)]
+            backend.work["bank"] = [RunWork(
+                id: "r",
+                startedAt: day,
+                endedAt: nil,
+                movedAt: day,
+                latest: RunWork.Latest(kind: .command, inARow: 1, since: day, endedAt: nil),
+                checklist: [RunWork.ListedStep("Check \(guess)", state: .underWay, since: day), RunWork.ListedStep("Later", state: .waiting)]
+            )]
+            controller.threadsChanged([thread])
+            await until { controller.channels.messages(in: "bank").count == 1 }
+            let place = channel.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+            let raw = try await rawStream("/events?key=\(place)", key: key, until: guess)
+            let event = try XCTUnwrap(raw.first { $0.text.contains(guess) })
+            return event.size - (event.first ? 10 : 0)
+        }
+        let right = try await packed("4F7QPL2K9X")
+        let wrong = try await packed("X9K2LPQ7F4")
+        XCTAssertEqual(right, wrong, "the right guess packs no smaller than the wrong one")
+    }
+
+    func testElapsedWorkingTimeTicksOnAnOpenStream() async throws {
+        let key = try await pair()
+        let started = Date().addingTimeInterval(-4 * 60)
+        let thread = AgentThread(
+            id: "work",
+            title: "Budget",
+            projectTitle: "Penny",
+            status: .running,
+            model: "m",
+            updatedAt: Date(),
+            projectPath: penny.folder,
+            lastRunID: "r",
+            activeRunID: "r"
+        )
+        backend.listed = [thread]
+        backend.said["work"] = [Exchange(id: "turn-1", asker: .you, askedAt: started, ask: "Check the budget.")]
+        backend.work["work"] = [RunWork(
+            id: "r",
+            startedAt: started,
+            endedAt: nil,
+            movedAt: Date(),
+            latest: RunWork.Latest(kind: .command, inARow: 1, since: started, endedAt: nil),
+            checklist: []
+        )]
+        controller.threadsChanged([thread])
+        controller.phone?.refreshEvery = 0.05
+
+        var request = URLRequest(url: URL(string: "/events?key=activity", relativeTo: base)!)
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        let (bytes, _) = try await session.bytes(for: request)
+        var lines = bytes.lines.makeAsyncIterator()
+        var first = ""
+        while !first.contains("Running a command, 4 minutes"), let line = try await lines.next() {
+            if line.hasPrefix("data: ") { first = line }
+        }
+        XCTAssertTrue(first.contains("Running a command, 4 minutes"), "starts with current minutes: \(first)")
+
+        ahead = 65
+        var updated = ""
+        while !updated.contains("Running a command, 5 minutes"), let line = try await lines.next() {
+            if line.hasPrefix("data: ") { updated = line }
+        }
+        XCTAssertTrue(updated.contains("Running a command, 5 minutes"), "ticks forward without the thread changing: \(updated)")
+    }
+
     private func rawStream(_ path: String, key: String, until: String) async throws -> [(size: Int, first: Bool, text: String)] {
         let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
         connection.start(queue: .main)
