@@ -6,12 +6,14 @@ enum PhonePage {
 
     private static let styleParts = [
         PageStart.style,
+        PagePlaces.style,
         PageHeader.barStyle,
         PageSearch.style,
         PageHeader.headStyle,
         PageArt.style,
         PagePairing.notifyStyle,
         PageHome.style,
+        PageHome.tabsStyle,
         PageArt.facesStyle,
         PageMessage.style,
         PageRows.style,
@@ -39,7 +41,7 @@ enum PhonePage {
               --selected: \(hex(Opal.selected)); --border: \(hex(Opal.border)); --field-edge: \(hex(Opal.fieldEdge));
               --violet: \(hex(Opal.violet)); --primary: \(hex(Opal.primary)); --primary-pressed: \(hex(Opal.primaryPressed)); --lilac: \(hex(Opal.lilac));
               --good: \(hex(Opal.good)); --warning: \(hex(Opal.warning)); --error: \(hex(Opal.error)); --error-text: \(hex(Opal.errorText)); --error-surface: \(hex(Opal.errorSurface));
-              --glass: \(rgba(Opal.raised, 0.94)); --glass-edge: rgba(255, 255, 255, 0.08);
+              --glass: \(rgba(Opal.raised, 0.94)); --glass-surface: \(rgba(Opal.raised, 0.82)); --glass-edge: rgba(255, 255, 255, 0.08);
               --card-top: \(rgba(Opal.cardTop, Opal.cardTopAlpha)); --card-bottom: \(rgba(Opal.cardBottom, Opal.cardBottomAlpha));
               --card-top-solid: \(hex(Opal.cardTop)); --card-bottom-solid: \(hex(Opal.cardBottom));
               --shades: \(hex(Opal.hue(Opal.shadesHue, lightness: 0.68)));

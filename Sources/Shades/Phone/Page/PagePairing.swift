@@ -1,17 +1,21 @@
 enum PagePairing {
     static let notifyStyle = """
-        #notify { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 18px;
-          margin: 8px calc(env(safe-area-inset-right) + 16px) 12px calc(env(safe-area-inset-left) + 16px); }
+        #notify { display: flex; align-items: center; gap: var(--space-3); padding: 14px 16px; border-radius: var(--corner-card);
+          margin: 8px calc(env(safe-area-inset-right, 0px) + var(--gutter)) 12px calc(env(safe-area-inset-left, 0px) + var(--gutter)); }
+        #intro[hidden] + #notify { margin-top: calc(env(safe-area-inset-top, 0px) + var(--bar) + 16px); }
         #notifytext { flex: 1; margin: 0; color: var(--body); font-size: calc(15em / 17); }
         """
 
     static let style = """
-        #pair { padding: calc(env(safe-area-inset-top) + 56px) calc(env(safe-area-inset-right) + 20px) 24px calc(env(safe-area-inset-left) + 20px); }
-        #pair h1 { color: var(--white); font-size: calc(32em / 17); font-weight: 700; line-height: 1.15; margin: 0 0 10px; }
-        #pair p { color: var(--secondary); }
-        #pairnote { color: var(--error-text) !important; }
-        #pairform { display: flex; gap: 8px; align-items: center; }
-        #pairform input { margin: 0; font-size: calc(22em / 17); letter-spacing: .1em; text-transform: uppercase; }
+        #pair { min-height: 100dvh; display: flex; flex-direction: column; justify-content: center;
+          padding: calc(env(safe-area-inset-top, 0px) + 32px) calc(env(safe-area-inset-right, 0px) + var(--gutter)) calc(var(--foot) + 32px) calc(env(safe-area-inset-left, 0px) + var(--gutter)); }
+        .pairicon { width: 96px; height: 96px; border-radius: 22px; margin: 0 auto var(--space-5); display: block; }
+        #pair h1 { color: var(--white); font-size: calc(24em / 17); line-height: calc(32 / 24); font-weight: 600; text-align: center; margin: 0 0 var(--space-2); }
+        #pair p { color: var(--secondary); font-size: calc(15em / 17); line-height: calc(21 / 15); text-align: center; margin: 0 0 var(--space-5); }
+        #pairnote { color: var(--error-text) !important; margin-top: var(--space-3); }
+        #pairform { display: flex; flex-direction: column; gap: var(--space-3); }
+        #code { margin: 0; height: 48px; text-align: center; font-size: calc(20em / 17); letter-spacing: .12em; text-transform: uppercase; }
+        #pairform .go { width: 100%; height: 48px; }
         """
 
     static let script = #"""
@@ -34,7 +38,9 @@ enum PagePairing {
           $('pair').hidden = true;
           $('top').hidden = false;
           if (!hello || !hello.ok) { banner(words.unreachable); retry = setTimeout(start, 5000); return; }
-          for (const id of ['head', 'rows', 'find']) $(id).hidden = false;
+          if (!history.state || !history.state.key) history.replaceState({ key, from: null }, '', location.pathname + location.search);
+          for (const id of ['rows', 'find']) $(id).hidden = false;
+          updateTabs(key);
           listen();
           notifications().catch(() => {});
         }
@@ -65,7 +71,7 @@ enum PagePairing {
         function offer(text, asks) {
           $('notifytext').textContent = text || '';
           $('notifybutton').hidden = !asks;
-          $('notify').hidden = !text || key !== 'home';
+          $('notify').hidden = !text || key !== 'home' || !$('search').hidden || !$('pair').hidden;
         }
 
         $('notifybutton').onclick = async () => {
@@ -114,8 +120,13 @@ enum PagePairing {
           if (stream) stream.abort();
           stream = null;
           held = null;
+          view = null;
+          turnPending = false;
+          turnNext = null;
+          kept.clear();
+          lastPlaces = [];
           const stored = localStorage.getItem('shades.key');
-          if (!stored || stored === pass) for (const kept of ['shades.key', 'shades.drafts']) localStorage.removeItem(kept);
+          if (!stored || stored === pass) for (const item of ['shades.key', 'shades.drafts']) localStorage.removeItem(item);
           pass = null;
           $('words').value = '';
           attached = [];
@@ -123,8 +134,9 @@ enum PagePairing {
           for (const sheet of document.querySelectorAll('dialog')) if (sheet.open) sheet.close();
           $('found').replaceChildren();
           $('bar').hidden = false;
+          $('top').classList.remove('away', 'searching');
           banner('');
-          for (const id of ['top', 'head', 'rows', 'box', 'search', 'found']) $(id).hidden = true;
+          for (const id of ['top', 'intro', 'notify', 'rows', 'box', 'tabs', 'search', 'found']) $(id).hidden = true;
           if (navigator.standalone || matchMedia('(display-mode: standalone)').matches) $('pairhow').textContent = words.pairHomeScreen;
           $('pair').hidden = false;
         }

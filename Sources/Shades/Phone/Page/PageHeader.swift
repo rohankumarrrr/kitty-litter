@@ -1,36 +1,71 @@
 enum PageHeader {
     static let barStyle = """
-        #top { position: sticky; top: var(--above, 0px); z-index: 2; background: var(--page);
-          padding: env(safe-area-inset-top) calc(env(safe-area-inset-right) + 8px) 0 calc(env(safe-area-inset-left) + 8px); }
-        #top.collapsed { background: var(--glass); box-shadow: 0 1px var(--glass-edge); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
-        #bar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; min-height: 44px; }
+        #top { position: fixed; top: var(--above, 0px); left: 0; right: 0; z-index: 30;
+          padding: env(safe-area-inset-top, 0px) calc(env(safe-area-inset-right, 0px) + var(--gutter)) 0 calc(env(safe-area-inset-left, 0px) + var(--gutter)); }
+        #top.tab, #top.pushed { background: var(--page); }
+        #top.chat { pointer-events: none; padding-bottom: 10px; }
+        #top.chat::before { content: ''; position: absolute; inset: 0 0 -40px 0; z-index: -2; pointer-events: none;
+          -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
+          -webkit-mask-image: linear-gradient(to bottom, rgb(0 0 0) 0%, rgb(0 0 0) 58%, transparent 100%);
+          mask-image: linear-gradient(to bottom, rgb(0 0 0) 0%, rgb(0 0 0) 58%, transparent 100%); }
+        #top.chat::after { content: ''; position: absolute; inset: 0 0 -40px 0; z-index: -1; pointer-events: none;
+          background: linear-gradient(to bottom, var(--page) 0%, color-mix(in srgb, var(--page) 78%, transparent) 55%, transparent 100%); }
+        #top.chat.away::before { bottom: auto; height: env(safe-area-inset-top, 0px); }
+        #top.chat.away::after { bottom: auto; height: calc(env(safe-area-inset-top, 0px) + 16px); }
+        #top.chat #bar { transition: transform var(--time-bar) var(--ease), opacity var(--time-bar) var(--ease); }
+        #top.chat.away #bar { transform: translateY(-44px); opacity: 0; pointer-events: none; }
+        #top.chat.away #bar button { pointer-events: none; }
+        #top.chat button, #top.chat #actions, #top.chat #search, #top.chat #banner { pointer-events: auto; }
+        #top.searching { background: var(--page); pointer-events: auto; }
+        #top.searching::before, #top.searching::after { display: none; }
+        #bar { display: grid; grid-template-columns: minmax(44px, 1fr) auto minmax(44px, 1fr); align-items: center; gap: var(--space-2); min-height: var(--bar); }
+        #top.tab #bar { grid-template-columns: minmax(0, 1fr) auto; }
         /* Outside the repo: WebKit bug 244139: Safari on iPhone doesn't always redraw what changes in a sticky bar, but does redraw a part on a layer of its own. */
         #bar > * { will-change: transform; }
-        #back { grid-column: 1; justify-self: start; display: flex; align-items: center; gap: 2px; max-width: 100%; padding-right: 8px;
-          color: var(--lilac); white-space: nowrap; overflow: hidden; }
+        #back { grid-column: 1; justify-self: start; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: var(--white); }
+        #back:active { background: var(--control); }
         #back .symbol { stroke-width: 2.2; }
-        #backtitle { overflow: hidden; text-overflow: ellipsis; }
-        #bartitle { grid-column: 2; margin: 0; max-width: calc(100vw - 200px); color: var(--white); font-weight: 600; white-space: nowrap; overflow: hidden;
-          text-overflow: ellipsis; visibility: hidden; }
-        #top.collapsed #bartitle { visibility: visible; }
-        #actions { grid-column: 3; justify-self: end; display: flex; }
+        #top.chat #back, #top.chat #actions .icon { background: var(--glass-surface); box-shadow: inset 0 0 0 1px var(--glass-edge);
+          -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); }
+        #title { grid-column: 2; justify-self: center; margin: 0; max-width: calc(100vw - 132px); color: var(--white); font-size: 1em; line-height: calc(22 / 17); font-weight: 600;
+          white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        #top.tab #title { grid-column: 1; justify-self: start; max-width: 100%; font-size: calc(28em / 17); line-height: calc(34 / 28); font-weight: 700; letter-spacing: -.015em; }
+        #top.chat #title { display: none; }
+        #pill { grid-column: 2; justify-self: center; display: inline-flex; align-items: center; gap: 8px; height: 44px; max-width: calc(100vw - 176px);
+          padding: 0 14px 0 10px; border-radius: var(--corner-pill); color: var(--white); background: var(--glass-surface);
+          box-shadow: inset 0 0 0 1px var(--glass-edge); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); }
+        #pill:active { background: var(--control); }
+        #pillcat { display: grid; place-items: center; flex: none; }
+        #pillname { font-size: calc(15em / 17); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+        #pillchevron { width: 14px; height: 14px; color: var(--secondary); flex: none; }
+        #actions { grid-column: 3; justify-self: end; display: flex; align-items: center; gap: var(--space-2); }
+        #top.tab #actions { grid-column: 2; }
         """
 
     static let headStyle = """
         #jumpnew { position: absolute; left: 50%; top: calc(100% + 8px); transform: translateX(-50%); white-space: nowrap; padding: 0 16px;
           color: var(--lilac); background: var(--glass); box-shadow: inset 0 0 0 1px var(--glass-edge), 0 4px 16px rgba(0, 0, 0, .5);
           border-radius: 999px; font-size: calc(15em / 17); font-weight: 600; }
-        #banner { color: var(--error-text); background: var(--error-surface); font-size: calc(15em / 17);
-          margin: 0 calc(-8px - env(safe-area-inset-right)) 0 calc(-8px - env(safe-area-inset-left));
-          padding: 10px calc(env(safe-area-inset-right) + 16px) 10px calc(env(safe-area-inset-left) + 16px); }
-        #banner:empty { padding: 0; }
+        #banner { position: fixed; left: calc(env(safe-area-inset-left, 0px) + var(--gutter)); right: calc(env(safe-area-inset-right, 0px) + var(--gutter));
+          top: calc(var(--above, 0px) + env(safe-area-inset-top, 0px) + var(--bar) + 8px); z-index: 35; border-radius: var(--corner-card);
+          color: var(--error-text); background: var(--error-surface); box-shadow: inset 0 0 0 1px var(--error-edge), 0 8px 24px rgba(0, 0, 0, .45);
+          font-size: calc(15em / 17); padding: 10px 14px; }
+        body:has(#box:not([hidden])) #banner { top: auto; bottom: calc(var(--below, 0px) + var(--foot) + 84px); }
+        body:has(#notify:not([hidden])) #banner { top: auto; bottom: calc(var(--below, 0px) + var(--tabs) + var(--foot) + 12px); }
+        #banner:empty { padding: 0; box-shadow: none; pointer-events: none; }
 
-        #head { display: flex; align-items: center; gap: 12px; padding: 2px calc(env(safe-area-inset-right) + 16px) 10px calc(env(safe-area-inset-left) + 16px); }
-        #names { flex: 1; min-width: 0; }
-        #title { margin: 0; color: var(--white); font-size: calc(32em / 17); font-weight: 700; line-height: 1.15; overflow-wrap: anywhere; }
-        #subtitle { margin: 2px 0 0; color: var(--secondary); font-size: calc(15em / 17); }
+        #intro { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1);
+          padding: calc(env(safe-area-inset-top, 0px) + var(--bar) + 12px) calc(env(safe-area-inset-right, 0px) + var(--gutter)) 12px calc(env(safe-area-inset-left, 0px) + var(--gutter)); }
+        #intro.channel { align-items: center; text-align: center; padding-top: calc(env(safe-area-inset-top, 0px) + var(--bar) + 20px); gap: var(--space-2); }
+        #intro.thread { padding-top: calc(env(safe-area-inset-top, 0px) + var(--bar) + 20px); gap: var(--space-2); }
+        #introtitle { margin: 0; color: var(--white); font-size: calc(24em / 17); line-height: calc(32 / 24); font-weight: 600; overflow-wrap: anywhere; }
+        #subtitle { margin: 0; color: var(--secondary); font-size: calc(14em / 17); line-height: calc(20 / 14); }
         #subtitle:empty { display: none; }
-        #link, #t3, #backlog { display: block; color: var(--lilac); font-size: calc(15em / 17); text-align: left; margin: -8px 0 -12px; }
+        #introchips { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-1); }
+        #intro.channel #introchips { justify-content: center; }
+        #introchips button { display: inline-flex; align-items: center; padding: 0 14px; border-radius: var(--corner-pill);
+          color: var(--lilac); background: var(--control); box-shadow: inset 0 0 0 1px var(--field-edge); font-size: calc(14em / 17); font-weight: 500; }
+        #introchips button:active { background: var(--control-hover); }
         """
 
     static let marksScript = #"""
@@ -43,10 +78,82 @@ enum PageHeader {
         """#
 
     static let script = #"""
-        $('back').onclick = () => { if (view && view.back) go(view.back); };
-        $('link').onclick = () => { if (view && view.link) go(view.link.open); };
+        function pageMode(name) {
+          if (isTab(name)) return 'tab';
+          return conversation(name) ? 'chat' : 'pushed';
+        }
+
+        function kittenOf(next) {
+          const places = (next && next.places) || lastPlaces;
+          if (next && next.back && next.back.startsWith('c:')) {
+            const parent = places.find((place) => place.key === next.back);
+            if (parent) return parent;
+          }
+          if (next && next.cat) {
+            const match = places.find((place) => place.cat === next.cat && place.key.startsWith('c:'));
+            if (match) return match;
+          }
+          return null;
+        }
+
+        function renderHeader(next) {
+          const mode = pageMode(next.key);
+          const top = $('top');
+          top.classList.toggle('tab', mode === 'tab');
+          top.classList.toggle('pushed', mode === 'pushed');
+          top.classList.toggle('chat', mode === 'chat');
+          if (mode !== 'chat') top.classList.remove('away');
+          const shownTitle = mode === 'tab' ? (words.tabTitles[next.key] || next.title) : next.title;
+          $('title').textContent = shownTitle;
+          document.title = next.key === 'home' ? 'The Kitty Litter' : shownTitle + ' — The Kitty Litter';
+          $('back').hidden = mode === 'tab' || !next.back;
+          $('back').setAttribute('aria-label', words.backTo(next.backTitle));
+          $('pill').hidden = mode !== 'chat';
+          if (mode === 'chat') {
+            const thread = next.key.startsWith('t:') || next.key.startsWith('r:');
+            const kitten = thread ? kittenOf(next) : null;
+            const pillName = (kitten && kitten.title) || next.title;
+            const target = kitten && kitten.key !== next.key ? kitten.key : '';
+            $('pillcat').replaceChildren(...(next.cat ? [cat(next.cat, 'bar')] : []));
+            $('pillcat').hidden = !next.cat;
+            $('pillname').textContent = pillName;
+            $('pillchevron').hidden = !target;
+            $('pill').dataset.open = target;
+            $('pill').setAttribute('aria-label', pillName);
+          }
+          $('unread').hidden = !next.unread;
+          $('read').hidden = !((next.places || []).find((place) => place.key === next.key) || {}).unread;
+          const isChannel = next.key.startsWith('c:') || next.key === 'shades';
+          const isThread = next.key.startsWith('t:') || next.key.startsWith('r:');
+          const intro = $('intro');
+          intro.className = isChannel ? 'channel' : isThread ? 'thread' : '';
+          $('introcat').replaceChildren(...(isChannel && next.cat ? [cat(next.cat, 'large')] : []));
+          lit($('introcat'), isChannel ? next.cat : null);
+          $('introcat').hidden = !(isChannel && next.cat);
+          const heading = mode === 'chat' ? (next.title || '') : '';
+          $('introtitle').textContent = heading;
+          $('introtitle').hidden = !heading;
+          const sub = next.subtitle || '';
+          $('subtitle').textContent = sub;
+          $('subtitle').hidden = !sub;
+          $('link').hidden = !next.link;
+          $('link').textContent = next.link ? next.link.label : '';
+          $('backlog').hidden = !next.backlog;
+          $('backlog').textContent = next.backlog ? next.backlog.label : '';
+          $('t3').hidden = !next.t3;
+          $('introchips').hidden = !next.link && !next.backlog && !next.t3;
+          intro.hidden = !$('search').hidden || ($('introcat').hidden && $('introtitle').hidden && $('subtitle').hidden && $('introchips').hidden);
+        }
+
+        $('back').onclick = back;
+        $('pill').onclick = () => {
+          const target = $('pill').dataset.open;
+          if (target) go(target, 'push');
+          else window.scrollTo({ top: 0, behavior: still() ? 'auto' : 'smooth' });
+        };
+        $('link').onclick = () => { if (view && view.link) go(view.link.open, isTab(view.link.open) ? 'tab' : 'push'); };
         $('t3').onclick = () => { if (view && view.t3) openInT3(view.t3); };
-        $('backlog').onclick = () => { if (view && view.backlog) go(view.backlog.open); };
+        $('backlog').onclick = () => { if (view && view.backlog) go(view.backlog.open, 'push'); };
 
         // Outside the repo: T3 Code's own page is at this host on the usual HTTPS port, and asks you to sign in itself.
         function openInT3(path) {

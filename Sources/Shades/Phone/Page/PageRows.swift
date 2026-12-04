@@ -14,36 +14,47 @@ enum PageRows {
         .replies::after { content: ''; flex: 1; border-top: 1px solid var(--border); }
         .new { display: flex; align-items: center; gap: 10px; color: var(--error-text); font-size: calc(13em / 17); font-weight: 600; margin: 14px 4px 4px; }
         .new::before { content: ''; flex: 1; height: 1px; background: var(--rim-line); }
-        .digest { display: block; width: 100%; text-align: left; padding: 12px 8px; border-bottom: 1px solid var(--border); }
-        .digest h3 { margin: 0 0 6px; color: var(--white); font-size: calc(15em / 17); font-weight: 600; }
-        .digest.unread h3::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--violet); margin-right: 6px; }
-        .digest p { margin: 2px 0 6px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-        .digest small { color: var(--secondary); font-size: calc(13em / 17); }
-        .digest .who { display: flex; align-items: center; gap: 6px; }
-        .digest .more { color: var(--lilac); font-weight: 600; margin: 0; }
+        .digest.unread .over::before { content: ''; display: inline-block; width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--violet); }
+        .digest .more { color: var(--lilac); font-size: calc(13em / 17); font-weight: 600; margin: 2px 0 0; }
         """
 
     static let listsStyle = """
-        .section { display: flex; justify-content: space-between; align-items: baseline; margin: 24px 0 6px; }
-        .section button { color: var(--lilac); font-size: calc(15em / 17); margin: -12px 0; }
-        .heading { display: flex; align-items: center; gap: 12px; margin: 18px 0 4px; }
+        .section { display: flex; justify-content: space-between; align-items: baseline; margin: 20px 0 4px;
+          padding: 0 calc(env(safe-area-inset-right, 0px) + var(--gutter)) 0 calc(env(safe-area-inset-left, 0px) + var(--gutter)); }
+        .section button { color: var(--lilac); font-size: calc(14em / 17); font-weight: 500; margin: -12px 0; }
+        .heading { display: flex; align-items: center; gap: var(--space-3); margin: 16px 0 4px;
+          padding: 0 calc(env(safe-area-inset-right, 0px) + var(--gutter)) 0 calc(env(safe-area-inset-left, 0px) + var(--gutter)); }
         .heading b { color: var(--white); font-weight: 600; }
-        .heading p { margin: 0; color: var(--secondary); font-size: calc(14em / 17); }
-        .issue { display: block; width: 100%; text-align: left; padding: 8px 4px 8px 52px; border-radius: 12px; }
-        .issue .line { display: flex; align-items: center; gap: 8px; color: var(--body); }
-        .issue small { display: block; color: var(--secondary); font-size: calc(14em / 17); margin-left: 16px;
+        .heading p { margin: 0; color: var(--secondary); font-size: calc(13em / 17); }
+        .issue { flex-direction: column; align-items: stretch; justify-content: center; gap: 2px;
+          padding-left: calc(env(safe-area-inset-left, 0px) + var(--gutter) + 52px); }
+        .issue .line { display: flex; align-items: center; gap: 8px; color: var(--white); font-size: calc(15em / 17); font-weight: 500; min-width: 0; }
+        .issue .line span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .issue small { display: block; color: var(--secondary); font-size: calc(13em / 17); margin-left: 16px;
           white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
         .issue small.stalled { color: var(--warning); }
         .note { color: var(--secondary); text-align: center; font-size: calc(15em / 17); margin: 28px 16px; }
-        .backlog { padding: 10px 4px; }
-        .backlog p { margin: 0; color: var(--white); overflow-wrap: anywhere; }
-        .backlog small { display: block; margin-top: 3px; color: var(--secondary); font-size: calc(14em / 17); overflow-wrap: anywhere; }
-        .older { display: block; width: calc(100% - 32px); color: var(--lilac); background: none; border: 0; font: inherit; margin-block: 12px; }
+        .backlog { padding: 12px calc(env(safe-area-inset-right, 0px) + var(--gutter)) 12px calc(env(safe-area-inset-left, 0px) + var(--gutter)); border-bottom: 1px solid var(--border); }
+        .backlog p { margin: 0; color: var(--white); font-size: calc(16em / 17); line-height: calc(24 / 16); overflow-wrap: anywhere; }
+        .backlog small { display: block; margin-top: 3px; color: var(--secondary); font-size: calc(14em / 17); line-height: calc(20 / 14); overflow-wrap: anywhere; }
+        .older { display: block; width: calc(100% - 32px); color: var(--lilac); background: none; border: 0; font: inherit; margin: 12px auto; }
         .older:disabled { color: var(--secondary); }
         """
 
     static let script = #"""
         const time = (at) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+        function when(at) {
+          if (!at) return '';
+          const mins = Math.floor(Math.max(0, Date.now() - at) / 60000);
+          if (mins < 1) return 'now';
+          if (mins < 60) return mins + 'm';
+          const hours = Math.floor(mins / 60);
+          if (hours < 24) return hours + 'h';
+          const days = Math.floor(hours / 24);
+          if (days < 7) return days + 'd';
+          return new Date(at).toLocaleDateString([], { month: 'short', day: 'numeric' });
+        }
 
         function replybar(item) {
           if (!item.replies && !item.working && !item.waiting) return null;
@@ -59,7 +70,7 @@ enum PageRows {
             bar.append(line);
           }
           if (item.working) bar.append(el('span', 'working', item.working));
-          bar.onclick = () => go(item.open);
+          bar.onclick = () => go(item.open, 'push');
           return bar;
         }
 
@@ -85,9 +96,9 @@ enum PageRows {
               const node = message(item);
               const bar = replybar(item);
               if (bar) node.append(bar);
-              else node.append(button(words.openThread, () => go(item.open), 'open'));
+              else node.append(button(words.openThread, () => go(item.open, 'push'), 'open'));
               node.querySelector('.bubble')?.addEventListener('click', (event) => {
-                if (!selecting() && !event.target.closest('[role=link], button')) go(item.open);
+                if (!selecting() && !event.target.closest('[role=link], button')) go(item.open, 'push');
               });
               return node;
             }
@@ -98,12 +109,18 @@ enum PageRows {
               return node;
             }
             case 'digest': {
-              const node = el('button', 'digest' + (item.unread ? ' unread' : ''));
+              const node = el('button', 'row chat digest' + (item.unread ? ' unread' : ''));
               node.type = 'button';
-              node.append(el('h3', null, item.title), who(item, item.at), el('p', null, item.text || ''));
-              if (item.reply) node.append(who(item.reply, item.reply.at), el('p', null, item.reply.text || ''));
-              if (item.more) node.append(el('p', 'more', item.more === 1 ? '1 more reply' : item.more + ' more replies'));
-              node.onclick = () => go(item.open);
+              const art = item.cat || (item.reply && item.reply.cat);
+              const lead = art ? lit(tile(cat(art)), art) : tile(icon('threads'));
+              const stack = el('span', 'stack');
+              const over = el('span', 'over');
+              over.append(el('span', 'who', item.title), el('time', null, when((item.reply && item.reply.at) || item.at)));
+              stack.append(over, el('span', 'name', item.text || item.title));
+              if (item.reply && item.reply.text) stack.append(el('p', 'preview', item.reply.text));
+              if (item.more) stack.append(el('span', 'more', item.more === 1 ? '1 more reply' : item.more + ' more replies'));
+              node.append(lead, stack);
+              node.onclick = () => go(item.open, 'push');
               return node;
             }
             case 'section': {
@@ -125,24 +142,18 @@ enum PageRows {
               return node;
             }
             case 'issue': {
-              const node = el('button', 'issue');
+              const node = el('button', 'row issue');
               node.type = 'button';
               const line = el('span', 'line');
               line.append(dot(item.dot), el('span', null, item.title));
               node.append(line);
               if (item.text) node.append(el('small', item.stalled ? 'stalled' : null, item.text));
               node.append(el('small', null, item.detail));
-              node.onclick = () => { if (item.open) go(item.open); else if (item.t3) openInT3(item.t3); };
+              node.onclick = () => { if (item.open) go(item.open, 'push'); else if (item.t3) openInT3(item.t3); };
               return node;
             }
             default: return card(item);
           }
-        }
-
-        function who(item, at) {
-          const node = el('small', 'who');
-          node.append(item.cat ? cat(item.cat, true) : face(item.color), item.name + ' · ' + time(at));
-          return node;
         }
         """#
 }

@@ -1,6 +1,11 @@
 enum PageStart {
     static let style = """
         :root {
+          --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 20px; --space-6: 24px; --space-8: 32px;
+          --corner-tight: 8px; --corner-control: 14px; --corner-card: 20px; --corner-sheet: 28px; --corner-pill: 999px;
+          --ease: cubic-bezier(.23, 1, .32, 1); --ease-page: cubic-bezier(.32, .72, 0, 1);
+          --time-press: 120ms; --time-bar: 200ms; --time-page: 280ms;
+          --bar: 44px; --gutter: 16px; --foot: env(safe-area-inset-bottom, 0px); --tabs: 64px;
           font: 106.25%/1.35 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
           -webkit-text-size-adjust: 100%;
         }
@@ -10,19 +15,31 @@ enum PageStart {
         }
         * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
         html { background: var(--page); color: var(--body); }
+        html.keyboard { --foot: 0px; }
         body { margin: 0; min-height: 100dvh; display: flex; flex-direction: column; font-size: var(--size, 100%); }
         button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; min-width: 44px; min-height: 44px; }
+        button, #bar, #tabs { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
         [hidden] { display: none !important; }
         .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
         .symbol { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
         .symbol .fill { fill: currentColor; stroke: none; }
         .symbolic { display: inline-grid; place-items: center; color: var(--lilac); border-radius: 999px; }
         .symbolic:active { background: var(--control); }
+        @media (min-width: 700px) {
+          body { max-width: 640px; margin: 0 auto; }
+          #top { max-width: 640px; margin-inline: auto; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          :root { --time-bar: 0ms; --time-page: 0ms; }
+          ::view-transition-old(root), ::view-transition-new(root) { animation: none !important; }
+        }
         """
 
     static let script = #"""
         'use strict';
         const $ = (id) => document.getElementById(id);
+        const TABS = new Set(['home', 'threads', 'activity']);
+        const isTab = (name) => TABS.has(name);
         const conversation = (key) => /^(c|t|r):/.test(key);
         const boxOf = (key) => {
           if (key.startsWith('t:sent-')) return key;
@@ -36,6 +53,8 @@ enum PageStart {
           pairHomeScreen: "Turn on The Kitty Litter on my phone in Settings on your Mac, and it shows a code. Type it here, since scanning it opens Safari rather than this app.",
           stillPaired: "That code didn't work, but this phone is still paired.",
           answer: 'Send answer', openInT3: 'Open in T3', more: 'Show more', less: 'Show less', done: 'Done', clear: 'Clear', copy: 'Copy', copied: 'Copied', react: 'React', openThread: 'Open thread',
+          tabTitles: { home: 'Kittens', threads: 'Threads', activity: 'Activity' },
+          backTo: (name) => name ? 'Back to ' + name : 'Back',
           waiting: (count) => count + ' waiting', unread: (count) => count + ' unread',
           openLink: (host) => 'Open a link to ' + host + '?',
           showPicture: (host) => 'Show a picture from ' + host + '?', pictureFrom: (host) => '🖼 Picture from ' + host,
@@ -66,7 +85,12 @@ enum PageStart {
         let footY = 0;
         const expanded = new Set();
         const answers = new Map();
+        const kept = new Map();
+        let lastPlaces = [];
+        let searchY = 0;
         let landing = null;
+        const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const address = (name) => '?key=' + encodeURIComponent(name);
 
         function el(tag, className, text) {
           const node = document.createElement(tag);
