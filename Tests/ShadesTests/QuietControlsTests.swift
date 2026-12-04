@@ -1,5 +1,6 @@
 import AppKit
 @testable import Shades
+import ShadesContext
 import ShadesCore
 import TestSupport
 import XCTest
@@ -182,9 +183,8 @@ final class QuietControlsTests: XCTestCase {
     }
 
     func testEachAttachmentsRemoveButtonSaysWhichFileItTakesOff() {
-        let chip = AttachmentChip()
-        chip.show(name: "notes.pdf", thumbnail: nil)
-        let remove = chip.subviews.compactMap { $0 as? QuietButton }.first
+        let tile = ComposerAttachmentTile(drop: .bytes(Data("hi".utf8), name: "notes.pdf"))
+        let remove = tile.subviews.compactMap { $0 as? QuietButton }.first
         XCTAssertEqual(remove?.accessibilityLabel(), "Remove notes.pdf")
     }
 }

@@ -2,7 +2,7 @@ import AppKit
 
 final class LinkBar: QuietView {
     private static let pad = Opal.Space.medium
-    private static let inset = NSSize(width: ChannelRowView.margin, height: Opal.Space.tight)
+    private static let verticalInset = Opal.Space.tight
     private static var titleHeight: CGFloat { TypeRole.label.line + Opal.Space.hair }
     private static let buttonGap = Opal.Space.small
 
@@ -47,17 +47,20 @@ final class LinkBar: QuietView {
     private var address: NSAttributedString { TypeRole.smallCode.words(link?.absoluteString ?? "", MessagesInk.text, cut: .byCharWrapping) }
 
     private func addressHeight(width: CGFloat) -> CGFloat {
-        ceil(address.boundingRect(with: NSSize(width: max(width - (Self.pad + Self.inset.width) * 2, 60), height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin]).height)
+        let column = ChannelComposer.column(in: width).width
+        let minTextWidth = Opal.Space.block * 2
+        return ceil(address.boundingRect(with: NSSize(width: max(column - Self.pad * 2, minTextWidth), height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin]).height)
     }
 
     func height(for width: CGFloat) -> CGFloat {
         guard link != nil else { return 0 }
-        return Self.inset.height * 2 + Self.pad + Self.titleHeight + addressHeight(width: width) + Self.buttonGap + open.frame.height + Self.pad
+        return Self.verticalInset * 2 + Self.pad + Self.titleHeight + addressHeight(width: width) + Self.buttonGap + open.frame.height + Self.pad
     }
 
     // Outside the repo: insetting a rect past empty gives CGRect.null, whose origin is at infinity.
     private var glass: NSRect {
-        NSRect(x: Self.inset.width, y: Self.inset.height, width: max(bounds.width - Self.inset.width * 2, 0), height: max(bounds.height - Self.inset.height * 2, 0))
+        let column = ChannelComposer.column(in: bounds.width)
+        return NSRect(x: column.x, y: Self.verticalInset, width: column.width, height: max(bounds.height - Self.verticalInset * 2, 0))
     }
 
     override func layout() {

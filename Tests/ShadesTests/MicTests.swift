@@ -73,11 +73,13 @@ final class MicTests: XCTestCase {
     }
 
     func testTheMicsWordsDontRunUnderIt() {
-        let composer = ChannelComposer(frame: NSRect(x: 0, y: 0, width: 600, height: 120))
+        let composer = ChannelComposer(frame: NSRect(x: 0, y: 0, width: 600, height: 200))
         composer.show(.router)
+        composer.frame.size.height = composer.height
         composer.layoutSubtreeIfNeeded()
         let words = composer.textView.enclosingScrollView!.frame
-        XCTAssertLessThanOrEqual(words.maxX, composer.mic.frame.minX, "the text stops before the mic")
+        XCTAssertLessThanOrEqual(words.maxY, composer.mic.frame.minY, "the text stays above the controls row")
+        XCTAssertFalse(words.intersects(composer.mic.frame))
         XCTAssertTrue(composer.bounds.contains(composer.mic.frame))
     }
 }

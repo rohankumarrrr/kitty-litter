@@ -7,30 +7,55 @@ final class BoxSurface: QuietView {
     var isLit = false {
         didSet {
             guard isLit != oldValue else { return }
-            if isLit {
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                glow.isHidden = false
-                light.isHidden = false
-                updateShadowPath()
-                CATransaction.commit()
-            }
+            updateGlow(animated: !Motion.isReduced)
+        }
+    }
+
+    var isDropTarget = false {
+        didSet {
+            guard isDropTarget != oldValue else { return }
+            updateGlow(animated: !Motion.isReduced)
+        }
+    }
+
+    private var showsLight: Bool { isLit || isDropTarget }
+
+    private func updateGlow(animated: Bool) {
+        let on = showsLight
+        if on {
             CATransaction.begin()
-            if !isLit {
-                CATransaction.setCompletionBlock { [weak self] in
-                    MainActor.assumeIsolated {
-                        guard let self, !self.isLit, self.glow.animation(forKey: "opacity") == nil else { return }
-                        CATransaction.begin()
-                        CATransaction.setDisableActions(true)
-                        self.glow.isHidden = true
-                        self.light.isHidden = true
-                        CATransaction.commit()
-                    }
-                }
-            }
-            for part in [glow, light] { Motion.change(part, .glow, .opacity(isLit ? 1 : 0)) }
+            CATransaction.setDisableActions(true)
+            glow.isHidden = false
+            light.isHidden = false
+            updateShadowPath()
             CATransaction.commit()
         }
+        guard animated else {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for part in [glow, light] {
+                part.removeAnimation(forKey: "opacity")
+                part.opacity = on ? 1 : 0
+                part.isHidden = !on
+            }
+            CATransaction.commit()
+            return
+        }
+        CATransaction.begin()
+        if !on {
+            CATransaction.setCompletionBlock { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, !self.showsLight, self.glow.animation(forKey: "opacity") == nil else { return }
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    self.glow.isHidden = true
+                    self.light.isHidden = true
+                    CATransaction.commit()
+                }
+            }
+        }
+        for part in [glow, light] { Motion.change(part, .glow, .opacity(on ? 1 : 0)) }
+        CATransaction.commit()
     }
 
     private let glow = CALayer()
@@ -47,6 +72,8 @@ final class BoxSurface: QuietView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
+        clipsToBounds = false
+        layer?.masksToBounds = false
         layerContentsRedrawPolicy = .never
         [glow, box, light].forEach { layer?.addSublayer($0) }
         [under, band].forEach(glow.addSublayer)
@@ -67,7 +94,7 @@ final class BoxSurface: QuietView {
         edge.borderColor = MessagesInk.accent.withAlphaComponent(0.6).cgColor
         for part in [box, edge] {
             part.borderWidth = Opal.line
-            part.cornerRadius = Opal.Corner.card.rawValue
+            Opal.round(part, .card)
         }
         foot.colors = [Opal.rimCyan, Opal.rimViolet, Opal.rimPink].map { Ink.hex($0).cgColor }
         foot.startPoint = CGPoint(x: 0, y: 0.5)

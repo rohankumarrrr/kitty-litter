@@ -1941,10 +1941,11 @@ extension ChannelsWindowTests {
         view.layoutSubtreeIfNeeded()
         let composer = view.threadPane.composer
         let words = try XCTUnwrap(composer.textView.enclosingScrollView).frame
-        let field = NSRect(x: ChannelRowView.margin, y: words.minY - 8, width: composer.bounds.width - ChannelRowView.margin * 2, height: words.height + 16)
+        let field = composer.surface.frame
         let attach = try XCTUnwrap(subviews(of: composer).compactMap { $0 as? QuietButton }.first { $0.accessibilityLabel() == CatWords.attachRecent })
-        XCTAssertTrue(field.contains(attach.frame), "Attach is in the field, as Slack and iMessage keep it")
-        XCTAssertEqual(attach.frame.midY, composer.mic.frame.midY, accuracy: 1, "beside the mic")
+        XCTAssertTrue(field.contains(attach.frame), "Attach is in the card")
+        XCTAssertGreaterThanOrEqual(attach.frame.minY, words.maxY, "controls sit on their own row under the words")
+        XCTAssertEqual(attach.frame.midY, composer.mic.frame.midY, accuracy: 1, "on the same row as the mic")
 
         XCTAssertTrue(window.makeFirstResponder(composer.textView))
         XCTAssertFalse(composer.surface.isLit, "having the keyboard isn't enough, since a conversation's box always has it")
@@ -1961,7 +1962,7 @@ extension ChannelsWindowTests {
 
 extension ChannelsWindowTests {
     private func longThread(width: CGFloat = 820) -> ChannelsView {
-        let view = ChannelsView(frame: NSRect(x: 0, y: 0, width: width, height: 560))
+        let view = ChannelsView(frame: NSRect(x: 0, y: 0, width: width, height: 620))
         let said = (1...6).map { "Paragraph \($0) says what changed on the pricing page, which plan moved where, and why the button reads better now." }
         view.show(book(exchanges: 300, text: said.joined(separator: "\n\n")))
         view.select(inThread)
@@ -1972,10 +1973,10 @@ extension ChannelsWindowTests {
     func testALiveResizeLaysOutOnlyWhatsInSightAndEndsWhereAFreshLayoutWould() throws {
         let live = longThread()
         let pane = live.threadPane
-        let outOfSight = try XCTUnwrap(pane.shownMessageRows.first { $0.superview != nil && $0.frame.maxY < pane.scrollOffset }, "a message above what you can see")
+        let outOfSight = try XCTUnwrap(pane.shownMessageRows.first { $0.superview != nil && $0.frame.maxY < pane.scrollOffset && !$0.isYours }, "a message above what you can see")
         let before = outOfSight.frame.height
         live.viewWillStartLiveResize()
-        live.setFrameSize(NSSize(width: 1280, height: 560))
+        live.setFrameSize(NSSize(width: 1280, height: 620))
         live.layoutSubtreeIfNeeded()
         XCTAssertEqual(outOfSight.frame.height, before, "while resizing, a message out of sight isn't measured again")
         XCTAssertNotEqual(outOfSight.fit(width: pane.frame.width), before, "though at that width its words wrap differently")
@@ -1995,7 +1996,7 @@ extension ChannelsWindowTests {
         view.layoutSubtreeIfNeeded()
         let reading = try XCTUnwrap(pane.shownMessageRows.first { $0.superview != nil && $0.frame.maxY > pane.scrollOffset }, "the message at the top of what you can see")
         let below = reading.frame.minY - pane.scrollOffset
-        view.setFrameSize(NSSize(width: 980, height: 560))
+        view.setFrameSize(NSSize(width: 980, height: 620))
         view.layoutSubtreeIfNeeded()
         XCTAssertEqual(reading.frame.minY - pane.scrollOffset, below, accuracy: 1, "the same message stays at the same place in the pane as the words rewrap")
     }
