@@ -307,11 +307,11 @@ final class DraftStoreTests: XCTestCase {
         view.show(book)
 
         view.select(.channel(.of(steve)))
-        type("Draft for Steve channel", into: view.pane.composer)
+        type("Draft for Steve channel", into: view.kittenPage.composer)
 
         view.select(.channel(.of(pepper)))
-        XCTAssertEqual(view.pane.composer.textView.string, "")
-        type("Draft for Pepper channel", into: view.pane.composer)
+        XCTAssertEqual(view.kittenPage.composer.textView.string, "")
+        type("Draft for Pepper channel", into: view.kittenPage.composer)
 
         view.open(thread: "t1", from: .channel(.of(steve)))
         type("Reply in first thread", into: view.threadPane.composer)
@@ -338,10 +338,10 @@ final class DraftStoreTests: XCTestCase {
         restartedView.show(restartedBook)
 
         restartedView.select(.channel(.of(steve)))
-        XCTAssertEqual(restartedView.pane.composer.textView.string, "Draft for Steve channel")
+        XCTAssertEqual(restartedView.kittenPage.composer.textView.string, "Draft for Steve channel")
 
         restartedView.select(.channel(.of(pepper)))
-        XCTAssertEqual(restartedView.pane.composer.textView.string, "Draft for Pepper channel")
+        XCTAssertEqual(restartedView.kittenPage.composer.textView.string, "Draft for Pepper channel")
 
         var sent: [(String, MessageTarget)] = []
         restartedView.onAction = { action in
@@ -401,13 +401,13 @@ final class DraftStoreTests: XCTestCase {
         window.update(makeBook())
         window.view.select(.channel(.of(steve)))
 
-        type("Saved on resign", into: window.view.pane.composer)
+        type("Saved on resign", into: window.view.kittenPage.composer)
         XCTAssertTrue(store.hasPendingWrite)
         NotificationCenter.default.post(name: NSApplication.willResignActiveNotification, object: nil)
         XCTAssertFalse(store.hasPendingWrite)
         XCTAssertEqual(DraftStore(fileURL: file, keys: keys, now: { self.baseDate }).draft(for: .place(.channel(.of(steve))))?.text, "Saved on resign")
 
-        type("Saved on close", into: window.view.pane.composer)
+        type("Saved on close", into: window.view.kittenPage.composer)
         XCTAssertTrue(store.hasPendingWrite)
         window.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: window.window))
         XCTAssertFalse(store.hasPendingWrite)
@@ -442,7 +442,7 @@ final class DraftStoreTests: XCTestCase {
 
         view.select(.channel(.of(steve)))
         view.select(.channel(.of(pepper)))
-        type("Draft in Pepper", into: view.pane.composer)
+        type("Draft in Pepper", into: view.kittenPage.composer)
 
         keys.cantRead = false
         view.flushDrafts()

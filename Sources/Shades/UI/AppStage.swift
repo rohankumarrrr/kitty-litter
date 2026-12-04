@@ -20,7 +20,7 @@ final class AppStage: CatStage {
     weak var controller: AppController?
 
     private var escape: UInt32?
-    private var spokenPane: ChannelPane?
+    private var spokenTarget: (any SpeechComposerTarget)?
 
     init(cat: CatController) {
         self.cat = cat
@@ -249,7 +249,7 @@ final class AppStage: CatStage {
 
     func showListening(in box: VoiceBox?) {
         input.mic.showListening(box == .ask)
-        channels.view.showListening(in: box == .messages ? spokenPane : nil)
+        channels.view.showListening(in: box == .messages ? spokenTarget : nil)
     }
 
     private func showTalkKey(_ key: HoldKey) {
@@ -310,31 +310,31 @@ final class AppStage: CatStage {
     }
 
     var isMessagesBoxTyping: Bool {
-        channels.window.isKeyWindow && channels.view.typingPane != nil
+        channels.window.isKeyWindow && channels.view.typingTarget != nil
     }
 
     func holdMessagesBox() {
-        spokenPane = channels.view.typingPane
-        spokenPane?.startSpeaking()
+        spokenTarget = channels.view.typingTarget
+        spokenTarget?.startSpeaking()
     }
 
     func streamInMessages(_ text: String) {
-        spokenPane?.streamDictation(text)
+        spokenTarget?.streamDictation(text)
     }
 
     func finishDictationInMessages(_ text: String) {
-        spokenPane?.finishDictation(text)
-        spokenPane = nil
+        spokenTarget?.finishDictation(text)
+        spokenTarget = nil
     }
 
     func sendInMessages(_ text: String) {
-        spokenPane?.spoke(text)
-        spokenPane = nil
+        spokenTarget?.spoke(text)
+        spokenTarget = nil
     }
 
     func releaseMessagesBox() {
-        spokenPane?.stopSpeaking()
-        spokenPane = nil
+        spokenTarget?.stopSpeaking()
+        spokenTarget = nil
     }
 
     func showStatus(_ status: String, needsYou: Bool) {

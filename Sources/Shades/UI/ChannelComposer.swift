@@ -198,6 +198,8 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    override var wantsUpdateLayer: Bool { true }
+
     private func syncDictationState(_ listening: Bool) {
         if listening, dictationBaseText == nil {
             dictationBaseText = textView.string

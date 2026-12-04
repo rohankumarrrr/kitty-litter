@@ -168,17 +168,28 @@ final class PressMarkReadTests: XCTestCase {
 
     func testAThreadWithNewRepliesSaysSoUnderItsParentAndMarksReadFromThere() throws {
         let (_, view, sent) = messages(book(unread: ["b"]), at: .channel(.of(steve)))
-        let parents = view.pane.shownMessageRows.filter { $0.replyBar != nil }
-        let b = try XCTUnwrap(parents.first { $0.message.threadID == "b" })
-        let a = try XCTUnwrap(parents.first { $0.message.threadID == "a" })
-        XCTAssertEqual(b.replyBar?.isUnread, true)
-        XCTAssertTrue(b.replyBar?.accessibilityWords(now: at).contains(CatWords.unreadLabel) == true)
-        XCTAssertEqual(a.replyBar?.isUnread, false)
+        let rows = view.kittenPage.recentRows
+        let b = try XCTUnwrap(rows.first { $0.content.id == "b" })
+        let a = try XCTUnwrap(rows.first { $0.content.id == "a" })
+        XCTAssertEqual(b.content.isUnread, true)
+        XCTAssertTrue(b.accessibilityLabel()?.contains("unread") == true)
+        XCTAssertEqual(a.content.isUnread, false)
 
-        let menu = try rightClick(b)
-        XCTAssertTrue(menu.items.map(\.title).contains(CatWords.markRead))
-        choose(CatWords.markRead, in: menu)
+        let menu = b.openContextMenu(at: NSPoint(x: 40, y: 40), in: view)
+        let bTitles = menu.entries.compactMap { entry -> String? in
+            if case .action(let action) = entry { return action.title }
+            return nil
+        }
+        XCTAssertTrue(bTitles.contains(CatWords.markRead))
+        try chooseOpalMenu(CatWords.markRead, in: menu)
         XCTAssertEqual(sent(), [.markRead(["b"])])
-        XCTAssertFalse(try rightClick(a).items.map(\.title).contains(CatWords.markRead), "one you've read has nothing to mark")
+
+        let readMenu = a.openContextMenu(at: NSPoint(x: 40, y: 40), in: view)
+        let aTitles = readMenu.entries.compactMap { entry -> String? in
+            if case .action(let action) = entry { return action.title }
+            return nil
+        }
+        XCTAssertFalse(aTitles.contains(CatWords.markRead), "one you've read has nothing to mark")
+        readMenu.dismiss()
     }
 }

@@ -260,21 +260,17 @@ final class MessageRowTests: XCTestCase {
         let thread = AgentThread(id: "t", title: "Work", projectTitle: "Steve", status: .completed, model: "m", updatedAt: at, projectPath: steve.folder)
         let short = [Exchange(id: "e0", asker: .you, askedAt: at, ask: "Hi", reply: "Hey", repliedAt: at.addingTimeInterval(1))]
         view.show(ChannelBook.build(kittens: [steve], threads: [thread], transcripts: ["t": short], isReading: false, unreadable: 0, cantReachT3: false))
-        view.select(.channel(.of(steve)))
+        view.select(.thread("t", in: .channel(.of(steve))))
         view.layoutSubtreeIfNeeded()
-        XCTAssertNotNil(view.pane.intro, "intro sits at the top when the oldest page is loaded")
+        XCTAssertNotNil(view.threadPane.intro, "intro sits at the top when the oldest page is loaded")
 
         let many = (0..<80).map { index in
             Exchange(id: "e\(index)", asker: .you, askedAt: at.addingTimeInterval(Double(index) * 60), ask: "Ask \(index)", reply: "Reply \(index)", repliedAt: at.addingTimeInterval(Double(index) * 60 + 1))
         }
-        let manyThreads = (0..<80).map { index in
-            AgentThread(id: "t\(index)", title: "Work \(index)", projectTitle: "Steve", status: .completed, model: "m", updatedAt: at.addingTimeInterval(Double(index) * 60), projectPath: steve.folder)
-        }
-        let transcripts = Dictionary(uniqueKeysWithValues: zip(manyThreads, many).map { ($0.id, [$1]) })
-        view.show(ChannelBook.build(kittens: [steve], threads: manyThreads, transcripts: transcripts, isReading: false, unreadable: 0, cantReachT3: false))
-        view.select(.channel(.of(steve)))
+        view.show(ChannelBook.build(kittens: [steve], threads: [thread], transcripts: ["t": many], isReading: false, unreadable: 0, cantReachT3: false))
+        view.select(.thread("t", in: .channel(.of(steve))))
         view.layoutSubtreeIfNeeded()
-        XCTAssertNil(view.pane.intro, "no intro while older messages are still unloaded")
+        XCTAssertNil(view.threadPane.intro, "no intro while older messages are still unloaded")
     }
 
     func testSpeakerHeaderShowsInMultiKittenPlacesAndHidesInSingleKittenThreads() throws {
@@ -295,9 +291,11 @@ final class MessageRowTests: XCTestCase {
         let single = try XCTUnwrap(view.threadPane.shownMessageRows.first { $0.message.id == "e0:reply" })
         XCTAssertFalse(single.showsSpeaker, "single-kitten thread omits avatar and name over each reply")
 
-        view.select(.channel(.shades))
-        view.layoutSubtreeIfNeeded()
-        let multi = try XCTUnwrap(view.pane.shownMessageRows.first { $0.message.id == "c0:reply" })
+        let multiPane = ChannelPane(role: .place)
+        multiPane.frame = frame
+        multiPane.show(.channel(.shades), in: book, isNewSelection: true)
+        multiPane.layoutSubtreeIfNeeded()
+        let multi = try XCTUnwrap(multiPane.shownMessageRows.first { $0.message.id == "c0:reply" })
         XCTAssertTrue(multi.showsSpeaker, "multi-kitten place shows speaker avatar and name")
     }
 

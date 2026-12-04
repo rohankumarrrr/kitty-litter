@@ -327,10 +327,11 @@ The window never scrolls. What's in the page scrolls inside it.
 - A section is its label in `name`, its count after it in secondary, and its action at the right, with 48 between sections.
 - What's under it is flat rows split by lines, with no card round them. A row's words line up with its section's label. The row itself reaches 8 further on both sides, so its fill has room round the words.
 - **Activity** groups what waits on you by who's asking: a board per kitten in a `group` corner, its header on `raised`.
+- **A kitten's page** opens with a 40-point Rimlight tile cat, the kitten's name in `intro`, its purpose and state in `body`, and its Notifications menu at the right, followed by the centred message box to start a thread, then **In progress** and **Recent** flat thread rows (each with its newest answer preview, status badge, unread dot, pin mark and age) and an inline **Backlog** (`Doing`, `Next`, `Ideas`).
 
 ### Widths
 
-The window opens at 1040 by 620 and is never under 908 by 440. With the panel shut the page takes its room. Words stop growing at 736, so a wide window has more room round them and not longer lines.
+The window opens at 1120 by 860 and is never under 720 by 560. The sidebar panel defaults to 360 wide and drags between 236 and 480 (capped at 40% of the window); below 768 it moves into a 288-wide sheet over the page dimmed by chrome at 55%. With the panel shut the page takes its room, and any open thread renders as the full inset page (its transcript rail appearing automatically from 896 up). Words stop growing at 736, so a wide window has more room round them and not longer lines.
 
 ## Controls
 
@@ -519,7 +520,6 @@ Where an app you use every day has a settled way of doing something, do it that 
 The window is being rebuilt to this page a piece at a time, and each piece looks right on its own. Until its piece lands, a place keeps its own layout on these scales:
 
 - A menu and a pane don't move yet, a list's rows don't come in one by one, and a conversation's newest rows are there when you open it.
-- The sidebar is one list, a kitten's threads are in its channel, and a thread opens beside it.
 - Settings has its old layout.
 
 A change that finishes one of these takes its line out.
@@ -540,6 +540,8 @@ A change that finishes one of these takes its line out.
 - `Sources/Shades/UI/OpalDialog.swift`: `OpalDialogCard` and `OpalDialog`.
 - `Sources/Shades/UI/OpalBanner.swift`: `OpalBanner` and `OpalEmptyState`.
 - `Sources/Shades/UI/OpalRows.swift`: `OpalSectionLabel`, `OpalFlatRow`, `OpalBoardRow`, `OpalBoard` and `OpalCard`.
+- `Sources/Shades/UI/SectionStrip.swift`, `KittensPanel.swift`, `ThreadsPanel.swift`, `WindowBanners.swift`, `ChannelsWindow.swift`: the 56-wide section strip with sliding rim bar and account menu, fixed-order Kittens panel with hanging threads, Pinned + Recents Threads panel, window-level banners, draggable/collapsible sidebar, narrow-window sheet and inset page frame.
+- `Sources/Shades/UI/PageShell.swift`, `KittenPageView.swift`, `ChannelHeader.swift`: the centred 736-wide page shell, each kitten's page (header, composer, In progress, Recent and inline Backlog), and the 48-tall full-page thread header.
 - `Sources/Shades/UI/Motion.swift`: the times and curves, as `Motion.Time`. `Motion.change(layer, .change, .fill(color))` eases a layer's opacity, fill, edge, shape or position from wherever it is, `Motion.fade` does a window, and `Motion.give` is a button's give. `Motion.during(event)` is how a window says a key is the cause, so nothing else has to ask, and Reduce Motion is in here too.
 - `Sources/Shades/UI/Entrance.swift`: `Motion.show`, `hide` and `remove` with an entrance: `.menu(from:)`, `.dialog`, `.arriving`, `.listed`, `.popping`, `.sheet` or `.appearing`, a plain fade. `Motion.list` brings rows in one after another.
 - `Sources/Shades/UI/MotionLoop.swift`: anything that repeats. It runs only while it's wanted, its window can be seen and Reduce Motion is off.

@@ -8,6 +8,8 @@ final class MessageList: QuietView {
     var onKeyChange: (() -> Void)?
     private var keyObservers: [NSObjectProtocol] = []
 
+    override var wantsUpdateLayer: Bool { true }
+
     override var acceptsFirstResponder: Bool {
         guard window?.isKeyWindow == true else { return false }
         let type = NSApplication.shared.currentEvent?.type
