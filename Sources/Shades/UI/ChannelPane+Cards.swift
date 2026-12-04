@@ -163,7 +163,7 @@ extension ChannelPane {
     }
 
     private func openButton(_ threadID: String, in book: ChannelBook) -> CardRowView.Button {
-        guard book.knows(thread: threadID) else {
+        guard book.knows(thread: threadID), !(role == .thread && selection.thread == threadID) else {
             return CardRowView.Button(title: CatWords.openInT3, isWayOut: true) { [weak self] in self?.onOpenThread?(threadID) }
         }
         let place: ChannelPlace = book.home(ofThread: threadID).map(ChannelPlace.channel) ?? .activity

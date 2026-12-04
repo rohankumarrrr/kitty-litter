@@ -290,7 +290,10 @@ final class YourThreadsTests: XCTestCase {
         try Press.click(card.buttons[2])
         XCTAssertEqual(opened, [], "View thread opens inside The Kitty Litter, not T3")
         XCTAssertEqual(view.selection, .thread("mine", in: .activity))
-        try Press.click(card.buttons[0])
+        view.closeThread()
+        view.layoutSubtreeIfNeeded()
+        let returnedCard = try XCTUnwrap(descendants(of: view.pane).compactMap { $0 as? CardRowView }.first)
+        try Press.click(returnedCard.buttons[0])
         view.layoutSubtreeIfNeeded()
         let targets = descendants(of: view).compactMap { ($0 as? ChannelPane)?.composer.target }
         XCTAssertTrue(targets.contains(.thread(id: "mine", title: "Connect my notes", report: row.id)), "its box is open on that thread, about that row")
