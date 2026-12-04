@@ -135,6 +135,10 @@ extension AppController {
             if await backend.projectID(atPath: kitten.workspace) == nil { answers.kittensNotInT3.append(kitten) }
         }
         let schedules = await backend.scheduledTasks()
+        if let schedules {
+            let hasServer = latestThreads.contains { $0.machine == .server }
+            noteScheduledTasks(schedules, sawServer: hasServer && backend.hasServerScheduledTasks)
+        }
         answers.routinesT3CanLose = await routinesT3CanLose(of: kittens, among: schedules ?? [])
         answers.doingGaps = DoingGaps.found(for: kittens, backlogs: readPriorities(kittens).backlogs, threads: latestThreads, schedules: schedules)
         return answers

@@ -13,11 +13,13 @@ final class CarryOnTests: XCTestCase {
     private var savedInbox = Inbox(since: .distantPast)
     private let builder = Kitten(name: "Builder", role: "Coding", covers: "the app being built", folder: "/k/builder", usesInbox: true)
     private let rules = Kitten(name: "Rules", role: "The system", covers: "the rules", folder: "/k/rules", seesScreen: false, usesInbox: true)
+    private var kittens: [Kitten] = []
     private let own = ModelChoice(provider: "claudeAgent", model: "claude-sonnet-5-5", effort: "")
     private var settings = Settings()
     private var resetAt: Date { Date(timeIntervalSince1970: 1_795_723_200 + 3600) }
 
     override func setUp() async throws {
+        kittens = [builder, rules]
         backend = FakeBackend()
         backend.projects = ["/k/builder": "project-builder"]
         stage = FakeStage(log: Log())
@@ -41,7 +43,7 @@ final class CarryOnTests: XCTestCase {
                 keys: FakeKeys(),
                 settings: settings,
                 saveSettings: { _ in },
-                kittens: { [unowned self] in [self.builder, self.rules] },
+                kittens: { [unowned self] in self.kittens },
                 routerFolder: { "/shades/router" },
                 inbox: savedInbox,
                 saveInbox: { [unowned self] in self.savedInbox = $0 },
@@ -58,26 +60,38 @@ final class CarryOnTests: XCTestCase {
     }
 
     private func thread(
-        _ id: String = "w", run: Int, _ status: AgentStatus, on model: ModelChoice? = nil, stopped: Bool = false, in folder: String? = "/k/builder", mode: RuntimeMode = .fullAccess
+        _ id: String = "w",
+        run: Int,
+        _ status: AgentStatus,
+        on model: ModelChoice? = nil,
+        stopped: Bool = false,
+        in folder: String? = "/k/builder",
+        mode: RuntimeMode = .fullAccess,
+        machine: Machine = .mac,
+        isDelegated: Bool = false
     ) -> AgentThread {
         let model = model ?? own
         if backend.origins[id] == nil { backend.origins[id] = ThreadOrigin(title: "Work", projectPath: folder, startedBy: .person) }
-        return AgentThread(
+        var thread = AgentThread(
             id: id,
             title: "Work",
             projectTitle: nil,
             status: status,
             model: model.model,
+            effort: model.effort,
             updatedAt: clock,
             runtimeMode: mode,
             projectPath: folder,
             lastRunID: id == "w" ? "run-\(run)" : "\(id)-run-\(run)",
             lastRunEndedAt: status.isActive ? nil : clock,
+            isDelegated: isDelegated,
             lastRunStartedAt: clock.addingTimeInterval(-30),
             provider: model.provider,
             stoppedByUsageLimit: stopped,
             usageLimitResetAt: stopped ? resetAt : nil
         )
+        thread.machine = machine
+        return thread
     }
 
     private func stop(_ id: String = "w", run: Int = 1, in folder: String? = "/k/builder") async -> Bool {
@@ -336,14 +350,20 @@ final class CarryOnTests: XCTestCase {
         XCTAssertEqual(backend.switched, [:])
     }
 
-    func testOnlyAKittensWorkAndWhatYouHandedTheCatMoves() async {
+    func testNonKittenThreadsMoveWhileDelegatedThreadsStayPut() async {
         let yours = await stop("yours", in: "/code/mine")
-        XCTAssertFalse(yours, "a thread you started in T3, in a project of your own, is on the model you picked")
+        XCTAssertTrue(yours)
 
         backend.origins["launched"] = ThreadOrigin(title: "Work", projectPath: "/code/mine", startedBy: .thread("w"))
         backend.origins["w"] = ThreadOrigin(title: "Work", projectPath: "/k/builder", startedBy: .person)
         let launched = await stop("launched", in: "/code/mine")
-        XCTAssertTrue(launched, "a kitten started it")
+        XCTAssertTrue(launched)
+
+        controller.threadsChanged([thread("child", run: 1, .running, in: "/code/mine", isDelegated: true)])
+        let delegated = thread("child", run: 1, .failed, stopped: true, in: "/code/mine", isDelegated: true)
+        controller.threadsChanged([delegated])
+        let movedDelegated = await controller.carriesOn(after: delegated)
+        XCTAssertFalse(movedDelegated)
     }
 
     func testASettledThreadAndOneWhoseLimitIsOverStayPut() async {
@@ -520,11 +540,12 @@ final class CarryOnTests: XCTestCase {
         XCTAssertEqual(backend.carriedOn.map(\.model), [.fallback])
 
         backend.untraceable = ["lost"]
-        for (id, folder, waits) in [("router", "/shades/router", false), ("yours", "/code/mine", false), ("lost", "/k/builder", true)] {
+        for (id, folder, goes) in [("router", "/shades/router", false), ("yours", "/code/mine", true), ("lost", "/k/builder", true)] {
             let goesOn = await stop(id, in: folder)
-            XCTAssertEqual(goesOn, waits, id)
+            XCTAssertEqual(goesOn, goes, id)
         }
-        XCTAssertEqual(backend.carriedOn.count, 1)
+        XCTAssertEqual(backend.carriedOn.map(\.threadID), ["w", "yours"])
+        XCTAssertEqual(savedLimit.waiting["lost"], "lost-run-1")
     }
 
     private func claudeComesBack(_ listed: AgentThread) {
@@ -625,10 +646,15 @@ final class CarryOnTests: XCTestCase {
         let stopped = waitingInRules()
         controller.inbox.skip(stopped)
         claudeComesBack(stopped)
-        for (id, folder) in [("router", "/shades/router"), ("yours", "/code/mine"), ("handedOver", "/code/mine")] {
+        for (id, folder, isDelegated) in [("router", "/shades/router", false), ("delegated", "/code/mine", true), ("yours", "/code/mine", false), ("handedOver", "/code/mine", false)] {
             clock = resetAt.addingTimeInterval(-3600)
-            if id != "handedOver" { _ = await stop(id, in: folder) }
-            let left = thread(id, run: 1, .failed, stopped: true, in: folder)
+            if id == "router" || isDelegated {
+                controller.threadsChanged([thread(id, run: 1, .running, in: folder, isDelegated: isDelegated)])
+                let failed = thread(id, run: 1, .failed, stopped: true, in: folder, isDelegated: isDelegated)
+                controller.threadsChanged([failed])
+                _ = await controller.carriesOn(after: failed)
+            }
+            let left = thread(id, run: 1, .failed, stopped: true, in: folder, isDelegated: isDelegated)
             controller.inbox.startedForYou("handedOver", at: clock)
             claudeComesBack(left)
             let goesOn = await controller.carriesOn(after: left)
@@ -783,5 +809,213 @@ final class CarryOnTests: XCTestCase {
         controller.threadsChanged([last])
         await until { !self.controller.inbox.owes(last) && self.controller.filing.isEmpty }
         XCTAssertEqual(backend.sent.filter { $0.threadID == "boss" }.count, 0)
+    }
+
+    func testAServerThreadStoppedByClaudesLimitCarriesOnThereWithNoMacPaths() async {
+        let onServer = thread("srv-kitten", run: 1, .failed, stopped: true, in: builder.folder, machine: .server)
+        let onServerBrain = thread("srv-brain", run: 1, .failed, stopped: true, in: "/home/someone/brain", machine: .server)
+        controller.threadsChanged([onServer, onServerBrain])
+        let movedKitten = await controller.carriesOn(after: onServer)
+        let movedBrain = await controller.carriesOn(after: onServerBrain)
+        XCTAssertTrue(movedKitten)
+        XCTAssertTrue(movedBrain)
+        XCTAssertEqual(backend.carriedOn, [
+            .init(threadID: "srv-kitten", run: "srv-kitten-run-1", model: .fallback),
+            .init(threadID: "srv-brain", run: "srv-brain-run-1", model: .fallback),
+        ])
+        XCTAssertEqual(backend.carryOnNotes, [Prompts.carryOn(for: []), Prompts.carryOn(for: [])])
+    }
+
+    func testAnUntraceableThreadLeavesClaudeOnlyWhenNoKittenWaitsForClaudeAndClearsStaleWaiting() async {
+        let fallbackRules = Kitten(name: "Rules", role: "The system", covers: "the rules", folder: "/k/rules", seesScreen: false, usesInbox: true, usesFallback: true)
+        kittens = [builder, fallbackRules]
+        backend.untraceable = ["lost", "srv-lost"]
+        let stopped = thread("lost", run: 1, .failed, stopped: true, in: "/k/builder")
+        savedLimit.wait(stopped)
+        controller = launch()
+        controller.threadsChanged([stopped])
+        let carriedOn = await controller.carriesOn(after: stopped)
+        XCTAssertTrue(carriedOn)
+        XCTAssertEqual(backend.carriedOn.map(\.threadID), ["lost"])
+        XCTAssertNil(savedLimit.waiting["lost"])
+
+        let serverStopped = thread("srv-lost", run: 1, .failed, stopped: true, in: "/home/someone/brain", machine: .server)
+        controller.threadsChanged([serverStopped])
+        let serverCarried = await controller.carriesOn(after: serverStopped)
+        XCTAssertTrue(serverCarried)
+        XCTAssertEqual(backend.carriedOn.map(\.threadID), ["lost", "srv-lost"])
+
+        kittens = [builder, rules]
+        backend.untraceable = ["srv-waits"]
+        let serverWaits = thread("srv-waits", run: 1, .failed, stopped: true, in: "/home/someone/brain", machine: .server)
+        controller.threadsChanged([serverWaits])
+        let waitsOnServer = await controller.carriesOn(after: serverWaits)
+        XCTAssertTrue(waitsOnServer)
+        XCTAssertEqual(backend.carriedOn.map(\.threadID), ["lost", "srv-lost"])
+        XCTAssertEqual(savedLimit.waiting["srv-waits"], "srv-waits-run-1")
+    }
+
+    func testASettledScheduledThreadCarriesOnWhileASettledNonScheduledThreadStaysPut() async {
+        backend.scheduled = [ScheduledTask(title: "Daily picks", projectID: "p", runsAtSetTime: false, threadID: "routine")]
+        var routine = thread("routine", run: 1, .failed, stopped: true, in: "/home/someone/brain", machine: .server)
+        routine.settledAt = clock
+        var ordinary = thread("ordinary", run: 1, .failed, stopped: true, in: "/code/mine")
+        ordinary.settledAt = clock
+        controller.threadsChanged([routine, ordinary])
+        await until { self.backend.carriedOn.contains { $0.threadID == "routine" } }
+        XCTAssertEqual(backend.carriedOn.map(\.threadID), ["routine"])
+    }
+
+    func testAnIdleScheduledThreadSwitchesToFallbackWhileClaudesOutAndReturnsWithItsModelAndEffortAtReset() async {
+        let opus = ModelChoice(provider: "claudeAgent", model: "claude-opus-5-5", effort: "xhigh")
+        let sonnet = ModelChoice(provider: "claudeAgent", model: "claude-sonnet-5-5", effort: "")
+        backend.scheduled = [
+            ScheduledTask(title: "Mac routine", projectID: "p1", runsAtSetTime: false, threadID: "mac-sched"),
+            ScheduledTask(title: "Server routine", projectID: "p2", runsAtSetTime: false, threadID: "srv-sched"),
+            ScheduledTask(title: "Disabled", projectID: "p2", enabled: false, runsAtSetTime: false, threadID: "disabled"),
+            ScheduledTask(title: "Rules routine", projectID: "p3", runsAtSetTime: false, threadID: "rules-sched"),
+        ]
+        let trigger = thread("trigger", run: 1, .failed, stopped: true, in: "/k/builder")
+        let macSched = thread("mac-sched", run: 1, .completed, on: opus, in: "/code/mine", mode: .auto)
+        let srvSched = thread("srv-sched", run: 1, .completed, on: sonnet, in: "/home/someone/brain", mode: .auto, machine: .server)
+        let disabled = thread("disabled", run: 1, .completed, on: opus, in: "/code/mine", mode: .auto)
+        let rulesSched = thread("rules-sched", run: 1, .completed, on: opus, in: "/k/rules", mode: .auto)
+
+        controller.threadsChanged([trigger, macSched, srvSched, disabled, rulesSched])
+        await until { self.backend.switched["mac-sched"] == .model(.fallback) && self.backend.switched["srv-sched"] == .model(.fallback) }
+        XCTAssertNil(backend.switched["disabled"])
+        XCTAssertNil(backend.switched["rules-sched"])
+        XCTAssertEqual(savedLimit.moves["mac-sched"]?.usual, .model(opus))
+        XCTAssertEqual(savedLimit.moves["srv-sched"]?.usual, .model(sonnet))
+
+        let macOnFallback = thread("mac-sched", run: 1, .completed, on: .fallback, in: "/code/mine", mode: .auto)
+        let srvOnFallback = thread("srv-sched", run: 1, .completed, on: .fallback, in: "/home/someone/brain", mode: .auto, machine: .server)
+        controller.threadsChanged([macOnFallback, srvOnFallback, disabled, rulesSched])
+
+        clock = resetAt.addingTimeInterval(1)
+        controller.threadsChanged([macOnFallback, srvOnFallback, disabled, rulesSched])
+        await until { self.backend.switched["mac-sched"] == .model(opus) && self.backend.switched["srv-sched"] == .model(sonnet) }
+        XCTAssertEqual(backend.switched["mac-sched"], .model(opus))
+        XCTAssertEqual(backend.switched["srv-sched"], .model(sonnet))
+    }
+
+    func testAnIdleScheduledThreadInAutoOnAHeldFallbackHoldsAutoAndGetsItBackAtReset() async {
+        let heldFallback = ModelChoice(provider: "grok", model: "grok-4", effort: "high")
+        settings.fallbackModel = heldFallback
+        controller = launch()
+        backend.modes["sched"] = .auto
+        backend.scheduled = [ScheduledTask(title: "Routine", projectID: "p", runsAtSetTime: false, threadID: "sched")]
+        let trigger = thread("trigger", run: 1, .failed, stopped: true, in: "/k/builder")
+        let sched = thread("sched", run: 1, .completed, on: .frontier, in: "/code/mine", mode: .auto)
+
+        controller.threadsChanged([trigger, sched])
+        await until { self.backend.switched["sched"] == .model(heldFallback) }
+        XCTAssertEqual(backend.modesSet, [.approvalRequired])
+        XCTAssertEqual(backend.modes["sched"], .approvalRequired)
+        XCTAssertTrue(savedLimit.heldFromAuto.contains("sched"))
+
+        let onGrok = thread("sched", run: 1, .completed, on: heldFallback, in: "/code/mine", mode: .approvalRequired)
+        controller.threadsChanged([onGrok])
+        XCTAssertEqual(backend.modes["sched"], .approvalRequired)
+
+        clock = resetAt.addingTimeInterval(1)
+        controller.threadsChanged([onGrok])
+        await until { self.backend.switched["sched"] == .model(.frontier) }
+        controller.threadsChanged([thread("sched", run: 1, .completed, on: .frontier, in: "/code/mine", mode: .approvalRequired)])
+        await until { self.savedLimit.heldFromAuto.isEmpty }
+        XCTAssertEqual(backend.modesSet, [.approvalRequired, .auto])
+    }
+
+    func testAManualSwitchBackDuringAnOutageIsRespectedForScheduledThreads() async {
+        backend.scheduled = [ScheduledTask(title: "Routine", projectID: "p", runsAtSetTime: false, threadID: "sched")]
+        let trigger = thread("trigger", run: 1, .failed, stopped: true, in: "/k/builder")
+        let sched = thread("sched", run: 1, .completed, on: .frontier, in: "/code/mine", mode: .auto)
+        controller.threadsChanged([trigger, sched])
+        await until { self.backend.switched["sched"] == .model(.fallback) }
+        let switchedCount = backend.switchesAsked
+
+        let onFallback = thread("sched", run: 1, .completed, on: .fallback, in: "/code/mine", mode: .auto)
+        controller.threadsChanged([onFallback])
+        controller.threadsChanged([sched])
+        controller.threadsChanged([sched])
+        XCTAssertEqual(backend.switchesAsked, switchedCount)
+
+        clock = resetAt.addingTimeInterval(1)
+        controller.threadsChanged([sched])
+        var secondTrigger = thread("trigger2", run: 2, .failed, stopped: true, in: "/k/builder")
+        secondTrigger.usageLimitResetAt = clock.addingTimeInterval(3600)
+        controller.threadsChanged([secondTrigger, sched])
+        await until { self.backend.switchesAsked > switchedCount }
+        XCTAssertEqual(backend.switched["sched"], .model(.fallback))
+    }
+
+    func testLegacySavedLimitWithoutAwaitingFallbackDecodesCleanly() throws {
+        let json = #"{"resetAt":1795726800,"moves":{"t":{"to":{"provider":"antigravity","model":"gemini-4-neon","effort":"high"},"after":"run-1","isBack":false}},"heldFromAuto":[],"resumed":{},"waiting":{}}"#
+        let decoded = try JSONDecoder().decode(ClaudeUsageLimit.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded.moves["t"]?.after, "run-1")
+        XCTAssertEqual(decoded.moves["t"]?.awaitingFallback, false)
+        XCTAssertTrue(decoded.serverThreads.isEmpty)
+    }
+
+    func testScheduledSwitchRetriesAfterTransientError() async {
+        backend.scheduled = [ScheduledTask(title: "Routine", projectID: "p", runsAtSetTime: false, threadID: "sched")]
+        backend.switchErrorsToThrow = 1
+        let trigger = thread("trigger", run: 1, .failed, stopped: true, in: "/k/builder")
+        let sched = thread("sched", run: 1, .completed, on: .frontier, in: "/code/mine", mode: .auto)
+        controller.threadsChanged([trigger, sched])
+        await until { self.backend.switched["sched"] == .model(.fallback) }
+        XCTAssertEqual(backend.switchesAsked, 2)
+    }
+
+    func testRestartRemembersServerThreadsForBringBackBeforeServerListsThem() async {
+        let mac = FakeBackend()
+        let server = FakeBackend()
+        let both = BothMachines(mac: mac, server: server)
+        var limit = ClaudeUsageLimit(resetAt: resetAt)
+        limit.willSwitch("srv-settled", to: .fallback, insteadOf: .frontier, before: "r1", on: .server)
+        limit.didSwitch("srv-settled")
+        let restarted = AppController(
+            dependencies: AppDependencies(
+                backend: both,
+                context: FakeContext(log: Log()),
+                voice: FakeVoice(),
+                inserter: FakeInserter(),
+                keys: FakeKeys(),
+                settings: settings,
+                saveSettings: { _ in },
+                kittens: { self.kittens },
+                inbox: Inbox(since: .distantPast),
+                claudeLimit: limit.kept,
+                saveClaudeLimit: { self.savedLimit = $0 }
+            ),
+            stage: FakeStage(log: Log()),
+            now: { self.clock }
+        )
+        restarted.askT3AgainAfter = 0.01
+        clock = resetAt.addingTimeInterval(1)
+        restarted.threadsChanged([])
+        await until { server.switched["srv-settled"] == .model(.frontier) }
+        XCTAssertNil(mac.switched["srv-settled"])
+    }
+
+    func testDidBringBackPreservesFallbackRunLimitWhenWatchThreadsLagged() async {
+        backend.scheduled = [ScheduledTask(title: "Routine", projectID: "p", runsAtSetTime: false, threadID: "sched")]
+        let trigger = thread("trigger", run: 1, .failed, stopped: true, in: "/k/builder")
+        let sched = thread("sched", run: 1, .completed, on: .frontier, in: "/code/mine", mode: .auto)
+        controller.threadsChanged([trigger, sched])
+        await until { self.backend.switched["sched"] == .model(.fallback) }
+
+        var fallbackLimited = thread("sched", run: 2, .failed, on: .frontier, in: "/code/mine", mode: .auto)
+        fallbackLimited.stoppedByUsageLimit = true
+        fallbackLimited.usageLimitResetAt = resetAt.addingTimeInterval(7200)
+        backend.listed = [fallbackLimited]
+
+        clock = resetAt.addingTimeInterval(1)
+        controller.clearExpiredClaudeLimit()
+        await until { self.backend.switched["sched"] == .model(.frontier) }
+        await until { self.savedLimit.moves["sched"]?.awaitingFallback == false }
+
+        controller.threadsChanged([fallbackLimited])
+        XCTAssertFalse(savedLimit.isActive(at: clock), "Gemini's limit on run-2 must not re-trip Claude fallback")
     }
 }

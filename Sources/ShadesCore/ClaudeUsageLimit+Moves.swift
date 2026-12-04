@@ -10,15 +10,54 @@ public extension ClaudeUsageLimit {
     mutating func followMoves(in threads: [AgentThread]) -> [AgentThread] {
         threads.map { thread in
             if let run = waiting[thread.id], run != thread.lastRunID { waiting[thread.id] = nil }
-            guard var move = moves[thread.id], let run = thread.lastRunID else { return followResumed(thread) }
-            if run == move.after {
-                if !asked.contains(run) { moves[thread.id] = nil }
+            if thread.isWorking { checkedForSwitch.remove(thread.id) }
+            guard var move = moves[thread.id] else { return followResumed(thread) }
+            if move.awaitingFallback {
+                if move.holds(thread) {
+                    move.awaitingFallback = false
+                    awaitingSwitch.remove(thread.id)
+                    if let run = thread.lastRunID, run != move.before { move.lastRunThere = run }
+                    moves[thread.id] = move
+                } else if !thread.isClaude || !awaitingSwitch.contains(thread.id) {
+                    awaitingSwitch.remove(thread.id)
+                    if move.lastRunThere != nil {
+                        move.awaitingFallback = false
+                        move.isBack = true
+                        moves[thread.id] = move
+                    } else {
+                        moves[thread.id] = nil
+                    }
+                }
                 return thread
             }
-            if !move.holds(thread) { move.isBack = true }
+            guard let run = thread.lastRunID else {
+                if !move.holds(thread) {
+                    comingBack.remove(move.after ?? thread.id)
+                    if !move.returning { checkedForSwitch.insert(thread.id) }
+                    moves[thread.id] = nil
+                }
+                return thread
+            }
+            if run == move.after {
+                if !asked.contains(run) {
+                    if let insteadOf = move.insteadOf, move.holds(thread) {
+                        moves[thread.id] = Move(to: move.to, after: nil, insteadOf: insteadOf, before: move.before, startedAt: nil, lastMessageAt: nil)
+                    } else {
+                        moves[thread.id] = nil
+                    }
+                }
+                return thread
+            }
+            if !move.isBack, !move.holds(thread) {
+                move.isBack = true
+                comingBack.remove(move.after ?? thread.id)
+                if !move.returning, move.after == nil || move.lastRunThere != nil {
+                    checkedForSwitch.insert(thread.id)
+                }
+            }
             if !move.isBack {
                 if move.after != nil, move.carriedOnBy == nil { (move.carriedOnBy, move.notedAt) = (run, thread.lastMessageAt) }
-                move.lastRunThere = run
+                if run != move.before { move.lastRunThere = run }
             }
             moves[thread.id] = move.isBack && run != move.lastRunThere ? nil : move
             guard run == move.carriedOnBy else { return thread }
@@ -52,6 +91,7 @@ public extension ClaudeUsageLimit {
 
     mutating func wait(_ thread: AgentThread) {
         waiting[thread.id] = thread.lastRunID
+        if thread.machine == .server { serverThreads.insert(thread.id) }
     }
 
     mutating func stopWaiting(_ thread: AgentThread) {
@@ -61,7 +101,10 @@ public extension ClaudeUsageLimit {
     mutating func takeWorkToResume(in threads: [AgentThread], at now: Date) -> [AgentThread] {
         guard !isActive(at: now) else { return [] }
         return threads.filter { thread in
-            guard let run = thread.lastRunID, !thread.isSettled, moves[thread.id]?.after != run else { return false }
+            guard let run = thread.lastRunID, !thread.isSettled || isWaiting(thread),
+                  moves[thread.id]?.after != run, moves[thread.id]?.awaitingFallback != true,
+                  !switchingToFallback.contains(thread.id)
+            else { return false }
             guard let reset = resumesAt(thread), now.timeIntervalSince(reset) < Self.longestWaitToResume else {
                 stopWaiting(thread)
                 return false
@@ -74,24 +117,80 @@ public extension ClaudeUsageLimit {
         guard let run = thread.lastRunID else { return }
         moves[thread.id] = nil
         resumed[thread.id] = Resumed(after: run, startedAt: thread.lastRunStartedAt, lastMessageAt: thread.lastMessageAt)
+        if thread.machine == .server { serverThreads.insert(thread.id) }
     }
 
     mutating func wontResume(_ thread: AgentThread) {
         if resumed[thread.id]?.after == thread.lastRunID { resumed[thread.id] = nil }
     }
 
-    mutating func takeStoppedWork(in threads: [AgentThread], at now: Date) -> [AgentThread] {
+    mutating func takeStoppedWork(in threads: [AgentThread], scheduled: Set<String> = [], at now: Date) -> [AgentThread] {
         guard isActive(at: now) else { return [] }
         return threads.filter { thread in
-            guard let run = thread.lastRunID, !thread.isSettled, let end = end(for: thread), end > now else { return false }
+            guard let run = thread.lastRunID, !thread.isSettled || scheduled.contains(thread.id),
+                  let end = end(for: thread), end > now
+            else { return false }
             return asked.insert(run).inserted
+        }
+    }
+
+    func canSwitch(_ thread: AgentThread, at now: Date) -> Bool {
+        isActive(at: now) && thread.isClaude && !thread.isWorking
+            && (end(for: thread).map { $0 <= now } ?? true)
+            && moves[thread.id]?.isBack != false
+    }
+
+    mutating func takeScheduledToSwitch(in threads: [AgentThread], scheduled: Set<String>, at now: Date) -> [AgentThread] {
+        guard isActive(at: now) else { return [] }
+        return threads.filter { thread in
+            guard scheduled.contains(thread.id), canSwitch(thread, at: now) else { return false }
+            return checkedForSwitch.insert(thread.id).inserted
         }
     }
 
     mutating func willCarryOn(_ thread: AgentThread, on model: ModelChoice) {
         guard let run = thread.lastRunID else { return }
+        waiting[thread.id] = nil
         resumed[thread.id] = nil
-        moves[thread.id] = Move(to: model, after: run, insteadOf: nil, startedAt: thread.lastRunStartedAt, lastMessageAt: thread.lastMessageAt)
+        if thread.machine == .server { serverThreads.insert(thread.id) }
+        let prior = moves[thread.id].flatMap { $0.after == nil && !$0.isBack ? $0 : nil }
+        moves[thread.id] = Move(
+            to: model,
+            after: run,
+            insteadOf: prior?.insteadOf,
+            before: prior?.before,
+            startedAt: thread.lastRunStartedAt,
+            lastMessageAt: thread.lastMessageAt,
+            lastRunThere: moves[thread.id]?.lastRunThere
+        )
+    }
+
+    mutating func willSwitch(_ id: String, to model: ModelChoice, insteadOf usual: ModelChoice, before run: String? = nil, on machine: Machine = .mac) {
+        waiting[id] = nil
+        resumed[id] = nil
+        comingBack.remove(id)
+        if machine == .server { serverThreads.insert(id) }
+        let lastRunThere = moves[id]?.lastRunThere
+        moves[id] = Move(to: model, after: nil, insteadOf: usual, before: run, startedAt: nil, lastMessageAt: nil, lastRunThere: lastRunThere, awaitingFallback: true)
+        switchingToFallback.insert(id)
+        awaitingSwitch.insert(id)
+    }
+
+    mutating func didSwitch(_ id: String) {
+        switchingToFallback.remove(id)
+    }
+
+    mutating func wontSwitch(_ id: String) {
+        switchingToFallback.remove(id)
+        awaitingSwitch.remove(id)
+        guard var move = moves[id], move.awaitingFallback else { return }
+        if move.lastRunThere != nil {
+            move.awaitingFallback = false
+            move.isBack = true
+            moves[id] = move
+        } else {
+            moves[id] = nil
+        }
     }
 
     mutating func started(_ id: String, on model: ModelChoice, insteadOf usual: ModelChoice) {
@@ -99,23 +198,72 @@ public extension ClaudeUsageLimit {
     }
 
     mutating func wontCarryOn(_ thread: AgentThread) {
-        if moves[thread.id]?.after == thread.lastRunID { moves[thread.id] = nil }
+        guard let move = moves[thread.id], move.after == thread.lastRunID else { return }
+        if let insteadOf = move.insteadOf {
+            moves[thread.id] = Move(
+                to: move.to,
+                after: nil,
+                insteadOf: insteadOf,
+                before: move.before,
+                startedAt: nil,
+                lastMessageAt: nil,
+                lastRunThere: move.lastRunThere,
+                isBack: move.isBack,
+                returning: move.returning
+            )
+        } else if move.lastRunThere != nil {
+            moves[thread.id] = Move(
+                to: move.to,
+                after: nil,
+                insteadOf: nil,
+                before: move.before,
+                startedAt: nil,
+                lastMessageAt: nil,
+                lastRunThere: move.lastRunThere,
+                isBack: true,
+                returning: move.returning
+            )
+        } else {
+            moves[thread.id] = nil
+        }
     }
 
     mutating func takeThreadsToBringBack(listed threads: [AgentThread], at now: Date) -> [String: Move] {
         guard !isActive(at: now) else { return [:] }
-        let all = moves
-        return all.filter { id, move in
-            guard !move.isBack else { return false }
+        var taken: [String: Move] = [:]
+        for (id, var move) in moves {
+            guard !move.isBack, !switchingToFallback.contains(id) else { continue }
             if let thread = threads.first(where: { $0.id == id }) {
-                guard move.after == nil || thread.lastRunID != move.after, !thread.isWorking else { return false }
+                guard move.after == nil || thread.lastRunID != move.after, !thread.isWorking else { continue }
             }
-            return comingBack.insert(move.after ?? id).inserted
+            guard comingBack.insert(move.after ?? id).inserted else { continue }
+            move.returning = true
+            moves[id] = move
+            taken[id] = move
         }
+        return taken
+    }
+
+    mutating func didBringBack(_ move: Move, of id: String, lastRun: String? = nil) {
+        guard moves[id]?.returning == true, moves[id]?.after == move.after, moves[id]?.awaitingFallback == true else { return }
+        comingBack.remove(move.after ?? id)
+        let runThere = (lastRun != nil && lastRun != move.before ? lastRun : nil) ?? moves[id]?.lastRunThere
+        if let runThere {
+            moves[id]?.awaitingFallback = false
+            moves[id]?.isBack = true
+            moves[id]?.lastRunThere = runThere
+        } else {
+            moves[id] = nil
+        }
+        awaitingSwitch.remove(id)
     }
 
     mutating func isDone(with move: Move, of id: String) {
-        if moves[id]?.after == move.after { moves[id] = nil }
+        comingBack.remove(move.after ?? id)
+        if moves[id]?.returning == true, moves[id]?.after == move.after {
+            moves[id] = nil
+            awaitingSwitch.remove(id)
+        }
     }
 
     mutating func isNotBack(_ move: Move, of id: String) {
@@ -134,7 +282,7 @@ public extension ClaudeUsageLimit {
                     heldFromAuto.remove(id)
                     return false
                 }
-                let mayStillMove = thread.lastRunID != nil && moves[id]?.after == thread.lastRunID
+                let mayStillMove = moves[id]?.awaitingFallback == true || (thread.lastRunID != nil && moves[id]?.after == thread.lastRunID)
                 guard !mayStillMove, !thread.isWorking, RuntimeMode.auto.held(on: thread.provider ?? "") == .auto else { return false }
             } else if moves[id] != nil {
                 return false

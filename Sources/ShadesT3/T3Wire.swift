@@ -101,6 +101,24 @@ enum T3Wire {
         let orchestrationProtocolVersion: Int?
 
         var isCompatible: Bool { orchestrationProtocolVersion == protocolVersion }
+
+        // Outside the repo: T3 0.1.13 renamed Antigravity's effort option from thinking_level to thought_level.
+        var antigravityEffortOptionID: String? {
+            guard let numbers = Self.versionNumbers(serverVersion) else { return nil }
+            return numbers.lexicographicallyPrecedes([0, 1, 13]) ? "thinking_level" : "thought_level"
+        }
+
+        private static func versionNumbers(_ version: String) -> [Int]? {
+            let parts = version.split(separator: ".")
+            guard !parts.isEmpty else { return nil }
+            var numbers: [Int] = []
+            for part in parts {
+                let digits = part.prefix(while: \.isNumber)
+                guard let number = Int(digits) else { return nil }
+                numbers.append(number)
+            }
+            return numbers
+        }
     }
 
     struct SessionState: Decodable {
@@ -282,18 +300,23 @@ enum T3Wire {
         let model: String
         var options: [Option]?
 
-        init(_ choice: ModelChoice) {
+        init(_ choice: ModelChoice, effortOptionID: String? = nil) {
             instanceId = choice.provider
             model = choice.model
-            let optionID: String
-            if choice.provider.hasPrefix("codex") {
-                optionID = "reasoningEffort"
-            } else if choice.provider == "antigravity" {
-                optionID = "thinking_level"
-            } else {
-                optionID = "effort"
-            }
+            let optionID = effortOptionID ?? Self.defaultEffortOptionID(for: choice.provider)
             options = choice.effort.isEmpty ? nil : [Option(id: optionID, value: .text(choice.effort))]
+        }
+
+        static func defaultEffortOptionID(for provider: String) -> String {
+            if provider.hasPrefix("codex") { return "reasoningEffort" }
+            if provider == "antigravity" { return "thinking_level" }
+            return "effort"
+        }
+
+        static func supportedEffortOptionID(in rejection: String) -> String? {
+            guard let range = rejection.range(of: "supported options:", options: .caseInsensitive) else { return nil }
+            let rest = rejection[range.upperBound...]
+            return ["thought_level", "thinking_level", "reasoningEffort", "effort"].first { rest.contains($0) }
         }
     }
 
@@ -416,7 +439,7 @@ enum T3Wire {
         let messageId: String
         let text: String
         let attachments: [ChatAttachment]
-        let modelSelection: ModelSelection?
+        var modelSelection: ModelSelection?
         var deliveryIntent: String?
         var manualContinuationOfRunId: String?
         var dispatchMode = Mode()
@@ -615,6 +638,19 @@ enum T3Wire {
         struct SelectedModel: Decodable {
             let instanceId: String?
             let model: String
+            let options: [Lossy<ModelSelection.Option>]?
+
+            var effortOption: (id: String, value: String)? {
+                for option in (options ?? []).compactMap(\.value) {
+                    guard ["effort", "reasoningEffort", "thinking_level", "thought_level"].contains(option.id),
+                          case .text(let value) = option.value
+                    else { continue }
+                    return (option.id, value)
+                }
+                return nil
+            }
+
+            var effort: String { effortOption?.value ?? "" }
         }
 
         struct PendingRequest: Decodable {
@@ -781,6 +817,7 @@ enum T3Wire {
             let worktreePath: String?
             let createdBy: String?
             let modelSelection: ThreadShell.SelectedModel?
+            let latestRunId: String?
         }
 
         let thread: Thread
@@ -790,6 +827,14 @@ enum T3Wire {
 
         var isFromPerson: Bool { thread.createdBy == "user" }
         var isWorking: Bool { runs.compactMap(\.value).contains { $0.outcome == nil && $0.status != "queued" } }
+        var latestRunID: String? {
+            if let id = thread.latestRunId { return id }
+            let valid = runs.compactMap(\.value)
+            if let byOrdinal = valid.filter({ $0.ordinal != nil }).max(by: { ($0.ordinal ?? 0) < ($1.ordinal ?? 0) }) {
+                return byOrdinal.id
+            }
+            return valid.last?.id
+        }
 
         // Outside the repo: t3_thread_launch gives a thread's first message the thread's own ID, a restart points run 1 at its own message marked as a steer, and a long thread's projection leaves run 1 out.
         func firstMessageItemIDs(threadID: String) -> [String] {

@@ -82,6 +82,13 @@ struct T3ThreadList {
         return projectsByID[thread.projectId]?.workspaceRoot
     }
 
+    func effortOptionID(for provider: String) -> String? {
+        threads.values
+            .filter { ($0.providerInstanceId ?? $0.modelSelection.instanceId) == provider && $0.modelSelection.effortOption != nil }
+            .max { ($0.updatedAt, $0.id) < ($1.updatedAt, $1.id) }?
+            .modelSelection.effortOption?.id
+    }
+
     var projects: [T3Project] {
         projectsByID.values
             .filter { !isScratch($0) }
@@ -152,6 +159,7 @@ struct T3ThreadList {
                     turnEnded: awaiting != nil,
                     awaiting: awaiting,
                     model: thread.modelSelection.model,
+                    effort: thread.modelSelection.effort,
                     updatedAt: thread.updatedAt,
                     pendingApprovals: approvals,
                     pendingQuestion: questionsByListedThread[thread.id],
