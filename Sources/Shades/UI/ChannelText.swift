@@ -1,12 +1,13 @@
 import AppKit
 
 enum ChannelMarkdown {
-    static let copyRoom: CGFloat = 22
+    static let codeHeaderHeight: CGFloat = Opal.Space.row + Opal.Space.large
+    static let copyRoom: CGFloat = codeHeaderHeight
     static let largestTable = 400
     private static let deepestIndent = 3
 
-    static let chipFill = Ink.hex(Opal.control)
-    static let chipEdge = Ink.hex(Opal.fieldEdge)
+    static let chipFill = MessagesInk.control
+    static let chipEdge = MessagesInk.fieldEdge
 
     static func chipWords(_ state: String?) -> NSColor {
         switch state {
@@ -24,6 +25,7 @@ enum ChannelMarkdown {
     static func attributed(_ markup: Markup, as role: TypeRole = .reply, color: NSColor = MessagesInk.text) -> NSAttributedString {
         let result = NSMutableAttributedString()
         let em = role.font.pointSize
+        let strongColor = color == MessagesInk.text ? MessagesInk.strong : color
         for (index, block) in markup.blocks.enumerated() {
             let style = role.paragraph()
             style.paragraphSpacing = em
@@ -32,10 +34,27 @@ enum ChannelMarkdown {
             case .paragraph:
                 result.append(line(block.spans ?? [], as: role, color: color, style: style))
             case .heading:
-                let heading = TypeRole.heading3.paragraph()
-                heading.paragraphSpacing = em / 2
-                if index > 0 { heading.paragraphSpacingBefore = em / 2 }
-                result.append(line(block.spans ?? [], as: .heading3, color: color, style: heading))
+                let headingRole: TypeRole
+                let beforeFactor: CGFloat
+                let afterFactor: CGFloat
+                switch block.level {
+                case 1:
+                    headingRole = .heading1
+                    beforeFactor = 1.4
+                    afterFactor = 0.5
+                case 2:
+                    headingRole = .heading2
+                    beforeFactor = 1.25
+                    afterFactor = 0.45
+                default:
+                    headingRole = .heading3
+                    beforeFactor = 1.1
+                    afterFactor = 0.4
+                }
+                let heading = headingRole.paragraph()
+                heading.paragraphSpacing = em * afterFactor
+                if index > 0 { heading.paragraphSpacingBefore = em * beforeFactor }
+                result.append(line(block.spans ?? [], as: headingRole, color: strongColor, style: heading))
             case .item:
                 let marker = block.marker ?? ""
                 let markerWidth = marker.hasSuffix(".") ? em * 1.5 : em
@@ -44,51 +63,55 @@ enum ChannelMarkdown {
                 style.headIndent = indent + markerWidth
                 style.tabStops = [NSTextTab(textAlignment: .left, location: indent + markerWidth)]
                 let goesOn = index + 1 < markup.blocks.count && markup.blocks[index + 1].kind == .item
-                if goesOn { style.paragraphSpacing = em / 2 }
+                if goesOn { style.paragraphSpacing = em * 0.4 }
                 let item = NSMutableAttributedString(string: marker.isEmpty ? "\t" : "\(marker)\t", attributes: role.attributes(color, paragraph: style))
                 item.append(line(block.spans ?? [], as: role, color: color, style: style))
                 result.append(item)
             case .quote:
-                let quote = NSTextBlock(fill: nil, padding: Opal.Space.medium)
+                let quote = NSTextBlock(fill: nil, padding: Opal.Space.large)
                 quote.setWidth(0, type: .absoluteValueType, for: .padding, edge: .minY)
                 quote.setWidth(0, type: .absoluteValueType, for: .padding, edge: .maxY)
+                quote.setWidth(0, type: .absoluteValueType, for: .padding, edge: .maxX)
                 quote.setWidth(Opal.Space.hair, type: .absoluteValueType, for: .border, edge: .minX)
-                quote.setBorderColor(color.withAlphaComponent(0.35), for: .minX)
+                quote.setBorderColor(MessagesInk.fieldEdge, for: .minX)
                 style.textBlocks = [quote]
-                result.append(line(block.spans ?? [], as: role, color: color, style: style))
+                result.append(line(block.spans ?? [], as: role, color: MessagesInk.soft, style: style))
             case .code:
-                result.append(code(block.code ?? "", color: color))
+                result.append(code(block.code ?? "", language: block.language, color: color))
             case .table:
                 let rows = block.rows ?? []
                 if rows.map(\.count).reduce(0, +) > largestTable {
                     let text = rows.map { $0.map { $0.map(\.text).joined() }.joined(separator: " | ") }.joined(separator: "\n")
-                    result.append(code(text, color: color))
+                    result.append(code(text, language: nil, color: color))
                 } else {
                     result.append(table(rows, color: color))
                 }
             case .rule:
                 let rule = NSTextBlock(fill: nil, padding: 0)
                 rule.setWidth(Opal.line, type: .absoluteValueType, for: .border, edge: .minY)
-                rule.setBorderColor(color.withAlphaComponent(0.25), for: .minY)
-                rule.setWidth(Opal.Space.tight, type: .absoluteValueType, for: .margin, edge: .minY)
-                let thin = NSMutableParagraphStyle()
+                rule.setBorderColor(MessagesInk.line, for: .minY)
+                rule.setWidth(Opal.Space.large, type: .absoluteValueType, for: .margin, edge: .minY)
+                let thin = TypeRole.caption.paragraph()
+                thin.minimumLineHeight = Opal.Space.tight
                 thin.maximumLineHeight = Opal.Space.tight
-                thin.paragraphSpacing = em
+                thin.paragraphSpacing = Opal.Space.large
                 thin.textBlocks = [rule]
-                result.append(NSAttributedString(string: "\u{200B}\n", attributes: [.font: role.font, .paragraphStyle: thin]))
+                result.append(NSAttributedString(string: "\u{200B}\n", attributes: TypeRole.caption.attributes(.clear, paragraph: thin)))
             }
         }
         if result.string.hasSuffix("\n") { result.deleteCharacters(in: NSRange(location: result.length - 1, length: 1)) }
         return result
     }
 
-    private static func code(_ code: String, color: NSColor) -> NSAttributedString {
-        let block = NSTextBlock(fill: color.withAlphaComponent(0.08), padding: Opal.Space.small)
-        block.setWidth(copyRoom, type: .absoluteValueType, for: .padding, edge: .minY)
+    private static func code(_ code: String, language: String?, color: NSColor) -> NSAttributedString {
+        let block = NSTextBlock(fill: nil, padding: Opal.Space.large)
+        block.setWidth(codeHeaderHeight + Opal.Space.medium, type: .absoluteValueType, for: .padding, edge: .minY)
+        block.setWidth(Opal.Space.medium, type: .absoluteValueType, for: .padding, edge: .maxY)
+        block.setWidth(Opal.Space.large, type: .absoluteValueType, for: .margin, edge: .maxY)
         let style = TypeRole.code.paragraph()
         style.textBlocks = [block]
         var attributes = TypeRole.code.attributes(color, paragraph: style)
-        attributes[.channelCode] = ChannelCode(code)
+        attributes[.channelCode] = ChannelCode(code, language: language)
         return NSAttributedString(string: code + "\n", attributes: attributes)
     }
 
@@ -104,8 +127,9 @@ enum ChannelMarkdown {
         if span.italic == true { run = run.italic }
         if span.code == true { run = role == .body ? .smallCode : .code }
         if span.pull != nil { run = role == .body ? .label : .name }
-        var attributes = role.attributes(color, paragraph: style, as: run)
-        if span.code == true { attributes[.channelChip] = ChannelChip(fill: Ink.hex(Opal.control), edge: nil, corner: .code) }
+        let spanColor = span.bold == true && color == MessagesInk.text ? MessagesInk.strong : color
+        var attributes = role.attributes(spanColor, paragraph: style, as: run)
+        if span.code == true { attributes[.channelChip] = ChannelChip(fill: MessagesInk.control, edge: nil, corner: .code) }
         if span.strike == true { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
         var text = span.text
         if let link = span.link {
@@ -117,7 +141,9 @@ enum ChannelMarkdown {
                 attributes[.foregroundColor] = chipWords(pull.state)
                 attributes[.channelChip] = ChannelChip(fill: chipFill, edge: chipEdge, corner: nil)
             } else {
+                attributes[.foregroundColor] = MessagesInk.link
                 attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
+                attributes[.underlineColor] = MessagesInk.link.withAlphaComponent(0.3)
             }
         }
         return NSAttributedString(string: text, attributes: attributes)
@@ -130,16 +156,23 @@ enum ChannelMarkdown {
         table.setValue(100, type: .percentageValueType, for: .width)
         table.collapsesBorders = true
         table.hidesEmptyCells = false
+        let headerColor = color == MessagesInk.text ? MessagesInk.strong : color
         for (rowIndex, row) in rows.enumerated() {
+            let isLast = rowIndex == rows.count - 1
             for (column, cell) in row.enumerated() {
                 let block = NSTextTableBlock(table: table, startingRow: rowIndex, rowSpan: 1, startingColumn: column, columnSpan: 1)
-                block.setWidth(Opal.Space.snug, type: .absoluteValueType, for: .padding)
-                block.setWidth(Opal.line, type: .absoluteValueType, for: .border)
-                block.setBorderColor(color.withAlphaComponent(0.25))
-                if rowIndex == 0 { block.backgroundColor = color.withAlphaComponent(0.06) }
-                let style = TypeRole.body.paragraph()
+                block.setWidth(Opal.Space.small, type: .absoluteValueType, for: .padding, edge: .minY)
+                block.setWidth(Opal.Space.small, type: .absoluteValueType, for: .padding, edge: .maxY)
+                block.setWidth(column == 0 ? 0 : Opal.Space.medium, type: .absoluteValueType, for: .padding, edge: .minX)
+                block.setWidth(Opal.Space.medium, type: .absoluteValueType, for: .padding, edge: .maxX)
+                if !isLast {
+                    block.setWidth(Opal.line, type: .absoluteValueType, for: .border, edge: .maxY)
+                    block.setBorderColor(rowIndex == 0 ? MessagesInk.fieldEdge : MessagesInk.line, for: .maxY)
+                }
+                let cellRole = rowIndex == 0 ? TypeRole.body.strong.tabular : TypeRole.body.tabular
+                let style = cellRole.paragraph()
                 style.textBlocks = [block]
-                result.append(line(cell, as: rowIndex == 0 ? TypeRole.body.strong : .body, color: color, style: style))
+                result.append(line(cell, as: cellRole, color: rowIndex == 0 ? headerColor : color, style: style))
             }
         }
         return result
@@ -176,7 +209,11 @@ final class ChannelChip: NSObject {
 
 final class ChannelCode: NSObject {
     let text: String
-    init(_ text: String) { self.text = text }
+    let language: String?
+    init(_ text: String, language: String? = nil) {
+        self.text = text
+        self.language = language
+    }
 }
 
 private extension NSTextBlock {
@@ -206,6 +243,28 @@ private final class ChipLayoutManager: NSLayoutManager {
         defer { super.drawBackground(forGlyphRange: glyphsToShow, at: origin) }
         guard let storage = textStorage, let container = textContainers.first else { return }
         let characters = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
+        var drawnCodes: Set<ObjectIdentifier> = []
+        storage.enumerateAttribute(.channelCode, in: characters) { value, range, _ in
+            guard let code = value as? ChannelCode,
+                  let block = (storage.attribute(.paragraphStyle, at: range.location, effectiveRange: nil) as? NSParagraphStyle)?.textBlocks.first,
+                  drawnCodes.insert(ObjectIdentifier(block)).inserted
+            else { return }
+            let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            let box = boundsRect(for: block, glyphRange: glyphs).offsetBy(dx: origin.x, dy: origin.y)
+            guard box.height > 0 else { return }
+            MessagesInk.raised.setFill()
+            NSBezierPath(box, .card).fill()
+            MessagesInk.line.setStroke()
+            let edge = NSBezierPath(box, .card, inset: Opal.line / 2)
+            edge.lineWidth = Opal.line
+            edge.stroke()
+            MessagesInk.line.setFill()
+            NSRect(x: box.minX + Opal.line, y: box.minY + ChannelMarkdown.codeHeaderHeight, width: max(box.width - Opal.line * 2, 0), height: Opal.line).fill()
+            if let language = code.language {
+                let label = TypeRole.caption.words(language, MessagesInk.soft)
+                label.draw(at: NSPoint(x: box.minX + Opal.Space.large, y: box.minY + ((ChannelMarkdown.codeHeaderHeight - TypeRole.caption.line) / 2).rounded()))
+            }
+        }
         storage.enumerateAttribute(.channelChip, in: characters) { value, range, _ in
             guard let chip = value as? ChannelChip, let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont else { return }
             let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
@@ -385,6 +444,71 @@ final class ChannelTextView: NSTextView {
             item.action = #selector(copy(_:))
         }
         return menu
+    }
+
+    private var hoveredLinkRange: NSRange?
+    private var linkTracking: NSTrackingArea?
+
+    private var hasPlainLink: Bool {
+        guard let storage = textStorage, storage.length > 0 else { return false }
+        var found = false
+        storage.enumerateAttribute(.link, in: NSRange(location: 0, length: storage.length)) { value, range, stop in
+            if value != nil, storage.attribute(.channelChip, at: range.location, effectiveRange: nil) == nil {
+                found = true
+                stop.pointee = true
+            }
+        }
+        return found
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let linkTracking {
+            removeTrackingArea(linkTracking)
+            self.linkTracking = nil
+        }
+        guard hasPlainLink else { return }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        linkTracking = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        updateHoveredLink(at: convert(event.locationInWindow, from: nil))
+        super.mouseMoved(with: event)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        setHoveredLink(nil)
+        super.mouseExited(with: event)
+    }
+
+    private func updateHoveredLink(at point: NSPoint) {
+        guard let layoutManager, let textContainer, let textStorage, layoutManager.numberOfGlyphs > 0 else {
+            return setHoveredLink(nil)
+        }
+        let glyph = layoutManager.glyphIndex(for: point, in: textContainer)
+        guard layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer).contains(point) else {
+            return setHoveredLink(nil)
+        }
+        let character = layoutManager.characterIndexForGlyph(at: glyph)
+        var effective = NSRange(location: NSNotFound, length: 0)
+        guard textStorage.attribute(.link, at: character, effectiveRange: &effective) as? URL != nil,
+              textStorage.attribute(.channelChip, at: character, effectiveRange: nil) == nil
+        else { return setHoveredLink(nil) }
+        setHoveredLink(effective)
+    }
+
+    private func setHoveredLink(_ range: NSRange?) {
+        guard range != hoveredLinkRange else { return }
+        if let previous = hoveredLinkRange {
+            layoutManager?.removeTemporaryAttribute(.underlineStyle, forCharacterRange: previous)
+        }
+        hoveredLinkRange = range
+        if let range {
+            layoutManager?.addTemporaryAttribute(.underlineStyle, value: 0, forCharacterRange: range)
+        }
+        needsDisplay = true
     }
 
     func link(at point: NSPoint) -> URL? {

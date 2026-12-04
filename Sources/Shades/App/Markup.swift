@@ -24,7 +24,9 @@ struct Markup: Equatable {
         var spans: [Span]?
         var marker: String?
         var depth: Int?
+        var level: Int?
         var code: String?
+        var language: String?
         var rows: [[[Span]]]?
     }
 
@@ -76,12 +78,13 @@ struct Markup: Equatable {
             }
             inner = intents.first?.identity
             switch intents.first?.kind {
-            case .codeBlock:
-                blocks.append(Block(kind: .code, code: span.text))
+            case .codeBlock(let languageHint):
+                let language = languageHint?.trimmingCharacters(in: .whitespacesAndNewlines)
+                blocks.append(Block(kind: .code, code: span.text, language: language?.isEmpty == false ? language : nil))
             case .thematicBreak:
                 blocks.append(Block(kind: .rule))
-            case .header:
-                blocks.append(Block(kind: .heading, spans: [span]))
+            case .header(let level):
+                blocks.append(Block(kind: .heading, spans: [span], level: level))
             default:
                 if let itemIndex = intents.firstIndex(where: { if case .listItem = $0.kind { true } else { false } }) {
                     let depth = intents.filter { $0.kind == .orderedList || $0.kind == .unorderedList }.count

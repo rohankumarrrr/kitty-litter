@@ -117,9 +117,9 @@ final class PressRowsTests: XCTestCase {
         [
             Case(name: "a kitten's in the channel", thread: nil, message: "k0:reply", threadOfMessage: "k", text: "Picked a heading font."),
             Case(name: "yours in the channel", thread: nil, message: "y0:ask", threadOfMessage: "y", text: "Can you tidy the pricing page?"),
-            Case(name: "a kitten's in its thread", thread: "k", message: "k1:reply", threadOfMessage: "k", text: "Here it is.", folds: [820]),
+            Case(name: "a kitten's in its thread", thread: "k", message: "k1:reply", threadOfMessage: "k", text: "Here it is."),
             Case(name: "yours in its thread", thread: "k", message: "k1:ask", threadOfMessage: "k", text: "Show me."),
-            Case(name: "a kitten's with earlier notes in its thread", thread: "k", message: "k0:reply", threadOfMessage: "k", text: "Picked a heading font.", folds: [1100, 820]),
+            Case(name: "a kitten's with earlier notes in its thread", thread: "k", message: "k0:reply", threadOfMessage: "k", text: "Picked a heading font."),
         ]
     }
 
@@ -159,7 +159,7 @@ final class PressRowsTests: XCTestCase {
         for c in cases {
             for width: CGFloat in [1100, 820] {
                 let names = try setUpCase(c, width: width).3.toolbarNames
-                let wanted = c.inThreadPane ? [CatWords.react, "Copy", CatWords.markUnread, CatWords.openInT3] : [CatWords.react, "Reply", "Copy", CatWords.markUnread, CatWords.openInT3]
+                let wanted = c.inThreadPane ? ["Copy", CatWords.react, CatWords.markUnread, CatWords.openInT3] : ["Copy", CatWords.react, "Reply", CatWords.markUnread, CatWords.openInT3]
                 XCTAssertEqual(names, wanted, "\(c.name), \(Int(width)) wide")
                 XCTAssertEqual(try setUpCase(c, width: width).3.foldsUnderMore, c.folds.contains(width), "\(c.name), \(Int(width)) wide: whether some go under More")
                 for name in names {
@@ -268,7 +268,7 @@ final class PressRowsTests: XCTestCase {
         for width: CGFloat in [1100, 820] {
             let (_, view, _) = showing(book(), width: width)
             let row = try row("k0:reply", in: view.pane)
-            let bar = NSPoint(x: ChannelRowView.textLeft + 12, y: row.bounds.maxY - 5 - ReplyBar.height / 2)
+            let bar = NSPoint(x: row.replyBarFrame.minX + 12, y: row.replyBarFrame.midY)
             XCTAssertTrue(try click(at: bar, in: row) === row, "\(Int(width)) wide: a click on the bar lands on the message")
             XCTAssertEqual(view.selection, .thread("k", in: .channel(.of(steve))), "\(Int(width)) wide")
             XCTAssertFalse(view.threadPane.isHidden)

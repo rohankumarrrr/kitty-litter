@@ -61,6 +61,9 @@ final class ChannelPane: QuietView {
     private(set) var newLine: (index: Int, count: Int)?
     var views: [ChannelRowView] = []
     var frames: [NSRect] = []
+    var intro: ConversationIntroRow?
+    var introFrame = NSRect.zero
+    private(set) var lightbox: ImageLightbox?
     var first = 0
     var words: [String: MessageWords] = [:]
     private(set) var pulls: [String: String] = [:]
@@ -157,6 +160,34 @@ final class ChannelPane: QuietView {
         showJump()
     }
 
+    override func cancelOperation(_ sender: Any?) {
+        if lightbox != nil {
+            dismissLightbox()
+        } else {
+            super.cancelOperation(sender)
+        }
+    }
+
+    func showLightbox(picture: NSImage, name: String) {
+        dismissLightbox()
+        let overlay = ImageLightbox(picture: picture, name: name) { [weak self] in
+            self?.dismissLightbox()
+        }
+        overlay.frame = bounds
+        addSubview(overlay)
+        lightbox = overlay
+        Motion.show(overlay, .dialog)
+        window?.makeFirstResponder(overlay)
+    }
+
+    func dismissLightbox() {
+        guard let overlay = lightbox else { return }
+        lightbox = nil
+        let hadFocus = (window?.firstResponder as? NSView)?.isDescendant(of: overlay) == true
+        Motion.remove(overlay, .dialog)
+        if hadFocus { window?.makeFirstResponder(list) }
+    }
+
     var isResizing = false {
         didSet {
             guard isResizing != oldValue else { return }
@@ -175,6 +206,7 @@ final class ChannelPane: QuietView {
         scroll.frame = NSRect(x: 0, y: ChannelHeader.height, width: bounds.width, height: max(bounds.height - ChannelHeader.height - box - bar, 0))
         linkBar.frame = NSRect(x: 0, y: bounds.height - box - bar, width: bounds.width, height: bar)
         composer.frame = NSRect(x: 0, y: bounds.height - box, width: bounds.width, height: box)
+        lightbox?.frame = bounds
         if force { composer.needsLayout = true }
         guard stackedSize != scroll.contentSize else { return }
         let wasAtBottom = isNearBottom
@@ -198,7 +230,10 @@ final class ChannelPane: QuietView {
         let restored = isNewBox ? swapDraft(for: selection, in: book) : nil
         self.selection = selection
         self.book = book
-        if isNewSelection { linkBar.show(nil) }
+        if isNewSelection {
+            linkBar.show(nil)
+            dismissLightbox()
+        }
         updateComposer(keepingDraft: !isNewBox, typedFor: restored)
         arrange()
         newFrom = isNewSelection ? book.newFrom : newFrom.merging(book.newFrom) { _, now in now }
@@ -215,7 +250,10 @@ final class ChannelPane: QuietView {
         let pullsChanged = book.pulls != pulls
         pulls = book.pulls
         if pullsChanged, !isNewSelection, rows == shown { return restyle() }
-        guard isNewSelection || rows != shown else { return }
+        guard isNewSelection || rows != shown else {
+            fadeSeenNewLine(in: book)
+            return
+        }
 
         let wasAtBottom = isNearBottom
         let had = isNewSelection ? nil : Set(shown.compactMap(\.messageID))
@@ -238,6 +276,8 @@ final class ChannelPane: QuietView {
         replaced.forEach { $0.removeFromSuperview() }
         first = start
         shown = rows
+        updateConversationRows(in: book)
+        updateIntro(in: book)
         if words.count > Self.wordsKept {
             let showing = Set(rows.compactMap(\.messageID))
             words = words.filter { showing.contains($0.key) }
@@ -259,8 +299,29 @@ final class ChannelPane: QuietView {
             let heir = views.last { view in (view as? MessageRowView).map { $0.message.speaker == message.speaker && $0.message.text == message.text } == true }
             if let heir { Motion.carry(flight, on: heir) }
         }
+        fadeSeenNewLine(in: book)
         keepCurrent()
         showJump()
+    }
+
+    func fadeSeenNewLine(in book: ChannelBook) {
+        guard let line = newLine, views.indices.contains(line.index - first),
+              let newView = views[line.index - first] as? NewRowView,
+              !newView.isFaded
+        else { return }
+        let isStillUnread: Bool
+        switch role {
+        case .thread:
+            isStillUnread = selection.thread.map { book.newFrom[$0] != nil } ?? false
+        case .place:
+            isStillUnread = selection.channelID.map { channel in
+                book.newFrom.keys.contains { book.home(ofThread: $0) == channel }
+            } ?? false
+        }
+        guard !isStillUnread, frames.indices.contains(line.index - first),
+              frames[line.index - first].intersects(scroll.contentView.bounds)
+        else { return }
+        newView.fadeOut()
     }
 
     private func arrive(after had: Set<String>) {
@@ -292,6 +353,9 @@ final class ChannelPane: QuietView {
         header.needsDisplay = true
         jump?.removeFromSuperview()
         jump = nil
+        intro?.removeFromSuperview()
+        intro = nil
+        introFrame = .zero
         if isHidden {
             views.forEach { $0.removeFromSuperview() }
             views = []
@@ -305,6 +369,8 @@ final class ChannelPane: QuietView {
         let offset = scrollOffset
         views.forEach { $0.removeFromSuperview() }
         views = shown[first...].map { view(for: $0, in: book, among: shown) }
+        updateConversationRows(in: book)
+        updateIntro(in: book)
         stack()
         scrollOffset = offset
         attach()

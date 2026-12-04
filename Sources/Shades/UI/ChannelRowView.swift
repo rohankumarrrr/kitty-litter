@@ -6,6 +6,19 @@ class ChannelRowView: QuietView, TabGate {
     static let catSide: CGFloat = 32
     static let textLeft = catLeft + catSide + Opal.Space.medium
     static let edge = NSSize(width: Opal.Space.small, height: 1)
+    static let columnInset = Opal.Space.large
+    static let baseColumnWidth: CGFloat = 736
+
+    static var maxColumnWidth: CGFloat {
+        let scale = CGFloat(TypeRole.bodySize(at: MessagesInk.textSize)) / CGFloat(TypeRole.bodySize(at: .standard))
+        return (baseColumnWidth * scale).rounded()
+    }
+
+    static func column(in width: CGFloat) -> NSRect {
+        let inner = max(min(width - columnInset * 2, maxColumnWidth), 60)
+        let left = max(((width - inner) / 2).rounded(), columnInset)
+        return NSRect(x: left, y: 0, width: inner, height: 0)
+    }
 
     var hovering = false { didSet { if hovering != oldValue { hoverChanged() } } }
     var isCurrent = false { didSet { if isCurrent != oldValue { focusChanged() } } }

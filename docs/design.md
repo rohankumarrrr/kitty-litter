@@ -495,7 +495,6 @@ Where an app you use every day has a settled way of doing something, do it that 
 The window is being rebuilt to this page a piece at a time, and each piece looks right on its own. Until its piece lands, a place keeps its own layout on these scales:
 
 - A menu and a pane don't move yet, a list's rows don't come in one by one, and a conversation's newest rows are there when you open it.
-- A kitten's message is still a lit bubble, beside its cat, with a time over it.
 - The sidebar is one list, a kitten's threads are in its channel, and a thread opens beside it.
 - The cat's windows and Settings have their old layouts, and the phone has its old stylesheet.
 
