@@ -55,7 +55,7 @@ Run `swift` on its own, with no pipe and no `cd`. It takes about 35 seconds and 
 | `pairing()` leaving `shades.drafts` in storage | "1. you scan the code showing … 2. the Mac answers everything waiting, in order 3. the Mac restarts as a build that can't read its pairing … 4. you type half a thought in the thread's box. Then …: the page asks for a code and still keeps what you typed" |
 | `pairing()` throwing drafts away only if the stored key is its own, so a tab whose key another tab has already thrown away keeps them | `testATabThatHearsItsKeyWasForgottenAfterAnotherThrewItAwayKeepsNothingYouTypedSince`: `shades.drafts` was still there |
 
-To repeat one, copy the old `PhonePage.swift` over the current one, run the command, and restore it with `git checkout Sources/Shades/Phone/PhonePage.swift`.
+To repeat one with an old `PhonePage.swift`, copy it over the current one. Those hold the whole page, so the parts in `Sources/Shades/Phone/Page` go unused. For the rest, change `PagePairing.swift` as it says. Run the command, then restore what you changed with `git checkout Sources/Shades/Phone`.
 
 ## Reading a failure
 
@@ -71,4 +71,4 @@ A failure prints the shortest order that breaks it, as numbered steps in the wor
 
 ## Sync
 
-**Sync commit:** the commit that adds this skill. `git log -1 --format=%h -- .agents/skills/verify-phone-pairing` finds it, and `git diff <that> -- Sources/Shades/Phone/PhonePage.swift Sources/Shades/Phone/PhoneLink.swift Sources/Shades/Phone/PhoneDoor.swift` shows what has changed since. Move it forward only after reading those changes and confirming the events above still describe them.
+**Sync commit:** the commit that adds this skill. `git log -1 --format=%h -- .agents/skills/verify-phone-pairing` finds it, and `git diff <that> -- Sources/Shades/Phone/Page Sources/Shades/Phone/PhonePage.swift Sources/Shades/Phone/PhoneLink.swift Sources/Shades/Phone/PhoneDoor.swift` shows what has changed since. Move it forward only after reading those changes and confirming the events above still describe them.

@@ -67,7 +67,7 @@ Run `swift` on its own, with no pipe and no `cd`. It takes about 30 seconds and 
 | `show` without `moveStarted`, so words for a new thread the Mac never hears about stay in its box | "1. you go to Pepper's channel 2. the Mac answers … 3. you send "How much is left?" 4. you type "And the rent?" … 5. the Mac answers the page's send 6. you go to Pepper's channel. Then …: "And the rent?" is neither with the kitten nor in Pepper's channel's box" |
 | The draft dropped as you press send, rather than once the Mac has it | "1. you send "Ship it." 2. the phone throws the page away and loads it again. Then …: "Ship it." is neither with the kitten nor in Steve's thread's box" |
 
-To repeat one, copy the old `PhonePage.swift` over the current one, run the command, and restore it with `git checkout Sources/Shades/Phone/PhonePage.swift`.
+To repeat one with an old `PhonePage.swift`, copy it over the current one. Those hold the whole page, so the parts in `Sources/Shades/Phone/Page` go unused. For the rest, change `PagePlaces.swift` or `PageBox.swift` as it says. Run the command, then restore what you changed with `git checkout Sources/Shades/Phone`.
 
 Removing `if (began < sent) listen();` from `request` breaks nothing here. With the Mac's 20 seconds of grace and the page's 10-second wait, the 25-second quiet check always starts a stream in time, so that line only makes a send go sooner.
 
@@ -88,4 +88,4 @@ A failure prints the shortest order that breaks it, as numbered steps in the wor
 
 ## Sync
 
-**Sync commit:** the commit that adds this skill. `git log -1 --format=%h -- .agents/skills/verify-phone-stream` finds it, and `git diff <that> -- Sources/Shades/Phone/PhonePage.swift Sources/Shades/Phone/PhoneLink.swift Sources/Shades/Phone/PhoneServer.swift Sources/Shades/App/AppController.swift` shows what has changed since. Move it forward only after reading those changes and confirming the events above still describe them.
+**Sync commit:** the commit that adds this skill. `git log -1 --format=%h -- .agents/skills/verify-phone-stream` finds it, and `git diff <that> -- Sources/Shades/Phone/Page Sources/Shades/Phone/PhonePage.swift Sources/Shades/Phone/PhoneLink.swift Sources/Shades/Phone/PhoneServer.swift Sources/Shades/App/AppController.swift` shows what has changed since. Move it forward only after reading those changes and confirming the events above still describe them.

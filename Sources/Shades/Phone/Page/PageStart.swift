@@ -1,0 +1,89 @@
+enum PageStart {
+    static let style = """
+        :root {
+          font: 106.25%/1.35 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+          -webkit-text-size-adjust: 100%;
+        }
+        /* Outside the repo: Safari on iPhone starts at 16px whatever its Text Size says, and only gives that setting through -apple-system-body. */
+        @supports (-webkit-touch-callout: none) {
+          :root { font: -apple-system-body; line-height: 1.35; }
+        }
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+        html { background: var(--page); color: var(--body); }
+        body { margin: 0; min-height: 100dvh; display: flex; flex-direction: column; font-size: var(--size, 100%); }
+        button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; min-width: 44px; min-height: 44px; }
+        [hidden] { display: none !important; }
+        .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+        .symbol { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+        .symbol .fill { fill: currentColor; stroke: none; }
+        .symbolic { display: inline-grid; place-items: center; color: var(--lilac); border-radius: 999px; }
+        .symbolic:active { background: var(--control); }
+        """
+
+    static let script = #"""
+        'use strict';
+        const $ = (id) => document.getElementById(id);
+        const conversation = (key) => /^(c|t|r):/.test(key);
+        const boxOf = (key) => {
+          if (key.startsWith('t:sent-')) return key;
+          const [page, thread] = key.split('@');
+          return page.startsWith('r:') ? 't:' + thread : page;
+        };
+        const words = {
+          unreachable: "Can't reach your Mac. The Kitty Litter has to be running, and your Mac awake.",
+          gone: "That's changed since. Have another look.",
+          wrongCode: "That code didn't work. Turn pairing on again in The Kitty Litter on your Mac for a new one.",
+          pairHomeScreen: "Turn on The Kitty Litter on my phone in Settings on your Mac, and it shows a code. Type it here, since scanning it opens Safari rather than this app.",
+          stillPaired: "That code didn't work, but this phone is still paired.",
+          answer: 'Send answer', openInT3: 'Open in T3', more: 'Show more', less: 'Show less', done: 'Done', clear: 'Clear', copy: 'Copy', copied: 'Copied', react: 'React', openThread: 'Open thread',
+          waiting: (count) => count + ' waiting', unread: (count) => count + ' unread',
+          openLink: (host) => 'Open a link to ' + host + '?',
+          showPicture: (host) => 'Show a picture from ' + host + '?', pictureFrom: (host) => '🖼 Picture from ' + host,
+          couldntShow: "Couldn't show it.", tooMany: 'One message takes up to 10 files.',
+          several: 'Pick as many as you like.',
+          sending: 'Sending…', retry: 'Try again',
+          notifyAsk: 'Get a notification when something needs you.',
+          notifyRefused: "Notifications didn't turn on, since your Mac couldn't use this phone's push service.",
+          cantRead: 'The Kitty Litter can only read photos and PDFs.',
+          tooBig: "That's too big to send. Try something under 10 MB.",
+          homeScreen: 'For notifications on an iPhone, add this page to your Home Screen with Share, then pair it there.',
+          searchHint: 'Type a word or two from the message.',
+          searchNothing: 'No messages with those words.',
+          searchMore: (count) => 'The newest ' + count + '. Add a word to narrow it down.',
+        };
+
+        let key = new URLSearchParams(location.search).get('key') || 'home';
+        let pass = localStorage.getItem('shades.key');
+        let stream = null;
+        let received = null;
+        let heard = 0;
+        const page = Math.random().toString(36).slice(2);
+        let view = null;
+        let retry = null;
+        let keptUnread = null;
+        let jumped = false;
+        let atFoot = false;
+        let footY = 0;
+        const expanded = new Set();
+        const answers = new Map();
+        let landing = null;
+
+        function el(tag, className, text) {
+          const node = document.createElement(tag);
+          if (className) node.className = className;
+          if (text != null) node.textContent = text;
+          return node;
+        }
+        """#
+
+    static let lastScript = #"""
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState !== 'visible') return;
+          fill();
+          seen();
+          revive(15000);
+        });
+
+        start();
+        """#
+}
