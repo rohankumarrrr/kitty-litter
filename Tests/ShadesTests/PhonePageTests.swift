@@ -792,4 +792,57 @@ final class PhonePageTests: XCTestCase {
         XCTAssertFalse((row?["preview"] as? String ?? "").isEmpty)
         XCTAssertEqual(phone.errors, [])
     }
+
+    func testAStalledOrSkippedViewTransitionNeverLeavesThePageStuck() {
+        let mac = Mac(book())
+        let phone = open(PhonePlace.home, mac)
+
+        phone.run("""
+            window.__skipped = 0;
+            document.startViewTransition = () => ({
+              updateCallbackDone: new Promise(() => {}),
+              finished: new Promise(() => {}),
+              skipTransition() { window.__skipped += 1; }
+            });
+            """)
+        phone.tap(".place", "Steve Pawsniak")
+        phone.settle()
+        XCTAssertEqual(phone.read("document.documentElement.dataset.turn") as? String, "push")
+        phone.advance(0.7)
+        XCTAssertEqual(phone.read("document.documentElement.dataset.turn || ''") as? String, "", "a stalled transition is cleared by the guard timer")
+        XCTAssertEqual(phone.read("view && view.key") as? String, steveKey, "the new page and its stream data still apply")
+        XCTAssertEqual(phone.read("window.__skipped") as? Int, 1)
+
+        phone.run("""
+            document.startViewTransition = () => ({
+              updateCallbackDone: Promise.reject(new Error('skipped')),
+              finished: Promise.reject(new Error('skipped')),
+              skipTransition() {}
+            });
+            """)
+        phone.tap("#back")
+        phone.settle()
+        XCTAssertEqual(phone.read("document.documentElement.dataset.turn || ''") as? String, "", "a rejected transition clears data-turn")
+        XCTAssertEqual(phone.read("view && view.key") as? String, PhonePlace.home, "a rejected transition still draws the destination page")
+
+        phone.run("""
+            window.__interrupted = 0;
+            document.startViewTransition = (cb) => {
+              cb();
+              return {
+                updateCallbackDone: Promise.resolve(),
+                finished: new Promise(() => {}),
+                skipTransition() { window.__interrupted += 1; }
+              };
+            };
+            """)
+        phone.tap(".place", "Steve Pawsniak")
+        phone.settle()
+        XCTAssertEqual(phone.read("document.documentElement.dataset.turn") as? String, "push")
+        phone.run("go('threads', 'tab')")
+        phone.settle()
+        XCTAssertEqual(phone.read("document.documentElement.dataset.turn || ''") as? String, "", "a tab switch clears any in-flight push transition")
+        XCTAssertEqual(phone.read("window.__interrupted") as? Int, 1)
+        XCTAssertEqual(phone.errors, [])
+    }
 }
