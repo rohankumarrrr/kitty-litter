@@ -1476,6 +1476,7 @@ final class PressPhoneTests: XCTestCase {
               return {
                 left: Math.round(rr.left),
                 width: Math.round(rr.width),
+                clientW: document.documentElement.clientWidth,
                 denyW: Math.round(deny.width),
                 allowW: Math.round(allow.width),
                 denyH: Math.round(deny.height),
@@ -1486,7 +1487,7 @@ final class PressPhoneTests: XCTestCase {
             })()
             """) as? [String: Any]
         XCTAssertEqual(rowMetrics?["left"] as? Int, 0)
-        XCTAssertEqual(rowMetrics?["width"] as? Int, 390)
+        XCTAssertEqual(rowMetrics?["width"] as? Int, rowMetrics?["clientW"] as? Int, "Activity row spans edge to edge")
         XCTAssertEqual(Double(rowMetrics?["denyW"] as? Int ?? 0), Double(rowMetrics?["allowW"] as? Int ?? -1), accuracy: 1.0)
         XCTAssertEqual(rowMetrics?["denyH"] as? Int, 40)
         XCTAssertEqual(rowMetrics?["allowH"] as? Int, 40)
