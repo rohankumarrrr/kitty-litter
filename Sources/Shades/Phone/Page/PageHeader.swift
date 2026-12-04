@@ -53,7 +53,7 @@ enum PageHeader {
           top: calc(var(--above, 0px) + env(safe-area-inset-top, 0px) + var(--bar) + 8px); z-index: 35; border-radius: var(--corner-card);
           color: var(--error-text); background: var(--error-surface); box-shadow: inset 0 0 0 1px var(--error-edge), 0 8px 24px rgba(0, 0, 0, .45);
           font-size: calc(15em / 17); padding: 10px 14px; }
-        body:has(#box:not([hidden])) #banner { top: auto; bottom: calc(var(--below, 0px) + var(--foot) + 106px); }
+        body:has(#box:not([hidden])) #banner { top: auto; bottom: calc(var(--below, 0px) + var(--box-h, 114px) + 8px); }
         body:has(#tabs:not([hidden])) #banner { top: auto; bottom: calc(var(--below, 0px) + var(--tabs) + var(--foot) + 12px); }
         #banner:empty { padding: 0; box-shadow: none; pointer-events: none; }
 

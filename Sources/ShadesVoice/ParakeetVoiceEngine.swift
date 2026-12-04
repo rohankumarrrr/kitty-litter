@@ -226,6 +226,28 @@ public final class ParakeetVoiceEngine: VoiceEngine {
         partialContinuation.yield("")
     }
 
+    public func transcribe(audioData: Data, contentType: String? = nil) async throws -> Transcript {
+        let prepared = lock.withLock { isPrepared }
+        guard prepared else { throw VoiceError.notPrepared }
+        let started = Date()
+        modelCleaner?.wake()
+        let samples = try await AudioDataDecoder.decode(audioData, contentType: contentType)
+        let seconds = Double(samples.count) / AudioFormat.sampleRate
+        var loudest: Float = 0
+        for sample in samples { loudest = max(loudest, abs(sample)) }
+        guard seconds >= options.minimumSpeechSeconds, loudest >= options.silenceLevel else {
+            return Transcript(raw: "", cleaned: "", audioSeconds: seconds, latencySeconds: Date().timeIntervalSince(started))
+        }
+        let raw = try await recognizer.finish(samples)
+        let outcome = await cleanup.clean(raw)
+        return Transcript(
+            raw: raw,
+            cleaned: outcome.text,
+            audioSeconds: seconds,
+            latencySeconds: Date().timeIntervalSince(started)
+        )
+    }
+
     private func takeCurrent() -> Take? {
         lock.lock()
         defer { lock.unlock() }

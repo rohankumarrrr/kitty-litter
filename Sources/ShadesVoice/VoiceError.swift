@@ -10,6 +10,7 @@ public enum VoiceError: LocalizedError {
     case accessibilityNeeded
     case inputMonitoringNeeded
     case downloadFailed(String)
+    case unreadableAudio
 
     public var errorDescription: String? {
         switch self {
@@ -22,6 +23,7 @@ public enum VoiceError: LocalizedError {
         case .accessibilityNeeded: return "To type for you, I need Accessibility access in System Settings, under Privacy & Security."
         case .inputMonitoringNeeded: return "To hear your hold key, I need Input Monitoring in System Settings, under Privacy & Security."
         case .downloadFailed(let what): return "Couldn't download \(what). Check your connection and try again."
+        case .unreadableAudio: return "Couldn't read that recording."
         }
     }
 }

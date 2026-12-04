@@ -27,12 +27,12 @@ enum PageStart {
         .symbolic:active { background: var(--control); }
         @media (min-width: 700px) {
           body { max-width: 640px; margin: 0 auto; }
-          #top { max-width: 640px; margin-inline: auto; }
+          #top, #box { max-width: 640px; margin-inline: auto; }
         }
         @media (prefers-reduced-motion: reduce) {
           :root { --time-press: 0ms; --time-bar: 0ms; --time-page: 0ms; }
-          ::view-transition-old(root), ::view-transition-new(root), .new-here, .opening, #jumpnew:not([hidden]) { animation: none !important; }
-          .swipe > .front, .swipe .act, .sheet[open], dialog::backdrop { transition: none !important; }
+          ::view-transition-old(root), ::view-transition-new(root), .new-here, .opening, #jumpnew:not([hidden]), #voicedot, #voicelabel { animation: none !important; }
+          .swipe > .front, .swipe .act, .sheet[open], dialog::backdrop, #voicebars i { transition: none !important; }
         }
         """
 
@@ -82,6 +82,16 @@ enum PageStart {
           searchHint: 'Type a word or two from the message.',
           searchNothing: 'No messages with those words.',
           searchMore: (count) => 'The newest ' + count + '. Add a word to narrow it down.',
+          voiceTranscribing: 'Transcribing\u2026',
+          voiceUnsupported: "This browser can't record audio here.",
+          voiceDenied: 'Allow microphone access in Safari Settings to speak here.',
+          voiceNoMic: "Can't find a microphone on this device.",
+          voiceNotReady: 'Voice is still getting ready on your Mac. Try again in a moment.',
+          voiceUnavailable: "Voice transcription isn't available on your Mac right now.",
+          voiceTimedOut: 'Transcription took too long. Try a shorter note.',
+          voiceTooBig: 'That recording is too long. Try keeping it under 2 minutes.',
+          voiceNothing: "Didn't catch any words.",
+          voiceFailed: "Couldn't transcribe that recording. Try again.",
         };
 
         let key = new URLSearchParams(location.search).get('key') || 'home';
