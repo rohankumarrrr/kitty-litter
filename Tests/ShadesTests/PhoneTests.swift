@@ -54,12 +54,29 @@ final class PhoneTests: XCTestCase {
         }
     }
 
+    func testAThreadThatsStartingHasOneBoxWhereverItsOpenedFrom() {
+        let topic = ChannelMessage(exchangeID: "sent-1", kind: .ask, speaker: .you, text: "New idea", at: noon, threadID: "", threadTitle: "")
+        let book = ChannelBook.build(kittens: [steve, pepper], threads: [], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false, sent: [SentMessage(channel: .of(steve), message: topic, startsThread: true)])
+        let itsOwn = PhonePlace.key(.thread("sent-1", in: .channel(.of(steve))))
+        XCTAssertEqual(PhonePlace("t:sent-1@threads", in: book).key, itsOwn)
+        XCTAssertEqual(PhoneView(PhonePlace("threads", in: book), in: book, now: noon).newThreads, ["t:sent-1": itsOwn])
+    }
+
     func testANewTopicCarriesOnInItsThreadOnceItHasOne() {
         var book = book()
         book.started["sent-1"] = "a"
         let place = PhonePlace(PhonePlace.key(.thread("sent-1", in: .channel(.of(steve)))), in: book)
         XCTAssertEqual(place.selection, .thread("a", in: .channel(.of(steve))))
         XCTAssertEqual(place.key, PhonePlace.key(.thread("a", in: .channel(.of(steve)))), "so the phone moves along too")
+    }
+
+    func testEveryPageHearsWhichNewThreadsHaveStartedAndNothingOfWhatShadesPassedOn() {
+        var book = book()
+        XCTAssertNil(PhoneView(PhonePlace(PhonePlace.home, in: book), in: book, now: noon).newThreads)
+        book.started = ["sent-1": "a", "0f8fad5b": "a"]
+        for key in [PhonePlace.home, "activity", PhonePlace.key(.channel(.of(pepper))), PhonePlace.key(.thread("a", in: .channel(.of(steve))))] {
+            XCTAssertEqual(PhoneView(PhonePlace(key, in: book), in: book, now: noon).newThreads, ["t:sent-1": "t:a"], "\(key), so what you typed while it started is in its box, wherever you are by then")
+        }
     }
 
     func testWordsGoWhereTheWindowWouldSendThem() throws {

@@ -402,6 +402,62 @@ final class PressPhoneTests: XCTestCase {
         XCTAssertEqual(words, "One\nTwo")
     }
 
+    func testEachKittensBoxHasWhatYouTypedThereInTheRoomItTakesAndThroughAReload() async throws {
+        try await open(at: steveKey)
+        let height = "Math.round($('words').getBoundingClientRect().height)"
+        let empty = try await phone.read(height) as? Int ?? 0
+        XCTAssertGreaterThanOrEqual(empty, 44)
+        try await phone.tap("#words")
+        for line in ["One", "Two"] {
+            try await phone.type(line)
+            try await phone.press(.returnKey)
+        }
+        try await phone.type("Three")
+        let tall = try await phone.read(height) as? Int ?? 0
+        XCTAssertGreaterThan(tall, empty + 30, "three lines")
+
+        try await phone.tap("#back")
+        try await shows(PhonePlace.home)
+        try await phone.tap(".place", "Pepper")
+        try await phone.until("Pepper opens") { try await phone.read("$('title').textContent") as? String == "Pepper" }
+        try await expect("$('words').value", "", "nothing of Steve's")
+        try await expect(height, empty, "in a box one line high")
+        try await expect("$('send').disabled", true)
+
+        try await phone.tap("#back")
+        try await shows(PhonePlace.home)
+        try await phone.tap(".place", "Steve Pawsniak")
+        try await shows(steveKey)
+        try await expect("$('words').value", "One\nTwo\nThree")
+        try await expect(height, tall, "with room for all of it, though the box was hidden when the words came back")
+        try await phone.tap("#find")
+        try await phone.tap("#searchcancel")
+        try await expect(height, tall, "and after Search")
+
+        phone.open(steveKey)
+        try await shows(steveKey)
+        try await expect("$('words').value", "One\nTwo\nThree", "the page was thrown away and loaded again")
+        try await expect(height, tall)
+        try await phone.tap("#send")
+        guard case .startTopic(let words, with: _, id: _, files: _)? = try await did("send") else { return XCTFail("not a new thread") }
+        XCTAssertEqual(words, "One\nTwo\nThree")
+    }
+
+    func testPastingOverAMessageThatsOnItsWayLeavesWhatYouPastedWhole() async throws {
+        try await open(at: threadKey)
+        phone.holdingActs = true
+        try await phone.tap("#words")
+        try await phone.type("no")
+        try await phone.tap("#send")
+        try await phone.run("$('words').focus(); $('words').select(); document.execCommand('insertText', false, 'not before Friday')")
+        try await expect("$('words').value", "not before Friday")
+        phone.letActsGo()
+        _ = try await did("send")
+        try await phone.until("the send is answered") { try await phone.read("going.size") as? Int == 0 }
+        try await expect("$('words').value", "not before Friday", "not cut where the old words were")
+        try await expect("$('send').disabled", false)
+    }
+
     func testAlsoSendToTheChannelGoesWithTheReply() async throws {
         try await open(at: threadKey)
         try await expect("$('alsotext').textContent", "Also send to Steve Pawsniak")
@@ -617,12 +673,12 @@ final class PressPhoneTests: XCTestCase {
         try await phone.tap(".card.report button", "Done")
         try await did("done", .inbox(.done(id: "r1")))
         try await phone.tap(".card.report button", "Reply")
-        try await shows("r:r1")
+        try await shows("r:r1@p")
         try await expect("$('box').hidden", false, "with a box to reply in")
         try await phone.tap("#back")
         try await shows("activity")
         try await phone.press(.returnKey, on: ".card.report button", "Ask")
-        try await shows("r:s1")
+        try await shows("r:s1@a")
     }
 
     func testClearAndAnIssueInActivity() async throws {
@@ -1010,6 +1066,8 @@ private final class Phone: NSObject, WKNavigationDelegate, WKUIDelegate {
     var holdingUploads = false
     var pushAnswer = 204
     private var heldUploads: [(task: WKURLSchemeTask, answer: () -> Void)] = []
+    var holdingActs = false
+    private var heldActs: [() -> Void] = []
     private(set) var stoppedUploads = 0
     private(set) var watched: [String] = []
     private(set) var followed: [URL] = []
@@ -1179,7 +1237,9 @@ private final class Phone: NSObject, WKNavigationDelegate, WKUIDelegate {
             let done = ask.action(in: book, newTopic: { "topic-1" }, file: { [files] in files[$0] })
             acts.append((ask, done?.action))
             guard let done else { return answer(task, 409) }
-            json(task, done.opens.map { ["open": $0] } ?? [:])
+            let reply = { [weak self] in self?.json(task, done.opens.map { ["open": $0] } ?? [:]) }
+            if holdingActs, ask.act == "send" { return heldActs.append { reply() } }
+            reply()
         case ("POST", "/search"):
             guard admitted else { return answer(task, 401) }
             let words = (try? JSONSerialization.jsonObject(with: body) as? [String: String])?["words"] ?? ""
@@ -1196,6 +1256,12 @@ private final class Phone: NSObject, WKNavigationDelegate, WKUIDelegate {
         default:
             answer(task, 404)
         }
+    }
+
+    func letActsGo() {
+        holdingActs = false
+        heldActs.forEach { $0() }
+        heldActs = []
     }
 
     func letUploadsGo() {

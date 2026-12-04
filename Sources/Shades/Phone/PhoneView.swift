@@ -20,13 +20,13 @@ struct PhonePlace: Equatable {
             return
         }
         if key.hasPrefix("r:") {
-            guard let id = Self.unescape(key.dropFirst(2)), let entry = book.waiting.reports.first(where: { $0.id == id && $0.change == nil }), !Self.staysOnMac(.thread(entry.threadID, in: .activity), in: book) else {
+            guard let id = Self.unescape(key.dropFirst(2).prefix { $0 != "@" }), let entry = book.waiting.reports.first(where: { $0.id == id && $0.change == nil }), !Self.staysOnMac(.thread(entry.threadID, in: .activity), in: book) else {
                 self.init(selection: .activity, in: book)
                 return
             }
             let title = book.title(ofThread: entry.threadID)
             let target = MessageTarget.thread(id: entry.threadID, title: title.isEmpty ? entry.threadTitle : title, report: entry.id)
-            self.init(selection: .thread(entry.threadID, in: .activity), target: target, key: key)
+            self.init(selection: .thread(entry.threadID, in: .activity), target: target, key: Self.reply(to: entry))
             return
         }
         guard var selection = Self.selection(key), !Self.staysOnMac(selection, in: book), Self.exists(selection.place, in: book) else {
@@ -34,6 +34,7 @@ struct PhonePlace: Equatable {
             return
         }
         if let thread = selection.thread, let started = book.started[thread] { selection.thread = started }
+        if let starting = selection.thread.flatMap({ book.threads[$0] }), starting.isStarting { selection = .thread(starting.id, in: .channel(starting.home)) }
         if let thread = selection.thread, !Self.leadsTo(thread, from: selection.place, in: book) {
             self.init(selection: selection.closed, target: nil, key: Self.key(selection.closed))
             return
@@ -99,7 +100,13 @@ struct PhonePlace: Equatable {
     static func key(_ selection: ChannelSelection) -> String {
         let place = key(selection.place)
         guard let thread = selection.thread else { return place }
-        return "t:\(escape(thread))@\(place)"
+        return "\(box(ofThread: thread))@\(place)"
+    }
+
+    static let startingPrefix = "sent-"
+
+    static func box(ofThread id: String) -> String {
+        "t:\(escape(id))"
     }
 
     static func thread(in key: String) -> String? {
@@ -107,7 +114,7 @@ struct PhonePlace: Equatable {
     }
 
     static func reply(to entry: InboxEntry) -> String {
-        "r:\(escape(entry.id))"
+        "r:\(escape(entry.id))@\(escape(entry.threadID))"
     }
 
     static func backlog(of kitten: String) -> String {
@@ -251,6 +258,7 @@ struct PhoneView: Encodable, Equatable {
     }
 
     var key: String
+    var newThreads: [String: String]?
     var title: String
     var subtitle: String?
     var cat: String?
@@ -271,6 +279,7 @@ struct PhoneView: Encodable, Equatable {
         key = place.key
         places = Self.places(in: book)
         cantReachT3 = book.cantReachT3
+        newThreads = Self.boxesOfNewThreads(in: book)
         let also = place.alsoSendTo(in: book).map { CatWords.alsoSendTo(book.name(of: $0)) }
         box = place.target.map { target in
             var label = CatWords.target(target)
@@ -321,6 +330,17 @@ struct PhoneView: Encodable, Equatable {
             if selection.place == .channel(.shades) { subtitle = CatWords.shadesOnPhone }
             rows = Self.rows(selection, in: book, now: now, newFrom: newFrom, t3: environment)
         }
+    }
+
+    private static func boxesOfNewThreads(in book: ChannelBook) -> [String: String]? {
+        var boxes: [String: String] = [:]
+        for thread in book.threads.values where thread.isStarting && thread.home != .shades {
+            boxes[PhonePlace.box(ofThread: thread.id)] = PhonePlace.key(.thread(thread.id, in: .channel(thread.home)))
+        }
+        for (topic, thread) in book.started where topic.hasPrefix(PhonePlace.startingPrefix) {
+            boxes[PhonePlace.box(ofThread: topic)] = PhonePlace.box(ofThread: thread)
+        }
+        return boxes.isEmpty ? nil : boxes
     }
 
     private static func rows(of backlog: Backlog) -> [Row] {

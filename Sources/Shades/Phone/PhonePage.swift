@@ -381,6 +381,11 @@ enum PhonePage {
         'use strict';
         const $ = (id) => document.getElementById(id);
         const conversation = (key) => /^(c|t|r):/.test(key);
+        const boxOf = (key) => {
+          if (key.startsWith('t:sent-')) return key;
+          const [page, thread] = key.split('@');
+          return page.startsWith('r:') ? 't:' + thread : page;
+        };
         const words = {
           unreachable: "Can't reach your Mac. The Kitty Litter has to be running, and your Mac awake.",
           gone: "That's changed since. Have another look.",
@@ -578,8 +583,13 @@ enum PhonePage {
         function pairing() {
           if (stream) stream.abort();
           stream = null;
-          if (localStorage.getItem('shades.key') === pass) localStorage.removeItem('shades.key');
+          held = null;
+          const stored = localStorage.getItem('shades.key');
+          if (!stored || stored === pass) for (const kept of ['shades.key', 'shades.drafts']) localStorage.removeItem(kept);
           pass = null;
+          $('words').value = '';
+          attached = [];
+          chips();
           for (const sheet of document.querySelectorAll('dialog')) if (sheet.open) sheet.close();
           $('found').replaceChildren();
           $('bar').hidden = false;
@@ -654,7 +664,7 @@ enum PhonePage {
           return next;
         }
 
-        function go(next, push = true) {
+        function go(next, push = true, stillTyping = false) {
           if (!next || next === key) return;
           if (!$('search').hidden) searching(false);
           key = next;
@@ -664,6 +674,8 @@ enum PhonePage {
           keptUnread = null;
           jumped = false;
           view = null;
+          $('box').hidden = !stillTyping;
+          fill();
           if (push) history.pushState({ key }, '', '?key=' + encodeURIComponent(key));
           $('rows').replaceChildren();
           listen();
@@ -708,6 +720,7 @@ enum PhonePage {
           const fresh = !view || view.key !== next.key;
           const before = view;
           const nearBottom = !jumped && window.innerHeight + window.scrollY >= document.body.scrollHeight - 60;
+          const moved = moveStarted(next.newThreads || {});
           if (next.key !== key) {
             key = next.key;
             history.replaceState({ key }, '', '?key=' + encodeURIComponent(key));
@@ -728,7 +741,8 @@ enum PhonePage {
           $('backtitle').textContent = next.back ? next.backTitle : '';
           $('unread').hidden = !next.unread;
           $('read').hidden = !(next.places.find((place) => place.key === next.key) || {}).unread;
-          $('box').hidden = !next.box || !$('search').hidden;
+          if (fresh || moved) fill();
+          showBox();
           if (fresh || !next.box || !next.box.files) unattach();
           if (next.box) {
             $('label').textContent = next.box.label;
@@ -850,7 +864,7 @@ enum PhonePage {
         function searching(open) {
           for (const id of ['search', 'found']) $(id).hidden = !open;
           for (const id of ['bar', 'head', 'rows']) $(id).hidden = open;
-          $('box').hidden = open || !(view && view.box);
+          showBox();
           clearTimeout(finding);
           $('query').value = '';
           $('found').replaceChildren(el('p', 'note', words.searchHint));
@@ -1376,19 +1390,75 @@ enum PhonePage {
           showing = null;
         };
 
+        const drafts = () => JSON.parse(localStorage.getItem('shades.drafts') || '{}');
+        function keepDraft(box, text) {
+          const all = drafts();
+          if (text.trim()) all[box] = text; else delete all[box];
+          localStorage.setItem('shades.drafts', JSON.stringify(all));
+        }
+        function moveDraft(from, to) {
+          const all = drafts();
+          keepDraft(from, '');
+          keepDraft(to, [all[to], all[from]].filter(Boolean).join('\n'));
+        }
+        function moveStarted(newThreads) {
+          let moved = false;
+          for (const box of Object.keys(drafts()).filter((box) => box.startsWith('t:sent-'))) {
+            const [thread, kitten] = box.split('@');
+            const now = newThreads[thread] || kitten;
+            if (now === box) continue;
+            moveDraft(box, now);
+            moved = true;
+          }
+          return moved;
+        }
+        function fill() {
+          const text = drafts()[boxOf(key)] || '';
+          if ($('words').value !== text) {
+            $('words').value = text;
+            fit();
+          }
+          sendable();
+        }
+        function showBox() {
+          const wasHidden = $('box').hidden;
+          $('box').hidden = !$('search').hidden || !(view && view.box);
+          if (wasHidden && !$('box').hidden) fit();
+        }
+
+        const going = new Map();
+        function checkGoing(isStillInFront) {
+          const box = boxOf(key);
+          if (going.has(box) && !isStillInFront(going.get(box))) going.set(box, '');
+        }
         $('box').onsubmit = async (event) => {
           event.preventDefault();
-          const text = $('words').value.trim();
-          if ((!text && !attached.length) || uploading) return;
-          $('send').disabled = true;
-          const done = await act({ act: 'send', key, text, also: !$('alsolabel').hidden && $('also').checked, files: attached.map((file) => file.id) });
-          if (!done) return sendable();
-          $('words').value = '';
+          const from = key;
+          const box = boxOf(from);
+          const typed = $('words').value;
+          const text = typed.trim();
+          if ((!text && !attached.length) || uploading || going.has(box)) return;
+          going.set(box, typed);
+          sendable();
+          let done = null;
+          let sent = '';
+          try {
+            done = await act({ act: 'send', key, text, also: !$('alsolabel').hidden && $('also').checked, files: attached.map((file) => file.id) });
+          } finally {
+            sent = going.get(box);
+            going.delete(box);
+            sendable();
+          }
+          if (!done) return;
+          const left = drafts()[box] || '';
+          keepDraft(box, left.startsWith(sent) ? left.slice(sent.length).trimStart() : left);
+          if (done.open && key === from) moveDraft(box, boxOf(done.open));
+          if (boxOf(key) === box) fill();
+          if (key !== from) return;
           $('also').checked = false;
           attached = [];
           chips();
-          fit();
-          if (done.open) return go(done.open);
+          if (done.open) return go(done.open, true, true);
           jumped = false;
           window.scrollTo(0, document.body.scrollHeight);
           foot();
@@ -1495,7 +1565,7 @@ enum PhonePage {
         }
 
         function sendable() {
-          $('send').disabled = !(view && view.box && view.box.ready) || uploading || (!$('words').value.trim() && !attached.length);
+          $('send').disabled = !(view && view.box && view.box.ready) || uploading || going.has(boxOf(key)) || (!$('words').value.trim() && !attached.length);
         }
 
         function preview(blob) {
@@ -1534,10 +1604,17 @@ enum PhonePage {
         function fit() {
           const words = $('words');
           words.style.height = 'auto';
-          words.style.height = words.scrollHeight + 'px';
+          if (words.value) words.style.height = words.scrollHeight + 'px';
         }
+        $('words').addEventListener('beforeinput', () => checkGoing((sent) => $('words').selectionStart >= sent.length));
+        $('words').addEventListener('input', () => {
+          checkGoing((sent) => $('words').value.startsWith(sent));
+          keepDraft(boxOf(key), $('words').value);
+        });
         $('words').addEventListener('input', fit);
         $('words').addEventListener('input', sendable);
+
+        window.addEventListener('storage', (event) => { if (event.key === 'shades.drafts') fill(); });
 
         $('pairform').onsubmit = async (event) => {
           event.preventDefault();
@@ -1550,6 +1627,7 @@ enum PhonePage {
 
         document.addEventListener('visibilitychange', () => {
           if (document.visibilityState !== 'visible') return;
+          fill();
           seen();
           revive(15000);
         });

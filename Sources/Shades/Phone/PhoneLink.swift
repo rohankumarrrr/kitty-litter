@@ -224,7 +224,7 @@ final class PhoneLink {
             return .status(204)
         }
         guard let book else { return .status(503) }
-        guard let (action, opens) = ask.action(in: book, newTopic: { "sent-\(UUID().uuidString)" }, file: { [files] in files[$0]?.file }) else { return .status(409) }
+        guard let (action, opens) = ask.action(in: book, newTopic: { "\(PhonePlace.startingPrefix)\(UUID().uuidString)" }, file: { [files] in files[$0]?.file }) else { return .status(409) }
         for id in ask.files ?? [] { files[id] = nil }
         act(action)
         return .json(Opened(open: opens))

@@ -7,7 +7,7 @@ description: Check every order in which pairing codes, a phone's key, page loads
 
 ## What it proves
 
-A phone whose key the Mac takes never loses it, whatever code it's handed. A phone whose key the Mac refuses ends up asking for a code, with no key kept and nothing kittens said still showing. Every code you give the page, by scanning it into a tab that's open, opening it as a new page, or typing it, reaches the Mac. A code never stays in the page's address once the page has read it.
+A phone whose key the Mac takes never loses it, whatever code it's handed. A phone whose key the Mac refuses ends up asking for a code, with no key kept, nothing kittens said still showing, and nothing you'd typed kept or in the box. While the Mac takes its key, what you'd typed stays, through new codes and page loads. Every code you give the page, by scanning it into a tab that's open, opening it as a new page, or typing it, reaches the Mac. A code never stays in the page's address once the page has read it.
 
 The harm it guards against: a paired phone logged out by an old pairing link, as before #123, a code scanned into the tab that's already open doing nothing and leaving "That code didn't work" up, as before #120, and a phone that keeps a key the Mac no longer takes.
 
@@ -24,12 +24,13 @@ The harm it guards against: a paired phone logged out by an old pairing link, as
 | you type the code showing, or a wrong code, and press Pair | The pair form's submit. Each once, while the page asks for a code |
 | the Mac restarts as a build that can't read its pairing | A new `PhoneLink` whose keys are empty, every stream ended. Once |
 | you come back to a page that still holds a key the Mac has since forgotten | The page loading with a stored key the Mac refuses, such as after the lock screen while the Mac was reinstalled. Once, and only while the page holds no key the Mac takes |
+| you type half a thought in the thread's box | `#words`' input, which keeps it in the page's storage. Once, while the box shows |
 | the Mac answers the page's first or second waiting request | One answer, so another event can come between a request and what it leads to |
 | the Mac answers everything waiting, in order | A Mac that answers at once |
 | the page's request doesn't get through | A network error on the oldest waiting request. Once |
 | N seconds pass | The page's next timer, such as its retry after it couldn't reach the Mac. Once |
 
-After every event it checks that a key the Mac took before the event is still taken after it, that a page asking for a code shows nothing else (`top`, `head`, `rows`, `box`, `search`, `found` all hidden, and no sheet open), that a code you give a page asking for one never goes with the key the Mac refused, that the page threw nothing, and that no code is left in the address once the page has nothing more to do. Then the Mac answers everything at once for 30 seconds. After that, the page holds a key the Mac takes and shows its thread, or it holds no key and asks for one. Every code you gave it was sent to `/pair`, and a key the Mac took is still taken.
+After every event it checks that a key the Mac took before the event is still taken after it, that a page asking for a code shows nothing else (`top`, `head`, `rows`, `box`, `search`, `found` all hidden, and no sheet open), that it keeps nothing you'd typed in the box or its storage, that a code you give a page asking for one never goes with the key the Mac refused, that the page threw nothing, and that no code is left in the address once the page has nothing more to do. Then the Mac answers everything at once for 30 seconds. After that, the page holds a key the Mac takes and shows its thread, or it holds no key and asks for one. Every code you gave it was sent to `/pair`, and a key the Mac took is still taken. What you'd typed is still in the box, unless the page asked for a code since.
 
 ## Run it
 
@@ -37,7 +38,7 @@ After every event it checks that a key the Mac took before the event is still ta
 swift test --filter PhonePairingModelTests
 ```
 
-Run `swift` on its own, with no pipe and no `cd`. It takes about 30 seconds and passes with `Executed 7 tests, with 0 failures`. The walk sees about 2,400 states.
+Run `swift` on its own, with no pipe and no `cd`. It takes about 35 seconds and passes with `Executed 8 tests, with 0 failures`. The walk sees about 2,400 states.
 
 ## Proving it can fail
 
@@ -51,6 +52,8 @@ Run `swift` on its own, with no pipe and no `cd`. It takes about 30 seconds and 
 | `pairing()` without closing the sheets | `testALinksSheetGoesWithThePageWhenItAsksForACode`: "the page asks for a code with ["linksheet"] still open over it", and the Pair button "is covered by a sheet" |
 | `pairing()` removing the stored key whatever it is, so one tab's refusal wipes another's new key | `testAnotherTabsNewKeySurvivesTheOldTabHearingItsKeyWasForgotten`: the shared key was `nil` |
 | Today's `pairing()` without `localStorage.removeItem('shades.key')` | "1. you scan the code showing … 2. the Mac answers the page's /pair with 200 3. the Mac restarts as a build that can't read its pairing … Then: the page keeps a key the Mac refuses" |
+| `pairing()` leaving `shades.drafts` in storage | "1. you scan the code showing … 2. the Mac answers everything waiting, in order 3. the Mac restarts as a build that can't read its pairing … 4. you type half a thought in the thread's box. Then …: the page asks for a code and still keeps what you typed" |
+| `pairing()` throwing drafts away only if the stored key is its own, so a tab whose key another tab has already thrown away keeps them | `testATabThatHearsItsKeyWasForgottenAfterAnotherThrewItAwayKeepsNothingYouTypedSince`: `shades.drafts` was still there |
 
 To repeat one, copy the old `PhonePage.swift` over the current one, run the command, and restore it with `git checkout Sources/Shades/Phone/PhonePage.swift`.
 
