@@ -1,5 +1,6 @@
 import AppKit
 @testable import Shades
+@testable import ShadesContext
 import ShadesCore
 import TestSupport
 import XCTest
@@ -35,10 +36,12 @@ final class ChannelsWindowTests: XCTestCase {
         view.subviews + view.subviews.flatMap(subviews)
     }
 
-    func testNoScreenCaptureCanSeeIt() {
+    func testMainWindowAllowsOSScreenshotsWhilePairingAndOwnCapturesStayHidden() {
         for window in [ChannelsMainWindow(), ChannelsPanel(), ChannelsWindow().window] {
-            XCTAssertEqual(window.sharingType, .none, "\(type(of: window)): so a kitten's own screen tools can't be shown another kitten's messages")
+            XCTAssertNotEqual(window.sharingType, .none, "\(type(of: window)): normal macOS screenshots can capture The Kitty Litter")
         }
+        XCTAssertEqual(PairingPanel().panel.sharingType, .none, "the phone pairing code stays hidden from screen capture")
+        XCTAssertTrue(ScreenCapture.shouldHide(pid: 42, bundleID: "dev.shades", me: 42, hidden: []), "Shades' own captures still exclude its own PID")
     }
 
     func testEveryViewTakesClicksAndOnlyTheBoxesAndWordsYouPressInTakeTheKeyboard() throws {

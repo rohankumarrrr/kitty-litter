@@ -36,6 +36,7 @@ final class PhoneServerTests: XCTestCase {
     private var port: UInt16 = 0
     private var ahead: TimeInterval = 0
     private let penny = Kitten(name: "Penny", role: "Finance", covers: "their money", folder: "/k/penny")
+    private var kittens: [Kitten] = []
     private let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
@@ -51,6 +52,7 @@ final class PhoneServerTests: XCTestCase {
         keys = MemoryPhoneKeys()
         var settings = Settings()
         settings.phone = true
+        kittens = [penny]
         controller = AppController(
             dependencies: AppDependencies(
                 backend: backend,
@@ -60,7 +62,7 @@ final class PhoneServerTests: XCTestCase {
                 keys: FakeKeys(),
                 settings: settings,
                 saveSettings: { _ in },
-                kittens: { [unowned self] in [self.penny] },
+                kittens: { [unowned self] in self.kittens },
                 routerFolder: { "/shades/router" },
                 phoneKeys: keys,
                 servePhone: { [unowned self] port in
@@ -501,6 +503,50 @@ final class PhoneServerTests: XCTestCase {
         XCTAssertEqual(started.prompt.attachments[1].name, "notes.txt")
         XCTAssertEqual(started.prompt.attachments[1].mimeType, "text/plain")
         XCTAssertEqual(started.prompt.attachments[1].data, textBytes)
+    }
+
+    func testPhoneOffersAndSendsAttachedPhotosOnlyToScreenlessKittensWithTakesAttachedFiles() async throws {
+        let optIn = Kitten(name: "Builder", role: "The system", covers: "the app", folder: "/k/builder", seesScreen: false, takesAttachedFiles: true)
+        let strict = Kitten(name: "Vault", role: "Finance", covers: "money", folder: "/k/vault", seesScreen: false)
+        kittens = [penny, optIn, strict]
+        backend.projects[optIn.folder] = "project-builder"
+        backend.projects[strict.folder] = "project-vault"
+        controller.threadsChanged([])
+        let key = try await pair()
+
+        let optInKey = PhonePlace.key(.channel(.of(optIn)))
+        let strictKey = PhonePlace.key(.channel(.of(strict)))
+        let (strictView, strictStream) = try await watch(strictKey, key: key)
+        XCTAssertEqual((strictView["box"] as? [String: Any])?["files"] as? Bool, false)
+        strictStream.cancel()
+        await until { controller.phone?.isWatched == false }
+
+        let (optInView, optInStream) = try await watch(optInKey, key: key)
+        defer { optInStream.cancel() }
+        XCTAssertEqual((optInView["box"] as? [String: Any])?["files"] as? Bool, true)
+
+        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 8, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        let photo = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        var upload = URLRequest(url: URL(string: "/file", relativeTo: base)!)
+        upload.httpMethod = "POST"
+        upload.httpBody = photo
+        upload.setValue("image/png", forHTTPHeaderField: "Content-Type")
+        upload.setValue("ui-bug.png", forHTTPHeaderField: "X-Name")
+        upload.setValue("1", forHTTPHeaderField: "X-Shades")
+        upload.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        let (uploadData, uploadResponse) = try await session.data(for: upload)
+        XCTAssertEqual((uploadResponse as? HTTPURLResponse)?.statusCode, 200)
+        let fileID = try XCTUnwrap((try JSONSerialization.jsonObject(with: uploadData) as? [String: Any])?["id"] as? String)
+
+        let (sentStatus, _) = try await page(#"{"act":"send","key":"\#(optInKey)","text":"Fix this gap","files":["\#(fileID)"]}"#, key: key)
+        XCTAssertEqual(sentStatus, 200)
+        await until { backend.sent.contains { $0.mode == .start && $0.prompt.projectID == "project-builder" } }
+        let started = try XCTUnwrap(backend.sent.first { $0.mode == .start && $0.prompt.projectID == "project-builder" })
+        XCTAssertEqual(started.prompt.attachments.count, 1)
+        XCTAssertTrue(started.prompt.text.contains("<attached>\n"))
+        XCTAssertEqual(Prompts.droppedNames(in: started.prompt.text), ["ui-bug.png"])
+        XCTAssertFalse(started.prompt.text.lowercased().contains("<screen"))
+        XCTAssertFalse(started.prompt.text.contains("Screenshot file:"))
     }
 
     func testMovingAroundThePhoneKeepsWhatYouJustSent() async throws {

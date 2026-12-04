@@ -1368,7 +1368,6 @@ final class ChannelsWindow: NSObject, NSWindowDelegate {
         window.animationBehavior = .none
         window.autorecalculatesKeyViewLoop = true
         window.title = CatWords.appName
-        window.sharingType = .none
     }
 
     static func centered(_ size: NSSize = size, in visible: NSRect) -> NSRect {

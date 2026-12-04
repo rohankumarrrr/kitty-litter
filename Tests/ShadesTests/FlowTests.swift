@@ -5088,6 +5088,41 @@ final class FlowTests: XCTestCase {
         XCTAssertTrue(controller.takesFiles(.router), "a router with full access takes files too")
         XCTAssertTrue(controller.takesFiles(.newThread(steve)), "a new thread carrying files stays in full access")
         XCTAssertFalse(controller.takesFiles(.newThread(pepper)), "a screenless kitten still never takes files")
+
+        let optIn = Kitten(name: "Builder", role: "The system", covers: "the app", folder: "/k/builder", seesScreen: false, takesAttachedFiles: true)
+        kittens = [steve, pepper, optIn]
+        backend.projects["/k/builder"] = "p-builder"
+        let optInThread = thread("optin", .fullAccess, of: optIn)
+        let optInUnknown = thread("optin-unknown", nil, of: optIn)
+        backend.origins["optin"] = ThreadOrigin(title: "optin", projectPath: optIn.folder, startedBy: .person)
+        backend.origins["optin-unknown"] = ThreadOrigin(title: "optin-unknown", projectPath: optIn.folder, startedBy: .person)
+        controller.threadsChanged([optInThread, optInUnknown])
+        XCTAssertTrue(controller.takesFiles(.newThread(optIn)), "a screenless kitten with takesAttachedFiles takes files")
+        XCTAssertTrue(controller.takesFiles(.thread(id: "optin", title: "optin")))
+        XCTAssertFalse(controller.takesFiles(.thread(id: "optin-unknown", title: "optin-unknown")), "a thread with unknown mode never takes files")
+
+        let beforeNew = backend.sent.count
+        controller.messagesAction(.send("Check this spacing", to: .newThread(optIn), shownIn: .of(optIn), files: [picture]))
+        await settle()
+        XCTAssertGreaterThan(backend.sent.count, beforeNew)
+        let sentNew = try XCTUnwrap(backend.sent.last { $0.mode == .start })
+        XCTAssertEqual(sentNew.prompt.attachments.count, 1)
+        XCTAssertTrue(sentNew.prompt.text.contains("<attached>\n"))
+        XCTAssertFalse(sentNew.prompt.text.lowercased().contains("<screen"))
+        XCTAssertFalse(sentNew.prompt.text.contains("Screenshot file:"))
+
+        controller.lockdownPicked(optIn)
+        XCTAssertTrue(controller.takesFiles(.router), "locked-down opt-in kitten still takes attached files")
+        XCTAssertTrue(controller.lockdownLeavesScreenOut, "locked-down opt-in kitten still leaves automatic screen captures out for Fix")
+        let beforeFix = backend.sent.count
+        controller.sendFix("the padding is tight", snapshot: ScreenSnapshot(appName: "Safari", pageText: "Secret", screenshotJPEG: Data("jpg".utf8)))
+        await settle()
+        let fixSent = try XCTUnwrap(backend.sent.dropFirst(beforeFix).last)
+        XCTAssertTrue(fixSent.prompt.attachments.isEmpty, "Fix never sends an automatic screenshot to a seesScreen:false kitten")
+        XCTAssertFalse(fixSent.prompt.text.contains("Safari"))
+        XCTAssertFalse(fixSent.prompt.text.contains("Secret"))
+        XCTAssertFalse(fixSent.prompt.text.lowercased().contains("<screen"))
+        XCTAssertFalse(fixSent.prompt.text.contains("<attached>"))
     }
 
     func testAFileToTheCatGoesOnARouterThreadOfItsOwn() async throws {
