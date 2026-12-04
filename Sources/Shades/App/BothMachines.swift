@@ -218,7 +218,7 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
         try await onTheServer(threadID) { try await $0.switchModel(of: threadID, to: usual, whileStillAt: expected) }
     }
 
-    func setMode(_ mode: RuntimeMode, of threadID: String, from expected: RuntimeMode) async throws -> Bool {
+    func setMode(_ mode: RuntimeMode, of threadID: String, from expected: RuntimeMode?) async throws -> Bool {
         try await onTheServer(threadID) { try await $0.setMode(mode, of: threadID, from: expected) }
     }
 

@@ -50,23 +50,48 @@ final class T3ModeTests: XCTestCase {
         return (T3Backend(machine: machine, credentials: store, label: "Shades test", sessionTTL: "30d", renewBefore: 3600, revokesSignInsItDidntMake: false, openLink: { _ in }), recorded)
     }
 
-    func testGivingAutoBackNeverOverwritesAModeThePersonPicked() async throws {
-        let (fullAccess, fullAccessSent) = try await standIn(provider: "antigravity", runtimeMode: "full-access")
-        let keptFullAccess = try await fullAccess.setMode(.auto, of: "held", from: .approvalRequired)
-        XCTAssertTrue(keptFullAccess)
-        let keptWhenHolding = try await fullAccess.setMode(.approvalRequired, of: "held", from: .auto)
+    func testRestoringModeNeverOverwritesAModeThePersonPickedAndAntigravityOnlyAcceptsFullAccess() async throws {
+        let (personPicked, personPickedSent) = try await standIn(provider: "claudeAgent", runtimeMode: "auto-accept-edits")
+        let keptChoice = try await personPicked.setMode(.auto, of: "held", from: .fullAccess)
+        XCTAssertTrue(keptChoice)
+        let keptWhenHolding = try await personPicked.setMode(.approvalRequired, of: "held", from: .auto)
         XCTAssertTrue(keptWhenHolding)
-        XCTAssertEqual(fullAccessSent.dispatched, [])
+        XCTAssertEqual(personPickedSent.dispatched, [])
+
+        let (backOnClaude, backOnClaudeSent) = try await standIn(provider: "claudeAgent", runtimeMode: "full-access")
+        let restoredOnClaude = try await backOnClaude.setMode(.auto, of: "held", from: .fullAccess)
+        XCTAssertTrue(restoredOnClaude)
+        XCTAssertEqual(backOnClaudeSent.dispatched, ["auto"])
+
+        let (stuckGemini, stuckGeminiSent) = try await standIn(provider: "antigravity", runtimeMode: "auto")
+        let upgraded = try await stuckGemini.setMode(.fullAccess, of: "held", from: .auto)
+        XCTAssertTrue(upgraded)
+        XCTAssertEqual(stuckGeminiSent.dispatched, ["full-access"])
+
+        let (fullGemini, fullGeminiSent) = try await standIn(provider: "antigravity", runtimeMode: "full-access")
+        let refusedAutoOnGemini = try await fullGemini.setMode(.auto, of: "held", from: .fullAccess)
+        XCTAssertFalse(refusedAutoOnGemini)
+        XCTAssertEqual(fullGeminiSent.dispatched, [])
 
         let (heldGemini, heldGeminiSent) = try await standIn(provider: "antigravity", runtimeMode: "approval-required")
-        let restored = try await heldGemini.setMode(.auto, of: "held", from: .approvalRequired)
-        XCTAssertTrue(restored)
-        XCTAssertEqual(heldGeminiSent.dispatched, ["auto"])
+        let refusedAutoFromApproval = try await heldGemini.setMode(.auto, of: "held", from: .approvalRequired)
+        XCTAssertFalse(refusedAutoFromApproval)
+        let upgradedFromApproval = try await heldGemini.setMode(.fullAccess, of: "held", from: .approvalRequired)
+        XCTAssertTrue(upgradedFromApproval)
+        XCTAssertEqual(heldGeminiSent.dispatched, ["full-access"])
 
         let (heldGrok, heldGrokSent) = try await standIn(provider: "grok", runtimeMode: "approval-required")
         let refusedOnGrok = try await heldGrok.setMode(.auto, of: "held", from: .approvalRequired)
         XCTAssertFalse(refusedOnGrok)
         XCTAssertEqual(heldGrokSent.dispatched, [])
+
+        let (staleClaude, staleClaudeSent) = try await standIn(provider: "claudeAgent", runtimeMode: "approval-required")
+        let refusedStaleFullAccess = try await staleClaude.setMode(.fullAccess, of: "held", from: .auto)
+        XCTAssertFalse(refusedStaleFullAccess)
+        XCTAssertEqual(staleClaudeSent.dispatched, [])
+        let unconditionalUpgrade = try await staleClaude.setMode(.fullAccess, of: "held", from: nil)
+        XCTAssertTrue(unconditionalUpgrade)
+        XCTAssertEqual(staleClaudeSent.dispatched, ["full-access"])
     }
 
     func testAntigravityUsesThoughtLevelOnNewerServerAndRetriesRejectedOptionID() async throws {

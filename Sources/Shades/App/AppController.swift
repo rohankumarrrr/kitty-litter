@@ -246,7 +246,8 @@ final class AppController {
     var scheduledTasksHadServer = false
     var scheduledTasksSawServer = false
     var scheduledTasksTask: Task<Void, Never>?
-    var autoReturns: [String: Task<Void, Never>] = [:]
+    var modeReturns: [String: Task<Void, Never>] = [:]
+    var modeUpgrades: [String: Task<Void, Never>] = [:]
     var health: [HealthFinding]?
     var forwardTask: Task<Void, Never>?
     var changeFiling: [String: Task<Void, Never>] = [:]

@@ -511,7 +511,9 @@ extension AppController {
                     case .started(let threadID):
                         startedThread = threadID
                         if model != settings.frontierModel { claudeLimit.started(threadID, on: model, insteadOf: settings.frontierModel) }
-                        if prompt.runtimeMode != mode { claudeLimit.holdFromAuto(threadID) }
+                        if prompt.runtimeMode != mode {
+                            claudeLimit.holdMode(of: threadID, from: mode, to: prompt.runtimeMode, on: onServer != nil ? .server : .mac)
+                        }
                         if errand == .work {
                             dispatchers.insert(threadID)
                             inbox.startedForYou(threadID, at: now())

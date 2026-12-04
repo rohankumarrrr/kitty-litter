@@ -386,7 +386,7 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
         lock.withLock { _sent.append(Sent(mode: .forward, threadID: threadID, prompt: prompt, behavior: .queue)) }
     }
 
-    struct CarryOn: Equatable {
+    struct CarryOn: Hashable {
         var threadID: String
         var run: String
         var model: ModelChoice?
@@ -432,18 +432,24 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
         {
             return false
         }
+        if case .model(let model) = usual, let mode = modes[threadID] {
+            XCTAssertEqual(mode.held(on: model.provider), mode, "\(threadID) must be in \(mode.held(on: model.provider).rawValue) before switching to \(model.provider)")
+        }
         lock.withLock { _switched[threadID] = usual }
         return true
     }
 
     var modeChangesToRefuse = 0
 
-    @MainActor func setMode(_ mode: RuntimeMode, of threadID: String, from expected: RuntimeMode) async throws -> Bool {
+    @MainActor func setMode(_ mode: RuntimeMode, of threadID: String, from expected: RuntimeMode?) async throws -> Bool {
         if modeChangesToRefuse > 0 {
             modeChangesToRefuse -= 1
             return false
         }
-        if let current = modes[threadID], current != expected { return true }
+        if let current = modes[threadID] {
+            if current == mode { return true }
+            if let expected, current != expected { return mode != .fullAccess }
+        }
         lock.withLock { _modesSet.append(mode) }
         modes[threadID] = mode
         return true

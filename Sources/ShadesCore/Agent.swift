@@ -36,9 +36,10 @@ public enum RuntimeMode: String, Codable, Sendable, CaseIterable {
         self
     }
 
-    // Outside the repo: in Auto, T3 itself allows everything a provider asks for, unless the provider has an Auto of its own.
+    // Outside the repo: T3's Antigravity provider has no Auto mode and runs it as approval-required; other providers without Auto allow everything in Auto.
     public func held(on provider: String) -> RuntimeMode {
-        self == .auto && !["claude", "codex", "antigravity"].contains(where: provider.hasPrefix) ? .approvalRequired : self
+        if provider.hasPrefix("antigravity") { return .fullAccess }
+        return self == .auto && !["claude", "codex"].contains(where: provider.hasPrefix) ? .approvalRequired : self
     }
 
     public func takesScreen(on provider: String) -> Bool {
@@ -482,7 +483,7 @@ public protocol AgentBackend: AnyObject, Sendable {
     func deliver(threadID: String, text: String) async throws
     func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice?) async throws -> Bool
     func switchModel(of threadID: String, to usual: UsualModel, whileStillAt expected: ExpectedRun) async throws -> Bool
-    func setMode(_ mode: RuntimeMode, of threadID: String, from expected: RuntimeMode) async throws -> Bool
+    func setMode(_ mode: RuntimeMode, of threadID: String, from expected: RuntimeMode?) async throws -> Bool
     func threads(matching words: String) async -> [String]?
     func picture(attachmentID: String) async -> Data?
     func picture(threadID: String, path: String) async -> Data?
@@ -503,7 +504,7 @@ public struct ServerPrompt: Sendable, Equatable {
         text = Prompts.forKitten(kitten, words: words, snapshot: nil, screenshotPath: nil, screenLeftOut: false, correction: correction)
         attachments = []
         self.model = model
-        self.runtimeMode = runtimeMode
+        self.runtimeMode = runtimeMode.held(on: model.provider)
         self.projectID = projectID
     }
 
@@ -554,7 +555,7 @@ public extension AgentBackend {
     func switchModel(of threadID: String, to usual: UsualModel) async throws -> Bool {
         try await switchModel(of: threadID, to: usual, whileStillAt: .any)
     }
-    func setMode(_ mode: RuntimeMode, of threadID: String, from expected: RuntimeMode) async throws -> Bool { false }
+    func setMode(_ mode: RuntimeMode, of threadID: String, from expected: RuntimeMode?) async throws -> Bool { false }
     func threads(matching words: String) async -> [String]? { nil }
     func picture(attachmentID: String) async -> Data? { nil }
     func picture(threadID: String, path: String) async -> Data? { nil }
