@@ -227,6 +227,11 @@ final class AppController {
     var serverCheck: Task<Void, Never>?
     var claudeLimitResetTask: Task<Void, Never>?
     var carryOns: [String: Task<Bool, Never>] = [:]
+    var switches: [String: Task<Bool, Never>] = [:]
+    var scheduledThreadIDs: Set<String> = []
+    var scheduledTasksLoadedAt: Date?
+    var scheduledTasksSawServer = false
+    var scheduledTasksTask: Task<Void, Never>?
     var autoReturns: [String: Task<Void, Never>] = [:]
     var health: [HealthFinding]?
     var forwardTask: Task<Void, Never>?

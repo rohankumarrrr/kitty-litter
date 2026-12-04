@@ -402,9 +402,15 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
         return !refusesCarryOns
     }
 
-    @MainActor func switchModel(of threadID: String, to usual: UsualModel) async throws -> Bool {
+    @MainActor func switchModel(of threadID: String, to usual: UsualModel, whileStillAt expected: ExpectedRun = .any) async throws -> Bool {
         lock.withLock { _switchesAsked += 1 }
         if refusesSwitches { return false }
+        if case .run(let expectedRun) = expected,
+           let current = listed?.first(where: { $0.id == threadID }),
+           current.lastRunID != expectedRun
+        {
+            return false
+        }
         lock.withLock { _switched[threadID] = usual }
         return true
     }

@@ -68,4 +68,140 @@ final class T3ModeTests: XCTestCase {
         XCTAssertFalse(refusedOnGrok)
         XCTAssertEqual(heldGrokSent.dispatched, [])
     }
+
+    func testAntigravityUsesThoughtLevelOnNewerServerAndRetriesRejectedOptionID() async throws {
+        let sentOptions = Recorded()
+        let local = try await LocalT3 { asked in
+            switch asked.path {
+            case "/.well-known/t3/environment": return (200, [:], #"{"environmentId":"e","serverVersion":"0.1.13","orchestrationProtocolVersion":2}"#)
+            case "/api/auth/session": return (200, [:], Self.session)
+            case "/ws": return (200, [:], "")
+            default: return (204, [:], "")
+            }
+        }
+        local.reply = { frame in
+            if frame.contains("Ping") { return #"{"_tag":"Pong"}"# }
+            guard let request = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any],
+                  let id = request["id"] else { return nil }
+            let tag = request["tag"] as? String
+            if tag == "orchestration.subscribeThread" {
+                return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshotSequence":1,"projection":{"thread":{"title":"Work","runtimeMode":"auto","modelSelection":{"instanceId":"claudeAgent","model":"claude-opus-5-5"}},"runs":[],"turnItems":[]}}]}"#
+            }
+            if tag == "orchestration.dispatchCommand",
+               let payload = request["payload"] as? [String: Any],
+               let selection = payload["modelSelection"] as? [String: Any],
+               let options = selection["options"] as? [[String: Any]],
+               let firstID = options.first?["id"] as? String {
+                sentOptions.add(firstID)
+                return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Success","value":{"sequence":2}}}"#
+            }
+            return nil
+        }
+        addTeardownBlock { local.stop() }
+        let store = MemoryCredentialStore()
+        store.save(T3Credential(sessionID: "saved", token: "t-saved"))
+        var machine = T3Machine.server(
+            Server(address: URL(string: local.origin)!, environmentID: "e", signInHost: "box"),
+            ssh: URL(fileURLWithPath: "/usr/bin/false"),
+            takesPlainHTTPToThisMac: true
+        )
+        machine.probeTimeout = 1
+        let backend = T3Backend(machine: machine, credentials: store, label: "Shades test", sessionTTL: "30d", renewBefore: 3600, revokesSignInsItDidntMake: false, openLink: { _ in })
+
+        let switched = try await backend.switchModel(of: "t", to: .model(.fallback))
+        XCTAssertTrue(switched)
+        XCTAssertEqual(sentOptions.dispatched, ["thought_level"])
+
+        let retried = Recorded()
+        let rejecting = try await LocalT3 { asked in
+            switch asked.path {
+            case "/.well-known/t3/environment": return (200, [:], #"{"environmentId":"e2","serverVersion":"0.1.6","orchestrationProtocolVersion":2}"#)
+            case "/api/auth/session": return (200, [:], Self.session)
+            case "/ws": return (200, [:], "")
+            default: return (204, [:], "")
+            }
+        }
+        rejecting.reply = { frame in
+            if frame.contains("Ping") { return #"{"_tag":"Pong"}"# }
+            guard let request = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any],
+                  let id = request["id"] else { return nil }
+            let tag = request["tag"] as? String
+            if tag == "orchestration.subscribeThread" {
+                return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshotSequence":1,"projection":{"thread":{"title":"Work","runtimeMode":"auto","modelSelection":{"instanceId":"claudeAgent","model":"claude-opus-5-5"}},"runs":[],"turnItems":[]}}]}"#
+            }
+            if tag == "orchestration.dispatchCommand",
+               let payload = request["payload"] as? [String: Any],
+               let selection = payload["modelSelection"] as? [String: Any],
+               let options = selection["options"] as? [[String: Any]],
+               let firstID = options.first?["id"] as? String {
+                retried.add(firstID)
+                if firstID == "thinking_level" {
+                    return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Failure","cause":[{"_tag":"Fail","error":{"message":"Unsupported option 'thinking_level' (supported options: thought_level)"}}]}}"#
+                }
+                return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Success","value":{"sequence":2}}}"#
+            }
+            return nil
+        }
+        addTeardownBlock { rejecting.stop() }
+        let store2 = MemoryCredentialStore()
+        store2.save(T3Credential(sessionID: "saved", token: "t-saved"))
+        var machine2 = T3Machine.server(
+            Server(address: URL(string: rejecting.origin)!, environmentID: "e2", signInHost: "box"),
+            ssh: URL(fileURLWithPath: "/usr/bin/false"),
+            takesPlainHTTPToThisMac: true
+        )
+        machine2.probeTimeout = 1
+        let backend2 = T3Backend(machine: machine2, credentials: store2, label: "Shades test", sessionTTL: "30d", renewBefore: 3600, revokesSignInsItDidntMake: false, openLink: { _ in })
+
+        let carried = try await backend2.carryOn(threadID: "t", after: "r1", text: "---\nCarry on.", on: .fallback)
+        XCTAssertTrue(carried)
+        let switchedAfter = try await backend2.switchModel(of: "t", to: .model(.fallback))
+        XCTAssertTrue(switchedAfter)
+        XCTAssertEqual(retried.dispatched, ["thinking_level", "thought_level", "thought_level"])
+    }
+
+    func testSwitchModelChecksExpectedLastRunWhenAsked() async throws {
+        let switched = Recorded()
+        let local = try await LocalT3 { asked in
+            switch asked.path {
+            case "/.well-known/t3/environment": return (200, [:], #"{"environmentId":"e","serverVersion":"0.1.13","orchestrationProtocolVersion":2}"#)
+            case "/api/auth/session": return (200, [:], Self.session)
+            case "/ws": return (200, [:], "")
+            default: return (204, [:], "")
+            }
+        }
+        local.reply = { frame in
+            if frame.contains("Ping") { return #"{"_tag":"Pong"}"# }
+            guard let request = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any],
+                  let id = request["id"] else { return nil }
+            let tag = request["tag"] as? String
+            if tag == "orchestration.subscribeThread" {
+                return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshotSequence":1,"projection":{"thread":{"title":"Work","runtimeMode":"auto","modelSelection":{"instanceId":"claudeAgent","model":"claude-opus-5-5"}},"runs":[{"id":"run-2","userMessageId":"m2","status":"failed","ordinal":2}],"turnItems":[]}}]}"#
+            }
+            if tag == "orchestration.dispatchCommand",
+               let payload = request["payload"] as? [String: Any],
+               let selection = payload["modelSelection"] as? [String: Any],
+               let model = selection["model"] as? String {
+                switched.add(model)
+                return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Success","value":{"sequence":2}}}"#
+            }
+            return nil
+        }
+        addTeardownBlock { local.stop() }
+        let store = MemoryCredentialStore()
+        store.save(T3Credential(sessionID: "saved", token: "t-saved"))
+        var machine = T3Machine.server(
+            Server(address: URL(string: local.origin)!, environmentID: "e", signInHost: "box"),
+            ssh: URL(fileURLWithPath: "/usr/bin/false"),
+            takesPlainHTTPToThisMac: true
+        )
+        machine.probeTimeout = 1
+        let backend = T3Backend(machine: machine, credentials: store, label: "Shades test", sessionTTL: "30d", renewBefore: 3600, revokesSignInsItDidntMake: false, openLink: { _ in })
+
+        let stale = try await backend.switchModel(of: "t", to: .model(.fallback), whileStillAt: .run("run-1"))
+        XCTAssertFalse(stale)
+        let matched = try await backend.switchModel(of: "t", to: .model(.fallback), whileStillAt: .run("run-2"))
+        XCTAssertTrue(matched)
+        XCTAssertEqual(switched.dispatched, [ModelChoice.fallback.model])
+    }
 }

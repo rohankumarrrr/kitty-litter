@@ -226,6 +226,7 @@ public struct AgentThread: Identifiable, Sendable, Hashable {
     public var turnEnded: Bool
     public var awaiting: AwaitedWork?
     public var model: String
+    public var effort: String
     public var provider: String?
     public var stoppedByUsageLimit: Bool
     public var usageLimitResetAt: Date?
@@ -280,6 +281,7 @@ public struct AgentThread: Identifiable, Sendable, Hashable {
         turnEnded: Bool = false,
         awaiting: AwaitedWork? = nil,
         model: String,
+        effort: String = "",
         updatedAt: Date,
         pendingApprovals: [ApprovalRequest] = [],
         pendingQuestion: AgentQuestion? = nil,
@@ -309,6 +311,7 @@ public struct AgentThread: Identifiable, Sendable, Hashable {
         self.turnEnded = turnEnded
         self.awaiting = awaiting
         self.model = model
+        self.effort = effort
         self.provider = provider
         self.stoppedByUsageLimit = stoppedByUsageLimit
         self.activeRunID = activeRunID
@@ -423,6 +426,11 @@ public struct ThreadOrigin: Sendable, Equatable {
     }
 }
 
+public enum ExpectedRun: Sendable, Equatable {
+    case any
+    case run(String?)
+}
+
 public protocol AgentBackend: AnyObject, Sendable {
     func connect() async throws
     func start(_ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error>
@@ -442,12 +450,13 @@ public protocol AgentBackend: AnyObject, Sendable {
     func report(threadID: String, run: String?) async throws -> String?
     func endedRuns(of thread: AgentThread) async throws -> [EndedRun]
     func allThreads() async -> [AgentThread]?
+    func listedThreads(for threadID: String) async -> [AgentThread]?
     func exchanges(threadID: String) async -> [Exchange]?
     func transcript(threadID: String) async -> ThreadTranscript?
     func origin(of threadID: String) async -> ThreadOrigin?
     func deliver(threadID: String, text: String) async throws
     func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice?) async throws -> Bool
-    func switchModel(of threadID: String, to usual: UsualModel) async throws -> Bool
+    func switchModel(of threadID: String, to usual: UsualModel, whileStillAt expected: ExpectedRun) async throws -> Bool
     func setMode(_ mode: RuntimeMode, of threadID: String, from expected: RuntimeMode) async throws -> Bool
     func threads(matching words: String) async -> [String]?
     func picture(attachmentID: String) async -> Data?
@@ -504,6 +513,7 @@ public extension AgentBackend {
     func settle(threadID: String) async throws {}
     func answer(_ question: AgentQuestion, with answers: [[String]]) async throws {}
     func allThreads() async -> [AgentThread]? { nil }
+    func listedThreads(for threadID: String) async -> [AgentThread]? { await allThreads() }
     func exchanges(threadID: String) async -> [Exchange]? { nil }
     func transcript(threadID: String) async -> ThreadTranscript? { await exchanges(threadID: threadID).map { ThreadTranscript(exchanges: $0) } }
     func report(threadID: String, run: String?) async throws -> String? { nil }
@@ -512,7 +522,10 @@ public extension AgentBackend {
     func origin(of threadID: String) async -> ThreadOrigin? { nil }
     func deliver(threadID: String, text: String) async throws { throw CocoaError(.featureUnsupported) }
     func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice?) async throws -> Bool { false }
-    func switchModel(of threadID: String, to usual: UsualModel) async throws -> Bool { false }
+    func switchModel(of threadID: String, to usual: UsualModel, whileStillAt expected: ExpectedRun) async throws -> Bool { false }
+    func switchModel(of threadID: String, to usual: UsualModel) async throws -> Bool {
+        try await switchModel(of: threadID, to: usual, whileStillAt: .any)
+    }
     func setMode(_ mode: RuntimeMode, of threadID: String, from expected: RuntimeMode) async throws -> Bool { false }
     func threads(matching words: String) async -> [String]? { nil }
     func picture(attachmentID: String) async -> Data? { nil }

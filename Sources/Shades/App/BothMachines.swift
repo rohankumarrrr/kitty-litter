@@ -196,13 +196,12 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
     }
 
     func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice?) async throws -> Bool {
-        guard !isOnServer(threadID) else { return false }
-        return try await mac.carryOn(threadID: threadID, after: run, text: text, on: model)
+        guard !isOnServer(threadID) || mayGo(to: threadID, text: text, attachments: []) else { throw ScreenStaysOnThisMac() }
+        return try await onTheServer(threadID) { try await $0.carryOn(threadID: threadID, after: run, text: text, on: model) }
     }
 
-    func switchModel(of threadID: String, to usual: UsualModel) async throws -> Bool {
-        guard !isOnServer(threadID) else { return false }
-        return try await mac.switchModel(of: threadID, to: usual)
+    func switchModel(of threadID: String, to usual: UsualModel, whileStillAt expected: ExpectedRun) async throws -> Bool {
+        try await onTheServer(threadID) { try await $0.switchModel(of: threadID, to: usual, whileStillAt: expected) }
     }
 
     func setMode(_ mode: RuntimeMode, of threadID: String, from expected: RuntimeMode) async throws -> Bool {
@@ -237,6 +236,10 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
         askTheServerForEveryThread()
         guard let here = await mac.allThreads() else { return nil }
         return here + lock.withLock { everyThreadThere }
+    }
+
+    func listedThreads(for threadID: String) async -> [AgentThread]? {
+        await home(of: threadID).allThreads()
     }
 
     private func askTheServerForEveryThread() {
@@ -325,7 +328,13 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
 
     func addProject(atPath path: String, title: String) async throws -> String { try await mac.addProject(atPath: path, title: title) }
 
-    func scheduledTasks() async -> [ScheduledTask]? { await mac.scheduledTasks() }
+    func scheduledTasks() async -> [ScheduledTask]? {
+        let server = server
+        let here = await mac.scheduledTasks()
+        let there = await firstOf(seconds: Self.longestWaitForTheServersList) { await server.scheduledTasks() } ?? nil
+        guard here != nil || there != nil else { return nil }
+        return (here ?? []) + (there ?? [])
+    }
 }
 
 private final class Lists: @unchecked Sendable {

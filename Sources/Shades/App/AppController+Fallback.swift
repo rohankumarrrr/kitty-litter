@@ -80,6 +80,19 @@ extension AppController {
         if health != nil { healthTask = Task { await runHealthCheck() } }
     }
 
+    private static let scheduledTasksRefreshEvery: TimeInterval = 5 * 60
+
+    func noteScheduledTasks(_ tasks: [ScheduledTask], sawServer: Bool = false) {
+        let ids = Set(tasks.filter(\.enabled).compactMap(\.threadID))
+        let changed = ids != scheduledThreadIDs
+        scheduledThreadIDs = ids
+        scheduledTasksLoadedAt = now()
+        if sawServer { scheduledTasksSawServer = true }
+        if changed, threadListArrived, claudeLimit.isActive(at: now()) {
+            actOnClaudeLimit(in: latestThreads)
+        }
+    }
+
     func updateClaudeLimit(from threads: [AgentThread]) {
         let cleared = clearExpiredClaudeLimit()
         let at = now()
@@ -95,7 +108,35 @@ extension AppController {
         if (cleared || changed), health != nil {
             healthTask = Task { await runHealthCheck() }
         }
-        for thread in claudeLimit.takeStoppedWork(in: threads, at: now()) {
+        if claudeLimit.isActive(at: now()) {
+            refreshScheduledTasksIfNeeded(threads: threads)
+            actOnClaudeLimit(in: threads)
+        }
+        bringThreadsBack()
+        resumeStoppedWork()
+    }
+
+    private func refreshScheduledTasksIfNeeded(threads: [AgentThread]) {
+        guard scheduledTasksTask == nil else { return }
+        let at = now()
+        let hasServer = threads.contains { $0.machine == .server }
+        let due = scheduledTasksLoadedAt.map { at.timeIntervalSince($0) >= Self.scheduledTasksRefreshEvery } ?? true
+        guard due || (hasServer && !scheduledTasksSawServer) else { return }
+        scheduledTasksTask = Task { [weak self] in
+            guard let self else { return }
+            let tasks = await backend.scheduledTasks()
+            scheduledTasksTask = nil
+            if let tasks {
+                noteScheduledTasks(tasks, sawServer: hasServer)
+            } else {
+                scheduledTasksLoadedAt = now().addingTimeInterval(askT3AgainAfter - Self.scheduledTasksRefreshEvery)
+            }
+        }
+    }
+
+    private func actOnClaudeLimit(in threads: [AgentThread]) {
+        let at = now()
+        for thread in claudeLimit.takeStoppedWork(in: threads, scheduled: scheduledThreadIDs, at: at) {
             guard let run = thread.lastRunID else { continue }
             carryOns[run] = Task {
                 let carriesOn = await carryOn(thread, after: run)
@@ -103,13 +144,24 @@ extension AppController {
                 return carriesOn
             }
         }
-        bringThreadsBack()
-        resumeStoppedWork()
+        for thread in claudeLimit.takeScheduledToSwitch(in: threads, scheduled: scheduledThreadIDs, at: at) {
+            switches[thread.id] = Task {
+                let switched = await switchScheduled(thread)
+                switches[thread.id] = nil
+                if !switched { giveAutoBack() }
+                return switched
+            }
+        }
     }
 
     func carriesOn(after thread: AgentThread) async -> Bool {
         guard let run = thread.lastRunID, let carryOn = carryOns[run] else { return false }
         return await carryOn.value
+    }
+
+    func switchesToFallback(_ id: String) async -> Bool {
+        guard let task = switches[id] else { return false }
+        return await task.value
     }
 
     private func carryOn(_ thread: AgentThread, after run: String) async -> Bool {
@@ -124,6 +176,7 @@ extension AppController {
                 guard case .leaves(let kittens) = standing else { break }
                 let next = model(for: own, waitsForClaude: false)
                 guard !next.isClaude else { break }
+                while let switching = switches[thread.id] { _ = await switching.value }
                 let usesAuto = thread.runtimeMode == .auto || thread.runtimeMode == .approvalRequired && claudeLimit.heldFromAuto.contains(thread.id)
                 while let giving = autoReturns[thread.id] { await giving.value }
                 claudeLimit.willCarryOn(thread, on: next)
@@ -135,7 +188,8 @@ extension AppController {
                     guard try await backend.setMode(.auto, of: thread.id, from: .approvalRequired) else { break }
                     claudeLimit.triedToGiveAutoBack(to: thread.id, isOver: true)
                 }
-                if try await backend.carryOn(threadID: thread.id, after: run, text: Prompts.carryOn(for: kittens.map(\.folder)), on: next) { return true }
+                let folders = thread.machine == .server ? [] : kittens.map(\.folder)
+                if try await backend.carryOn(threadID: thread.id, after: run, text: Prompts.carryOn(for: folders), on: next) { return true }
                 claudeLimit.wontCarryOn(thread)
                 return false
             } catch {
@@ -149,9 +203,86 @@ extension AppController {
 
     private func tookTheLastAsk(_ thread: AgentThread, after run: String) async -> Bool {
         while true {
-            if let listed = await backend.allThreads() {
+            if let listed = await backend.listedThreads(for: thread.id) {
                 guard listed.first(where: { $0.id == thread.id })?.lastRunID == run else { return true }
                 claudeLimit.wontCarryOn(thread)
+                return false
+            }
+            try? await Task.sleep(for: .seconds(askT3AgainAfter))
+        }
+    }
+
+    private func switchScheduled(_ thread: AgentThread) async -> Bool {
+        let own = ModelChoice(provider: thread.provider ?? ModelChoice.frontier.provider, model: thread.model, effort: thread.effort)
+        var expectedRun = thread.lastRunID
+        while claudeLimit.isActive(at: now()) {
+            do {
+                let standing = try await withClaudeOut(thread)
+                guard case .leaves = standing else { break }
+                let next = model(for: own, waitsForClaude: false)
+                guard !next.isClaude else { break }
+                let current = latestThreads.first(where: { $0.id == thread.id }) ?? thread
+                guard claudeLimit.canSwitch(current, at: now()) else { break }
+                expectedRun = current.lastRunID
+                let usesAuto = current.runtimeMode == .auto || current.runtimeMode == .approvalRequired && claudeLimit.heldFromAuto.contains(thread.id)
+                while let giving = autoReturns[thread.id] { await giving.value }
+                claudeLimit.willSwitch(thread.id, to: next, insteadOf: own, before: expectedRun)
+                let held = RuntimeMode.auto.held(on: next.provider)
+                if usesAuto, held != .auto {
+                    claudeLimit.holdFromAuto(thread.id)
+                    guard try await backend.setMode(held, of: thread.id, from: .auto) else {
+                        claudeLimit.wontSwitch(thread.id)
+                        return false
+                    }
+                } else if claudeLimit.heldFromAuto.contains(thread.id) {
+                    guard try await backend.setMode(.auto, of: thread.id, from: .approvalRequired) else {
+                        claudeLimit.wontSwitch(thread.id)
+                        return false
+                    }
+                    claudeLimit.triedToGiveAutoBack(to: thread.id, isOver: true)
+                }
+                if try await backend.switchModel(of: thread.id, to: .model(next), whileStillAt: .run(expectedRun)) {
+                    claudeLimit.didSwitch(thread.id)
+                    if !claudeLimit.isActive(at: now()) { bringThreadsBack() }
+                    return true
+                }
+                claudeLimit.wontSwitch(thread.id)
+                return false
+            } catch {
+                try? await Task.sleep(for: .seconds(askT3AgainAfter))
+                if let current = latestThreads.first(where: { $0.id == thread.id }) {
+                    if !current.isClaude {
+                        claudeLimit.didSwitch(thread.id)
+                        if !claudeLimit.isActive(at: now()) { bringThreadsBack() }
+                        return true
+                    }
+                    if current.isWorking || current.lastRunID != expectedRun {
+                        claudeLimit.wontSwitch(thread.id)
+                        return false
+                    }
+                }
+            }
+        }
+        guard let move = claudeLimit.moves[thread.id], move.awaitingFallback else {
+            claudeLimit.didSwitch(thread.id)
+            return false
+        }
+        let took = await tookTheLastSwitch(thread.id, to: move.to)
+        claudeLimit.didSwitch(thread.id)
+        if took, !claudeLimit.isActive(at: now()) { bringThreadsBack() }
+        return took
+    }
+
+    private func tookTheLastSwitch(_ id: String, to fallback: ModelChoice) async -> Bool {
+        while true {
+            if let listed = await backend.listedThreads(for: id) {
+                if let thread = listed.first(where: { $0.id == id }),
+                   thread.provider == fallback.provider,
+                   thread.model == fallback.model
+                {
+                    return true
+                }
+                claudeLimit.wontSwitch(id)
                 return false
             }
             try? await Task.sleep(for: .seconds(askT3AgainAfter))
@@ -205,7 +336,11 @@ extension AppController {
                     claudeLimit.isDone(with: move, of: id)
                     return giveAutoBack()
                 }
-                if taken == true { return }
+                if taken == true {
+                    claudeLimit.didBringBack(move, of: id)
+                    if claudeLimit.moves[id] == nil { giveAutoBack() }
+                    return
+                }
                 try? await Task.sleep(for: .seconds(askT3AgainAfter))
                 claudeLimit.isNotBack(move, of: id)
                 bringThreadsBack()

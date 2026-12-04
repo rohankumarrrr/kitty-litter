@@ -420,16 +420,23 @@ extension AppController {
     }
 
     func withClaudeOut(_ thread: AgentThread) async throws -> WithClaudeOut {
-        guard thread.machine == .mac, !inRouterFolder(thread.projectPath), !watch.isQuick(thread.id), thread.isLiveTest != hidesTestThreads else { return .leftAlone }
+        guard !inRouterFolder(thread.projectPath), !watch.isQuick(thread.id),
+              thread.isLiveTest != hidesTestThreads, !thread.isDelegated
+        else { return .leftAlone }
         var traced = await Self.trace(from: thread.id, backend: backend)
-        if traced == nil {
+        if traced == nil, thread.machine == .mac {
             try await backend.connect()
             traced = await Self.trace(from: thread.id, backend: backend)
         }
         let origins = (traced ?? []) + [ThreadOrigin(title: thread.title, projectPath: thread.projectPath, startedBy: .unknown)]
-        let kittens = loadKittens().filter { !Self.areClear(origins, of: [$0]) }
-        guard !origins.contains(where: { inRouterFolder($0.projectPath) }), isForYou(thread.id) || !kittens.isEmpty else { return .leftAlone }
-        return traced == nil || kittens.contains(where: \.waitsForClaude) ? .waits : .leaves(kittens)
+        let allKittens = loadKittens()
+        let kittens = allKittens.filter { !Self.areClear(origins, of: [$0]) }
+        guard !origins.contains(where: { inRouterFolder($0.projectPath) }) else { return .leftAlone }
+        if kittens.contains(where: \.waitsForClaude) { return .waits }
+        if traced == nil, allKittens.contains(where: { $0.waitsForClaude && (thread.machine == .mac || $0.runsOn == thread.machine) }) {
+            return .waits
+        }
+        return .leaves(kittens)
     }
 
     private nonisolated static func traceIsClear(from threadID: String, of screenless: [Kitten], backend: AgentBackend) async -> Bool {

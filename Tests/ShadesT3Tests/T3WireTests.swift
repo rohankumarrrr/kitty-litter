@@ -30,6 +30,48 @@ final class T3WireTests: XCTestCase {
         XCTAssertEqual(selection.instanceId, "antigravity")
         XCTAssertEqual(selection.model, "gemini-4-neon")
         XCTAssertEqual(selection.options, [.init(id: "thinking_level", value: .text("high"))])
+        let newer = T3Wire.ModelSelection(.fallback, effortOptionID: "thought_level")
+        XCTAssertEqual(newer.options, [.init(id: "thought_level", value: .text("high"))])
+    }
+
+    func testAntigravityEffortOptionIDDependsOnServerVersion() throws {
+        func optionID(_ version: String) throws -> String? {
+            let json = #"{"environmentId":"e","serverVersion":"\#(version)","orchestrationProtocolVersion":2}"#
+            return try T3Wire.decoder().decode(T3Wire.Environment.self, from: Data(json.utf8)).antigravityEffortOptionID
+        }
+        XCTAssertEqual(try optionID("0.1.6"), "thinking_level")
+        XCTAssertEqual(try optionID("0.1.12"), "thinking_level")
+        XCTAssertEqual(try optionID("0.1.13"), "thought_level")
+        XCTAssertEqual(try optionID("0.1.13-beta.1"), "thought_level")
+        XCTAssertEqual(try optionID("0.2.0"), "thought_level")
+        XCTAssertEqual(try optionID("1.0.0"), "thought_level")
+        XCTAssertEqual(try optionID("dev"), "thinking_level")
+    }
+
+    func testSelectedModelReadsEffortAndOptionID() throws {
+        let cases: [(String, String, String)] = [
+            (#"{"instanceId":"claudeAgent","model":"claude-opus-5-5","options":[{"id":"fastMode","value":true},{"id":"effort","value":"xhigh"}]}"#, "effort", "xhigh"),
+            (#"{"instanceId":"codex","model":"gpt-6.1-sol","options":[{"id":"reasoningEffort","value":"medium"}]}"#, "reasoningEffort", "medium"),
+            (#"{"instanceId":"antigravity","model":"gemini-4-neon","options":[{"id":"thinking_level","value":"high"}]}"#, "thinking_level", "high"),
+            (#"{"instanceId":"antigravity","model":"gemini-4-neon","options":[{"id":"thought_level","value":"xhigh"}]}"#, "thought_level", "xhigh"),
+        ]
+        for (json, id, value) in cases {
+            let decoded = try T3Wire.decoder().decode(T3Wire.ThreadShell.SelectedModel.self, from: Data(json.utf8))
+            XCTAssertEqual(decoded.effortOption?.id, id)
+            XCTAssertEqual(decoded.effort, value)
+        }
+    }
+
+    func testSupportedEffortOptionIDParsesRejectionMessage() {
+        XCTAssertEqual(
+            T3Wire.ModelSelection.supportedEffortOptionID(in: "Unsupported option 'effort' for antigravity/gemini-4-neon (supported options: thought_level)"),
+            "thought_level"
+        )
+        XCTAssertEqual(
+            T3Wire.ModelSelection.supportedEffortOptionID(in: "Bad option (supported options: fastMode, thinking_level)"),
+            "thinking_level"
+        )
+        XCTAssertNil(T3Wire.ModelSelection.supportedEffortOptionID(in: "Thread is busy"))
     }
 
     func testNoEffortSendsNoOptions() {

@@ -295,8 +295,8 @@ enum HealthCheck {
         return HealthFinding(
             check: claudeFallback,
             ok: false,
-            problem: "Claude hit its usage limit until \(when). Until then the front door and kittens' work go to \(fallbackName), work under way included, with the front door asking before tools. A kitten kept off your screen waits for Claude unless its kitten.json has usesFallback.",
-            fix: "When it resets I'll switch back to \(primaryName) and start whatever waited, on my own.",
+            problem: "Claude hit its usage limit until \(when). Until then the front door, new work, scheduled routines and stopped Claude threads on this Mac and your server go to \(fallbackName), with the front door asking before tools. A kitten kept off your screen waits for Claude unless its kitten.json has usesFallback.",
+            fix: "When it resets I'll switch them back to \(primaryName) and start whatever waited, on my own.",
             advice: true
         )
     }

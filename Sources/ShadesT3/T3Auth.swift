@@ -56,6 +56,8 @@ actor T3Auth {
 
     var serverVersion: String? { environment?.serverVersion }
 
+    var antigravityEffortOptionID: String? { environment?.antigravityEffortOptionID }
+
     var environmentID: String? { environment?.environmentId ?? machine.savedEnvironmentID() }
 
     func signOut() async {
