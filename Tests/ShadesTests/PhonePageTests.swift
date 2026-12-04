@@ -640,4 +640,29 @@ final class PhonePageTests: XCTestCase {
         phone.tap(".bubble .link")
         XCTAssertEqual(phone.read("document.activeElement.id") as? String, "linkcancel", "and the keyboard starts there")
     }
+
+    func testWorkingLinesShowInActivityAndReplyBarsAsPlainText() {
+        let payload = "<img src=x onerror=alert(1)> [click](https://evil.com)"
+        let working = AgentThread(id: "w", title: "Tidy", projectTitle: steve.name, status: .running, model: "m", updatedAt: noon, projectPath: steve.folder, lastRunID: "r", activeRunID: "r")
+        let work = RunWork(
+            id: "r", startedAt: noon.addingTimeInterval(-600), endedAt: nil, movedAt: noon,
+            latest: RunWork.Latest(kind: .command, inARow: 1, since: noon.addingTimeInterval(-240), endedAt: nil),
+            checklist: [RunWork.ListedStep(payload, state: .underWay, since: noon.addingTimeInterval(-720))]
+        )
+        let built = ChannelBook.build(
+            kittens: [steve], threads: [working],
+            transcripts: ["w": [Exchange(id: "e1", asker: .you, askedAt: noon, ask: "Tidy it.")]],
+            runs: ["w": [work]], isReading: false, unreadable: 0, cantReachT3: false, now: noon
+        )
+        let expected = "Step 1 of 1: \(payload), 12 minutes"
+        let activity = open("activity", Mac(built))
+        XCTAssertEqual(activity.read("[...document.querySelectorAll('.issue small')][0].textContent") as? String, expected)
+        XCTAssertEqual(activity.read("document.querySelector('.issue small').children.length") as? Int, 0)
+
+        let channel = open(steveKey, Mac(built))
+        XCTAssertEqual(channel.read("document.querySelector('.replybar .working').textContent") as? String, expected)
+        XCTAssertEqual(channel.read("document.querySelector('.replybar .working').children.length") as? Int, 0)
+        XCTAssertEqual(activity.errors, [])
+        XCTAssertEqual(channel.errors, [])
+    }
 }

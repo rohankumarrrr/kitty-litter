@@ -319,7 +319,7 @@ When T3 won't say what's scheduled, it has no line rather than calling work stal
 
 ### What a working thread is on
 
-While a thread works, the line under its title in In progress says what it's on and for how long, so you know whether to wait, steer it or stop it. The same words are on its reply bar in its channel, where it used to say "Working on it".
+While a thread works, the line under its title in In progress — on your Mac and on your phone — says what it's on and for how long, so you know whether to wait, steer it or stop it. The same words are on its reply bar in its channel, where it used to say "Working on it".
 
 | Line | When |
 |---|---|
@@ -330,7 +330,7 @@ While a thread works, the line under its title in In progress says what it's on 
 | Working on it | It hasn't taken a step yet, or The Kitty Litter hasn't read what it's on in the last minute, such as when you've just opened it or T3 is out of reach |
 
 - **The kind of step, never what it was done to.** The command, the file, the page and the words of a step are never read out of what T3 sends, so nothing can show them.
-- **A checklist's step is the agent's own words.** They're cut to one plain line of 80 letters, they decide nothing, and they're only in The Kitty Litter's window. No model, other thread, notification or file on your Mac gets them, and your phone doesn't yet say what a working thread is on at all.
+- **A checklist's step is the agent's own words.** They're cut to one plain line of 80 letters, they decide nothing, and they go only where that thread's replies already go: The Kitty Litter's window, and your phone only for a thread your phone opens. Any other row on your phone gets "Step 3 of 6" without the words, and no model, other thread, notification or file on your Mac gets them.
 - **It stays long enough to read.** Steps can come several times a second, so a line changes at most once every 10 seconds, then shows the newest. Only the next run starting changes it sooner, since what the last one was on is over. Each line has the same height, so nothing under it moves.
 - **How fresh it is.** A thread that has moved is read again about every 3 seconds while The Kitty Litter or your phone is open, and never otherwise. Besides the threads it shows, it reads only those with a working row in Activity, and keeps what they're on and none of their words.
 

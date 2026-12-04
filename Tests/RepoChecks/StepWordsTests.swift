@@ -1,7 +1,7 @@
 import XCTest
 
 final class StepWordsTests: XCTestCase {
-    private let mayShowThem: Set<String> = ["Sources/Shades/UI/IssueRowView.swift", "Sources/Shades/UI/ReplyBar.swift"]
+    private let mayShowThem: Set<String> = ["Sources/Shades/UI/IssueRowView.swift", "Sources/Shades/UI/ReplyBar.swift", "Sources/Shades/Phone/PhoneView.swift"]
     private let mayReadThem: Set<String> = ["Sources/ShadesCore/RunWork.swift", "Sources/ShadesT3/T3Steps.swift", "Sources/Shades/App/CatWords.swift"]
 
     func testAChecklistStepsWordsAreShownOnlyWhereItsThreadsRepliesAre() throws {

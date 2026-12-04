@@ -29,6 +29,7 @@ final class PhoneLink {
     var t3: String?
     var readPriorities: ([Kitten]) -> Priorities = { _ in Priorities() }
     var takesFiles: (MessageTarget) -> Bool = { $0.takesFiles }
+    var refreshEvery: TimeInterval = 60
     private var priorities = Priorities()
     private var prioritiesRead: Date?
     private let server = PhoneServer()
@@ -40,6 +41,7 @@ final class PhoneLink {
     private var watchers: [Watcher] = []
     private var book: ChannelBook?
     private var letting: Task<Void, Never>?
+    private var clock: Task<Void, Never>?
     private var files: [String: (file: Drop, at: Date)] = [:]
     private var plainWords = PlainWords()
     private static let filesKept = Drop.mostAtOnce
@@ -72,6 +74,8 @@ final class PhoneLink {
         files = [:]
         server.stop()
         watchers.forEach { $0.stream.close() }
+        clock?.cancel()
+        clock = nil
         letting?.cancel()
         forget()
     }
@@ -178,10 +182,13 @@ final class PhoneLink {
         book = hold()
         if let book { plainWords.readAhead(book) }
         watchers.append(watcher)
+        startClock()
         stream.onClose = { [weak self, weak watcher] in
             guard let self else { return }
             self.watchers.removeAll { $0 === watcher }
             guard self.watchers.isEmpty else { return }
+            self.clock?.cancel()
+            self.clock = nil
             self.letting = Task { [weak self, grace] in
                 try? await Task.sleep(nanoseconds: UInt64(grace * 1_000_000_000))
                 guard !Task.isCancelled, let self, self.watchers.isEmpty else { return }
@@ -190,6 +197,18 @@ final class PhoneLink {
         }
         if let book { show(book, to: watcher) }
         return .stream(stream)
+    }
+
+    private func startClock() {
+        guard clock == nil, refreshEvery > 0 else { return }
+        let every = UInt64(refreshEvery * 1_000_000_000)
+        clock = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: every)
+                guard !Task.isCancelled, let self, !self.watchers.isEmpty else { break }
+                if let book = self.book { self.watchers.forEach { self.show(book, to: $0) } }
+            }
+        }
     }
 
     private func forget() {
