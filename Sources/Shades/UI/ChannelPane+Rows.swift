@@ -77,10 +77,12 @@ extension ChannelPane {
         words[message.id] = laidOut
         let view = MessageRowView(message: message, look: look, words: laidOut)
         view.isExpanded = expanded.contains(message.id)
+        view.showsSpeaker = showsSpeaker(for: message, in: book)
         view.onCopy = { [weak self] in self?.onCopy?($0) }
         if message.canTryAgain { view.onTryAgain = { [weak self] in self?.onAction?(.tryAgain(message.exchangeID)) } }
         if message.reactions != nil { view.onReact = { [weak self] in self?.onAction?(.react(message.id, $0)) } }
         view.onShowPicture = { [weak self] in self?.ask(toShowPicture: $0) }
+        view.onInspectPicture = { [weak self] picture, name in self?.showLightbox(picture: picture, name: name) }
         view.onShowMore = { [weak self, weak view] in
             self?.expanded.insert(message.id)
             view?.isExpanded = true
@@ -88,6 +90,67 @@ extension ChannelPane {
             self?.attach()
         }
         return view
+    }
+
+    func primarySpeaker(in book: ChannelBook) -> Speaker? {
+        switch role {
+        case .place:
+            guard case .kitten(let id) = selection.channelID else { return nil }
+            return .kitten(id)
+        case .thread:
+            guard let thread = selection.thread else { return nil }
+            switch book.threads[thread]?.home {
+            case .kitten(let id): return .kitten(id)
+            case .shades: return .cat
+            case nil: return nil
+            }
+        }
+    }
+
+    func showsSpeaker(for message: ChannelMessage, in book: ChannelBook) -> Bool {
+        guard message.speaker != .you else { return false }
+        guard let primary = primarySpeaker(in: book) else { return true }
+        return message.speaker != primary
+    }
+
+    func updateConversationRows(in book: ChannelBook) {
+        let messages = views.compactMap { $0 as? MessageRowView }
+        for row in messages {
+            row.showsSpeaker = showsSpeaker(for: row.message, in: book)
+        }
+        let newestReply = messages.last { !$0.isYours }
+        let newestFinished = newestReply.flatMap { !$0.message.isStillGoing && !$0.message.isSending ? $0 : nil }
+        for row in messages {
+            row.isNewestFinishedReply = (row === newestFinished)
+        }
+    }
+
+    func updateIntro(in book: ChannelBook) {
+        guard followsLatest, first == 0, !(views.first is OlderRowView), !isLoneNote else {
+            intro?.removeFromSuperview()
+            intro = nil
+            introFrame = .zero
+            return
+        }
+        let title: String
+        let subtitle: String?
+        let look: ChannelSpeakerLook
+        if case .kitten(let id) = primarySpeaker(in: book) {
+            let kitten = book.statuses.first { $0.kitten.id == id }?.kitten
+            title = kitten?.name ?? book.name(of: Speaker.kitten(id))
+            subtitle = kitten.map { $0.covers.isEmpty ? $0.role : $0.covers }
+            look = ChannelSpeakerLook(.kitten(id), in: book)
+        } else {
+            title = CatWords.shades
+            subtitle = CatWords.shadesSubtitle
+            look = ChannelSpeakerLook(.cat, in: book)
+        }
+        let cleanSubtitle = subtitle?.isEmpty == false ? subtitle : nil
+        if let existing = intro, existing.title == title, existing.subtitle == cleanSubtitle, existing.look.jacket == look.jacket {
+            return
+        }
+        intro?.removeFromSuperview()
+        intro = ConversationIntroRow(title: title, subtitle: cleanSubtitle, look: look)
     }
 
     private func offerMarkUnread(on view: MessageRowView, _ message: ChannelMessage, in thread: String, of book: ChannelBook) {

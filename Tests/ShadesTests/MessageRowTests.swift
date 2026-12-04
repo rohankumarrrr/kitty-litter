@@ -102,17 +102,20 @@ final class MessageRowTests: XCTestCase {
         let wide = row(.kitten(steve.id))
         _ = try drawn(wide, width: 640)
         let toolbar = try XCTUnwrap(wide.toolbar)
-        XCTAssertEqual(toolbar.buttons.map { $0.accessibilityLabel() ?? "" }, [CatWords.react, "Reply", "Copy", CatWords.markUnread, CatWords.openInT3], "as Slack orders them, the most used first")
+        let col = ChannelRowView.column(in: 640)
+        XCTAssertEqual(toolbar.buttons.map { $0.accessibilityLabel() ?? "" }, ["Copy", CatWords.react, "Reply", CatWords.markUnread, CatWords.openInT3], "Copy first, then the message actions")
         for button in toolbar.buttons {
             XCTAssertFalse(button.isHidden)
             XCTAssertNotNil(button.symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }, "\(button.accessibilityLabel() ?? "") draws a symbol this Mac has")
             XCTAssertEqual(button.toolTip, button.accessibilityLabel(), "and says its name when you hover it")
         }
         XCTAssertTrue(toolbar.more.isHidden, "nothing to fold when it all fits")
-        XCTAssertLessThanOrEqual(toolbar.frame.maxX, 640 - ChannelRowView.margin, "at the row's right end")
+        XCTAssertGreaterThanOrEqual(toolbar.frame.minY, wide.bubble.maxY, "underneath the message, never above it")
+        XCTAssertGreaterThanOrEqual(toolbar.frame.minX, col.minX)
+        XCTAssertLessThanOrEqual(toolbar.frame.maxX, col.maxX)
 
         let narrow = row(.kitten(steve.id), notes: 2)
-        _ = try drawn(narrow, width: ChannelsView.threadWidths.lowerBound)
+        _ = try drawn(narrow, width: 160)
         let folded = try XCTUnwrap(narrow.toolbar)
         XCTAssertFalse(folded.more.isHidden, "what doesn't fit is under More")
         XCTAssertEqual(folded.more.toolTip, "More")
@@ -143,25 +146,27 @@ final class MessageRowTests: XCTestCase {
         XCTAssertFalse(first.canBecomeKeyView, "a message the arrow keys aren't on keeps Tab out")
     }
 
-    func testAHoveredMessageIsTintedAsSlackAndDiscordTintOne() throws {
+    func testHoveringRevealsTheActionRowWithoutTintingTheWholeRow() throws {
         let row = row(.kitten(steve.id))
         let (still, hovered) = try drawn(row, width: 640)
-        let side = NSPoint(x: 12, y: row.bounds.midY)
-        XCTAssertFalse(hasInk(still, in: NSRect(origin: side, size: NSSize(width: 1, height: 1))), "nothing behind it at rest")
-        let tint = try XCTUnwrap(hovered.colorAt(x: Int(side.x * 2), y: Int(side.y * 2))?.usingColorSpace(.sRGB))
-        let raised = Ink.hex(Opal.raised).usingColorSpace(.sRGB)!
-        XCTAssertEqual(tint.redComponent, raised.redComponent, accuracy: 0.02, "Opal's raised behind it while you point at it")
-        XCTAssertEqual(tint.blueComponent, raised.blueComponent, accuracy: 0.02)
+        let side = NSPoint(x: 8, y: row.bounds.midY)
+        XCTAssertFalse(hasInk(still, in: NSRect(origin: side, size: NSSize(width: 1, height: 1))), "nothing behind the margin at rest")
+        XCTAssertFalse(hasInk(hovered, in: NSRect(origin: side, size: NSSize(width: 1, height: 1))), "hovering never tints the full row")
+        let diff = try XCTUnwrap(changed(from: still, to: hovered))
+        let toolbar = try XCTUnwrap(row.toolbar?.frame)
+        XCTAssertTrue(diff.intersects(toolbar), "hovering reveals the action row below")
     }
 
-    func testAKittensBubbleIsDarkAndLitAtItsEdgeInItsColour() throws {
-        let row = row(.kitten(steve.id), text: "Moved the plans onto the new grid, and checked every width the site supports.")
-        let (still, _) = try drawn(row, width: 640)
-        let color = try XCTUnwrap(ChannelSpeakerLook.color(of: steve))
-        let body = try XCTUnwrap(still.colorAt(x: Int((row.bubble.minX + 16) * 2), y: Int((row.bubble.minY + 3) * 2))?.usingColorSpace(.sRGB))
-        XCTAssertLessThan(Opal.luminance(hex(body)), 0.02, "its body is black glass, not filled in its colour")
-        let edge = try XCTUnwrap(still.colorAt(x: Int(row.bubble.midX * 2), y: Int((row.bubble.maxY - 0.5) * 2))?.usingColorSpace(.sRGB))
-        XCTAssertLessThan(distance(hex(edge), color), distance(hex(edge), Opal.page), "its bottom edge is lit in its colour")
+    func testAKittensReplyIsBareProseAndYoursIsAQuietSelectedBubble() throws {
+        let reply = row(.kitten(steve.id), text: "Moved the plans onto the new grid, and checked every width the site supports.")
+        let (replyStill, _) = try drawn(reply, width: 640)
+        XCTAssertNil(reply.light, "no lit edge on a kitten's reply")
+        XCTAssertFalse(hasInk(replyStill, in: NSRect(x: reply.bubble.maxX - 3, y: reply.bubble.maxY - 3, width: 2, height: 2)), "no bubble fill behind bare kitten prose")
+
+        let yours = row(.you, text: "Check every width the site supports.")
+        let (yoursStill, _) = try drawn(yours, width: 640)
+        let corner = try XCTUnwrap(yoursStill.colorAt(x: Int((yours.bubble.minX + 6) * 2), y: Int((yours.bubble.maxY - 3) * 2))?.usingColorSpace(.sRGB))
+        XCTAssertLessThan(distance(hex(corner), Opal.selected), 12, "your bubble uses Opal's quiet selected fill")
     }
 
     func testEarlierNotesAreAWayToSeeThemInT3() throws {
@@ -174,13 +179,126 @@ final class MessageRowTests: XCTestCase {
         window.contentView?.addSubview(row)
         XCTAssertTrue(row.accessibilityLabel()?.contains(CatWords.earlierNotes(2)) == true, "VoiceOver hears them")
 
-        let before = TypeRole.label.words("\(steve.name)  ·  ", MessagesInk.soft).size().width
-        let point = row.convert(NSPoint(x: ChannelRowView.textLeft + before + 6, y: MessageRowView.pad + TypeRole.label.line / 2), to: nil)
+        let notes = try XCTUnwrap(row.notesFrame)
+        let point = row.convert(NSPoint(x: notes.midX, y: notes.midY), to: nil)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
             type == .leftMouseDown ? row.mouseDown(with: event) : row.mouseUp(with: event)
         }
         XCTAssertEqual(opened, 1, "pressing them opens the thread in T3, the only place they are")
+    }
+
+    func testNewestFinishedReplyKeepsItsActionRowVisibleWhileEarlierAndStreamingDoNot() throws {
+        let finished = row(.kitten(steve.id))
+        finished.isNewestFinishedReply = true
+        _ = finished.fit(width: 640)
+        XCTAssertEqual(finished.toolbar?.isShowing, true, "the newest finished reply keeps its actions visible")
+
+        let earlier = row(.kitten(steve.id))
+        _ = earlier.fit(width: 640)
+        XCTAssertNotEqual(earlier.toolbar?.isShowing, true, "earlier replies wait for hover or focus")
+
+        let thread = AgentThread(id: "t", title: "Work", projectTitle: "Steve", status: .running, model: "m", updatedAt: at, projectPath: steve.folder)
+        let book = ChannelBook.build(kittens: [steve], threads: [thread], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false)
+        let streaming = ChannelMessage(exchangeID: "e", kind: .reply, speaker: .kitten(steve.id), text: "Working on it", at: at, threadID: "t", threadTitle: "Work", isStillGoing: true)
+        let streamingRow = MessageRowView(message: streaming, look: ChannelSpeakerLook(.kitten(steve.id), in: book))
+        streamingRow.onCopy = { _ in }
+        streamingRow.isNewestFinishedReply = true
+        _ = streamingRow.fit(width: 640)
+        XCTAssertNotEqual(streamingRow.toolbar?.isShowing, true, "streaming replies reserve height without showing actions")
+    }
+
+    func testPressingAnImageTileOpensLightboxAndCloseOrEscapeDismissesIt() throws {
+        QuietFocus.fullKeyboardAccess = { true }
+        let frame = NSRect(x: 0, y: 0, width: 900, height: 640)
+        let window = KeyWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let view = ChannelsView(frame: frame)
+        window.contentView = view
+        let thread = AgentThread(id: "t", title: "Mockup", projectTitle: "Steve", status: .completed, model: "m", updatedAt: at, projectPath: steve.folder)
+        let exchange = Exchange(id: "e0", asker: .you, askedAt: at, ask: "Start", reply: "Ready.", repliedAt: at.addingTimeInterval(1))
+        let file = ChannelFile(name: "screen.jpg", thumbnail: DemoPicture.jpeg)
+        let sent = SentMessage(channel: .of(steve), message: ChannelMessage(exchangeID: "sent-1", kind: .ask, speaker: .you, text: "Check this", at: at.addingTimeInterval(2), threadID: "t", threadTitle: "Mockup", files: [file]), isReply: true)
+        let book = ChannelBook.build(kittens: [steve], threads: [thread], transcripts: ["t": [exchange]], isReading: false, unreadable: 0, cantReachT3: false, sent: [sent])
+        view.show(book)
+        view.select(.thread("t", in: .channel(.of(steve))))
+        view.layoutSubtreeIfNeeded()
+
+        let pane = view.threadPane
+        let messageRow = try XCTUnwrap(pane.shownMessageRows.first { $0.message.id == "sent-1:ask" })
+        let tile = try XCTUnwrap(messageRow.imageTiles.first, "attached image draws as an equal tile")
+        XCTAssertEqual(tile.frame.width, ImageTileButton.side, accuracy: 1)
+        XCTAssertEqual(tile.frame.height, ImageTileButton.side, accuracy: 1)
+        XCTAssertLessThan(tile.frame.maxY, messageRow.bubble.minY, "your attached tile sits above your words")
+
+        XCTAssertTrue(try Press.click(tile) === tile)
+        let lightbox = try XCTUnwrap(pane.lightbox, "clicking the tile opens the lightbox")
+        XCTAssertTrue(try Press.click(lightbox.closeButton) === lightbox.closeButton)
+        XCTAssertNil(pane.lightbox, "clicking Close dismisses the lightbox")
+
+        try Press.key(" ", keyCode: 49, on: tile)
+        XCTAssertNotNil(pane.lightbox, "Space on the image tile opens the lightbox")
+        pane.cancelOperation(nil)
+        XCTAssertNil(pane.lightbox, "Escape dismisses the lightbox")
+
+        XCTAssertTrue(try Press.click(tile) === tile)
+        let reopened = try XCTUnwrap(pane.lightbox)
+        let scrim = reopened.convert(NSPoint(x: 4, y: 4), to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: scrim, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            type == .leftMouseDown ? reopened.mouseDown(with: event) : reopened.mouseUp(with: event)
+        }
+        XCTAssertNil(pane.lightbox, "clicking the scrim outside the image dismisses the lightbox")
+    }
+
+    func testConversationIntroShowsOnlyWhenOldestPageIsLoaded() throws {
+        let frame = NSRect(x: 0, y: 0, width: 900, height: 640)
+        let window = KeyWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let view = ChannelsView(frame: frame)
+        window.contentView = view
+        let thread = AgentThread(id: "t", title: "Work", projectTitle: "Steve", status: .completed, model: "m", updatedAt: at, projectPath: steve.folder)
+        let short = [Exchange(id: "e0", asker: .you, askedAt: at, ask: "Hi", reply: "Hey", repliedAt: at.addingTimeInterval(1))]
+        view.show(ChannelBook.build(kittens: [steve], threads: [thread], transcripts: ["t": short], isReading: false, unreadable: 0, cantReachT3: false))
+        view.select(.channel(.of(steve)))
+        view.layoutSubtreeIfNeeded()
+        XCTAssertNotNil(view.pane.intro, "intro sits at the top when the oldest page is loaded")
+
+        let many = (0..<80).map { index in
+            Exchange(id: "e\(index)", asker: .you, askedAt: at.addingTimeInterval(Double(index) * 60), ask: "Ask \(index)", reply: "Reply \(index)", repliedAt: at.addingTimeInterval(Double(index) * 60 + 1))
+        }
+        let manyThreads = (0..<80).map { index in
+            AgentThread(id: "t\(index)", title: "Work \(index)", projectTitle: "Steve", status: .completed, model: "m", updatedAt: at.addingTimeInterval(Double(index) * 60), projectPath: steve.folder)
+        }
+        let transcripts = Dictionary(uniqueKeysWithValues: zip(manyThreads, many).map { ($0.id, [$1]) })
+        view.show(ChannelBook.build(kittens: [steve], threads: manyThreads, transcripts: transcripts, isReading: false, unreadable: 0, cantReachT3: false))
+        view.select(.channel(.of(steve)))
+        view.layoutSubtreeIfNeeded()
+        XCTAssertNil(view.pane.intro, "no intro while older messages are still unloaded")
+    }
+
+    func testSpeakerHeaderShowsInMultiKittenPlacesAndHidesInSingleKittenThreads() throws {
+        let frame = NSRect(x: 0, y: 0, width: 900, height: 640)
+        let window = KeyWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let view = ChannelsView(frame: frame)
+        window.contentView = view
+        let thread = AgentThread(id: "t", title: "Work", projectTitle: "Steve", status: .completed, model: "m", updatedAt: at, projectPath: steve.folder)
+        let said = Exchange(id: "e0", asker: .you, askedAt: at, ask: "Hi", reply: "Hey", repliedAt: at.addingTimeInterval(1))
+        let cat = AgentThread(id: "c", title: "Talk", projectTitle: "Shades", status: .completed, model: "m", updatedAt: at, projectPath: KittenBoard.shades.folder)
+        let catSaid = Exchange(id: "c0", asker: .you, askedAt: at, ask: nil, reply: "Meow", repliedAt: at.addingTimeInterval(1))
+        let book = ChannelBook.build(kittens: [steve], threads: [thread, cat], transcripts: ["t": [said], "c": [catSaid]], isReading: false, unreadable: 0, cantReachT3: false, withShades: ["c"])
+        view.show(book)
+
+        view.select(.thread("t", in: .channel(.of(steve))))
+        view.layoutSubtreeIfNeeded()
+        let single = try XCTUnwrap(view.threadPane.shownMessageRows.first { $0.message.id == "e0:reply" })
+        XCTAssertFalse(single.showsSpeaker, "single-kitten thread omits avatar and name over each reply")
+
+        view.select(.channel(.shades))
+        view.layoutSubtreeIfNeeded()
+        let multi = try XCTUnwrap(view.pane.shownMessageRows.first { $0.message.id == "c0:reply" })
+        XCTAssertTrue(multi.showsSpeaker, "multi-kitten place shows speaker avatar and name")
     }
 
     private func hex(_ color: NSColor) -> UInt32 {

@@ -31,6 +31,7 @@ extension ChannelPane {
     @objc func scrolled(_ notification: Notification) {
         attach()
         pageIfNeeded()
+        if let book { fadeSeenNewLine(in: book) }
         showJump()
     }
 

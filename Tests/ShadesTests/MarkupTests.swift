@@ -186,4 +186,25 @@ final class MarkupTests: XCTestCase {
         let font = try XCTUnwrap(text.attribute(.font, at: code.location, effectiveRange: nil) as? NSFont)
         XCTAssertTrue(font.isFixedPitch)
     }
+
+    func testHeadingsAndCodeLanguageComeThroughInMarkupAndMacMarkdown() throws {
+        let source = "# One\n\n## Two\n\n### Three\n\n```swift\nlet n = 1\n```"
+        let markup = Markup(source)
+        XCTAssertEqual(markup.blocks.map(\.kind), [.heading, .heading, .heading, .code])
+        XCTAssertEqual(markup.blocks[0].level, 1)
+        XCTAssertEqual(markup.blocks[1].level, 2)
+        XCTAssertEqual(markup.blocks[2].level, 3)
+        XCTAssertEqual(markup.blocks[3].language, "swift")
+
+        let text = ChannelMarkdown.attributed(markup, as: .reply)
+        let string = text.string as NSString
+        let h1 = try XCTUnwrap(text.attribute(.font, at: string.range(of: "One").location, effectiveRange: nil) as? NSFont)
+        let h2 = try XCTUnwrap(text.attribute(.font, at: string.range(of: "Two").location, effectiveRange: nil) as? NSFont)
+        let h3 = try XCTUnwrap(text.attribute(.font, at: string.range(of: "Three").location, effectiveRange: nil) as? NSFont)
+        XCTAssertGreaterThan(h1.pointSize, h2.pointSize)
+        XCTAssertGreaterThan(h2.pointSize, h3.pointSize)
+
+        let code = try XCTUnwrap(text.attribute(.channelCode, at: string.range(of: "let n = 1").location, effectiveRange: nil) as? ChannelCode)
+        XCTAssertEqual(code.language, "swift")
+    }
 }

@@ -3,20 +3,20 @@ import ShadesCore
 
 final class MessageRowView: ChannelRowView {
     private static let clampedLines = 30
-    static let pad = Opal.Space.tight
-    private static var headHeight: CGFloat { TypeRole.caption.line + Opal.Space.hair }
-    private static var contextHeight: CGFloat { TypeRole.caption.line }
+    private static let minWidth: CGFloat = 60
+    static let pad = Opal.Space.small
     private static let insetX = Opal.Space.medium
     private static let insetY = Opal.Space.small
     private static let gap = Opal.Space.tight
-    private static let widest: CGFloat = 0.7
+    private static let replyToolbarGap = Opal.Space.medium
+    private static let widestYou: CGFloat = 0.8
     static let stillGoingAlpha = 0.55
-    private static let pictureSide: CGFloat = 180
-    private static let tileSide: CGFloat = 110
-    private static let fileHeight: CGFloat = 36
-    private static let fileGap = Opal.Space.tight
-    private static let toolbarGap = Opal.Space.small
-    private static let chipHeight: CGFloat = 22
+    private static let speakerCatSide = Opal.Space.row
+    private static let docTileWidth: CGFloat = 176
+    private static let docTileHeight: CGFloat = ImageTileButton.side
+    private static let fileGap = Opal.Space.small
+    private static let chipHeight = Opal.Space.row
+    private static var contextHeight: CGFloat { TypeRole.caption.line }
 
     var onOpen: (() -> Void)?
     var onReply: (() -> Void)?
@@ -25,12 +25,26 @@ final class MessageRowView: ChannelRowView {
     var onTryAgain: (() -> Void)?
     var onReact: ((Reaction) -> Void)?
     var onShowPicture: ((URL) -> Void)?
+    var onInspectPicture: ((NSImage, String) -> Void)?
     var onPress: (() -> Void)?
     var onMarkUnread: (() -> Void)?
     var onMarkRead: (() -> Void)?
     var isExpanded = false
     var drawsQuickly = false {
         didSet { if drawsQuickly != oldValue { needsDisplay = true } }
+    }
+    var showsSpeaker = false {
+        didSet {
+            guard showsSpeaker != oldValue else { return }
+            fitted = nil
+            needsDisplay = true
+        }
+    }
+    var isNewestFinishedReply = false {
+        didSet {
+            guard isNewestFinishedReply != oldValue else { return }
+            updatePersistentToolbar()
+        }
     }
     var replyBar: ReplyBar? { didSet { fitted = nil } }
     var context: String? { didSet { fitted = nil } }
@@ -47,16 +61,21 @@ final class MessageRowView: ChannelRowView {
     private var reactionChips: [QuietButton] = []
     private var addReaction: QuietButton?
     private(set) var codeButtons: [QuietButton] = []
+    private(set) var imageTiles: [ImageTileButton] = []
     private(set) var bubble = NSRect.zero
+    private var wordsOrigin = NSPoint.zero
     private var fileFrames: [NSRect] = []
     private lazy var pictures: [NSImage?] = message.files.map { $0.thumbnail.flatMap(NSImage.init(data:)) }
+    private var tileButtons: [Int: ImageTileButton] = [:]
     private var webButtons: [Int: QuietButton] = [:]
     var webPictures: [URL] { message.files.compactMap { $0.thumbnail == nil ? $0.source?.webAddress : nil } }
     private var failureTop: CGFloat = 0
-    private var replyBarFrame = NSRect.zero
-    private var notesFrame: NSRect?
-    private var headTop: CGFloat { context == nil ? Self.pad : Self.pad + Self.contextHeight }
-    private var fitted: (width: CGFloat, isExpanded: Bool, height: CGFloat)?
+    private(set) var replyBarFrame = NSRect.zero
+    private(set) var notesFrame: NSRect?
+    private var speakerTop: CGFloat = 0
+    private var speakerHeight: CGFloat = 0
+    private var toolbarTop: CGFloat = 0
+    private var fitted: (width: CGFloat, isExpanded: Bool, showsSpeaker: Bool, height: CGFloat)?
 
     init(message: ChannelMessage, look: ChannelSpeakerLook, words laidOut: MessageWords? = nil) {
         self.message = message
@@ -107,19 +126,23 @@ final class MessageRowView: ChannelRowView {
     var isCut: Bool { words?.isCut ?? false }
     var isYours: Bool { look.isYou }
     var fill: NSColor { look.bubbleFill }
-    var light: Opal.Light? { look.light }
+    var light: Opal.Light? { nil }
 
     func pressShowMore() { onShowMore?() }
 
     private var time: String { message.isSending ? CatWords.sending : message.at.formatted(date: .omitted, time: .shortened) }
 
-    private func end(in width: CGFloat) -> CGFloat {
-        width - (look.picture == nil ? Self.margin : Self.textLeft)
+    private var keepsToolbarVisible: Bool {
+        isNewestFinishedReply && !look.isYou && !message.isStillGoing && !message.isSending
     }
 
-    private func frame(of replyBar: ReplyBar, top: CGFloat, width: CGFloat) -> NSRect {
-        let barWidth = min(replyBar.width(now: Date()), width - Self.textLeft - Self.margin)
-        return NSRect(x: look.isYou ? end(in: width) - barWidth : Self.textLeft - Opal.Space.tight, y: top, width: barWidth, height: ReplyBar.height)
+    private var hasSpeakerHeader: Bool {
+        !look.isYou && (showsSpeaker || message.earlierNotes > 0)
+    }
+
+    private func frame(of replyBar: ReplyBar, top: CGFloat, in col: NSRect) -> NSRect {
+        let barWidth = min(replyBar.width(now: Date()), col.width)
+        return NSRect(x: look.isYou ? col.maxX - barWidth : col.minX - Opal.Space.tight, y: top, width: barWidth, height: ReplyBar.height)
     }
 
     private func copyPressed() {
@@ -144,9 +167,9 @@ final class MessageRowView: ChannelRowView {
 
     private var toolbarActions: [(name: String, symbol: String, run: () -> Void)] {
         let all: [(name: String, symbol: String, run: (() -> Void)?)] = [
+            ("Copy", "doc.on.doc", message.text == nil ? nil : { [weak self] in self?.copyPressed() }),
             (CatWords.react, "face.smiling", onReact == nil ? nil : { [weak self] in self?.showReactions(from: self?.toolbar?.button(CatWords.react)) }),
             ("Reply", "text.bubble", onReply),
-            ("Copy", "doc.on.doc", message.text == nil ? nil : { [weak self] in self?.copyPressed() }),
             (CatWords.markUnread, "envelope.badge", onMarkUnread),
             (CatWords.openInT3, "arrow.up.forward.app", onOpen),
         ]
@@ -165,6 +188,12 @@ final class MessageRowView: ChannelRowView {
         needsDisplay = true
     }
 
+    private func updatePersistentToolbar() {
+        if keepsToolbarVisible { makeToolbar() }
+        placeToolbar(width: bounds.width)
+        showToolbar()
+    }
+
     private func makeToolbar() {
         guard toolbar == nil else { return }
         let actions = toolbarActions
@@ -180,8 +209,12 @@ final class MessageRowView: ChannelRowView {
     private func showToolbar() {
         guard let toolbar else { return }
         let focused = toolbar.hasFocus || (window?.firstResponder as? NSView)?.isDescendant(of: self) == true
+        let active = hovering || showsRing || focused
         if focused, !toolbar.isShowing { toolbar.scrollToVisible(toolbar.bounds) }
-        toolbar.isShowing = hovering || showsRing || focused
+        toolbar.time = time
+        toolbar.timeAtEnd = keepsToolbarVisible
+        toolbar.showsTime = active
+        toolbar.isShowing = keepsToolbarVisible || active
     }
 
     private func pressMore() {
@@ -230,92 +263,146 @@ final class MessageRowView: ChannelRowView {
                 self?.onCopy?(block.code)
                 button.map(Self.showCopied)
             }
-            button.frame.origin = NSPoint(x: bubble.minX + Self.insetX + block.frame.maxX - button.frame.width, y: bubble.minY + Self.insetY + block.frame.minY + (ChannelMarkdown.copyRoom - button.frame.height) / 2 + 1)
+            button.frame.origin = NSPoint(
+                x: wordsOrigin.x + block.frame.maxX - Opal.Space.small - button.frame.width,
+                y: wordsOrigin.y + block.frame.minY + ((ChannelMarkdown.codeHeaderHeight - button.frame.height) / 2).rounded()
+            )
         }
     }
 
     private func placeToolbar(width: CGFloat) {
-        guard let toolbar else { return }
-        let head = head(width: width).frame
-        let (left, right) = look.isYou ? (Self.textLeft, head.minX - Self.toolbarGap) : (head.maxX + Self.toolbarGap, width - Self.margin)
-        toolbar.fit(room: right - left)
-        toolbar.frame.origin = NSPoint(x: right - toolbar.frame.width, y: max(headTop + Self.headHeight + Self.insetY - MessageToolbar.height, context == nil ? 0 : headTop))
+        guard let toolbar, width > 0 else { return }
+        let col = Self.column(in: width)
+        toolbar.time = time
+        toolbar.timeAtEnd = keepsToolbarVisible
+        toolbar.fit(room: col.width)
+        let x = look.isYou ? col.maxX - toolbar.frame.width : col.minX
+        toolbar.frame.origin = NSPoint(x: x, y: toolbarTop)
     }
 
     override func fit(width: CGFloat) -> CGFloat {
-        if let fitted, fitted.width == width, fitted.isExpanded == isExpanded { return fitted.height }
-        let room = max(min(width * Self.widest, width - Self.textLeft - Self.margin) - Self.insetX * 2, 60)
-        var bottom = headTop + Self.headHeight
-        let right = end(in: width)
-        if let words {
-            words.fit(width: room, maxLines: isExpanded ? nil : Self.clampedLines)
-            let size = NSSize(width: words.width + Self.insetX * 2, height: words.height + Self.insetY * 2)
-            let left = look.isYou ? right - size.width : Self.textLeft
-            bubble = NSRect(origin: NSPoint(x: left, y: bottom), size: size)
-            words.place(at: NSPoint(x: bubble.minX + Self.insetX, y: bubble.minY + Self.insetY), in: self)
-            bottom = bubble.maxY
-        } else {
-            bubble = NSRect(x: look.isYou ? right : Self.textLeft, y: bottom, width: 0, height: 0)
+        if let fitted, fitted.width == width, fitted.isExpanded == isExpanded, fitted.showsSpeaker == showsSpeaker {
+            return fitted.height
         }
-        layOutFiles(top: bottom + (words == nil ? 0 : Self.gap), room: room + Self.insetX * 2, right: right)
-        if let lowest = fileFrames.map(\.maxY).max() { bottom = lowest }
+        let col = Self.column(in: width)
+        var bottom = Self.pad
+        if context != nil { bottom += Self.contextHeight + Self.gap }
+        speakerTop = bottom
+        if hasSpeakerHeader {
+            speakerHeight = showsSpeaker ? max(Self.speakerCatSide, TypeRole.label.line) : TypeRole.label.line
+            bottom += speakerHeight + (showsSpeaker ? Opal.Space.snug : Self.gap)
+        } else {
+            speakerHeight = 0
+        }
+
+        if look.isYou {
+            layOutFiles(top: bottom, room: col.width, left: col.minX, right: col.maxX)
+            if let lowest = fileFrames.map(\.maxY).max() {
+                bottom = lowest + (words == nil ? 0 : Opal.Space.small)
+            }
+            if let words {
+                let widest = max(floor(col.width * Self.widestYou), Self.minWidth)
+                let room = max(widest - Self.insetX * 2, Self.minWidth)
+                words.fit(width: room, maxLines: isExpanded ? nil : Self.clampedLines)
+                let size = NSSize(width: words.width + Self.insetX * 2, height: words.height + Self.insetY * 2)
+                bubble = NSRect(origin: NSPoint(x: col.maxX - size.width, y: bottom), size: size)
+                wordsOrigin = NSPoint(x: bubble.minX + Self.insetX, y: bubble.minY + Self.insetY)
+                words.place(at: wordsOrigin, in: self)
+                bottom = bubble.maxY
+            } else {
+                bubble = NSRect(x: col.maxX, y: bottom, width: 0, height: 0)
+                wordsOrigin = bubble.origin
+            }
+        } else {
+            if let words {
+                words.fit(width: col.width, maxLines: isExpanded ? nil : Self.clampedLines)
+                bubble = NSRect(x: col.minX, y: bottom, width: words.width, height: words.height)
+                wordsOrigin = bubble.origin
+                words.place(at: wordsOrigin, in: self)
+                bottom = bubble.maxY
+            } else {
+                bubble = NSRect(x: col.minX, y: bottom, width: 0, height: 0)
+                wordsOrigin = bubble.origin
+            }
+            layOutFiles(top: bottom + (words == nil ? 0 : Opal.Space.small), room: col.width, left: col.minX, right: col.maxX)
+            if let lowest = fileFrames.map(\.maxY).max() { bottom = lowest }
+        }
+
+        var hadExtrasBelowBody = false
         if let failure {
-            failure.fit(width: room + Self.insetX * 2)
+            let room = look.isYou ? max(floor(col.width * Self.widestYou), Self.minWidth) : col.width
+            failure.fit(width: room)
             failureTop = bottom + (words == nil ? 0 : Self.gap)
-            failure.place(at: NSPoint(x: look.isYou ? bubble.maxX - failure.width : bubble.minX, y: failureTop), in: self)
+            failure.place(at: NSPoint(x: look.isYou ? col.maxX - failure.width : col.minX, y: failureTop), in: self)
             bottom = failureTop + failure.height
+            hadExtrasBelowBody = true
         }
         if onTryAgain != nil {
             let tryAgain = tryAgain ?? QuietButton("Try again", style: .text, size: .small) { [weak self] in self?.onTryAgain?() }
             if tryAgain.superview == nil { addSubview(tryAgain) }
             self.tryAgain = tryAgain
-            tryAgain.frame.origin = NSPoint(x: look.isYou ? bubble.maxX - tryAgain.frame.width + Opal.Space.small : bubble.minX - Opal.Space.small, y: bottom + Opal.Space.hair)
+            tryAgain.frame.origin = NSPoint(x: look.isYou ? col.maxX - tryAgain.frame.width + Opal.Space.small : col.minX - Opal.Space.small, y: bottom + Opal.Space.hair)
             bottom += tryAgain.frame.height + Opal.Space.hair
+            hadExtrasBelowBody = true
         }
         showMore?.isHidden = !isCut
         if isCut {
             let showMore = showMore ?? QuietButton("Show more", style: .text, size: .small) { [weak self] in self?.onShowMore?() }
             if showMore.superview == nil { addSubview(showMore) }
             self.showMore = showMore
-            showMore.frame.origin = NSPoint(x: look.isYou ? bubble.maxX - showMore.frame.width + Opal.Space.small : bubble.minX - Opal.Space.small, y: bottom + Opal.Space.hair)
+            showMore.frame.origin = NSPoint(x: look.isYou ? col.maxX - showMore.frame.width + Opal.Space.small : col.minX - Opal.Space.small, y: bottom + Opal.Space.hair)
             bottom += showMore.frame.height + Opal.Space.hair
+            hadExtrasBelowBody = true
         }
-        bottom = placeReactions(below: bottom, right: right)
+        let beforeReactions = bottom
+        bottom = placeReactions(below: bottom, left: col.minX, right: col.maxX)
+        if bottom > beforeReactions { hadExtrasBelowBody = true }
         if let replyBar, !replyBar.isEmpty {
-            replyBarFrame = frame(of: replyBar, top: bottom + Opal.Space.hair, width: width)
+            replyBarFrame = frame(of: replyBar, top: bottom + Opal.Space.tight, in: col)
             bottom = replyBarFrame.maxY
+            hadExtrasBelowBody = true
         } else {
             replyBarFrame = .zero
         }
+
+        let actionGap = (look.isYou || hadExtrasBelowBody) ? Self.gap : Self.replyToolbarGap
+        toolbarTop = bottom + actionGap
+        if keepsToolbarVisible { makeToolbar() }
         placeToolbar(width: width)
+        showToolbar()
         placeCodeButtons()
         placeNotes(width: width)
-        let height = max(bottom + Self.pad, look.hasCat || look.picture != nil ? headTop + Self.pad + Self.headHeight + Self.catSide : 0)
-        fitted = (width, isExpanded, height)
+        let height = toolbarTop + MessageToolbar.height + Self.pad
+        fitted = (width, isExpanded, showsSpeaker, height)
         return height
     }
 
-    private func placeReactions(below top: CGFloat, right: CGFloat) -> CGFloat {
+    private func placeReactions(below top: CGFloat, left: CGFloat, right: CGFloat) -> CGFloat {
         let reactions = message.reactions ?? []
         guard !reactions.isEmpty else { return top }
         if reactionChips.isEmpty {
             reactionChips = reactions.map { reaction in
-                let chip = QuietButton(reaction.emoji, style: .plain, size: .small) { [weak self] in self?.onReact?(reaction) }
+                let chip = QuietButton(reaction.emoji, style: .outlined, size: .tiny) { [weak self] in self?.onReact?(reaction) }
+                chip.isRound = true
                 chip.isArmed = onReact != nil
-                chip.setFrameSize(NSSize(width: chip.frame.width - Opal.Space.tight, height: Self.chipHeight))
+                chip.setFrameSize(NSSize(width: chip.frame.width, height: Self.chipHeight))
                 addSubview(chip)
                 return chip
             }
             if onReact != nil {
-                let add = MessageToolbar.button(CatWords.react, symbol: "face.smiling", style: .plain)
-                add.setFrameSize(NSSize(width: reactionChips[0].frame.width, height: Self.chipHeight))
+                let add = QuietButton(CatWords.react, style: .outlined, size: .iconTiny)
+                add.symbol = "face.smiling"
+                add.toolTip = CatWords.react
+                add.isRound = true
+                add.setFrameSize(NSSize(width: max(reactionChips[0].frame.width, Self.chipHeight), height: Self.chipHeight))
                 add.onPress = { [weak self, weak add] in self?.showReactions(from: add) }
                 addSubview(add)
                 addReaction = add
             }
         }
         let chips = reactionChips + [addReaction].compactMap { $0 }
-        var x = look.isYou ? right - chips.reduce(0) { $0 + $1.frame.width + Self.gap } + Self.gap : bubble.minX
+        let total = chips.reduce(0) { $0 + $1.frame.width } + Self.gap * CGFloat(max(chips.count - 1, 0))
+        var x = look.isYou ? right - total : left
         for chip in chips {
             chip.frame.origin = NSPoint(x: x, y: top + Self.gap)
             x += chip.frame.width + Self.gap
@@ -332,38 +419,31 @@ final class MessageRowView: ChannelRowView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let ground = isFound ? MessagesInk.accent.withAlphaComponent(0.16) : highlight
+        let col = Self.column(in: bounds.width)
+        let ground: NSColor? = isFound ? MessagesInk.accent.withAlphaComponent(0.16) : isPressed ? MessagesInk.press : nil
         if let ground {
             ground.setFill()
-            NSBezierPath(bounds.insetBy(dx: Self.edge.width, dy: Self.edge.height), .control).fill()
+            NSBezierPath(NSRect(x: col.minX - Opal.Space.small, y: Self.edge.height, width: col.width + Opal.Space.small * 2, height: max(bounds.height - Self.edge.height * 2, 0)), .control).fill()
         }
         if let context {
             TypeRole.caption.words(context, hovering && onPress != nil ? MessagesInk.text : MessagesInk.soft, align: look.isYou ? .right : .left, cut: .byTruncatingTail)
-                .draw(in: NSRect(x: Self.textLeft, y: Self.pad, width: max((look.isYou ? end(in: bounds.width) : bounds.width - Self.margin) - Self.textLeft, 60), height: TypeRole.caption.line))
+                .draw(in: NSRect(x: col.minX, y: Self.pad, width: col.width, height: Self.contextHeight))
+        }
+        if hasSpeakerHeader { drawSpeakerHeader(in: col) }
+        if look.isYou, bubble.height > 0 { drawYourBubble() }
+        for (index, frame) in fileFrames.enumerated() where webButtons[index] == nil && tileButtons[index] == nil {
+            drawDocTile(message.files[index], in: frame)
         }
         if let replyBar, replyBarFrame.width > 0 {
-            let place = replyBar.isGoing ? frame(of: replyBar, top: replyBarFrame.minY, width: bounds.width) : replyBarFrame
+            let place = replyBar.isGoing ? frame(of: replyBar, top: replyBarFrame.minY, in: col) : replyBarFrame
             replyBar.draw(in: place, on: self, hovering: hovering && onPress != nil, now: Date())
         }
-        let top = max(headTop + Self.headHeight, bubble.maxY - Self.catSide)
-        if look.hasCat {
-            let cat = NSRect(x: Self.catLeft, y: top, width: Self.catSide, height: Self.catSide)
-            if let light = look.light {
-                Opal.tile(in: cat, light: light)
-                CatStamp.draw(CatPose(frame: .sit), jacket: look.jacket, in: cat.insetBy(dx: Opal.Space.tight, dy: Opal.Space.tight), on: self)
-            } else {
-                CatStamp.draw(CatPose(frame: .sit), jacket: look.jacket, in: cat, on: self)
-            }
-        } else if let picture = look.picture {
-            PictureStamp.draw(picture, in: NSRect(x: bounds.width - Self.catLeft - Self.catSide, y: top, width: Self.catSide, height: Self.catSide))
+        if showsRing {
+            QuietFocus.ring(NSRect(x: col.minX - Opal.Space.small, y: Self.edge.height, width: col.width + Opal.Space.small * 2, height: max(bounds.height - Self.edge.height * 2, 0)), .control)
         }
-        drawHead()
-        if bubble.height > 0 { drawBubble() }
-        for (index, frame) in fileFrames.enumerated() where webButtons[index] == nil { drawFile(message.files[index], picture: pictures[index], in: frame) }
-        drawFocus()
     }
 
-    private func drawBubble() {
+    private func drawYourBubble() {
         let context = NSGraphicsContext.current?.cgContext
         let isFaded = message.isStillGoing || message.isSending
         if isFaded {
@@ -371,35 +451,29 @@ final class MessageRowView: ChannelRowView {
             context?.setAlpha(Self.stillGoingAlpha)
             context?.beginTransparencyLayer(auxiliaryInfo: nil)
         }
-        if drawsQuickly, look.light != nil {
-            Opal.quickCard(in: bubble)
-        } else if let light = look.light {
-            Opal.card(in: bubble, light: light)
-        } else {
-            fill.setFill()
-            NSBezierPath(bubble, .card).fill()
-        }
+        fill.setFill()
+        NSBezierPath(bubble, .card).fill()
         if isFaded {
             context?.endTransparencyLayer()
             context?.restoreGState()
         }
     }
 
-    private static let fileMark = NSRect(x: Opal.Space.cozy, y: 0, width: Icon.standard.rawValue, height: fileHeight)
-
-    private static func fileWidth(_ name: String) -> CGFloat {
-        fileMark.maxX + Opal.Space.small + ceil(TypeRole.body.words(name, MessagesInk.text).size().width) + Opal.Space.medium
-    }
-
-    private func layOutFiles(top: CGFloat, room: CGFloat, right: CGFloat) {
-        let several = pictures.compactMap { $0 }.count > 1
+    private func layOutFiles(top: CGFloat, room: CGFloat, left: CGFloat, right: CGFloat) {
         var lines: [[(index: Int, size: NSSize)]] = []
         var lineWidth: CGFloat = 0
+        imageTiles = []
         for (index, file) in message.files.enumerated() {
-            var size = NSSize(width: min(Self.fileWidth(file.name), room), height: Self.fileHeight)
+            let size: NSSize
             if let picture = pictures[index], picture.size.width > 0, picture.size.height > 0 {
-                let scale = min(Self.pictureSide / picture.size.width, Self.pictureSide / picture.size.height)
-                size = several ? NSSize(width: Self.tileSide, height: Self.tileSide) : NSSize(width: floor(picture.size.width * scale), height: floor(picture.size.height * scale))
+                let side = min(ImageTileButton.side, room)
+                let tile = tileButtons[index] ?? ImageTileButton(picture: picture, name: file.name) { [weak self] in
+                    self?.onInspectPicture?(picture, file.name)
+                }
+                if tile.superview == nil { addSubview(tile) }
+                tileButtons[index] = tile
+                imageTiles.append(tile)
+                size = NSSize(width: side, height: side)
             } else if let link = file.source?.webAddress {
                 let button = webButtons[index] ?? QuietButton(file.couldntShow ? "\(file.name) · \(CatWords.couldntShow)" : "🖼 \(CatWords.pictureFrom(link.host ?? ""))", size: .small) { [weak self] in
                     self?.onShowPicture?(link)
@@ -407,6 +481,8 @@ final class MessageRowView: ChannelRowView {
                 if button.superview == nil { addSubview(button) }
                 webButtons[index] = button
                 size = NSSize(width: min(button.frame.width, room), height: button.frame.height)
+            } else {
+                size = NSSize(width: min(Self.docTileWidth, room), height: Self.docTileHeight)
             }
             if lines.isEmpty || lineWidth + Self.fileGap + size.width > room {
                 lines.append([])
@@ -419,81 +495,63 @@ final class MessageRowView: ChannelRowView {
         var y = top
         for line in lines {
             let width = line.map(\.size.width).reduce(0, +) + Self.fileGap * CGFloat(line.count - 1)
-            var x = look.isYou ? right - width : Self.textLeft
+            var x = look.isYou ? right - width : left
             for (index, size) in line {
-                fileFrames[index] = NSRect(x: x, y: y, width: size.width, height: size.height)
-                webButtons[index]?.frame = fileFrames[index]
+                let frame = NSRect(x: x, y: y, width: size.width, height: size.height)
+                fileFrames[index] = frame
+                tileButtons[index]?.frame = frame
+                webButtons[index]?.frame = frame
                 x += size.width + Self.fileGap
             }
             y += (line.map(\.size.height).max() ?? 0) + Self.fileGap
         }
     }
 
-    private func drawFile(_ file: ChannelFile, picture: NSImage?, in fileFrame: NSRect) {
-        if let picture {
-            NSGraphicsContext.saveGraphicsState()
-            NSBezierPath(fileFrame, .group).addClip()
-            let size = picture.size
-            let fill = max(fileFrame.width / max(size.width, 1), fileFrame.height / max(size.height, 1))
-            let cut = NSSize(width: fileFrame.width / fill, height: fileFrame.height / fill)
-            let from = NSRect(x: (size.width - cut.width) / 2, y: (size.height - cut.height) / 2, width: cut.width, height: cut.height)
-            picture.draw(in: fileFrame, from: from, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-            NSGraphicsContext.restoreGraphicsState()
-            return
-        }
-        Opal.surface(fileFrame, .group, fill: MessagesInk.hover, edge: MessagesInk.line)
-        Icon.standard.draw(file.source == nil ? "doc" : "photo", MessagesInk.soft, in: Self.fileMark.offsetBy(dx: fileFrame.minX, dy: fileFrame.minY))
-        let left = Self.fileMark.maxX + Opal.Space.small
-        TypeRole.body.words(file.name, MessagesInk.text, cut: .byTruncatingMiddle)
-            .draw(in: NSRect(x: fileFrame.minX + left, y: fileFrame.midY - TypeRole.body.line / 2, width: fileFrame.width - left - Opal.Space.small, height: TypeRole.body.line))
+    private func drawDocTile(_ file: ChannelFile, in fileFrame: NSRect) {
+        Opal.surface(fileFrame, .card, fill: MessagesInk.raised, edge: MessagesInk.line)
+        let pad = Opal.Space.medium
+        let glyph = NSRect(x: fileFrame.minX + pad, y: fileFrame.minY + pad, width: Opal.Space.row, height: Opal.Space.row)
+        Icon.strip.draw(file.source == nil ? "doc" : "photo", MessagesInk.soft, in: glyph)
+        let nameWidth = max(fileFrame.width - pad * 2, Opal.Space.large)
+        let label = TypeRole.name.words(file.name, MessagesInk.text, cut: .byTruncatingMiddle)
+        let nameRect = NSRect(x: fileFrame.minX + pad, y: fileFrame.maxY - pad - TypeRole.name.line * 2, width: nameWidth, height: TypeRole.name.line * 2)
+        label.draw(with: nameRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }
 
-    private func head(width: CGFloat) -> (label: NSAttributedString, frame: NSRect) {
-        let top = headTop
-        let height = TypeRole.caption.line
-        guard !look.isYou else {
-            let label = TypeRole.caption.words(time, MessagesInk.soft)
-            let wide = ceil(label.size().width)
-            return (label, NSRect(x: end(in: width) - wide, y: top, width: wide, height: height))
-        }
+    private func speakerHeader(in col: NSRect) -> (label: NSAttributedString, frame: NSRect) {
         let words = { (text: String, color: NSColor) in TypeRole.label.words(text, color, cut: .byTruncatingTail) }
-        let after = NSMutableAttributedString()
+        let label = NSMutableAttributedString()
+        let left = showsSpeaker ? col.minX + Self.speakerCatSide + Opal.Space.small : col.minX
+        let room = max(col.maxX - left, 0)
+        if showsSpeaker {
+            label.append(words(look.name, MessagesInk.soft))
+        }
         if message.earlierNotes > 0 {
-            after.append(words("  ·  ", MessagesInk.soft))
+            if showsSpeaker { label.append(words("  ·  ", MessagesInk.soft)) }
             let notes = NSMutableAttributedString(attributedString: words(CatWords.earlierNotes(message.earlierNotes), onOpen == nil ? MessagesInk.soft : MessagesInk.link))
             notes.addAttribute(.earlierNotes, value: true, range: NSRange(location: 0, length: notes.length))
-            after.append(notes)
+            label.append(notes)
         }
-        after.append(words("  ·  \(time)", MessagesInk.soft))
-        let room = width - Self.margin - MessageToolbar.width(of: 1) - Self.toolbarGap - Self.textLeft
-        let label = NSMutableAttributedString(attributedString: words(look.name, MessagesInk.soft))
-        label.append(after)
-        var wide = ceil(label.size().width)
-        if wide > room {
-            let name = Self.shortened(look.name, to: room - ceil(after.size().width))
-            label.replaceCharacters(in: NSRange(location: 0, length: (look.name as NSString).length), with: name)
-            wide = ceil(label.size().width)
-        }
-        return (label, NSRect(x: Self.textLeft, y: top, width: max(min(wide, room), 0), height: height))
+        let wide = min(ceil(label.size().width), room)
+        let y = speakerTop + ((speakerHeight - TypeRole.label.line) / 2).rounded()
+        return (label, NSRect(x: left, y: y, width: wide, height: TypeRole.label.line))
     }
 
-    private static func shortened(_ name: String, to width: CGFloat) -> String {
-        let fits = { (words: String) in ceil(TypeRole.label.words(words, MessagesInk.soft).size().width) <= width }
-        var kept = name
-        while kept.count > 1, !fits(kept + "…") { kept.removeLast() }
-        return kept.trimmingCharacters(in: .whitespaces) + "…"
-    }
-
-    private func drawHead() {
-        let (label, frame) = head(width: bounds.width)
+    private func drawSpeakerHeader(in col: NSRect) {
+        if showsSpeaker {
+            let cat = NSRect(x: col.minX, y: speakerTop + ((speakerHeight - Self.speakerCatSide) / 2).rounded(), width: Self.speakerCatSide, height: Self.speakerCatSide)
+            CatStamp.draw(CatPose(frame: .sit), jacket: look.jacket, in: cat, on: self)
+        }
+        let (label, frame) = speakerHeader(in: col)
         label.draw(in: frame)
     }
 
     private func placeNotes(width: CGFloat) {
         removeAllToolTips()
         notesFrame = nil
-        guard message.earlierNotes > 0, onOpen != nil else { return }
-        let (label, frame) = head(width: width)
+        guard message.earlierNotes > 0, onOpen != nil, width > 0 else { return }
+        let col = Self.column(in: width)
+        let (label, frame) = speakerHeader(in: col)
         var found: NSRange?
         label.enumerateAttribute(.earlierNotes, in: NSRange(location: 0, length: label.length)) { value, range, _ in
             if value != nil { found = range }
@@ -501,7 +559,7 @@ final class MessageRowView: ChannelRowView {
         guard let range = found else { return }
         let before = label.attributedSubstring(from: NSRange(location: 0, length: range.location)).size().width
         let notes = NSRect(x: frame.minX + before, y: frame.minY, width: label.attributedSubstring(from: range).size().width, height: frame.height)
-        guard notes.maxX <= frame.maxX else { return }
+        guard notes.maxX <= frame.maxX + Opal.line else { return }
         notesFrame = notes
         addToolTip(notes, owner: CatWords.seeEarlierNotes as NSString, userData: nil)
         window?.invalidateCursorRects(for: self)

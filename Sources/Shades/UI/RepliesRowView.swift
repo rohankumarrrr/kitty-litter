@@ -17,10 +17,11 @@ final class RepliesRowView: ChannelRowView {
     override func fit(width: CGFloat) -> CGFloat { TypeRole.label.line + Opal.Space.medium }
 
     override func draw(_ dirtyRect: NSRect) {
+        let col = Self.column(in: bounds.width)
         let label = TypeRole.label.words(CatWords.replies(count), MessagesInk.soft)
         let size = label.size()
-        label.draw(at: NSPoint(x: Self.margin, y: bounds.midY - size.height / 2))
+        label.draw(at: NSPoint(x: col.minX, y: bounds.midY - size.height / 2))
         MessagesInk.line.setFill()
-        NSRect(x: Self.margin + ceil(size.width) + Opal.Space.small, y: bounds.midY.rounded(), width: max(bounds.width - Self.margin * 2 - size.width - Opal.Space.small, 0), height: Opal.line).fill()
+        NSRect(x: col.minX + ceil(size.width) + Opal.Space.small, y: bounds.midY.rounded(), width: max(col.width - size.width - Opal.Space.small, 0), height: Opal.line).fill()
     }
 }

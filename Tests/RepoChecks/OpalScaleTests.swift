@@ -28,7 +28,6 @@ final class OpalScaleTests: XCTestCase {
             left: [
                 "Sources/Shades/Demo/Demo.swift": 2,
                 "Sources/Shades/Demo/DemoRecorder.swift": 3,
-                "Sources/Shades/UI/ChannelText.swift": 2,
                 "Sources/Shades/UI/FontMenu.swift": 1,
                 "Sources/Shades/UI/MessagesShortcuts.swift": 1,
             ],
@@ -76,7 +75,6 @@ final class OpalScaleTests: XCTestCase {
                 "Sources/Shades/UI/AppStage.swift": 3,
                 "Sources/Shades/UI/BubbleLayout.swift": 3,
                 "Sources/Shades/UI/ChannelComposer.swift": 1,
-                "Sources/Shades/UI/ChannelText.swift": 1,
                 "Sources/Shades/UI/ChannelsWindow.swift": 1,
                 "Sources/Shades/UI/MenuBar.swift": 6,
                 "Sources/Shades/UI/MessagesShortcuts.swift": 1,

@@ -137,6 +137,12 @@ extension TypeRole {
         return role
     }
 
+    var tabular: TypeRole {
+        var role = self
+        role.isTabular = true
+        return role
+    }
+
     func paragraph(align: NSTextAlignment = .natural, cut: NSLineBreakMode = .byWordWrapping) -> NSMutableParagraphStyle {
         let style = NSMutableParagraphStyle()
         style.minimumLineHeight = line

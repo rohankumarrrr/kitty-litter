@@ -1427,12 +1427,14 @@ extension ChannelsWindowTests {
         let rows = bubbles(in: view.threadPane)
         let yours = try XCTUnwrap(rows.first(where: \.isYours))
         let theirs = try XCTUnwrap(rows.first { !$0.isYours })
+        let yoursCol = ChannelRowView.column(in: yours.bounds.width)
+        let theirsCol = ChannelRowView.column(in: theirs.bounds.width)
 
-        XCTAssertEqual(yours.bubble.maxX, yours.bounds.width - ChannelRowView.margin, accuracy: 1)
-        XCTAssertEqual(theirs.bubble.minX, ChannelRowView.textLeft, accuracy: 1)
-        XCTAssertLessThan(yours.bubble.width, yours.bounds.width / 2, "a short message makes a short bubble")
+        XCTAssertEqual(yours.bubble.maxX, yoursCol.maxX, accuracy: 1)
+        XCTAssertEqual(theirs.bubble.minX, theirsCol.minX, accuracy: 1)
+        XCTAssertLessThan(yours.bubble.width, yoursCol.width / 2, "a short message makes a short bubble")
         XCTAssertEqual(yours.fill, Ink.hex(ChannelSpeakerLook.yours))
-        XCTAssertEqual(theirs.light, .of(0xb3261e), "lit in its colour")
+        XCTAssertNil(theirs.light, "a kitten's reply is bare prose with no lit edge")
     }
 
     func testAKittenWithoutAColourStillGetsItsOwnEveryTimeAndTheTextReads() {
@@ -1497,19 +1499,27 @@ extension ChannelsWindowTests {
         let kitten = Kitten(name: "K", role: "", covers: "", folder: "/k/k", color: 0x30b0c7)
         let thread = AgentThread(id: "t", title: "Work", projectTitle: "K", status: .running, model: "m", updatedAt: at, projectPath: kitten.folder)
         let book = ChannelBook.build(kittens: [kitten], threads: [thread], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false)
-        let message = ChannelMessage(exchangeID: "e", kind: .reply, speaker: .kitten(kitten.id), text: "Moved the plans onto the new grid.", at: at, threadID: "t", threadTitle: "Work", isStillGoing: true)
-        let look = ChannelSpeakerLook(message.speaker, in: book)
-        let row = MessageRowView(message: message, look: look)
-        let host = QuietView(frame: NSRect(x: 0, y: 0, width: 640, height: 200))
-        host.appearance = NSAppearance(named: .aqua)
-        host.addSubview(row)
-        row.frame = NSRect(x: 0, y: 0, width: 640, height: row.fit(width: 640))
-        let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-        host.cacheDisplay(in: host.bounds, to: rep)
-        let scale = CGFloat(rep.pixelsWide) / host.bounds.width
-        let pixel = try XCTUnwrap(rep.colorAt(x: Int((row.bubble.minX + 5) * scale), y: Int(row.bubble.midY * scale))?.usingColorSpace(.sRGB))
-        let ratio = Self.contrast(resolved(look.text(fadedTo: 0.55), in: .aqua), pixel)
-        XCTAssertGreaterThanOrEqual(ratio, 4.5, "white words on a faded teal were \(ratio)")
+        let pageHost = { () -> QuietView in
+            let host = QuietView(frame: NSRect(x: 0, y: 0, width: 640, height: 200))
+            host.appearance = NSAppearance(named: .aqua)
+            host.wantsLayer = true
+            host.layer?.backgroundColor = MessagesInk.paper.cgColor
+            return host
+        }
+        for speaker in [Speaker.kitten(kitten.id), .you] {
+            let message = ChannelMessage(exchangeID: "e", kind: speaker == .you ? .ask : .reply, speaker: speaker, text: "Moved the plans onto the new grid.", at: at, threadID: "t", threadTitle: "Work", isStillGoing: true)
+            let look = ChannelSpeakerLook(message.speaker, in: book)
+            let row = MessageRowView(message: message, look: look)
+            let host = pageHost()
+            host.addSubview(row)
+            row.frame = NSRect(x: 0, y: 0, width: 640, height: row.fit(width: 640))
+            let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            let scale = CGFloat(rep.pixelsWide) / host.bounds.width
+            let pixel = try XCTUnwrap(rep.colorAt(x: Int((row.bubble.minX + 5) * scale), y: Int((row.bubble.maxY - 3) * scale))?.usingColorSpace(.sRGB))
+            let ratio = Self.contrast(resolved(look.text(fadedTo: 0.55), in: .aqua), pixel)
+            XCTAssertGreaterThanOrEqual(ratio, 4.5, "\(speaker) still-going contrast was \(ratio)")
+        }
     }
 }
 
@@ -1720,18 +1730,12 @@ extension ChannelsWindowTests {
 
         let row = MessageRowView(message: mine, look: ChannelSpeakerLook(.you, in: book))
         let (rep, scale) = try drawn(row)
-        XCTAssertEqual(row.bubble.maxX, 640 - ChannelRowView.textLeft, accuracy: 1, "short of the picture, as a kitten's start after its cat")
-        let x = 640 - ChannelRowView.catLeft - ChannelRowView.catSide + 5
-        let y = row.bubble.maxY - ChannelRowView.catSide / 2
+        let col = ChannelRowView.column(in: 640)
+        XCTAssertEqual(row.bubble.maxX, col.maxX, accuracy: 1, "your bubble reaches the column's right edge with no avatar beside it")
+        let x = col.maxX - 4
+        let y = row.bubble.midY
         let pixel = try XCTUnwrap(rep.colorAt(x: Int(x * scale), y: Int(y * scale))?.usingColorSpace(.sRGB))
-        XCTAssertTrue(Self.isVioletStandIn(pixel), "the picture, not the window or your bubble, was \(pixel)")
-
-        MessagesInk.picture = nil
-        let plain = MessageRowView(message: mine, look: ChannelSpeakerLook(.you, in: book))
-        let (plainRep, _) = try drawn(plain)
-        XCTAssertEqual(plain.bubble.maxX, 640 - ChannelRowView.margin, accuracy: 1, "with none, yours look as they always have")
-        let there = try XCTUnwrap(plainRep.colorAt(x: Int(x * scale), y: Int(y * scale))?.usingColorSpace(.sRGB))
-        XCTAssertFalse(Self.isVioletStandIn(there), "no picture there, was \(there)")
+        XCTAssertFalse(Self.isVioletStandIn(pixel), "no avatar picture sits on your side, was \(pixel)")
     }
 }
 
@@ -1971,7 +1975,7 @@ extension ChannelsWindowTests {
         let outOfSight = try XCTUnwrap(pane.shownMessageRows.first { $0.superview != nil && $0.frame.maxY < pane.scrollOffset }, "a message above what you can see")
         let before = outOfSight.frame.height
         live.viewWillStartLiveResize()
-        live.setFrameSize(NSSize(width: 1100, height: 560))
+        live.setFrameSize(NSSize(width: 1280, height: 560))
         live.layoutSubtreeIfNeeded()
         XCTAssertEqual(outOfSight.frame.height, before, "while resizing, a message out of sight isn't measured again")
         XCTAssertNotEqual(outOfSight.fit(width: pane.frame.width), before, "though at that width its words wrap differently")

@@ -16,11 +16,22 @@ extension ChannelPane {
         stackedSize = scroll.contentSize
         let width = stackedSize.width
         let clipHeight = stackedSize.height
+        let topPad = followsLatest ? Opal.Space.row : Self.topPad
+        let bottomPad = followsLatest ? Opal.Space.row : Self.bottomPad
+        let introHeight = intro?.fit(width: width) ?? 0
         let heights = views.map { view in
             kept[ObjectIdentifier(view)].flatMap { $0.intersects(seen) ? nil : $0.height } ?? view.fit(width: width)
         }
-        let total = heights.reduce(0, +) + Self.topPad + Self.bottomPad
-        var y = isLoneNote ? max((clipHeight - total) / 2, 0) : Self.topPad
+        let introRoom = introHeight > 0 ? introHeight + Opal.Space.small : 0
+        let total = introRoom + heights.reduce(0, +) + topPad + bottomPad
+        var y = isLoneNote && intro == nil ? max((clipHeight - total) / 2, 0) : topPad
+        if let intro, introHeight > 0 {
+            introFrame = NSRect(x: 0, y: y, width: width, height: introHeight)
+            if intro.superview === document, intro.frame != introFrame { intro.frame = introFrame }
+            y = introFrame.maxY + Opal.Space.small
+        } else {
+            introFrame = .zero
+        }
         frames = heights.map { height in
             defer { y += height }
             return NSRect(x: 0, y: y, width: width, height: height)
@@ -34,6 +45,15 @@ extension ChannelPane {
 
     func attach() {
         let near = scroll.contentView.bounds.insetBy(dx: 0, dy: -Self.overscan)
+        if let intro {
+            let wanted = introFrame.intersects(near)
+            if wanted, intro.superview !== document {
+                intro.frame = introFrame
+                document.addSubview(intro)
+            } else if !wanted, intro.superview === document {
+                intro.removeFromSuperview()
+            }
+        }
         let typing = (window?.firstResponder as? NSView).flatMap { responder in views.first { responder.isDescendant(of: $0) } }
         for (view, frame) in zip(views, frames) {
             let wanted = frame.intersects(near) || view === typing
@@ -69,10 +89,12 @@ extension ChannelPane {
         let start = max(first - rows, 0)
         views = shown[start..<first].map { view(for: $0, in: book, among: shown) } + views
         first = start
+        updateConversationRows(in: book)
+        updateIntro(in: book)
         stack()
     }
 
-    private var isLoneNote: Bool {
+    var isLoneNote: Bool {
         views.count == 1 && views[0] is NoteRowView
     }
 }
