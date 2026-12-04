@@ -183,12 +183,18 @@ enum PagePlaces {
           return seen ? { id: seen.dataset.id, top: seen.getBoundingClientRect().top } : null;
         }
 
+        function stable(value) {
+          if (value === null || typeof value !== 'object') return JSON.stringify(value);
+          if (Array.isArray(value)) return '[' + value.map((item) => item === undefined ? 'null' : stable(item)).join(',') + ']';
+          return '{' + Object.keys(value).filter((k) => value[k] !== undefined).sort().map((k) => JSON.stringify(k) + ':' + stable(value[k])).join(',') + '}';
+        }
+
         function reuseList(oldList, newList) {
           if (!oldList || !newList) return newList;
           const keyed = new Map();
           const plain = new Map();
           for (const item of oldList) {
-            const raw = JSON.stringify(item);
+            const raw = stable(item);
             if (item && item.id) keyed.set(item.id, [raw, item]);
             else {
               const bucket = plain.get(raw) || [];
@@ -197,7 +203,7 @@ enum PagePlaces {
             }
           }
           return newList.map((item) => {
-            const raw = JSON.stringify(item);
+            const raw = stable(item);
             if (item && item.id) {
               const old = keyed.get(item.id);
               if (old && old[0] === raw) {
