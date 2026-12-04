@@ -20,6 +20,7 @@ enum PageArt {
     static let facesStyle = """
         .cat { width: 32px; height: 32px; flex: none; image-rendering: -webkit-optimize-contrast; image-rendering: pixelated; }
         .cat.small { width: 16px; height: 16px; }
+        .cat.step, .cat.group { width: 20px; height: 20px; }
         .cat.bar { width: 24px; height: 24px; }
         .cat.large { width: 48px; height: 48px; }
         .face { width: 16px; height: 16px; flex: none; border-radius: 4px; background: var(--selected); box-shadow: inset 0 0 0 1px var(--dim); }

@@ -1,41 +1,40 @@
 enum PageMessage {
     static let style = """
-        .day { text-align: center; color: var(--secondary); font-size: calc(13em / 17); font-weight: 600; margin: 20px 0 6px; }
-        .msg { margin: 6px 0; display: flex; flex-direction: column; align-items: flex-start; }
+        .day, .when { text-align: center; color: var(--secondary); font-size: calc(12em / 17); line-height: calc(16 / 12); font-weight: 500; padding: 8px 0; margin: 0; }
+        .msg { margin: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+        main.list .msg { margin: 20px calc(env(safe-area-inset-right, 0px) + var(--gutter)) 20px calc(env(safe-area-inset-left, 0px) + var(--gutter)); }
         .msg.mine { align-items: flex-end; }
-        .msg.withcat { padding-left: 40px; }
-        .said { display: flex; align-items: flex-end; gap: 8px; align-self: stretch; }
+        .speaker { display: flex; align-items: center; gap: 8px; color: var(--secondary); font-size: calc(12em / 17); line-height: calc(16 / 12); font-weight: 500; }
+        .said { display: flex; align-items: flex-end; align-self: stretch; }
         .msg.mine .said { justify-content: flex-end; }
-        .said .cat { margin-left: -40px; }
-        .msg.withyou { padding-right: 40px; }
-        .said .you { margin-right: -40px; }
-        .meta { color: var(--secondary); font-size: calc(13em / 17); margin: 4px 12px 3px; }
-        .bubble { position: relative; max-width: 86%; padding: 9px 14px; border-radius: 18px; color: var(--body);
-          white-space: pre-wrap; overflow-wrap: anywhere; }
-        .mine .bubble { --under: var(--fill, var(--selected)); background: var(--under); }
+        .meta { color: var(--secondary); font-size: calc(12em / 17); line-height: calc(16 / 12); font-weight: 500; }
+        .bubble { position: relative; width: 100%; max-width: none; padding: 0; border-radius: 0; color: var(--body);
+          font-size: calc(16em / 17); line-height: calc(24 / 16); white-space: pre-wrap; overflow-wrap: anywhere; --under: var(--page); }
+        .bubble.faded { color: var(--secondary); }
+        .mine .bubble { width: auto; max-width: 85%; padding: 10px 14px; border-radius: 12px; --under: var(--fill, var(--selected)); background: var(--under); }
         .mine .bubble.faded { --under: color-mix(in srgb, var(--fill, var(--selected)) 55%, var(--page)); color: var(--secondary); }
-        .bubble.lit { --under: var(--card-bottom-solid); }
-        .bubble.lit.faded { --rim: color-mix(in srgb, var(--light) 55%, transparent); color: var(--secondary); }
-        .msg.landed .bubble { outline: 2px solid var(--violet); outline-offset: 2px; }
-        .bubble code { font: .9em ui-monospace, Menlo, monospace; }
-        .bubble a, .bubble .link { color: var(--lilac); }
-        .bubble .link { text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--lilac) 50%, transparent); cursor: pointer; }
+        .msg.landed .bubble { outline: 2px solid var(--violet); outline-offset: 4px; border-radius: 8px; }
+        .bubble code { font: calc(14em / 16) ui-monospace, Menlo, monospace; background: var(--control); padding: 1px 5px; border-radius: 4px; }
+        .bubble pre code { background: none; padding: 0; border-radius: 0; }
+        .bubble a, .bubble .link { color: var(--white); }
+        .bubble .link { text-decoration: underline; text-decoration-color: var(--secondary); text-underline-offset: 2px; cursor: pointer; }
         .bubble > * { margin: 0; }
-        .bubble > * + * { margin-top: .5em; }
-        .bubble > .item + .item { margin-top: .15em; }
-        .bubble h4 { font-size: 1em; color: var(--white); }
-        .bubble strong { color: var(--white); }
-        .bubble blockquote { padding-left: 10px; border-left: 3px solid var(--field-edge); }
-        .bubble .item { display: flex; gap: .4em; }
-        .bubble .marker { flex: none; min-width: .8em; }
-        .bubble .code { border-radius: 10px; background: rgba(255, 255, 255, .06); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .06); }
-        .bubble pre { margin: 0; padding: 8px 10px; font: calc(14em / 17)/1.4 ui-monospace, Menlo, monospace; white-space: pre; overflow-x: auto; }
-        .bubble .copy { position: relative; display: block; margin: -8px 0 -18px auto; padding: 0 10px; color: var(--lilac); font-size: calc(13em / 17); }
+        .bubble > * + * { margin-top: 1em; }
+        .bubble > * + h4 { margin-top: calc(16em / 18); }
+        .bubble > .item + .item { margin-top: .25em; }
+        .bubble h4 { font-size: calc(18em / 16); line-height: calc(24 / 18); font-weight: 600; color: var(--white); }
+        .bubble strong { color: var(--white); font-weight: 600; }
+        .bubble blockquote { padding-left: 16px; border-left: 3px solid var(--field-edge); }
+        .bubble .item { display: flex; gap: .5em; }
+        .bubble .marker { flex: none; min-width: .9em; color: var(--secondary); }
+        .bubble .code { border-radius: 8px; background: var(--control); box-shadow: inset 0 0 0 1px var(--border); overflow: hidden; }
+        .bubble pre { margin: 0; padding: 16px; font: calc(14em / 16)/1.5 ui-monospace, Menlo, monospace; white-space: pre; overflow-x: auto; }
+        .bubble .copy { position: relative; display: block; margin: 0 0 -22px auto; padding: 0 12px; color: var(--lilac); font-size: calc(13em / 16); }
         .bubble .table { overflow-x: auto; }
-        .bubble table { border-collapse: collapse; font-size: calc(15em / 17); white-space: normal; }
-        .bubble th, .bubble td { overflow-wrap: normal; border: 1px solid var(--field-edge); padding: 3px 8px; text-align: left; vertical-align: top; }
-        .bubble th { color: var(--white); background: rgba(255, 255, 255, .04); }
-        .bubble hr { border: 0; border-top: 1px solid var(--field-edge); margin: .6em 0; }
+        .bubble table { border-collapse: collapse; font-size: calc(14em / 16); white-space: normal; width: 100%; }
+        .bubble th, .bubble td { overflow-wrap: normal; border: 1px solid var(--border); padding: 6px 10px; text-align: left; vertical-align: top; }
+        .bubble th { color: var(--white); background: var(--raised); }
+        .bubble hr { border: 0; border-top: 1px solid var(--border); margin: 1em 0; }
         .chip { display: inline-block; border-radius: 999px; padding: 0 8px; font-size: calc(14em / 17); font-weight: 600; color: var(--body);
           background: var(--control); box-shadow: inset 0 0 0 1px var(--field-edge); white-space: nowrap; }
         .chip[data-state=open] { color: var(--good); }
@@ -44,26 +43,30 @@ enum PageMessage {
         .bubble.cut { max-height: calc(40.5em + 18px); overflow: hidden; }
         .bubble.cut::before { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 4em; pointer-events: none;
           background: linear-gradient(transparent, var(--under)); }
-        .more { color: var(--secondary); font-size: calc(14em / 17); margin: -8px 12px -12px; }
-        .failure { color: var(--error-text); font-size: calc(13em / 17); margin: 3px 12px 0; }
-        .retry { color: var(--lilac); font-size: calc(14em / 17); font-weight: 600; margin: -8px 12px -12px; }
-        .open, .react { color: var(--lilac); font-size: calc(14em / 17); font-weight: 600; margin: -8px 12px -12px; }
+        .more { color: var(--secondary); font-size: calc(14em / 17); margin: -8px 0 -12px; }
+        .failure { color: var(--error-text); font-size: calc(13em / 17); margin: 2px 0 0; }
+        .retry { color: var(--lilac); font-size: calc(14em / 17); font-weight: 600; margin: -8px 0 -12px; }
+        .open, .react { color: var(--lilac); font-size: calc(14em / 17); font-weight: 600; margin: -8px 0 -12px; }
         .open:not(:focus), .react:not(:focus) { position: absolute; width: 1px; min-width: 0; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-        .reactions { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 8px 0; }
+        .reactions { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 0; }
         .reactions button { position: relative; min-height: 32px; background: var(--control); box-shadow: inset 0 0 0 1px var(--field-edge);
           border-radius: 999px; padding: 0 10px; font-size: calc(15em / 17); }
         .reactions button::after { content: ''; position: absolute; inset: -6px 0; }
-        .context { color: var(--secondary); font-size: calc(13em / 17); margin: 0 12px -6px; text-align: left; }
+        .context { color: var(--secondary); font-size: calc(13em / 17); margin: 0 0 -6px; text-align: left; }
+        @keyframes arrive { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+        .new-here { animation: arrive 200ms var(--ease) both; }
+        @keyframes enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+        .opening { animation: enter 240ms var(--ease) var(--delay, 0ms) both; }
         """
 
     static let picturesStyle = """
-        .pictures { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; max-width: 86%; }
-        .mine .pictures { margin-left: auto; justify-content: flex-end; }
-        .picture { max-width: 66%; max-height: 240px; border-radius: 14px; display: block; }
+        .pictures { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; max-width: 100%; }
+        .mine .pictures { margin-left: auto; justify-content: flex-end; max-width: 85%; }
+        .picture { max-width: 100%; max-height: 280px; border-radius: 8px; display: block; }
         .pictures.several .picture { width: 31%; max-width: 120px; height: 96px; object-fit: cover; }
         .web { color: var(--body); text-align: left; }
         .file { display: flex; align-items: center; gap: 8px; margin-top: 4px; padding: 8px 12px; border-radius: 12px; color: var(--body);
-          background: var(--raised); box-shadow: inset 0 0 0 1px var(--field-edge); font-size: calc(14em / 17); max-width: 86%; overflow-wrap: anywhere; }
+          background: var(--raised); box-shadow: inset 0 0 0 1px var(--field-edge); font-size: calc(14em / 17); max-width: 100%; overflow-wrap: anywhere; }
         """
 
     static let cutScript = #"""
@@ -88,28 +91,52 @@ enum PageMessage {
         """#
 
     static let script = #"""
-        function message(item) {
-          const yours = item.mine && view.you;
-          const node = el('div', 'msg' + (item.mine ? ' mine' : '') + (item.cat ? ' withcat' : '') + (yours ? ' withyou' : ''));
+        function longPress(node, fn) {
+          let timer = null;
+          let start = null;
+          const stop = () => { clearTimeout(timer); timer = null; start = null; };
+          node.addEventListener('pointerdown', (event) => {
+            if (event.button > 0 || selecting() || event.target.closest('[role=link], button')) return;
+            start = [event.clientX || 0, event.clientY || 0];
+            timer = setTimeout(() => {
+              stop();
+              if (!selecting()) fn();
+            }, 420);
+          });
+          node.addEventListener('pointermove', (event) => {
+            if (!start) return;
+            if (Math.hypot((event.clientX || 0) - start[0], (event.clientY || 0) - start[1]) > 10) stop();
+          });
+          for (const name of ['pointerup', 'pointercancel', 'pointerleave']) node.addEventListener(name, stop);
+        }
+
+        function message(item, showSpeaker) {
+          const node = el('div', 'msg' + (item.mine ? ' mine' : ''));
           if (item.context) {
             const context = el('button', 'context', item.context);
             context.type = 'button';
             context.onclick = () => go(item.open);
             node.append(context);
           }
-          const meta = item.mine ? [item.sending ? words.sending : time(item.at)] : [item.name, item.detail, time(item.at)];
-          node.append(el('div', 'meta', meta.filter(Boolean).join(' · ')));
-          const said = el('div', 'said');
-          if (item.cat) said.append(cat(item.cat));
-          if (said.childElementCount || item.text || yours) node.append(said);
+          if (showSpeaker && !item.mine && (item.cat || item.name)) {
+            const speaker = el('div', 'speaker');
+            if (item.cat) speaker.append(cat(item.cat, 'group'));
+            if (item.name) speaker.append(el('span', null, item.name));
+            node.append(speaker);
+          }
+          const meta = [item.sending ? words.sending : null, item.detail].filter(Boolean);
+          if (meta.length) node.append(el('div', 'meta', meta.join(' \u00b7 ')));
+          if ((item.working && item.kind !== 'parent') || (item.steps && item.steps.length)) {
+            node.append(...stepsLine(item));
+          }
           if (item.text) {
-            const bubble = el('div', 'bubble' + (item.mine ? '' : ' lit') + (item.faded ? ' faded' : ''));
+            const said = el('div', 'said');
+            const bubble = el('div', 'bubble' + (item.faded ? ' faded' : ''));
             bubble.append(...(item.markup ? markup(item.markup) : [item.text]));
             if (item.mine && item.color) bubble.style.setProperty('--fill', item.color);
-            if (!item.mine) lit(bubble, item.cat);
             said.append(bubble);
+            node.append(said);
           }
-          if (yours) said.append(you());
           if (item.files) {
             const pictures = el('div', 'pictures' + (item.files.filter((file) => file.picture).length > 1 ? ' several' : ''));
             item.files.forEach((file) => {
@@ -121,10 +148,10 @@ enum PageMessage {
                 pictures.append(picture);
               } else if (file.web) {
                 const host = new URL(file.web).host;
-                const label = file.failed ? file.name + ' · ' + words.couldntShow : words.pictureFrom(host);
+                const label = file.failed ? file.name + ' \u00b7 ' + words.couldntShow : words.pictureFrom(host);
                 pictures.append(button(label, () => ask(file.web, () => act({ act: 'picture', id: item.id, value: file.web })), 'file web'));
               } else {
-                pictures.append(el('div', 'file', '📄 ' + file.name));
+                pictures.append(el('div', 'file', '\ud83d\udcc4 ' + file.name));
               }
             });
             if (pictures.childElementCount) node.append(pictures);
@@ -143,10 +170,7 @@ enum PageMessage {
           }
           const bubble = node.querySelector('.bubble');
           if (item.reactions && bubble && item.kind !== 'parent') {
-            bubble.addEventListener('click', (event) => {
-              if (selecting() || event.target.closest('[role=link], button')) return;
-              react(item);
-            });
+            longPress(bubble, () => react(item));
             node.append(button(words.react, () => react(item), 'react'));
           }
           return node;

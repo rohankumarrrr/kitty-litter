@@ -169,7 +169,8 @@ enum PagePlaces {
           return Boolean(selection && !selection.isCollapsed && $('rows').contains(selection.anchorNode));
         }
         document.addEventListener('selectionchange', () => {
-          if (!held || selecting()) return;
+          if (selecting()) { atFoot = false; return; }
+          if (!held) return;
           const next = held;
           held = null;
           show(next);
@@ -224,6 +225,31 @@ enum PagePlaces {
         }
 
         let drawn = new WeakMap();
+        let dividers = new Map();
+        const DIVIDER_GAP = 30 * 60 * 1000;
+        const ARRIVE_KINDS = new Set(['message', 'parent', 'approval', 'question', 'ask', 'report', 'change']);
+
+        function codeScrolls() {
+          const saved = new Map();
+          for (const child of $('rows').children) {
+            if (!child.dataset.id) continue;
+            const blocks = [...child.querySelectorAll('pre')];
+            if (blocks.some((pre) => pre.scrollLeft > 0)) saved.set(child.dataset.id, blocks.map((pre) => pre.scrollLeft));
+          }
+          return saved;
+        }
+
+        function restoreCodeScrolls(saved) {
+          if (!saved.size) return;
+          for (const child of $('rows').children) {
+            const list = child.dataset.id && saved.get(child.dataset.id);
+            if (!list) continue;
+            child.querySelectorAll('pre').forEach((pre, index) => {
+              if (list[index]) pre.scrollLeft = list[index];
+            });
+          }
+        }
+
         function place(nodes) {
           const rows = $('rows');
           const keep = new Set(nodes);
@@ -237,6 +263,27 @@ enum PagePlaces {
           }
         }
 
+        function hasMultipleSpeakers(next) {
+          if (!conversation(next.key) && next.key !== 'shades') return false;
+          const speakers = new Set();
+          for (const item of next.rows) {
+            if ((item.kind === 'message' || item.kind === 'parent') && !item.mine) {
+              const who = item.cat || item.name;
+              if (who) speakers.add(who);
+            }
+          }
+          if (speakers.size > 1) return true;
+          if (!next.cat) return speakers.size > 0;
+          return [...speakers].some((who) => who !== next.cat);
+        }
+
+        function clearMotion(node, className) {
+          node.addEventListener('animationend', () => {
+            node.classList.remove(className);
+            node.style.removeProperty('--delay');
+          }, { once: true });
+        }
+
         function show(next, cached = false) {
           if (!cached && turnPending && next.key === key) { turnNext = next; return; }
           if (view && view.key === next.key && selecting()) { held = next; return; }
@@ -244,13 +291,14 @@ enum PagePlaces {
           const fresh = !view || view.key !== next.key;
           const before = view;
           reuseRows(before, next);
-          const nearBottom = !jumped && window.innerHeight + window.scrollY >= document.body.scrollHeight - 60;
+          const nearBottom = !jumped && (atFoot || window.innerHeight + window.scrollY >= document.body.scrollHeight - 80);
           const moved = moveStarted(next.newThreads || {});
           if (next.key !== key) {
             key = next.key;
             history.replaceState({ key, from: history.state ? history.state.from : null }, '', address(key));
           }
           view = next;
+          olderAsked = null;
           if (next.places && next.places.length) lastPlaces = next.places;
           renderHeader(next);
           const mode = pageMode(next.key);
@@ -269,16 +317,82 @@ enum PagePlaces {
             if (fresh) $('also').checked = false;
           }
           const anchor = fresh || nearBottom || !conversation(key) ? null : lowestInSight();
-          if (fresh || !before || before.you !== next.you) drawn = new WeakMap();
-          place(key === 'home' ? places(next.places) : next.rows.map((item) => {
-            let node = drawn.get(item);
-            if (!node) {
-              node = row(item);
-              if (item.id) node.dataset.id = item.id;
-              drawn.set(item, node);
+          const scrolls = fresh ? new Map() : codeScrolls();
+          if (fresh || !before || before.you !== next.you) {
+            drawn = new WeakMap();
+            dividers = new Map();
+          }
+          const isChat = conversation(key) || key === 'shades';
+          const multi = hasMultipleSpeakers(next);
+          const knownBefore = !fresh && isChat ? (seenIds.get(key) || new Set()) : null;
+          let lastSeenIndex = -1;
+          if (knownBefore) {
+            next.rows.forEach((item, index) => {
+              if (item.id && knownBefore.has(item.id)) lastSeenIndex = index;
+            });
+          }
+          let prevAt = null;
+          let prevSpeaker = null;
+          const freshNodes = [];
+          const nodes = key === 'home' ? places(next.places) : [];
+          if (key !== 'home') {
+            next.rows.forEach((item, index) => {
+              if (item.kind === 'day') {
+                prevAt = null;
+                prevSpeaker = null;
+              }
+              const isTalk = item.kind === 'message' || item.kind === 'parent';
+              if (isChat && isTalk) {
+                if (prevAt !== null && item.at && item.at - prevAt >= DIVIDER_GAP) {
+                  const stamp = time(item.at);
+                  const dkey = (item.id || index) + ':' + stamp;
+                  let div = dividers.get(dkey);
+                  if (!div) {
+                    div = el('div', 'when', stamp);
+                    dividers.set(dkey, div);
+                  }
+                  nodes.push(div);
+                }
+                if (item.at) prevAt = item.at;
+              }
+              const speakerKey = isTalk ? (item.mine ? null : (item.cat || item.name || null)) : null;
+              const showSpeaker = Boolean(isTalk && multi && speakerKey && speakerKey !== prevSpeaker);
+              if (isTalk) prevSpeaker = speakerKey;
+              let node = drawn.get(item);
+              if (!node || (isTalk && node.dataset.speaker !== (showSpeaker ? '1' : '0'))) {
+                node = row(item, showSpeaker);
+                if (item.id) node.dataset.id = item.id;
+                if (isTalk) node.dataset.speaker = showSpeaker ? '1' : '0';
+                drawn.set(item, node);
+              }
+              if (knownBefore && item.id && !knownBefore.has(item.id) && index > lastSeenIndex && ARRIVE_KINDS.has(item.kind)) {
+                freshNodes.push(node);
+              }
+              nodes.push(node);
+            });
+          }
+          place(nodes);
+          restoreCodeScrolls(scrolls);
+          if (isChat) {
+            const known = knownBefore || new Set();
+            for (const item of next.rows) if (item.id) known.add(item.id);
+            seenIds.set(key, known);
+            if (!still()) {
+              if (fresh && !cached) {
+                const opening = nodes.slice(-8);
+                opening.forEach((node, index) => {
+                  node.style.setProperty('--delay', (index * 30) + 'ms');
+                  node.classList.add('opening');
+                  clearMotion(node, 'opening');
+                });
+              } else if (freshNodes.length) {
+                for (const node of freshNodes) {
+                  node.classList.add('new-here');
+                  clearMotion(node, 'new-here');
+                }
+              }
             }
-            return node;
-          }));
+          }
           cutLong();
           $('notify').hidden = key !== 'home' || !$('notifytext').textContent;
           if (!cached) {

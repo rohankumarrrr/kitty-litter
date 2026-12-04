@@ -123,6 +123,8 @@ enum PagePairing {
           view = null;
           cancelTurn();
           kept.clear();
+          seenIds.clear();
+          openSteps.clear();
           lastPlaces = [];
           const stored = localStorage.getItem('shades.key');
           if (!stored || stored === pass) for (const item of ['shades.key', 'shades.drafts']) localStorage.removeItem(item);

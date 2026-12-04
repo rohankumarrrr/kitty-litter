@@ -818,9 +818,9 @@ final class PressPhoneTests: XCTestCase {
         let gaps = try await phone.read("\(blocks).slice(1).map((block, i) => block.getBoundingClientRect().top - \(blocks)[i].getBoundingClientRect().bottom)") as? [Double] ?? []
         XCTAssertEqual(gaps.count, 7)
         for (index, gap) in gaps.enumerated() {
-            if index == 4 { XCTAssertEqual(gap, 2.55, accuracy: 0.5, "a list's items stay as close as they were") } else { XCTAssertEqual(gap, 8.5, accuracy: 0.5, "half a line's height of type between block \(index + 1) and the next") }
+            if index == 4 { XCTAssertEqual(gap, 4.0, accuracy: 0.5, "a list's items stay close") } else { XCTAssertEqual(gap, 16.0, accuracy: 0.5, "16px between block \(index + 1) and the next") }
         }
-        try await expect("\(blocks)[0].getBoundingClientRect().top - document.querySelector('.msg:not(.mine) .bubble').getBoundingClientRect().top", 9.0, "and none over the first")
+        try await expect("\(blocks)[0].getBoundingClientRect().top - document.querySelector('.msg:not(.mine) .bubble').getBoundingClientRect().top", 0.0, "bare prose has no bubble padding above the first block")
     }
 
     func testShowMoreOpensALongMessageAndShowLessCutsIt() async throws {
@@ -845,9 +845,11 @@ final class PressPhoneTests: XCTestCase {
         try await phone.until("Return copies it too") { try await phone.read("copied.length") as? Int == 2 }
     }
 
-    func testTappingAMessageOffersReactionsAndOneReacts() async throws {
+    func testLongPressingAMessageOffersReactionsAndSingleTapDoesNot() async throws {
         try await open(at: threadKey)
         try await phone.tap(".msg:not(.mine) .bubble pre")
+        try await expectOpen("reactsheet", false, "a single tap never opens reactions accidentally")
+        try await phone.hold(".msg:not(.mine) .bubble pre", until: { try await self.isOpen("reactsheet") })
         try await expectOpen("reactsheet", true)
         try await expect(focus, "👍", "the keyboard goes to the first mark")
         try await phone.tap("#marks button", "🎉")
@@ -1236,6 +1238,126 @@ final class PressPhoneTests: XCTestCase {
         try await expect("document.documentElement.dataset.turn || ''", "", "reduced motion skips the slide transition")
         try await shows(steveKey)
     }
+
+    func testP2ConversationLayoutBareProseQuietUserBubbleStepsAndCodeScroll() async throws {
+        let wideCode = "```swift\n" + String(repeating: "let value = computeSomethingVeryWide(); ", count: 8) + "\n```"
+        var running = thread("a", of: steve, .running)
+        running.activeRunID = "r2"
+        running.lastRunID = "r2"
+        let run1 = RunWork(
+            id: "e1",
+            exchangeID: "e1",
+            startedAt: noon.addingTimeInterval(-600),
+            endedAt: noon.addingTimeInterval(-540),
+            movedAt: noon.addingTimeInterval(-540),
+            taken: [.read: 4, .edit: 2],
+            latest: nil,
+            checklist: []
+        )
+        let run2 = RunWork(
+            id: "r2",
+            exchangeID: "r2",
+            startedAt: noon.addingTimeInterval(-120),
+            endedAt: nil,
+            movedAt: noon,
+            taken: [.read: 2, .command: 1],
+            latest: RunWork.Latest(kind: .command, inARow: 1, since: noon.addingTimeInterval(-30), endedAt: nil),
+            checklist: []
+        )
+        let built = ChannelBook.build(
+            kittens: [steve],
+            threads: [running],
+            transcripts: ["a": [
+                Exchange(id: "e1", asker: .you, askedAt: noon.addingTimeInterval(-600), ask: "Check the wide code block", reply: "Here it is:\n\n\(wideCode)", repliedAt: noon.addingTimeInterval(-540)),
+                Exchange(id: "r2", asker: .you, askedAt: noon.addingTimeInterval(-120), ask: "Now run the tests"),
+            ]],
+            runs: ["a": [run1, run2]],
+            isReading: false, unreadable: 0, cantReachT3: false, now: noon
+        )
+        phone = Phone(book: built, now: noon, paired: true)
+        phone.open(threadKey)
+        try await shows(threadKey)
+
+        let metrics = try await phone.read("""
+            (() => {
+              const mainStyle = getComputedStyle($('rows'));
+              const kittenBubble = document.querySelector('.msg:not(.mine) .bubble');
+              const kittenRect = kittenBubble.getBoundingClientRect();
+              const kittenStyle = getComputedStyle(kittenBubble);
+              const userBubble = document.querySelector('.msg.mine .bubble');
+              const userRect = userBubble.getBoundingClientRect();
+              const userStyle = getComputedStyle(userBubble);
+              const codeBox = kittenBubble.querySelector('.code');
+              const pre = kittenBubble.querySelector('pre');
+              const preStyle = getComputedStyle(pre);
+              const steps = document.querySelectorAll('.steps');
+              const workingCat = steps[1] && steps[1].querySelector('img.cat.step');
+              return {
+                chatGap: parseFloat(mainStyle.rowGap || mainStyle.gap),
+                kittenWidth: Math.round(kittenRect.width),
+                kittenRadius: kittenStyle.borderRadius,
+                kittenPadding: kittenStyle.padding,
+                kittenFont: parseFloat(kittenStyle.fontSize),
+                kittenLine: parseFloat(kittenStyle.lineHeight),
+                userRight: Math.round(userRect.right),
+                userWidth: Math.round(userRect.width),
+                userRadius: userStyle.borderRadius,
+                userPadding: userStyle.padding,
+                userAvatars: document.querySelectorAll('.msg.mine img.you').length,
+                codeRadius: getComputedStyle(codeBox).borderRadius,
+                prePadding: preStyle.padding,
+                preScrollable: pre.scrollWidth > pre.clientWidth,
+                stepsCount: steps.length,
+                stepsHeight: Math.round(steps[0].getBoundingClientRect().height),
+                workingCatSrc: workingCat ? workingCat.getAttribute('src') : '',
+                typingDots: document.querySelectorAll('.typing').length,
+              };
+            })()
+            """) as? [String: Any]
+        XCTAssertEqual(metrics?["chatGap"] as? Double, 20.0)
+        XCTAssertEqual(metrics?["kittenWidth"] as? Int, 358, "bare prose spans full width minus 16px gutters")
+        XCTAssertEqual(metrics?["kittenRadius"] as? String, "0px")
+        XCTAssertEqual(metrics?["kittenPadding"] as? String, "0px")
+        XCTAssertEqual(round(metrics?["kittenFont"] as? Double ?? 0), 16)
+        XCTAssertEqual(round(metrics?["kittenLine"] as? Double ?? 0), 24)
+        XCTAssertEqual(metrics?["userRight"] as? Int, 374, "user bubble aligns to right gutter")
+        XCTAssertLessThanOrEqual(metrics?["userWidth"] as? Int ?? 999, 305, "user bubble caps at 85%")
+        XCTAssertEqual(metrics?["userRadius"] as? String, "12px")
+        XCTAssertEqual(metrics?["userPadding"] as? String, "10px 14px")
+        XCTAssertEqual(metrics?["userAvatars"] as? Int, 0)
+        XCTAssertEqual(metrics?["codeRadius"] as? String, "8px")
+        XCTAssertEqual(metrics?["prePadding"] as? String, "16px")
+        XCTAssertEqual(metrics?["preScrollable"] as? Bool, true)
+        XCTAssertEqual(metrics?["stepsCount"] as? Int, 2)
+        XCTAssertGreaterThanOrEqual(metrics?["stepsHeight"] as? Int ?? 0, 24)
+        XCTAssertTrue((metrics?["workingCatSrc"] as? String ?? "").contains("/work/"), "live working row shows running work cat")
+        XCTAssertEqual(metrics?["typingDots"] as? Int, 0, "no typing dots over the cat")
+
+        try await phone.run("document.querySelector('.bubble pre').scrollLeft = 90")
+        try await phone.tap(".steps")
+        try await expect("document.querySelector('.branch').hidden", false, "tapping the steps line expands the step branch")
+        try await expect("document.querySelector('.branch').textContent.includes('Read 4 files')", true)
+        try await phone.run("window.__updates = 0; const origShow = show; show = (next, cached) => { window.__updates += 1; return origShow(next, cached); };")
+        phone.push()
+        try await phone.until("stream update applied") { try await phone.read("window.__updates") as? Int ?? 0 >= 1 }
+        try await expect("Math.round(document.querySelector('.bubble pre').scrollLeft)", 90, "horizontal code scroll survives live updates")
+        try await expect("document.querySelector('.branch').hidden", false, "expanded step branch stays open across live updates")
+        try await phone.press(.returnKey, on: ".steps")
+        try await expect("document.querySelector('.branch').hidden", true, "Return toggles the step branch closed")
+
+        try await open(at: PhonePlace.key(.thread("p", in: .channel(.of(pepper)))))
+        try await phone.run("window.scrollTo(0, document.body.scrollHeight)")
+        try await phone.until("following at foot") { try await phone.read("atFoot") as? Bool == true }
+        try await phone.run("""
+            window.dispatchEvent(new Event('touchstart'));
+            window.scrollTo(0, 120);
+            window.dispatchEvent(new Event('scroll'));
+            window.dispatchEvent(new Event('touchend'));
+            """)
+        try await expect("atFoot", false, "scrolling upward pauses following")
+        try await phone.run("window.scrollTo(0, document.body.scrollHeight - window.innerHeight - 40); window.dispatchEvent(new Event('scroll'));")
+        try await expect("atFoot", true, "returning within 80px of the end resumes following")
+    }
 }
 
 @MainActor
@@ -1336,6 +1458,13 @@ private final class Phone: NSObject, WKNavigationDelegate, WKUIDelegate {
         XCTAssertEqual(said, "tapped", "tapping \(selector) \(text ?? "")", file: file, line: line)
     }
 
+    func hold(_ selector: String, _ text: String? = nil, until condition: () async throws -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
+        let down = try await run(Self.fingerDown, ["selector": selector, "text": text ?? NSNull()]) as? String
+        XCTAssertEqual(down, "down", "pressing \(selector) \(text ?? "")", file: file, line: line)
+        try await until("holding \(selector)", file: file, line: line, condition)
+        try await run("window.__heldTarget && window.__heldTarget.dispatchEvent(new PointerEvent('pointerup', window.__heldTouch)); window.__heldTarget = null;")
+    }
+
     func reach(_ selector: String) async throws -> String {
         try await run(Self.finger.replacingOccurrences(of: "const at =", with: "return 'tapped';\nconst at ="), ["selector": selector, "text": NSNull(), "point": NSNull()]) as? String ?? ""
     }
@@ -1402,6 +1531,24 @@ private final class Phone: NSObject, WKNavigationDelegate, WKUIDelegate {
         hit.dispatchEvent(new MouseEvent('mouseup', at));
         hit.dispatchEvent(new MouseEvent('click', at));
         return 'tapped';
+        """
+
+    private static let fingerDown = find + """
+        if (!node) return 'nothing is ' + selector + (text == null ? '' : ' saying ' + text);
+        let box = node.getBoundingClientRect();
+        if (!box.width || !box.height) return 'it takes up no room';
+        if (box.top < 0 || box.bottom > innerHeight) { node.scrollIntoView({ block: 'center' }); box = node.getBoundingClientRect(); }
+        const centre = () => { const b = node.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; };
+        let [x, y] = centre();
+        let hit = document.elementFromPoint(x, y);
+        const reached = () => hit && (hit === node || node.contains(hit));
+        if (!reached()) { node.scrollIntoView({ block: 'center' }); [x, y] = centre(); hit = document.elementFromPoint(x, y); }
+        if (!reached()) return 'covered by ' + (hit ? hit.outerHTML.slice(0, 160) : 'nothing');
+        const touch = { bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, button: 0, pointerId: 1, pointerType: 'touch', isPrimary: true };
+        window.__heldTarget = hit;
+        window.__heldTouch = touch;
+        hit.dispatchEvent(new PointerEvent('pointerdown', touch));
+        return 'down';
         """
 
     fileprivate func start(_ task: WKURLSchemeTask) {

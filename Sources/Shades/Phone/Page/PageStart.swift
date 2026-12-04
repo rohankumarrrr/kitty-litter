@@ -31,7 +31,7 @@ enum PageStart {
         }
         @media (prefers-reduced-motion: reduce) {
           :root { --time-bar: 0ms; --time-page: 0ms; }
-          ::view-transition-old(root), ::view-transition-new(root) { animation: none !important; }
+          ::view-transition-old(root), ::view-transition-new(root), .new-here, .opening, #jumpnew:not([hidden]) { animation: none !important; }
         }
         """
 
@@ -56,6 +56,7 @@ enum PageStart {
           tabTitles: { home: 'Kittens', threads: 'Threads', activity: 'Activity' },
           backTo: (name) => name ? 'Back to ' + name : 'Back',
           waiting: (count) => count + ' waiting', unread: (count) => count + ' unread',
+          workedSteps: (count) => count === 1 ? 'Worked · 1 step' : 'Worked · ' + count + ' steps',
           openLink: (host) => 'Open a link to ' + host + '?',
           showPicture: (host) => 'Show a picture from ' + host + '?', pictureFrom: (host) => '🖼 Picture from ' + host,
           couldntShow: "Couldn't show it.", tooMany: 'One message takes up to 10 files.',
@@ -83,7 +84,10 @@ enum PageStart {
         let jumped = false;
         let atFoot = false;
         let footY = 0;
+        let olderAsked = null;
         const expanded = new Set();
+        const openSteps = new Set();
+        const seenIds = new Map();
         const answers = new Map();
         const kept = new Map();
         let lastPlaces = [];

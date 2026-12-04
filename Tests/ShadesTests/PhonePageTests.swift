@@ -125,7 +125,7 @@ final class PhonePageTests: XCTestCase {
         ))
         let phone = open(steveKey, mac)
         let sent = try XCTUnwrap(view(steveKey, in: mac.book).you)
-        XCTAssertEqual(phone.read("[...document.querySelectorAll('#rows .msg > .said > img.you')].map((node) => node.getAttribute('src'))") as? [String], [sent], "beside your message, from what the page was sent")
+        XCTAssertEqual(phone.read("document.querySelectorAll('#rows .msg > .said > img.you').length") as? Int, 0, "your message bubble stands alone without a picture beside it")
         XCTAssertEqual(phone.read("[...document.querySelectorAll('#rows .replybar img.you.small')].map((node) => node.getAttribute('src'))") as? [String], [sent], "and in the reply bar in place of your square")
         XCTAssertEqual(phone.read("document.querySelectorAll('#rows .face').length") as? Int, 0)
         XCTAssertFalse(phone.requests.contains { $0.path.contains("picture") || $0.path.contains("you") }, "never from an address of its own")
@@ -185,16 +185,16 @@ final class PhonePageTests: XCTestCase {
         XCTAssertEqual(phone.read("\(row("ap")).style['--light']") as? String, Opal.hex(ChannelSpeakerLook.color(of: steve)!))
     }
 
-    func testAKittensMessageIsLitAtItsEdgeAndYoursIsFilled() {
+    func testAKittensMessageIsBareProseAndYoursIsFilled() {
         let going = SentMessage(channel: .of(steve), message: ChannelMessage(exchangeID: "c", kind: .reply, speaker: .cat, text: "Hi.", at: noon, threadID: "", threadTitle: "", isStillGoing: true))
         let mac = Mac(book(sent: [going]))
         let phone = open(steveKey, mac)
         let yours = view(steveKey, in: mac.book).rows.first { $0.kind == "parent" }
         let look = { (id: String) in self.read(phone, "\(self.row(id)).querySelector('.bubble')") }
         XCTAssertEqual(look("e1:ask"), "bubble \(text(["--fill": yours?.color ?? ""]))", "yours filled in your colour")
-        XCTAssertEqual(look(going.message.id), "bubble lit faded {}", "the cat's own, in Shades' light, faded while it's still going")
+        XCTAssertEqual(look(going.message.id), "bubble faded {}", "the cat's own is bare prose, faded while still going")
         let thread = open(threadKey, mac)
-        XCTAssertEqual(read(thread, "\(row("e1:reply")).querySelector('.bubble')"), "bubble lit \(text(["--light": Opal.hex(ChannelSpeakerLook.color(of: steve)!)]))", "a kitten's lit in its colour")
+        XCTAssertEqual(read(thread, "\(row("e1:reply")).querySelector('.bubble')"), "bubble {}", "a kitten's reply is bare prose with no lit card")
         XCTAssertEqual(thread.read("[...document.querySelectorAll('.bubble')].filter((node) => node.style.color).length") as? Int, 0, "and never words of its own colour")
     }
 
@@ -517,6 +517,23 @@ final class PhonePageTests: XCTestCase {
         let phone = open(threadKey, mac)
         let before = phone.read("\(row("e1:reply")).outerHTML") as? String
         phone.tap(".msg:not(.mine) .bubble")
+        XCTAssertEqual(phone.read("document.getElementById('reactsheet').open") as? Bool, false, "a single tap never opens the reaction sheet accidentally")
+        phone.run("""
+            {
+              const target = document.querySelector('.msg:not(.mine) .bubble');
+              target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: 20, clientY: 20 }));
+              target.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 40, clientY: 20 }));
+            }
+            """)
+        phone.advance(0.5)
+        XCTAssertEqual(phone.read("document.getElementById('reactsheet').open") as? Bool, false, "moving more than 10px cancels the long press")
+        phone.run("""
+            {
+              const target = document.querySelector('.msg:not(.mine) .bubble');
+              target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: 20, clientY: 20 }));
+            }
+            """)
+        phone.advance(0.5)
         XCTAssertEqual(phone.read("document.getElementById('reactsheet').open && document.getElementById('reactsheet').modal") as? Bool, true)
         XCTAssertEqual(phone.read("\(row("e1:reply")).outerHTML") as? String, before, "never into the page beside the message")
         XCTAssertEqual(phone.read("document.activeElement === document.querySelector('#marks button')") as? Bool, true, "the keyboard goes to the first mark")
@@ -935,5 +952,61 @@ final class PhonePageTests: XCTestCase {
         home.settle()
         XCTAssertEqual(home.read("document.querySelector('.place') === window.__place") as? Bool, true, "home place node stays in place")
         XCTAssertEqual(home.read("document.activeElement === window.__place") as? Bool, true, "keyboard focus on home place survives a live update")
+    }
+
+    func testConversationShows30MinuteDividersMultiSpeakerHeadersArrivalMotionAndAutoOlder() {
+        let t0 = noon.addingTimeInterval(-3600)
+        let t1 = t0.addingTimeInterval(600)
+        let t2 = t1.addingTimeInterval(2400)
+        let oneSpeaker = ChannelBook.build(
+            kittens: [steve, pepper],
+            threads: [thread("a", of: steve)],
+            transcripts: ["a": [
+                Exchange(id: "e1", asker: .you, askedAt: t0, ask: "First", reply: "Reply one", repliedAt: t1),
+                Exchange(id: "e2", asker: .you, askedAt: t2, ask: "Second", reply: "Reply two", repliedAt: t2.addingTimeInterval(60)),
+            ]],
+            isReading: false, unreadable: 0, cantReachT3: false
+        )
+        let mac = Mac(oneSpeaker)
+        let phone = open(threadKey, mac)
+        XCTAssertEqual(phone.read("document.querySelectorAll('#rows .when').length") as? Int, 1, "only a >=30 minute gap adds a time divider")
+        XCTAssertEqual(phone.read("document.querySelectorAll('#rows .speaker').length") as? Int, 0, "one-on-one thread omits repeated speaker headers")
+        XCTAssertEqual(phone.read("document.querySelectorAll('#rows .new-here').length") as? Int, 0, "initial open never triggers arrival motion")
+        XCTAssertGreaterThan(phone.read("document.querySelectorAll('#rows .opening').length") as? Int ?? 0, 0, "fresh open uses opening stagger")
+
+        let withThird = ChannelBook.build(
+            kittens: [steve, pepper],
+            threads: [thread("a", of: steve)],
+            transcripts: ["a": [
+                Exchange(id: "e1", asker: .you, askedAt: t0, ask: "First", reply: "Reply one", repliedAt: t1),
+                Exchange(id: "e2", asker: .you, askedAt: t2, ask: "Second", reply: "Reply two", repliedAt: t2.addingTimeInterval(60)),
+                Exchange(id: "e3", asker: .you, askedAt: t2.addingTimeInterval(120), ask: "Third", reply: "Reply three", repliedAt: t2.addingTimeInterval(180)),
+            ]],
+            isReading: false, unreadable: 0, cantReachT3: false
+        )
+        mac.book = withThird
+        phone.send(text(json(view(threadKey, in: mac.book))), on: phone.streams[0])
+        phone.settle()
+        XCTAssertEqual(phone.read("[...document.querySelectorAll('#rows .new-here')].map((n) => n.dataset.id)") as? [String], ["e3:ask", "e3:reply"])
+
+        let multiSpeaker = ChannelBook.build(
+            kittens: [steve, pepper],
+            threads: [thread("a", of: steve), thread("p", of: pepper)],
+            transcripts: ["p": [
+                Exchange(id: "m1", asker: .agent(threadID: "a"), askedAt: t0, ask: "Steve asking", reply: "Pepper replying", repliedAt: t1),
+            ]],
+            isReading: false, unreadable: 0, cantReachT3: false
+        )
+        let groupThread = open(PhonePlace.key(.thread("p", in: .channel(.of(pepper)))), Mac(multiSpeaker))
+        XCTAssertEqual(groupThread.read("[...document.querySelectorAll('#rows .speaker')].map((n) => n.textContent)") as? [String], ["Steve Pawsniak", "Pepper"])
+
+        var cutBook = oneSpeaker
+        if let index = cutBook.channels.firstIndex(where: { $0.id == .of(steve) }) { cutBook.channels[index].isCut = true }
+        let cutMac = Mac(cutBook)
+        let channel = open(steveKey, cutMac)
+        channel.run("document.body.scrollHeight = 3000; window.scrollY = 600; window.dispatchEvent(new Event('scroll')); window.scrollY = 100; window.dispatchEvent(new Event('scroll'));")
+        channel.settle()
+        XCTAssertEqual(cutMac.acts.filter { $0.act == "older" }.count, 1, "upward scroll within half a screen of top loads older")
+        XCTAssertEqual(channel.errors, [])
     }
 }

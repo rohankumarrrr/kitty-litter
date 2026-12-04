@@ -233,6 +233,7 @@ struct PhoneView: Encodable, Equatable {
         var dot: String?
         var mine: Bool?
         var working: String?
+        var steps: [String]?
         var failure: String?
         var sending: Bool?
         var retry: Bool?
@@ -447,9 +448,47 @@ struct PhoneView: Encodable, Equatable {
         look.hasCat ? PhoneCat.key(pose, jacket: look.jacket) : nil
     }
 
-    private static func message(_ message: ChannelMessage, in book: ChannelBook) -> Row {
+    private static func steps(of run: RunWork) -> [String]? {
+        let lines = RunWork.Kind.allCases.compactMap { kind -> String? in
+            guard let count = run.taken[kind], count > 0 else { return nil }
+            switch kind {
+            case .read: return count == 1 ? "Read 1 file" : "Read \(count) files"
+            case .search: return count == 1 ? "1 search" : "\(count) searches"
+            case .edit: return count == 1 ? "1 edit" : "\(count) edits"
+            case .command: return count == 1 ? "1 command" : "\(count) commands"
+            case .subtask: return count == 1 ? "1 subtask" : "\(count) subtasks"
+            case .tool: return count == 1 ? "1 tool" : "\(count) tools"
+            }
+        }
+        return lines.isEmpty ? nil : lines
+    }
+
+    private static func message(_ message: ChannelMessage, at place: ChannelPlace, in book: ChannelBook, now: Date) -> Row {
         let look = ChannelSpeakerLook(message.speaker, in: book)
-        let text = message.text ?? (message.isStillGoing ? CatWords.stillGoing : nil)
+        let isLiveWorking = message.isStillGoing && message.text == nil
+        let opens = Self.opens(message.threadID, at: place, in: book)
+        let working: String?
+        if isLiveWorking {
+            if case .working(let on)? = book.waitingOn[message.threadID] {
+                working = CatWords.workingOn(on, sayingItsWords: opens, now: now)
+            } else {
+                working = CatWords.workingOn(nil, sayingItsWords: false, now: now)
+            }
+        } else {
+            working = nil
+        }
+        let run: RunWork? = if !look.isYou, opens, let runs = book.runs[message.threadID] {
+            if message.isStillGoing {
+                runs.last { $0.endedAt == nil } ?? runs.last { $0.exchangeID == message.exchangeID }
+            } else if message.kind == .reply {
+                runs.last { $0.exchangeID == message.exchangeID }
+            } else {
+                nil
+            }
+        } else {
+            nil
+        }
+        let text = message.text
         let files = book.home(ofThread: message.threadID) == .shades ? [] : message.files
         return Row(
             kind: "message",
@@ -459,8 +498,10 @@ struct PhoneView: Encodable, Equatable {
             text: text,
             color: look.bubble.map(hex),
             faded: message.isStillGoing || message.isSending ? true : nil,
-            cat: cat(of: look),
+            cat: cat(of: look, isLiveWorking ? .work : .sit),
             mine: look.isYou,
+            working: working,
+            steps: run.flatMap(Self.steps(of:)),
             failure: message.failure,
             sending: message.isSending ? true : nil,
             retry: message.canTryAgain ? true : nil,
@@ -487,9 +528,9 @@ struct PhoneView: Encodable, Equatable {
         case .day(let date):
             return Row(kind: "day", text: CatWords.day(date, now: now))
         case .message(let message):
-            return self.message(message, in: book)
+            return self.message(message, at: place, in: book, now: now)
         case .parent(let post):
-            var row = message(post.parent, in: book)
+            var row = message(post.parent, at: place, in: book, now: now)
             row.kind = "parent"
             row.open = PhonePlace.key(.thread(post.threadID, in: place))
             row.replies = post.replies
@@ -501,9 +542,10 @@ struct PhoneView: Encodable, Equatable {
             row.waiting = post.needsYou ? true : nil
             row.unread = post.isUnread ? true : nil
             row.working = post.isGoing ? CatWords.workingOn(post.workingOn, sayingItsWords: Self.opens(post.threadID, at: place, in: book), now: now) : nil
+            row.steps = nil
             return row
         case .alsoSent(let message, let threadID, let parent):
-            var row = self.message(message, in: book)
+            var row = self.message(message, at: place, in: book, now: now)
             row.context = CatWords.repliedToThread(parent)
             row.open = PhonePlace.key(.thread(threadID, in: place))
             return row
