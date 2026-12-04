@@ -9,7 +9,7 @@ final class InputPanel: NSObject, NSTextViewDelegate, NSWindowDelegate {
 
     let panel: QuietPanel
     private let balloon = AskBoxView()
-    private let scroll = NSScrollView()
+    private let scroll = OverlayScrollView()
     private let textView = PlaceholderTextView()
     private let caption = NSTextField(wrappingLabelWithString: "")
     private let attachment = DropChip()
@@ -27,10 +27,7 @@ final class InputPanel: NSObject, NSTextViewDelegate, NSWindowDelegate {
         panel.contentView = balloon
         panel.delegate = self
 
-        scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.scrollerStyle = .overlay
         scroll.documentView = textView
         balloon.addSubview(scroll)
 

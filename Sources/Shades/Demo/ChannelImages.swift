@@ -143,7 +143,6 @@ enum ChannelImages {
         if shot.hoversLastMessage { view.pane.shownMessageRows.last?.hovering = true }
         if shot.hoversLastReply { view.threadPane.shownMessageRows.last { !$0.isYours }?.hovering = true }
         if let id = shot.hovers { (view.pane.shownMessageRows + view.threadPane.shownMessageRows).first { $0.message.id == id }?.hovering = true }
-        hideScrollers(in: view)
         return png(of: view.superview ?? view)
     }
 
@@ -168,10 +167,5 @@ enum ChannelImages {
         rep.size = view.bounds.size
         PictureDrawing.into(rep) { view.cacheDisplay(in: view.bounds, to: rep) }
         return rep
-    }
-
-    private static func hideScrollers(in view: NSView) {
-        if view is NSScroller { view.isHidden = true }
-        view.subviews.forEach(hideScrollers)
     }
 }

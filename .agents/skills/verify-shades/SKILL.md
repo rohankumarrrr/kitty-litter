@@ -22,7 +22,7 @@ swift run shades --demo --no-script --commands .agents/skills/verify-shades/jour
 - Ready means the first line after the build is `Demo mode, out of sight. Type a command. Try: help`.
 - `--no-script` stops the demo's own approval request 8 seconds in, so the run does only what the file says.
 
-Nothing of the run shows on the desktop or reaches the person using the Mac. Its windows are real and draw themselves as they would on the screen, but the window server draws them clear, every click passes through them, the keyboard stays with the app in front, no menu opens and there's no menu bar item. `Offstage` does that for every demo and every copy trying a flow out, so there's no flag to remember. `--show` puts the demo on the screen for a person to watch, and a journey never passes it. Nothing is sent anywhere, and nothing is saved except where The Kitty Litter's window was.
+Nothing of the run shows on the desktop or reaches the person using the Mac. Its windows are real and draw themselves as they would on the screen, but the window server draws them clear, every click passes through them, the keyboard stays with the app in front, no menu opens and there's no menu bar item. `Offstage` does that for every demo and every copy trying a flow out, so there's no flag to remember. `--show` puts the demo on the screen for a person to watch, and a journey never passes it. Nothing is sent anywhere and nothing is saved, so every run starts the same.
 
 ## Doctor
 
@@ -39,6 +39,7 @@ Find the feature in [features/README.md](features/README.md), run its journey fr
 - `wait <seconds>` holds back the lines after it. Each feature file says how long its steps take.
 - `draw <folder>` has each window that's showing draw itself to `<folder>/<name>.png`, and prints `drew <name> <path>`. `input` is the Ask box, `channels` is The Kitty Litter and `pill` is the word over the cat.
 - `windows` prints each window's frame, whether it's showing in the run, whether it has the run's keyboard, and `seen=`, whether the window server draws it where a person could see it, then the cat's state, `active=`, and `madeActive=` and `activeFor=`.
+- `size <width> <height>` sets The Kitty Litter's window to that size, before it opens or while it's open, and prints `size {1680, 1000}`. It takes any size, past the screen's too, and only lasts for the run. Every run starts at 1040 by 620.
 - `front` prints `The Kitty Litter` when this copy is in front, `another app` when anything else is, and `nothing` when nothing is. The `front=` on `key`, `highlight` and `tab` lines says the same. Your installed copy in front counts as another app.
 - `record <file.gif> <window>...` records those windows, or `phone`, as a looping GIF until `record stop`, and keeps each frame as a picture in `.verify/shades/record/<name>/`. See [Recordings](#recordings).
 - The rest, such as `ask`, `channels`, `channel`, `send`, `report`, `inbox`, `approval` and `allow`, are listed by `help` and defined in `handle` in `Sources/Shades/Demo/DemoDriver.swift`. Each calls the same controller method as the button it stands for.

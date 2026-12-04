@@ -5,7 +5,7 @@ You ask the cat something about what's on your screen. The router either answers
 ## Sub-features
 
 - `ask-answer` streams an answer into the bubble, a black card lit along its foot in Shades' hue, with Copy and Open in T3 at its right.
-- `ask-long` opens a long answer at its start, with its last line fading out to show there's more, and the system's scroll bar. The top fades instead once you scroll to its end.
+- `ask-long` opens a long answer at its start, with its last line fading out to show there's more, and the system's scroll bar beside its words for a moment. The top fades instead once you scroll to its end.
 - `ask-kitten` passes your words to a kitten, and the bubble says "<kitten> has this."
 - `ask-handoff` starts the frontier agent, and the bubble says "<model> has this."
 - `ask-session` passes a follow-up to the session it carries on from.

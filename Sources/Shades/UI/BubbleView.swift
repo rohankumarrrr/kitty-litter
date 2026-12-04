@@ -16,7 +16,7 @@ final class BubbleView: BalloonView {
     var opensInMessages: (String) -> Bool = { _ in false }
     var kittenColor: (String) -> UInt32? = { _ in nil }
 
-    private let scroll = NSScrollView()
+    private let scroll = OverlayScrollView()
     let textView = BubbleTextView()
     private let scroller = BubbleScroller()
     private let caption = NSTextField(labelWithString: "")
@@ -35,12 +35,9 @@ final class BubbleView: BalloonView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         look = .card(.shades)
-        scroll.drawsBackground = false
         scroll.verticalScroller = scroller
         scroller.controlSize = .small
         scroller.onScrollByUser = { [weak self] in self?.followEnd = false }
-        scroll.autohidesScrollers = true
-        scroll.borderType = .noBorder
         scroll.documentView = textView
         scroll.contentView.postsBoundsChangedNotifications = true
         addSubview(scroll)
@@ -301,7 +298,7 @@ extension BubbleView: NSLayoutManagerDelegate {
     }
 }
 
-final class BubbleScroller: NSScroller {
+final class BubbleScroller: OverlayScroller {
     var onScrollByUser: (() -> Void)?
 
     override func drawKnobSlot(in slotRect: NSRect, highlight flag: Bool) {}

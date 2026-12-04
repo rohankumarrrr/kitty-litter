@@ -12,7 +12,7 @@ final class AppStage: CatStage {
     let input = InputPanel()
     let pill = SayPill()
     let kittens = KittenPanel()
-    let channels = ChannelsWindow()
+    let channels = ChannelsWindow(defaults: NeverInFront.isKept ? nil : .standard)
     let settingsPanel = SettingsPanel()
     let recentFiles = RecentFiles()
     let pairing = PairingPanel()

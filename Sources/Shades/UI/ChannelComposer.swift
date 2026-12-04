@@ -25,7 +25,7 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
     var isHeld = false
     let alsoSend = QuietCheckbox()
     private let label = NSTextField(labelWithString: "")
-    private let scroll = NSScrollView()
+    private let scroll = OverlayScrollView()
     let textView = ComposerTextView()
     private(set) var attachments: [Drop] = []
     private var chips: [AttachmentChip] = []
@@ -53,10 +53,7 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
         textView.autoresizingMask = [.width]
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
-        scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.scrollerStyle = .overlay
         scroll.documentView = textView
         addSubview(scroll)
         alsoSend.isHidden = true

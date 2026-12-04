@@ -41,6 +41,7 @@ class ChannelsPanel: NSPanel {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         QuietPanel.performEdit(event, from: self) || messagesShortcut(event) || super.performKeyEquivalent(with: event)
@@ -459,19 +460,21 @@ final class ChannelsWindow: NSObject, NSWindowDelegate {
     var onClose: (() -> Void)?
 
     private(set) var isOpen = false
+    private let isRemembered: Bool
     private var isPlaced = false
     private var clock: Timer?
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults? = .standard) {
+        isRemembered = defaults != nil
         super.init()
         window.contentView = view
         window.delegate = self
-        view.chosenThreadWidth = (defaults.object(forKey: Self.threadWidthKey) as? Double).map { CGFloat($0) }
-        view.onChooseThreadWidth = { defaults.set($0.map(Double.init), forKey: Self.threadWidthKey) }
-        view.chosenSidebarWidth = (defaults.object(forKey: Self.sidebarWidthKey) as? Double).map { CGFloat($0) }
-        view.onChooseSidebarWidth = { defaults.set($0.map(Double.init), forKey: Self.sidebarWidthKey) }
-        view.isSidebarHidden = defaults.bool(forKey: Self.sidebarHiddenKey)
-        view.onHideSidebar = { defaults.set($0, forKey: Self.sidebarHiddenKey) }
+        view.chosenThreadWidth = (defaults?.object(forKey: Self.threadWidthKey) as? Double).map { CGFloat($0) }
+        view.onChooseThreadWidth = { defaults?.set($0.map(Double.init), forKey: Self.threadWidthKey) }
+        view.chosenSidebarWidth = (defaults?.object(forKey: Self.sidebarWidthKey) as? Double).map { CGFloat($0) }
+        view.onChooseSidebarWidth = { defaults?.set($0.map(Double.init), forKey: Self.sidebarWidthKey) }
+        view.isSidebarHidden = defaults?.bool(forKey: Self.sidebarHiddenKey) ?? false
+        view.onHideSidebar = { defaults?.set($0, forKey: Self.sidebarHiddenKey) }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(motionChanged), name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
     }
 
@@ -480,13 +483,13 @@ final class ChannelsWindow: NSObject, NSWindowDelegate {
         view.refreshPriorities()
         if !isPlaced {
             isPlaced = true
-            if !window.setFrameUsingName(Self.frameName) { window.setFrame(Self.centered(in: visible), display: false) }
+            if !isRemembered || !window.setFrameUsingName(Self.frameName) { window.setFrame(Self.centered(in: visible), display: false) }
             if window.frame.width < Self.minimumSize.width || window.frame.height < Self.minimumSize.height {
                 var frame = window.frame
                 frame.size = NSSize(width: max(frame.width, Self.minimumSize.width), height: max(frame.height, Self.minimumSize.height))
                 window.setFrame(frame, display: false)
             }
-            window.setFrameAutosaveName(Self.frameName)
+            if isRemembered { window.setFrameAutosaveName(Self.frameName) }
         }
         isOpen = true
         if NSApplication.shared.activationPolicy() == .regular {
@@ -496,6 +499,11 @@ final class ChannelsWindow: NSObject, NSWindowDelegate {
             window.orderFrontRegardless()
         }
         updateTimer()
+    }
+
+    func resize(to size: NSSize, centeredIn visible: NSRect) {
+        isPlaced = true
+        window.setFrame(Self.centered(size, in: visible), display: window.isVisible)
     }
 
     func putAway() {
@@ -531,7 +539,7 @@ final class ChannelsWindow: NSObject, NSWindowDelegate {
         window.sharingType = .none
     }
 
-    static func centered(in visible: NSRect) -> NSRect {
+    static func centered(_ size: NSSize = size, in visible: NSRect) -> NSRect {
         NSRect(
             x: (visible.midX - size.width / 2).rounded(),
             y: (visible.midY - size.height / 2).rounded(),
