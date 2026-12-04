@@ -83,6 +83,8 @@ enum DemoBusy {
         return threads
     }()
 
+    static let going = threads.first { $0.status == .running }?.id
+
     static let transcripts: [String: [Exchange]] = {
         var transcripts: [String: [Exchange]] = [:]
         for (number, thread) in threads.enumerated() where !thread.id.hasPrefix("busy-other") {

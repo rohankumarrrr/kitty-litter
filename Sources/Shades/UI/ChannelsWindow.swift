@@ -16,12 +16,13 @@ class ChannelsMainWindow: NSWindow {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        messagesShortcut(event) || super.performKeyEquivalent(with: event)
+        Motion.during(event) { messagesShortcut(event) || super.performKeyEquivalent(with: event) }
     }
 
     override func sendEvent(_ event: NSEvent) {
-        if takesMessagesKey(event) { return }
-        super.sendEvent(event)
+        Motion.during(event) {
+            if !takesMessagesKey(event) { super.sendEvent(event) }
+        }
     }
 }
 
@@ -44,7 +45,7 @@ class ChannelsPanel: NSPanel {
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        QuietPanel.performEdit(event, from: self) || messagesShortcut(event) || super.performKeyEquivalent(with: event)
+        Motion.during(event) { QuietPanel.performEdit(event, from: self) || messagesShortcut(event) || super.performKeyEquivalent(with: event) }
     }
 
     override func sendEvent(_ event: NSEvent) {
@@ -52,8 +53,9 @@ class ChannelsPanel: NSPanel {
             orderFrontRegardless()
             if !isKeyWindow { makeKey() }
         }
-        if takesMessagesKey(event) { return }
-        super.sendEvent(event)
+        Motion.during(event) {
+            if !takesMessagesKey(event) { super.sendEvent(event) }
+        }
     }
 }
 
@@ -61,7 +63,7 @@ extension NSWindow {
     @discardableResult
     func handle(_ shortcut: MessagesShortcut) -> Bool {
         guard isKeyWindow, let view = contentView as? ChannelsView else { return false }
-        return view.perform(shortcut)
+        return Motion.byKey { view.perform(shortcut) }
     }
 
     // Outside the repo: AppKit hands keys without ⌘ straight to whatever has the keyboard.
@@ -171,12 +173,12 @@ final class ChannelsView: QuietView {
         addSubview(cheatsheet)
         backlogSheet.isHidden = true
         addSubview(backlogSheet)
-        backlogSheet.onClose = { [weak self] in self?.backlogSheet.isHidden = true }
+        backlogSheet.onClose = { [weak self] in self.map { Motion.hide($0.backlogSheet, .appearing) } }
         pane.onBacklog = { [weak self] in self?.showBacklog(of: $0) }
         jumpBox.onOpen = { [weak self] in self?.jumped(to: $0) }
         jumpBox.onClose = { [weak self] in self?.closeJump() }
         jumpBox.onFind = { [weak self] in self?.onAction?(.find($0)) }
-        cheatsheet.onClose = { [weak self] in self?.cheatsheet.isHidden = true }
+        cheatsheet.onClose = { [weak self] in self.map { Motion.hide($0.cheatsheet, .appearing) } }
         sidebar.onSelect = { [weak self] in self?.select(ChannelSelection($0)) }
         sidebar.onMarkRead = { [weak self] place in self?.markRead(self?.book?.unreadThreads(in: place) ?? []) }
         sidebar.onMarkAllRead = { [weak self] in self?.markAllRead() }
@@ -302,7 +304,7 @@ final class ChannelsView: QuietView {
         closeJump()
         cheatsheet.isHidden = true
         backlogSheet.show(priorities.backlogs[kitten] ?? Backlog(), of: kitten, named: book.name(of: ChannelID.kitten(kitten)))
-        backlogSheet.isHidden = false
+        Motion.show(backlogSheet, .appearing)
     }
 
     func select(_ selection: ChannelSelection) {
@@ -474,7 +476,6 @@ final class ChannelsWindow: NSObject, NSWindowDelegate {
         view.onChooseSidebarWidth = { defaults?.set($0.map(Double.init), forKey: Self.sidebarWidthKey) }
         view.isSidebarHidden = defaults?.bool(forKey: Self.sidebarHiddenKey) ?? false
         view.onHideSidebar = { defaults?.set($0, forKey: Self.sidebarHiddenKey) }
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(motionChanged), name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
     }
 
     func show(_ book: ChannelBook, centeredIn visible: NSRect) {
@@ -557,10 +558,6 @@ final class ChannelsWindow: NSObject, NSWindowDelegate {
 
     func windowDidChangeOcclusionState(_ notification: Notification) {
         updateTimer()
-    }
-
-    @objc private func motionChanged() {
-        view.sidebar.motionChanged()
     }
 
     private func updateTimer() {

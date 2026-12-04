@@ -46,11 +46,7 @@ class QuietPanel: NSPanel {
             alphaValue = 1
             return
         }
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = Motion.appear
-            context.timingFunction = Motion.ease
-            animator().alphaValue = 1
-        }
+        Motion.fade(self, to: 1, .arrive)
     }
 
     func fadeOut() {
@@ -59,27 +55,21 @@ class QuietPanel: NSPanel {
         guard !Motion.isReduced else { return orderOut(nil) }
         let fade = fades
         leaving = true
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = Motion.quick
-            context.timingFunction = Motion.ease
-            animator().alphaValue = 0
-        }, completionHandler: { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, self.fades == fade else { return }
-                self.leaving = false
-                self.orderOut(nil)
-                self.alphaValue = 1
-            }
-        })
+        Motion.fade(self, to: 0, .open) { [weak self] in
+            guard let self, self.fades == fade else { return }
+            self.leaving = false
+            self.orderOut(nil)
+            self.alphaValue = 1
+        }
     }
 
     override func sendEvent(_ event: NSEvent) {
         if leaving, [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp].contains(event.type) { return }
-        super.sendEvent(event)
+        Motion.during(event) { super.sendEvent(event) }
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        Self.performEdit(event, from: self) || super.performKeyEquivalent(with: event)
+        Motion.during(event) { Self.performEdit(event, from: self) || super.performKeyEquivalent(with: event) }
     }
 
     // Outside the repo: an app that isn't active has no menu bar, so its Edit keys reach no menu.

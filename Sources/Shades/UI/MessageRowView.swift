@@ -171,6 +171,7 @@ final class MessageRowView: ChannelRowView {
         guard !actions.isEmpty else { return }
         let toolbar = MessageToolbar(actions) { [weak self] in self?.pressMore() }
         toolbar.onFocus = { [weak self] in self?.showToolbar() }
+        toolbar.button(CatWords.react)?.opensMenu = true
         addSubview(toolbar)
         self.toolbar = toolbar
         placeToolbar(width: bounds.width)

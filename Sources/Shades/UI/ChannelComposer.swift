@@ -28,6 +28,7 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
     let alsoSend = QuietCheckbox()
     private let label = NSTextField(labelWithString: "")
     private let scroll = OverlayScrollView()
+    let surface = BoxSurface()
     let textView = ComposerTextView()
     private(set) var attachments: [Drop] = []
     private var chips: [AttachmentChip] = []
@@ -36,6 +37,7 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        addSubview(surface)
         label.isSelectable = false
         addSubview(label)
 
@@ -57,6 +59,7 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
         addSubview(scroll)
         alsoSend.isHidden = true
         addSubview(alsoSend)
+        attachButton.opensMenu = true
         attachButton.onPress = { [weak self] in
             guard let self else { return }
             self.onAttach?(self.attachButton)
@@ -66,7 +69,7 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
         addSubview(mic)
         textView.onAttach = { [weak self] in self?.attach($0) ?? false }
         textView.onCommandReturn = { [weak self] in self?.send(alternate: true) }
-        textView.onFocus = { [weak self] in self?.needsDisplay = true }
+        textView.onFocus = { [weak self] in self?.light() }
         registerForDraggedTypes(Drop.types)
         restyle()
     }
@@ -208,14 +211,13 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
         textView.maxSize = NSSize(width: scroll.frame.width, height: .greatestFiniteMagnitude)
         alsoSend.sizeToFit()
         alsoSend.frame.origin = NSPoint(x: ChannelRowView.margin - 1 - QuietCheckbox.inset, y: field.maxY + Opal.Space.tight)
-        needsDisplay = true
+        surface.frame = field
+        light()
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        Opal.field(in: field, focused: showsRing)
+    private func light() {
+        surface.isLit = window?.isKeyWindow == true && window?.firstResponder === textView && !textView.string.isEmpty
     }
-
-    var showsRing: Bool { window?.isKeyWindow == true && window?.firstResponder === textView }
 
     override func viewDidHide() {
         super.viewDidHide()
@@ -224,6 +226,7 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
 
     func textDidChange(_ notification: Notification) {
         showWhereWordsGo()
+        light()
         onResize?()
     }
 
@@ -263,6 +266,7 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
         }
         textView.string = ""
         showWhereWordsGo()
+        light()
         let files = takeAttachments()
         onResize?()
         onSend?(words, target, files, alternate)
@@ -274,6 +278,7 @@ final class ComposerTextView: PlaceholderTextView {
     var onFocus: (() -> Void)?
     var onCommandReturn: (() -> Void)?
     private var keyObservers: [NSObjectProtocol] = []
+    private var focus: NSKeyValueObservation?
 
     override func keyDown(with event: NSEvent) {
         let held = event.modifierFlags.intersection([.command, .shift, .option, .control])
@@ -281,19 +286,12 @@ final class ComposerTextView: PlaceholderTextView {
         onCommandReturn?()
     }
 
-    override func becomeFirstResponder() -> Bool {
-        defer { onFocus?() }
-        return super.becomeFirstResponder()
-    }
-
-    override func resignFirstResponder() -> Bool {
-        defer { onFocus?() }
-        return super.resignFirstResponder()
-    }
-
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         keyObservers.forEach(NotificationCenter.default.removeObserver)
+        focus = window?.observe(\.firstResponder) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.onFocus?() }
+        }
         guard let window else { return keyObservers = [] }
         keyObservers = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification].map { name in
             NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in

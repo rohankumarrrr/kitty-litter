@@ -31,7 +31,7 @@ final class BubbleView: BalloonView {
     private var content: BubbleContent?
     private var grownWidth: CGFloat = 0
     private var followEnd = false
-    private var thinkingDots = 3
+    private lazy var shimmer = Shimmer(on: scroll)
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -88,7 +88,7 @@ final class BubbleView: BalloonView {
         let rebuild = !sameKind || self.content?.buttonKey != content.buttonKey || opensHere != content.threadID.map(opensInMessages)
         self.content = content
 
-        let words = content.words(thinkingDots: thinkingDots)
+        let words = content.words
         let body = words.body
         let code = words.isCode
 
@@ -105,11 +105,8 @@ final class BubbleView: BalloonView {
             textView.textStorage?.setAttributedString(role.words(body, words.isSoft ? MessagesInk.soft : MessagesInk.text))
         }
         textView.isSelectable = content.hasSelectableText
+        defer { if case .thinking = content { shimmer.isOn = true } else { shimmer.isOn = false } }
         return layout(limitHeight: limitHeight, code: code)
-    }
-
-    func advanceThinking() {
-        thinkingDots = thinkingDots % 3 + 1
     }
 
     func setButtonsArmed(_ armed: Bool, where match: (QuietButton) -> Bool = { _ in true }) {
@@ -341,10 +338,10 @@ struct BubbleWords: Equatable {
 }
 
 extension BubbleContent {
-    func words(thinkingDots: Int = 0) -> BubbleWords {
+    var words: BubbleWords {
         switch self {
         case .thinking(let note):
-            return BubbleWords(caption: note, body: "Thinking" + String(repeating: ".", count: thinkingDots), isSoft: true)
+            return BubbleWords(caption: note, body: "Thinking")
         case .listening(let text):
             return BubbleWords(body: text.isEmpty ? "Listening…" : text, isSoft: text.isEmpty)
         case .reply(let text, _, _, let note, _):
@@ -370,7 +367,7 @@ extension BubbleContent {
         switch self {
         case .listening, .reply(_, false, _, _, _): return nil
         default:
-            let words = words()
+            let words = words
             return [words.caption, words.counter, words.heading, words.body].compactMap { $0 }.joined(separator: "\n")
         }
     }

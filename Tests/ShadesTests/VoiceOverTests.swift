@@ -51,11 +51,11 @@ final class VoiceOverTests: XCTestCase {
             .inbox("2 things while you were away"),
         ]
         for content in shown {
-            let words = content.words()
+            let words = content.words
             XCTAssertEqual(content.spoken, [words.caption, words.counter, words.heading, words.body].compactMap { $0 }.joined(separator: "\n"))
         }
         XCTAssertEqual(BubbleContent.approval(approval, position: 1, total: 2).spoken, "Work\n1 of 2\nWants to run this:\nnpm test")
-        XCTAssertEqual(BubbleContent.thinking(note: nil).spoken, "Thinking", "without the dots that come and go")
+        XCTAssertEqual(BubbleContent.thinking(note: nil).spoken, "Thinking")
         XCTAssertNil(BubbleContent.listening("half a sentence").spoken, "nothing while you talk, so the microphone doesn't hear it")
         XCTAssertNil(BubbleContent.reply(text: "Half", done: false, threadID: nil, note: nil).spoken, "an answer is read once it's whole")
     }

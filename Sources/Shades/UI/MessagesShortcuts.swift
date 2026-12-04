@@ -483,7 +483,7 @@ extension ChannelsView {
         case .cheatsheet:
             closeJump()
             backlogSheet.isHidden = true
-            cheatsheet.isHidden.toggle()
+            cheatsheet.isHidden ? Motion.show(cheatsheet, .appearing) : Motion.hide(cheatsheet, .appearing)
             return true
         case .settings:
             onSettings?()

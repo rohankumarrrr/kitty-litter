@@ -223,6 +223,8 @@ final class ChannelTextBlock {
     private let container = NSTextContainer()
     private let storage: NSTextStorage
     private var textView: ChannelTextView?
+    private var shimmer: Shimmer?
+    var isAtWork = false
     private var origin = NSPoint.zero
     private var fitted: (width: CGFloat, maxLines: Int?)?
     private(set) var height: CGFloat = 0
@@ -285,14 +287,21 @@ final class ChannelTextBlock {
         return view
     }
 
+    @MainActor
     func place(at origin: NSPoint, in superview: NSView) {
         self.origin = origin
         if superview.superview != nil || textView?.superview === superview { show(in: superview) }
     }
 
+    @MainActor
     func show(in superview: NSView) {
         if view.superview !== superview { superview.addSubview(view, positioned: .below, relativeTo: nil) }
         view.frame = NSRect(x: origin.x, y: origin.y, width: right, height: height)
+        guard isAtWork else { return }
+        let shimmer = shimmer ?? Shimmer(on: view)
+        shimmer.isOn = true
+        self.shimmer = shimmer
+        view.onWindow = { [weak shimmer] in shimmer?.fit() }
     }
 
     func restyle(_ text: NSAttributedString) {
@@ -396,9 +405,12 @@ final class ChannelTextView: NSTextView {
         hearsFrameChanges = true
     }
 
+    var onWindow: (() -> Void)?
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if hearsFrameChanges { stopHearingFrameChanges() }
+        onWindow?()
     }
 
     override func removeFromSuperview() {

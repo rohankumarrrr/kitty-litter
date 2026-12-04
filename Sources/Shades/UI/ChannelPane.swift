@@ -218,6 +218,7 @@ final class ChannelPane: QuietView {
         guard isNewSelection || rows != shown else { return }
 
         let wasAtBottom = isNearBottom
+        let had = isNewSelection ? nil : Set(shown.compactMap(\.messageID))
         let anchors = isNewSelection ? [] : inSight
         let start = followsLatest ? (isNewSelection || wasAtBottom ? max(rows.count - firstPage, 0) : refreshedStart(in: rows)) : 0
         var old: [(row: ChannelRow, view: ChannelRowView?)] = isNewSelection ? [] : zip(shown[first...], views).map { ($0, $1) }
@@ -232,7 +233,9 @@ final class ChannelPane: QuietView {
             return view(for: row, in: book, among: rows)
         }
         let kept = Set(views.map(ObjectIdentifier.init))
-        previous.filter { !kept.contains(ObjectIdentifier($0)) }.forEach { $0.removeFromSuperview() }
+        let replaced = previous.filter { !kept.contains(ObjectIdentifier($0)) }
+        let arriving = replaced.compactMap { $0 as? MessageRowView }.map { ($0.message, Motion.flight(of: $0)) }.filter { !$0.1.isEmpty }
+        replaced.forEach { $0.removeFromSuperview() }
         first = start
         shown = rows
         if words.count > Self.wordsKept {
@@ -251,8 +254,22 @@ final class ChannelPane: QuietView {
         attach()
         pageIfNeeded()
         if pullsChanged, !isNewSelection { restyle() }
+        if wasAtBottom, followsLatest, let had { arrive(after: had) }
+        for (message, flight) in arriving {
+            let heir = views.last { view in (view as? MessageRowView).map { $0.message.speaker == message.speaker && $0.message.text == message.text } == true }
+            if let heir { Motion.carry(flight, on: heir) }
+        }
         keepCurrent()
         showJump()
+    }
+
+    private func arrive(after had: Set<String>) {
+        let messages = zip(shown[first...], views).filter { $0.0.messageID != nil }
+        let new = messages.filter { !had.contains($0.0.messageID ?? "") }.count
+        let gone = had.subtracting(shown.compactMap(\.messageID)).count
+        for (row, view) in messages.suffix(max(new - gone, 0)) where !had.contains(row.messageID ?? "") && view.superview != nil {
+            Motion.show(view, .arriving)
+        }
     }
 
     @objc func ask(toOpen link: URL) {

@@ -16,7 +16,6 @@ final class BubbleController {
     var onVisibilityChange: (() -> Void)?
 
     private var clickMonitor: Any?
-    private var thinkingTimer: Timer?
     private var armTimer: Timer?
     private var shownAt = Date.distantPast
     private var said: Set<String> = []
@@ -63,7 +62,6 @@ final class BubbleController {
             onVisibilityChange?()
         }
         if isNew || nextApproval { armIfNeeded(content) }
-        updateThinkingTimer()
     }
 
     func reposition() {
@@ -76,7 +74,6 @@ final class BubbleController {
     func hide() {
         content = nil
         said = []
-        thinkingTimer?.invalidate()
         armTimer?.invalidate()
         if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
         clickMonitor = nil
@@ -132,24 +129,6 @@ final class BubbleController {
         armTimer = Timer.scheduledTimer(withTimeInterval: Self.armDelay, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.view.setButtonsArmed(true) }
         }
-    }
-
-    private func updateThinkingTimer() {
-        guard case .thinking = content else {
-            thinkingTimer?.invalidate()
-            thinkingTimer = nil
-            return
-        }
-        guard thinkingTimer == nil else { return }
-        let timer = Timer(timeInterval: 0.4, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.view.advanceThinking()
-                self.relayout(keepingWidth: true)
-            }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        thinkingTimer = timer
     }
 
     private func installClickMonitor() {

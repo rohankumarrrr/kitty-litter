@@ -106,10 +106,6 @@ final class ChannelSidebar: QuietView {
         needsDisplay = true
     }
 
-    func motionChanged() {
-        rows.forEach { $0.motionChanged() }
-    }
-
     private func rebuild(_ groups: [(heading: String?, items: [ChannelSidebarItem])]) {
         shownGroups = groups.map(\.items)
         list.subviews.forEach { $0.removeFromSuperview() }
@@ -256,10 +252,6 @@ final class ChannelSidebarRow: ChannelRowView {
     }
 
     var isLive: Bool { cat?.moves ?? false }
-
-    func motionChanged() {
-        cat?.needsDisplay = true
-    }
 
     private var ground: NSColor { isSelected ? MessagesInk.press : hovering ? MessagesInk.hover : MessagesInk.sidebar }
 

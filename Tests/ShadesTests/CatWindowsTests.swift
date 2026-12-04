@@ -65,7 +65,6 @@ final class CatWindowsTests: XCTestCase {
     func testABubbleKeepsToItsWordsWidthWhenItsDrawnAgain() {
         let view = BubbleView(frame: .zero)
         let first = view.update(.thinking(note: nil), keepingWidth: false, limitHeight: 600)
-        view.advanceThinking()
         let again = view.update(.thinking(note: nil), keepingWidth: true, limitHeight: 600)
         XCTAssertLessThan(first.width, 200)
         XCTAssertEqual(again.width, first.width)
