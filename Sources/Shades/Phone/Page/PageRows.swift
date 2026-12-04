@@ -53,6 +53,20 @@ enum PageRows {
         .backlog + .backlog::before { content: ''; position: absolute; left: 12px; right: 0; top: 0; border-top: 1px solid var(--border); }
         .backlog p { margin: 0; color: var(--white); font-size: calc(16em / 17); line-height: calc(24 / 16); font-weight: 500; overflow-wrap: anywhere; }
         .backlog small { display: block; color: var(--secondary); font-size: calc(12em / 17); line-height: calc(16 / 12); overflow-wrap: anywhere; }
+        .routine { position: relative; width: 100%; min-height: 56px; padding: 10px 12px; display: flex; align-items: center; gap: 12px; text-align: left; }
+        .routine + .routine::before { content: ''; position: absolute; left: 56px; right: 0; top: 0; border-top: 1px solid var(--border); }
+        button.routine:active { background: var(--control); }
+        .routine .well { width: 32px; height: 32px; flex: none; border-radius: var(--corner-tight); display: grid; place-items: center;
+          background: var(--page); box-shadow: inset 0 0 0 1px var(--border); color: var(--secondary); }
+        .routine .well .symbol { width: 16px; height: 16px; }
+        .routine.warning .well { background: var(--warning-surface); color: var(--warning); }
+        .routine.running .well { color: var(--lilac); }
+        .routine .stack { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+        .routine .name { color: var(--white); font-size: calc(15em / 17); line-height: calc(20 / 15); font-weight: 500; overflow-wrap: anywhere; }
+        .routine small { display: block; color: var(--secondary); font-size: calc(13em / 17); line-height: calc(18 / 13); font-variant-numeric: tabular-nums; }
+        .routine.warning small { color: var(--warning); }
+        .routine.running small { color: var(--lilac); }
+        .routine .chevron { width: 14px; height: 14px; color: var(--secondary); flex: none; }
         .settings-card .note { min-height: 56px; margin: 0; padding: 10px 12px; display: flex; align-items: center; text-align: left; font-size: calc(14em / 17); }
         .older { display: block; width: calc(100% - 32px); color: var(--lilac); background: none; border: 0; font: inherit; margin: 12px auto; }
         .older:active { opacity: .6; }
@@ -234,6 +248,24 @@ enum PageRows {
               if (item.detail) node.append(el('small', null, item.detail));
               return node;
             }
+            case 'routine': {
+              const state = item.text || 'scheduled';
+              const cls = 'routine' + (state === 'warning' ? ' warning' : state === 'running' ? ' running' : '');
+              const node = item.open ? el('button', cls) : el('div', cls);
+              if (item.open) {
+                node.type = 'button';
+                node.onclick = () => go(item.open, 'push');
+              }
+              const well = el('span', 'well');
+              const glyph = state === 'running' ? 'routines' : state === 'warning' ? 'warning' : state === 'paused' ? 'pause' : 'clock';
+              well.append(icon(glyph));
+              const stack = el('span', 'stack');
+              stack.append(el('span', 'name', item.title));
+              if (item.detail) stack.append(el('small', null, item.detail));
+              node.append(well, stack);
+              if (item.open) node.append(chevron());
+              return node;
+            }
             case 'older': {
               const node = el('button', 'note older', item.text);
               node.type = 'button';
@@ -274,7 +306,7 @@ enum PageRows {
               return node;
             }
             case 'section': {
-              const node = el('div', 'section' + (key.startsWith('b:') ? ' backlog-head' : ''));
+              const node = el('div', 'section' + (key.startsWith('b:') || key === 'routines' || key.startsWith('rt:') ? ' backlog-head' : ''));
               node.append(el('span', null, item.title));
               if (item.clear) {
                 const clear = el('button', null, words.clear);

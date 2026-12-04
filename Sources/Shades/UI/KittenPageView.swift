@@ -26,6 +26,7 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
     var onOpenInT3: ((String) -> Void)?
     var onIssues: (() -> Void)?
     var onBacklog: ((String) -> Void)?
+    var onAllRoutines: (() -> Void)?
     var onShowSidebar: (() -> Void)?
     var onAttach: ((ChannelComposer, NSView) -> Void)?
     var onMic: (() -> Void)?
@@ -77,6 +78,8 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
     let composer = ChannelComposer()
     private(set) var channelID: ChannelID = .shades
     private(set) var inProgressRows: [PageFlatRow] = []
+    private(set) var routineRows: [RoutineRowView] = []
+    private(set) var allRoutinesButton: QuietButton?
     private(set) var recentRows: [PageFlatRow] = []
     private(set) var backlogRows: [KittenBacklogRow] = []
     private(set) var loadOlderButton: QuietButton?
@@ -120,6 +123,8 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
         var muted: Bool
         var issueCount: Int
         var inProgress: [PageFlatRow.Content]
+        var routines: [RoutineEntry]
+        var totalRoutines: Int
         var recent: [PageFlatRow.Content]
         var isCut: Bool
         var backlog: Backlog
@@ -474,6 +479,11 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
         if !recent.isEmpty { recent[recent.count - 1].showsDivider = false }
 
         let isCut = book.channel(id)?.isCut ?? false
+        let allRoutines: [RoutineEntry] = switch id {
+        case .shades: []
+        case .kitten(let kittenID): RoutineBoard.entries(forKitten: kittenID, in: book, now: currentNow)
+        }
+        let shownRoutines = Array(allRoutines.prefix(RoutineBoard.kittenPageLimit))
 
         return Snapshot(
             channelID: id,
@@ -484,6 +494,8 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
             muted: notifications.muted,
             issueCount: issueCount,
             inProgress: inProgress,
+            routines: shownRoutines,
+            totalRoutines: allRoutines.count,
             recent: recent,
             isCut: isCut,
             backlog: backlog
@@ -523,6 +535,8 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
         sectionFrames = []
         lastColumnWidth = -1
         inProgressRows = []
+        routineRows = []
+        allRoutinesButton = nil
         recentRows = []
         backlogRows = []
         loadOlderButton = nil
@@ -534,6 +548,32 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
                 let row = makeThreadRow(item, home: snap.channelID)
                 inProgressRows.append(row)
                 addSectionView(row)
+            }
+        }
+
+        if !snap.routines.isEmpty {
+            let routinesHeader = PageSectionHeader(title: CatWords.routinesTitle, count: snap.totalRoutines)
+            addSectionView(routinesHeader)
+            for (index, entry) in snap.routines.enumerated() {
+                let row = RoutineRowView(entry: entry, showsDivider: index + 1 < snap.routines.count)
+                row.onOpenThread = { [weak self] threadID, home in
+                    self?.onOpenThread?(threadID, home ?? snap.channelID)
+                }
+                row.onToggleEnabled = { [weak self] enabled in
+                    self?.onAction?(.setRoutineEnabled(id: entry.task.id, enabled: enabled, machine: entry.task.machine))
+                }
+                row.onRunNow = { [weak self] in
+                    self?.onAction?(.runRoutineNow(id: entry.task.id, machine: entry.task.machine))
+                }
+                routineRows.append(row)
+                addSectionView(row)
+            }
+            if snap.totalRoutines > RoutineBoard.kittenPageLimit {
+                let button = QuietButton(CatWords.allRoutines(snap.totalRoutines), style: .text, size: .small) { [weak self] in
+                    self?.onAllRoutines?()
+                }
+                allRoutinesButton = button
+                addSectionView(button)
             }
         }
 
@@ -706,6 +746,11 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
                 let height = reuse ? sectionFrames[index].height : row.naturalHeight(columnWidth: column.width)
                 nextFrames.append(NSRect(x: pad - outset, y: y, width: column.width + outset * 2, height: height))
                 y += height
+            } else if let routineRow = view as? RoutineRowView {
+                let outset = RoutineRowView.horizontalOutset
+                let height = reuse ? sectionFrames[index].height : routineRow.naturalHeight(columnWidth: column.width)
+                nextFrames.append(NSRect(x: pad - outset, y: y, width: column.width + outset * 2, height: height))
+                y += height
             } else if let backlogRow = view as? KittenBacklogRow {
                 let height = reuse ? sectionFrames[index].height : backlogRow.naturalHeight(width: column.width)
                 nextFrames.append(NSRect(x: pad, y: y, width: column.width, height: height))
@@ -749,6 +794,7 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
         for (view, frame) in zip(sectionViews, sectionFrames) {
             let wanted = attachAll
                 || view === loadOlderButton
+                || view === allRoutinesButton
                 || (frame.maxY >= minY && frame.minY <= maxY)
                 || (responder?.isDescendant(of: view) == true)
             if wanted {

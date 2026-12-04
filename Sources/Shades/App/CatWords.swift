@@ -142,6 +142,18 @@ enum CatWords {
     static let threadsTitle = "Threads"
     static let threadsSubtitle = "Every thread you've written in"
     static let threadsEmpty = "Threads you write in show up here."
+    static let routinesTitle = "Routines"
+    static let routinesSubtitle = "Scheduled tasks across this Mac and your server"
+    static let routinesNote = "System timers such as cron, systemd timers, and git sync aren't T3 tasks and don't appear here. Pausing and resuming an interval routine can shift its next run until it re-aims itself."
+    static let routinesEmptyTitle = "No routines yet"
+    static let routinesEmptyMessage = "Ask a kitten to set up a scheduled task and it will appear here."
+    static let routinesOther = "Other"
+    static let routineRunNow = "Run now"
+    static let routineMac = "Mac"
+    static let routineServer = "server"
+    static let routineActionFailed = "Couldn't update that routine."
+    static func routineCount(_ count: Int) -> String { count == 1 ? "1 routine" : "\(count) routines" }
+    static func allRoutines(_ count: Int) -> String { "All routines (\(count))" }
     static let kittensHeading = "Kittens"
     static let shadesSubtitle = "What you've asked me"
     static let shadesOnPhone = "Work you chose to show here"

@@ -365,10 +365,10 @@ final class T3WireTests: XCTestCase {
         let chunk = try XCTUnwrap(T3Wire.frames(T3Wire.ChunkFrame<T3Wire.ScheduledTaskList>.self, in: Data(frame.utf8)).first)
 
         XCTAssertEqual(chunk.items.first?.scheduledTasks, [
-            ScheduledTask(title: "At eight", projectID: "p", runsAtSetTime: true, threadID: nil),
-            ScheduledTask(title: "Every hour", projectID: "p", enabled: false, runsAtSetTime: false, threadID: "t"),
-            ScheduledTask(title: "On a push", projectID: "p", runsAtSetTime: false, threadID: nil),
-            ScheduledTask(title: "Next check", projectID: "p", runsAtSetTime: false, threadID: "t", nextRunAt: T3Wire.parseDate("2026-11-20T10:00:00.000Z")),
+            ScheduledTask(id: "scheduled-task:1", title: "At eight", projectID: "p", schedule: .fixedTime(timeOfDay: "08:00", weekdays: [1, 2, 3, 4, 5]), threadID: nil),
+            ScheduledTask(id: "scheduled-task:1", title: "Every hour", projectID: "p", enabled: false, schedule: .interval(everyMs: 3_600_000), threadID: "t"),
+            ScheduledTask(id: "scheduled-task:1", title: "On a push", projectID: "p", schedule: .webhook, threadID: nil),
+            ScheduledTask(id: "scheduled-task:1", title: "Next check", projectID: "p", schedule: .interval(everyMs: 7_200_000), threadID: "t", nextRunAt: T3Wire.parseDate("2026-11-20T10:00:00.000Z")),
         ])
     }
 
@@ -444,6 +444,31 @@ final class T3WireTests: XCTestCase {
         }
         """
         XCTAssertNil(try T3Wire.decoder().decode(T3Wire.ServerConfig.self, from: Data(empty.utf8)).claudeUsage)
+    }
+
+    func testScheduledTaskMutationPayloadsAndResultDecodeAllFields() throws {
+        let toggleJSON = String(decoding: T3Wire.encode(T3Wire.SetScheduledTaskEnabled(id: "task-1", enabled: false)), as: UTF8.self)
+        XCTAssertTrue(toggleJSON.contains(#""id":"task-1""#))
+        XCTAssertTrue(toggleJSON.contains(#""enabled":false"#))
+
+        let runNowJSON = String(decoding: T3Wire.encode(T3Wire.RunScheduledTaskNow(id: "task-2")), as: UTF8.self)
+        XCTAssertEqual(runNowJSON, #"{"id":"task-2"}"#)
+
+        let response = #"{"task":{"id":"task-1","title":"Morning check","prompt":"Check","enabled":false,"schedule":{"type":"once","runAt":"2026-11-21T09:00:00.000Z"},"projectId":"p1","threadId":"th-1","nextRunAt":null,"lastRunAt":"2026-11-20T09:00:00.000Z","lastRunStatus":"failed","lastRunError":"Timed out","blockedByPolicy":"Blocked by admin"}}"#
+        let decoded = try T3Wire.decoder().decode(T3Wire.ScheduledTaskMutationResult.self, from: Data(response.utf8))
+        XCTAssertEqual(decoded.task.scheduledTask, ScheduledTask(
+            id: "task-1",
+            title: "Morning check",
+            projectID: "p1",
+            enabled: false,
+            schedule: .once(runAt: T3Wire.parseDate("2026-11-21T09:00:00.000Z")),
+            threadID: "th-1",
+            nextRunAt: nil,
+            lastRunAt: T3Wire.parseDate("2026-11-20T09:00:00.000Z"),
+            lastRunStatus: .failed,
+            lastRunError: "Timed out",
+            blockedByPolicy: "Blocked by admin"
+        ))
     }
 
     func testDatesParseWithAndWithoutFractions() {

@@ -25,6 +25,9 @@ enum MessagesAction: Equatable {
     case find(String)
     case showPicture(URL)
     case openWorkspaceFile(threadID: String, file: WorkspaceFileRef)
+    case setRoutineEnabled(id: String, enabled: Bool, machine: Machine)
+    case runRoutineNow(id: String, machine: Machine)
+    case refreshRoutines
 }
 
 extension AppController {
@@ -198,6 +201,38 @@ extension AppController {
             channels.pictures.show(url)
         case .openWorkspaceFile(let threadID, let file):
             openWorkspaceFile(file, in: threadID)
+        case .setRoutineEnabled(let id, let enabled, let machine):
+            setRoutineEnabled(id: id, enabled: enabled, machine: machine)
+        case .runRoutineNow(let id, let machine):
+            runRoutineNow(id: id, machine: machine)
+        case .refreshRoutines:
+            channels.refreshSchedules()
+        }
+    }
+
+    private func setRoutineEnabled(id: String, enabled: Bool, machine: Machine) {
+        guard !id.isEmpty else { return }
+        Task { [weak self, backend] in
+            do {
+                let updated = try await backend.setScheduledTaskEnabled(id: id, enabled: enabled, on: machine)
+                self?.channels.updateScheduledTask(updated)
+            } catch {
+                self?.say(CatWords.problem(error, while: .agents), fades: true)
+                self?.channels.refreshSchedules()
+            }
+        }
+    }
+
+    private func runRoutineNow(id: String, machine: Machine) {
+        guard !id.isEmpty else { return }
+        Task { [weak self, backend] in
+            do {
+                let updated = try await backend.runScheduledTaskNow(id: id, on: machine)
+                self?.channels.updateScheduledTask(updated)
+            } catch {
+                self?.say(CatWords.problem(error, while: .agents), fades: true)
+                self?.channels.refreshSchedules()
+            }
         }
     }
 

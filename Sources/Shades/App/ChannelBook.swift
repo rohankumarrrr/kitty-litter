@@ -137,6 +137,7 @@ struct ChannelBook: Equatable {
     var channels: [Channel]
     var threads: [String: ChannelThread]
     var issues: [KittenIssues]
+    var schedules: [ScheduledTask] = []
     var runs: [String: [RunWork]] = [:]
     var waitingOn: [String: WaitingOn] = [:]
     var waiting: Waiting
@@ -547,6 +548,7 @@ struct ChannelBook: Equatable {
             channels: channels,
             threads: built,
             issues: gathering.issues,
+            schedules: gathering.sources.record.schedules ?? [],
             runs: runs,
             waitingOn: waitingOn,
             waiting: waiting,

@@ -459,11 +459,48 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
     }
 
     public func scheduledTasks() async -> [ScheduledTask]? {
-        await firstSnapshot(
+        let tasks = await firstSnapshot(
             T3Wire.Method.subscribeScheduledTasks,
             payload: T3Wire.encode(T3Wire.Empty()),
             of: T3Wire.ScheduledTaskList.self
         ) { lists in lists.first?.scheduledTasks }
+        guard let tasks else { return nil }
+        return await resolvedProjectPaths(tasks)
+    }
+
+    public func setScheduledTaskEnabled(id: String, enabled: Bool, on machine: Machine) async throws -> ScheduledTask {
+        try await connect()
+        let result: T3Wire.ScheduledTaskMutationResult = try await socket.call(
+            T3Wire.Method.setScheduledTaskEnabled,
+            T3Wire.SetScheduledTaskEnabled(id: id, enabled: enabled)
+        )
+        return await resolvedProjectPath(result.task.scheduledTask)
+    }
+
+    public func runScheduledTaskNow(id: String, on machine: Machine) async throws -> ScheduledTask {
+        try await connect()
+        let result: T3Wire.ScheduledTaskMutationResult = try await socket.call(
+            T3Wire.Method.runScheduledTaskNow,
+            T3Wire.RunScheduledTaskNow(id: id)
+        )
+        return await resolvedProjectPath(result.task.scheduledTask)
+    }
+
+    private func resolvedProjectPaths(_ tasks: [ScheduledTask]) async -> [ScheduledTask] {
+        guard !tasks.isEmpty else { return tasks }
+        let hubProjects = Dictionary(await hub.cachedProjects().map { ($0.id, $0.path) }, uniquingKeysWith: { first, _ in first })
+        let catalogCopy = lock.withLock { catalog }
+        return tasks.map { task in
+            var task = task
+            if task.projectPath == nil {
+                task.projectPath = hubProjects[task.projectID] ?? catalogCopy.projectPath(forID: task.projectID)
+            }
+            return task
+        }
+    }
+
+    private func resolvedProjectPath(_ task: ScheduledTask) async -> ScheduledTask {
+        await resolvedProjectPaths([task])[0]
     }
 
     public func claudeUsage() async -> ClaudeUsage? {

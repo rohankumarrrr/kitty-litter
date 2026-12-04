@@ -133,6 +133,7 @@ final class ChannelsView: QuietView {
     static let collapsedPanelLeft = Opal.Space.small + SectionStrip.width + Opal.Space.large
     static let topWindowClearance = Opal.Space.block + Opal.Space.small
     static let historyKept = 50
+    static let routinesSectionID = "routines"
 
     let sidebarHost = PageDocumentView()
     let strip = SectionStrip()
@@ -141,6 +142,7 @@ final class ChannelsView: QuietView {
     let banners = WindowBanners()
     let pane = ChannelPane(role: .place)
     let kittenPage = KittenPageView()
+    let routinesPage = RoutinesPageView()
     let threadPane = ChannelPane(role: .thread)
     let sidebarEdge = ResizeEdge()
     let threadEdge = ResizeEdge()
@@ -326,6 +328,7 @@ final class ChannelsView: QuietView {
         wirePanels()
         wireBanners()
         wireKittenPage()
+        wireRoutinesPage()
 
         backlogSheet.onClose = { [weak self] in self.map { Motion.hide($0.backlogSheet, .appearing) } }
         pane.onBacklog = { [weak self] in self?.showBacklog(of: $0) }
@@ -371,12 +374,39 @@ final class ChannelsView: QuietView {
         kittenPage.onMarkAllRead = { [weak self] in self?.markAllRead() }
         kittenPage.onIssues = { [weak self] in self?.select(.activity) }
         kittenPage.onBacklog = { [weak self] in self?.showBacklog(of: $0) }
+        kittenPage.onAllRoutines = { [weak self] in self?.selectCustomSection(Self.routinesSectionID) }
         kittenPage.onShowSidebar = { [weak self] in self?.showSidebarFromHeader() }
         kittenPage.onMic = { [weak self] in self?.onMic?() }
         kittenPage.onFinishDictation = { [weak self] in self?.onFinishDictation?() }
         kittenPage.onStopListening = { [weak self] in self?.onStopListening?() }
         kittenPage.onStopDictationAndSend = { [weak self] in self?.onStopDictationAndSend?() }
         kittenPage.onEscape = { [weak self] in self?.perform(.escape) }
+    }
+
+    private func wireRoutinesPage() {
+        strip.extraSections = [
+            SectionStrip.CustomSection(
+                id: Self.routinesSectionID,
+                title: CatWords.routinesTitle,
+                symbol: "clock.arrow.circlepath"
+            ),
+        ]
+        routinesPage.onOpenThread = { [weak self] threadID, home in
+            guard let self else { return }
+            if let home {
+                self.open(thread: threadID, from: .channel(home))
+            } else if let found = self.book?.home(ofThread: threadID) {
+                self.open(thread: threadID, from: .channel(found))
+            } else {
+                self.onOpenThread?(threadID)
+            }
+        }
+        routinesPage.onAction = { [weak self] action in
+            self?.onAction?(action)
+        }
+        routinesPage.onShowSidebar = { [weak self] in
+            self?.showSidebarFromHeader()
+        }
     }
 
     private func wireStrip() {
@@ -481,9 +511,11 @@ final class ChannelsView: QuietView {
     func selectSection(_ section: AppSection) {
         strip.dismissAccountMenu()
         let hadPanel = isPanelShown
+        let wasCustom = activeCustomSection != nil
         activeCustomSection = nil
+        if customPage === routinesPage { setCustomPage(nil) }
         if section.hasPanel {
-            if activeSection == section {
+            if !wasCustom, activeSection == section {
                 if isNarrow {
                     setSheetOpen(!isSheetOpen)
                 } else {
@@ -519,6 +551,13 @@ final class ChannelsView: QuietView {
     func selectCustomSection(_ id: String) {
         strip.dismissAccountMenu()
         activeCustomSection = id
+        if id == Self.routinesSectionID {
+            setCustomPage(routinesPage)
+            if let book { routinesPage.show(book) }
+            onAction?(.refreshRoutines)
+        } else if customPage === routinesPage {
+            setCustomPage(nil)
+        }
         if isNarrow { setSheetOpen(false) }
         updateChrome()
         animateSidebarChange { self.arrange() }
@@ -537,6 +576,7 @@ final class ChannelsView: QuietView {
             } else {
                 if !self.activeSection.hasPanel { self.activeSection = self.lastPanelSection }
                 self.activeCustomSection = nil
+                if self.customPage === self.routinesPage { self.setCustomPage(nil) }
                 self.isSidebarHidden = false
             }
         }
@@ -741,6 +781,7 @@ final class ChannelsView: QuietView {
         let wantsSidebarButton = !showPanel && customSidebar == nil
         pane.showsSidebarButton = wantsSidebarButton
         kittenPage.showsSidebarButton = wantsSidebarButton
+        routinesPage.showsSidebarButton = wantsSidebarButton
         threadPane.showsSidebarButton = wantsSidebarButton
 
         if let customPage {
@@ -855,7 +896,9 @@ final class ChannelsView: QuietView {
         banners.show(book: book, focus: priorities.focus)
         updateChrome()
         arrange()
-        if selection.thread != nil {
+        if customPage === routinesPage {
+            routinesPage.show(book)
+        } else if selection.thread != nil {
             threadPane.show(selection, in: book, isNewSelection: isFresh)
         } else if let channelID = selection.channelID {
             kittenPage.show(channelID, in: book, isNewSelection: isFresh)
@@ -924,6 +967,7 @@ final class ChannelsView: QuietView {
 
     private func syncSection(for selection: ChannelSelection) {
         activeCustomSection = nil
+        if customPage === routinesPage { setCustomPage(nil) }
         switch selection.place {
         case .activity:
             activeSection = .activity
@@ -998,6 +1042,7 @@ final class ChannelsView: QuietView {
         banners.restyle()
         panes.forEach { $0.restyle() }
         kittenPage.restyle()
+        routinesPage.restyle()
         panelBackdrop.needsDisplay = true
         threadDivider.needsDisplay = true
         panelEdge.needsDisplay = true
@@ -1378,6 +1423,7 @@ final class ChannelsWindow: NSObject, NSWindowDelegate {
     private func refreshTimes() {
         view.pane.refreshTimes()
         view.kittenPage.refreshTimes()
+        view.routinesPage.refreshTimes()
         view.threadPane.refreshTimes()
         view.refreshPriorities()
     }

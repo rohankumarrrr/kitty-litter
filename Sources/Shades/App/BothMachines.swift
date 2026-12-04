@@ -345,9 +345,69 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
     func scheduledTasks() async -> [ScheduledTask]? {
         askTheServerForScheduledTasks()
         let here = await mac.scheduledTasks()
-        let there = lock.withLock { scheduledTasksThere }
+        let cached = lock.withLock { scheduledTasksThere }
+        let there: [ScheduledTask]?
+        if let cached {
+            var placed: [ScheduledTask] = []
+            placed.reserveCapacity(cached.count)
+            for var task in cached {
+                if let path = task.projectPath, let folderHere = await pathHere(forServerPath: path, asksTheServer: false) {
+                    task.projectPath = folderHere
+                }
+                placed.append(task)
+            }
+            there = placed
+        } else {
+            there = nil
+        }
         guard here != nil || there != nil else { return nil }
         return (here ?? []) + (there ?? [])
+    }
+
+    func setScheduledTaskEnabled(id: String, enabled: Bool, on machine: Machine) async throws -> ScheduledTask {
+        guard machine == .server else {
+            return try await mac.setScheduledTaskEnabled(id: id, enabled: enabled, on: .mac)
+        }
+        do {
+            let updated = try await server.setScheduledTaskEnabled(id: id, enabled: enabled, on: .server)
+            return await recordServerScheduledTask(updated)
+        } catch {
+            throw Self.said(error)
+        }
+    }
+
+    func runScheduledTaskNow(id: String, on machine: Machine) async throws -> ScheduledTask {
+        guard machine == .server else {
+            return try await mac.runScheduledTaskNow(id: id, on: .mac)
+        }
+        do {
+            let updated = try await server.runScheduledTaskNow(id: id, on: .server)
+            return await recordServerScheduledTask(updated)
+        } catch {
+            throw Self.said(error)
+        }
+    }
+
+    private func recordServerScheduledTask(_ raw: ScheduledTask) async -> ScheduledTask {
+        var task = raw
+        task.machine = .server
+        if let threadID = task.threadID {
+            lock.withLock { _ = onServer.insert(threadID) }
+        }
+        if let path = task.projectPath, let folderHere = await pathHere(forServerPath: path) {
+            task.projectPath = folderHere
+        }
+        lock.withLock {
+            if var list = scheduledTasksThere {
+                if let index = list.firstIndex(where: { $0.id == task.id }) {
+                    list[index] = task
+                } else {
+                    list.append(task)
+                }
+                scheduledTasksThere = list
+            }
+        }
+        return task
     }
 
     private func askTheServerForScheduledTasks() {
@@ -359,13 +419,25 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
         Task { [weak self, server] in
             let asked = await server.scheduledTasks()
             guard let self else { return }
-            self.lock.withLock {
-                if let asked {
-                    self.scheduledTasksThere = asked.map {
-                        var task = $0
-                        task.machine = .server
-                        return task
+            let placed: [ScheduledTask]?
+            if let asked {
+                var items: [ScheduledTask] = []
+                items.reserveCapacity(asked.count)
+                for var task in asked {
+                    task.machine = .server
+                    if let path = task.projectPath, let folderHere = await self.pathHere(forServerPath: path) {
+                        task.projectPath = folderHere
                     }
+                    items.append(task)
+                }
+                placed = items
+            } else {
+                placed = nil
+            }
+            self.lock.withLock {
+                if let placed {
+                    self.scheduledTasksThere = placed
+                    self.onServer.formUnion(placed.compactMap(\.threadID))
                 }
                 self.isAskingTheServerForSchedules = false
             }

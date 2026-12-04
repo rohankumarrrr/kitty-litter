@@ -290,7 +290,7 @@ A 3-point capsule track in white at 16%. Its fill runs cyan to violet while it's
 
 Three things on one ground of chrome:
 
-- **The strip,** 56 wide, 8 in from the window's left: Activity, Kittens, Threads and Backlog, each an icon with its name under it, and your picture at the foot, which opens Do Not Disturb, Lockdown, the shortcuts and Settings. It never moves.
+- **The strip,** 56 wide, 8 in from the window's left: Activity, Kittens, Threads and Routines, each an icon with its name under it, and your picture at the foot, which opens Do Not Disturb, Lockdown, the shortcuts and Settings. It never moves.
 - **The panel** beside it, for a section that's a list: its title, a search field, then each kitten with its threads hanging under it. It can be dragged wider, dragged or clicked shut, and opened again from the page's header or with ⌘B.
 - **The page,** one panel in `page` with a `panel` corner and a `chromeBorder` line, inset 8 from the window on its free sides. It's the only surface with an edge.
 
@@ -327,7 +327,8 @@ The window never scrolls. What's in the page scrolls inside it.
 - A section is its label in `name`, its count after it in secondary, and its action at the right, with 48 between sections.
 - What's under it is flat rows split by lines, with no card round them. A row's words line up with its section's label. The row itself reaches 8 further on both sides, so its fill has room round the words.
 - **Activity** groups what waits on you by who's asking: a board per kitten in a `group` corner, its header on `raised`.
-- **A kitten's page** opens with a 40-point Rimlight tile cat, the kitten's name in `intro`, its purpose and state in `body`, and its Notifications menu at the right, followed by the centred message box to start a thread, then **In progress** and **Recent** flat thread rows (each with its newest answer preview, status badge, unread dot, pin mark and age) and an inline **Backlog** (`Doing`, `Next`, `Ideas`).
+- **A kitten's page** opens with a 40-point Rimlight tile cat, the kitten's name in `intro`, its purpose and state in `body`, and its Notifications menu at the right, followed by the centred message box to start a thread, then **In progress**, up to five **Routines** (with Run now and a pause switch, plus **All routines (N)** when there are more), **Recent** flat thread rows (each with its newest answer preview, status badge, unread dot, pin mark and age) and an inline **Backlog** (`Doing`, `Next`, `Ideas`).
+- **Routines** lists every scheduled task across this Mac and your server grouped by kitten (24-point sharp cat, kitten name and count, 32 between groups) plus an **Other** bucket for non-kitten tasks. Each flat row has a 32-point status tile (clock, pause, warning, or a `MotionLoop` spinner while running), a clickable title that opens its bound thread, one factual status line derived from its bound thread's real latest run alongside its machine (`Mac` or `server`), **Run now**, and a `QuietSwitch`. There is no routine-creation composer; a quiet note explains that system timers (cron, systemd timers, git sync) aren't T3 tasks and that pausing and resuming an interval routine can shift its next run.
 
 ### Widths
 

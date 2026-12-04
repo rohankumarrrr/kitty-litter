@@ -47,7 +47,60 @@ enum DemoChannels {
         talk("demo-shades-fonts", "Can you compare pixel fonts for the site?", minutes: 70),
     ]
 
-    static let schedules = [ScheduledTask(title: "Check the pricing copy", projectID: "demo", runsAtSetTime: false, threadID: "demo-steve-copy", nextRunAt: now.addingTimeInterval(40 * 60))]
+    static let schedules = [
+        ScheduledTask(
+            id: "demo-routine-copy",
+            title: "Check the pricing copy",
+            projectID: "demo-steve",
+            projectPath: Demo.kittens[0].folder,
+            enabled: true,
+            schedule: .interval(everyMs: 4 * 3_600_000),
+            threadID: "demo-steve-copy",
+            nextRunAt: now.addingTimeInterval(40 * 60),
+            lastRunAt: ago(minutes: 200),
+            lastRunStatus: .succeeded,
+            machine: .mac
+        ),
+        ScheduledTask(
+            id: "demo-routine-picks",
+            title: "Morning design review",
+            projectID: "demo-steve-server",
+            projectPath: Demo.kittens[0].folder,
+            enabled: true,
+            schedule: .fixedTime(timeOfDay: "08:30", weekdays: [1, 2, 3, 4, 5]),
+            threadID: "demo-steve-fonts",
+            nextRunAt: now.addingTimeInterval(3 * 3_600),
+            lastRunAt: ago(minutes: 600),
+            lastRunStatus: .succeeded,
+            machine: .server
+        ),
+        ScheduledTask(
+            id: "demo-routine-pepper",
+            title: "Daily plan check",
+            projectID: "demo-pepper",
+            projectPath: Demo.kittens[1].folder,
+            enabled: false,
+            schedule: .fixedTime(timeOfDay: "09:00", weekdays: nil),
+            threadID: "demo-pepper-unknown",
+            nextRunAt: nil,
+            lastRunAt: ago(minutes: 6 * 24 * 60),
+            lastRunStatus: .succeeded,
+            machine: .mac
+        ),
+        ScheduledTask(
+            id: "demo-routine-clawde",
+            title: "Check icon build",
+            projectID: "demo-clawde",
+            projectPath: Demo.kittens[2].folder,
+            enabled: true,
+            schedule: .interval(everyMs: 6 * 3_600_000),
+            threadID: "demo-clawde-failed",
+            nextRunAt: now.addingTimeInterval(2 * 3_600),
+            lastRunAt: ago(minutes: 130),
+            lastRunStatus: .succeeded,
+            machine: .server
+        ),
+    ]
 
     static var talks: Set<String> { Set(threads.filter { $0.projectPath == routerFolder }.map(\.id)) }
 
