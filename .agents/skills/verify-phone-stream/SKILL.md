@@ -28,13 +28,13 @@ The harm it guards against: words you sent that silently never arrive, arrive tw
 | N seconds pass | The page's next timer fires: the 5-second quiet check, the 3-second check after a send, the 10-second wait after a 503, or a retry. Each live stream pings first, as `PhoneStream` does every 10 seconds. At most three times |
 | you leave the page and come back | `visibilitychange`, which marks the thread seen and revives a stream quiet for 15 seconds |
 
-The second is drafts, between one kitten's thread and another's channel:
+The second is drafts, between one kitten's thread and another's channel, six deep:
 
 | Event | What it stands for in the code |
 |---|---|
 | you send | Typing that place's words in `#words`, if you haven't yet, and pressing the arrow. At most twice, so the second can come while the first is on its way |
 | you type and don't send | Typing other words in the box that's showing, which can be empty, half written or holding words on their way. Once in each place |
-| you go to the other place | `go`, by the phone's own back. It can come before the last page has. At most twice |
+| you go to the other place | `go`, by the phone's own back. It can come before the last page has. The box goes with the page, so nothing's typed until the next one is there. At most twice |
 | the Mac answers the page's first or second waiting request | As above |
 | the page's oldest request doesn't get through | `post` giving nothing back, so a send fails. Once |
 | the phone throws the page away and loads it again | A new page with the same storage, the old one's requests gone with it. Once |
@@ -51,7 +51,7 @@ Swift and `swift test` were chosen over TLA+ because the question is whether the
 swift test --filter PhoneStreamModelTests
 ```
 
-Run `swift` on its own, with no pipe and no `cd`. It takes about 20 seconds and passes with `Executed 5 tests, with 0 failures`. The stream's walk sees about 800 states and the drafts' about 720.
+Run `swift` on its own, with no pipe and no `cd`. It takes about 30 seconds and passes with `Executed 5 tests, with 0 failures`. The stream's walk sees about 800 states and the drafts' about 1,600.
 
 ## Proving it can fail
 
@@ -64,6 +64,7 @@ Run `swift` on its own, with no pipe and no `cd`. It takes about 20 seconds and 
 | `go` alone without `fill()`, so the words change only once the next page is here | The same two steps, since Send would take them to the next place until then |
 | `onsubmit` and `sendable` without `going` | "1. you send "Ship it." 2. you send "Ship it." Then, with the network fine from here on: the Mac got "Ship it." 2 times" |
 | A send that worked emptying the box, whatever's in it by then | "1. you send "Ship it." 2. you type "Not the last page." … and don't send it. Then …: "Not the last page." is neither with the kitten nor in Steve's thread's box" |
+| `show` without `moveStarted`, so words for a new thread the Mac never hears about stay in its box | "1. you go to Pepper's channel 2. the Mac answers … 3. you send "How much is left?" 4. you type "And the rent?" … 5. the Mac answers the page's send 6. you go to Pepper's channel. Then …: "And the rent?" is neither with the kitten nor in Pepper's channel's box" |
 | The draft dropped as you press send, rather than once the Mac has it | "1. you send "Ship it." 2. the phone throws the page away and loads it again. Then …: "Ship it." is neither with the kitten nor in Steve's thread's box" |
 
 To repeat one, copy the old `PhonePage.swift` over the current one, run the command, and restore it with `git checkout Sources/Shades/Phone/PhonePage.swift`.
@@ -78,13 +79,12 @@ A failure prints the shortest order that breaks it, as numbered steps in the wor
 
 - **Layout and taps.** `PhoneScript` has no CSS or layout. `PressPhoneTests` runs the page in WebKit for those.
 - **A send the Mac got and the page never heard about.** If the phone throws the page away, or the answer is lost, after the Mac has the words, they're in the conversation and still in the box. Keeping them is the choice, since the other way loses words that never arrived. The walk's requests either reach the Mac and are heard, or do neither.
-- **A new thread starting.** The stand-in Mac never starts one, so the walk only covers the page going back to the kitten's, as it does when The Kitty Litter restarts on the Mac. The rest is `PhonePageTests`: `testWordsTypedWhileANewThreadStartsAreInTheThreadItBecomes`, `testWordsFromWhileAThreadStartedJoinWhatsInItsBoxAndNeverTakeItsPlace` and `testWhatYouGoOnTypingAfterSendComesAlongToTheNewThread`. A report that's gone is `testWordsForAReportThatsDealtWithMeanwhileAreInItsThreadsBox`.
+- **A new thread starting.** The stand-in Mac never starts one, so the walk only covers the words going back to the kitten's box, as they do when The Kitty Litter restarts on the Mac. The rest is `PhonePageTests`: `testWordsTypedWhileANewThreadStartsAreInTheThreadItBecomes`, `testWordsFromWhileAThreadStartedJoinWhatsInItsBoxAndNeverTakeItsPlace` and `testWhatYouGoOnTypingAfterSendComesAlongToTheNewThread`. A report that's gone is `testWordsForAReportThatsDealtWithMeanwhileAreInItsThreadsBox`.
 - **A second tab, and changing words that are on their way.** `testTwoTabsOnAThreadShareItsDraftSoNeitherSendsItAgainOrWritesOverIt`, which copies storage by hand as a browser would share it, `testClearingTheBoxWhileAMessageGoesLeavesWhatYouTypeInsteadWhole`, and `PressPhoneTests.testPastingOverAMessageThatsOnItsWayLeavesWhatYouPastedWhole`.
-- **Leaving a thread that's still starting, with The Kitty Litter restarting before the page hears it has started.** Then nothing says which thread it became. What you typed there is back if you go back to that page, and not from the thread itself.
 - **Pairing.** The stand-in Mac admits the phone's key. What happens when it doesn't is pairing's to check.
 - **A slow Mac.** Time only passes while nothing waits on the Mac, so a request the Mac takes more than the page's timers to answer isn't tried. The 10-second wait after a 503 running out is left out with it.
 - **The real `PhoneLink`.** The stand-in follows its rules, as the table says, but the real one needs a socket. `PhoneServerTests` checks its 503, its grace and its closing a page's older streams over loopback.
-- **Bounds.** Two sends, two dead connections, one more update, three waits, one trip away, five events deep from a live page, which holds the longest bug it replays. For drafts, two sends, one thing typed and not sent in each place, two trips, one failure and one reload, five deep.
+- **Bounds.** Two sends, two dead connections, one more update, three waits, one trip away, five events deep from a live page, which holds the longest bug it replays. For drafts, two sends, one thing typed and not sent in each place, two trips, one failure and one reload, six deep.
 
 ## Sync
 

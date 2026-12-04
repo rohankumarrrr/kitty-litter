@@ -248,7 +248,11 @@ final class PhonePageTests: XCTestCase {
         phone.mac = { $0.path == "/events" ? nil : held($0) }
         go(pepperKey, phone)
         XCTAssertEqual(words(phone), "", "the words went with the page they were typed on")
-        XCTAssertFalse(canSend(phone), "and there's nothing to press Send on until the page is here")
+        XCTAssertFalse(canSend(phone))
+        XCTAssertTrue(phone.isHidden("box"), "and so did the box, which still says it's Steve's")
+        phone.mac = held
+        phone.settle()
+        XCTAssertFalse(phone.isHidden("box"), "Pepper's box comes with Pepper's page")
     }
 
     func testADraftIsThereHoweverYouComeBackToItsThreadAndNeverGoesToTheMacUntilYouSend() {
@@ -325,10 +329,11 @@ final class PhonePageTests: XCTestCase {
         XCTAssertEqual(words(phone), "")
     }
 
-    private func starting(as thread: String = "") -> ChannelBook {
+    private func starting(as thread: String = "", listed: [String] = []) -> ChannelBook {
         let topic = ChannelMessage(exchangeID: "sent-1", kind: .ask, speaker: .you, text: "Look over my resume", at: noon, threadID: thread, threadTitle: "")
         return ChannelBook.build(
-            kittens: [steve, pepper], threads: thread.isEmpty ? [] : [self.thread(thread, of: steve)], transcripts: [:],
+            kittens: [steve, pepper], threads: ((thread.isEmpty ? [] : [thread]) + listed).map { self.thread($0, of: steve) },
+            transcripts: listed.reduce(into: [:]) { $0[$1] = [Exchange(id: "e1", asker: .you, askedAt: noon, ask: "Look over my resume")] },
             isReading: false, unreadable: 0, cantReachT3: false, sent: [SentMessage(channel: .of(steve), message: topic, startsThread: true)]
         )
     }
@@ -362,39 +367,34 @@ final class PhonePageTests: XCTestCase {
         let mac = Mac(starting())
         let phone = open(topic, mac)
         phone.type("And the cover letter", into: "#words")
-        go(steveKey, phone)
-        let served = phone.mac
-        phone.mac = { $0.path == "/events" ? nil : served($0) }
-        mac.book = starting(as: "new")
+        mac.book = starting(listed: ["new"])
         go(became, phone)
         phone.type("It's due Friday", into: "#words")
-        phone.mac = served
+        mac.book = starting(as: "new")
+        phone.send(text(json(view(became, in: mac.book))), on: phone.streams[0])
         phone.settle()
-        XCTAssertEqual(words(phone), "It's due Friday\nAnd the cover letter")
-
-        phone.mac = { $0.path == "/events" ? nil : served($0) }
+        XCTAssertEqual(words(phone), "It's due Friday\nAnd the cover letter", "T3 can list a thread before the Mac knows what started it")
         go(topic, phone)
-        phone.type("Hi", into: "#words")
-        phone.mac = served
-        phone.settle()
         XCTAssertEqual(phone.key, became, "back to where it started, which is the thread by now")
-        XCTAssertEqual(words(phone), "It's due Friday\nAnd the cover letter\nHi")
+        XCTAssertEqual(words(phone), "It's due Friday\nAnd the cover letter")
     }
 
     func testWordsForAThreadTheMacRestartedOnBeforeItHadStartedAreInItsKittensBox() {
         let topic = PhonePlace.key(.thread("\(PhonePlace.startingPrefix)1", in: .channel(.of(steve))))
-        for youStay in [true, false] {
+        for back in [topic, steveKey, threadKey] {
             let mac = Mac(starting())
             let phone = open(topic, mac)
             phone.type("And the cover letter", into: "#words")
-            if !youStay { go(pepperKey, phone) }
+            if back != topic { go(pepperKey, phone) }
+            XCTAssertEqual(phone.stored["shades.drafts"]?.contains("sent-1"), true, "it's still starting, so they wait with it")
             mac.book = book()
-            if youStay {
-                phone.send(text(json(view(topic, in: mac.book))), on: phone.streams[0])
-                phone.settle()
-            } else {
-                go(topic, phone)
+            phone.send(text(json(view(phone.key, in: mac.book))), on: phone.streams[0])
+            phone.settle()
+            if back != topic {
+                XCTAssertEqual(words(phone), "", "never in Pepper's")
+                go(back, phone)
             }
+            if back == threadKey { go(steveKey, phone) }
             XCTAssertEqual(phone.key, steveKey, "nothing knows the thread any more")
             XCTAssertEqual(words(phone), "And the cover letter")
         }
@@ -415,6 +415,7 @@ final class PhonePageTests: XCTestCase {
         phone.settle()
         XCTAssertEqual(phone.key, PhonePlace.key(.thread("sent-1", in: .channel(.of(steve)))))
         XCTAssertEqual(words(phone), "and the cov", "you're still typing it")
+        XCTAssertFalse(phone.isHidden("box"), "with the keyboard still up")
         go(steveKey, phone)
         XCTAssertEqual(words(phone), "")
     }
@@ -470,6 +471,22 @@ final class PhonePageTests: XCTestCase {
         XCTAssertTrue(phone.isHidden("box"))
         go(threadKey, phone)
         XCTAssertEqual(words(phone), "Not before")
+    }
+
+    func testWhatCameInWhileYouSelectedWordsNeverComesUpOnAPageThatAsksForACode() {
+        let mac = Mac(book())
+        let phone = open(threadKey, mac)
+        phone.run("document.getSelection = () => ({ isCollapsed: false, anchorNode: document.querySelector('.bubble') })")
+        phone.send(text(json(view(threadKey, in: mac.book))), on: phone.streams[0])
+        phone.settle()
+        mac.refusing = true
+        phone.type("Half a thought", into: "#words")
+        phone.tap("#send")
+        XCTAssertFalse(phone.isHidden("pair"))
+        phone.run("document.getSelection = () => ({ isCollapsed: true, anchorNode: null }); document.dispatchEvent(new Event('selectionchange'))")
+        phone.settle()
+        XCTAssertEqual(["rows", "box"].allSatisfy(phone.isHidden), true, "a box here would keep what you typed in it")
+        XCTAssertEqual(phone.stored, [:])
     }
 
     func testAPhoneTheMacNoLongerTakesKeepsNothingYouTyped() {

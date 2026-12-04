@@ -34,6 +34,7 @@ struct PhonePlace: Equatable {
             return
         }
         if let thread = selection.thread, let started = book.started[thread] { selection.thread = started }
+        if let starting = selection.thread.flatMap({ book.threads[$0] }), starting.isStarting { selection = .thread(starting.id, in: .channel(starting.home)) }
         if let thread = selection.thread, !Self.leadsTo(thread, from: selection.place, in: book) {
             self.init(selection: selection.closed, target: nil, key: Self.key(selection.closed))
             return
@@ -257,7 +258,7 @@ struct PhoneView: Encodable, Equatable {
     }
 
     var key: String
-    var started: [String: String]?
+    var newThreads: [String: String]?
     var title: String
     var subtitle: String?
     var cat: String?
@@ -278,8 +279,7 @@ struct PhoneView: Encodable, Equatable {
         key = place.key
         places = Self.places(in: book)
         cantReachT3 = book.cantReachT3
-        let started = book.started.filter { $0.key.hasPrefix(PhonePlace.startingPrefix) }
-        self.started = started.isEmpty ? nil : Dictionary(uniqueKeysWithValues: started.map { (PhonePlace.box(ofThread: $0.key), PhonePlace.box(ofThread: $0.value)) })
+        newThreads = Self.boxesOfNewThreads(in: book)
         let also = place.alsoSendTo(in: book).map { CatWords.alsoSendTo(book.name(of: $0)) }
         box = place.target.map { target in
             var label = CatWords.target(target)
@@ -330,6 +330,17 @@ struct PhoneView: Encodable, Equatable {
             if selection.place == .channel(.shades) { subtitle = CatWords.shadesOnPhone }
             rows = Self.rows(selection, in: book, now: now, newFrom: newFrom, t3: environment)
         }
+    }
+
+    private static func boxesOfNewThreads(in book: ChannelBook) -> [String: String]? {
+        var boxes: [String: String] = [:]
+        for thread in book.threads.values where thread.isStarting && thread.home != .shades {
+            boxes[PhonePlace.box(ofThread: thread.id)] = PhonePlace.key(.thread(thread.id, in: .channel(thread.home)))
+        }
+        for (topic, thread) in book.started where topic.hasPrefix(PhonePlace.startingPrefix) {
+            boxes[PhonePlace.box(ofThread: topic)] = PhonePlace.box(ofThread: thread)
+        }
+        return boxes.isEmpty ? nil : boxes
     }
 
     private static func rows(of backlog: Backlog) -> [Row] {

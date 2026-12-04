@@ -13,9 +13,9 @@ final class PhoneStreamModelTests: XCTestCase {
     }
 
     func testEveryOrderOfTypingSendingAndGoingElsewhereKeepsWordsWithTheKittenYouTypedThemTo() {
-        let walk = walkEveryOrder(StreamWorld.self, of: StreamWorld.drafting, upTo: Self.depth)
+        let walk = walkEveryOrder(StreamWorld.self, of: StreamWorld.drafting, upTo: Self.depth + 1)
         XCTAssertNil(walk.counterexample, walk.counterexample ?? "")
-        XCTAssertGreaterThan(walk.states, 700, "it explored too little to mean anything")
+        XCTAssertGreaterThan(walk.states, 1_400, "it explored too little to mean anything")
     }
 
     func testASendWhileTheMacHasLetGoReachesItOnceThePageLooksAgain() {
