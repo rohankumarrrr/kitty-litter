@@ -29,7 +29,7 @@ final class KittensPanel: QuietView {
     private(set) var threadRows: [SidebarThreadRow] = []
 
     private let scroll = QuietScrollView()
-    private let list = QuietView()
+    private let list = PageDocumentView()
     private var currentBook: ChannelBook?
     private var selectedPlace: ChannelPlace = .activity
     private var selectedThread: String?
@@ -82,6 +82,8 @@ final class KittensPanel: QuietView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    override var wantsUpdateLayer: Bool { true }
 
     func restoreExpanded(_ keys: Set<String>?) {
         guard let keys else { return }

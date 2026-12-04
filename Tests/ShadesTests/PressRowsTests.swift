@@ -19,6 +19,7 @@ final class PressRowsTests: XCTestCase {
         var copied: [String] = []
         var openedInT3: [String] = []
         var links: [URL] = []
+        var openedThread: String?
     }
 
     override func setUp() async throws {
@@ -62,6 +63,27 @@ final class PressRowsTests: XCTestCase {
         shown.view.layoutSubtreeIfNeeded()
         shown.heard.actions = []
         return shown
+    }
+
+    private func showingPlace(_ book: ChannelBook, place: ChannelSelection? = nil, width: CGFloat = 1100, keyed: Bool = false) -> (window: NSWindow, pane: ChannelPane, heard: Heard) {
+        let frame = NSRect(x: 0, y: 0, width: width, height: 640)
+        let window = keyed ? KeyWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true) : NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.autorecalculatesKeyViewLoop = true
+        let pane = ChannelPane(role: .place)
+        pane.frame = frame
+        window.contentView = pane
+        let heard = Heard()
+        pane.onAction = { heard.actions.append(String(describing: $0)) }
+        pane.onCopy = { heard.copied.append($0) }
+        pane.onOpenThread = { heard.openedInT3.append($0) }
+        pane.onOpenLink = { heard.links.append($0) }
+        pane.onMarkUnread = { heard.actions.append(String(describing: MessagesAction.markUnread($0, from: $1))) }
+        pane.onOpen = { thread, _, _, _ in heard.openedThread = thread }
+        pane.show(place ?? .channel(.of(steve)), in: book, isNewSelection: true)
+        pane.layoutSubtreeIfNeeded()
+        heard.actions = []
+        return (window, pane, heard)
     }
 
     private func row(_ id: String, in pane: ChannelPane, file: StaticString = #filePath, line: UInt = #line) throws -> MessageRowView {
@@ -123,32 +145,35 @@ final class PressRowsTests: XCTestCase {
         ]
     }
 
-    private func expectations(_ c: Case, _ view: ChannelsView, _ heard: Heard) -> [String: () -> Bool] {
+    private func expectations(_ c: Case, _ heard: Heard) -> [String: () -> Bool] {
         [
             CatWords.react: { heard.actions == [self.described(.react(c.message, .eyes))] },
-            "Reply": { view.selection.thread == c.threadOfMessage && !view.threadPane.isHidden },
-            CatWords.threadTitle: { view.selection.thread == c.threadOfMessage && !view.threadPane.isHidden },
+            "Reply": { heard.openedThread == c.threadOfMessage },
+            CatWords.threadTitle: { heard.openedThread == c.threadOfMessage },
             "Copy": { heard.copied == [c.text] },
             CatWords.markUnread: { heard.actions == [self.described(.markUnread(c.threadOfMessage, from: c.message))] },
             CatWords.openInT3: { heard.openedInT3 == [c.threadOfMessage] },
         ]
     }
 
-    private func setUpCase(_ c: Case, width: CGFloat, keyed: Bool = false) throws -> (NSWindow, ChannelsView, Heard, MessageRowView) {
-        let (window, view, heard) = showing(book(reactions: [c.message: []]), thread: c.thread, width: width, keyed: keyed)
-        let row = try row(c.message, in: c.inThreadPane ? view.threadPane : view.pane)
-        return (window, view, heard, row)
+    private func setUpCase(_ c: Case, width: CGFloat, keyed: Bool = false) throws -> (NSWindow, ChannelPane, Heard, MessageRowView) {
+        if c.inThreadPane {
+            let (window, view, heard) = showing(book(reactions: [c.message: []]), thread: c.thread, width: width, keyed: keyed)
+            let row = try row(c.message, in: view.threadPane)
+            return (window, view.threadPane, heard, row)
+        } else {
+            let (window, pane, heard) = showingPlace(book(reactions: [c.message: []]), width: width, keyed: keyed)
+            let row = try row(c.message, in: pane)
+            return (window, pane, heard, row)
+        }
     }
 
     func testOpenInT3OnWordsTheCatPassedOnOpensTheThreadThatGotThem() throws {
         let work = AgentThread(id: "n", title: "Dock", projectTitle: "Steve", status: .completed, model: "m", updatedAt: at, projectPath: steve.folder)
         let mine = ChannelMessage(exchangeID: "sent-1", kind: .ask, speaker: .you, text: "What's this?", at: at, threadID: "talk", threadTitle: "")
         let book = ChannelBook.build(kittens: [steve], threads: [work], transcripts: ["n": [exchange("n0", 1, ask: "What's this?", reply: "A Dock setting.")]], isReading: false, unreadable: 0, cantReachT3: false, sent: [SentMessage(channel: .shades, message: mine, alsoSent: true)], passedOn: ["talk": "n"])
-        let (_, view, heard) = messages(width: 1100)
-        view.show(book)
-        view.select(.channel(.shades))
-        view.layoutSubtreeIfNeeded()
-        let row = try row("sent-1:ask", in: view.pane)
+        let (_, pane, heard) = showingPlace(book, place: .channel(.shades), width: 1100)
+        let row = try row("sent-1:ask", in: pane)
         row.hovering = true
         let button = try XCTUnwrap(row.toolbar?.button(CatWords.openInT3), "the cat archived its own thread, so it opens where your words went")
         XCTAssertTrue(try Press.click(button) === button)
@@ -164,7 +189,7 @@ final class PressRowsTests: XCTestCase {
                 XCTAssertEqual(try setUpCase(c, width: width).3.foldsUnderMore, c.folds.contains(width), "\(c.name), \(Int(width)) wide: whether some go under More")
                 for name in names {
                     let label = "\(c.name), \(Int(width)) wide, \(name)"
-                    let (_, view, heard, row) = try setUpCase(c, width: width)
+                    let (_, _, heard, row) = try setUpCase(c, width: width)
                     row.hovering = true
                     let toolbar = try XCTUnwrap(row.toolbar, label)
                     let button = try XCTUnwrap(toolbar.button(name), label)
@@ -183,7 +208,7 @@ final class PressRowsTests: XCTestCase {
                     } else if button.isHidden {
                         menu.performActionForItem(at: menu.indexOfItem(withTitle: name))
                     }
-                    XCTAssertTrue(try XCTUnwrap(expectations(c, view, heard)[name])(), "\(label): did what it says, heard \(heard.actions) copied \(heard.copied)")
+                    XCTAssertTrue(try XCTUnwrap(expectations(c, heard)[name])(), "\(label): did what it says, heard \(heard.actions) copied \(heard.copied)")
                 }
             }
         }
@@ -197,7 +222,7 @@ final class PressRowsTests: XCTestCase {
                 XCTAssertEqual(titles, wanted, "\(c.name), \(Int(width)) wide: everything its bar does, and the thread for a parent")
                 for title in titles {
                     let label = "\(c.name), \(Int(width)) wide, More's \(title)"
-                    let (_, view, heard, row) = try setUpCase(c, width: width)
+                    let (_, _, heard, row) = try setUpCase(c, width: width)
                     let menu = try XCTUnwrap(row.menu(for: NSEvent()), label)
                     if title == CatWords.react {
                         let marks = try XCTUnwrap(menu.item(withTitle: title)?.submenu, "\(label): the marks are a menu inside it")
@@ -205,7 +230,7 @@ final class PressRowsTests: XCTestCase {
                     } else {
                         menu.performActionForItem(at: menu.indexOfItem(withTitle: title))
                     }
-                    XCTAssertTrue(try XCTUnwrap(expectations(c, view, heard)[title], label)(), "\(label): did what it says")
+                    XCTAssertTrue(try XCTUnwrap(expectations(c, heard)[title], label)(), "\(label): did what it says")
                 }
             }
         }
@@ -218,8 +243,7 @@ final class PressRowsTests: XCTestCase {
                 let names = try setUpCase(c, width: width, keyed: true).3.toolbarNames
                 for name in names {
                     let label = "\(c.name), \(Int(width)) wide, \(name)"
-                    let (_, view, heard, row) = try setUpCase(c, width: width, keyed: true)
-                    let pane = c.inThreadPane ? view.threadPane : view.pane
+                    let (_, pane, heard, row) = try setUpCase(c, width: width, keyed: true)
                     try arrow(to: row, in: pane)
                     let toolbar = try XCTUnwrap(row.toolbar, label)
                     let button = try XCTUnwrap(toolbar.button(name), label)
@@ -230,7 +254,7 @@ final class PressRowsTests: XCTestCase {
                     XCTAssertTrue(tabs(from: pane.list, to: button), "\(label): Tab reaches it")
                     guard name != CatWords.react else { continue }
                     try Press.key(" ", keyCode: 49, on: button)
-                    XCTAssertTrue(try XCTUnwrap(expectations(c, view, heard)[name])(), "\(label): Space did what it says")
+                    XCTAssertTrue(try XCTUnwrap(expectations(c, heard)[name])(), "\(label): Space did what it says")
                 }
             }
         }
@@ -241,15 +265,15 @@ final class PressRowsTests: XCTestCase {
             for keyboard in [false, true] {
                 let label = "\(Int(width)) wide, by \(keyboard ? "keyboard" : "mouse")"
                 QuietFocus.fullKeyboardAccess = { keyboard }
-                let (_, view, heard) = showing(book(reactions: ["k0:reply": [.thumbsUp, .check]]), width: width, keyed: keyboard)
-                let row = try row("k0:reply", in: view.pane)
+                let (_, view, heard) = showing(book(reactions: ["k0:reply": [.thumbsUp, .check]]), thread: "k", width: width, keyed: keyboard)
+                let row = try row("k0:reply", in: view.threadPane)
                 let chip = try XCTUnwrap(row.ownButtons.first { $0.accessibilityLabel() == "✅" }, label)
                 let add = try XCTUnwrap(row.ownButtons.first { $0.accessibilityLabel() == CatWords.react }, "\(label): a way to add one after them")
                 if keyboard {
-                    try arrow(to: row, in: view.pane)
-                    XCTAssertTrue(tabs(from: view.pane.list, to: chip), "\(label): Tab reaches a reaction")
+                    try arrow(to: row, in: view.threadPane)
+                    XCTAssertTrue(tabs(from: view.threadPane.list, to: chip), "\(label): Tab reaches a reaction")
                     try Press.key(" ", keyCode: 49, on: chip)
-                    XCTAssertTrue(tabs(from: view.pane.list, to: add), "\(label): and the button after them")
+                    XCTAssertTrue(tabs(from: view.threadPane.list, to: add), "\(label): and the button after them")
                 } else {
                     XCTAssertTrue(try Press.click(chip) === chip, "\(label): the click lands on the reaction")
                     XCTAssertTrue(try Press.hit(add) === add, "\(label): a click lands on the button after them")
@@ -266,31 +290,29 @@ final class PressRowsTests: XCTestCase {
 
     func testPressingAParentsReplyBarOpensItsThread() throws {
         for width: CGFloat in [1100, 820] {
-            let (_, view, _) = showing(book(), width: width)
-            let row = try row("k0:reply", in: view.pane)
+            let (_, pane, heard) = showingPlace(book(), width: width)
+            let row = try row("k0:reply", in: pane)
             let bar = NSPoint(x: row.replyBarFrame.minX + 12, y: row.replyBarFrame.midY)
             XCTAssertTrue(try click(at: bar, in: row) === row, "\(Int(width)) wide: a click on the bar lands on the message")
-            XCTAssertEqual(view.selection, .thread("k", in: .channel(.of(steve))), "\(Int(width)) wide")
-            XCTAssertFalse(view.threadPane.isHidden)
+            XCTAssertEqual(heard.openedThread, "k", "\(Int(width)) wide")
         }
     }
 
     func testPressingAReplyAlsoSentToTheChannelOpensItsThread() throws {
         let also = SentMessage(channel: .of(steve), message: ChannelMessage(exchangeID: "s1", kind: .ask, speaker: .you, text: "Keep the FAQ as it is.", at: at.addingTimeInterval(120), threadID: "k", threadTitle: ""), alsoSent: true, isReply: true)
         for width: CGFloat in [1100, 820] {
-            let (_, view, _) = showing(book(sent: [also]), width: width)
-            let row = try row("s1:ask", in: view.pane)
+            let (_, pane, heard) = showingPlace(book(sent: [also]), width: width)
+            let row = try row("s1:ask", in: pane)
             XCTAssertEqual(row.context, CatWords.repliedToThread("Picked a heading font."))
             let context = NSPoint(x: row.bounds.width - ChannelRowView.margin - 40, y: MessageRowView.pad + TypeRole.caption.line / 2)
             XCTAssertTrue(try click(at: context, in: row) === row, "\(Int(width)) wide: a click on \"replied to a thread\" lands on the message")
-            XCTAssertEqual(view.selection, .thread("k", in: .channel(.of(steve))), "\(Int(width)) wide")
+            XCTAssertEqual(heard.openedThread, "k", "\(Int(width)) wide")
         }
     }
 
     func testSpaceOnAParentOpensItsThreadAndTheArrowKeysMoveBetweenMessages() throws {
         QuietFocus.fullKeyboardAccess = { true }
-        let (_, view, _) = showing(book(), keyed: true)
-        let pane = view.pane
+        let (_, pane, heard) = showingPlace(book(), keyed: true)
         let newest = try row("y0:ask", in: pane)
         let older = try row("k0:reply", in: pane)
         XCTAssertTrue(pane.window?.makeFirstResponder(pane.list) == true)
@@ -301,7 +323,7 @@ final class PressRowsTests: XCTestCase {
         XCTAssertTrue(pane.currentRow === newest, "↓ comes back")
         try Press.key(String(Character(UnicodeScalar(NSUpArrowFunctionKey)!)), keyCode: 126, on: pane.list)
         try Press.key(" ", keyCode: 49, on: pane.list)
-        XCTAssertEqual(view.selection, .thread("k", in: .channel(.of(steve))), "Space opens the thread of the parent it's on")
+        XCTAssertEqual(heard.openedThread, "k", "Space opens the thread of the parent it's on")
     }
 
     func testCommandCCopiesTheMessageTheArrowKeysAreOn() throws {
@@ -322,12 +344,20 @@ final class PressRowsTests: XCTestCase {
             MessagesInk.textSize = textSize
             for (width, thread) in [(1100, nil), (820, nil), (1100, "k"), (820, "k")] as [(CGFloat, String?)] {
                 let label = "\(Int(width)) wide, \(thread == nil ? "in the channel" : "in its thread"), \(textSize) text"
-                let (_, view, heard) = showing(book(), thread: thread, width: width)
-                let row = try row("k0:reply", in: thread == nil ? view.pane : view.threadPane)
-                let notes = try XCTUnwrap(try linkWords(in: row), "\(label): \"2 earlier notes\" is drawn in the link's colour")
-                XCTAssertTrue(try click(at: notes, in: row) === row, "\(label): the click lands on the message")
-                XCTAssertEqual(heard.openedInT3, ["k"], "\(label): they open the thread in T3, the only place they are")
-                XCTAssertTrue(thread != nil || view.threadPane.isHidden, "\(label): and don't open the thread's pane as well")
+                if let thread {
+                    let (_, view, heard) = showing(book(), thread: thread, width: width)
+                    let row = try row("k0:reply", in: view.threadPane)
+                    let notes = try XCTUnwrap(try linkWords(in: row), "\(label): \"2 earlier notes\" is drawn in the link's colour")
+                    XCTAssertTrue(try click(at: notes, in: row) === row, "\(label): the click lands on the message")
+                    XCTAssertEqual(heard.openedInT3, ["k"], "\(label): they open the thread in T3, the only place they are")
+                } else {
+                    let (_, pane, heard) = showingPlace(book(), width: width)
+                    let row = try row("k0:reply", in: pane)
+                    let notes = try XCTUnwrap(try linkWords(in: row), "\(label): \"2 earlier notes\" is drawn in the link's colour")
+                    XCTAssertTrue(try click(at: notes, in: row) === row, "\(label): the click lands on the message")
+                    XCTAssertEqual(heard.openedInT3, ["k"], "\(label): they open the thread in T3, the only place they are")
+                    XCTAssertNil(heard.openedThread, "\(label): and don't open the thread's pane as well")
+                }
             }
         }
     }
@@ -458,15 +488,15 @@ final class PressRowsTests: XCTestCase {
     }
 
     func testTryAgainSendsWordsThatWentNowhereAgain() throws {
-        let failed = SentMessage(channel: .of(steve), message: ChannelMessage(exchangeID: "s2", kind: .ask, speaker: .you, text: "Ship it today?", at: at.addingTimeInterval(900), threadID: "", threadTitle: "", failure: "Couldn't send it."))
+        let failed = SentMessage(channel: .of(steve), message: ChannelMessage(exchangeID: "s2", kind: .ask, speaker: .you, text: "Ship it today?", at: at.addingTimeInterval(900), threadID: "k", threadTitle: "", failure: "Couldn't send it."))
         for keyboard in [false, true] {
             QuietFocus.fullKeyboardAccess = { keyboard }
-            let (_, view, heard) = showing(book(sent: [failed]), keyed: keyboard)
-            let row = try row("s2:ask", in: view.pane)
+            let (_, view, heard) = showing(book(sent: [failed]), thread: "k", keyed: keyboard)
+            let row = try row("s2:ask", in: view.threadPane)
             let again = try XCTUnwrap(row.ownButtons.first { $0.accessibilityLabel() == "Try again" })
             if keyboard {
-                try arrow(to: row, in: view.pane)
-                XCTAssertTrue(tabs(from: view.pane.list, to: again), "Tab reaches Try again")
+                try arrow(to: row, in: view.threadPane)
+                XCTAssertTrue(tabs(from: view.threadPane.list, to: again), "Tab reaches Try again")
                 try Press.key(" ", keyCode: 49, on: again)
             } else {
                 XCTAssertTrue(try Press.click(again) === again, "the click lands on Try again")

@@ -186,7 +186,6 @@ enum DemoBench {
         view.closeThread()
 
         view.select(.channel(.of(steve)))
-        pane.scrollOffset = pane.scrollOffset + pane.distanceFromBottom
         settle(window)
         var arrivals: [Double] = []
         for index in 0..<rounds * 2 {
@@ -200,7 +199,7 @@ enum DemoBench {
         }
         report("refresh-unchanged", refreshes, budget: .frame)
 
-        let text = pane.composer.textView
+        let text = view.kittenPage.composer.textView
         var keys: [Double] = []
         for letter in "the quick brown fox jumps over the lazy dog" {
             keys.append(time(window) { text.insertText(String(letter), replacementRange: text.selectedRange()) })
@@ -212,7 +211,7 @@ enum DemoBench {
         }
         report("type-newline", lines, budget: .frame)
         text.string = ""
-        pane.arrange(force: true)
+        view.kittenPage.layoutSubtreeIfNeeded()
 
         let frame = window.frame
         var resizes: [Double] = []

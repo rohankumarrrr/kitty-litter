@@ -134,12 +134,13 @@ final class ChannelsView: QuietView {
     static let topWindowClearance = Opal.Space.block + Opal.Space.small
     static let historyKept = 50
 
-    let sidebarHost = QuietView()
+    let sidebarHost = PageDocumentView()
     let strip = SectionStrip()
     let kittensPanel = KittensPanel()
     let threadsPanel = ThreadsPanel()
     let banners = WindowBanners()
     let pane = ChannelPane(role: .place)
+    let kittenPage = KittenPageView()
     let threadPane = ChannelPane(role: .thread)
     let sidebarEdge = ResizeEdge()
     let threadEdge = ResizeEdge()
@@ -207,20 +208,46 @@ final class ChannelsView: QuietView {
         }
     }
     var onHideSidebar: ((Bool) -> Void)?
-    var onOpenThread: ((String) -> Void)? { didSet { panes.forEach { $0.onOpenThread = onOpenThread } } }
+    var onOpenThread: ((String) -> Void)? {
+        didSet {
+            panes.forEach { $0.onOpenThread = onOpenThread }
+            kittenPage.onOpenInT3 = onOpenThread
+        }
+    }
     var onCopy: ((String) -> Void)? { didSet { panes.forEach { $0.onCopy = onCopy } } }
-    var onAction: ((MessagesAction) -> Void)? { didSet { panes.forEach { $0.onAction = onAction } } }
+    var onAction: ((MessagesAction) -> Void)? {
+        didSet {
+            panes.forEach { $0.onAction = onAction }
+            kittenPage.onAction = onAction
+        }
+    }
     var onOpenLink: ((URL) -> Void)? { didSet { panes.forEach { $0.onOpenLink = onOpenLink } } }
     var onShowOnPhone: ((String) -> Void)? { didSet { panes.forEach { $0.onShowOnPhone = onShowOnPhone } } }
-    var onAttach: ((ChannelComposer, NSView) -> Void)? { didSet { panes.forEach { $0.onAttach = onAttach } } }
+    var onAttach: ((ChannelComposer, NSView) -> Void)? {
+        didSet {
+            panes.forEach { $0.onAttach = onAttach }
+            kittenPage.onAttach = onAttach
+        }
+    }
     var onMic: (() -> Void)?
     var onFinishDictation: (() -> Void)?
     var onStopListening: (() -> Void)?
     var onStopDictationAndSend: (() -> Void)?
-    var micTip = "" { didSet { panes.forEach { $0.composer.mic.toolTip = micTip } } }
-    var draftStore: DraftStore? { didSet { panes.forEach { $0.draftStore = draftStore } } }
+    var micTip = "" {
+        didSet {
+            panes.forEach { $0.composer.mic.toolTip = micTip }
+            kittenPage.composer.mic.toolTip = micTip
+        }
+    }
+    var draftStore: DraftStore? {
+        didSet {
+            panes.forEach { $0.draftStore = draftStore }
+            kittenPage.draftStore = draftStore
+        }
+    }
 
     private var panes: [ChannelPane] { [pane, threadPane] }
+    private var speechTargets: [any SpeechComposerTarget] { [threadPane, kittenPage, pane] }
 
     var isNarrow: Bool { bounds.width < Self.narrowBreakpoint }
 
@@ -230,6 +257,13 @@ final class ChannelsView: QuietView {
     }
 
     var isAccountMenuOpen: Bool { strip.openAccountMenu != nil }
+
+    var activeComposer: ChannelComposer? {
+        if !threadPane.isHidden { return threadPane.composer }
+        if !kittenPage.isHidden { return kittenPage.composer }
+        if !pane.isHidden { return pane.composer }
+        return nil
+    }
 
     override var wantsUpdateLayer: Bool { true }
 
@@ -251,6 +285,7 @@ final class ChannelsView: QuietView {
         addSubview(topDragArea)
         addSubview(banners)
         addSubview(pane)
+        addSubview(kittenPage)
         addSubview(threadPane)
         addSubview(threadDivider)
         addSubview(threadEdge)
@@ -264,6 +299,7 @@ final class ChannelsView: QuietView {
         sheetScrim.addSubview(sheetCard)
         addSubview(sheetScrim)
 
+        kittenPage.isHidden = true
         threadPane.isHidden = true
         threadDivider.isHidden = true
         threadEdge.isHidden = true
@@ -284,14 +320,17 @@ final class ChannelsView: QuietView {
         strip.menuHost = self
         kittensPanel.menuHost = self
         threadsPanel.menuHost = self
+        kittenPage.menuHost = self
 
         wireStrip()
         wirePanels()
         wireBanners()
+        wireKittenPage()
 
         backlogSheet.onClose = { [weak self] in self.map { Motion.hide($0.backlogSheet, .appearing) } }
         pane.onBacklog = { [weak self] in self?.showBacklog(of: $0) }
         pane.onShowSidebar = { [weak self] in self?.showSidebarFromHeader() }
+        threadPane.onShowSidebar = { [weak self] in self?.showSidebarFromHeader() }
         jumpBox.onOpen = { [weak self] in self?.jumped(to: $0) }
         jumpBox.onClose = { [weak self] in self?.closeJump() }
         jumpBox.onFind = { [weak self] in self?.onAction?(.find($0)) }
@@ -318,6 +357,28 @@ final class ChannelsView: QuietView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    private func wireKittenPage() {
+        kittenPage.onOpenThread = { [weak self] threadID, home in
+            self?.open(thread: threadID, from: .channel(home))
+        }
+        kittenPage.onOpenNewThread = { [weak self] topic, place, typing in
+            self?.threadPane.noteUserSend()
+            self?.open(thread: topic, from: place, typing: typing)
+        }
+        kittenPage.onTogglePin = { [weak self] id in self?.onAction?(.togglePin(id)) }
+        kittenPage.onMarkThreadRead = { [weak self] id in self?.markRead([id]) }
+        kittenPage.onMarkThreadUnread = { [weak self] id in self?.markThreadUnread(id) }
+        kittenPage.onMarkAllRead = { [weak self] in self?.markAllRead() }
+        kittenPage.onIssues = { [weak self] in self?.select(.activity) }
+        kittenPage.onBacklog = { [weak self] in self?.showBacklog(of: $0) }
+        kittenPage.onShowSidebar = { [weak self] in self?.showSidebarFromHeader() }
+        kittenPage.onMic = { [weak self] in self?.onMic?() }
+        kittenPage.onFinishDictation = { [weak self] in self?.onFinishDictation?() }
+        kittenPage.onStopListening = { [weak self] in self?.onStopListening?() }
+        kittenPage.onStopDictationAndSend = { [weak self] in self?.onStopDictationAndSend?() }
+        kittenPage.onEscape = { [weak self] in self?.perform(.escape) }
+    }
+
     private func wireStrip() {
         strip.onHome = { [weak self] in self?.selectSection(.activity) }
         strip.onSelectSection = { [weak self] section in self?.selectSection(section) }
@@ -340,7 +401,7 @@ final class ChannelsView: QuietView {
             guard let self else { return }
             if self.isNarrow { self.setSheetOpen(false) }
             self.select(ChannelSelection(.channel(id)))
-            self.pane.focusComposer()
+            self.kittenPage.focusComposer()
         }
         kittensPanel.onOpenThread = { [weak self] threadID, home in
             guard let self else { return }
@@ -364,10 +425,10 @@ final class ChannelsView: QuietView {
         threadsPanel.onNewThread = { [weak self] in
             guard let self else { return }
             if self.isNarrow { self.setSheetOpen(false) }
-            if self.selection.channelID == nil {
-                self.select(.channel(.shades))
+            if self.selection.channelID == nil || self.selection.thread != nil {
+                self.select(.channel(self.selection.channelID ?? .shades))
             }
-            self.pane.focusComposer()
+            self.kittenPage.focusComposer()
         }
         threadsPanel.onTogglePin = { [weak self] id in self?.onAction?(.togglePin(id)) }
         threadsPanel.onMarkRead = { [weak self] id in self?.markRead([id]) }
@@ -384,6 +445,16 @@ final class ChannelsView: QuietView {
     private func wireBanners() {
         banners.onDoNotDisturb = { [weak self] in self?.onAction?(.doNotDisturb) }
         banners.onLockdownOff = { [weak self] in self?.onAction?(.lockdownOff) }
+    }
+
+    func setUsageLine(
+        _ message: String?,
+        symbol: String = "gauge.with.needle",
+        tone: OpalBanner.Tone = .neutral,
+        action: (title: String, run: () -> Void)? = nil
+    ) {
+        banners.setUsageLine(message, symbol: symbol, tone: tone, action: action)
+        arrange()
     }
 
     func setCustomSidebar(_ view: NSView?, hidesStrip: Bool = false) {
@@ -547,6 +618,7 @@ final class ChannelsView: QuietView {
         didSet {
             pane.isResizing = isResizing
             threadPane.isResizing = isResizing
+            kittenPage.isResizing = isResizing
         }
     }
 
@@ -611,11 +683,12 @@ final class ChannelsView: QuietView {
                 sidebarHost.removeFromSuperview()
                 sheetCard.addSubview(sidebarHost)
             }
-            sheetScrim.frame = bounds
+            if sheetScrim.frame != bounds { sheetScrim.frame = bounds }
             let cardWidth = min(Self.sheetWidth, max(bounds.width - Opal.Space.section, Self.sidebarWidths.lowerBound))
-            sheetCard.frame = NSRect(x: 0, y: 0, width: cardWidth, height: bounds.height)
+            let cardFrame = NSRect(x: 0, y: 0, width: cardWidth, height: bounds.height)
+            if sheetCard.frame != cardFrame { sheetCard.frame = cardFrame }
             sidebarHost.isHidden = false
-            sidebarHost.frame = sheetCard.bounds
+            if sidebarHost.frame != sheetCard.bounds { sidebarHost.frame = sheetCard.bounds }
             layoutSidebarContents(showsPanel: true)
             sidebarEdge.isHidden = true
         } else {
@@ -626,76 +699,84 @@ final class ChannelsView: QuietView {
             sheetScrim.isHidden = true
             sheetCard.isHidden = true
             sidebarHost.isHidden = false
-            sidebarHost.frame = NSRect(x: 0, y: 0, width: panel.minX, height: bounds.height)
+            let hostFrame = NSRect(x: 0, y: 0, width: panel.minX, height: bounds.height)
+            if sidebarHost.frame != hostFrame { sidebarHost.frame = hostFrame }
             layoutSidebarContents(showsPanel: showPanel)
 
             let showsEdge = customSidebar == nil
             sidebarEdge.isHidden = !showsEdge
             if showsEdge {
-                if showPanel {
-                    sidebarEdge.anchorOffset = Opal.Space.small
-                    sidebarEdge.isCollapsedEdge = false
-                    sidebarEdge.frame = NSRect(
-                        x: panel.minX - Opal.Space.small,
-                        y: panel.minY,
-                        width: Opal.Space.large,
-                        height: panel.height
-                    )
-                } else {
-                    sidebarEdge.anchorOffset = Opal.Space.small
-                    sidebarEdge.isCollapsedEdge = true
-                    sidebarEdge.frame = NSRect(
-                        x: panel.minX - Opal.Space.small,
-                        y: panel.minY,
-                        width: Opal.Space.small,
-                        height: panel.height
-                    )
-                }
+                sidebarEdge.anchorOffset = Opal.Space.small
+                sidebarEdge.isCollapsedEdge = !showPanel
+                let edgeFrame = NSRect(
+                    x: panel.minX - Opal.Space.small,
+                    y: panel.minY,
+                    width: showPanel ? Opal.Space.large : Opal.Space.small,
+                    height: panel.height
+                )
+                if sidebarEdge.frame != edgeFrame { sidebarEdge.frame = edgeFrame }
             }
         }
 
-        panelBackdrop.frame = panel
+        if panelBackdrop.frame != panel { panelBackdrop.frame = panel }
 
         let topClearance = showPanel ? 0 : Self.topWindowClearance
         topDragArea.isHidden = topClearance == 0
-        topDragArea.frame = NSRect(x: panel.minX, y: panel.minY, width: panel.width, height: topClearance)
+        if !topDragArea.isHidden {
+            let dragFrame = NSRect(x: panel.minX, y: panel.minY, width: panel.width, height: topClearance)
+            if topDragArea.frame != dragFrame { topDragArea.frame = dragFrame }
+        }
 
         let bannerHeight = banners.naturalHeight
         banners.isHidden = bannerHeight == 0
-        banners.frame = NSRect(x: panel.minX, y: panel.minY + topClearance, width: panel.width, height: bannerHeight)
+        if !banners.isHidden {
+            let bannerFrame = NSRect(x: panel.minX, y: panel.minY + topClearance, width: panel.width, height: bannerHeight)
+            if banners.frame != bannerFrame { banners.frame = bannerFrame }
+        }
 
         let contentTop = panel.minY + topClearance + bannerHeight
         let contentHeight = max(panel.maxY - contentTop, 0)
         let contentRect = NSRect(x: panel.minX, y: contentTop, width: panel.width, height: contentHeight)
 
-        pane.showsSidebarButton = !showPanel && customSidebar == nil
+        let wantsSidebarButton = !showPanel && customSidebar == nil
+        pane.showsSidebarButton = wantsSidebarButton
+        kittenPage.showsSidebarButton = wantsSidebarButton
+        threadPane.showsSidebarButton = wantsSidebarButton
 
         if let customPage {
+            pane.isHidden = true
+            kittenPage.isHidden = true
+            threadPane.isHidden = true
+            threadDivider.isHidden = true
+            threadEdge.isHidden = true
+            if customPage.frame != contentRect { customPage.frame = contentRect }
+        } else if selection.thread != nil {
+            pane.isHidden = true
+            kittenPage.isHidden = true
+            threadDivider.isHidden = true
+            threadEdge.isHidden = true
+            threadPane.isHidden = false
+            if threadPane.frame != contentRect { threadPane.frame = contentRect }
+        } else if selection.channelID != nil {
             pane.isHidden = true
             threadPane.isHidden = true
             threadDivider.isHidden = true
             threadEdge.isHidden = true
-            customPage.frame = contentRect
+            kittenPage.isHidden = false
+            if kittenPage.frame != contentRect { kittenPage.frame = contentRect }
         } else {
+            kittenPage.isHidden = true
+            threadPane.isHidden = true
+            threadDivider.isHidden = true
+            threadEdge.isHidden = true
             pane.isHidden = false
-            let thread = selection.thread == nil ? 0 : Self.threadWidth(in: contentRect.width, chosen: chosenThreadWidth)
-            threadPane.isHidden = thread == 0
-            threadDivider.isHidden = thread == 0
-            threadEdge.isHidden = thread == 0
-            pane.frame = NSRect(x: contentRect.minX, y: contentRect.minY, width: max(contentRect.width - thread, 0), height: contentRect.height)
-            if thread > 0 {
-                threadPane.frame = NSRect(x: contentRect.maxX - thread, y: contentRect.minY, width: thread, height: contentRect.height)
-                threadDivider.frame = NSRect(x: threadPane.frame.minX, y: contentRect.minY, width: Opal.line, height: contentRect.height)
-                threadEdge.anchorOffset = ResizeEdge.lineInset
-                threadEdge.isCollapsedEdge = false
-                threadEdge.frame = NSRect(x: threadPane.frame.minX - ResizeEdge.lineInset, y: contentRect.minY, width: Opal.Space.snug, height: contentRect.height)
-            }
+            if pane.frame != contentRect { pane.frame = contentRect }
         }
 
-        panelEdge.frame = panel
-        jumpBox.frame = bounds
-        cheatsheet.frame = bounds
-        backlogSheet.frame = bounds
+        if panelEdge.frame != panel { panelEdge.frame = panel }
+        if !jumpBox.isHidden, jumpBox.frame != bounds { jumpBox.frame = bounds }
+        if !cheatsheet.isHidden, cheatsheet.frame != bounds { cheatsheet.frame = bounds }
+        if !backlogSheet.isHidden, backlogSheet.frame != bounds { backlogSheet.frame = bounds }
     }
 
     private func layoutSidebarContents(showsPanel: Bool) {
@@ -705,17 +786,20 @@ final class ChannelsView: QuietView {
             kittensPanel.isHidden = true
             threadsPanel.isHidden = true
             if customSidebarHidesStrip {
-                customSidebar.frame = hostBounds
+                if customSidebar.frame != hostBounds { customSidebar.frame = hostBounds }
             } else {
-                strip.frame = NSRect(x: Opal.Space.small, y: 0, width: SectionStrip.width, height: hostBounds.height)
+                let stripFrame = NSRect(x: Opal.Space.small, y: 0, width: SectionStrip.width, height: hostBounds.height)
+                if strip.frame != stripFrame { strip.frame = stripFrame }
                 let x = strip.frame.maxX
-                customSidebar.frame = NSRect(x: x, y: 0, width: max(hostBounds.width - x, 0), height: hostBounds.height)
+                let customFrame = NSRect(x: x, y: 0, width: max(hostBounds.width - x, 0), height: hostBounds.height)
+                if customSidebar.frame != customFrame { customSidebar.frame = customFrame }
             }
             return
         }
 
         strip.isHidden = false
-        strip.frame = NSRect(x: Opal.Space.small, y: 0, width: SectionStrip.width, height: hostBounds.height)
+        let stripFrame = NSRect(x: Opal.Space.small, y: 0, width: SectionStrip.width, height: hostBounds.height)
+        if strip.frame != stripFrame { strip.frame = stripFrame }
 
         let panelX = strip.frame.maxX
         let panelWidth = max(hostBounds.width - panelX, 0)
@@ -725,11 +809,11 @@ final class ChannelsView: QuietView {
         kittensPanel.isHidden = shownSection != .kittens
         threadsPanel.isHidden = shownSection != .threads
         if !kittensPanel.isHidden {
-            kittensPanel.frame = panelFrame
+            if kittensPanel.frame != panelFrame { kittensPanel.frame = panelFrame }
             refreshKittensIfNeeded()
         }
         if !threadsPanel.isHidden {
-            threadsPanel.frame = panelFrame
+            if threadsPanel.frame != panelFrame { threadsPanel.frame = panelFrame }
             refreshThreadsIfNeeded()
         }
     }
@@ -771,8 +855,13 @@ final class ChannelsView: QuietView {
         banners.show(book: book, focus: priorities.focus)
         updateChrome()
         arrange()
-        pane.show(selection, in: book, isNewSelection: isFresh)
-        if selection.thread != nil { threadPane.show(selection, in: book, isNewSelection: isFresh) }
+        if selection.thread != nil {
+            threadPane.show(selection, in: book, isNewSelection: isFresh)
+        } else if let channelID = selection.channelID {
+            kittenPage.show(channelID, in: book, isNewSelection: isFresh)
+        } else {
+            pane.show(selection, in: book, isNewSelection: isFresh)
+        }
         threadPane.syncMigratedDrafts(book.started)
         jumpBox.readAhead(book)
         if !jumpBox.isHidden { jumpBox.update(book) }
@@ -786,6 +875,7 @@ final class ChannelsView: QuietView {
         priorities = read
         banners.show(book: book, focus: read.focus)
         pane.backlogs = read.backlogs
+        kittenPage.backlogs = read.backlogs
         if !backlogSheet.isHidden, let kitten = backlogSheet.kitten {
             backlogSheet.show(read.backlogs[kitten] ?? Backlog(), of: kitten, named: book.name(of: ChannelID.kitten(kitten)))
         }
@@ -797,6 +887,7 @@ final class ChannelsView: QuietView {
         guard let book else { return }
         closeJump()
         cheatsheet.isHidden = true
+        backlogSheet.frame = bounds
         backlogSheet.show(priorities.backlogs[kitten] ?? Backlog(), of: kitten, named: book.name(of: ChannelID.kitten(kitten)))
         Motion.show(backlogSheet, .appearing)
     }
@@ -804,6 +895,9 @@ final class ChannelsView: QuietView {
     func select(_ selection: ChannelSelection) {
         let old = self.selection
         if old.thread != nil, selection.thread == nil { threadPane.flushDraft() }
+        if old.thread == nil, old.channelID != nil, (selection.thread != nil || selection.channelID != old.channelID) {
+            kittenPage.flushDraft()
+        }
         self.selection = selection
         if selection.thread != old.thread { threadPane.leaveThread() }
         if selection != old { keptUnread = [] }
@@ -818,8 +912,13 @@ final class ChannelsView: QuietView {
         guard let book else { return }
         updateChrome()
         arrange()
-        pane.show(selection, in: book, isNewSelection: selection.place != old.place)
-        if selection.thread != nil { threadPane.show(selection, in: book, isNewSelection: selection.thread != old.thread || old.thread == nil) }
+        if selection.thread != nil {
+            threadPane.show(selection, in: book, isNewSelection: selection.thread != old.thread || old.thread == nil)
+        } else if let channelID = selection.channelID {
+            kittenPage.show(channelID, in: book, isNewSelection: selection.channelID != old.channelID || old.thread != nil)
+        } else {
+            pane.show(selection, in: book, isNewSelection: selection.place != old.place || old.thread != nil)
+        }
         onSeen?(selection)
     }
 
@@ -874,14 +973,22 @@ final class ChannelsView: QuietView {
 
     func flushDrafts() {
         panes.forEach { $0.flushDraft() }
+        kittenPage.flushDraft()
+    }
+
+    var typingTarget: (any SpeechComposerTarget)? {
+        speechTargets.first { target in
+            guard let view = target as? NSView else { return false }
+            return !view.isHidden && window?.firstResponder === target.composer.textView && target.composer.target != nil
+        }
     }
 
     var typingPane: ChannelPane? {
-        panes.first { !$0.isHidden && window?.firstResponder === $0.composer.textView && $0.composer.target != nil }
+        typingTarget as? ChannelPane
     }
 
-    func showListening(in listening: ChannelPane?) {
-        panes.forEach { $0.composer.mic.showListening($0 === listening) }
+    func showListening(in listening: (any SpeechComposerTarget)?) {
+        speechTargets.forEach { $0.composer.mic.showListening($0 === listening) }
     }
 
     func restyle() {
@@ -890,6 +997,7 @@ final class ChannelsView: QuietView {
         threadsPanel.restyle()
         banners.restyle()
         panes.forEach { $0.restyle() }
+        kittenPage.restyle()
         panelBackdrop.needsDisplay = true
         threadDivider.needsDisplay = true
         panelEdge.needsDisplay = true
@@ -907,8 +1015,14 @@ final class ChannelsView: QuietView {
 
     private func box(for drag: NSDraggingInfo) -> ChannelComposer? {
         let point = convert(drag.draggingLocation, from: nil)
-        let pane = [threadPane, pane].first { !$0.isHidden && $0.frame.contains(point) }
-        guard let composer = pane?.composer, !composer.isHidden else { return nil }
+        let views: [(NSView, ChannelComposer)] = [
+            (threadPane, threadPane.composer),
+            (kittenPage, kittenPage.composer),
+            (pane, pane.composer),
+        ]
+        guard let composer = views.first(where: { !$0.0.isHidden && $0.0.frame.contains(point) })?.1,
+              !composer.isHidden
+        else { return nil }
         return composer
     }
 
@@ -963,6 +1077,8 @@ final class ThreadDivider: QuietView {
 }
 
 final class WindowDragView: QuietView {
+    override var wantsUpdateLayer: Bool { true }
+
     override func mouseDown(with event: NSEvent) {
         window?.performDrag(with: event)
     }
@@ -1063,6 +1179,7 @@ final class ResizeEdge: QuietView {
     private var didDrag = false
     private var notifiedResize = false
 
+    override var wantsUpdateLayer: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
 
     override func resetCursorRects() {
@@ -1260,6 +1377,7 @@ final class ChannelsWindow: NSObject, NSWindowDelegate {
 
     private func refreshTimes() {
         view.pane.refreshTimes()
+        view.kittenPage.refreshTimes()
         view.threadPane.refreshTimes()
         view.refreshPriorities()
     }

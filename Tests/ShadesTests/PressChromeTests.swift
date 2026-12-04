@@ -164,12 +164,12 @@ final class PressChromeTests: XCTestCase {
     func testAChannelsInProgressGoesToActivityByMouseAndKeyboard() throws {
         let (panel, view, _) = messages(book())
         view.select(.channel(.of(steve)))
-        try click(try button(CatWords.issues(1), in: view.pane), "1 in progress")
+        try click(try button(CatWords.issues(1), in: view.kittenPage), "1 in progress")
         XCTAssertEqual(view.selection, .activity)
 
         QuietFocus.fullKeyboardAccess = { true }
         view.select(.channel(.of(steve)))
-        try tabAndSpace(try button(CatWords.issues(1), in: view.pane), in: panel)
+        try tabAndSpace(try button(CatWords.issues(1), in: view.kittenPage), in: panel)
         XCTAssertEqual(view.selection, .activity)
     }
 
@@ -290,7 +290,7 @@ final class PressChromeTests: XCTestCase {
 
         try drag(edge, by: 40, grabbing: 0.5, in: panel)
         XCTAssertEqual(view.sidebarHost.frame.width, before + 40, accuracy: 0.01, "dragged right, the sidebar widens as far as the pointer went without jumping")
-        XCTAssertEqual(view.pane.frame.minX, view.sidebarHost.frame.maxX)
+        XCTAssertEqual(view.kittenPage.frame.minX, view.sidebarHost.frame.maxX)
         try drag(edge, by: -2000, in: panel)
         XCTAssertTrue(view.isSidebarHidden, "dragged most of the way shut, it hides")
 
@@ -306,26 +306,16 @@ final class PressChromeTests: XCTestCase {
         let (panel, view, _) = messages(book())
         view.select(.thread("s1", in: .channel(.of(steve))))
         view.layoutSubtreeIfNeeded()
-        XCTAssertTrue(try Press.hit(view.threadEdge) === view.threadEdge, "a press on the line between the panes lands on its edge")
-
-        func drag(by dx: CGFloat, grabbing grab: CGFloat? = nil) throws {
-            try self.drag(view.threadEdge, by: dx, grabbing: grab, in: panel)
-        }
+        XCTAssertTrue(view.threadEdge.isHidden, "threads fill the inset page with no split divider")
+        XCTAssertTrue(view.kittenPage.isHidden)
+        XCTAssertTrue(view.pane.isHidden)
+        XCTAssertFalse(view.threadPane.isHidden)
+        XCTAssertEqual(view.threadPane.frame.minX, view.sidebarHost.frame.maxX)
 
         let before = view.threadPane.frame.width
-        for grab in [0.5, view.threadEdge.bounds.midX, view.threadEdge.bounds.maxX - 0.5] {
-            try drag(by: 0, grabbing: grab)
-            XCTAssertEqual(view.threadPane.frame.width, before, accuracy: 0.01, "taking hold of the line \(grab) into its edge doesn't move it")
-        }
-        try drag(by: -40, grabbing: view.threadEdge.bounds.maxX - 0.5)
-        XCTAssertEqual(view.threadPane.frame.width, before + 40, accuracy: 0.01, "dragged left, the thread's pane widens as far as the pointer went")
-        XCTAssertEqual(view.pane.frame.maxX, view.threadPane.frame.minX)
-        try drag(by: 20)
-        XCTAssertEqual(view.threadPane.frame.width, before + 20, accuracy: 0.01, "and right, it narrows")
-        try drag(by: -2000)
-        XCTAssertEqual(view.pane.frame.width, ChannelsView.narrowestPlace, "the place beside it still reads")
-        try drag(by: 2000)
-        XCTAssertEqual(view.threadPane.frame.width, ChannelsView.threadWidths.lowerBound, "and so does the thread")
+        try drag(view.sidebarEdge, by: 40, grabbing: 0.5, in: panel)
+        XCTAssertEqual(view.threadPane.frame.width, before - 40, accuracy: 0.01, "widening the sidebar narrows the full-page thread")
+        XCTAssertEqual(view.threadPane.frame.minX, view.sidebarHost.frame.maxX)
     }
 }
 
@@ -654,14 +644,8 @@ extension PressChromeTests {
             QuietFocus.fullKeyboardAccess = { byKeyboard }
             let (panel, _, calls, composer) = threadBox()
             let name = byKeyboard ? "by keyboard" : "by mouse"
-            XCTAssertFalse(composer.alsoSend.isHidden, "\(name): Steve's thread offers his channel")
-            if byKeyboard {
-                tab(to: composer.alsoSend, in: panel)
-                try space(in: panel)
-            } else {
-                try click(composer.alsoSend, "Also send")
-            }
-            XCTAssertTrue(composer.alsoSends, name)
+            XCTAssertTrue(composer.alsoSend.isHidden, "\(name): Mac thread composer hides Slack-style Also send")
+            XCTAssertFalse(composer.alsoSends, name)
 
             XCTAssertTrue(try Press.hit(composer.textView) === composer.textView, "\(name): a click in the box lands on its words")
             panel.makeFirstResponder(composer.textView)
@@ -671,9 +655,9 @@ extension PressChromeTests {
             XCTAssertEqual(words, "Looks good", name)
             XCTAssertEqual(target, .thread(id: "s1", title: "Resume"), name)
             XCTAssertEqual(shownIn, .of(steve), name)
-            XCTAssertTrue(alsoSent, name)
+            XCTAssertFalse(alsoSent, name)
             XCTAssertEqual(composer.textView.string, "", "\(name): and the box is empty again")
-            XCTAssertFalse(composer.alsoSends, "\(name): and unticks")
+            XCTAssertFalse(composer.alsoSends, "\(name): and stays false")
         }
     }
 }
@@ -815,22 +799,13 @@ extension PressChromeTests {
             let (panel, view, calls) = messages(cut)
             view.select(.channel(.of(steve)))
             view.layoutSubtreeIfNeeded()
-            XCTAssertEqual(view.pane.shown.first, .older(isLoading: false))
-            func older() throws -> OlderRowView {
-                for _ in 0..<5 { view.pane.scrollOffset = 0 }
-                return try XCTUnwrap(rows(in: view.pane).first as? OlderRowView)
-            }
-            let row = try older()
-            if byKeyboard {
-                tab(to: view.pane.list, in: panel)
-                for _ in 0..<120 where view.pane.currentRow !== row { try arrow(true, in: panel) }
-                XCTAssertTrue(view.pane.currentRow === row, "↑ reaches it")
-            }
+            let olderButton = try XCTUnwrap(view.kittenPage.loadOlderButton)
+            olderButton.scrollToVisible(olderButton.bounds)
             calls.actions = []
             if byKeyboard {
-                try space(in: panel)
+                try tabAndSpace(olderButton, in: panel)
             } else {
-                try click(try XCTUnwrap(subviews(of: row).first as? QuietButton), CatWords.loadOlder)
+                try click(olderButton, CatWords.loadOlder)
             }
             XCTAssertEqual(calls.actions, [.older(.of(steve))], byKeyboard ? "by keyboard" : "by mouse")
         }
@@ -851,7 +826,7 @@ extension PressChromeTests {
             let (panel, view, calls) = messages(quietPhone)
             view.select(.channel(.of(steve)))
             let name = byKeyboard ? "by keyboard" : "by mouse"
-            let bell = try button(CatWords.notifications, in: view.pane)
+            let bell = try button(CatWords.notifications, in: view.kittenPage)
             byKeyboard ? try tabAndSpace(bell, in: panel) : try click(bell, "the bell")
             let shown = try XCTUnwrap(opened.first, "\(name): the bell opens its menu")
             XCTAssertEqual(opened.count, 1, name)
@@ -889,7 +864,7 @@ extension PressChromeTests {
         let sheet = view.backlogSheet
         XCTAssertTrue(sheet.isHidden)
 
-        try click(try button(CatWords.backlog(3), in: view.pane), "3 in backlog")
+        try click(try button(CatWords.backlog(3), in: view.kittenPage), "3 in backlog")
         XCTAssertFalse(sheet.isHidden, "the count opens the backlog")
         XCTAssertEqual(sheet.kitten, steve.id)
         let spoken = try XCTUnwrap(sheet.accessibilityLabel())
@@ -901,17 +876,17 @@ extension PressChromeTests {
         try click(sheet.close, "the sheet's close")
         XCTAssertTrue(sheet.isHidden, "Close closes it")
 
-        try click(try button(CatWords.backlog(3), in: view.pane), "3 in backlog")
+        try click(try button(CatWords.backlog(3), in: view.kittenPage), "3 in backlog")
         let outside = try Press.click(sheet, at: NSPoint(x: sheet.card.minX - 10, y: sheet.card.midY))
         XCTAssertTrue(outside === sheet, "a click beside the card lands on the sheet, not the window under it")
         XCTAssertTrue(sheet.isHidden, "a click beside it closes it")
 
-        try click(try button(CatWords.backlog(3), in: view.pane), "3 in backlog")
+        try click(try button(CatWords.backlog(3), in: view.kittenPage), "3 in backlog")
         view.select(.channel(.of(pepper)))
         XCTAssertTrue(sheet.isHidden, "it goes with its channel")
-        XCTAssertFalse(subviews(of: view.pane).compactMap { $0.accessibilityLabel() }.contains { $0.hasSuffix(" in backlog") }, "an empty backlog has no count")
+        XCTAssertFalse(subviews(of: view.kittenPage).compactMap { $0.accessibilityLabel() }.contains { $0.hasSuffix(" in backlog") }, "an empty backlog has no count")
         view.select(.channel(.shades))
-        XCTAssertFalse(subviews(of: view.pane).compactMap { $0.accessibilityLabel() }.contains { $0.hasSuffix(" in backlog") }, "the cat has no backlog")
+        XCTAssertFalse(subviews(of: view.kittenPage).compactMap { $0.accessibilityLabel() }.contains { $0.hasSuffix(" in backlog") }, "the cat has no backlog")
     }
 
     func testAKittensBacklogOpensByKeyboardAndEscClosesIt() throws {
@@ -920,13 +895,13 @@ extension PressChromeTests {
         view.readPriorities = { [unowned self] _ in self.priorities() }
         view.refreshPriorities()
         view.select(.channel(.of(steve)))
-        try tabAndSpace(try button(CatWords.backlog(3), in: view.pane), in: panel)
+        try tabAndSpace(try button(CatWords.backlog(3), in: view.kittenPage), in: panel)
         XCTAssertFalse(view.backlogSheet.isHidden, "Space on the count opens it")
         try escape(in: panel)
         XCTAssertTrue(view.backlogSheet.isHidden, "Esc closes it")
         XCTAssertEqual(view.selection, .channel(.of(steve)), "and leaves you where you were")
 
-        try tabAndSpace(try button(CatWords.backlog(3), in: view.pane), in: panel)
+        try tabAndSpace(try button(CatWords.backlog(3), in: view.kittenPage), in: panel)
         try tabAndSpace(view.backlogSheet.close, in: panel)
         XCTAssertTrue(view.backlogSheet.isHidden, "Tab reaches its Close, and Space closes it")
     }
@@ -946,10 +921,10 @@ extension PressChromeTests {
         XCTAssertEqual(reads, 1, "a message or a new place reads nothing")
 
         current.backlogs[steve.id]?.items.removeLast()
-        try click(try button(CatWords.backlog(3), in: view.pane), "3 in backlog")
+        try click(try button(CatWords.backlog(3), in: view.kittenPage), "3 in backlog")
         XCTAssertEqual(reads, 2, "opening it reads it again")
         XCTAssertFalse(try XCTUnwrap(view.backlogSheet.accessibilityLabel()).contains("Sweep the porch"), "so it shows the file as it is now")
-        XCTAssertNoThrow(try button(CatWords.backlog(2), in: view.pane), "and the count follows")
+        XCTAssertNoThrow(try button(CatWords.backlog(2), in: view.kittenPage), "and the count follows")
     }
 
     func testTheFocusShowsAtTheTopOfThePanelAndNeverInATooltip() throws {
@@ -957,7 +932,7 @@ extension PressChromeTests {
         view.select(.channel(.of(steve)))
         view.layoutSubtreeIfNeeded()
         XCTAssertTrue(view.banners.isHidden, "no focus shows nothing")
-        let topWithout = view.pane.frame.minY
+        let topWithout = view.kittenPage.frame.minY
 
         view.readPriorities = { [unowned self] _ in self.priorities() }
         view.refreshPriorities()
@@ -966,8 +941,8 @@ extension PressChromeTests {
         let banner = try XCTUnwrap(view.banners.banners.first)
         XCTAssertEqual(banner.accessibilityLabel(), "Focus: the garden show, until Sat 9 AM", "as written")
         XCTAssertEqual(view.banners.frame.height, OpalBanner.height)
-        XCTAssertGreaterThanOrEqual(view.pane.frame.minY, view.banners.frame.maxY, "the page starts under the banner")
-        XCTAssertGreaterThan(view.pane.frame.minY, topWithout)
+        XCTAssertGreaterThanOrEqual(view.kittenPage.frame.minY, view.banners.frame.maxY, "the page starts under the banner")
+        XCTAssertGreaterThan(view.kittenPage.frame.minY, topWithout)
 
         // Outside the repo: AppKit shows a tooltip in a window of its own, which a screen share can capture.
         view.showBacklog(of: steve.id)
@@ -981,6 +956,6 @@ extension PressChromeTests {
         view.refreshPriorities()
         view.layoutSubtreeIfNeeded()
         XCTAssertTrue(view.banners.isHidden, "a focus that ends goes")
-        XCTAssertEqual(view.pane.frame.minY, topWithout)
+        XCTAssertEqual(view.kittenPage.frame.minY, topWithout)
     }
 }

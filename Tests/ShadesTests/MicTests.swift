@@ -62,7 +62,7 @@ final class MicTests: XCTestCase {
         XCTAssertEqual(stopped, 1, "its thread's pane closed")
 
         view.select(.channel(.shades))
-        view.showListening(in: view.pane)
+        view.showListening(in: view.kittenPage)
         view.select(.activity)
         XCTAssertEqual(stopped, 2, "Activity has no box")
 

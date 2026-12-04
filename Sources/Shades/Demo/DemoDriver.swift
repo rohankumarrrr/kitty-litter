@@ -301,7 +301,7 @@ final class DemoDriver {
         let entries = stage.recentFiles.entries(files)
         if words == "open" {
             let view = stage.channels.view
-            let composer = (view.selection.thread == nil ? view.pane : view.threadPane).composer
+            let composer = view.activeComposer ?? view.pane.composer
             stage.recentFiles.show(files, under: composer.attachButton) { picked in
                 composer.attach(picked.map(Drop.file))
             }
@@ -319,7 +319,7 @@ final class DemoDriver {
         }
         guard files.indices.contains(number - 1) else { return print("no recent file \(number)") }
         let view = stage.channels.view
-        let taken = (view.selection.thread == nil ? view.pane : view.threadPane).composer.attach([.file(files[number - 1])])
+        let taken = view.activeComposer?.attach([.file(files[number - 1])]) ?? false
         print("attached \(files[number - 1].lastPathComponent), taken: \(taken)")
     }
 
@@ -349,7 +349,16 @@ final class DemoDriver {
     }
 
     private var shownThreads: [(id: String, words: String)] {
-        stage.channels.view.pane.shown.compactMap { row in
+        let view = stage.channels.view
+        if !view.kittenPage.isHidden {
+            let rows = view.kittenPage.inProgressRows + view.kittenPage.recentRows
+            return rows.map { row in
+                let id = row.content.id
+                let words = view.book?.threads[id]?.parent.text ?? row.content.title
+                return (id, words)
+            }
+        }
+        return view.pane.shown.compactMap { row in
             switch row {
             case .parent(let post): return (post.threadID, post.parent.text ?? "")
             case .digest(let digest): return (digest.threadID, digest.parent.text ?? "")
@@ -414,6 +423,7 @@ final class DemoDriver {
             ("sidebar", stage.channels.view.sidebarHost),
             ("input", stage.input.panel.contentView),
             ("box", stage.channels.view.pane.composer),
+            ("kittenbox", stage.channels.view.kittenPage.composer),
             ("threadbox", stage.channels.view.threadPane.composer),
             ("pairing", stage.pairing.panel.contentView),
         ]
@@ -602,20 +612,34 @@ final class DemoDriver {
             stage.channels.resize(to: NSSize(width: sides[0], height: sides[1]), centeredIn: stage.cat.visibleFrame)
             print("size \(NSStringFromSize(stage.channels.window.frame.size))")
         case "scroll":
-            let pane = stage.channels.view.pane
-            if let points = Double(rest) { pane.scrollOffset = min(max(pane.scrollOffset + points, 0), pane.scrollOffset + pane.distanceFromBottom) }
-        case "send":
             let view = stage.channels.view
-            (view.selection.thread == nil ? view.pane : view.threadPane).composer.send(rest)
+            if let points = Double(rest) {
+                if !view.threadPane.isHidden {
+                    let pane = view.threadPane
+                    pane.scrollOffset = min(max(pane.scrollOffset + points, 0), pane.scrollOffset + pane.distanceFromBottom)
+                } else if !view.kittenPage.isHidden {
+                    let clip = view.kittenPage.shell.scroll.contentView
+                    let docHeight = view.kittenPage.shell.document.frame.height
+                    let maxOffset = max(docHeight - clip.bounds.height, 0)
+                    let next = min(max(clip.bounds.origin.y + points, 0), maxOffset)
+                    clip.scroll(to: NSPoint(x: 0, y: next))
+                    view.kittenPage.shell.scroll.reflectScrolledClipView(clip)
+                } else {
+                    let pane = view.pane
+                    pane.scrollOffset = min(max(pane.scrollOffset + points, 0), pane.scrollOffset + pane.distanceFromBottom)
+                }
+            }
+        case "send":
+            stage.channels.view.activeComposer?.send(rest)
         case "retry":
             let view = stage.channels.view
             let row = (view.pane.shownMessageRows + view.threadPane.shownMessageRows).last { $0.onTryAgain != nil }
             print(row == nil ? "nothing to try again" : "tried again")
             row?.onTryAgain?()
         case "draft":
-            let view = stage.channels.view
-            let text = (view.selection.thread == nil ? view.pane : view.threadPane).composer.textView
-            text.insertText(rest, replacementRange: NSRange(location: (text.string as NSString).length, length: 0))
+            if let text = stage.channels.view.activeComposer?.textView {
+                text.insertText(rest, replacementRange: NSRange(location: (text.string as NSString).length, length: 0))
+            }
         case "react":
             let view = stage.channels.view
             let row = (view.pane.shownMessageRows + view.threadPane.shownMessageRows).last { $0.onReact != nil }
@@ -629,7 +653,7 @@ final class DemoDriver {
             case "picture": Demo.samplePicture().map(Drop.picture)
             default: rest.isEmpty ? nil : .file(URL(fileURLWithPath: rest))
             }
-            let taken = drop.map { (view.selection.thread == nil ? view.pane : view.threadPane).composer.attach([$0]) } ?? false
+            let taken = drop.map { view.activeComposer?.attach([$0]) ?? false } ?? false
             print("attached \(drop?.name ?? rest), taken: \(taken)")
         case "settings":
             if let page = SettingsPanel.Page.allCases.first(where: { [$0.title.lowercased(), "\($0)"].contains(rest.lowercased()) }) {
@@ -873,8 +897,14 @@ final class DemoDriver {
             if let item, let action = item.action { NSApp.sendAction(action, to: item.target, from: item) }
         case "header":
             let view = stage.channels.view
-            let header = (view.threadPane.isHidden ? view.pane : view.threadPane).subviews.compactMap { $0 as? ChannelHeader }.first
-            let button = header?.subviews.compactMap { $0 as? QuietButton }.first { $0.accessibilityLabel() == rest }
+            let button: QuietButton?
+            if !view.kittenPage.isHidden {
+                let candidates = view.kittenPage.headerView.subviews.compactMap { $0 as? QuietButton } + [view.kittenPage.sidebarButton]
+                button = candidates.first { !$0.isHidden && $0.accessibilityLabel() == rest }
+            } else {
+                let header = (view.threadPane.isHidden ? view.pane : view.threadPane).subviews.compactMap { $0 as? ChannelHeader }.first
+                button = header?.subviews.compactMap { $0 as? QuietButton }.first { !$0.isHidden && $0.accessibilityLabel() == rest }
+            }
             print(button == nil ? "no header button [\(rest)]" : "pressed \(rest)")
             button?.onPress?()
         case "sidebar":

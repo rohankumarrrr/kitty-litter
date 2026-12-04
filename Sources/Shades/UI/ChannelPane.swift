@@ -1,7 +1,7 @@
 import AppKit
 import ShadesCore
 
-final class ChannelPane: QuietView {
+final class ChannelPane: QuietView, SpeechComposerTarget {
     enum Role {
         case place
         case thread
@@ -137,6 +137,10 @@ final class ChannelPane: QuietView {
         header.onClose = { [weak self] in self?.onClose?() }
         header.onNotifications = { [weak self] in self?.onAction?(.notifications($0, $1)) }
         header.onBacklog = { [weak self] in self?.onBacklog?($0) }
+        header.onTogglePin = { [weak self] in
+            guard let self, let id = self.selection.thread else { return }
+            self.onAction?(.togglePin(id))
+        }
         header.onOpen = { [weak self] in
             guard let self, let id = self.selection.thread else { return }
             self.onOpenThread?(id)
@@ -185,6 +189,8 @@ final class ChannelPane: QuietView {
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
         NotificationCenter.default.addObserver(self, selector: #selector(handleSelectionChange), name: NSTextView.didChangeSelectionNotification, object: nil)
     }
+
+    override var wantsUpdateLayer: Bool { true }
 
     deinit {
         NotificationCenter.default.removeObserver(self)

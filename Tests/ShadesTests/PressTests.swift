@@ -51,23 +51,33 @@ final class PressTests: XCTestCase {
         for (threadID, link) in [("mcp:launch:8f2c", "t3code://threads/env-1/mcp%3Alaunch%3A8f2c"), ("t", "t3code://threads/env-1/t")] {
             for width: CGFloat in [1100, 820] {
                 for inThread in [false, true] {
-                    let name = "\(threadID), \(Int(width)) wide, \(inThread ? "in its thread" : "in the channel")"
+                    let name = "\(threadID), \(Int(width)) wide, \(inThread ? "in its thread" : "on the kitten's page")"
                     let opened = Opened()
                     let (_, view) = try messages(width: width, opened: opened)
                     view.show(book(threadID: threadID))
-                    view.select(inThread ? .thread(threadID, in: .channel(.of(steve))) : .channel(.of(steve)))
-                    let pane = inThread ? view.threadPane : view.pane
-                    let row = try XCTUnwrap(pane.shownMessageRows.last { inThread ? !$0.isYours : true }, name)
-                    row.hovering = true
-                    let toolbar = try XCTUnwrap(row.toolbar, name)
-                    let open = try XCTUnwrap(toolbar.button(CatWords.openInT3), name)
-                    if open.isHidden {
-                        // Outside the repo: an open NSMenu runs its own tracking loop, which would hold the test.
-                        XCTAssertTrue(try Press.hit(toolbar.more) === toolbar.more, "\(name): a click lands on More")
-                        let menu = try XCTUnwrap(row.menu(for: NSEvent()), name)
-                        menu.performActionForItem(at: menu.indexOfItem(withTitle: CatWords.openInT3))
+                    if inThread {
+                        view.select(.thread(threadID, in: .channel(.of(steve))))
+                        let row = try XCTUnwrap(view.threadPane.shownMessageRows.last { !$0.isYours }, name)
+                        row.hovering = true
+                        let toolbar = try XCTUnwrap(row.toolbar, name)
+                        let open = try XCTUnwrap(toolbar.button(CatWords.openInT3), name)
+                        if open.isHidden {
+                            // Outside the repo: an open NSMenu runs its own tracking loop, which would hold the test.
+                            XCTAssertTrue(try Press.hit(toolbar.more) === toolbar.more, "\(name): a click lands on More")
+                            let menu = try XCTUnwrap(row.menu(for: NSEvent()), name)
+                            menu.performActionForItem(at: menu.indexOfItem(withTitle: CatWords.openInT3))
+                        } else {
+                            XCTAssertTrue(try Press.click(open) === open, "\(name): the click lands on Open in T3")
+                        }
                     } else {
-                        XCTAssertTrue(try Press.click(open) === open, "\(name): the click lands on Open in T3")
+                        view.select(.channel(.of(steve)))
+                        view.layoutSubtreeIfNeeded()
+                        let row = try XCTUnwrap(view.kittenPage.recentRows.first { $0.content.id == threadID }, name)
+                        let menu = row.openContextMenu(at: NSPoint(x: 20, y: 20), in: view)
+                        for case .action(let action) in menu.entries where action.title == CatWords.openInT3 {
+                            action.run?()
+                        }
+                        menu.dismiss()
                     }
                     await until { !opened.links.isEmpty }
                     XCTAssertEqual(opened.links, [link], name)
@@ -81,8 +91,8 @@ final class PressTests: XCTestCase {
         let opened = Opened()
         let (_, view) = try messages(width: 1100, opened: opened)
         view.show(book(threadID: "mcp:launch:8f2c"))
-        view.select(.channel(.of(steve)))
-        let row = try XCTUnwrap(view.pane.shownMessageRows.last)
+        view.select(.thread("mcp:launch:8f2c", in: .channel(.of(steve))))
+        let row = try XCTUnwrap(view.threadPane.shownMessageRows.last)
         row.isCurrent = true
         let open = try XCTUnwrap(row.toolbar?.button(CatWords.openInT3))
         try Press.key(" ", keyCode: 49, on: open)
