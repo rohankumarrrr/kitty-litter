@@ -247,7 +247,7 @@ final class ChannelRowsTests: XCTestCase {
         guard case .heading(let first) = progress[0], case .heading(let second) = progress[3] else { return XCTFail("\(rows)") }
         XCTAssertEqual(first.kitten, steve)
         XCTAssertEqual(second.kitten, pepper)
-        XCTAssertEqual(progress[1], .issue(built.issues[0].threads[0]))
+        XCTAssertEqual(progress[1], .issue(built.issues[0].threads[0], .working(nil)))
         XCTAssertEqual(progress[2], .issue(built.issues[0].threads[1]))
         XCTAssertEqual(progress[4], .note("Nothing open."))
     }
@@ -443,7 +443,7 @@ final class ChannelRowsTests: XCTestCase {
         guard case .heading(let shades) = progress.first else { return XCTFail("\(rows)") }
         XCTAssertEqual(shades.kitten, KittenBoard.shades)
         XCTAssertEqual(shades.state, .working(sessions: 1))
-        XCTAssertEqual(progress[1], .issue(own))
+        XCTAssertEqual(progress[1], .issue(own, .working(nil)))
     }
 }
 

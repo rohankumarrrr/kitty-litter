@@ -53,6 +53,16 @@ private final class FeedBackend: AgentBackend, @unchecked Sendable {
         lock.withLock { _words[threadID] = [exchange] }
     }
 
+    private var _work: [String: [RunWork]] = [:]
+
+    func set(_ work: [RunWork], workOf threadID: String) {
+        lock.withLock { _work[threadID] = work }
+    }
+
+    func transcript(threadID: String) async -> ThreadTranscript? {
+        await exchanges(threadID: threadID).map { ThreadTranscript(exchanges: $0, runs: lock.withLock { _work[threadID] ?? [] }) }
+    }
+
     func releaseReads() {
         let gates = lock.withLock {
             let gates = _gates
@@ -888,6 +898,71 @@ extension ChannelFeedTests {
 }
 
 extension ChannelFeedTests {
+    private func work(_ kind: RunWork.Kind, at moved: Date) -> RunWork {
+        RunWork(id: "run", startedAt: start, movedAt: moved, latest: RunWork.Latest(kind: kind, since: moved, isUnderWay: true))
+    }
+
+    func testAWorkingRowWhoseWordsArentShownHasItsStepReadAndNoneOfItsWordsKept() async throws {
+        var working = thread("worker", project: nil, status: .running)
+        feed.waiting = { Waiting(shadesWork: [working]) }
+        backend.threads = [thread("a"), working, thread("idle", project: nil)]
+        backend.say("A brief for a worker", in: "worker")
+        backend.set([work(.edit, at: Date())], workOf: "worker")
+        await openAndRead()
+        let shows = { (kind: RunWork.Kind) in
+            guard case .working(let on?)? = self.latest?.waitingOn["worker"] else { return false }
+            return on.what == .kind(kind, isOne: true)
+        }
+        await eventually { shows(.edit) }
+        XCTAssertFalse(backend.reads.contains("idle"), "a thread with no row in Activity is left alone")
+        XCTAssertEqual(feed.threadsHeld, 1, "only the kitten's own")
+        XCTAssertNil(latest?.threads["worker"])
+        XCTAssertFalse(String(describing: latest).contains("A brief for a worker"))
+
+        let reads = backend.reads.count
+        feed.threadsChanged([])
+        await holdOn()
+        XCTAssertEqual(backend.reads.count, reads, "it's read again only once it has moved")
+
+        let folder = steve.folder
+        working.projectPath = folder
+        backend.threads = [thread("a"), working]
+        feed.threadsChanged([])
+        await eventually("a thread that becomes a kitten's is read for its words, though nothing in it moved") { self.latest?.threads["worker"] != nil }
+    }
+
+    func testALineStaysTenSecondsThenTheNewestStepShowsThoughNothingElseMoves() async throws {
+        var clock = Date(timeIntervalSince1970: 5_000)
+        feed = ChannelFeed(backend: backend, kittens: { [steve] in [steve] }, gap: .milliseconds(20), now: { clock })
+        feed.onChange = { [unowned self] in self.books.append($0) }
+        let working = thread("a", status: .running)
+        var move: TimeInterval = 0
+        func take(_ kind: RunWork.Kind) async {
+            move += 1
+            backend.set([work(kind, at: clock)], workOf: "a")
+            backend.threads = [moved(working, by: move)]
+            feed.threadsChanged([])
+            await eventually { self.latest?.listed["a"]?.updatedAt == self.backend.threads?.first?.updatedAt && self.latest?.threads["a"] != nil }
+        }
+        var shown: RunWork.Kind? {
+            guard case .working(let on?)? = latest?.waitingOn["a"], case .kind(let kind, _)? = on.what else { return nil }
+            return kind
+        }
+        backend.say("Tidy it", in: "a")
+        _ = feed.open(threads: [])
+        await take(.edit)
+        await eventually { shown == .edit }
+        clock = clock.addingTimeInterval(9)
+        for kind in [RunWork.Kind.command, .read, .search, .command] {
+            await take(kind)
+            XCTAssertEqual(shown, .edit, "it has only been up for nine seconds")
+        }
+        let listings = backend.listings
+        clock = clock.addingTimeInterval(1)
+        await eventually("the newest step never took its place") { shown == .command }
+        XCTAssertLessThanOrEqual(backend.listings, listings + 1, "T3 isn't asked again for it")
+    }
+
     func testAThreadJoinsItsKittenAsSoonAsTheKittensFolderAppearsOnDisk() async throws {
         let place = FileManager.default.temporaryDirectory.appendingPathComponent("kitten-\(UUID().uuidString)").path
         let aliased = place.hasPrefix("/private") ? place : "/private" + place

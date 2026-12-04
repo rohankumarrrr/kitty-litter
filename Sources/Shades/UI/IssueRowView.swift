@@ -30,7 +30,7 @@ final class IssueRowView: ChannelRowView {
     override func fit(width: CGFloat) -> CGFloat { titleHeight + (waitingOn == nil ? 0 : MessagesInk.meta + 7) }
 
     private var titleHeight: CGFloat { MessagesInk.body + 17 }
-    private var line: String? { waitingOn.map { CatWords.waitingOn($0, now: now()) } }
+    private var line: String? { waitingOn.map { CatWords.waitingOn($0, sayingItsWords: true, now: now()) } }
 
     override func draw(_ dirtyRect: NSRect) {
         let left = Self.textLeft

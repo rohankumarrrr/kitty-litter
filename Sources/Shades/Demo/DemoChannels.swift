@@ -127,6 +127,33 @@ enum DemoChannels {
         )
     }
 
+    static let runs: [String: [RunWork]] = [
+        "demo-tidy": [RunWork(
+            id: "demo-tidy-run",
+            exchangeID: "tidy-1",
+            startedAt: ago(minutes: 41),
+            movedAt: now,
+            taken: [.command: 18, .edit: 7, .read: 9, .search: 3],
+            latest: RunWork.Latest(kind: .command, since: ago(minutes: 2), isUnderWay: true),
+            checklist: [
+                RunWork.ListedStep("Read the pricing page", state: .done),
+                RunWork.ListedStep("Move the plans onto the new grid", state: .done),
+                RunWork.ListedStep("Check the checkout button on small screens", state: .underWay, since: ago(minutes: 12)),
+                RunWork.ListedStep("Shorten the FAQ", state: .waiting),
+                RunWork.ListedStep("Run the tests", state: .waiting),
+                RunWork.ListedStep("Open a pull request", state: .waiting),
+            ]
+        )],
+        "demo-research": [RunWork(
+            id: "demo-research-run",
+            exchangeID: "demo-research-ask",
+            startedAt: ago(minutes: 9),
+            movedAt: now,
+            taken: [.search: 6, .read: 4],
+            latest: RunWork.Latest(kind: .search, inARow: 3, since: ago(minutes: 4), isUnderWay: true)
+        )],
+    ]
+
     static let sentPicture = "demo-attachment-logo"
     static let folderPicture = (thread: "demo-steve-yesterday", path: "screenshots/logo-480.png")
 

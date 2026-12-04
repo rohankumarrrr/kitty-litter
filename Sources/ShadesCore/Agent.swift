@@ -443,6 +443,7 @@ public protocol AgentBackend: AnyObject, Sendable {
     func endedRuns(of thread: AgentThread) async throws -> [EndedRun]
     func allThreads() async -> [AgentThread]?
     func exchanges(threadID: String) async -> [Exchange]?
+    func transcript(threadID: String) async -> ThreadTranscript?
     func origin(of threadID: String) async -> ThreadOrigin?
     func deliver(threadID: String, text: String) async throws
     func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice?) async throws -> Bool
@@ -503,6 +504,7 @@ public extension AgentBackend {
     func answer(_ question: AgentQuestion, with answers: [[String]]) async throws {}
     func allThreads() async -> [AgentThread]? { nil }
     func exchanges(threadID: String) async -> [Exchange]? { nil }
+    func transcript(threadID: String) async -> ThreadTranscript? { await exchanges(threadID: threadID).map { ThreadTranscript(exchanges: $0) } }
     func report(threadID: String, run: String?) async throws -> String? { nil }
     func endedRuns(of thread: AgentThread) async throws -> [EndedRun] { [] }
     func finalReport(threadID: String) async -> String? { (try? await report(threadID: threadID, run: nil)) ?? nil }

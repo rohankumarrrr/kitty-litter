@@ -83,10 +83,10 @@ let redSquarePNG: Data = {
     return data as Data
 }()
 
-func serverJSON(_ path: String, credentials: MemoryCredentialStore) async -> [String: Any]? {
+func serverJSON(_ path: String, at address: URL? = nil, credentials: MemoryCredentialStore) async -> [String: Any]? {
     let runtime = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".t3/userdata/server-runtime.json")
-    guard let info = (try? JSONSerialization.jsonObject(with: Data(contentsOf: runtime))) as? [String: Any],
-          let origin = info["origin"] as? String,
+    let info = (try? JSONSerialization.jsonObject(with: Data(contentsOf: runtime))) as? [String: Any]
+    guard let origin = address?.absoluteString ?? info?["origin"] as? String,
           let url = URL(string: origin + path),
           let token = credentials.load()?.token
     else { return nil }
@@ -1408,6 +1408,7 @@ let probes: [String: () async throws -> Void] = [
     "timing": probeTiming,
     "settle": probeSettle,
     "steer": probeSteer,
+    "steps": probeSteps,
     "report": probeReport,
     "runs": probeRuns,
     "origin": probeOrigin,

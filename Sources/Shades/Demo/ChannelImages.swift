@@ -42,6 +42,7 @@ enum ChannelImages {
             kittens: Demo.kittens,
             threads: threads ?? live + DemoChannels.threads,
             transcripts: transcripts,
+            runs: DemoChannels.runs,
             isReading: isReading,
             unreadable: unreadable,
             cantReachT3: cantReachT3,

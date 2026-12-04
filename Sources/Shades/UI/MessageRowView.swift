@@ -117,6 +117,11 @@ final class MessageRowView: ChannelRowView {
         width - (look.picture == nil ? Self.margin : Self.textLeft)
     }
 
+    private func frame(of replyBar: ReplyBar, top: CGFloat, width: CGFloat) -> NSRect {
+        let barWidth = min(replyBar.width(now: Date()), width - Self.textLeft - Self.margin)
+        return NSRect(x: look.isYou ? end(in: width) - barWidth : Self.textLeft - 4, y: top, width: barWidth, height: ReplyBar.height)
+    }
+
     private func copyPressed() {
         guard let text = message.text else { return }
         onCopy?(text)
@@ -276,9 +281,7 @@ final class MessageRowView: ChannelRowView {
         }
         bottom = placeReactions(below: bottom, right: right)
         if let replyBar, !replyBar.isEmpty {
-            let barWidth = min(replyBar.width(now: Date()), width - Self.textLeft - Self.margin)
-            let left = look.isYou ? right - barWidth : Self.textLeft - 4
-            replyBarFrame = NSRect(x: left, y: bottom + 3, width: barWidth, height: ReplyBar.height)
+            replyBarFrame = frame(of: replyBar, top: bottom + 3, width: width)
             bottom = replyBarFrame.maxY
         } else {
             replyBarFrame = .zero
@@ -344,7 +347,8 @@ final class MessageRowView: ChannelRowView {
             ]).draw(in: NSRect(x: Self.textLeft + 2, y: Self.pad, width: max((look.isYou ? end(in: bounds.width) : bounds.width - Self.margin) - Self.textLeft - 2, 60), height: MessagesInk.meta + 4))
         }
         if let replyBar, replyBarFrame.width > 0 {
-            replyBar.draw(in: replyBarFrame, on: self, hovering: hovering && onPress != nil, now: Date())
+            let place = replyBar.isGoing ? frame(of: replyBar, top: replyBarFrame.minY, width: bounds.width) : replyBarFrame
+            replyBar.draw(in: place, on: self, hovering: hovering && onPress != nil, now: Date())
         }
         let top = max(headTop + Self.headHeight, bubble.maxY - Self.catSide)
         if look.hasCat {

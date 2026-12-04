@@ -1,0 +1,20 @@
+front
+channels
+channel activity
+wait 14
+draw .verify/shades/working-on/0-activity
+step edit
+wait 4
+step command
+wait 5
+draw .verify/shades/working-on/1-still-the-first
+wait 8
+draw .verify/shades/working-on/2-the-newest
+step none
+wait 14
+draw .verify/shades/working-on/3-nothing-new
+channel steve
+wait 2
+draw .verify/shades/working-on/4-channel
+front
+windows

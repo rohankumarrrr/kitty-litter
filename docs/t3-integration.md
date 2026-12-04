@@ -98,7 +98,7 @@ A `cause` entry is `Fail` with an `error` (`detail` and `message` are for people
 | --- | --- |
 | `orchestration.launchThread` | New thread. Answers `threadId`, `projection` and `sequence`. |
 | `orchestration.dispatchCommand` | Follow-ups, approvals, answers to questions, settling, archiving, mode changes. Answers `sequence`. |
-| `orchestration.subscribeThread` | One thread's events. Also one whole thread, for The Kitty Litter. |
+| `orchestration.subscribeThread` | One thread's events. Also one whole thread, for The Kitty Litter's messages and [what it's on](#what-a-run-is-on). |
 | `orchestration.subscribeShell` | Every thread, for the dashboard. Also one full snapshot, for The Kitty Litter. |
 | `orchestration.getTurnItem` | The words of an approval or a question. |
 | `orchestration.getThreadProjection` | A thread's final report, a fallback for those words, and a settled thread's runtime mode. |
@@ -168,6 +168,37 @@ Subscribe with `{"threadId":…, "afterSequence":…, "acceptBoundedSnapshot":tr
 - **Errors** arrive as a turn item with `type: "error"` and `failure.message`. A usage-limit failure also carries `failure.class: "usage_limit"` and `failure.resetAt`, and the thread shell exposes `usageLimitResetAt`, so The Kitty Litter can send real work to `fallbackModel` instead of Claude, [carry on](#carrying-on-when-claude-runs-out) what it stopped, and switch back by itself at that time. The class decides what's a limit. An agent's own words never do, and a failure's message is only read for one when T3 gives no class. From the thread list a Claude thread whose last run the limit stopped counts, and only until its reset time passes, since a failed thread keeps its old error after the limit is over. A reset time more than eight days off isn't believed, and counts as fifteen minutes, as a limit with no reset time does, from when the run ended.
 
 A new thread can subscribe with `afterSequence` set to what the launch answered. A follow-up subscribes without it, at the same moment it sends the message, because the event that names its run can land inside the commit the answer's `sequence` points to.
+
+### What a run is on
+
+`RunWork` is one run's work, for the line on [what a working thread is on](kittens.md#what-a-working-thread-is-on). `T3Steps` makes one for each run that has started, from the same read of the whole thread that The Kitty Litter's messages come from, so it costs no other call. `AgentBackend.transcript(threadID:)` gives a thread's exchanges and its runs together. Everything that reads a report asks for `exchanges(threadID:)`, which has no steps in it.
+
+Each step is a turn item with a `runId`, a `status`, `startedAt`, `completedAt` (null until it's over) and `updatedAt`. It's the same for Claude, for Antigravity, which is the fallback, and for a thread on the server:
+
+| `type` | Counts as |
+| --- | --- |
+| `command_execution` | a command. One with a null `nativeItemRef` is T3's own "Preparing workspace", and isn't a step |
+| `file_change` | an edit |
+| `file_search`, `web_search` | a search. Claude's `WebFetch` comes as a `web_search` too |
+| `subagent` | a subtask. Its own steps are in its own thread |
+| `dynamic_tool` | by its `toolName`: `Read` is a read, `Grep`, `Glob` and `LS` are searches, and any other is a tool. `ToolSearch` and the to-do tools are how Claude keeps itself in order, and aren't steps |
+| `reasoning`, `assistant_message` | not steps, but a sign that it's moving. Both are updated as they stream |
+
+- **A tool's `input` is an object**, and only a command's is words. Reading it as words makes the whole item fail, which is how the app never saw a tool's step before.
+- **The one under way** is the last that's `running` and that the agent hasn't gone on from, by thinking or talking after it, so a command left running in the background isn't taken for what it's on. `pending` doesn't count: on Antigravity, an edit that waited for a yes stays `pending` until the run is over, beside a second item for the same edit, so there an edit it asked about counts twice.
+- **The run** has `startedAt`, `completedAt` and its `status`. The thread list's `activeRunId` says which one is going.
+
+**The checklist** is in the thread's `plans`, as one with `kind: "todo_list"`, the run's `runId` and a `status` that isn't `superseded`. Each of its `steps` has a `text`, a `status` of `pending`, `running` or `completed`, and a `durationAnchorAt`, when T3 saw it start. A `todo_list` turn item has the same steps without the times, and its own `status` is `completed` from the start. Which agents send one, from T3's server code and the probes:
+
+| Agent | Its checklist |
+| --- | --- |
+| Claude | From `TaskCreate` and `TaskUpdate`, or `TodoWrite`. Claude Code 2.1.326 gives those tools only to models up to Opus 4.7, Sonnet 4.6 and Haiku 4.5, unless `CLAUDE_CODE_ENABLE_TODO_TOOLS` is set. Without them, as with every Claude 5 model, T3 has nothing to send |
+| Antigravity | T3 passes on a plan if one comes. Gemini had no tool for one |
+| Codex | From its plan updates, by T3's code. Not tried |
+
+`probe-t3 steps` runs a small three-step job on each and prints what the app reads as it goes. `probe-t3 steps real` counts the steps and checklists in your newest threads, and nothing they say.
+
+**What T3 doesn't say.** Nothing says an agent is stuck. In 269 hours of real runs there were 31 stretches of more than 3 minutes with nothing under way, and several ended in an error, which is where the 3 minutes before "Nothing new" comes from. A step has no progress of its own, so a command is only as far along as how long it's been. A thread on a server that's out of reach keeps the last thing it was on, with its time still counting.
 
 ### The thread list
 

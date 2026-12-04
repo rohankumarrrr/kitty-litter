@@ -378,12 +378,17 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
     }
 
     public func exchanges(threadID: String) async -> [Exchange]? {
+        await transcript(threadID: threadID)?.exchanges
+    }
+
+    public func transcript(threadID: String) async -> ThreadTranscript? {
         if !lock.withLock({ catalog.isLoaded }) { _ = await allThreads() }
         guard let projection = await wholeThread(threadID) else { return nil }
         let known = lock.withLock { catalog }
-        return T3Transcript.exchanges(
+        return T3Transcript.transcript(
             in: projection.turnItems.compactMap(\.value),
             runs: projection.runs.compactMap(\.value),
+            plans: projection.plans?.compactMap(\.value) ?? [],
             sender: known.listedThreadID(of:)
         )
     }

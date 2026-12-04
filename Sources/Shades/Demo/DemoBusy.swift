@@ -106,6 +106,22 @@ enum DemoBusy {
         return transcripts
     }()
 
+    static let runs: [String: [RunWork]] = Dictionary(uniqueKeysWithValues: threads.compactMap { thread in
+        guard let exchanges = transcripts[thread.id] else { return nil }
+        return (thread.id, exchanges.enumerated().map { index, exchange in
+            let isGoing = thread.status.isActive && index == exchanges.count - 1
+            return RunWork(
+                id: "\(exchange.id)-run",
+                exchangeID: exchange.id,
+                startedAt: exchange.askedAt,
+                endedAt: isGoing ? nil : exchange.repliedAt,
+                movedAt: exchange.repliedAt ?? now,
+                taken: [.command: 20 + index, .edit: 4, .read: 11],
+                latest: RunWork.Latest(kind: .command, inARow: 1 + index % 4, since: exchange.askedAt.addingTimeInterval(300), isUnderWay: isGoing)
+            )
+        })
+    })
+
     private static func reply(_ seed: Int) -> String {
         let paragraphs = seed % 11 == 0 ? 16 : 1 + seed % 6
         return (0..<paragraphs).map { lines[(seed + $0 * 3) % lines.count] }.joined(separator: "\n\n")

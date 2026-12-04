@@ -543,7 +543,7 @@ struct PhoneView: Encodable, Equatable {
                 kind: "issue",
                 title: Self.title(ofThread: thread.id, thread.title, in: book),
                 detail: CatWords.details(thread, waiting, now: now).joined(separator: " · "),
-                text: waiting.map { CatWords.waitingOn($0, now: now) },
+                text: waiting.flatMap { if case .working = $0 { nil } else { CatWords.waitingOn($0, now: now) } },
                 dot: thread.dot(waiting).map(hex),
                 open: book.threads[thread.id] == nil ? nil : PhonePlace.key(.thread(thread.id, in: .activity)),
                 stalled: waiting == .nothing ? true : nil
