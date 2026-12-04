@@ -169,6 +169,7 @@ final class ChannelsView: QuietView {
     let jumpBox = JumpBoxView()
     let cheatsheet = CheatsheetView()
     let backlogSheet = BacklogSheet()
+    let inWindowSettings = InWindowSettingsController()
 
     private(set) var customSidebar: NSView?
     private var customSidebarHidesStrip = false
@@ -346,6 +347,7 @@ final class ChannelsView: QuietView {
         wireKittenPage()
         wireRoutinesPage()
         wireActivityPage()
+        wireInWindowSettings()
 
         backlogSheet.onClose = { [weak self] in self.map { Motion.hide($0.backlogSheet, .appearing) } }
         pane.onBacklog = { [weak self] in self?.showBacklog(of: $0) }
@@ -434,6 +436,46 @@ final class ChannelsView: QuietView {
         activityPage.onAction = { [weak self] action in self?.onAction?(action) }
         activityPage.onShowSidebar = { [weak self] in self?.showSidebarFromHeader() }
         activityPage.onAnswerQuestion = { [weak self] question in self?.presentAnswerDialog(for: question) }
+    }
+
+    private func wireInWindowSettings() {
+        inWindowSettings.page.menuHost = self
+        inWindowSettings.onClose = { [weak self] in self?.closeSettings() }
+        inWindowSettings.page.onShowSidebar = { [weak self] in self?.showSidebarFromHeader() }
+        inWindowSettings.sidebar.onSelect = { [weak self] section in
+            self?.inWindowSettings.select(section)
+            if self?.isNarrow == true { self?.setSheetOpen(false) }
+        }
+    }
+
+    var isSettingsOpen: Bool {
+        customPage === inWindowSettings.page
+    }
+
+    func openSettings(_ form: SettingsForm, section: SettingsSection? = nil) {
+        hideOverlays()
+        dismissAccountMenu()
+        if isSheetOpen { setSheetOpen(false) }
+        let activeKittens = book?.statuses.map(\.kitten).filter { !$0.planned } ?? []
+        inWindowSettings.show(form, section: section, kittens: activeKittens)
+        setCustomSidebar(inWindowSettings.sidebar, hidesStrip: true)
+        setCustomPage(inWindowSettings.page)
+        layoutSubtreeIfNeeded()
+    }
+
+    func updateSettings(_ form: SettingsForm) {
+        let activeKittens = book?.statuses.map(\.kitten).filter { !$0.planned } ?? []
+        if isSettingsOpen {
+            inWindowSettings.update(form, kittens: activeKittens)
+        }
+    }
+
+    func closeSettings() {
+        guard isSettingsOpen else { return }
+        if isSheetOpen { setSheetOpen(false) }
+        setCustomSidebar(nil)
+        setCustomPage(nil)
+        layoutSubtreeIfNeeded()
     }
 
     func presentAnswerDialog(for question: AgentQuestion) {
@@ -853,6 +895,7 @@ final class ChannelsView: QuietView {
 
         let wantsSidebarButton = !showPanel && customSidebar == nil
         activityPage.showsSidebarButton = isNarrow && customSidebar == nil
+        inWindowSettings.page.showsSidebarButton = isNarrow && isSettingsOpen
         pane.showsSidebarButton = wantsSidebarButton
         kittenPage.showsSidebarButton = wantsSidebarButton
         routinesPage.showsSidebarButton = wantsSidebarButton
@@ -1135,9 +1178,11 @@ final class ChannelsView: QuietView {
         kittenPage.restyle()
         routinesPage.restyle()
         activityPage.restyle()
+        inWindowSettings.restyle()
         panelBackdrop.needsDisplay = true
         threadDivider.needsDisplay = true
         panelEdge.needsDisplay = true
+        jumpBox.needsLayout = true
         jumpBox.needsDisplay = true
         cheatsheet.needsDisplay = true
         backlogSheet.needsLayout = true

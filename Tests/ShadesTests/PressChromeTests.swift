@@ -745,8 +745,8 @@ extension PressChromeTests {
 }
 
 extension PressChromeTests {
-    private func jumpRow(_ index: Int, in box: JumpBoxView) -> NSPoint {
-        NSPoint(x: box.bounds.midX, y: JumpBoxView.top + JumpBoxView.fieldHeight + (CGFloat(index) + 0.7) * box.rowHeight)
+    private func jumpRow(_ index: Int, in box: JumpBoxView) throws -> NSPoint {
+        try XCTUnwrap(box.rowPoint(for: index))
     }
 
     func testCommandKOpensTheJumpBoxWhoseRowsArrowsAndReturnWork() throws {
@@ -757,7 +757,7 @@ extension PressChromeTests {
         XCTAssertTrue(field.delegate === view.jumpBox.field)
 
         field.insertText("budget", replacementRange: field.selectedRange())
-        XCTAssertEqual(view.jumpBox.items.map(\.title), ["Budget"])
+        XCTAssertEqual(view.jumpBox.items.first?.title, "Budget")
         try returnKey(in: panel)
         XCTAssertTrue(view.jumpBox.isHidden)
         XCTAssertEqual(view.selection, .thread("p1", in: .channel(.of(pepper))), "Return opens it")
@@ -766,15 +766,17 @@ extension PressChromeTests {
         XCTAssertEqual(view.jumpBox.highlighted, 0)
         try arrow(false, in: panel)
         try arrow(false, in: panel)
+        try arrow(false, in: panel)
         try arrow(true, in: panel)
-        XCTAssertEqual(view.jumpBox.highlighted, 1, "↓↓↑")
+        XCTAssertEqual(view.jumpBox.highlighted, 2, "↓↓↓↑")
         try returnKey(in: panel)
-        XCTAssertEqual(view.selection, .threads, "the second row")
+        XCTAssertEqual(view.selection, .threads, "the Threads row")
 
         try key("k", keyCode: 40, modifiers: .command, in: panel)
         let titles = view.jumpBox.items.map(\.title)
         let row = try XCTUnwrap(titles.firstIndex(of: "Pepper"))
-        XCTAssertTrue(try click(at: jumpRow(row, in: view.jumpBox), in: view.jumpBox) === view.jumpBox, "a click on a row lands on the box")
+        let target = try click(at: try jumpRow(row, in: view.jumpBox), in: view.jumpBox)
+        XCTAssertTrue(target.isDescendant(of: view.jumpBox), "a click on a row lands inside the command menu")
         XCTAssertTrue(view.jumpBox.isHidden)
         XCTAssertEqual(view.selection, .channel(.of(pepper)), "clicking a row opens it")
 
@@ -794,18 +796,16 @@ extension PressChromeTests {
         let (panel, view, _) = messages(book())
         try key("f", keyCode: 3, modifiers: .command, in: panel)
         XCTAssertFalse(view.jumpBox.isHidden, "⌘F")
-        XCTAssertEqual(view.jumpBox.mode, .search)
         let field = try XCTUnwrap(panel.firstResponder as? NSTextView)
         field.insertText("cover letter", replacementRange: field.selectedRange())
-        XCTAssertEqual(view.jumpBox.items.map(\.found?.message.id), ["s2-0:ask"])
+        let messageIndex = try XCTUnwrap(view.jumpBox.items.firstIndex { $0.found?.message.id == "s2-0:ask" })
+        for _ in 0..<messageIndex { try arrow(false, in: panel) }
         try returnKey(in: panel)
         XCTAssertEqual(view.selection, .thread("s2", in: .channel(.of(steve))))
         XCTAssertTrue(view.threadPane.shownMessageRows.contains { $0.isFound }, "with the message marked")
 
         try key("f", keyCode: 3, modifiers: .command, in: panel)
-        try key("k", keyCode: 40, modifiers: .command, in: panel)
-        XCTAssertEqual(view.jumpBox.mode, .jump, "⌘K turns it into the jump box")
-        try key("f", keyCode: 3, modifiers: .command, in: panel)
+        XCTAssertFalse(view.jumpBox.isHidden, "⌘F opens the unified menu")
         try key("f", keyCode: 3, modifiers: .command, in: panel)
         XCTAssertTrue(view.jumpBox.isHidden, "⌘F again closes it")
     }

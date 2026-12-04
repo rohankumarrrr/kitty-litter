@@ -128,6 +128,15 @@ final class AppStage: CatStage {
         }
 
         channels.view.onSettings = { [weak self] in self?.controller?.settingsPressed(overMessages: true) }
+        let settingsPage = channels.view.inWindowSettings.page
+        settingsPage.onChange = { [weak self] in self?.controller?.settingsEdited($0) }
+        settingsPage.onDoNotDisturb = { [weak self] in self?.controller?.doNotDisturbPressed() }
+        settingsPage.onNotifications = { [weak self] channel, picked in self?.controller?.setNotifications(picked, for: channel) }
+        settingsPage.onPairPhone = { [weak self] in self?.controller?.pairPhone() }
+        settingsPage.onLockdown = { [weak self] in self?.controller?.lockdownPicked($0) }
+        settingsPage.onLockdownOff = { [weak self] in self?.controller?.lockdownOff() }
+        settingsPage.onOpenPermission = { [weak self] in self?.openSettings($0) }
+        settingsPage.onCheckMyself = { [weak self] in self?.controller?.checkMyselfPressed() }
         settingsPanel.onChange = { [weak self] in self?.controller?.settingsEdited($0) }
         settingsPanel.onDoNotDisturb = { [weak self] in self?.controller?.doNotDisturbPressed() }
         settingsPanel.onNotifications = { [weak self] channel, picked in self?.controller?.setNotifications(picked, for: channel) }
@@ -359,14 +368,14 @@ final class AppStage: CatStage {
     }
 
     func showSettings(_ form: SettingsForm, overMessages: Bool) {
-        let messages = channels.window.frame
-        let corner = overMessages && channels.window.isVisible
-            ? NSPoint(x: messages.midX + SettingsPanel.width / 2, y: messages.maxY - 44)
-            : menuBar.corner
-        settingsPanel.show(form, near: corner)
+        if !channels.isOpen {
+            controller?.channelsPressed(selecting: nil)
+        }
+        channels.view.openSettings(form)
     }
 
     func settingsChanged(_ form: SettingsForm) {
+        channels.view.updateSettings(form)
         settingsPanel.update(form)
         showTalkKey(form.settings.talkKey)
     }

@@ -243,19 +243,23 @@ final class MessagesShortcutsTests: XCTestCase {
         XCTAssertEqual(view.selection, .channel(.of(pepper)))
     }
 
-    func testCommandFAndCommandKTurnTheBoxIntoEachOtherWithWhatsTyped() {
+    func testCommandFAndCommandKOpenTheUnifiedCommandMenuWithThreadsAndMessages() {
         let view = view()
         view.perform(.jump)
         view.jumpBox.query = "resume"
-        XCTAssertEqual(view.jumpBox.items.map(\.title), ["Resume"])
+        XCTAssertEqual(view.jumpBox.items.filter { $0.group == .threads }.map(\.title), ["Resume"])
+        XCTAssertEqual(view.jumpBox.items.filter { $0.group == .messages }.map(\.found?.message.id), ["e1:ask"])
+        XCTAssertEqual(view.jumpBox.items.first { $0.group == .messages }?.title, CatWords.you)
+        view.perform(.jump)
+        XCTAssertTrue(view.jumpBox.isHidden, "⌘K again closes it")
+
         view.perform(.search)
-        XCTAssertFalse(view.jumpBox.isHidden)
-        XCTAssertEqual(view.jumpBox.mode, .search)
-        XCTAssertEqual(view.jumpBox.query, "resume")
-        XCTAssertEqual(view.jumpBox.items.map(\.found?.message.id), ["e1:ask"], "now it's what messages say")
-        XCTAssertEqual(view.jumpBox.items.first?.title, CatWords.you)
+        XCTAssertFalse(view.jumpBox.isHidden, "⌘F opens the same unified command menu")
+        view.jumpBox.query = "resume"
+        XCTAssertEqual(view.jumpBox.items.filter { $0.group == .threads }.map(\.title), ["Resume"])
+        XCTAssertEqual(view.jumpBox.items.filter { $0.group == .messages }.map(\.found?.message.id), ["e1:ask"])
         view.perform(.search)
-        XCTAssertTrue(view.jumpBox.isHidden, "and the same key closes it")
+        XCTAssertTrue(view.jumpBox.isHidden, "and ⌘F again closes it")
     }
 
     func testSearchAsksT3OnlyOnceTypingPauses() {
