@@ -62,6 +62,15 @@ final class PhoneTests: XCTestCase {
         XCTAssertEqual(place.key, PhonePlace.key(.thread("a", in: .channel(.of(steve)))), "so the phone moves along too")
     }
 
+    func testEveryPageHearsWhichNewThreadsHaveStartedAndNothingOfWhatShadesPassedOn() {
+        var book = book()
+        XCTAssertNil(PhoneView(PhonePlace(PhonePlace.home, in: book), in: book, now: noon).started)
+        book.started = ["sent-1": "a", "0f8fad5b": "a"]
+        for key in [PhonePlace.home, "activity", PhonePlace.key(.channel(.of(pepper))), PhonePlace.key(.thread("a", in: .channel(.of(steve))))] {
+            XCTAssertEqual(PhoneView(PhonePlace(key, in: book), in: book, now: noon).started, ["t:sent-1": "t:a"], "\(key), so what you typed while it started is in its box, wherever you are by then")
+        }
+    }
+
     func testWordsGoWhereTheWindowWouldSendThem() throws {
         let book = book()
         let channel = try XCTUnwrap(ask("send", key: PhonePlace.key(.channel(.of(steve))), text: "New idea").action(in: book) { "sent-9" })

@@ -356,6 +356,108 @@ final class PhonePageTests: XCTestCase {
         }
     }
 
+    func testWordsFromWhileAThreadStartedJoinWhatsInItsBoxAndNeverTakeItsPlace() {
+        let topic = PhonePlace.key(.thread("sent-1", in: .channel(.of(steve))))
+        let became = PhonePlace.key(.thread("new", in: .channel(.of(steve))))
+        let mac = Mac(starting())
+        let phone = open(topic, mac)
+        phone.type("And the cover letter", into: "#words")
+        go(steveKey, phone)
+        let served = phone.mac
+        phone.mac = { $0.path == "/events" ? nil : served($0) }
+        mac.book = starting(as: "new")
+        go(became, phone)
+        phone.type("It's due Friday", into: "#words")
+        phone.mac = served
+        phone.settle()
+        XCTAssertEqual(words(phone), "It's due Friday\nAnd the cover letter")
+
+        phone.mac = { $0.path == "/events" ? nil : served($0) }
+        go(topic, phone)
+        phone.type("Hi", into: "#words")
+        phone.mac = served
+        phone.settle()
+        XCTAssertEqual(phone.key, became, "back to where it started, which is the thread by now")
+        XCTAssertEqual(words(phone), "It's due Friday\nAnd the cover letter\nHi")
+    }
+
+    func testWordsForAThreadTheMacRestartedOnBeforeItHadStartedAreInItsKittensBox() {
+        let topic = PhonePlace.key(.thread("\(PhonePlace.startingPrefix)1", in: .channel(.of(steve))))
+        for youStay in [true, false] {
+            let mac = Mac(starting())
+            let phone = open(topic, mac)
+            phone.type("And the cover letter", into: "#words")
+            if !youStay { go(pepperKey, phone) }
+            mac.book = book()
+            if youStay {
+                phone.send(text(json(view(topic, in: mac.book))), on: phone.streams[0])
+                phone.settle()
+            } else {
+                go(topic, phone)
+            }
+            XCTAssertEqual(phone.key, steveKey, "nothing knows the thread any more")
+            XCTAssertEqual(words(phone), "And the cover letter")
+        }
+    }
+
+    func testWhatYouGoOnTypingAfterSendComesAlongToTheNewThread() {
+        let mac = Mac(starting())
+        let phone = open(steveKey, mac)
+        let served = phone.mac
+        phone.mac = { $0.act == "send" ? nil : served($0) }
+        phone.type("Look over my resume", into: "#words")
+        phone.tap("#send")
+        phone.type(" and the cov", into: "#words")
+        phone.mac = { request in
+            if request.act == "send" { return .json(["open": PhonePlace.key(.thread("sent-1", in: .channel(.of(self.steve))))]) }
+            return served(request)
+        }
+        phone.settle()
+        XCTAssertEqual(phone.key, PhonePlace.key(.thread("sent-1", in: .channel(.of(steve)))))
+        XCTAssertEqual(words(phone), "and the cov", "you're still typing it")
+        go(steveKey, phone)
+        XCTAssertEqual(words(phone), "")
+    }
+
+    func testClearingTheBoxWhileAMessageGoesLeavesWhatYouTypeInsteadWhole() {
+        let mac = Mac(book())
+        let phone = open(threadKey, mac)
+        let served = phone.mac
+        phone.mac = { $0.act == "send" ? nil : served($0) }
+        phone.type("no", into: "#words")
+        phone.tap("#send")
+        phone.run("document.getElementById('words').value = ''; document.getElementById('words').dispatchEvent(new Event('input'))")
+        phone.type("not before Friday", into: "#words")
+        phone.mac = served
+        phone.settle()
+        XCTAssertEqual(mac.sends, ["\(threadKey) no"])
+        XCTAssertEqual(words(phone), "not before Friday")
+    }
+
+    func testTwoTabsOnAThreadShareItsDraftSoNeitherSendsItAgainOrWritesOverIt() {
+        let mac = Mac(book())
+        let first = open(threadKey, mac)
+        first.type("Ship it", into: "#words")
+        let second = PhoneScript(at: threadKey, stored: first.stored)
+        second.mac = serve(mac)
+        second.settle()
+        func share(_ from: PhoneScript, _ to: PhoneScript) {
+            to.run("localStorage.setItem('shades.drafts', \(text([from.stored["shades.drafts"] ?? "{}"]))[0])")
+        }
+        second.tap("#send")
+        share(second, first)
+        first.run("window.dispatchEvent(Object.assign(new Event('storage'), { key: 'shades.drafts' }))")
+        XCTAssertEqual(words(first), "", "the other tab sent it")
+        XCTAssertFalse(canSend(first))
+
+        second.type("A long and careful reply", into: "#words")
+        first.visible(false)
+        share(second, first)
+        first.visible(true)
+        XCTAssertEqual(words(first), "A long and careful reply", "a tab that was asleep takes it up as you come back")
+        XCTAssertEqual(mac.sends, ["\(threadKey) Ship it"])
+    }
+
     func testWordsForAReportThatsDealtWithMeanwhileAreInItsThreadsBox() {
         let report = InboxEntry(id: "r1", kind: .decision, text: "Ship it?", threadID: "a", threadTitle: "Work", at: noon)
         let mac = Mac(book(waiting: Waiting(reports: [report])))

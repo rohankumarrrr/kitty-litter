@@ -717,7 +717,10 @@ enum PhonePage {
           const fresh = !view || view.key !== next.key;
           const before = view;
           const nearBottom = !jumped && window.innerHeight + window.scrollY >= document.body.scrollHeight - 60;
+          const begun = Object.keys(drafts()).filter((box) => next.started && next.started[box]);
+          for (const box of begun) moveDraft(box, next.started[box]);
           if (next.key !== key) {
+            if (boxOf(key).startsWith('t:sent-') && next.key.startsWith('c:')) moveDraft(boxOf(key), boxOf(next.key));
             key = next.key;
             history.replaceState({ key }, '', '?key=' + encodeURIComponent(key));
           }
@@ -737,10 +740,7 @@ enum PhonePage {
           $('backtitle').textContent = next.back ? next.backTitle : '';
           $('unread').hidden = !next.unread;
           $('read').hidden = !(next.places.find((place) => place.key === next.key) || {}).unread;
-          if (fresh) {
-            if (next.startedAs) moveDraft(boxOf(next.startedAs), boxOf(key));
-            fill();
-          }
+          if (fresh || begun.length) fill();
           showBox();
           if (fresh || !next.box || !next.box.files) unattach();
           if (next.box) {
@@ -1396,14 +1396,16 @@ enum PhonePage {
           localStorage.setItem('shades.drafts', JSON.stringify(all));
         }
         function moveDraft(from, to) {
-          const text = drafts()[from];
-          if (!text) return;
+          const all = drafts();
           keepDraft(from, '');
-          keepDraft(to, text);
+          keepDraft(to, [all[to], all[from]].filter(Boolean).join('\n'));
         }
         function fill() {
-          $('words').value = drafts()[boxOf(key)] || '';
-          fit();
+          const text = drafts()[boxOf(key)] || '';
+          if ($('words').value !== text) {
+            $('words').value = text;
+            fit();
+          }
           sendable();
         }
         function showBox() {
@@ -1412,7 +1414,11 @@ enum PhonePage {
           if (wasHidden && !$('box').hidden) fit();
         }
 
-        const going = new Set();
+        const going = new Map();
+        function checkGoing(isStillInFront) {
+          const box = boxOf(key);
+          if (going.has(box) && !isStillInFront(going.get(box))) going.set(box, '');
+        }
         $('box').onsubmit = async (event) => {
           event.preventDefault();
           const from = key;
@@ -1420,18 +1426,21 @@ enum PhonePage {
           const typed = $('words').value;
           const text = typed.trim();
           if ((!text && !attached.length) || uploading || going.has(box)) return;
-          going.add(box);
+          going.set(box, typed);
           sendable();
           let done = null;
+          let sent = '';
           try {
             done = await act({ act: 'send', key, text, also: !$('alsolabel').hidden && $('also').checked, files: attached.map((file) => file.id) });
           } finally {
+            sent = going.get(box);
             going.delete(box);
             sendable();
           }
           if (!done) return;
           const left = drafts()[box] || '';
-          keepDraft(box, left.startsWith(typed) ? left.slice(typed.length).trimStart() : left);
+          keepDraft(box, left.startsWith(sent) ? left.slice(sent.length).trimStart() : left);
+          if (done.open && key === from) moveDraft(box, boxOf(done.open));
           if (boxOf(key) === box) fill();
           if (key !== from) return;
           $('also').checked = false;
@@ -1585,9 +1594,15 @@ enum PhonePage {
           words.style.height = 'auto';
           words.style.height = words.scrollHeight + 'px';
         }
-        $('words').addEventListener('input', () => keepDraft(boxOf(key), $('words').value));
+        $('words').addEventListener('beforeinput', () => checkGoing((sent) => $('words').selectionStart >= sent.length));
+        $('words').addEventListener('input', () => {
+          checkGoing((sent) => $('words').value.startsWith(sent));
+          keepDraft(boxOf(key), $('words').value);
+        });
         $('words').addEventListener('input', fit);
         $('words').addEventListener('input', sendable);
+
+        window.addEventListener('storage', (event) => { if (event.key === 'shades.drafts') fill(); });
 
         $('pairform').onsubmit = async (event) => {
           event.preventDefault();
@@ -1600,6 +1615,7 @@ enum PhonePage {
 
         document.addEventListener('visibilitychange', () => {
           if (document.visibilityState !== 'visible') return;
+          fill();
           seen();
           revive(15000);
         });

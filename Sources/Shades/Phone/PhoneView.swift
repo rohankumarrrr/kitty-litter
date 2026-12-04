@@ -99,7 +99,13 @@ struct PhonePlace: Equatable {
     static func key(_ selection: ChannelSelection) -> String {
         let place = key(selection.place)
         guard let thread = selection.thread else { return place }
-        return "t:\(escape(thread))@\(place)"
+        return "\(box(ofThread: thread))@\(place)"
+    }
+
+    static let startingPrefix = "sent-"
+
+    static func box(ofThread id: String) -> String {
+        "t:\(escape(id))"
     }
 
     static func thread(in key: String) -> String? {
@@ -251,7 +257,7 @@ struct PhoneView: Encodable, Equatable {
     }
 
     var key: String
-    var startedAs: String?
+    var started: [String: String]?
     var title: String
     var subtitle: String?
     var cat: String?
@@ -272,6 +278,8 @@ struct PhoneView: Encodable, Equatable {
         key = place.key
         places = Self.places(in: book)
         cantReachT3 = book.cantReachT3
+        let started = book.started.filter { $0.key.hasPrefix(PhonePlace.startingPrefix) }
+        self.started = started.isEmpty ? nil : Dictionary(uniqueKeysWithValues: started.map { (PhonePlace.box(ofThread: $0.key), PhonePlace.box(ofThread: $0.value)) })
         let also = place.alsoSendTo(in: book).map { CatWords.alsoSendTo(book.name(of: $0)) }
         box = place.target.map { target in
             var label = CatWords.target(target)
@@ -298,7 +306,6 @@ struct PhoneView: Encodable, Equatable {
         }
         you = MessagesInk.picture.map { "data:image/jpeg;base64,\($0.base64EncodedString())" }
         if let thread = selection.thread {
-            startedAs = book.started.filter { $0.value == thread }.keys.min().map { PhonePlace.key(.thread($0, in: selection.place)) }
             (title, subtitle) = ChannelHeader.words(forThread: thread, in: book)
             if book.home(ofThread: thread) == .shades { subtitle = book.name(of: .shades) }
             cat = book.home(ofThread: thread).flatMap { Self.cat(of: $0, in: book) }

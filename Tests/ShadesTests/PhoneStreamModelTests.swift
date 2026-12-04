@@ -240,13 +240,17 @@ struct StreamWorld: PhoneModel {
         key == thread ? "Steve's thread" : key == channel ? "Pepper's channel" : key
     }
 
+    private func isStarting(in place: String) -> Bool {
+        key.hasPrefix(PhonePlace.box(ofThread: PhonePlace.startingPrefix)) && key.hasSuffix("@\(place)")
+    }
+
     private func misplaced() -> String? {
         for (place, all) in typed {
             for words in all {
                 let times = delivered.filter { $0.contains(words) }.count
                 if times > 1 { return "the Mac got \"\(words)\" \(times) times" }
                 if let wrong = delivered.first(where: { $0.contains(words) && !$0.hasPrefix(place) }) { return "what you typed in \(Self.name(place)) went elsewhere: \(wrong)" }
-                if key != place, inBox.contains(words) { return "\(Self.name(key))'s box has \"\(words)\", which you typed in \(Self.name(place))" }
+                if key != place, !isStarting(in: place), inBox.contains(words) { return "\(Self.name(key))'s box has \"\(words)\", which you typed in \(Self.name(place))" }
             }
         }
         return nil
@@ -316,7 +320,7 @@ struct StreamWorld: PhoneModel {
         case "/act":
             guard holding else { return .status(503) }
             guard let ask = try? JSONDecoder().decode(PhoneAsk.self, from: Data(request.body.utf8)),
-                  let done = ask.action(in: Self.book, newTopic: { "topic-1" }) else { return .status(409) }
+                  let done = ask.action(in: Self.book, newTopic: { "\(PhonePlace.startingPrefix)1" }) else { return .status(409) }
             if ask.act == "send" { delivered.append("\(ask.key ?? "") \(ask.text ?? "")") }
             return .json(done.opens.map { ["open": $0] } ?? [:])
         default:

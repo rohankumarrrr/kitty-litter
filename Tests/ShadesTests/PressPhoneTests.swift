@@ -443,6 +443,21 @@ final class PressPhoneTests: XCTestCase {
         XCTAssertEqual(words, "One\nTwo\nThree")
     }
 
+    func testPastingOverAMessageThatsOnItsWayLeavesWhatYouPastedWhole() async throws {
+        try await open(at: threadKey)
+        phone.holdingActs = true
+        try await phone.tap("#words")
+        try await phone.type("no")
+        try await phone.tap("#send")
+        try await phone.run("$('words').focus(); $('words').select(); document.execCommand('insertText', false, 'not before Friday')")
+        try await expect("$('words').value", "not before Friday")
+        phone.letActsGo()
+        _ = try await did("send")
+        try await phone.until("the send is answered") { try await phone.read("going.size") as? Int == 0 }
+        try await expect("$('words').value", "not before Friday", "not cut where the old words were")
+        try await expect("$('send').disabled", false)
+    }
+
     func testAlsoSendToTheChannelGoesWithTheReply() async throws {
         try await open(at: threadKey)
         try await expect("$('alsotext').textContent", "Also send to Steve Pawsniak")
@@ -1051,6 +1066,8 @@ private final class Phone: NSObject, WKNavigationDelegate, WKUIDelegate {
     var holdingUploads = false
     var pushAnswer = 204
     private var heldUploads: [(task: WKURLSchemeTask, answer: () -> Void)] = []
+    var holdingActs = false
+    private var heldActs: [() -> Void] = []
     private(set) var stoppedUploads = 0
     private(set) var watched: [String] = []
     private(set) var followed: [URL] = []
@@ -1220,7 +1237,9 @@ private final class Phone: NSObject, WKNavigationDelegate, WKUIDelegate {
             let done = ask.action(in: book, newTopic: { "topic-1" }, file: { [files] in files[$0] })
             acts.append((ask, done?.action))
             guard let done else { return answer(task, 409) }
-            json(task, done.opens.map { ["open": $0] } ?? [:])
+            let reply = { [weak self] in self?.json(task, done.opens.map { ["open": $0] } ?? [:]) }
+            if holdingActs, ask.act == "send" { return heldActs.append { reply() } }
+            reply()
         case ("POST", "/search"):
             guard admitted else { return answer(task, 401) }
             let words = (try? JSONSerialization.jsonObject(with: body) as? [String: String])?["words"] ?? ""
@@ -1237,6 +1256,12 @@ private final class Phone: NSObject, WKNavigationDelegate, WKUIDelegate {
         default:
             answer(task, 404)
         }
+    }
+
+    func letActsGo() {
+        holdingActs = false
+        heldActs.forEach { $0() }
+        heldActs = []
     }
 
     func letUploadsGo() {
