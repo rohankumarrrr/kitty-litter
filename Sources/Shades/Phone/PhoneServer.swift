@@ -41,13 +41,15 @@ final class PhoneServer {
     }
 
     private static let biggestRequest = 64 * 1024
-    static let biggestFile = 12 * 1024 * 1024
+    static let biggestFile = AgentAttachment.maxFileBytes + 64 * 1024
     static let biggestVoice = 10 * 1024 * 1024
+    private static let requestChunk = 16 * 1024
+    private static let fileChunk = 256 * 1024
     private static let fileRequest = Data("POST /file ".utf8)
     private static let voiceRequest = Data("POST /voice ".utf8)
     private static let mostConnections = 32
     private static let requestSeconds: TimeInterval = 10
-    private static let fileSeconds: TimeInterval = 90
+    private static let fileSeconds: TimeInterval = 180
 
     private let requestTimeout: TimeInterval
     private let fileTimeout: TimeInterval
@@ -140,7 +142,8 @@ final class PhoneServer {
     }
 
     private func read(_ connection: NWConnection, _ buffer: Data) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 16 * 1024) { [weak self] data, _, isComplete, error in
+        let chunkSize = buffer.starts(with: Self.fileRequest) || buffer.starts(with: Self.voiceRequest) ? Self.fileChunk : Self.requestChunk
+        connection.receive(minimumIncompleteLength: 1, maximumLength: chunkSize) { [weak self] data, _, isComplete, error in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 var buffer = buffer
@@ -226,7 +229,7 @@ final class PhoneServer {
         """
 
     static let commonHeaders = baseHeaders + """
-        Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r
+        Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; media-src blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r
 
         """
 

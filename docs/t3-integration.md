@@ -284,11 +284,11 @@ The Kitty Litter reads a thread's turn items and folds them into exchanges: some
 
 ### Attachments
 
-1. `attachments.createUploadUrl` with `{"type":"image","name":…,"mimeType":…,"sizeBytes":…}` gives `attachmentId` and `relativeUrl`. The URL is signed, lasts 10 minutes and needs no sign-in.
+1. `attachments.createUploadUrl` with `{"type":"image"|"file","name":…,"mimeType":…,"sizeBytes":…}` gives `attachmentId` and `relativeUrl`. The URL is signed, lasts 10 minutes and needs no sign-in.
 2. `POST` the exact bytes to it. The server answers 204, and checks the size.
-3. Send `{"type":"image","id":<attachmentId>,"name":…,"mimeType":…,"sizeBytes":…}` in the message.
+3. Send `{"type":"image"|"file","id":<attachmentId>,"name":…,"mimeType":…,"sizeBytes":…}` in the message.
 
-Images can be GIF, JPEG, PNG or WebP, up to 10 MB each and 80 MB per message. Nothing here checks that the bytes really are an image, so a corrupt one reaches the model.
+Images can be GIF, JPEG, PNG or WebP, up to 10 MB each, and videos, PDFs and general files go as `type: "file"` up to 50 MB each (with the phone's `POST /file` endpoint accepting up to 50 MB as well). Nothing here checks that the bytes really are an image, so a corrupt one reaches the model.
 
 T3 saves each one as `userdata/attachments/<threadId>-<id>.<ext>`, readable by anything running as you, and doesn't remove it later, even when the thread goes. It sends Claude the image inside the message, as base64, so denying the folder doesn't stop an attached image arriving. It also adds that folder to every Claude thread's additional directories. The base64 ends up in T3's provider log and Claude's transcript too.
 

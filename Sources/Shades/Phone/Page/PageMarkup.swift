@@ -67,7 +67,7 @@ enum PageMarkup {
             <textarea id="words" rows="1"></textarea>
             <div class="tools" id="tools">
               <div class="tools-left">
-                <button id="attach" class="round" type="button" aria-label="Add a photo or file"><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+                <button id="attach" class="round" type="button" aria-label="Attach photos, videos, or files"><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
                 <label id="alsolabel" hidden><input type="checkbox" id="also"><span id="alsotext"></span></label>
               </div>
               <div class="tools-right">
@@ -86,8 +86,29 @@ enum PageMarkup {
               <button id="voicedone" class="round" type="button" aria-label="Done speaking"><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><rect class="fill" x="7" y="7" width="10" height="10" rx="2.5"/></svg></button>
             </div>
           </div>
-          <input id="pick" type="file" accept="image/*,application/pdf" multiple hidden>
+          <input id="pickmedia" type="file" accept="image/*,video/*" multiple hidden>
+          <input id="pickcamera" type="file" accept="image/*,video/*" capture hidden>
+          <input id="pickfiles" type="file" multiple hidden>
         </form>
+        <dialog id="attachsheet" class="sheet" aria-label="Attach">
+          <div class="grab" aria-hidden="true"></div>
+          <div class="sheet-body">
+            <div id="attachactions">
+              <button id="attachmedia" class="attach-row" type="button">
+                <span class="attach-well" aria-hidden="true"><svg class="symbol" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-4.5-4.5L9 18"/></svg></span>
+                <span class="attach-copy"><span class="attach-title">Photos &amp; Videos</span><span class="attach-sub">From your library</span></span>
+              </button>
+              <button id="attachcamera" class="attach-row" type="button">
+                <span class="attach-well" aria-hidden="true"><svg class="symbol" viewBox="0 0 24 24"><path d="M4 8a2 2 0 0 1 2-2h2.2l1.3-2h5l1.3 2H18a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.5" r="3.5"/></svg></span>
+                <span class="attach-copy"><span class="attach-title">Take Photo or Video</span><span class="attach-sub">Use your camera</span></span>
+              </button>
+              <button id="attachfiles" class="attach-row" type="button">
+                <span class="attach-well" aria-hidden="true"><svg class="symbol" viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg></span>
+                <span class="attach-copy"><span class="attach-title">Choose Files</span><span class="attach-sub">PDFs, docs, code, and more</span></span>
+              </button>
+            </div>
+          </div>
+        </dialog>
         <dialog id="linksheet" class="sheet" aria-labelledby="linktitle">
           <div class="grab" aria-hidden="true"></div>
           <div class="sheet-body">
