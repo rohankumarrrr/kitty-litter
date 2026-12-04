@@ -24,6 +24,7 @@ enum MessagesAction: Equatable {
     case react(String, Reaction)
     case find(String)
     case showPicture(URL)
+    case openWorkspaceFile(threadID: String, file: WorkspaceFileRef)
 }
 
 extension AppController {
@@ -101,6 +102,7 @@ extension AppController {
 
     func willTerminate() {
         stage.flushDrafts()
+        workspaceFileOpener.cleanup()
     }
 
     var waiting: Waiting {
@@ -191,6 +193,24 @@ extension AppController {
             channels.find(words)
         case .showPicture(let url):
             channels.pictures.show(url)
+        case .openWorkspaceFile(let threadID, let file):
+            openWorkspaceFile(file, in: threadID)
+        }
+    }
+
+    private func openWorkspaceFile(_ file: WorkspaceFileRef, in threadID: String) {
+        guard !threadID.isEmpty, let validated = WorkspaceFile.validate(file.path) else {
+            say(CatWords.couldntOpenFile, fades: true)
+            return
+        }
+        Task { [weak self, backend, opener = workspaceFileOpener, openFile = openWorkspaceFile] in
+            guard let fetched = await backend.workspaceFile(threadID: threadID, path: validated.path),
+                  let tempURL = await Task.detached(operation: { opener.write(fetched) }).value,
+                  await openFile(tempURL, fetched.ref.kind)
+            else {
+                self?.say(CatWords.couldntOpenFile, fades: true)
+                return
+            }
         }
     }
 

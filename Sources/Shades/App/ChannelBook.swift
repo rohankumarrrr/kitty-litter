@@ -34,6 +34,11 @@ struct ChannelMessage: Equatable, Identifiable {
     var isSending = false
     var reactions: [Reaction]?
 
+    var workspaceFiles: [WorkspaceFileRef] {
+        guard kind == .reply, let text else { return [] }
+        return WorkspaceFile.references(in: text)
+    }
+
     var id: String { "\(exchangeID):\(kind.rawValue)" }
     var canTryAgain: Bool { speaker == .you && failure != nil && files.isEmpty }
 }

@@ -26,6 +26,7 @@ enum T3Wire {
         static let searchThreads = "orchestration.searchThreads"
         static let ensureScratch = "projects.ensureScratch"
         static let mutateProject = "projects.mutate"
+        static let readFile = "projects.readFile"
         static let createUploadURL = "attachments.createUploadUrl"
         static let createAssetURL = "assets.createUrl"
         static let subscribeScheduledTasks = "scheduledTasks.subscribe"
@@ -339,6 +340,20 @@ enum T3Wire {
 
     struct AssetURL: Decodable {
         let relativeUrl: String
+    }
+
+    struct ReadFile: Encodable {
+        let cwd: String
+        let relativePath: String
+        var allowMissing = true
+    }
+
+    struct ReadFileResult: Decodable {
+        let relativePath: String
+        let contents: String
+        let byteLength: Int
+        let truncated: Bool
+        let exists: Bool?
     }
 
     struct ScratchProject: Decodable {
@@ -758,6 +773,7 @@ enum T3Wire {
             let title: String
             let runtimeMode: String?
             let projectId: String?
+            let worktreePath: String?
             let createdBy: String?
             let modelSelection: ThreadShell.SelectedModel?
         }

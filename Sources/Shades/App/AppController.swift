@@ -44,6 +44,8 @@ final class AppController {
     let isAtMac: () -> Bool
     let savePhonePushHold: (PhonePushHold) -> Void
     let recentFiles: @Sendable () -> [URL]
+    let openWorkspaceFile: @Sendable (URL, WorkspaceFileKind) async -> Bool
+    let workspaceFileOpener = WorkspaceFileOpener()
     let stage: CatStage
     let now: () -> Date
     let launchedAt: Date
@@ -272,6 +274,7 @@ final class AppController {
         phonePushHold = dependencies.phonePushHold
         savePhonePushHold = dependencies.savePhonePushHold
         recentFiles = dependencies.recentFiles
+        openWorkspaceFile = dependencies.openWorkspaceFile
         self.stage = stage
         self.now = now
         launchedAt = now()

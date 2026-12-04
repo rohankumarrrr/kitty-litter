@@ -71,6 +71,7 @@ enum PageStart {
           openLink: (host) => 'Open a link to ' + host + '?',
           showPicture: (host) => 'Show a picture from ' + host + '?', pictureFrom: (host) => '🖼 Picture from ' + host,
           couldntShow: "Couldn't show it.", tooMany: 'One message takes up to 10 files.',
+          openFile: 'Open', openingFile: 'Opening\u2026', couldntOpenFile: "Couldn't open that file.",
           several: 'Pick as many as you like.',
           sending: 'Sending…', retry: 'Try again',
           notifyAsk: 'Get a notification when something needs you.',

@@ -54,6 +54,9 @@ enum CatWords {
     static let noRecentFiles = "No recent pictures or PDFs"
     static let dropAFile = "Or drop one onto the box"
     static let aFile = "a file"
+    static let openFile = "Open"
+    static let openingFile = "Opening\u{2026}"
+    static let couldntOpenFile = "Couldn't open that file."
     static func attached(_ name: String) -> String { "Attached: \(name)" }
     static func cantTakeFiles(_ name: String) -> String {
         "\(name) can't take files. Put a link or the text in your message instead."

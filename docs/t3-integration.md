@@ -105,8 +105,9 @@ A `cause` entry is `Fail` with an `error` (`detail` and `message` are for people
 | `orchestration.searchThreads` | Which threads have the words you searched The Kitty Litter for. |
 | `projects.ensureScratch` | The "No project" project. The client remembers it. |
 | `projects.mutate` | Registers the router's own folder as a project, the first time. |
+| `projects.readFile` | Reads a validated relative `.md`, `.txt`, `.csv` or `.json` file from a thread's own workspace root when you open a file card. |
 | `attachments.createUploadUrl` | A signed URL for one upload. |
-| `assets.createUrl` | A signed URL for something T3 keeps: `{"_tag":"attachment","attachmentId":…,"disposition":"inline"}` for a picture sent with a message, or `{"_tag":"workspace-file","threadId":…,"path":…}` for a file in a thread's folder. |
+| `assets.createUrl` | A signed URL for something T3 keeps: `{"_tag":"attachment","attachmentId":…,"disposition":"inline"}` for a picture sent with a message, or `{"_tag":"workspace-file","threadId":…,"path":…}` for a picture or PDF in a thread's folder (never `media-file`). |
 
 ### Starting and following up
 

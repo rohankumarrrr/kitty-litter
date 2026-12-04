@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import ShadesCore
 
 @MainActor
 final class PhoneServer {
@@ -20,7 +21,9 @@ final class PhoneServer {
 
     enum Response {
         case full(status: Int, type: String, body: Data)
+        case download(status: Int, type: String, body: Data, filename: String, kind: WorkspaceFileKind)
         case stream(PhoneStream)
+        case async(@MainActor () async -> Response)
 
         static func status(_ status: Int) -> Response {
             .full(status: status, type: "text/plain; charset=utf-8", body: Data())
@@ -44,11 +47,19 @@ final class PhoneServer {
     private static let requestSeconds: TimeInterval = 10
     private static let fileSeconds: TimeInterval = 90
 
+    private let requestTimeout: TimeInterval
+    private let fileTimeout: TimeInterval
     var respond: (Request) -> Response = { _ in .status(404) }
     private var listener: NWListener?
     private var connections: [ObjectIdentifier: NWConnection] = [:]
     private var streaming: Set<ObjectIdentifier> = []
     private var sendingFiles: Set<ObjectIdentifier> = []
+    private var pendingTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
+
+    init(requestTimeout: TimeInterval = PhoneServer.requestSeconds, fileTimeout: TimeInterval = PhoneServer.fileSeconds) {
+        self.requestTimeout = requestTimeout
+        self.fileTimeout = fileTimeout
+    }
     private var starting: CheckedContinuation<UInt16, Error>?
 
     func start(port: UInt16) async throws -> UInt16 {
@@ -86,6 +97,8 @@ final class PhoneServer {
     func stop() {
         listener?.cancel()
         listener = nil
+        pendingTasks.values.forEach { $0.cancel() }
+        pendingTasks = [:]
         connections.values.forEach { $0.cancel() }
         connections = [:]
     }
@@ -101,6 +114,7 @@ final class PhoneServer {
                     self?.connections[id] = nil
                     self?.streaming.remove(id)
                     self?.sendingFiles.remove(id)
+                    self?.pendingTasks.removeValue(forKey: id)?.cancel()
                 }
             default:
                 break
@@ -108,7 +122,9 @@ final class PhoneServer {
         }
         connection.start(queue: .main)
         read(connection, Data())
-        giveUp(on: connection, after: Self.requestSeconds) { [weak self] in self?.sendingFiles.contains(id) != true }
+        giveUp(on: connection, after: requestTimeout) { [weak self] in
+            self?.sendingFiles.contains(id) != true && self?.pendingTasks[id] == nil
+        }
     }
 
     private func giveUp(on connection: NWConnection, after seconds: TimeInterval, unless: @escaping () -> Bool = { true }) {
@@ -129,7 +145,7 @@ final class PhoneServer {
                 if let data { buffer.append(data) }
                 let isFile = buffer.starts(with: Self.fileRequest)
                 if isFile, self.sendingFiles.insert(ObjectIdentifier(connection)).inserted {
-                    self.giveUp(on: connection, after: Self.fileSeconds)
+                    self.giveUp(on: connection, after: self.fileTimeout)
                 }
                 guard buffer.count <= (isFile ? Self.biggestFile : Self.biggestRequest) else { return self.send(.status(413), on: connection) }
                 switch Self.parse(buffer) {
@@ -151,28 +167,61 @@ final class PhoneServer {
         case .stream(let stream):
             streaming.insert(ObjectIdentifier(connection))
             stream.attach(connection, gzip: request.takesGzip)
+        case .async(let produce):
+            let id = ObjectIdentifier(connection)
+            if sendingFiles.insert(id).inserted {
+                giveUp(on: connection, after: fileTimeout)
+            }
+            let gzip = request.takesGzip
+            pendingTasks[id] = Task { @MainActor [weak self, weak connection] in
+                let response = await produce()
+                guard !Task.isCancelled, let self, let connection, self.connections[id] != nil else { return }
+                self.pendingTasks[id] = nil
+                self.send(response, on: connection, gzip: gzip)
+            }
         case let response:
             send(response, on: connection, gzip: request.takesGzip)
         }
     }
 
     private func send(_ response: Response, on connection: NWConnection, gzip: Bool = false) {
-        guard case .full(let status, let type, var body) = response else { return }
-        var head = "HTTP/1.1 \(status) \(Self.reason(status))\r\n"
-        if gzip, body.count > 1024, type.hasPrefix("text/") {
-            body = Gzip.whole(body)
-            head += "Content-Encoding: gzip\r\n"
+        switch response {
+        case .full(let status, let type, var body):
+            var head = "HTTP/1.1 \(status) \(Self.reason(status))\r\n"
+            if gzip, body.count > 1024, type.hasPrefix("text/") {
+                body = Gzip.whole(body)
+                head += "Content-Encoding: gzip\r\n"
+            }
+            head += "Content-Type: \(type)\r\nContent-Length: \(body.count)\r\n"
+            head += Self.commonHeaders + "Connection: close\r\n\r\n"
+            connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in connection.cancel() })
+        case .download(let status, let type, let body, let filename, let kind):
+            if sendingFiles.insert(ObjectIdentifier(connection)).inserted {
+                giveUp(on: connection, after: fileTimeout)
+            }
+            let safe = WorkspaceFile.safeAttachmentName(filename, kind: kind)
+            var head = "HTTP/1.1 \(status) \(Self.reason(status))\r\n"
+            head += "Content-Type: \(type)\r\n"
+            head += "Content-Length: \(body.count)\r\n"
+            head += "Content-Disposition: attachment; filename=\"\(safe)\"\r\n"
+            head += Self.baseHeaders
+            head += "Content-Security-Policy: default-src 'none'; sandbox\r\n"
+            head += "Connection: close\r\n\r\n"
+            connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in connection.cancel() })
+        case .stream, .async:
+            connection.cancel()
         }
-        head += "Content-Type: \(type)\r\nContent-Length: \(body.count)\r\n"
-        head += Self.commonHeaders + "Connection: close\r\n\r\n"
-        connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in connection.cancel() })
     }
 
-    static let commonHeaders = """
+    private static let baseHeaders = """
         Cache-Control: no-store\r
         X-Content-Type-Options: nosniff\r
         Referrer-Policy: no-referrer\r
         X-Frame-Options: DENY\r
+
+        """
+
+    static let commonHeaders = baseHeaders + """
         Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r
 
         """

@@ -160,6 +160,29 @@ struct PhonePlace: Equatable {
     }
 }
 
+enum PhoneWorkspaceFiles {
+    static func mayShow(threadID: String, in book: ChannelBook) -> Bool {
+        guard !threadID.isEmpty,
+              !book.talks.contains(threadID),
+              !book.catsWork.contains(threadID),
+              case .kitten(let kittenID) = book.home(ofThread: threadID),
+              book.kitten(kittenID) != nil
+        else { return false }
+        return true
+    }
+
+    static func allowedRef(threadID: String, path: String, in book: ChannelBook) -> WorkspaceFileRef? {
+        guard mayShow(threadID: threadID, in: book),
+              let validated = WorkspaceFile.validate(path),
+              let thread = book.threads[threadID]
+        else { return nil }
+        let referenced = thread.messages.contains { message in
+            message.kind == .reply && message.workspaceFiles.contains(validated)
+        }
+        return referenced ? validated : nil
+    }
+}
+
 struct PhoneView: Encodable, Equatable {
     struct Place: Encodable, Equatable {
         var key: String
@@ -188,6 +211,15 @@ struct PhoneView: Encodable, Equatable {
         var picture: String?
         var web: String?
         var failed: Bool?
+    }
+
+    struct WorkspaceFileItem: Encodable, Equatable {
+        var thread: String
+        var path: String
+        var name: String
+        var kind: String
+        var folder: String?
+        var mime: String
     }
 
     struct Box: Encodable, Equatable {
@@ -252,6 +284,7 @@ struct PhoneView: Encodable, Equatable {
         var more: Int?
         var unread: Bool?
         var files: [File]?
+        var workspaceFiles: [WorkspaceFileItem]?
         var markup: [Markup.Block]?
         var reactions: [Choice]?
         var t3: String?
@@ -490,6 +523,9 @@ struct PhoneView: Encodable, Equatable {
         }
         let text = message.text
         let files = book.home(ofThread: message.threadID) == .shades ? [] : message.files
+        let workspaceFiles = (message.kind == .reply && PhoneWorkspaceFiles.mayShow(threadID: message.threadID, in: book))
+            ? message.workspaceFiles
+            : []
         return Row(
             kind: "message",
             id: message.id,
@@ -512,6 +548,16 @@ struct PhoneView: Encodable, Equatable {
                     picture: file.thumbnail.map { "data:image/jpeg;base64,\($0.base64EncodedString())" },
                     web: file.thumbnail == nil ? file.source?.webAddress?.absoluteString : nil,
                     failed: file.couldntShow ? true : nil
+                )
+            },
+            workspaceFiles: workspaceFiles.isEmpty ? nil : workspaceFiles.map { file in
+                WorkspaceFileItem(
+                    thread: message.threadID,
+                    path: file.path,
+                    name: WorkspaceFile.safeAttachmentName(file.name, kind: file.kind),
+                    kind: file.kind.label,
+                    folder: file.folder,
+                    mime: file.kind.mediaType
                 )
             },
             markup: text.map { Markup($0, pulls: book.pulls).blocks },

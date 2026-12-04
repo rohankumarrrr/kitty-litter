@@ -70,6 +70,21 @@ enum PageMessage {
         .file { display: flex; align-items: center; gap: 8px; margin-top: 4px; padding: 8px 12px; border-radius: 12px; color: var(--body);
           background: var(--raised); box-shadow: inset 0 0 0 1px var(--field-edge); font-size: calc(14em / 17); max-width: 100%; overflow-wrap: anywhere; }
         .file.web:active { background: var(--control); }
+        .sent-files { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; width: 100%; max-width: 384px; }
+        .sent-file { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: var(--corner-control);
+          background: color-mix(in srgb, var(--control) 40%, var(--page)); box-shadow: inset 0 0 0 1px var(--border); }
+        .sent-file-tile { flex: none; width: 40px; height: 40px; border-radius: var(--corner-tight); background: var(--raised);
+          box-shadow: inset 0 0 0 1px var(--border); display: grid; place-items: center; color: var(--secondary);
+          font-size: calc(11em / 17); font-weight: 600; letter-spacing: .02em; }
+        .sent-file-info { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+        .sent-file-name { color: var(--body); font-size: calc(14em / 17); line-height: calc(20 / 14); font-weight: 500;
+          overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .sent-file-meta { color: var(--secondary); font-size: calc(12em / 17); line-height: calc(16 / 12);
+          overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .sent-file-open { flex: none; min-width: 44px; min-height: 44px; padding: 0 12px; border-radius: var(--corner-tight);
+          box-shadow: inset 0 0 0 1px var(--field-edge); color: var(--body); font-size: calc(13em / 17); font-weight: 500; }
+        .sent-file-open:active { background: var(--control-hover); }
+        .sent-file-open:disabled { opacity: .6; }
         """
 
     static let cutScript = #"""
@@ -158,6 +173,24 @@ enum PageMessage {
               }
             });
             if (pictures.childElementCount) node.append(pictures);
+          }
+          if (item.workspaceFiles && item.workspaceFiles.length) {
+            const list = el('div', 'sent-files');
+            item.workspaceFiles.forEach((file) => {
+              const card = el('div', 'sent-file');
+              const badge = file.kind === 'Markdown' ? 'MD' : file.kind === 'Text' ? 'TXT' : file.kind;
+              card.append(el('div', 'sent-file-tile', badge));
+              const info = el('div', 'sent-file-info');
+              info.append(el('div', 'sent-file-name', file.name));
+              const detail = [file.kind, file.folder].filter(Boolean).join(' \u00b7 ');
+              info.append(el('div', 'sent-file-meta', detail));
+              card.append(info);
+              const openBtn = button(words.openFile, (event) => openWorkspaceFile(file, event.currentTarget), 'sent-file-open');
+              openBtn.setAttribute('aria-label', words.openFile + ' ' + file.name);
+              card.append(openBtn);
+              list.append(card);
+            });
+            node.append(list);
           }
           if (item.failure) node.append(el('div', 'failure', item.failure));
           if (item.retry) {

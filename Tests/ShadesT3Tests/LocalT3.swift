@@ -65,7 +65,11 @@ final class LocalT3: @unchecked Sendable {
                 connection.send(content: Data("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: \(accept)\r\n\r\n".utf8), completion: .contentProcessed { _ in })
                 return self.frames(connection, 0)
             }
-            let head = (["HTTP/1.1 \(status) X", "Content-Type: application/json", "Content-Length: \(text.utf8.count)", "Connection: close"] + extra.map { "\($0): \($1)" }).joined(separator: "\r\n")
+            let hasType = extra.keys.contains { $0.lowercased() == "content-type" }
+            let base = hasType
+                ? ["HTTP/1.1 \(status) X", "Content-Length: \(text.utf8.count)", "Connection: close"]
+                : ["HTTP/1.1 \(status) X", "Content-Type: application/json", "Content-Length: \(text.utf8.count)", "Connection: close"]
+            let head = (base + extra.map { "\($0): \($1)" }).joined(separator: "\r\n")
             connection.send(content: Data((head + "\r\n\r\n" + text).utf8), completion: .contentProcessed { _ in connection.cancel() })
         }
     }

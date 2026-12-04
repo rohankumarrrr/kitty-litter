@@ -452,6 +452,7 @@ public protocol AgentBackend: AnyObject, Sendable {
     func threads(matching words: String) async -> [String]?
     func picture(attachmentID: String) async -> Data?
     func picture(threadID: String, path: String) async -> Data?
+    func workspaceFile(threadID: String, path: String) async -> WorkspaceFileData?
     func scheduledTasks() async -> [ScheduledTask]?
 }
 
@@ -516,5 +517,6 @@ public extension AgentBackend {
     func threads(matching words: String) async -> [String]? { nil }
     func picture(attachmentID: String) async -> Data? { nil }
     func picture(threadID: String, path: String) async -> Data? { nil }
+    func workspaceFile(threadID: String, path: String) async -> WorkspaceFileData? { nil }
     func scheduledTasks() async -> [ScheduledTask]? { nil }
 }

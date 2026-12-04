@@ -212,7 +212,11 @@ enum DemoChannels {
                 "fonts-2",
                 minutes: 198,
                 ask: "What about the body text?",
-                reply: "Keep the system font there. Pixel fonts are hard to read in paragraphs.",
+                reply: """
+                Keep the system font there. Pixel fonts are hard to read in paragraphs.
+
+                Saved the full specimen in [font-spec.pdf](outputs/font-spec.pdf) and the metrics table in `outputs/metrics.csv`.
+                """,
                 repliedMinutes: 196
             ),
         ],

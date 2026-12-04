@@ -52,5 +52,45 @@ enum PageAsks {
           if (!quiet) banner(response && response.status === 409 ? words.gone : words.unreachable);
           return null;
         }
+
+        async function openWorkspaceFile(file, btn) {
+          if (btn.disabled) return;
+          const holding = pass;
+          const previous = btn.textContent;
+          btn.disabled = true;
+          btn.textContent = words.openingFile;
+          try {
+            const response = await request('/workspace-file', { thread: file.thread, path: file.path });
+            if (response && response.status === 401) { refused(holding); return; }
+            if (!response || !response.ok) { banner(words.couldntOpenFile); return; }
+            const blob = await response.blob();
+            const type = file.mime || blob.type || 'application/octet-stream';
+            const named = typeof File === 'function' ? new File([blob], file.name, { type }) : null;
+            if (named && navigator.share && (!navigator.canShare || navigator.canShare({ files: [named] }))) {
+              try {
+                await navigator.share({ files: [named], title: file.name });
+                banner('');
+                return;
+              } catch (error) {
+                if (error && error.name === 'AbortError') return;
+              }
+            }
+            const url = URL.createObjectURL(blob);
+            const save = document.createElement('a');
+            save.href = url;
+            save.download = file.name;
+            save.style.display = 'none';
+            document.body.append(save);
+            save.click();
+            save.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 60000);
+            banner('');
+          } catch (error) {
+            banner(words.couldntOpenFile);
+          } finally {
+            btn.disabled = false;
+            btn.textContent = previous;
+          }
+        }
         """#
 }
