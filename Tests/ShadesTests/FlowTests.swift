@@ -4027,6 +4027,98 @@ final class FlowTests: XCTestCase {
         XCTAssertFalse(controller.hiddenThreads.contains("w"))
     }
 
+    func testNonInboxKittenDecisionWithLinkedThreadReachesWaitingOnYou() async {
+        var plain = inboxKitten
+        plain.usesInbox = false
+        kittens = [plain]
+        controller.dispatchers.insert("w")
+        backend.reports["w"] = "Started <t3-thread://v2/env/worker>. Should I pick option A or option B?"
+        backend.replies = [[.finished(fullText: "DECISION: Pick option A or option B?")]]
+        controller.threadsChanged([work()])
+        await controller.reportTask?.value
+        XCTAssertEqual(controller.inboxEntries.map(\.kind), [.decision])
+        XCTAssertEqual(controller.inboxEntries.map(\.text), ["Pick option A or option B?"])
+        XCTAssertFalse(controller.hiddenThreads.contains("w"))
+        XCTAssertFalse(backend.settled.contains("w"))
+        XCTAssertFalse(controller.dispatchers.contains("worker"))
+        XCTAssertFalse(controller.inbox.wasStartedForYou("worker"))
+    }
+
+    func testNonInboxKittenLinkingMultipleThreadsNeverPassesOn() async {
+        var plain = inboxKitten
+        plain.usesInbox = false
+        kittens = [plain]
+        controller.dispatchers.insert("w")
+        backend.reports["w"] = "Started <t3-thread://v2/env/worker-1> and <t3-thread://v2/env/worker-2>. Which build should ship first?"
+        backend.replies = [[.finished(fullText: "DECISION: Which build should ship first?")]]
+        controller.threadsChanged([work()])
+        await controller.reportTask?.value
+        XCTAssertEqual(controller.inboxEntries.map(\.text), ["Which build should ship first?"])
+        XCTAssertFalse(controller.hiddenThreads.contains("w"))
+        XCTAssertFalse(controller.dispatchers.contains("worker-1"))
+        XCTAssertFalse(controller.dispatchers.contains("worker-2"))
+        XCTAssertFalse(controller.inbox.wasStartedForYou("worker-1"))
+        XCTAssertFalse(controller.inbox.wasStartedForYou("worker-2"))
+
+        controller.dispatchers.insert("w2")
+        backend.reports["w2"] = "Started <t3-thread://v2/env/worker-3> and <t3-thread://v2/env/worker-4>."
+        backend.replies = [[.finished(fullText: "PASSED: yes")]]
+        controller.threadsChanged([work(), work("w2", run: "run-2")])
+        await controller.reportTask?.value
+        XCTAssertFalse(controller.hiddenThreads.contains("w2"))
+        XCTAssertFalse(controller.dispatchers.contains("worker-3"))
+        XCTAssertFalse(controller.dispatchers.contains("worker-4"))
+        XCTAssertFalse(controller.inbox.wasStartedForYou("worker-3"))
+        XCTAssertFalse(controller.inbox.wasStartedForYou("worker-4"))
+    }
+
+    func testNonInboxKittenLinkingAThreadWithARequestCardNeverPassesOn() async {
+        var plain = inboxKitten
+        plain.usesInbox = false
+        kittens = [plain]
+        controller.dispatchers.insert("w")
+        backend.reports["w"] = "Started <t3-thread://v2/env/worker>.\n\n```shades-request\n{\"ask\": \"Merge PR #42.\", \"why\": \"Checks are green.\"}\n```"
+        backend.replies = [[.finished(fullText: "PASSED: yes")]]
+        controller.threadsChanged([work()])
+        await controller.reportTask?.value
+        XCTAssertFalse(controller.hiddenThreads.contains("w"))
+        XCTAssertFalse(backend.settled.contains("w"))
+        XCTAssertFalse(controller.dispatchers.contains("worker"))
+        XCTAssertFalse(controller.inbox.wasStartedForYou("worker"))
+    }
+
+    func testNonInboxKittenPureSingleThreadHandoffStillPassesOn() async {
+        var plain = inboxKitten
+        plain.usesInbox = false
+        kittens = [plain]
+        controller.dispatchers.insert("w")
+        backend.reports["w"] = "The change went to a new thread, <t3-thread://v2/env/worker>, in a worktree."
+        backend.replies = [[.finished(fullText: "PASSED: yes")]]
+        controller.threadsChanged([work()])
+        await controller.reportTask?.value
+        let settled = await until { backend.settled.contains("w") }
+        XCTAssertTrue(settled)
+        XCTAssertTrue(controller.hiddenThreads.contains("w"))
+        XCTAssertTrue(controller.dispatchers.contains("worker"))
+        XCTAssertTrue(controller.inbox.wasStartedForYou("worker"))
+        XCTAssertTrue(controller.inboxEntries.isEmpty)
+    }
+
+    func testNonInboxKittenDecisionWithLinkedThreadRetriesWhenSortingFails() async {
+        var plain = inboxKitten
+        plain.usesInbox = false
+        kittens = [plain]
+        controller.dispatchers.insert("w")
+        let thread = work()
+        backend.reports["w"] = "Started <t3-thread://v2/env/worker>. Should I pick option A or option B?"
+        backend.replies = [[.finished(fullText: "Sorry, I can't sort this.")]]
+        controller.threadsChanged([thread])
+        await controller.reportTask?.value
+        XCTAssertFalse(controller.hiddenThreads.contains("w"))
+        XCTAssertFalse(controller.dispatchers.contains("worker"))
+        XCTAssertTrue(controller.inbox.owes(thread))
+    }
+
     func testYourOwnThreadNamedLikeASummaryIsLeftAlone() async {
         let title = "Shades summary: plan for the launch post"
         let asking = ApprovalRequest(id: "mine", threadID: "own", threadTitle: title, kind: .command, summary: "Run: swift test", createdAt: clock)
