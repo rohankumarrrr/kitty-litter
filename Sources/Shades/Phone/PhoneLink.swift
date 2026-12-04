@@ -297,7 +297,7 @@ final class PhoneLink {
             guard let fetched = await fetch(threadID, ref.path),
                   WorkspaceFile.isValidContent(fetched.data, for: ref.kind)
             else { return .status(404) }
-            return .download(status: 200, type: ref.kind.contentType, body: fetched.data, filename: ref.name)
+            return .download(status: 200, type: ref.kind.contentType, body: fetched.data, filename: ref.name, kind: ref.kind)
         }
     }
 }

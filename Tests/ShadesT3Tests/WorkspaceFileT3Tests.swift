@@ -189,4 +189,39 @@ final class WorkspaceFileT3Tests: XCTestCase {
         }
         XCTAssertFalse(lock.withLock { sawFileRPC })
     }
+
+    func testWorkspaceFileHonorsCancellationWhenHubSnapshotNeverArrives() async throws {
+        let yours = try await baseServer()
+        let sawProjection = expectation(description: "getThreadProjection answered")
+        let sawShell = expectation(description: "subscribeShell started")
+        sawShell.assertForOverFulfill = false
+        yours.reply = { frame in
+            if frame.contains("Ping") { return #"{"_tag":"Pong"}"# }
+            guard let object = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any],
+                  let id = object["id"] as? String,
+                  let tag = object["tag"] as? String
+            else { return nil }
+            if tag == "orchestration.getThreadProjection" {
+                sawProjection.fulfill()
+                return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Success","value":{"thread":{"title":"Root","projectId":"p1","worktreePath":null},"runs":[],"turnItems":[]}}}"#
+            }
+            if tag == "orchestration.subscribeShell" {
+                sawShell.fulfill()
+                return nil
+            }
+            return nil
+        }
+        defer { yours.stop() }
+        let backend = makeBackend(yours: yours)
+        defer { Task { await backend.disconnect() } }
+
+        let finished = expectation(description: "workspaceFile exits on cancellation")
+        let fetchTask = Task {
+            _ = await backend.workspaceFile(threadID: "t-root", path: "outputs/notes.md")
+            finished.fulfill()
+        }
+        await fulfillment(of: [sawProjection, sawShell], timeout: 3)
+        fetchTask.cancel()
+        await fulfillment(of: [finished], timeout: 2)
+    }
 }

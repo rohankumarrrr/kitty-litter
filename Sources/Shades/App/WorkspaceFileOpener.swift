@@ -20,10 +20,11 @@ final class WorkspaceFileOpener: @unchecked Sendable {
     }
 
     func write(_ file: WorkspaceFileData) -> URL? {
-        guard WorkspaceFile.validate(file.ref.path) != nil,
-              WorkspaceFile.isValidContent(file.data, for: file.ref.kind)
+        guard let validated = WorkspaceFile.validate(file.ref.path),
+              validated.kind == file.ref.kind,
+              WorkspaceFile.isValidContent(file.data, for: validated.kind)
         else { return nil }
-        let safeName = WorkspaceFile.safeAttachmentName(file.ref.name)
+        let safeName = WorkspaceFile.safeAttachmentName(validated.name, kind: validated.kind)
         let stamped = "\(UUID().uuidString.prefix(8))-\(safeName)"
         let destination = root.appendingPathComponent(stamped, isDirectory: false)
         return lock.withLock {

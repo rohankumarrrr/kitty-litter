@@ -441,9 +441,13 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         )
 
         var first: Snapshot?
-        for await next in found.stream {
-            first = next
-            break
+        await withTaskCancellationHandler {
+            for await next in found.stream {
+                first = next
+                break
+            }
+        } onCancel: {
+            found.continuation.finish()
         }
         await socket.unsubscribe(subscription)
         return first
@@ -520,11 +524,12 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         ) {
             if let worktree = projection.thread.worktreePath, !worktree.isEmpty { return worktree }
             if let projectID = projection.thread.projectId {
-                if let path = await hub.projects().first(where: { $0.id == projectID })?.path, !path.isEmpty {
+                if let path = await hub.cachedProjects().first(where: { $0.id == projectID })?.path, !path.isEmpty {
                     return path
                 }
             }
         }
+        guard !Task.isCancelled else { return nil }
         _ = await allThreads()
         return lock.withLock { catalog.workspaceRoot(of: threadID) }
     }

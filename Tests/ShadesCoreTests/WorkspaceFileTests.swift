@@ -144,12 +144,70 @@ final class WorkspaceFileTests: XCTestCase {
 
     func testSafeAttachmentNameStripsHeaderInjectionCharacters() {
         let hostile = "report\"; filename*=UTF-8''evil.html\r\nX-Injected: 1/a\\b.pdf"
-        let safe = WorkspaceFile.safeAttachmentName(hostile)
+        let safe = WorkspaceFile.safeAttachmentName(hostile, kind: .pdf)
         XCTAssertFalse(safe.contains("\""))
         XCTAssertFalse(safe.contains(";"))
         XCTAssertFalse(safe.contains("\r"))
         XCTAssertFalse(safe.contains("\n"))
         XCTAssertFalse(safe.contains("/"))
         XCTAssertFalse(safe.contains("\\"))
+        XCTAssertTrue(safe.hasSuffix(".pdf"))
+    }
+
+    func testSafeAttachmentNamePreservesAllowedExtensionWhenTruncatingLongNames() {
+        let terminal = String(repeating: "a", count: 171) + ".terminal.txt"
+        let html = String(repeating: "b", count: 175) + ".html.txt"
+        let webloc = String(repeating: "c", count: 173) + ".webloc.txt"
+        XCTAssertTrue(WorkspaceFile.safeAttachmentName(terminal, kind: .text).hasSuffix(".txt"))
+        XCTAssertTrue(WorkspaceFile.safeAttachmentName(html, kind: .text).hasSuffix(".txt"))
+        XCTAssertTrue(WorkspaceFile.safeAttachmentName(webloc, kind: .text).hasSuffix(".txt"))
+    }
+
+    func testResolveOnDiskRejectsInRootSymlinksToHiddenOrDisallowedFiles() throws {
+        let fm = FileManager.default
+        let workspace = fm.temporaryDirectory.appendingPathComponent("shades-inroot-symlink-\(UUID().uuidString)", isDirectory: true)
+        let outputs = workspace.appendingPathComponent("outputs", isDirectory: true)
+        let hiddenDir = workspace.appendingPathComponent(".claude", isDirectory: true)
+        defer { try? fm.removeItem(at: workspace) }
+
+        try fm.createDirectory(at: outputs, withIntermediateDirectories: true)
+        try fm.createDirectory(at: hiddenDir, withIntermediateDirectories: true)
+        let envFile = workspace.appendingPathComponent(".env")
+        let settingsFile = hiddenDir.appendingPathComponent("settings.json")
+        let htmlFile = workspace.appendingPathComponent("evil.html")
+        let scriptFile = workspace.appendingPathComponent("run.sh")
+        let pdfFile = workspace.appendingPathComponent("real.pdf")
+        try Data("SECRET=1".utf8).write(to: envFile)
+        try Data("{}".utf8).write(to: settingsFile)
+        try Data("<script>alert(1)</script>".utf8).write(to: htmlFile)
+        try Data("#!/bin/sh\n".utf8).write(to: scriptFile)
+        try Data("%PDF-1.4\nbody".utf8).write(to: pdfFile)
+
+        try fm.createSymbolicLink(at: outputs.appendingPathComponent("env.txt"), withDestinationURL: envFile)
+        try fm.createSymbolicLink(at: outputs.appendingPathComponent("cfg.json"), withDestinationURL: settingsFile)
+        try fm.createSymbolicLink(at: outputs.appendingPathComponent("page.txt"), withDestinationURL: htmlFile)
+        try fm.createSymbolicLink(at: outputs.appendingPathComponent("tool.txt"), withDestinationURL: scriptFile)
+        try fm.createSymbolicLink(at: outputs.appendingPathComponent("wrongkind.txt"), withDestinationURL: pdfFile)
+
+        XCTAssertNil(WorkspaceFile.resolveOnDisk(relativePath: "outputs/env.txt", within: workspace.path))
+        XCTAssertNil(WorkspaceFile.resolveOnDisk(relativePath: "outputs/cfg.json", within: workspace.path))
+        XCTAssertNil(WorkspaceFile.resolveOnDisk(relativePath: "outputs/page.txt", within: workspace.path))
+        XCTAssertNil(WorkspaceFile.resolveOnDisk(relativePath: "outputs/tool.txt", within: workspace.path))
+        XCTAssertNil(WorkspaceFile.resolveOnDisk(relativePath: "outputs/wrongkind.txt", within: workspace.path))
+    }
+
+    func testReferencesInPathologicalInputFinishesInLinearTime() {
+        let inputs = [
+            String(repeating: "[", count: 25_000),
+            String(repeating: "[", count: 25_000) + "]",
+            String(repeating: "` a `` b ", count: 3_000),
+        ]
+        for input in inputs {
+            let start = DispatchTime.now().uptimeNanoseconds
+            let refs = WorkspaceFile.references(in: input)
+            let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000_000
+            XCTAssertTrue(refs.isEmpty)
+            XCTAssertLessThan(elapsed, 0.5)
+        }
     }
 }

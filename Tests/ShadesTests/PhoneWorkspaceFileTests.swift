@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 @testable import Shades
 import ShadesContext
 import ShadesCore
@@ -244,5 +245,97 @@ final class PhoneWorkspaceFileTests: XCTestCase {
         let sharedText = try await web.evaluateJavaScript("window.__shared.text") as? String
         XCTAssertEqual(sharedType, "application/pdf")
         XCTAssertEqual(sharedText, "%PDF-1.4\nreport")
+    }
+
+    func testPhoneDownloadPreservesAllowedExtensionOnLongFilename() async throws {
+        let longName = String(repeating: "b", count: 175) + ".html.txt"
+        let server = PhoneServer()
+        server.respond = { _ in
+            .download(status: 200, type: "text/plain; charset=utf-8", body: Data("hello".utf8), filename: longName, kind: .text)
+        }
+        let port = try await server.start(port: 0)
+        defer { server.stop() }
+
+        let url = URL(string: "http://127.0.0.1:\(port)/workspace-file")!
+        let (_, response) = try await URLSession.shared.data(from: url)
+        let http = try XCTUnwrap(response as? HTTPURLResponse)
+        let disposition = try XCTUnwrap(http.value(forHTTPHeaderField: "Content-Disposition"))
+        XCTAssertTrue(disposition.hasSuffix(".txt\""), "got \(disposition)")
+    }
+
+    func testAsyncDownloadSurvivesPastRequestTimeout() async throws {
+        let bodySize = 8 * 1024 * 1024
+        let payload = Data(repeating: 0x41, count: bodySize)
+        let server = PhoneServer(requestTimeout: 0.15, fileTimeout: 10)
+        server.respond = { request in
+            if request.path == "/workspace-file" {
+                return .async {
+                    .download(status: 200, type: "application/pdf", body: payload, filename: "big.pdf", kind: .pdf)
+                }
+            }
+            return .status(404)
+        }
+        let port = try await server.start(port: 0)
+        defer { server.stop() }
+
+        let downloadSock = try Self.connectLoopback(port: port, recvBuffer: 4096)
+        defer { close(downloadSock) }
+        try Self.writeAll("GET /workspace-file HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", to: downloadSock)
+
+        let timerProbeSock = try Self.connectLoopback(port: port, recvBuffer: 4096)
+        defer { close(timerProbeSock) }
+        try Self.writeAll("GET /incomplete", to: timerProbeSock)
+
+        let probeClosed = await Task.detached { () -> Bool in
+            var byte: UInt8 = 0
+            return Darwin.recv(timerProbeSock, &byte, 1, 0) == 0
+        }.value
+        XCTAssertTrue(probeClosed)
+
+        let totalRead = await Task.detached { () -> Int in
+            var total = 0
+            var chunk = [UInt8](repeating: 0, count: 65_536)
+            while true {
+                let n = Darwin.recv(downloadSock, &chunk, chunk.count, 0)
+                if n <= 0 { break }
+                total += n
+            }
+            return total
+        }.value
+        XCTAssertGreaterThanOrEqual(totalRead, bodySize)
+    }
+
+    private nonisolated static func connectLoopback(port: UInt16, recvBuffer: Int32) throws -> Int32 {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw POSIXError(.EBADF) }
+        var rcv = recvBuffer
+        _ = setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcv, socklen_t(MemoryLayout<Int32>.size))
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        let rc = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard rc == 0 else {
+            close(fd)
+            throw POSIXError(.ECONNREFUSED)
+        }
+        return fd
+    }
+
+    private nonisolated static func writeAll(_ text: String, to fd: Int32) throws {
+        let bytes = Array(text.utf8)
+        var written = 0
+        while written < bytes.count {
+            let n = bytes.withUnsafeBytes { ptr in
+                Darwin.send(fd, ptr.baseAddress!.advanced(by: written), bytes.count - written, 0)
+            }
+            guard n > 0 else { throw POSIXError(.EPIPE) }
+            written += n
+        }
     }
 }

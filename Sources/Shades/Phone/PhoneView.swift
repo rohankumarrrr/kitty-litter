@@ -554,7 +554,7 @@ struct PhoneView: Encodable, Equatable {
                 WorkspaceFileItem(
                     thread: message.threadID,
                     path: file.path,
-                    name: file.name,
+                    name: WorkspaceFile.safeAttachmentName(file.name, kind: file.kind),
                     kind: file.kind.label,
                     folder: file.folder,
                     mime: file.kind.mediaType

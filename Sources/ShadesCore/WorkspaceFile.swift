@@ -152,20 +152,33 @@ public enum WorkspaceFile {
         return true
     }
 
-    public static func safeAttachmentName(_ name: String) -> String {
-        let filtered = name.unicodeScalars.map { scalar -> Character in
+    public static func safeAttachmentName(_ name: String, kind: WorkspaceFileKind) -> String {
+        let ext = kind.fileExtension
+        let stripped: String
+        if let dot = name.lastIndex(of: "."), dot > name.startIndex {
+            let suffix = String(name[name.index(after: dot)...])
+            stripped = WorkspaceFileKind(fileExtension: suffix) == kind ? String(name[..<dot]) : name
+        } else {
+            stripped = name
+        }
+        let filtered = stripped.unicodeScalars.map { scalar -> Character in
             let v = scalar.value
             if v >= 0x20 && v < 0x7f && scalar != "\"" && scalar != "\\" && scalar != "/" && scalar != ";" {
                 return Character(scalar)
             }
             return "_"
         }
-        let cleaned = String(filtered).trimmingCharacters(in: .whitespaces)
-        return cleaned.isEmpty ? "file" : String(cleaned.prefix(180))
+        var stem = String(filtered).trimmingCharacters(in: .whitespaces)
+        while stem.hasPrefix(".") { stem.removeFirst() }
+        let maxStem = max(1, 180 - 1 - ext.count)
+        if stem.count > maxStem { stem = String(stem.prefix(maxStem)) }
+        stem = stem.trimmingCharacters(in: .whitespaces)
+        if stem.isEmpty { stem = "file" }
+        return "\(stem).\(ext)"
     }
 
     public static func resolveOnDisk(relativePath: String, within root: String) -> URL? {
-        guard validate(relativePath) != nil, !root.isEmpty else { return nil }
+        guard let requested = validate(relativePath), !root.isEmpty else { return nil }
         guard let canonicalRoot = realPath(root) else { return nil }
         var rootIsDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: canonicalRoot, isDirectory: &rootIsDir), rootIsDir.boolValue else { return nil }
@@ -173,6 +186,8 @@ public enum WorkspaceFile {
         guard let canonicalCandidate = realPath(rawCandidate) else { return nil }
         let rootPrefix = canonicalRoot.hasSuffix("/") ? canonicalRoot : canonicalRoot + "/"
         guard canonicalCandidate.hasPrefix(rootPrefix) else { return nil }
+        let canonicalRelative = String(canonicalCandidate.dropFirst(rootPrefix.count))
+        guard let resolved = validate(canonicalRelative), resolved.kind == requested.kind else { return nil }
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: canonicalCandidate, isDirectory: &isDir), !isDir.boolValue else { return nil }
         let candidateURL = URL(fileURLWithPath: canonicalCandidate)
@@ -230,17 +245,19 @@ public enum WorkspaceFile {
                 continue
             }
             let isImage = index > text.startIndex && text[text.index(before: index)] == "!"
-            guard let closeBracket = findClosing("]", in: text, from: text.index(after: index)) else {
-                index = text.index(after: index)
+            let bracketScan = findClosing("]", in: text, from: text.index(after: index))
+            guard let closeBracket = bracketScan.match else {
+                index = bracketScan.nextLine
                 continue
             }
             let afterBracket = text.index(after: closeBracket)
             guard afterBracket < text.endIndex, text[afterBracket] == "(" else {
-                index = text.index(after: index)
+                index = afterBracket
                 continue
             }
-            guard let closeParen = findClosing(")", in: text, from: text.index(after: afterBracket)) else {
-                index = text.index(after: index)
+            let parenScan = findClosing(")", in: text, from: text.index(after: afterBracket))
+            guard let closeParen = parenScan.match else {
+                index = parenScan.nextLine
                 continue
             }
             if !isImage {
@@ -269,61 +286,69 @@ public enum WorkspaceFile {
     }
 
     private static func collectInlineCode(in text: String, into results: inout [(position: String.Index, ref: WorkspaceFileRef)]) {
+        struct Run {
+            var start: String.Index
+            var end: String.Index
+            var count: Int
+        }
+        var runs: [Run] = []
+        var byCount: [Int: [Int]] = [:]
         var index = text.startIndex
         while index < text.endIndex {
-            guard text[index] == "`" else {
-                index = text.index(after: index)
-                continue
-            }
-            var endTicks = index
-            while endTicks < text.endIndex && text[endTicks] == "`" {
-                endTicks = text.index(after: endTicks)
-            }
-            let tickCount = text.distance(from: index, to: endTicks)
-            var search = endTicks
-            var closeStart: String.Index?
-            while search < text.endIndex {
-                if text[search] == "`" {
-                    var runEnd = search
-                    while runEnd < text.endIndex && text[runEnd] == "`" {
-                        runEnd = text.index(after: runEnd)
-                    }
-                    if text.distance(from: search, to: runEnd) == tickCount {
-                        closeStart = search
-                        break
-                    }
-                    search = runEnd
-                } else {
-                    search = text.index(after: search)
+            if text[index] == "`" {
+                var end = index
+                var count = 0
+                while end < text.endIndex && text[end] == "`" {
+                    end = text.index(after: end)
+                    count += 1
                 }
+                let runIndex = runs.count
+                runs.append(Run(start: index, end: end, count: count))
+                byCount[count, default: []].append(runIndex)
+                index = end
+            } else {
+                index = text.index(after: index)
             }
-            guard let close = closeStart else {
-                index = endTicks
+        }
+        var cursor: [Int: Int] = [:]
+        var runIndex = 0
+        while runIndex < runs.count {
+            let open = runs[runIndex]
+            let list = byCount[open.count] ?? []
+            var pos = cursor[open.count] ?? 0
+            while pos < list.count && list[pos] <= runIndex {
+                pos += 1
+            }
+            cursor[open.count] = pos
+            guard pos < list.count else {
+                runIndex += 1
                 continue
             }
-            let inner = String(text[endTicks..<close]).trimmingCharacters(in: .whitespaces)
+            let closeRunIndex = list[pos]
+            let close = runs[closeRunIndex]
+            let inner = String(text[open.end..<close.start]).trimmingCharacters(in: .whitespaces)
             if !inner.isEmpty,
                !inner.contains(where: \.isWhitespace),
                let ref = validate(inner) {
-                results.append((index, ref))
+                results.append((open.start, ref))
             }
-            index = text.index(close, offsetBy: tickCount)
+            runIndex = closeRunIndex + 1
         }
     }
 
-    private static func findClosing(_ closing: Character, in text: String, from start: String.Index) -> String.Index? {
+    private static func findClosing(_ closing: Character, in text: String, from start: String.Index) -> (match: String.Index?, nextLine: String.Index) {
         var index = start
         while index < text.endIndex {
             let ch = text[index]
-            if ch == "\n" { return nil }
+            if ch == "\n" { return (nil, text.index(after: index)) }
             if ch == "\\" {
                 let next = text.index(after: index)
                 index = next < text.endIndex ? text.index(after: next) : next
                 continue
             }
-            if ch == closing { return index }
+            if ch == closing { return (index, text.index(after: index)) }
             index = text.index(after: index)
         }
-        return nil
+        return (nil, text.endIndex)
     }
 }

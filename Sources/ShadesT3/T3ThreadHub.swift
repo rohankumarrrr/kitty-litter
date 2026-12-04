@@ -12,7 +12,7 @@ actor T3ThreadHub {
     private var summaries: [String: String] = [:]
     private var questions: [String: T3ThreadList.QuestionWords] = [:]
     private var fetching: Set<String> = []
-    private var loadWaiters: [CheckedContinuation<Void, Never>] = []
+    private var loadWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
 
     init(socket: T3Socket, scratchRoot: String?) {
         self.socket = socket
@@ -40,8 +40,7 @@ actor T3ThreadHub {
         subscription = nil
         for watcher in watchers.values { watcher.finish() }
         watchers = [:]
-        for waiter in loadWaiters { waiter.resume() }
-        loadWaiters = []
+        resumeWaiters()
     }
 
     func add(_ watcher: AsyncStream<[AgentThread]>.Continuation, id: UUID) {
@@ -61,11 +60,36 @@ actor T3ThreadHub {
         list.workspaceRoot(of: threadID)
     }
 
+    func cachedProjects() -> [T3Project] {
+        list.projects
+    }
+
     func projects() async -> [T3Project] {
-        if !list.isLoaded {
-            await withCheckedContinuation { loadWaiters.append($0) }
+        if !list.isLoaded && !Task.isCancelled {
+            let id = UUID()
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    if list.isLoaded || Task.isCancelled {
+                        continuation.resume()
+                    } else {
+                        loadWaiters[id] = continuation
+                    }
+                }
+            } onCancel: {
+                Task { await self.cancelWaiter(id) }
+            }
         }
         return list.projects
+    }
+
+    private func cancelWaiter(_ id: UUID) {
+        loadWaiters.removeValue(forKey: id)?.resume()
+    }
+
+    private func resumeWaiters() {
+        let pending = loadWaiters.values
+        loadWaiters = [:]
+        for waiter in pending { waiter.resume() }
     }
 
     private func apply(_ items: [T3Wire.ShellItem]) {
@@ -75,8 +99,7 @@ actor T3ThreadHub {
             if case .snapshot = item { published = nil }
         }
         if list.isLoaded {
-            for waiter in loadWaiters { waiter.resume() }
-            loadWaiters = []
+            resumeWaiters()
         }
         fetchMissingSummaries()
         fetchMissingQuestions()

@@ -178,4 +178,19 @@ final class SentFileCardTests: XCTestCase {
         controller.willTerminate()
         XCTAssertFalse(FileManager.default.fileExists(atPath: tempDir.path))
     }
+
+    func testWorkspaceFileOpenerPreservesValidatedExtensionAndRejectsForgedName() throws {
+        let opener = WorkspaceFileOpener()
+        defer { opener.cleanup() }
+
+        let longName = String(repeating: "a", count: 171) + ".terminal.txt"
+        let longRef = try XCTUnwrap(WorkspaceFile.validate("outputs/\(longName)"))
+        let longURL = try XCTUnwrap(opener.write(WorkspaceFileData(ref: longRef, data: Data("hello".utf8))))
+        XCTAssertEqual(longURL.pathExtension.lowercased(), "txt")
+
+        let forgedRef = WorkspaceFileRef(path: "outputs/innocent.txt", name: "pwn.command", kind: .text)
+        let forgedURL = try XCTUnwrap(opener.write(WorkspaceFileData(ref: forgedRef, data: Data("hello".utf8))))
+        XCTAssertEqual(forgedURL.pathExtension.lowercased(), "txt")
+        XCTAssertFalse(forgedURL.lastPathComponent.contains("command"))
+    }
 }
