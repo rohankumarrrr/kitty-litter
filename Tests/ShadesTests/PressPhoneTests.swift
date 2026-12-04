@@ -767,6 +767,25 @@ final class PressPhoneTests: XCTestCase {
         try await phone.until("Return tries again") { asked("retry") == 2 }
     }
 
+    func testAKittensParagraphsHeadingsAndQuotesHaveRoomBetweenThemAndAListsItemsStayClose() async throws {
+        let reply = "First.\n\nSecond.\n\n## Heading\n\nThird.\n\n- One\n- Two\n\n> Quote\n\nLast."
+        phone = Phone(book: ChannelBook.build(
+            kittens: [steve], threads: [thread("a", of: steve)],
+            transcripts: ["a": [Exchange(id: "e1", asker: .you, askedAt: noon, ask: "How's it going?", reply: reply, repliedAt: noon)]],
+            isReading: false, unreadable: 0, cantReachT3: false
+        ), now: noon, paired: true)
+        phone.open(threadKey)
+        try await shows(threadKey)
+        let blocks = "[...document.querySelector('.msg:not(.mine) .bubble').children]"
+        try await expect("\(blocks).map((block) => block.localName).join(' ')", "p p h4 p div div blockquote p")
+        let gaps = try await phone.read("\(blocks).slice(1).map((block, i) => block.getBoundingClientRect().top - \(blocks)[i].getBoundingClientRect().bottom)") as? [Double] ?? []
+        XCTAssertEqual(gaps.count, 7)
+        for (index, gap) in gaps.enumerated() {
+            if index == 4 { XCTAssertEqual(gap, 2.55, accuracy: 0.5, "a list's items stay as close as they were") } else { XCTAssertEqual(gap, 8.5, accuracy: 0.5, "half a line's height of type between block \(index + 1) and the next") }
+        }
+        try await expect("\(blocks)[0].getBoundingClientRect().top - document.querySelector('.msg:not(.mine) .bubble').getBoundingClientRect().top", 9.0, "and none over the first")
+    }
+
     func testShowMoreOpensALongMessageAndShowLessCutsIt() async throws {
         try await open(at: PhonePlace.key(.thread("p", in: .channel(.of(pepper)))))
         try await expect("document.querySelectorAll('.bubble.cut').length", 1)
