@@ -140,7 +140,7 @@ final class DoNotDisturbTests: XCTestCase {
     func testAFinishedNotificationWaitsAndIsntSentLate() async {
         kittens = [clawde, steve]
         var settings = controller.settings
-        settings.notifyFinished = true
+        settings.notifyFinished = .on
         controller.apply(settings)
         quiet()
         await finish(work("c", title: "Clawde: Fix login", folder: clawde.folder), report: "Merged.", sorted: "SHIPPED: The fix is live.")

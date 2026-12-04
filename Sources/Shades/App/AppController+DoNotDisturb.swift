@@ -27,6 +27,7 @@ extension AppController {
         stage.catDoNotDisturb(settings.doNotDisturb)
         if settings.doNotDisturb {
             putAway()
+            dropDisallowedPhonePushes()
             catchingUp = false
         } else {
             catchingUp = settings.lockdown == nil && !awayNow.isEmpty
@@ -56,6 +57,10 @@ extension AppController {
         inboxNudge = false
         nudgeOnClose = false
         if !approvals.isEmpty { approvalsHidden = true }
+    }
+
+    func keepMissedForLater(_ missed: Missed) {
+        keepForLater(missed)
     }
 
     private func keepForLater(_ missed: Missed) {

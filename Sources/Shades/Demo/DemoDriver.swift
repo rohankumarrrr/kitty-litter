@@ -667,7 +667,11 @@ final class DemoDriver {
             controller.showInMessages(rest.isEmpty ? "demo-tidy" : rest)
         case "notify-finished":
             var settings = controller.settings
-            settings.notifyFinished = rest != "off"
+            settings.notifyFinished = switch rest {
+            case "off": .off
+            case "away", "whenAway", "when-away": .whenAway
+            default: .on
+            }
             controller.apply(settings)
         case "notifications":
             let words = rest.split(separator: " ").map(String.init)

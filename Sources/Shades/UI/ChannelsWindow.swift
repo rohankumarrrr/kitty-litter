@@ -459,6 +459,7 @@ final class ChannelsWindow: NSObject, NSWindowDelegate {
     let window: NSWindow = NeverInFront.isKept ? ChannelsPanel() : ChannelsMainWindow()
     let view = ChannelsView(frame: NSRect(origin: .zero, size: ChannelsWindow.size))
     var onClose: (() -> Void)?
+    var onBecomeFront: (() -> Void)?
 
     private(set) var isOpen = false
     private let isRemembered: Bool
@@ -476,9 +477,11 @@ final class ChannelsWindow: NSObject, NSWindowDelegate {
         view.onChooseSidebarWidth = { defaults?.set($0.map(Double.init), forKey: Self.sidebarWidthKey) }
         view.isSidebarHidden = defaults?.bool(forKey: Self.sidebarHiddenKey) ?? false
         view.onHideSidebar = { defaults?.set($0, forKey: Self.sidebarHiddenKey) }
+        NotificationCenter.default.addObserver(self, selector: #selector(appBecameActive), name: NSApplication.didBecomeActiveNotification, object: nil)
     }
 
     func show(_ book: ChannelBook, centeredIn visible: NSRect) {
+        isOpen = true
         update(book)
         view.refreshPriorities()
         if !isPlaced {
@@ -491,7 +494,6 @@ final class ChannelsWindow: NSObject, NSWindowDelegate {
             }
             if isRemembered { window.setFrameAutosaveName(Self.frameName) }
         }
-        isOpen = true
         if NSApplication.shared.activationPolicy() == .regular {
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
@@ -548,6 +550,10 @@ final class ChannelsWindow: NSObject, NSWindowDelegate {
         )
     }
 
+    func windowDidBecomeKey(_ notification: Notification) {
+        onBecomeFront?()
+    }
+
     func windowWillClose(_ notification: Notification) {
         isOpen = false
         clock?.invalidate()
@@ -558,6 +564,10 @@ final class ChannelsWindow: NSObject, NSWindowDelegate {
 
     func windowDidChangeOcclusionState(_ notification: Notification) {
         updateTimer()
+    }
+
+    @objc private func appBecameActive() {
+        if window.isKeyWindow { onBecomeFront?() }
     }
 
     private func updateTimer() {

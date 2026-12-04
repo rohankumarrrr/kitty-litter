@@ -60,7 +60,7 @@ extension AppController {
         inbox.follow(latestThreads, at: now())
         keepInbox()
         inboxChanged()
-        if owed, lines.decision == nil, !thread.turnEnded { notifyFinished(thread, by: kitten(of: thread)) }
+        if owed, lines.decision == nil, !thread.turnEnded { await notifyFinished(thread, by: kitten(of: thread)) }
         if !failed, !hasCards, readable?.contains(where: { !$0.isWhitespace }) == true, let decision = sorted?.decision,
            let row = inbox.entries.last(where: { $0.threadID == thread.id && $0.kind == .decision && !$0.isStanding }) {
             readDecision(row.id, decision: decision, report: report, of: thread)
@@ -159,25 +159,34 @@ extension AppController {
         case .open(let threadID):
             openThread(threadID)
         case .done(let id):
+            dropPhonePush(alertID: id)
             inbox.remove(id, because: .done, at: now())
             keepInbox()
             inboxChanged()
         case .ignore(let id):
+            dropPhonePush(alertID: id)
             inbox.remove(id, because: .ignored, at: now())
             keepInbox()
             inboxChanged()
         case .clear(let kind):
+            if kind == .decision {
+                let ids = Set(inbox.entries.filter { $0.kind == .decision }.map(\.id))
+                if !phonePushHold.drop(where: { ids.contains($0.alert.id) }).isEmpty { schedulePhonePushFlush() }
+            }
             inbox.clear(kind, at: now())
             keepInbox()
             inboxChanged()
         case .allow(let id):
+            dropPhonePush(alertID: id)
             allow(id)
         case .deny(let id):
+            dropPhonePush(alertID: id)
             deny(id)
         }
     }
 
     func reply(_ words: String, toThread threadID: String, marking report: String? = nil, echoID: String, behavior: FollowUpBehavior) {
+        dropPhonePush(threadID: threadID)
         let text = Prompts.forwarded(words: words, snapshot: nil, screenshotPath: nil, screenLeftOut: false)
         let own = inbox.entries.filter { $0.threadID == threadID && !$0.isStanding }
         let entryID = (own.first { $0.id == report } ?? own.last(where: \.needsYou) ?? own.last)?.id

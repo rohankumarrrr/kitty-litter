@@ -42,6 +42,7 @@ extension AppController {
     }
 
     func showInMessages(_ threadID: String) {
+        dropPhonePush(threadID: threadID)
         guard settings.openInMessages, let home = messagesHome(ofThread: threadID) else { return openThread(threadID) }
         if notices.first?.threadID == threadID, notices.first?.questionID == nil { notices.removeFirst() }
         if line?.threadID == threadID { line = nil }
@@ -114,6 +115,11 @@ extension AppController {
         return waiting
     }
 
+    func macSaw(_ selection: ChannelSelection, keepingUnread kept: Set<String>) {
+        guard NeverInFront.isKept || isAtMac() else { return }
+        messagesAction(.seen(selection, keepingUnread: kept))
+    }
+
     func messagesAction(_ action: MessagesAction) {
         switch action {
         case .send(let words, let target, let channel, let alsoSent, let files, let alternate):
@@ -133,8 +139,10 @@ extension AppController {
         case .seen(let selection, let kept):
             if selection.place == .activity, !away.isEmpty { awaySeen = true }
             channels.lookingAt = selection
+            dropPhonePushesSeen(in: selection, keepingUnread: kept)
             markRead(channels.threads(in: selection).filter { !kept.contains($0.id) })
         case .markRead(let threads):
+            for id in threads { dropPhonePush(threadID: id) }
             markRead(threads.compactMap(channels.listed))
         case .markUnread(let thread, let message):
             inbox.markUnread(thread, from: message, of: channels.messages(in: thread).map(\.id))
@@ -223,6 +231,7 @@ extension AppController {
                 self?.channels.failed(echoID, because: CatWords.cantTakeFiles(kitten.name))
             })
         case .thread(let id, let title, let report):
+            dropPhonePush(threadID: id)
             echo(threadID: id, title: title, isReply: true)
             let behavior = alternate ? settings.followUpBehavior.other : settings.followUpBehavior
             guard let snapshot else { return reply(words, toThread: id, marking: report, echoID: echoID, behavior: behavior) }
@@ -449,6 +458,7 @@ extension AppController {
     }
 
     func answer(_ question: AgentQuestion, with answers: [[String]]) {
+        dropPhonePush(alertID: question.id)
         answeredQuestions.insert(question.id)
         channels.refresh()
         Task { [backend] in

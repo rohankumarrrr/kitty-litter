@@ -70,6 +70,7 @@ extension AppController {
             keepInbox()
             inboxChanged()
         }
+        reconcilePhonePushes(with: threads)
         fileOwedReports()
         raiseWhatNobodyTookUp()
         retireStaleChanges()
@@ -143,6 +144,7 @@ extension AppController {
     }
 
     func answer(_ request: ApprovalRequest, _ decision: ApprovalDecision) {
+        dropPhonePush(alertID: request.id)
         let hadApprovals = !approvals.isEmpty
         approvals.answer(request.id)
         approvalsChanged(hadApprovals: hadApprovals)
@@ -159,6 +161,7 @@ extension AppController {
     }
 
     func ignore(_ request: ApprovalRequest) {
+        dropPhonePush(alertID: request.id)
         let hadApprovals = !approvals.isEmpty
         approvals.answer(request.id)
         approvalsChanged(hadApprovals: hadApprovals)

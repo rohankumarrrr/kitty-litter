@@ -20,7 +20,7 @@ final class ChannelNotificationsTests: XCTestCase {
         backend = FakeBackend()
         var settings = Settings()
         settings.quickMode = .approvalRequired
-        settings.notifyFinished = true
+        settings.notifyFinished = .on
         controller = AppController(
             dependencies: AppDependencies(
                 backend: backend,

@@ -111,16 +111,17 @@ extension AppController {
     }
 
     private func say(_ report: String?, of thread: AgentThread, by kitten: Kitten?, sorted: SortedReport?) async {
-        guard mayPopUp(.thread(thread.id)) else { return }
         let failed = thread.status == .failed
-        let words = await words(for: report, of: thread, failed: failed, sorted: sorted)
-        post(
-            caption: failed ? CatWords.failedCaption(thread) : CatWords.finishedCaption(thread, kitten: kitten),
-            text: words,
-            threadID: thread.id,
-            unasked: true
-        )
-        if !failed, sorted?.decision == nil { notifyFinished(thread, by: kitten) }
+        if mayPopUp(.thread(thread.id)) {
+            let words = await words(for: report, of: thread, failed: failed, sorted: sorted)
+            post(
+                caption: failed ? CatWords.failedCaption(thread) : CatWords.finishedCaption(thread, kitten: kitten),
+                text: words,
+                threadID: thread.id,
+                unasked: true
+            )
+        }
+        if !failed, sorted?.decision == nil { await notifyFinished(thread, by: kitten) }
     }
 
     private func passOn(_ earlier: [EndedRun], unlessHeardBy listener: ReportAudience?, of thread: AgentThread) async -> (together: [EndedRun], missed: Bool) {

@@ -33,6 +33,9 @@ struct AppDependencies {
     var servePhone: (UInt16) async throws -> String = { _ in throw TailscaleServe.Problem(errorDescription: "Tailscale isn't set up here.") }
     var stopServingPhone: () async -> Void = {}
     var sendPush: (URLRequest) async -> Int? = { _ in nil }
+    var isAtMac: () -> Bool = { false }
+    var phonePushHold = PhonePushHold()
+    var savePhonePushHold: (PhonePushHold) -> Void = { _ in }
     var recentFiles: @Sendable () -> [URL] = { [] }
     var webPicture: @Sendable (URL) async -> Data? = { _ in nil }
 }

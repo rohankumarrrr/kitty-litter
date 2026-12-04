@@ -48,14 +48,21 @@ final class SettingsTests: XCTestCase {
         XCTAssertTrue(old.openInMessages)
         XCTAssertNil(old.messagesFont, "the system's font")
         XCTAssertEqual(old.followUpBehavior, .steer, "as T3 Code's composer does")
+        XCTAssertEqual(old.notifyFinished, .off)
         XCTAssertNil(old.lockdown)
         XCTAssertNil(old.server)
+
+        let legacyOn = try JSONDecoder().decode(Settings.self, from: Data(#"{"notifyFinished": true}"#.utf8))
+        XCTAssertEqual(legacyOn.notifyFinished, .on)
+        let legacyOff = try JSONDecoder().decode(Settings.self, from: Data(#"{"notifyFinished": false}"#.utf8))
+        XCTAssertEqual(legacyOff.notifyFinished, .off)
 
         var changed = Settings()
         changed.textSize = .larger
         changed.openInMessages = false
         changed.messagesFont = "Georgia"
         changed.followUpBehavior = .queue
+        changed.notifyFinished = .whenAway
         changed.lockdown = Lockdown(kitten: "/k/steve", thread: "t")
         changed.server = Server(address: URL(string: "https://box.example.ts.net")!, environmentID: "e-1", signInHost: "box")
         let read = try JSONDecoder().decode(Settings.self, from: JSONEncoder().encode(changed))
@@ -366,7 +373,7 @@ final class SettingsTests: XCTestCase {
         }
         XCTAssertEqual(menus, [
             "Front door mode: Auto", "Frontier mode: Full access", "Hold to talk: Right Option", "Hold to dictate: fn",
-            "Shades: Everything", "Steve Pawsniak: Everything", "Font: SF Pro",
+            "When a session finishes: Off", "Shades: Everything", "Steve Pawsniak: Everything", "Font: SF Pro",
         ])
     }
 

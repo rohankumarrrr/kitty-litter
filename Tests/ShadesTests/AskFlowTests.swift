@@ -32,7 +32,7 @@ final class AskFlowTests: XCTestCase {
         stage = FakeStage(log: Log())
         var settings = Settings()
         settings.quickModel = ModelChoice(provider: "claudeAgent", model: "claude-haiku-5-5", effort: "medium")
-        settings.notifyFinished = true
+        settings.notifyFinished = .on
         controller = AppController(
             dependencies: AppDependencies(
                 backend: backend,

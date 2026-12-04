@@ -41,6 +41,8 @@ final class AppController {
     let servePhone: (UInt16) async throws -> String
     let stopServingPhone: () async -> Void
     let sendPush: (URLRequest) async -> Int?
+    let isAtMac: () -> Bool
+    let savePhonePushHold: (PhonePushHold) -> Void
     let recentFiles: @Sendable () -> [URL]
     let stage: CatStage
     let now: () -> Date
@@ -164,6 +166,13 @@ final class AppController {
     var threadListArrived = false
     var notified: Set<String> = []
     var showing: Set<String> = []
+    var phonePushHold: PhonePushHold {
+        didSet {
+            if phonePushHold.kept != oldValue.kept { savePhonePushHold(phonePushHold) }
+        }
+    }
+    var phonePushDelay: TimeInterval = PhonePushHold.defaultDelay
+    var phonePushTask: Task<Void, Never>?
     var phone: PhoneLink?
     var phoneAddress: String?
     var phoneListening: UInt16?
@@ -259,6 +268,9 @@ final class AppController {
         servePhone = dependencies.servePhone
         stopServingPhone = dependencies.stopServingPhone
         sendPush = dependencies.sendPush
+        isAtMac = dependencies.isAtMac
+        phonePushHold = dependencies.phonePushHold
+        savePhonePushHold = dependencies.savePhonePushHold
         recentFiles = dependencies.recentFiles
         self.stage = stage
         self.now = now
@@ -459,6 +471,7 @@ final class AppController {
     }
 
     func openThread(_ threadID: String) {
+        dropPhonePush(threadID: threadID)
         Task {
             do { try await backend.open(threadID: threadID) } catch { say(CatWords.problem(error, while: .agents)) }
         }
@@ -489,6 +502,7 @@ final class AppController {
         let lockdownChanged = updated.lockdown?.kitten != settings.lockdown?.kitten
         let textChanged = updated.textSize != settings.textSize || updated.messagesFont != settings.messagesFont
         let openChanged = updated.openInMessages != settings.openInMessages
+        let notifyChanged = updated.notifyFinished != settings.notifyFinished || updated.channelNotifications != settings.channelNotifications
         settings = updated
         saveSettings(updated)
         updateVocabulary(watch.threads)
@@ -502,6 +516,7 @@ final class AppController {
         }
         if quietChanged { doNotDisturbChanged() }
         if lockdownChanged { self.lockdownChanged() }
+        if notifyChanged { dropDisallowedPhonePushes() }
         if textChanged {
             stage.showText(size: updated.textSize, font: updated.messagesFont)
             phone?.textSize = updated.textSize

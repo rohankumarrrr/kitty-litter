@@ -61,6 +61,7 @@ extension AppController {
     }
 
     func stopPhone() {
+        clearWaitingPhonePushes()
         phoneAddress = nil
         phoneListening = nil
         onTailscale { [stopServingPhone] in await stopServingPhone() }

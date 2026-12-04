@@ -201,7 +201,7 @@ final class WorkingOnTests: XCTestCase {
         let stage = FakeStage(log: Log())
         var settings = Settings()
         settings.privateFolders = PrivateFolders([])
-        settings.notifyFinished = true
+        settings.notifyFinished = .on
         let controller = AppController(
             dependencies: AppDependencies(
                 backend: backend, context: FakeContext(log: Log()), voice: FakeVoice(), inserter: FakeInserter(), keys: FakeKeys(), settings: settings, saveSettings: { _ in },
