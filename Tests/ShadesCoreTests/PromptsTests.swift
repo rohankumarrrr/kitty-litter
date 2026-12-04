@@ -300,6 +300,11 @@ final class PromptsTests: XCTestCase {
     func testFindsTheThreadAReportPointsTo() {
         XCTAssertEqual(ReportDigest.linkedThreadID(in: "It went to <t3-thread://v2/env/mcp:launch:abc>, in a worktree."), "mcp:launch:abc")
         XCTAssertNil(ReportDigest.linkedThreadID(in: "Nothing to see at https://example.com"))
+        XCTAssertEqual(
+            ReportDigest.linkedThreadIDs(in: "Started <t3-thread://v2/env/worker-1>, <t3-thread://v2/env/worker-2>, and again <t3-thread://v2/env/worker-1>."),
+            ["worker-1", "worker-2"]
+        )
+        XCTAssertEqual(ReportDigest.linkedThreadIDs(in: "Nothing to see at https://example.com"), [])
     }
 
     func testAReportCantCloseItsOwnBlock() {

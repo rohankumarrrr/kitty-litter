@@ -67,7 +67,7 @@ extension AppController {
         }
     }
 
-    private func onlyPassedOn(_ sorted: SortedReport?, report: String?, of thread: AgentThread) -> Bool {
+    func onlyPassedOn(_ sorted: SortedReport?, report: String?, of thread: AgentThread) -> Bool {
         if inbox.wasCorrected(thread.id) { return false }
         guard let sorted else {
             return dispatchers.contains(thread.id) && report.map(ReportDigest.isOneSentence) == true && report?.contains("?") == false

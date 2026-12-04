@@ -30,9 +30,18 @@ public enum ReportDigest {
         return String(kept.prefix(cutLimit)).trimmingCharacters(in: .whitespaces) + "…"
     }
 
+    public static func linkedThreadIDs(in report: String) -> [String] {
+        var seen: Set<String> = []
+        var ids: [String] = []
+        for match in report.matches(of: #/t3-thread://v2/[^/\s>]+/([^>\s)]+)/#) {
+            let id = String(match.1)
+            if seen.insert(id).inserted { ids.append(id) }
+        }
+        return ids
+    }
+
     public static func linkedThreadID(in report: String) -> String? {
-        guard let match = report.firstMatch(of: #/t3-thread://v2/[^/\s>]+/([^>\s)]+)/#) else { return nil }
-        return String(match.1)
+        linkedThreadIDs(in: report).first
     }
 
     private static func withoutMarks(_ line: String) -> String {
