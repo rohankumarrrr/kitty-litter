@@ -923,14 +923,23 @@ extension PhoneTests {
         let rules = try Self.rules()
         XCTAssertTrue(rules.contains { $0.selector == "button" && $0.body.contains("min-width: 44px; min-height: 44px") })
         let drawnSmaller = rules.filter { $0.body.range(of: "min-height: ([1-9]|[1-3][0-9]|4[0-3])px", options: .regularExpression) != nil }
-        XCTAssertEqual(drawnSmaller.map(\.selector), [".reactions button", ".steps"])
+        XCTAssertEqual(drawnSmaller.map(\.selector), [".reactions button", ".steps", "#alsolabel", ".card .pair button", "#words"])
         XCTAssertTrue(rules.contains { $0.selector == ".reactions button::after" && $0.body.contains("inset: -6px 0") })
         XCTAssertTrue(rules.contains { $0.selector == ".steps::after" && $0.body.contains("inset: -10px 0") })
+        XCTAssertTrue(rules.contains { $0.selector == "#alsolabel::after" && $0.body.contains("inset: -6px 0") })
+        XCTAssertTrue(rules.contains { $0.selector == ".card .pair button::after" && $0.body.contains("inset: -2px 0") })
+        XCTAssertTrue(rules.contains { $0.selector == ".round::after" && $0.body.contains("inset: -8px") })
+        XCTAssertTrue(rules.contains { $0.selector == ".attachment button::after" && $0.body.contains("inset: -10px") })
+        XCTAssertTrue(rules.contains { $0.selector == ".capsule::after" && $0.body.contains("inset: -6px 0") })
     }
 
     func testNothingThePageSaysIsSeeThrough() throws {
         for rule in try Self.rules() where rule.body.contains("opacity:") {
-            XCTAssertTrue(rule.selector.hasSuffix(" .cat") || rule.selector.contains(":disabled") || rule.selector.contains(".away"), rule.selector)
+            let parts = rule.selector.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            XCTAssertTrue(parts.allSatisfy {
+                $0.hasSuffix(" .cat") || $0.contains(":disabled") || $0.contains(":active") || $0.contains(".away")
+                    || $0.contains("::backdrop") || $0 == ".swipe .act"
+            }, rule.selector)
         }
     }
 

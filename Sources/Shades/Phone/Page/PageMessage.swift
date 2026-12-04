@@ -52,6 +52,8 @@ enum PageMessage {
         .reactions button { position: relative; min-height: 32px; background: var(--control); box-shadow: inset 0 0 0 1px var(--field-edge);
           border-radius: 999px; padding: 0 10px; font-size: calc(15em / 17); }
         .reactions button::after { content: ''; position: absolute; inset: -6px 0; }
+        .reactions button:active { background: var(--control-hover); }
+        .bubble .link:active, .bubble .copy:active, .more:active, .retry:active, .context:active { opacity: .6; }
         .context { color: var(--secondary); font-size: calc(13em / 17); margin: 0 0 -6px; text-align: left; }
         @keyframes arrive { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
         .new-here { animation: arrive 200ms var(--ease) both; }
@@ -67,6 +69,7 @@ enum PageMessage {
         .web { color: var(--body); text-align: left; }
         .file { display: flex; align-items: center; gap: 8px; margin-top: 4px; padding: 8px 12px; border-radius: 12px; color: var(--body);
           background: var(--raised); box-shadow: inset 0 0 0 1px var(--field-edge); font-size: calc(14em / 17); max-width: 100%; overflow-wrap: anywhere; }
+        .file.web:active { background: var(--control); }
         """
 
     static let cutScript = #"""

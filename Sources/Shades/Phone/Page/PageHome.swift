@@ -5,13 +5,12 @@ enum PageHome {
         #found { padding-top: calc(env(safe-area-inset-top, 0px) + 52px + 8px); }
         main.list.with-tabs { padding-bottom: calc(var(--tabs) + var(--foot) + 28px); }
         main.chat { display: flex; flex-direction: column; gap: 20px; padding-left: calc(env(safe-area-inset-left, 0px) + var(--gutter)); padding-right: calc(env(safe-area-inset-right, 0px) + var(--gutter)); }
-        main.list .card { margin: 10px calc(env(safe-area-inset-right, 0px) + var(--gutter)) 10px calc(env(safe-area-inset-left, 0px) + var(--gutter)); }
         .group, .section span { color: var(--secondary); font-size: calc(12em / 17); line-height: calc(16 / 12); font-weight: 500; }
         .group { margin: 20px 0 4px; padding: 0 calc(env(safe-area-inset-right, 0px) + var(--gutter)) 0 calc(env(safe-area-inset-left, 0px) + var(--gutter)); }
         .row { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-height: 64px;
           padding: 12px calc(env(safe-area-inset-right, 0px) + var(--gutter)) 12px calc(env(safe-area-inset-left, 0px) + var(--gutter));
           border-radius: 0; text-align: left; }
-        .row:active, .replybar:active { background: var(--raised); }
+        .row:active, .swipe > .row:active, .replybar:active { background: var(--raised); }
         .row .stack { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
         .row .name { color: var(--white); font-size: calc(16em / 17); line-height: calc(24 / 16); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .row.unread .name { font-weight: 600; }
@@ -59,9 +58,9 @@ enum PageHome {
           for (const place of items) {
             if (place.group && place.group !== group && place.group !== words.tabTitles.home) nodes.push(el('h2', 'group', place.group));
             group = place.group;
-            let button = drawn.get(place);
-            if (!button) {
-              button = el('button', 'row place' + (place.unread || place.count ? ' unread' : ''));
+            let node = drawn.get(place);
+            if (!node) {
+              const button = el('button', 'row place' + (place.unread || place.count ? ' unread' : ''));
               button.type = 'button';
               const art = place.icon ? icon(place.icon) : cat(place.cat);
               const lights = place.icon ? tile(art) : lit(tile(art), place.cat);
@@ -76,9 +75,12 @@ enum PageHome {
               button.append(chevron());
               button.setAttribute('aria-label', [place.title, place.state, place.count && words.waiting(place.count), place.unread && words.unread(place.unread)].filter(Boolean).join(', '));
               button.onclick = () => go(place.key, 'push');
-              drawn.set(place, button);
+              node = place.unread && (place.key.startsWith('c:') || place.key === 'shades')
+                ? swipe(button, { label: words.markRead(place.title), icon: 'read', run: () => act({ act: 'read', key: place.key }) })
+                : button;
+              drawn.set(place, node);
             }
-            nodes.push(button);
+            nodes.push(node);
           }
           return nodes;
         }

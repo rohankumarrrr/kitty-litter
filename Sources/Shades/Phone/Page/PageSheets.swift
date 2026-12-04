@@ -1,17 +1,28 @@
 enum PageSheets {
     static let style = """
+        html:has(dialog[open]) { overflow: hidden; }
         /* Outside the repo: a closed dialog is hidden only by the browser's own rule, which a display set here would override. */
-        .sheet[open] { position: fixed; margin: 0; width: auto; max-width: none; display: flex; flex-direction: column;
-          inset: auto calc(env(safe-area-inset-right) + 8px) calc(env(safe-area-inset-bottom) + 8px) calc(env(safe-area-inset-left) + 8px);
-          max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px);
-          color: var(--body); background: var(--glass); border: 0; box-shadow: inset 0 0 0 1px var(--glass-edge), 0 12px 40px rgba(0, 0, 0, .6);
-          border-radius: 24px; padding: 18px 18px 16px; }
-        dialog::backdrop { background: rgba(0, 0, 0, .55); }
+        .sheet[open] { position: fixed; inset: auto 0 0; margin: 0; width: auto; max-width: none; display: flex; flex-direction: column;
+          max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 12px);
+          color: var(--body); background: var(--glass); border: 0; box-shadow: inset 0 1px 0 var(--glass-edge), 0 -12px 40px rgba(0, 0, 0, .6);
+          -webkit-backdrop-filter: blur(22px); backdrop-filter: blur(22px);
+          border-radius: 24px 24px 0 0; padding: 0 0 max(env(safe-area-inset-bottom, 0px), 12px);
+          transition: translate var(--time-page) var(--ease-page); overscroll-behavior: contain; }
+        @starting-style { .sheet[open] { translate: 0 100%; } }
+        .sheet.going { translate: 0 100%; }
+        .grab { flex: none; height: 24px; display: grid; place-items: center; touch-action: none; cursor: grab; }
+        .grab::before { content: ''; width: 36px; height: 5px; border-radius: 3px; background: var(--dim); }
+        .sheet-body { display: flex; flex-direction: column; min-height: 0;
+          padding: 4px calc(env(safe-area-inset-right, 0px) + 18px) 6px calc(env(safe-area-inset-left, 0px) + 18px); }
+        dialog::backdrop { background: rgba(0, 0, 0, .55); transition: opacity var(--time-page) var(--ease-page); }
+        @starting-style { dialog[open]::backdrop { opacity: 0; } }
+        .sheet.going::backdrop { opacity: 0; }
         #linktitle { margin: 0; color: var(--white); font-size: calc(15em / 17); font-weight: 600; overflow-wrap: anywhere; }
         #linkaddress { margin: 8px 0 0; color: var(--body); font: calc(14em / 17)/1.4 ui-monospace, Menlo, monospace; overflow-wrap: anywhere; overflow-y: auto; min-height: 0; }
         #linksheet .buttons { justify-content: flex-end; }
         #linksheet .buttons .go { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; }
-        #marks { display: flex; justify-content: space-between; }
+        #marks { display: flex; justify-content: space-between;
+          padding: 4px calc(env(safe-area-inset-right, 0px) + 18px) 6px calc(env(safe-area-inset-left, 0px) + 18px); }
         #marks button { font-size: calc(26em / 17); min-width: 50px; min-height: 50px; border-radius: 999px; }
         #marks button:active { background: var(--control); }
         #marks button.on { background: var(--selected); box-shadow: inset 0 0 0 1.5px var(--violet); }
@@ -21,10 +32,13 @@ enum PageSheets {
         function react(item) {
           $('marks').replaceChildren(...view.marks.map((mark) => {
             const on = item.reactions.some((reaction) => reaction.value === mark.value);
-            const pick = button(mark.label, () => { $('reactsheet').close(); act({ act: 'react', id: item.id, value: mark.value }); }, on ? 'on' : null);
+            const pick = button(mark.label, () => { closeSheet($('reactsheet')); act({ act: 'react', id: item.id, value: mark.value }); }, on ? 'on' : null);
             pick.setAttribute('aria-pressed', String(on));
             return pick;
           }));
+          $('reactsheet').classList.remove('going');
+          $('reactsheet').style.translate = '';
+          $('reactsheet').style.transition = '';
           if (!$('reactsheet').open) $('reactsheet').showModal();
           $('marks').firstChild.focus();
         }
@@ -40,23 +54,84 @@ enum PageSheets {
           $('linkopen').hidden = !!show;
           $('linkshow').hidden = !show;
           if (show) $('linkopen').removeAttribute('href'); else $('linkopen').href = link;
+          $('linksheet').classList.remove('going');
+          $('linksheet').style.translate = '';
+          $('linksheet').style.transition = '';
           if (!$('linksheet').open) $('linksheet').showModal();
         }
         """#
 
     static let script = #"""
-        $('linkcancel').onclick = () => $('linksheet').close();
-        $('linkopen').onclick = () => $('linksheet').close();
-        // Outside the repo: a tap on a dialog's backdrop lands on the dialog itself, outside its box.
-        for (const sheet of document.querySelectorAll('dialog')) {
+        function closeSheet(sheet) {
+          if (!sheet.open || sheet.classList.contains('going')) return;
+          let late = 0;
+          const done = () => {
+            clearTimeout(late);
+            sheet.classList.remove('going');
+            sheet.style.translate = '';
+            sheet.style.transition = '';
+            if (sheet.open) sheet.close();
+          };
+          if (still() || !document.startViewTransition) return done();
+          sheet.style.translate = '';
+          sheet.style.transition = '';
+          sheet.classList.add('going');
+          sheet.addEventListener('transitionend', (event) => { if (event.target === sheet) done(); }, { once: true });
+          late = setTimeout(done, 400);
+        }
+
+        function wireSheet(sheet) {
+          sheet.addEventListener('cancel', (event) => {
+            event.preventDefault();
+            closeSheet(sheet);
+          });
+          // Outside the repo: a tap on a dialog's backdrop lands on the dialog itself, outside its box.
           sheet.onclick = (event) => {
             const box = sheet.getBoundingClientRect();
             const outside = event.clientY < box.top || event.clientY > box.bottom || event.clientX < box.left || event.clientX > box.right;
-            if (event.target === sheet && outside) sheet.close();
+            if (event.target === sheet && outside) closeSheet(sheet);
           };
+          const grab = sheet.querySelector('.grab');
+          if (!grab) return;
+          let startY = null;
+          let moves = [];
+          grab.addEventListener('pointerdown', (event) => {
+            if (event.button > 0 || !sheet.open || sheet.classList.contains('going')) return;
+            startY = event.clientY;
+            moves = [[event.timeStamp, startY]];
+            if (grab.setPointerCapture) try { grab.setPointerCapture(event.pointerId); } catch (_) {}
+            sheet.style.transition = 'none';
+          });
+          grab.addEventListener('pointermove', (event) => {
+            if (startY === null) return;
+            const dy = Math.max(0, event.clientY - startY);
+            moves = moves.concat([[event.timeStamp, event.clientY]]).slice(-5);
+            sheet.style.translate = dy ? '0 ' + dy + 'px' : '';
+          });
+          const release = (event, cancelled) => {
+            if (startY === null) return;
+            const dy = cancelled ? 0 : Math.max(0, event.clientY - startY);
+            const [t0, y0] = moves[0];
+            const dt = event.timeStamp - t0;
+            const speed = dt > 0 ? (event.clientY - y0) / dt * 1000 : 0;
+            const height = sheet.getBoundingClientRect().height || 1;
+            startY = null;
+            if (!cancelled && (dy > height / 3 || speed > 500)) {
+              closeSheet(sheet);
+            } else {
+              sheet.style.transition = '';
+              sheet.style.translate = '';
+            }
+          };
+          grab.addEventListener('pointerup', (event) => release(event, false));
+          grab.addEventListener('pointercancel', (event) => release(event, true));
         }
+
+        $('linkcancel').onclick = () => closeSheet($('linksheet'));
+        $('linkopen').onclick = () => closeSheet($('linksheet'));
+        for (const sheet of document.querySelectorAll('dialog')) wireSheet(sheet);
         $('linkshow').onclick = () => {
-          $('linksheet').close();
+          closeSheet($('linksheet'));
           if (showing) showing();
           showing = null;
         };

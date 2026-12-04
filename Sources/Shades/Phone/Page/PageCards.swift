@@ -1,24 +1,72 @@
 enum PageCards {
     static let style = """
-        .card { border-radius: 18px; padding: 14px 16px 16px; margin: 10px 0; }
-        .card header { display: flex; align-items: center; gap: 10px; color: var(--secondary); font-size: calc(13em / 17); }
-        .card header .title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--white); font-weight: 600; font-size: calc(15em / 13); }
-        .card .text { margin: 10px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--body); }
+        .card.decision { overflow: hidden; border-radius: 12px; background: var(--raised); border: 1px solid var(--border);
+          font-size: calc(14em / 17); line-height: calc(20 / 14); }
+        .decision .about { display: flex; align-items: flex-start; gap: 16px; padding: 12px 16px 8px; }
+        .decision .head { flex: 1; min-width: 0; }
+        .decision .title { margin: 0; color: var(--white); font-weight: 500; overflow-wrap: anywhere; }
+        .decision .why { margin: 2px 0 0; color: var(--secondary); font-size: calc(12em / 14); line-height: calc(16 / 12); }
+        .decision .tag { flex: none; border-radius: 6px; padding: 2px 6px; color: var(--warning); background: var(--warning-surface);
+          font-size: calc(12em / 14); line-height: calc(16 / 12); font-weight: 500; }
+        .decision .details { padding: 0 16px 12px; }
+        .decision .option { display: flex; align-items: flex-start; gap: 12px; min-height: 44px; padding: 10px 16px;
+          border-top: 1px solid var(--border); cursor: pointer; }
+        .decision .option:active { background: var(--control); }
+        .decision .option:has(input:checked) { background: var(--selected); }
+        .decision .option input { appearance: none; -webkit-appearance: none; flex: none; width: 14px; height: 14px; min-height: 0;
+          margin: 3px 0 0; padding: 0; border-radius: 50%; border: 1px solid var(--dim); background: transparent; }
+        .decision .option input:checked { border: 4.5px solid var(--primary); }
+        .decision .opt-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+        .decision .opt-name { color: var(--white); font-weight: 500; }
+        .decision .opt-why { color: var(--secondary); font-size: calc(12em / 14); line-height: calc(16 / 12); }
+        .decision .foot { display: flex; align-items: center; justify-content: flex-end; gap: 12px; padding: 10px 16px; border-top: 1px solid var(--border); }
+        .decision .foot .quiet { margin-right: auto; color: var(--secondary); font-size: calc(13em / 14); font-weight: 500; padding: 0 4px; }
+        .decision .foot .quiet:active { opacity: .6; }
+        .capsule { position: relative; min-width: 76px; min-height: 0; height: 32px; padding: 0 14px; border-radius: 999px;
+          color: var(--white); background: var(--primary); font-size: calc(13em / 14); font-weight: 600;
+          transition: transform var(--time-press) var(--ease); }
+        .capsule::after { content: ''; position: absolute; inset: -6px 0; }
+        .capsule:active { opacity: .8; transform: scale(.97); }
+        .capsule:disabled { opacity: .4; }
+
+        .card.activity-row { display: flex; align-items: flex-start; gap: var(--space-3); background: var(--page);
+          padding: 16px calc(env(safe-area-inset-right, 0px) + var(--gutter)) 16px calc(env(safe-area-inset-left, 0px) + var(--gutter));
+          border-bottom: 1px solid var(--border); }
+        .activity-row .row-body { flex: 1; min-width: 0; }
+        .activity-row .over { display: flex; align-items: baseline; gap: 8px; }
+        .activity-row .title { flex: 1; min-width: 0; color: var(--white); font-size: calc(16em / 17); line-height: calc(24 / 16); font-weight: 500;
+          overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .activity-row .over time { flex: none; color: var(--secondary); font-size: calc(12em / 17); line-height: calc(16 / 12); font-variant-numeric: tabular-nums; }
+        .card .text { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--body); font-size: calc(14em / 17); line-height: calc(20 / 14); }
+        .card.decision .text { font-size: 1em; line-height: calc(20 / 14); }
         .card.approval .text { font: calc(14em / 17)/1.4 ui-monospace, Menlo, monospace; }
-        .card .answer { margin: 8px 0 0; padding-left: 10px; border-left: 3px solid var(--field-edge); white-space: pre-wrap; overflow-wrap: anywhere; }
-        .card .footer { margin: 8px 0 0; color: var(--secondary); font-size: calc(13em / 17); }
-        .card .part { margin: 14px 0 0; }
-        .card header + .part { margin: 0; }
-        .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
-        .buttons button { color: var(--body); background: var(--control); box-shadow: inset 0 0 0 1px var(--field-edge); border-radius: 999px; padding: 0 18px; font-size: calc(15em / 17); }
-        .buttons button:active { background: var(--control-hover); }
+        .card.decision.approval .text { font: 1em/1.4 ui-monospace, Menlo, monospace; }
+        .card .answer { margin: 8px 0 0; padding-left: 10px; border-left: 3px solid var(--field-edge); white-space: pre-wrap; overflow-wrap: anywhere;
+          color: var(--body); font-size: calc(14em / 17); line-height: calc(20 / 14); }
+        .card .footer { margin: 8px 0 0; color: var(--secondary); font-size: calc(12em / 17); line-height: calc(16 / 12); }
+        .card.decision .footer { margin: 0; padding: 0 16px 12px; font-size: calc(12em / 14); }
+        .card .part { margin: 12px 0 0; }
+        .card .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+        .card .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; width: 100%; }
+        .card .pair button { position: relative; width: 100%; min-height: 40px; padding: 0 14px; border-radius: var(--corner-tight);
+          font-size: calc(14em / 17); line-height: calc(20 / 14); font-weight: 500; box-shadow: none; }
+        .card .pair button::after { content: ''; position: absolute; inset: -2px 0; }
+        .card .extra { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; width: 100%; }
+        .card .extra button { min-width: 0; padding: 0 4px; border-radius: var(--corner-tight); background: none; box-shadow: none;
+          color: var(--secondary); font-size: calc(14em / 17); line-height: calc(20 / 14); font-weight: 500; text-align: left; }
+        .card .extra button:active { opacity: .6; background: none; }
+        .card .extra button.session { flex-basis: 100%; }
+        .buttons button { color: var(--body); background: var(--control); border-radius: var(--corner-tight); padding: 0 14px;
+          font-size: calc(14em / 17); line-height: calc(20 / 14); font-weight: 500; transition: transform var(--time-press) var(--ease); }
+        .buttons button:active { background: var(--control-hover); transform: scale(.98); }
         .buttons button.picked { color: var(--white); background: var(--selected); box-shadow: inset 0 0 0 1.5px var(--violet); }
-        .buttons button.go, .buttons a.go, #notifybutton, #pairform button { color: var(--white); background: var(--primary); box-shadow: none;
-          border-radius: 999px; padding: 0 18px; font-size: calc(15em / 17); font-weight: 600; }
-        .buttons button.go:active, .buttons a.go:active, #notifybutton:active, #pairform button:active { background: var(--primary-pressed); }
-        .buttons button:disabled, #send:disabled .disc { opacity: .4; }
-        .card input, #pairform input { width: 100%; font: inherit; font-size: max(16px, 1em); color: var(--white); caret-color: var(--lilac); background: var(--raised);
-          border: 1px solid var(--field-edge); border-radius: 12px; padding: 8px 12px; min-height: 44px; margin-top: 8px; }
+        .buttons button.go, .buttons a.go, #pairform button { color: var(--white); background: var(--primary); box-shadow: none;
+          border-radius: var(--corner-tight); padding: 0 16px; font-size: calc(14em / 17); font-weight: 600;
+          transition: transform var(--time-press) var(--ease); }
+        .buttons button.go:active, .buttons a.go:active, #pairform button:active { opacity: .8; transform: scale(.98); }
+        .buttons button:disabled { opacity: .5; }
+        .card input[type="text"], .card input:not([type]), #pairform input { width: 100%; font: inherit; font-size: max(16px, 1em); color: var(--white); caret-color: var(--lilac);
+          background: var(--raised); border: 1px solid var(--field-edge); border-radius: 12px; padding: 8px 12px; min-height: 44px; margin-top: 8px; }
         """
 
     static let script = #"""
@@ -29,52 +77,187 @@ enum PageCards {
           return node;
         }
 
+        function blockReturn(node) {
+          node.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter') event.preventDefault();
+          });
+        }
+
         function card(item) {
-          const node = lit(el('article', 'card ' + item.kind), item.cat);
-          const header = el('header');
-          header.append(cat(item.cat), el('span', 'title', item.title));
-          if (item.at) header.append(el('time', null, time(item.at)));
-          node.append(header);
-          if (!(item.parts || []).some((part) => part.text === item.text)) node.append(el('p', 'text', item.text));
-          if (item.answer) node.append(el('p', 'answer', item.answer));
-          if (item.kind === 'question') question(item, node);
-          const buttons = el('div', 'buttons');
-          if (item.kind === 'approval') {
+          const inChat = conversation(key) || key === 'shades';
+          return inChat ? decisionCard(item) : activityRow(item);
+        }
+
+        function decisionCard(item) {
+          const node = el('article', 'card decision ' + item.kind);
+          const about = el('div', 'about');
+          const head = el('div', 'head');
+          head.append(el('p', 'title', item.title));
+          if (item.at) head.append(el('p', 'why', time(item.at)));
+          about.append(head, el('span', 'tag', words.waitingOnYou));
+          node.append(about);
+
+          const details = el('div', 'details');
+          if (!(item.parts || []).some((part) => part.text === item.text)) details.append(el('p', 'text', item.text));
+          if (item.answer) details.append(el('p', 'answer', item.answer));
+          let questionFoot = null;
+          if (item.kind === 'question') questionFoot = question(item, details, true);
+          if (details.childElementCount) node.append(details);
+
+          if ((item.kind === 'approval' || item.kind === 'ask' || item.kind === 'change') && item.choices && item.choices.length) {
+            const group = el('div', 'options');
+            group.setAttribute('role', 'radiogroup');
+            let picked = null;
+            const confirm = el('button', 'capsule go', words.chooseAnswer);
+            confirm.type = 'button';
+            confirm.disabled = true;
+            blockReturn(confirm);
             for (const choice of item.choices) {
-              buttons.append(button(choice.label, (event) => {
-                buttons.querySelectorAll('button').forEach((b) => { b.disabled = true; });
-                act({ act: 'approval', id: item.id, value: choice.value });
-              }, choice.value === 'accept' ? 'go' : null));
+              const label = el('label', 'option');
+              const radio = el('input');
+              radio.type = 'radio';
+              radio.name = 'decision-' + (item.id || '');
+              radio.value = choice.value;
+              blockReturn(radio);
+              radio.onchange = () => {
+                if (!radio.checked) return;
+                picked = choice;
+                confirm.textContent = choice.label;
+                confirm.disabled = false;
+              };
+              const copy = el('span', 'opt-copy');
+              copy.append(el('span', 'opt-name', choice.label));
+              const why = words.choiceWhy[choice.value];
+              if (why) copy.append(el('span', 'opt-why', why));
+              label.append(radio, copy);
+              group.append(label);
             }
+            confirm.onclick = () => {
+              if (!picked) return;
+              if (picked.value === 'reply') { go(item.open, 'push'); return; }
+              confirm.disabled = true;
+              confirm.textContent = words.sending;
+              group.querySelectorAll('input').forEach((input) => { input.disabled = true; });
+              act({ act: item.kind === 'approval' ? 'approval' : 'ask', id: item.id, value: picked.value }).then((done) => {
+                if (done) return;
+                confirm.disabled = false;
+                confirm.textContent = picked.label;
+                group.querySelectorAll('input').forEach((input) => { input.disabled = false; });
+              });
+            };
+            node.append(group);
+            const foot = el('div', 'foot');
+            if (item.t3) foot.append(button(words.openInT3, () => openInT3(item.t3), 'quiet'));
+            foot.append(confirm);
+            node.append(foot);
+          } else if (questionFoot) {
+            if (item.t3) questionFoot.prepend(button(words.openInT3, () => openInT3(item.t3), 'quiet'));
+            node.append(questionFoot);
+          } else if (item.kind === 'report') {
+            const foot = el('div', 'foot');
+            if (item.t3) foot.append(button(words.openInT3, () => openInT3(item.t3), 'quiet'));
+            if (item.done) foot.append(button(words.done, () => act({ act: 'done', id: item.id }), 'quiet'));
+            if (item.choices && item.choices.length) foot.append(button(item.choices[0].label, () => go(item.open, 'push'), 'capsule go'));
+            if (foot.childElementCount) node.append(foot);
+          } else if (item.t3) {
+            const foot = el('div', 'foot');
+            foot.append(button(words.openInT3, () => openInT3(item.t3), 'quiet'));
+            node.append(foot);
           }
-          if (item.kind === 'ask' || item.kind === 'change') {
-            for (const choice of item.choices) {
-              if (choice.value === 'reply') { buttons.append(button(choice.label, () => go(item.open))); continue; }
-              buttons.append(button(choice.label, () => {
-                buttons.querySelectorAll('button').forEach((b) => { b.disabled = true; });
-                act({ act: 'ask', id: item.id, value: choice.value });
-              }, choice.value === 'accept' ? 'go' : null));
-            }
-          }
-          if (item.kind === 'report') {
-            buttons.append(button(item.choices[0].label, () => go(item.open)));
-            if (item.done) buttons.append(button(words.done, () => act({ act: 'done', id: item.id })));
-          }
-          if (item.t3) buttons.append(button(words.openInT3, () => openInT3(item.t3)));
-          if (buttons.childElementCount) node.append(buttons);
           if (item.footer) node.append(el('p', 'footer', item.footer));
           return node;
         }
 
-        function question(item, node) {
+        function activityRow(item) {
+          const node = el('article', 'card activity-row ' + item.kind);
+          const lead = item.cat ? lit(tile(cat(item.cat)), item.cat) : tile(icon('activity'));
+          const body = el('div', 'row-body');
+          const header = el('header', 'over');
+          header.append(el('span', 'title', item.title));
+          if (item.at) header.append(el('time', null, time(item.at)));
+          body.append(header);
+          if (!(item.parts || []).some((part) => part.text === item.text)) body.append(el('p', 'text', item.text));
+          if (item.answer) body.append(el('p', 'answer', item.answer));
+          if (item.kind === 'question') question(item, body, false);
+
+          const buttons = el('div', 'buttons');
+          const disableAll = () => { buttons.querySelectorAll('button').forEach((b) => { b.disabled = true; }); };
+          if (item.kind === 'approval' || item.kind === 'ask') {
+            const choices = item.choices || [];
+            const actKind = item.kind === 'approval' ? 'approval' : 'ask';
+            const deny = choices.find((c) => c.value === 'decline');
+            const allow = choices.find((c) => c.value === 'accept');
+            if (deny && allow) {
+              const pair = el('div', 'pair');
+              pair.append(button(deny.label, () => {
+                disableAll();
+                act({ act: actKind, id: item.id, value: deny.value });
+              }));
+              const allowBtn = button(allow.label, () => {
+                disableAll();
+                act({ act: actKind, id: item.id, value: allow.value });
+              }, 'go');
+              blockReturn(allowBtn);
+              pair.append(allowBtn);
+              buttons.append(pair);
+            }
+            const rest = choices.filter((c) => !(deny && allow && (c.value === 'decline' || c.value === 'accept')));
+            if (rest.length || item.t3) {
+              const extra = el('div', 'extra');
+              for (const choice of rest) {
+                if (choice.value === 'reply') {
+                  extra.append(button(choice.label, () => go(item.open, 'push')));
+                  continue;
+                }
+                const btn = button(choice.label, () => {
+                  disableAll();
+                  act({ act: actKind, id: item.id, value: choice.value });
+                }, choice.value === 'acceptForSession' ? 'session' : null);
+                if (choice.value === 'accept' || choice.value === 'acceptForSession') blockReturn(btn);
+                extra.append(btn);
+              }
+              if (item.t3) extra.append(button(words.openInT3, () => openInT3(item.t3)));
+              buttons.append(extra);
+            }
+          } else if (item.kind === 'change') {
+            for (const choice of item.choices || []) {
+              buttons.append(button(choice.label, () => {
+                disableAll();
+                act({ act: 'ask', id: item.id, value: choice.value });
+              }));
+            }
+            if (item.t3) buttons.append(button(words.openInT3, () => openInT3(item.t3)));
+          } else if (item.kind === 'report') {
+            if (item.choices && item.choices.length) buttons.append(button(item.choices[0].label, () => go(item.open, 'push')));
+            if (item.done) buttons.append(button(words.done, () => act({ act: 'done', id: item.id })));
+            if (item.t3) buttons.append(button(words.openInT3, () => openInT3(item.t3)));
+          } else if (item.t3) {
+            buttons.append(button(words.openInT3, () => openInT3(item.t3)));
+          }
+
+          if (buttons.childElementCount) body.append(buttons);
+          if (item.footer) body.append(el('p', 'footer', item.footer));
+          node.append(lead, body);
+
+          if (item.kind === 'report' && item.done) {
+            return swipe(node, { label: words.markDone, icon: 'done', run: () => act({ act: 'done', id: item.id }) });
+          }
+          if ((item.kind === 'approval' || item.kind === 'ask' || item.kind === 'change') && (item.choices || []).some((c) => c.value === 'ignore')) {
+            const actKind = item.kind === 'approval' ? 'approval' : 'ask';
+            return swipe(node, { label: words.ignoreItem, icon: 'ignore', run: () => act({ act: actKind, id: item.id, value: 'ignore' }) });
+          }
+          return node;
+        }
+
+        function question(item, node, inChat) {
           const parts = item.parts || [];
-          if (!parts.length) return;
+          if (!parts.length) return null;
           const picked = answers.get(item.id) || parts.map(() => []);
           answers.set(item.id, picked);
           const send = button(words.answer, () => {
             send.disabled = true;
             act({ act: 'answer', id: item.id, answers: picked }).then((done) => { if (done) answers.delete(item.id); else send.disabled = false; });
-          }, 'go');
+          }, inChat ? 'capsule go' : 'go');
           const ready = () => { send.disabled = picked.some((answer) => !answer.join('').trim()); };
           const instant = parts.length === 1 && !parts[0].words && !parts[0].several;
           parts.forEach((part, index) => {
@@ -101,6 +284,7 @@ enum PageCards {
             let input = null;
             if (part.words) {
               input = el('input');
+              input.type = 'text';
               input.placeholder = 'Your answer';
               if (!chosen(part, picked[index]).length) input.value = picked[index][0] || '';
               input.oninput = () => {
@@ -116,10 +300,12 @@ enum PageCards {
           });
           if (!instant) {
             ready();
-            const row = el('div', 'buttons');
+            const row = el('div', inChat ? 'foot' : 'buttons');
             row.append(send);
+            if (inChat) return row;
             node.append(row);
           }
+          return null;
         }
 
         function chosen(part, answer) {

@@ -101,6 +101,18 @@ final class PressPhoneTests: XCTestCase {
         try await expect("$('\(sheet)').open", open, message, file: file, line: line)
     }
 
+    private func sheetReady(_ sheet: String, file: StaticString = #filePath, line: UInt = #line) async throws {
+        try await phone.until("\(sheet) has slid in", file: file, line: line) {
+            try await phone.read("$('\(sheet)').open && !$('\(sheet)').classList.contains('going') && Math.round($('\(sheet)').getBoundingClientRect().bottom) <= window.innerHeight") as? Bool == true
+        }
+    }
+
+    private func sheetClosed(_ sheet: String, file: StaticString = #filePath, line: UInt = #line) async throws {
+        try await phone.until("\(sheet) closed", file: file, line: line) {
+            try await isOpen(sheet) == false
+        }
+    }
+
     private func did(_ act: String, _ expected: MessagesAction, file: StaticString = #filePath, line: UInt = #line) async throws {
         let action = try await did(act, file: file, line: line)
         XCTAssertEqual(action, expected, file: file, line: line)
@@ -443,7 +455,7 @@ final class PressPhoneTests: XCTestCase {
         try await open(at: steveKey)
         let height = "Math.round($('words').getBoundingClientRect().height)"
         let empty = try await phone.read(height) as? Int ?? 0
-        XCTAssertGreaterThanOrEqual(empty, 44)
+        XCTAssertGreaterThanOrEqual(empty, 40)
         try await phone.tap("#words")
         for line in ["One", "Two"] {
             try await phone.type(line)
@@ -768,7 +780,7 @@ final class PressPhoneTests: XCTestCase {
 
     // Outside the repo: the Mac's web view has no push, and an iPhone ends the page before its unsubscribe resolves.
     func testNotificationsTheMacTurnsAwaySaySoAndOfferTurnOnAgain() async throws {
-        try await open()
+        try await open(at: "activity")
         func turnOn() async throws {
             try await phone.run("""
                 window.unsubscribed = false;
@@ -785,7 +797,8 @@ final class PressPhoneTests: XCTestCase {
         phone.pushAnswer = 400
         try await turnOn()
         try await phone.until("it says notifications didn't turn on") { try await phone.read("$('banner').textContent") as? String == "Notifications didn't turn on, since your Mac couldn't use this phone's push service." }
-        try await expect("!$('notify').hidden && !$('notifybutton').hidden", true, "Turn on is still there to try again")
+        try await expect("!$('notify').hidden && !$('notifybutton').hidden && !$('notifybutton').checked", true, "the switch stays off and ready to try again")
+        try await expect("$('notifybutton').type === 'checkbox' && $('notifybutton').hasAttribute('switch')", true, "native iOS switch")
         try await expect("window.unsubscribed", false, "and what the Mac turned away is left alone")
 
         phone.pushAnswer = 204
@@ -850,11 +863,11 @@ final class PressPhoneTests: XCTestCase {
         try await phone.tap(".msg:not(.mine) .bubble pre")
         try await expectOpen("reactsheet", false, "a single tap never opens reactions accidentally")
         try await phone.hold(".msg:not(.mine) .bubble pre", until: { try await self.isOpen("reactsheet") })
-        try await expectOpen("reactsheet", true)
+        try await sheetReady("reactsheet")
         try await expect(focus, "👍", "the keyboard goes to the first mark")
         try await phone.tap("#marks button", "🎉")
         try await did("react", .react("e1:reply", .tada))
-        try await expectOpen("reactsheet", false)
+        try await sheetClosed("reactsheet")
         try await phone.tap(".reactions button", "👀")
         try await phone.until("a reaction's pill takes it off") { asked("react") == 2 }
         XCTAssertEqual(phone.acts.last?.action, .react("e1:reply", .eyes))
@@ -865,15 +878,15 @@ final class PressPhoneTests: XCTestCase {
     func testReactFromTheKeyboardAndPutTheSheetAway() async throws {
         try await open(at: threadKey)
         try await phone.press(.returnKey, on: ".msg:not(.mine) .react")
-        try await phone.until("React opens the marks") { try await isOpen("reactsheet") }
+        try await sheetReady("reactsheet")
         try await phone.press(.escape)
-        try await phone.until("Escape puts them away") { try await isOpen("reactsheet") == false }
+        try await sheetClosed("reactsheet")
         try await phone.press(.space, on: ".msg:not(.mine) .react")
-        try await phone.until("Space opens them") { try await isOpen("reactsheet") }
+        try await sheetReady("reactsheet")
         try await phone.tap("#reactsheet", at: CGPoint(x: Phone.size.width / 2, y: 40))
-        try await phone.until("a tap on the dimmed page puts them away") { try await isOpen("reactsheet") == false }
+        try await sheetClosed("reactsheet")
         try await phone.press(.returnKey, on: ".msg:not(.mine) .react")
-        try await phone.until("React opens the marks again") { try await isOpen("reactsheet") }
+        try await sheetReady("reactsheet")
         try await phone.press(.returnKey, on: "#marks button", "❤️")
         try await did("react", .react("e1:reply", .heart))
     }
@@ -900,55 +913,60 @@ final class PressPhoneTests: XCTestCase {
     func testALinkAsksBeforeItOpens() async throws {
         try await open(at: threadKey)
         try await phone.tap(".bubble .link")
-        try await expectOpen("linksheet", true)
+        try await sheetReady("linksheet")
         try await expect("$('linktitle').textContent", "Open a link to example.com?")
         try await expect("$('linkaddress').textContent", "https://example.com/docs")
         try await expect(focus, "linkcancel", "the keyboard is on Cancel, never Open")
         XCTAssertEqual(asked("react"), 0)
         try await phone.tap("#linkcancel")
-        try await expectOpen("linksheet", false)
+        try await sheetClosed("linksheet")
         XCTAssertEqual(phone.followed, [])
 
         try await phone.tap(".bubble .link")
+        try await sheetReady("linksheet")
         try await phone.tap("#linkopen")
         try await phone.until("Open goes to the link") { phone.followed == [URL(string: "https://example.com/docs")!] }
-        try await expectOpen("linksheet", false)
+        try await sheetClosed("linksheet")
 
         try await phone.tap(".bubble .link")
+        try await sheetReady("linksheet")
         try await phone.tap("#linksheet", at: CGPoint(x: Phone.size.width / 2, y: 40))
-        try await phone.until("a tap on the dimmed page puts it away") { try await isOpen("linksheet") == false }
+        try await sheetClosed("linksheet")
 
         try await phone.press(.returnKey, on: ".bubble .link")
-        try await phone.until("Return on a link asks too") { try await isOpen("linksheet") }
+        try await sheetReady("linksheet")
         try await expect(focus, "linkcancel")
         try await expectOpen("reactsheet", false, "and the same Return doesn't press anything else")
         try await phone.press(.escape)
-        try await phone.until("Escape puts it away") { try await isOpen("linksheet") == false }
+        try await sheetClosed("linksheet")
         try await phone.press(.returnKey, on: ".bubble .link")
-        try await phone.until("Return on a link asks again") { try await isOpen("linksheet") }
+        try await sheetReady("linksheet")
         try await phone.press(.returnKey)
-        try await phone.until("Return on Cancel puts it away") { try await isOpen("linksheet") == false }
+        try await sheetClosed("linksheet")
         XCTAssertEqual(phone.followed.count, 1, "only Open went anywhere")
         try await phone.press(.returnKey, on: ".bubble .link")
-        try await phone.until("Return on a link asks once more") { try await isOpen("linksheet") }
+        try await sheetReady("linksheet")
         try await phone.press(.returnKey, on: "#linkopen")
         try await phone.until("Return on Open goes there") { phone.followed.count == 2 }
-        try await phone.until("and puts the sheet away") { try await isOpen("linksheet") == false }
+        try await sheetClosed("linksheet")
     }
 
     func testAWebPictureShowsOnlyOnceYouPressShow() async throws {
         try await open(at: threadKey)
         try await phone.tap(".file.web")
+        try await sheetReady("linksheet")
         try await expect("$('linktitle').textContent", "Show a picture from example.com?")
         try await expect("$('linkopen').hidden && !$('linkshow').hidden", true)
         try await phone.tap("#linkcancel")
+        try await sheetClosed("linksheet")
         XCTAssertEqual(asked("picture"), 0)
         try await phone.tap(".file.web")
+        try await sheetReady("linksheet")
         try await phone.tap("#linkshow")
         try await did("picture", .showPicture(URL(string: "https://example.com/cat.png")!))
-        try await expectOpen("linksheet", false)
+        try await sheetClosed("linksheet")
         try await phone.press(.returnKey, on: ".file.web")
-        try await phone.until("Return asks too") { try await isOpen("linksheet") }
+        try await sheetReady("linksheet")
         try await phone.press(.returnKey, on: "#linkshow")
         try await phone.until("Return on Show shows it") { asked("picture") == 2 }
         XCTAssertEqual(phone.followed, [], "the page never goes there itself")
@@ -1357,6 +1375,226 @@ final class PressPhoneTests: XCTestCase {
         try await expect("atFoot", false, "scrolling upward pauses following")
         try await phone.run("window.scrollTo(0, document.body.scrollHeight - window.innerHeight - 40); window.dispatchEvent(new Event('scroll'));")
         try await expect("atFoot", true, "returning within 80px of the end resumes following")
+    }
+
+    func testP2ComposerGeometryFocusRetentionCmdReturnAndAttachments() async throws {
+        try await open(at: threadKey)
+        let rest = try await phone.read("""
+            (() => {
+              const c = document.querySelector('.composer');
+              const cs = getComputedStyle(c);
+              const w = $('words').getBoundingClientRect();
+              return {
+                radius: cs.borderRadius,
+                height: Math.round(c.getBoundingClientRect().height),
+                wordsH: Math.round(w.height),
+                borderBefore: cs.borderTopColor,
+                attachW: Math.round($('attach').getBoundingClientRect().width),
+                sendW: Math.round($('send').getBoundingClientRect().width),
+              };
+            })()
+            """) as? [String: Any]
+        XCTAssertEqual(rest?["radius"] as? String, "24px")
+        XCTAssertEqual(Double(rest?["height"] as? Int ?? 0), 94.0, accuracy: 2.0)
+        XCTAssertEqual(rest?["wordsH"] as? Int, 40)
+        XCTAssertEqual(rest?["attachW"] as? Int, 32)
+        XCTAssertEqual(rest?["sendW"] as? Int, 32)
+
+        try await phone.tap("#words")
+        try await expect("document.activeElement === $('words')", true, "tapping #words focuses the textarea")
+        XCTAssertTrue(PhonePage.style.contains(".composer:focus-within { border-color: var(--violet); }"), "focus turns composer border to violet")
+
+        try await phone.type("Keep focus")
+        try await phone.tap("#send")
+        _ = try await did("send")
+        try await expect("document.activeElement === $('words')", true, "tapping Send keeps keyboard focus in #words")
+
+        try await phone.type("Cmd send")
+        try await phone.run("""
+            $('words').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }));
+            """)
+        try await phone.until("Cmd+Return submits") { asked("send") == 2 }
+
+        try await phone.run("""
+            $('words').value = Array.from({ length: 20 }, (_, i) => 'Line ' + i).join('\\n');
+            $('words').dispatchEvent(new Event('input'));
+            """)
+        let capped = try await phone.read("Math.round($('words').getBoundingClientRect().height)") as? Int ?? 999
+        XCTAssertLessThanOrEqual(capped, 144, "textarea stops growing at 144px")
+
+        phone.picks = [try picture(named: "A very wide screenshot file name that should clip cleanly inside the chip.png")]
+        try await phone.tap("#attach")
+        try await phone.until("attachment chip shown") { try await phone.read("document.querySelectorAll('.attachment:not(.going)').length") as? Int == 1 }
+        let chipW = try await phone.read("Math.round(document.querySelector('.attachment').getBoundingClientRect().width)") as? Int ?? 999
+        XCTAssertLessThanOrEqual(chipW, 208, "attachment chips cap at 208px")
+    }
+
+    func testP2DecisionCardActivityRowAndBacklogSettingsCard() async throws {
+        try await open(at: threadKey)
+        let card = try await phone.read("""
+            (() => {
+              const el = document.querySelector('.card.decision.approval');
+              const style = getComputedStyle(el);
+              const radios = [...el.querySelectorAll('input[type=radio]')];
+              const confirm = el.querySelector('.capsule.go');
+              return {
+                radius: style.borderRadius,
+                tag: el.querySelector('.tag').textContent,
+                radioCount: radios.length,
+                anyChecked: radios.some((r) => r.checked),
+                confirmDisabled: confirm.disabled,
+                confirmText: confirm.textContent,
+              };
+            })()
+            """) as? [String: Any]
+        XCTAssertEqual(card?["radius"] as? String, "12px")
+        XCTAssertEqual(card?["tag"] as? String, "Waiting on you")
+        XCTAssertEqual(card?["radioCount"] as? Int, 4)
+        XCTAssertEqual(card?["anyChecked"] as? Bool, false, "never pre-select Allow")
+        XCTAssertEqual(card?["confirmDisabled"] as? Bool, true)
+        XCTAssertEqual(card?["confirmText"] as? String, "Choose an answer")
+
+        try await phone.tap(".card.decision .opt-name", "Allow")
+        try await expect("document.querySelector('.card.decision .capsule.go').disabled", false)
+        try await expect("document.querySelector('.card.decision .capsule.go').textContent", "Allow")
+        try await phone.press(.returnKey, on: ".card.decision input[value=\"accept\"]")
+        try await phone.press(.returnKey, on: ".card.decision .capsule.go")
+        XCTAssertEqual(asked("approval"), 0, "Return never confirms an approval")
+
+        try await phone.tap(".card.decision .capsule.go")
+        guard case .approval(let req, .accept)? = try await did("approval") else { return XCTFail("not accepted") }
+        XCTAssertEqual(req.id, "ap")
+
+        try await open(at: "activity")
+        let rowMetrics = try await phone.read("""
+            (() => {
+              const row = document.querySelector('.card.activity-row.approval');
+              const rr = row.getBoundingClientRect();
+              const deny = row.querySelector('.pair button:first-child').getBoundingClientRect();
+              const allow = row.querySelector('.pair button:last-child').getBoundingClientRect();
+              const session = row.querySelector('.extra button.session');
+              return {
+                left: Math.round(rr.left),
+                width: Math.round(rr.width),
+                clientW: document.documentElement.clientWidth,
+                denyW: Math.round(deny.width),
+                allowW: Math.round(allow.width),
+                denyH: Math.round(deny.height),
+                allowH: Math.round(allow.height),
+                gap: Math.round(allow.left - deny.right),
+                sessionBg: getComputedStyle(session).backgroundColor,
+              };
+            })()
+            """) as? [String: Any]
+        XCTAssertEqual(rowMetrics?["left"] as? Int, 0)
+        XCTAssertEqual(rowMetrics?["width"] as? Int, rowMetrics?["clientW"] as? Int, "Activity row spans edge to edge")
+        XCTAssertEqual(Double(rowMetrics?["denyW"] as? Int ?? 0), Double(rowMetrics?["allowW"] as? Int ?? -1), accuracy: 1.0)
+        XCTAssertEqual(rowMetrics?["denyH"] as? Int, 40)
+        XCTAssertEqual(rowMetrics?["allowH"] as? Int, 40)
+        XCTAssertEqual(rowMetrics?["gap"] as? Int, 8)
+        XCTAssertEqual(rowMetrics?["sessionBg"] as? String, "rgba(0, 0, 0, 0)", "secondary session button has no fill")
+
+        try await phone.press(.returnKey, on: ".card.activity-row.approval .pair button.go")
+        XCTAssertEqual(asked("approval"), 0, "Return never confirms Allow on Activity either")
+
+        try await open(at: PhonePlace.backlog(of: steve.id), priorities: priorities)
+        let backlog = try await phone.read("""
+            (() => {
+              const cards = [...document.querySelectorAll('.settings-card')];
+              const item = document.querySelector('.settings-card .backlog');
+              return {
+                cardCount: cards.length,
+                radius: getComputedStyle(cards[0]).borderRadius,
+                rowH: Math.round(item.getBoundingClientRect().height),
+              };
+            })()
+            """) as? [String: Any]
+        XCTAssertGreaterThanOrEqual(backlog?["cardCount"] as? Int ?? 0, 2)
+        XCTAssertEqual(backlog?["radius"] as? String, "8px")
+        XCTAssertGreaterThanOrEqual(backlog?["rowH"] as? Int ?? 0, 56)
+    }
+
+    func testP2SlidingSheetsDragDismissReducedMotionAndSwipeRows() async throws {
+        try await open(at: threadKey)
+        try await phone.tap(".bubble .link")
+        try await sheetReady("linksheet")
+        let sheetStyle = try await phone.read("""
+            (() => {
+              const s = $('linksheet');
+              return {
+                radius: getComputedStyle(s).borderRadius,
+                hasGrab: !!s.querySelector('.grab'),
+                htmlOverflow: getComputedStyle(document.documentElement).overflow,
+              };
+            })()
+            """) as? [String: Any]
+        XCTAssertEqual(sheetStyle?["radius"] as? String, "24px 24px 0px 0px")
+        XCTAssertEqual(sheetStyle?["hasGrab"] as? Bool, true)
+        XCTAssertEqual(sheetStyle?["htmlOverflow"] as? String, "hidden", "background scroll locked while sheet is open")
+
+        try await phone.run("""
+            const grab = $('linksheet').querySelector('.grab');
+            const y = grab.getBoundingClientRect().top + 12;
+            grab.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientY: y, pointerId: 1 }));
+            grab.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientY: y + 12, pointerId: 1 }));
+            grab.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientY: y + 12, pointerId: 1 }));
+            """)
+        try await expectOpen("linksheet", true, "short slow drag snaps back")
+
+        try await phone.run("""
+            const s = $('linksheet');
+            const grab = s.querySelector('.grab');
+            const y = grab.getBoundingClientRect().top + 12;
+            const far = y + Math.ceil(s.getBoundingClientRect().height * 0.6);
+            grab.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientY: y, pointerId: 1 }));
+            grab.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientY: far, pointerId: 1 }));
+            grab.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientY: far, pointerId: 1 }));
+            """)
+        try await sheetClosed("linksheet")
+
+        try await phone.run("window.matchMedia = () => ({ matches: true });")
+        try await phone.tap(".bubble .link")
+        try await sheetReady("linksheet")
+        try await phone.tap("#linkcancel")
+        try await expectOpen("linksheet", false, "Reduce Motion closes sheet immediately")
+
+        try await open(at: PhonePlace.home, unread: ["p"])
+        try await expect("getComputedStyle(document.querySelector('.swipe .act')).visibility", "hidden", "swipe action hidden before drag")
+        try await phone.run("""
+            const sw = document.querySelector('.swipe');
+            sw.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: 378, pointerId: 1 }));
+            sw.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 260, pointerId: 1 }));
+            sw.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 260, pointerId: 1 }));
+            """)
+        try await expect("document.querySelector('.swipe').classList.contains('swiped')", false, "24px right-edge guard ignores edge swipes")
+
+        try await phone.run("""
+            const sw = document.querySelector('.swipe');
+            sw.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: 280, pointerId: 1 }));
+            sw.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 180, pointerId: 1 }));
+            sw.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 180, pointerId: 1 }));
+            """)
+        try await expect("document.querySelector('.swipe').classList.contains('swiped')", true, "leftward drag opens swipe row")
+        try await expect("getComputedStyle(document.querySelector('.swipe .act')).visibility", "visible")
+        try await phone.until("swipe row clears action button") {
+            try await phone.read("document.querySelector('.swipe.swiped .front').getBoundingClientRect().right <= document.querySelector('.swipe.swiped .act').getBoundingClientRect().left") as? Bool == true
+        }
+        try await phone.tap(".swipe.swiped .act")
+        try await did("read", .markRead(["p"]))
+
+        try await open(at: "activity")
+        try await expect("!!document.querySelector('.card.report button')", true, "visible buttons remain alongside swipe")
+        try await phone.run("""
+            const sw = document.querySelector('.card.report').closest('.swipe');
+            sw.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: 280, pointerId: 1 }));
+            sw.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 180, pointerId: 1 }));
+            sw.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 180, pointerId: 1 }));
+            """)
+        try await phone.until("activity swipe clears action button") {
+            try await phone.read("document.querySelector('.swipe.swiped .front').getBoundingClientRect().right <= document.querySelector('.swipe.swiped .act').getBoundingClientRect().left") as? Bool == true
+        }
+        try await phone.tap(".swipe.swiped .act")
+        try await did("done", .inbox(.done(id: "r1")))
     }
 }
 
