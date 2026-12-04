@@ -4,7 +4,6 @@ import ShadesCore
 struct QuickTurn {
     let question: String
     let snapshot: ScreenSnapshot?
-    let seen: ScreenSnapshot?
     let generation: Int
     let sessions: [AgentThread]
     let kittens: [Kitten]
@@ -144,22 +143,11 @@ extension AppController {
             return quickTurnFailed(.failed(message: nil, error: error, sawText: false), usedClaude: settings.quickModel.isClaude, generation: generation)
         }
         guard !takenBack.contains(generation) else { return }
-        let shared = settings.quickMode == .fullAccess ? nil : snapshot
-        guard shared != nil || snapshot?.isDropped != true else {
-            let refused = CatWords.cantTakeFiles(ModelNames.friendly(model))
-            guard generation == replyGeneration else {
-                return post(caption: CatWords.earlierMessageCaption, text: refused, threadID: nil)
-            }
-            reply = nil
-            say(refused)
-            return
-        }
         let following = generation == replyGeneration ? quick.thread(for: model, at: now()) : nil
         if generation == replyGeneration, following == nil { quickIsFresh = true }
         let turn = QuickTurn(
             question: question,
             snapshot: snapshot,
-            seen: shared,
             generation: generation,
             sessions: sessions,
             kittens: kittens,
@@ -169,8 +157,8 @@ extension AppController {
         func prompt(for model: ModelChoice, projectID: String) -> AgentPrompt {
             AgentPrompt(
                 title: String(question.prefix { !$0.isNewline }.prefix(60)),
-                text: Prompts.quick(question: question, snapshot: shared, sessions: briefs, kittens: kittens, notSetUp: all.filter(\.planned), offClaude: !model.isClaude),
-                attachments: attachments(for: shared),
+                text: Prompts.quick(question: question, snapshot: snapshot, sessions: briefs, kittens: kittens, notSetUp: all.filter(\.planned), offClaude: !model.isClaude),
+                attachments: attachments(for: snapshot),
                 model: model,
                 runtimeMode: frontDoorMode(for: model),
                 projectID: projectID
@@ -208,7 +196,6 @@ extension AppController {
                 let retryTurn = QuickTurn(
                     question: question,
                     snapshot: snapshot,
-                    seen: shared,
                     generation: generation,
                     sessions: sessions,
                     kittens: kittens,
@@ -317,7 +304,7 @@ extension AppController {
         guard turn.generation == replyGeneration else { return }
         switch reading.outcome {
         case .answer(let text, let point):
-            let region = point.flatMap { turn.seen?.region(for: $0) }
+            let region = point.flatMap { turn.snapshot?.canPoint == true ? turn.snapshot?.region(for: $0) : nil }
             if text.isEmpty && point == nil {
                 reply = nil
                 renderBubble()
@@ -433,17 +420,6 @@ extension AppController {
     }
 
     func handOff(task: String, question: String, snapshot: ScreenSnapshot?, asked: Int? = nil, onStarted: ((Landing) -> Void)? = nil) {
-        guard frontierMode(carrying: snapshot).takesScreen else {
-            startFrontier(
-                title: question,
-                text: Prompts.frontier(request: question, snapshot: nil, screenshotPath: nil),
-                snapshot: nil,
-                missesScreen: ScreenWords.pointAtScreen(question),
-                asked: asked,
-                onStarted: onStarted
-            )
-            return
-        }
         let path = saveScreenshot(of: snapshot)
         let request = "\(task)\n\n\(Prompts.ownWordsLabel)\(question)"
         startFrontier(

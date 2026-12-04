@@ -2,24 +2,27 @@ import ShadesCore
 import XCTest
 
 final class RuntimeModeTests: XCTestCase {
-    func testAThreadCarryingYourScreenAlwaysRunsInAModeThatTakesItAndOneWithoutKeepsItsMode() {
+    func testEveryModeTakesYourScreenAndKeepsItsModeWhenCarryingIt() {
         for mode in RuntimeMode.allCases {
-            XCTAssertTrue(mode.carrying(screen: true).takesScreen, "\(mode)")
+            XCTAssertTrue(mode.takesScreen, "\(mode)")
+            XCTAssertEqual(mode.carrying(screen: true), mode, "\(mode)")
             XCTAssertEqual(mode.carrying(screen: false), mode, "\(mode)")
         }
-        XCTAssertEqual(RuntimeMode.fullAccess.carrying(screen: true), .auto)
-        XCTAssertEqual(RuntimeMode.approvalRequired.carrying(screen: true), .approvalRequired, "a stricter mode stays as it is")
-        XCTAssertFalse(RuntimeMode.fullAccess.takesScreen)
+        XCTAssertEqual(RuntimeMode.fullAccess.carrying(screen: true), .fullAccess)
+        XCTAssertEqual(RuntimeMode.approvalRequired.carrying(screen: true), .approvalRequired)
+        XCTAssertTrue(RuntimeMode.fullAccess.takesScreen)
     }
 
     func testAutoStaysOnClaudeCodexAndAntigravityAndIsAskFirstOnOtherProviders() {
         for provider in ["grok", "opencode", "cursor", ""] {
             XCTAssertEqual(RuntimeMode.auto.held(on: provider), .approvalRequired, provider)
             XCTAssertFalse(RuntimeMode.auto.takesScreen(on: provider), provider)
+            XCTAssertTrue(RuntimeMode.fullAccess.takesScreen(on: provider), provider)
         }
         for provider in ["claudeAgent", "codex", "antigravity"] {
             XCTAssertEqual(RuntimeMode.auto.held(on: provider), .auto, provider)
             XCTAssertTrue(RuntimeMode.auto.takesScreen(on: provider), provider)
+            XCTAssertTrue(RuntimeMode.fullAccess.takesScreen(on: provider), provider)
         }
         for mode in RuntimeMode.allCases where mode != .auto {
             for provider in ["grok", "antigravity"] {

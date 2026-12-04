@@ -28,8 +28,8 @@ final class ServerBoundaryTests: XCTestCase {
         """)
         XCTAssertTrue(made.contains("runtimeMode = frontierMode.carrying(screen: true).held(on: model.provider)"), """
         `ServerPrompt`'s `init` with a screen no longer sets its own mode with \
-        `frontierMode.carrying(screen: true).held(on: model.provider)`. Full access never gets your screen, so \
-        the caller doesn't get to pick the mode of a thread that carries it.
+        `frontierMode.carrying(screen: true).held(on: model.provider)`. Providers without an Auto of their own \
+        still hold Auto to ask-first, so the caller doesn't get to pick the mode of a thread that carries your screen.
         """)
         XCTAssertFalse(made.contains("screenshotPath: path") || made.contains("saveScreenshot"), "A path on this Mac means nothing on the server. The picture goes as an attachment.")
         XCTAssertFalse(made.contains("public var"), "`ServerPrompt`'s parts are `let`, so its text, pictures and mode can't be swapped after it's made.")

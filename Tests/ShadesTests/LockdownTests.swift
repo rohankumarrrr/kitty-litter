@@ -177,10 +177,28 @@ final class LockdownTests: XCTestCase {
         XCTAssertTrue(backend.sent[0].prompt.text.hasPrefix(CatWords.fixThis))
     }
 
-    func testAFixIntoAPinnedThreadWithFullAccessAsksForWordsAndLeavesTheScreenOut() async throws {
+    func testAFixIntoAPinnedFullAccessThreadTakesTheScreenAndOneWithUnknownModeLeavesItOut() async throws {
         controller = makeController(settings: Settings(lockdown: Lockdown(kitten: builder.id, thread: "t")))
         var pinned = thread("t", of: builder)
         pinned.runtimeMode = .fullAccess
+        controller.threadsChanged([pinned])
+        await controller.beginFix()
+        let fullBox = try XCTUnwrap(stage.input)
+        XCTAssertEqual(fullBox.caption, CatWords.fixCaption(modelName: builder.name))
+        XCTAssertTrue(fullBox.allowsEmpty)
+        stage.type("")
+        await settle()
+        let fullSent = try XCTUnwrap(backend.sent.last)
+        XCTAssertEqual(fullSent.mode, .forward)
+        XCTAssertEqual(fullSent.threadID, "t")
+        XCTAssertTrue(fullSent.prompt.text.contains("marked in red"))
+        XCTAssertEqual(fullSent.prompt.attachments.count, 1)
+
+        controller.sendFix("The total is wrong", snapshot: screen)
+        await settle()
+        XCTAssertTrue(backend.sent.last?.prompt.text.contains("let total = 0") == true, "screen text reaches a pinned full-access thread")
+
+        pinned.runtimeMode = nil
         controller.threadsChanged([pinned])
         await controller.beginFix()
         let box = try XCTUnwrap(stage.input)
@@ -197,7 +215,7 @@ final class LockdownTests: XCTestCase {
 
         controller.sendFix("The total is wrong", snapshot: screen)
         await settle()
-        XCTAssertFalse(backend.sent.last?.prompt.text.contains("let total = 0") == true, "screen text reached a thread running with full access")
+        XCTAssertFalse(backend.sent.last?.prompt.text.contains("let total = 0") == true, "screen text reached a thread with unknown mode")
     }
 
 

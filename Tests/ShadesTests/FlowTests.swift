@@ -405,9 +405,7 @@ final class FlowTests: XCTestCase {
     }
 
     func testARouterThatWasntShownTheScreenCantPointAtIt() async {
-        var changed = settings
-        changed.quickMode = .fullAccess
-        controller.apply(changed)
+        context.snapshotValue.isPrivate = true
         context.snapshotValue.elements = [exportButton]
         backend.replies = [[.finished(fullText: "Top right.\nPOINT: 1")]]
         await ask("where's export?")
@@ -441,7 +439,7 @@ final class FlowTests: XCTestCase {
         XCTAssertEqual(backend.archived, [])
     }
 
-    private func session(_ id: String, _ title: String, status: AgentStatus = .completed, mode: RuntimeMode = .auto, age: TimeInterval = 60) -> AgentThread {
+    private func session(_ id: String, _ title: String, status: AgentStatus = .completed, mode: RuntimeMode? = .auto, age: TimeInterval = 60) -> AgentThread {
         AgentThread(id: id, title: title, projectTitle: nil, status: status, model: "claude-opus-5-5", updatedAt: clock.addingTimeInterval(-age), runtimeMode: mode)
     }
 
@@ -481,16 +479,25 @@ final class FlowTests: XCTestCase {
         XCTAssertEqual(backend.sent.last?.mode, .forward)
     }
 
-    func testASessionWithFullAccessGetsYourWordsButNotYourScreen() async {
+    func testASessionWithFullAccessGetsYourScreenAndOneWithUnknownModeLeavesItOut() async {
         controller.threadsChanged([session("w", "Work", mode: .fullAccess)])
         backend.replies = [[.finished(fullText: "SEND TO: 1")]]
         await ask("and that part?")
-        let forwarded = backend.sent[1].prompt
-        XCTAssertTrue(forwarded.text.hasPrefix("and that part?"))
-        XCTAssertTrue(forwarded.text.contains("left out"))
-        XCTAssertFalse(forwarded.text.contains("<screen>"))
-        XCTAssertTrue(forwarded.attachments.isEmpty)
-        XCTAssertEqual(context.saved, 0)
+        let full = backend.sent[1].prompt
+        XCTAssertTrue(full.text.hasPrefix("and that part?"))
+        XCTAssertTrue(full.text.contains("<screen>"))
+        XCTAssertEqual(full.attachments.count, 1)
+
+        controller.threadsChanged([session("u", "Work", mode: nil)])
+        backend.replies = [[.finished(fullText: "SEND TO: 1")]]
+        let savedBefore = context.saved
+        await ask("and that part?")
+        let unknown = backend.sent.last!.prompt
+        XCTAssertTrue(unknown.text.hasPrefix("and that part?"))
+        XCTAssertTrue(unknown.text.contains("left out"))
+        XCTAssertFalse(unknown.text.contains("<screen>"))
+        XCTAssertTrue(unknown.attachments.isEmpty)
+        XCTAssertEqual(context.saved, savedBefore)
     }
 
     func testAnOrdinarySessionSeesYourScreenToo() async {
@@ -554,7 +561,7 @@ final class FlowTests: XCTestCase {
         }
     }
 
-    func testAKittensThreadCarryingYourScreenRunsInAutoAndOneWithoutStaysInFullAccess() async {
+    func testAKittensThreadCarryingYourScreenStaysInFullAccessJustLikeOneWithout() async {
         var fresh = settings
         fresh.frontierMode = Settings().frontierMode
         controller.apply(fresh)
@@ -566,7 +573,7 @@ final class FlowTests: XCTestCase {
 
         let given = backend.sent[1].prompt
         XCTAssertEqual(given.projectID, "project-steve")
-        XCTAssertEqual(given.runtimeMode, .auto, "it carries your screen, so it runs in Auto")
+        XCTAssertEqual(given.runtimeMode, .fullAccess, "it carries your screen and stays in Frontier's mode")
         XCTAssertTrue(given.text.hasPrefix("I need a tailored resume for this job"))
         XCTAssertTrue(given.text.contains("<screen>"))
         XCTAssertEqual(given.attachments.count, 1)
@@ -669,7 +676,7 @@ final class FlowTests: XCTestCase {
         })
     }
 
-    func testAFollowUpThatPointsAtTheScreenWarnsForBothReasons() async {
+    func testAFollowUpThatPointsAtTheScreenWarnsWhenTheScreenIsLeftOutAndNotForFullAccess() async {
         kittens = [clawde]
         controller.threadsChanged([session("w", "Clawde: Fix routing")])
         backend.replies = [[.finished(fullText: "SEND TO: 1")]]
@@ -678,10 +685,16 @@ final class FlowTests: XCTestCase {
         XCTAssertTrue(backend.sent[1].prompt.text.hasPrefix("Read this x thread"))
 
         kittens = []
+        controller.threadsChanged([session("u", "Work", mode: nil)])
+        backend.replies = [[.finished(fullText: "SEND TO: 1")]]
+        await ask("Read this x thread")
+        XCTAssertEqual(stage.bubble, .notice(caption: "Sent that to Work.", text: sendTheLink, threadID: "u"))
+
         controller.threadsChanged([session("f", "Work", mode: .fullAccess)])
         backend.replies = [[.finished(fullText: "SEND TO: 1")]]
         await ask("Read this x thread")
-        XCTAssertEqual(stage.bubble, .notice(caption: "Sent that to Work.", text: sendTheLink, threadID: "f"))
+        XCTAssertEqual(stage.bubble, .line("Sent that to Work.", threadID: "f"))
+        XCTAssertTrue(backend.sent.last?.prompt.text.contains("<screen>") == true)
     }
 
     func testAFollowUpToASessionThatSeesTheScreenGetsNoWarning() async {
@@ -692,7 +705,7 @@ final class FlowTests: XCTestCase {
     }
 
     func testAFollowUpsThisIsItsOwnWorkButANewThreadsIsTheScreen() async {
-        controller.threadsChanged([session("f", "Work", mode: .fullAccess)])
+        controller.threadsChanged([session("f", "Work", mode: nil)])
         backend.replies = [[.finished(fullText: "SEND TO: 1")]]
         await ask("Read this file and tell me what it does")
         XCTAssertEqual(stage.bubble, .line("Sent that to Work.", threadID: "f"))
@@ -702,7 +715,7 @@ final class FlowTests: XCTestCase {
     }
 
     func testASendThatFailsTakesTheWarningBack() async {
-        controller.threadsChanged([session("f", "Work", mode: .fullAccess)])
+        controller.threadsChanged([session("f", "Work", mode: nil)])
         backend.forwardError = URLError(.notConnectedToInternet)
         backend.replies = [[.finished(fullText: "SEND TO: 1")]]
         await ask("Read this x thread")
@@ -712,7 +725,7 @@ final class FlowTests: XCTestCase {
     }
 
     func testAFollowUpThatFailsOutOfSightTakesTheWarningBack() async {
-        controller.threadsChanged([session("f", "Work", mode: .fullAccess)])
+        controller.threadsChanged([session("f", "Work", mode: nil)])
         backend.replies = [[.finished(fullText: "SEND TO: 1")], [.failed(message: "It ran into a problem.")]]
         await ask("Read this x thread")
         XCTAssertTrue(stage.bubbles.contains(.notice(caption: "Sent that to Work.", text: sendTheLink, threadID: "f")))
@@ -803,7 +816,7 @@ final class FlowTests: XCTestCase {
 
     func testALongTitleCantCutOffWhatToDo() async {
         let title = String(repeating: "x", count: 190)
-        controller.threadsChanged([session("w", title, mode: .fullAccess)])
+        controller.threadsChanged([session("w", title, mode: nil)])
         backend.replies = [[.finished(fullText: "SEND TO: 1")]]
         await ask("Read this x thread")
         XCTAssertEqual(stage.bubble, .notice(caption: "Sent that to \(title).", text: sendTheLink, threadID: "w"))
@@ -1152,13 +1165,13 @@ final class FlowTests: XCTestCase {
         controller.apply(changed)
     }
 
-    func testAHandoffCarryingYourScreenRunsInAutoEvenWhenFrontierHasFullAccess() async {
+    func testAHandoffCarryingYourScreenStaysInFullAccessWhenFrontierHasFullAccess() async {
         useFullAccess(frontier: true)
         backend.replies = [[.finished(fullText: "HANDOFF: Do what the page says")], [.finished(fullText: "Started.")]]
         await ask("deal with this")
         await controller.frontierTask?.value
         let frontier = backend.sent[1].prompt
-        XCTAssertEqual(frontier.runtimeMode, .auto, "a thread that carries your screen runs in Auto")
+        XCTAssertEqual(frontier.runtimeMode, .fullAccess, "a thread that carries your screen stays in full access")
         XCTAssertTrue(frontier.text.contains("App: Safari"))
         XCTAssertEqual(frontier.attachments.count, 1)
         XCTAssertTrue(frontier.text.contains("deal with this"))
@@ -1173,12 +1186,12 @@ final class FlowTests: XCTestCase {
     }
 
 
-    func testAFixCarriesYourScreenInAutoEvenWhenFrontierHasFullAccess() async {
+    func testAFixCarriesYourScreenInFullAccessWhenFrontierHasFullAccess() async {
         useFullAccess(frontier: true)
         controller.sendFix("the total is wrong", snapshot: context.snapshotValue)
         await controller.frontierTask?.value
         let frontier = backend.sent[0].prompt
-        XCTAssertEqual(frontier.runtimeMode, .auto)
+        XCTAssertEqual(frontier.runtimeMode, .fullAccess)
         XCTAssertTrue(frontier.text.contains("red rectangle"))
         XCTAssertEqual(frontier.attachments.count, 1)
         XCTAssertTrue(frontier.text.contains("the total is wrong"))
@@ -1193,10 +1206,13 @@ final class FlowTests: XCTestCase {
         XCTAssertEqual(backend.sent[0].prompt.attachments.count, 1)
     }
 
-    func testTheFrontDoorWithFullAccessGetsYourWordsButNotYourScreen() async {
+    func testTheFrontDoorWithFullAccessGetsYourWordsAndYourScreen() async {
         useFullAccess(quick: true)
         await ask("what is this?")
-        assertLeftOut(backend.sent[0].prompt)
+        XCTAssertEqual(backend.sent[0].prompt.runtimeMode, .fullAccess)
+        XCTAssertTrue(backend.sent[0].prompt.text.contains("<screen>"))
+        XCTAssertTrue(backend.sent[0].prompt.text.contains("App: Safari"))
+        XCTAssertEqual(backend.sent[0].prompt.attachments.count, 1)
         XCTAssertTrue(backend.sent[0].prompt.text.contains("what is this?"))
     }
 
@@ -1268,22 +1284,23 @@ final class FlowTests: XCTestCase {
     }
 
 
-    func testADropHandedOffGoesWithItsFileInAuto() async throws {
+    func testADropHandedOffGoesWithItsFileInFullAccess() async throws {
         useFullAccess(frontier: true)
         backend.replies = [[.finished(fullText: "HANDOFF: Summarize the syllabus")]]
         await drop("")
         await controller.frontierTask?.value
         let handedOff = try XCTUnwrap(backend.sent.dropFirst().first, "the router's turn, then the hand-off")
-        XCTAssertEqual(handedOff.prompt.runtimeMode, .auto)
+        XCTAssertEqual(handedOff.prompt.runtimeMode, .fullAccess)
         XCTAssertTrue(handedOff.prompt.text.contains("Week 1: Describing data"))
     }
 
 
-    func testAFrontDoorWithFullAccessCantTakeADrop() async {
+    func testAFrontDoorWithFullAccessTakesADrop() async {
         useFullAccess(quick: true)
         await drop("")
-        XCTAssertTrue(backend.sent.isEmpty)
-        XCTAssertEqual(stage.bubble, .line("Haiku can't take files. Put a link or the text in your message instead.", threadID: nil))
+        XCTAssertEqual(backend.sent.count, 1)
+        XCTAssertEqual(backend.sent[0].prompt.runtimeMode, .fullAccess)
+        XCTAssertTrue(backend.sent[0].prompt.text.contains("Week 1: Describing data"))
     }
 
     func testADropNothingCanTakeKeepsTheCatsThreadAndSaysWhereItStopped() async {
@@ -1314,8 +1331,8 @@ final class FlowTests: XCTestCase {
     }
 
     func testAFileMessagesPassesToAThreadThatCantSeeYourScreenSaysTheFileStayedOut() async throws {
-        kittens = [steve]
-        controller.threadsChanged([AgentThread(id: "w", title: "Tidy the site", projectTitle: "Steve", status: .completed, model: "m", updatedAt: clock, runtimeMode: .fullAccess, projectPath: "/k/steve")])
+        kittens = [clawde]
+        controller.threadsChanged([AgentThread(id: "w", title: "Tighten rules", projectTitle: "Clawde", status: .completed, model: "m", updatedAt: clock, runtimeMode: .fullAccess, projectPath: "/k/clawde")])
         backend.routerSays = ["use this one": "SEND TO: 1"]
         controller.channelsPressed()
         controller.messagesAction(.send("use this one", to: .router, shownIn: .shades, files: [picture]))
@@ -1328,7 +1345,7 @@ final class FlowTests: XCTestCase {
         XCTAssertEqual(shadesSaid.last, CatWords.passedOnWithoutFile, "Messages says the file stayed out, not just that it was passed on")
     }
 
-    func testADropReachesTheKittenItsMeantForInANewAutoThread() async {
+    func testADropReachesTheKittenItsMeantForInANewFullAccessThread() async {
         useFullAccess(frontier: true)
         kittens = [steve]
         backend.projects["/k/steve"] = "project-steve"
@@ -1336,14 +1353,14 @@ final class FlowTests: XCTestCase {
         await drop("is this for me?")
         await controller.frontierTask?.value
         let given = backend.sent.first { $0.prompt.projectID == "project-steve" }?.prompt
-        XCTAssertEqual(given?.runtimeMode, .auto)
+        XCTAssertEqual(given?.runtimeMode, .fullAccess)
         XCTAssertEqual(given?.text.contains("Week 1: Describing data"), true)
         XCTAssertEqual(stage.bubble, .line("Steve Pawsniak has this.", threadID: "thread-2"))
         let archived = await until { backend.archived == ["thread-1"] }
         XCTAssertTrue(archived, "the cat's own thread goes once the kitten has it")
     }
 
-    func testAForwardToARunningFullAccessThreadKeepsYourScreenOut() async throws {
+    func testAForwardToARunningFullAccessThreadCarriesYourScreenAndDrop() async throws {
         kittens = [steve]
         let running = AgentThread(id: "w", title: "Tidy the site", projectTitle: "Steve", status: .running, model: "m", updatedAt: clock, runtimeMode: .fullAccess, projectPath: "/k/steve")
         controller.threadsChanged([running])
@@ -1352,17 +1369,16 @@ final class FlowTests: XCTestCase {
         await controller.forwardTask?.value
         let captured = try XCTUnwrap(backend.sent.last { $0.mode == .forward })
         XCTAssertEqual(captured.threadID, "w")
-        XCTAssertTrue(captured.prompt.attachments.isEmpty)
-        XCTAssertFalse(captured.prompt.text.contains("App: Safari"))
+        XCTAssertEqual(captured.prompt.attachments.count, 1)
+        XCTAssertTrue(captured.prompt.text.contains("App: Safari"))
         XCTAssertTrue(captured.prompt.text.hasPrefix("and the footer too"))
 
         backend.replies = [[.finished(fullText: "SEND TO: 1")], [.finished(fullText: "Okay.")]]
         await drop("this one too")
         await controller.forwardTask?.value
         let dropped = try XCTUnwrap(backend.sent.last { $0.mode == .forward })
-        XCTAssertTrue(dropped.prompt.attachments.isEmpty)
-        XCTAssertFalse(dropped.prompt.text.contains("Week 1: Describing data"))
-        XCTAssertTrue(stage.bubbles.contains(.line(CatWords.sentWithoutFile(running), threadID: "w")))
+        XCTAssertTrue(dropped.prompt.text.contains("Week 1: Describing data"))
+        XCTAssertTrue(stage.bubbles.contains(.line(CatWords.sentToBusy(running), threadID: "w")))
     }
 
 
@@ -2358,26 +2374,10 @@ final class FlowTests: XCTestCase {
         XCTAssertTrue(saidCantPoint, "a pointing answer that can't find its spot says so")
     }
 
-    func testAnOvertakenDropTheRouterCantTakeIsntLostWithoutAWord() async {
-        useFullAccess(quick: true)
-        kittens = [steve]
-        backend.projects["/k/steve"] = "project-steve"
-        controller.dropped(syllabus)
-        await controller.flow?.value
-        stage.type("Summarize this. By the way, \(wrong)")
-        let first = controller.replyTask
-        backend.replies = [[.finished(fullText: "Red.")]]
-        controller.ask("what colour?", snapshot: context.snapshotValue)
-        await first?.value
-        await settle()
-        XCTAssertEqual(backend.sent.count, 1, "only the newer question reached the router")
-        XCTAssertFalse(controller.notices.isEmpty, "the earlier message went nowhere, so something should say so")
-    }
-
     private func dropOntoOwnersSession(inOwnersFolder: Bool) async {
         kittens = [steve]
         backend.projects["/k/steve"] = "project-steve"
-        var work = session("w", "Tailor resume", mode: .fullAccess)
+        var work = session("w", "Tailor resume", mode: nil)
         if inOwnersFolder { work.projectPath = steve.folder }
         controller.threadsChanged([work])
         controller.dispatchers.insert("w")
@@ -2405,7 +2405,7 @@ final class FlowTests: XCTestCase {
     func testWithoutACorrectionASessionThatRefusedADropStillStepsAside() async {
         kittens = [steve]
         backend.projects["/k/steve"] = "project-steve"
-        var work = session("w", "Tailor resume", mode: .fullAccess)
+        var work = session("w", "Tailor resume", mode: nil)
         work.projectPath = steve.folder
         controller.threadsChanged([work])
         controller.dispatchers.insert("w")
@@ -2474,7 +2474,7 @@ final class FlowTests: XCTestCase {
         await laterPassesWorkOn("failed-forward")
     }
 
-    func testTheOwnersOwnSessionWithFullAccessGetsADropsWordsAndTheCatSaysTheFileStayedOut() async throws {
+    func testTheOwnersOwnSessionWithUnknownModeGetsADropsWordsAndTheCatSaysTheFileStayedOut() async throws {
         await dropOntoOwnersSession(inOwnersFolder: true)
         let sent = try XCTUnwrap(backend.sent.last { $0.mode == .forward })
         XCTAssertEqual(sent.threadID, "w")
@@ -2483,15 +2483,17 @@ final class FlowTests: XCTestCase {
     }
 
 
-    func testAFrontDoorThatCantTakeADropSendsNothingAtAll() async {
+    func testAFrontDoorWithFullAccessTakesADropAndSendsTheCorrection() async {
         useFullAccess(quick: true)
         kittens = [steve]
         backend.projects["/k/steve"] = "project-steve"
+        backend.replies = [[.finished(fullText: "CORRECTION: 1\nKITTEN: 1")]]
         await drop("Summarize this. By the way, \(wrong)")
+        await waitForSends(2)
         await controller.flow?.value
         await settle()
-        XCTAssertEqual(stage.bubble, .line("Haiku can't take files. Put a link or the text in your message instead.", threadID: nil))
-        XCTAssertTrue(backend.sent.isEmpty)
+        XCTAssertEqual(backend.sent.first?.prompt.runtimeMode, .fullAccess)
+        XCTAssertEqual(sentTo("project-steve")?.prompt.text.contains("syllabus.pdf"), true)
     }
 
     private func correctInboxSession(holdForward: Bool) async -> AgentThread {
@@ -2651,7 +2653,7 @@ final class FlowTests: XCTestCase {
         await controller.flow?.value
         await settle()
         let handedOff = backend.sent.first { $0.prompt.model == settings.frontierModel && $0.prompt.projectID == nil }
-        XCTAssertEqual(handedOff?.prompt.runtimeMode, .auto)
+        XCTAssertEqual(handedOff?.prompt.runtimeMode, .fullAccess)
         XCTAssertEqual(handedOff?.prompt.text.contains("syllabus.pdf"), true)
         XCTAssertEqual(sentTo("project-steve")?.prompt.text.contains(note), true)
         XCTAssertEqual(sentTo("project-steve")?.prompt.text.contains("syllabus.pdf"), false)
@@ -4865,7 +4867,7 @@ final class FlowTests: XCTestCase {
         XCTAssertEqual(shownBook?.threads["sent-topic"]?.parent.failure, CatWords.cantTakeFiles("Pepper"), "and it says why, not just that it didn't start")
     }
 
-    func testAFileTheRouterPassesOnInMessagesReachesTheKittenInAutoOrSaysWhyItStopped() async throws {
+    func testAFileTheRouterPassesOnInMessagesReachesTheKittenInFullAccessOrSaysWhyItStopped() async throws {
         var fresh = settings
         fresh.frontierMode = Settings().frontierMode
         controller.apply(fresh)
@@ -4882,7 +4884,7 @@ final class FlowTests: XCTestCase {
             await controller.frontierTask?.value
         }
         let given = try XCTUnwrap(backend.sent.first { $0.prompt.projectID == "project-steve" }?.prompt)
-        XCTAssertEqual(given.runtimeMode, .auto, "the file goes to Steve in a thread that runs in Auto")
+        XCTAssertEqual(given.runtimeMode, .fullAccess, "the file goes to Steve in Frontier's mode")
         XCTAssertEqual(given.attachments.count, 1)
         XCTAssertNil(backend.sent.first { $0.prompt.projectID == "project-clawde" }, "Clawde never sees your screen")
         let shown = said(in: .shades, of: shownBook)
@@ -4930,7 +4932,7 @@ final class FlowTests: XCTestCase {
         XCTAssertEqual(shadesSaid.last, CatWords.passedOnToBusySession, "it says the session gets it once it's done")
     }
 
-    func testTheHandOffFlagGoesTheWayAHandOffDoesSoAPictureRunsInAuto() async throws {
+    func testTheHandOffFlagGoesTheWayAHandOffDoesSoAPictureStaysInFullAccess() async throws {
         var fresh = settings
         fresh.frontierMode = Settings().frontierMode
         controller.apply(fresh)
@@ -4946,7 +4948,7 @@ final class FlowTests: XCTestCase {
         DevFlags.run(on: controller)
         await until { !backend.sent.isEmpty }
         let sent = try XCTUnwrap(backend.sent.first)
-        XCTAssertEqual(sent.prompt.runtimeMode, .auto, "it carries the picture, so it runs in Auto")
+        XCTAssertEqual(sent.prompt.runtimeMode, .fullAccess, "it carries the picture and stays in Frontier's mode")
         XCTAssertEqual(sent.prompt.attachments.count, 1)
     }
 
@@ -4958,15 +4960,22 @@ final class FlowTests: XCTestCase {
         func thread(_ id: String, _ mode: RuntimeMode?, of kitten: Kitten) -> AgentThread {
             AgentThread(id: id, title: id, projectTitle: kitten.name, status: .completed, model: "m", updatedAt: clock, runtimeMode: mode, projectPath: kitten.folder)
         }
-        controller.threadsChanged([thread("auto", .auto, of: steve), thread("unknown", nil, of: steve), thread("full", .fullAccess, of: steve), thread("screenless", .auto, of: pepper)])
+        controller.threadsChanged([
+            thread("auto", .auto, of: steve),
+            thread("unknown", nil, of: steve),
+            thread("full", .fullAccess, of: steve),
+            thread("screenless", .auto, of: pepper),
+            thread("screenless-full", .fullAccess, of: pepper),
+        ])
         controller.channelsPressed()
         backend.routerSays = ["What's this?": "A keyboard."]
         backend.projects = ["/k/steve": "p-steve", "/k/pepper": "p-pepper"]
         let targets: [(MessageTarget, ChannelID, Bool)] = [
             (.thread(id: "auto", title: "auto"), .of(steve), true),
             (.thread(id: "unknown", title: "unknown"), .of(steve), false),
-            (.thread(id: "full", title: "full"), .of(steve), false),
+            (.thread(id: "full", title: "full"), .of(steve), true),
             (.thread(id: "screenless", title: "screenless"), .of(pepper), false),
+            (.thread(id: "screenless-full", title: "screenless-full"), .of(pepper), false),
             (.newThread(steve), .of(steve), true),
             (.newThread(pepper), .of(pepper), false),
             (.router, .shades, true),
@@ -4984,12 +4993,13 @@ final class FlowTests: XCTestCase {
         settings.quickMode = .fullAccess
         settings.frontierMode = .fullAccess
         controller.apply(settings)
-        XCTAssertFalse(controller.takesFiles(.router), "nor to a router with full access")
-        XCTAssertTrue(controller.takesFiles(.newThread(steve)), "a new thread carrying it runs in Auto, even with full access")
+        XCTAssertTrue(controller.takesFiles(.router), "a router with full access takes files too")
+        XCTAssertTrue(controller.takesFiles(.newThread(steve)), "a new thread carrying files stays in full access")
+        XCTAssertFalse(controller.takesFiles(.newThread(pepper)), "a screenless kitten still never takes files")
     }
 
     func testAFileToTheCatGoesOnARouterThreadOfItsOwn() async throws {
-        backend.routerSays = ["What day is it?": "It's Tuesday.", "What's this?": "A keyboard."]
+        backend.routerSays = ["What day is it?": "It's Tuesday.", "What's this?": "A keyboard.", "And this?": "A mouse."]
         controller.channelsPressed()
         await messages("What day is it?", to: .router)
         let conversation = controller.messagesQuick.thread(at: clock)
@@ -5006,12 +5016,14 @@ final class FlowTests: XCTestCase {
         var fullAccess = settings
         fullAccess.quickMode = .fullAccess
         controller.apply(fullAccess)
-        let before = backend.sent.count
         controller.messagesAction(.send("And this?", to: .router, shownIn: .shades, files: [picture]))
         await settle()
         await controller.messagesTurn?.value
-        XCTAssertEqual(backend.sent.count, before, "a router with full access gets no file")
-        XCTAssertNotNil(shownBook?.channel(.shades)?.posts.last.flatMap { if case .message(let message) = $0 { message.failure } else { nil } })
+        let fullRouted = try XCTUnwrap(backend.sent.last { $0.prompt.text.contains("Their question: And this?") })
+        XCTAssertEqual(fullRouted.mode, .start)
+        XCTAssertEqual(fullRouted.prompt.runtimeMode, .fullAccess)
+        XCTAssertEqual(fullRouted.prompt.attachments.count, 1)
+        XCTAssertTrue(shadesSaid.contains("A mouse."))
     }
 
     func testAnErrorThatNeedsASettingTakesYouThere() {
@@ -6520,7 +6532,7 @@ extension FlowTests {
         controller.threadsChanged([starting.with(status: .failed).with(run: "run-1")])
         XCTAssertTrue(controller.notices.contains { $0.text == sendTheLink && $0.threadID == "n" })
 
-        let busy = AgentThread(id: "f", title: "Work", projectTitle: nil, status: .running, model: "m", updatedAt: clock, runtimeMode: .fullAccess, lastRunID: "run-1")
+        let busy = AgentThread(id: "f", title: "Work", projectTitle: nil, status: .running, model: "m", updatedAt: clock, runtimeMode: nil, lastRunID: "run-1")
         controller.threadsChanged([busy])
         backend.replies = [[.finished(fullText: "SEND TO: 1")], [.text(delta: "Queued.")]]
         await ask("Is this tweet right?")

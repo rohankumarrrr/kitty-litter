@@ -163,7 +163,7 @@ final class LockdownEdgeTests: XCTestCase {
         XCTAssertEqual(backend.sent.count, 0, "an ask taken back with Esc still went to the kitten")
     }
 
-    func testFullAccessThreadGetsNoScreenThroughTheStartedFallback() async {
+    func testUnlistedThreadGetsNoScreenThroughTheStartedFallback() async {
         var full = controller.settings
         full.frontierMode = .fullAccess
         controller.settingsEdited(full)
@@ -186,7 +186,7 @@ final class LockdownEdgeTests: XCTestCase {
         let second = backend.sent.last
         XCTAssertEqual(backend.sent.first?.prompt.runtimeMode, .fullAccess)
         XCTAssertEqual(second?.threadID, "thread-1")
-        XCTAssertFalse(second?.prompt.text.contains("let total = 0") == true, "screen text reached a thread started with full access")
+        XCTAssertFalse(second?.prompt.text.contains("let total = 0") == true, "screen text reached an unlisted thread whose mode isn't known yet")
     }
 
     func testAnAskRightAfterARestartCarriesOnInThePinnedThread() async throws {
