@@ -251,4 +251,57 @@ final class WorkingOnTests: XCTestCase {
         clock = now.addingTimeInterval(56 * 60)
         XCTAssertEqual(row.accessibilityLabel(), "Tidy the page, Working, Running a command, 1 hour")
     }
+
+    func testWorkStepChecklistStaysInItsOpenThreadAndNeverLeaksToOtherViews() {
+        let secretDone = "\(sentinel)-DONE"
+        let secretWaiting = "\(sentinel)-WAIT"
+        let finishedChecklist = [
+            RunWork.ListedStep(secretDone, state: .done),
+            RunWork.ListedStep(secretWaiting, state: .waiting),
+        ]
+        let liveChecklist = [
+            RunWork.ListedStep(secretDone, state: .done),
+            RunWork.ListedStep("run tests", state: .underWay, since: ago(4)),
+            RunWork.ListedStep(secretWaiting, state: .waiting),
+        ]
+        let finished = thread("done", .completed)
+        let live = thread("live", .running)
+        let other = thread("other", .completed)
+        let built = book(
+            [finished, live, other],
+            runs: [
+                "done": [work(.edit, over: true, list: finishedChecklist)],
+                "live": [work(.command, list: liveChecklist)],
+            ]
+        )
+
+        let ownPane = ChannelPane(role: .thread)
+        ownPane.frame = NSRect(x: 0, y: 0, width: 720, height: 600)
+        ownPane.show(.thread("done", in: .channel(.of(steve))), in: built, isNewSelection: true)
+        let ownWork = ownPane.views.compactMap { $0 as? WorkStepRow }
+        XCTAssertEqual(ownWork.count, 1)
+        XCTAssertTrue(ownWork[0].accessibilityLabel()?.contains(secretDone) == true)
+        XCTAssertTrue(ownWork[0].accessibilityLabel()?.contains(secretWaiting) == true)
+
+        let livePane = ChannelPane(role: .thread)
+        livePane.frame = NSRect(x: 0, y: 0, width: 720, height: 600)
+        livePane.show(.thread("live", in: .channel(.of(steve))), in: built, isNewSelection: true)
+        XCTAssertTrue(livePane.views.compactMap { $0 as? WorkStepRow }.contains { $0.accessibilityLabel()?.contains(secretWaiting) == true })
+
+        let otherPane = ChannelPane(role: .thread)
+        otherPane.frame = NSRect(x: 0, y: 0, width: 720, height: 600)
+        otherPane.show(.thread("other", in: .channel(.of(steve))), in: built, isNewSelection: true)
+        XCTAssertTrue(otherPane.views.compactMap { $0 as? WorkStepRow }.isEmpty)
+        XCTAssertFalse(otherPane.views.compactMap { $0.accessibilityLabel() }.joined(separator: "\n").contains(sentinel))
+
+        for place in [ChannelPlace.channel(.of(steve)), .activity] {
+            let placePane = ChannelPane(role: .place)
+            placePane.frame = NSRect(x: 0, y: 0, width: 720, height: 600)
+            placePane.show(ChannelSelection(place), in: built, isNewSelection: true)
+            XCTAssertTrue(placePane.views.compactMap { $0 as? WorkStepRow }.isEmpty)
+            let words = placePane.views.compactMap { $0.accessibilityLabel() }.joined(separator: "\n")
+            XCTAssertFalse(words.contains(secretDone))
+            XCTAssertFalse(words.contains(secretWaiting))
+        }
+    }
 }

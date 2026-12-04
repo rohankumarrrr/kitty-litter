@@ -48,6 +48,15 @@ final class MessageRowView: ChannelRowView {
     }
     var replyBar: ReplyBar? { didSet { fitted = nil } }
     var context: String? { didSet { fitted = nil } }
+    var onDismissFailure: (() -> Void)?
+    var isFailureDismissed = false {
+        didSet {
+            guard isFailureDismissed != oldValue else { return }
+            fitted = nil
+            needsDisplay = true
+        }
+    }
+    var hasVisibleFailure: Bool { failure != nil && !isFailureDismissed }
     private(set) var isFound = false { didSet { needsDisplay = true } }
     private var foundTimer: Timer?
 
@@ -57,6 +66,7 @@ final class MessageRowView: ChannelRowView {
     private let failure: ChannelTextBlock?
     private var showMore: QuietButton?
     private var tryAgain: QuietButton?
+    private var dismissFailure: QuietButton?
     private(set) var toolbar: MessageToolbar?
     private var reactionChips: [QuietButton] = []
     private var addReaction: QuietButton?
@@ -69,13 +79,13 @@ final class MessageRowView: ChannelRowView {
     private var tileButtons: [Int: ImageTileButton] = [:]
     private var webButtons: [Int: QuietButton] = [:]
     var webPictures: [URL] { message.files.compactMap { $0.thumbnail == nil ? $0.source?.webAddress : nil } }
-    private var failureTop: CGFloat = 0
+    private var failureGeometry: StoppedNoticeLayout.Geometry?
     private(set) var replyBarFrame = NSRect.zero
     private(set) var notesFrame: NSRect?
     private var speakerTop: CGFloat = 0
     private var speakerHeight: CGFloat = 0
     private var toolbarTop: CGFloat = 0
-    private var fitted: (width: CGFloat, isExpanded: Bool, showsSpeaker: Bool, height: CGFloat)?
+    private var fitted: (width: CGFloat, isExpanded: Bool, showsSpeaker: Bool, isFailureDismissed: Bool, height: CGFloat)?
 
     init(message: ChannelMessage, look: ChannelSpeakerLook, words laidOut: MessageWords? = nil) {
         self.message = message
@@ -95,7 +105,7 @@ final class MessageRowView: ChannelRowView {
         let said = message.text ?? (message.isStillGoing ? CatWords.stillGoing : nil)
         let reactions = message.reactions?.map(\.emoji).joined(separator: " ")
         let notes = message.earlierNotes > 0 ? CatWords.earlierNotes(message.earlierNotes) : nil
-        return ([context, look.name, notes, time, said] + message.files.map { CatWords.attached($0.name) } + [message.failure, reactions.flatMap { $0.isEmpty ? nil : $0 }, replyBar?.accessibilityWords(now: Date())]).compactMap { $0 }.joined(separator: ", ")
+        return ([context, look.name, notes, time, said] + message.files.map { CatWords.attached($0.name) } + [hasVisibleFailure ? message.failure : nil, reactions.flatMap { $0.isEmpty ? nil : $0 }, replyBar?.accessibilityWords(now: Date())]).compactMap { $0 }.joined(separator: ", ")
     }
 
     override var isPressable: Bool { onPress != nil }
@@ -122,7 +132,7 @@ final class MessageRowView: ChannelRowView {
         return menu
     }
 
-    override var textBlocks: [ChannelTextBlock] { [words, failure].compactMap { $0 } }
+    override var textBlocks: [ChannelTextBlock] { [words, isFailureDismissed ? nil : failure].compactMap { $0 } }
     var isCut: Bool { words?.isCut ?? false }
     var isYours: Bool { look.isYou }
     var fill: NSColor { look.bubbleFill }
@@ -281,7 +291,7 @@ final class MessageRowView: ChannelRowView {
     }
 
     override func fit(width: CGFloat) -> CGFloat {
-        if let fitted, fitted.width == width, fitted.isExpanded == isExpanded, fitted.showsSpeaker == showsSpeaker {
+        if let fitted, fitted.width == width, fitted.isExpanded == isExpanded, fitted.showsSpeaker == showsSpeaker, fitted.isFailureDismissed == isFailureDismissed {
             return fitted.height
         }
         let col = Self.column(in: width)
@@ -329,21 +339,42 @@ final class MessageRowView: ChannelRowView {
         }
 
         var hadExtrasBelowBody = false
-        if let failure {
-            let room = look.isYou ? max(floor(col.width * Self.widestYou), Self.minWidth) : col.width
-            failure.fit(width: room)
-            failureTop = bottom + (words == nil ? 0 : Self.gap)
-            failure.place(at: NSPoint(x: look.isYou ? col.maxX - failure.width : col.minX, y: failureTop), in: self)
-            bottom = failureTop + failure.height
+        if let failure, !isFailureDismissed {
+            if onTryAgain != nil {
+                let button = tryAgain ?? QuietButton("Try again", style: .outlined, size: .small) { [weak self] in self?.onTryAgain?() }
+                if button.superview == nil { addSubview(button) }
+                button.isHidden = false
+                tryAgain = button
+            } else {
+                tryAgain?.isHidden = true
+            }
+            let dismiss = dismissFailure ?? {
+                let button = QuietButton("Dismiss", style: .quiet, size: .iconSmall) { [weak self] in self?.onDismissFailure?() }
+                button.symbol = "xmark"
+                return button
+            }()
+            if dismiss.superview == nil { addSubview(dismiss) }
+            dismiss.isHidden = false
+            dismissFailure = dismiss
+            let top = bottom + (words == nil && fileFrames.isEmpty ? 0 : Opal.Space.small)
+            let built = StoppedNoticeLayout.fit(
+                block: failure,
+                in: col,
+                top: top,
+                action: onTryAgain != nil ? tryAgain : nil,
+                dismiss: dismiss
+            )
+            failureGeometry = built
+            failure.place(at: built.textOrigin, in: self)
+            if let actionFrame = built.actionFrame { tryAgain?.frame = actionFrame }
+            dismiss.frame = built.dismissFrame
+            bottom = built.card.maxY
             hadExtrasBelowBody = true
-        }
-        if onTryAgain != nil {
-            let tryAgain = tryAgain ?? QuietButton("Try again", style: .text, size: .small) { [weak self] in self?.onTryAgain?() }
-            if tryAgain.superview == nil { addSubview(tryAgain) }
-            self.tryAgain = tryAgain
-            tryAgain.frame.origin = NSPoint(x: look.isYou ? col.maxX - tryAgain.frame.width + Opal.Space.small : col.minX - Opal.Space.small, y: bottom + Opal.Space.hair)
-            bottom += tryAgain.frame.height + Opal.Space.hair
-            hadExtrasBelowBody = true
+        } else {
+            failure?.hide()
+            failureGeometry = nil
+            tryAgain?.isHidden = true
+            dismissFailure?.isHidden = true
         }
         showMore?.isHidden = !isCut
         if isCut {
@@ -373,7 +404,7 @@ final class MessageRowView: ChannelRowView {
         placeCodeButtons()
         placeNotes(width: width)
         let height = toolbarTop + MessageToolbar.height + Self.pad
-        fitted = (width, isExpanded, showsSpeaker, height)
+        fitted = (width, isExpanded, showsSpeaker, isFailureDismissed, height)
         return height
     }
 
@@ -431,6 +462,7 @@ final class MessageRowView: ChannelRowView {
         }
         if hasSpeakerHeader { drawSpeakerHeader(in: col) }
         if look.isYou, bubble.height > 0 { drawYourBubble() }
+        if let failureGeometry { StoppedNoticeLayout.draw(failureGeometry) }
         for (index, frame) in fileFrames.enumerated() where webButtons[index] == nil && tileButtons[index] == nil {
             drawDocTile(message.files[index], in: frame)
         }

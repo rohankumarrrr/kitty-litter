@@ -17,7 +17,7 @@ final class MessageWords {
         markup = said.map { Markup($0, pulls: pulls) }
         words = markup.map { ChannelTextBlock(ChannelMarkdown.attributed($0, as: Self.role(of: look), color: Self.color(of: message, look: look))) }
         words?.isAtWork = Self.isAtWork(message)
-        failure = message.failure.map { ChannelTextBlock(ChannelMarkdown.attributed($0, as: .body, color: MessagesInk.danger)) }
+        failure = message.failure.map { ChannelTextBlock(ChannelMarkdown.attributed($0, as: .body, color: MessagesInk.text)) }
     }
 
     func paint(for look: ChannelSpeakerLook) {
@@ -25,7 +25,7 @@ final class MessageWords {
         guard paint != now, let markup else { return }
         paint = now
         words?.restyle(ChannelMarkdown.attributed(markup, as: Self.role(of: look), color: Self.color(of: message, look: look)))
-        failure?.restyle(ChannelMarkdown.attributed(message.failure ?? "", as: .body, color: MessagesInk.danger))
+        failure?.restyle(ChannelMarkdown.attributed(message.failure ?? "", as: .body, color: MessagesInk.text))
     }
 
     private static func role(of look: ChannelSpeakerLook) -> TypeRole { look.isYou ? .said : .reply }
