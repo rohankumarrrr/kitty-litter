@@ -415,7 +415,7 @@ final class SettingsTests: XCTestCase {
         panel.select(.voice)
         XCTAssertEqual(try size(of: "Hold to talk"), usual + 4, "a setting's name is the body's size")
         let done = try XCTUnwrap(controls(in: panel).compactMap { $0 as? QuietButton }.first { $0.accessibilityLabel() == "Done" })
-        XCTAssertEqual(done.frame.height, 26, "while buttons keep theirs")
+        XCTAssertEqual(done.frame.height, 28, "while buttons keep theirs")
     }
 
     func testSettingsIsOpalGlass() throws {

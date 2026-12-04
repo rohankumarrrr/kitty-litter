@@ -60,7 +60,7 @@ final class PairingPanel {
         stack.addArrangedSubview(words)
         stack.setCustomSpacing(Self.padding, after: words)
 
-        let cancel = QuietButton(CatWords.pairCancel, style: .plain) { [weak self] in self?.close() }
+        let cancel = QuietButton(CatWords.pairCancel, style: .plain, size: .small) { [weak self] in self?.close() }
         cancel.widthAnchor.constraint(equalToConstant: cancel.frame.width).isActive = true
         cancel.heightAnchor.constraint(equalToConstant: cancel.frame.height).isActive = true
         stack.addArrangedSubview(cancel)

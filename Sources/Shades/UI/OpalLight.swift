@@ -143,6 +143,18 @@ extension Opal {
         NSBezierPath(rect, corner, inset: line / 2).stroke()
     }
 
+    static func dashedSurface(_ rect: NSRect, _ corner: Corner, fill: NSColor? = nil, edge: NSColor = Ink.hex(border)) {
+        if let fill {
+            fill.setFill()
+            NSBezierPath(rect, corner).fill()
+        }
+        let path = NSBezierPath(rect, corner, inset: line / 2)
+        path.lineWidth = line
+        path.setLineDash([4, 4], count: 2, phase: 0)
+        edge.setStroke()
+        path.stroke()
+    }
+
     static func floating(_ rect: NSRect, _ corner: Corner = .card) {
         floating(NSBezierPath(rect, corner, inset: line / 2))
     }
@@ -193,9 +205,44 @@ extension Opal {
         }
     }
 
-    static func field(in rect: NSRect, focused: Bool) {
-        surface(rect, .control, fill: Ink.hex(raised), edge: Ink.hex(fieldEdge))
-        if focused { QuietFocus.ring(rect, .control) }
+    static let focusBandWidth: CGFloat = 3
+
+    static func focusColors(danger: Bool = false, invalid: Bool = false) -> (edge: NSColor, band: NSColor) {
+        if invalid { return (Ink.hex(error), Ink.hex(error).withAlphaComponent(0.2)) }
+        if danger { return (Ink.hex(error).withAlphaComponent(0.4), Ink.hex(error).withAlphaComponent(0.2)) }
+        return (Ink.hex(violet), Ink.hex(violet).withAlphaComponent(0.5))
+    }
+
+    static func focusPaths(in rect: NSRect, corner: Corner?) -> (edge: NSBezierPath, band: NSBezierPath) {
+        let halfBand = focusBandWidth / 2
+        if let corner {
+            return (NSBezierPath(rect, corner, inset: line / 2), NSBezierPath(rect, corner, inset: -halfBand))
+        }
+        return (NSBezierPath(capsule: rect, inset: line / 2), NSBezierPath(capsule: rect, inset: -halfBand))
+    }
+
+    static func drawFocus(in rect: NSRect, corner: Corner?, danger: Bool = false, invalid: Bool = false) {
+        let paths = focusPaths(in: rect, corner: corner)
+        let colors = focusColors(danger: danger, invalid: invalid)
+        paths.band.lineWidth = focusBandWidth
+        colors.band.setStroke()
+        paths.band.stroke()
+        paths.edge.lineWidth = line
+        colors.edge.setStroke()
+        paths.edge.stroke()
+    }
+
+    static func rowFocus(in rect: NSRect, _ corner: Corner = .control) {
+        let path = NSBezierPath(rect, corner, inset: 1)
+        path.lineWidth = 2
+        Ink.hex(violet).setStroke()
+        path.stroke()
+    }
+
+    static func field(in rect: NSRect, focused: Bool, invalid: Bool = false) {
+        let edge = invalid ? Ink.hex(error) : focused ? Ink.hex(violet) : Ink.hex(fieldEdge)
+        surface(rect, .control, fill: Ink.hex(raised), edge: edge)
+        if focused || invalid { drawFocus(in: rect, corner: .control, invalid: invalid) }
     }
 
     private static var isFlipped: Bool { NSGraphicsContext.current?.isFlipped ?? false }

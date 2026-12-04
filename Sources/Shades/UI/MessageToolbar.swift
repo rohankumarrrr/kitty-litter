@@ -34,7 +34,7 @@ final class MessageToolbar: QuietView {
     }
 
     static func button(_ name: String, symbol: String, style: QuietButton.Style = .text, onPress: (() -> Void)? = nil) -> QuietButton {
-        let button = QuietButton(name, style: style, onPress: onPress)
+        let button = QuietButton(name, style: style, size: .iconSmall, onPress: onPress)
         button.symbol = symbol
         button.toolTip = name
         button.setFrameSize(NSSize(width: side, height: side))

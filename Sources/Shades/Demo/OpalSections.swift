@@ -10,7 +10,11 @@ enum OpalSections {
             OpalSheet.Section(title: "Shadows", note: "Opal.Lift, drawn on body so they show. On the page the edge does the separating.", view: shadows),
             OpalSheet.Section(title: "Icons", note: "Icon, always regular.", view: icons),
             OpalSheet.Section(title: "Light", note: "Only for the box, the open section's bar, the New line, the cat's bubble and a kitten's tile.", view: light),
-            OpalSheet.Section(title: "Controls", note: "QuietButton, OpalField, QuietSwitch, QuietCheckbox and QuietSegments", view: controls),
+            OpalSheet.Section(title: "Buttons", note: "QuietButton: all five styles across rest, hover, pressed, focused and disarmed, plus all eight sizes.", view: buttons),
+            OpalSheet.Section(title: "Fields and picks", note: "OpalField, OpalFieldGroup, OpalSearchField, OpalSelect, QuietSwitch, QuietCheckbox and QuietSegments.", view: fieldsAndPicks),
+            OpalSheet.Section(title: "Badges, counts and tooltip", note: "OpalBadge, OpalCount, OpalDot and OpalTooltipView.", view: badgesAndTooltip),
+            OpalSheet.Section(title: "Menus, popover and dialog", note: "OpalMenuView (dropdown and context densities), OpalPopover and OpalDialogCard.", view: overlays),
+            OpalSheet.Section(title: "Banner, empty state, rows and cards", note: "OpalBanner, OpalEmptyState, OpalSectionLabel, OpalFlatRow, OpalBoard and OpalCard.", view: surfaces),
             OpalSheet.Section(title: "Colour", note: "Opal, every token a window is built from.", view: colour),
             OpalSheet.Section(title: "Kittens", note: "Each on its tile, then as the cat on the chrome.", view: kittens(Opal.kittens + jackets)),
         ]
@@ -130,32 +134,277 @@ enum OpalSections {
         }
     }
 
-    private static var controls: NSView {
-        let view = SheetDrawing(height: 100) { _ in }
-        let disarmed = QuietButton("Send", style: .plain)
-        disarmed.isArmed = false
+    private static var buttons: NSView {
+        let styles: [(String, QuietButton.Style)] = [
+            ("filled", .filled), ("outlined", .outlined), ("quiet", .quiet), ("text", .text), ("danger", .danger),
+        ]
+        let states = ["Rest", "Hover", "Pressed", "Focused", "Disarmed"]
+        let rowStep: CGFloat = 52
+        let colLeft: CGFloat = 110
+        let colStep: CGFloat = 148
+        let sizesTop = CGFloat(styles.count) * rowStep + 32
+        let view = SheetDrawing(height: sizesTop + 104) { _ in
+            for (col, state) in states.enumerated() {
+                TypeRole.label.words(state, MessagesInk.soft).draw(at: NSPoint(x: colLeft + CGFloat(col) * colStep, y: 0))
+            }
+            for (row, (name, _)) in styles.enumerated() {
+                let y = 26 + CGFloat(row) * rowStep
+                TypeRole.smallCode.words(name, MessagesInk.soft).draw(at: NSPoint(x: 0, y: y + 10))
+            }
+            TypeRole.label.words("Sizes and icon buttons", MessagesInk.soft).draw(at: NSPoint(x: 0, y: sizesTop))
+        }
+        for (row, (_, style)) in styles.enumerated() {
+            let y = 26 + CGFloat(row) * rowStep
+            for col in 0..<states.count {
+                let title = style == .danger ? "Delete" : style == .filled ? "Allow" : "Action"
+                let button = QuietButton(title, style: style, size: .standard)
+                if col == 1 { button.forcedHover = true }
+                if col == 2 { button.forcedPress = true }
+                if col == 3 { button.forcedFocus = true }
+                if col == 4 { button.isArmed = false }
+                button.setFrameOrigin(NSPoint(x: colLeft + CGFloat(col) * colStep, y: y))
+                view.addSubview(button)
+            }
+        }
+        let withIcon = QuietButton("New kitten", style: .filled, size: .standard, leadingSymbol: "plus")
+        let iconButtons: [QuietButton] = [
+            (.iconLarge, "bell"), (.icon, "paperclip"), (.iconSmall, "xmark"), (.iconTiny, "stop.fill"),
+        ].map { size, symbol in
+            let button = QuietButton(symbol, style: .outlined, size: size)
+            button.symbol = symbol
+            return button
+        }
         let listening = QuietButton.mic()
         listening.showListening(true)
-        let focused = QuietButton("Focused", style: .plain)
-        let on = QuietSwitch()
-        on.isOn = true
-        let ticked = QuietCheckbox()
-        ticked.title = "Also send to Steve"
-        ticked.isOn = true
-        ticked.sizeToFit()
-        let row: [NSView] = [QuietButton("Allow", style: .filled), QuietButton("Open in T3", style: .plain), QuietButton("Copy", style: .text), disarmed, focused, listening, QuietSwitch(), on, ticked, QuietSegments(["Small", "Default", "Large"], selected: 1)]
+        let sizeRow: [NSView] = [
+            QuietButton("Large", style: .outlined, size: .large),
+            QuietButton("Standard", style: .outlined, size: .standard),
+            QuietButton("Small", style: .outlined, size: .small),
+            QuietButton("Tiny", style: .outlined, size: .tiny),
+            withIcon,
+        ] + iconButtons + [listening]
         var x: CGFloat = 0
-        for control in row {
-            control.setFrameOrigin(NSPoint(x: x, y: 0))
+        for control in sizeRow {
+            control.setFrameOrigin(NSPoint(x: x, y: sizesTop + 28 + (40 - control.frame.height) / 2))
+            view.addSubview(control)
+            x = control.frame.maxX + Opal.Space.medium
+        }
+        return view
+    }
+
+    private static var fieldsAndPicks: NSView {
+        let view = SheetDrawing(height: 268) { _ in }
+        let rest = OpalField("", placeholder: "Message Shades")
+        rest.usesSingleLineMode = true
+        rest.frame = NSRect(x: 0, y: 0, width: 240, height: OpalField.height)
+
+        let focused = OpalField("Release notes", placeholder: "Title")
+        focused.usesSingleLineMode = true
+        focused.forcedFocus = true
+        focused.frame = NSRect(x: 260, y: 0, width: 240, height: OpalField.height)
+
+        let disarmed = OpalField("Read only", placeholder: "")
+        disarmed.usesSingleLineMode = true
+        disarmed.isArmed = false
+        disarmed.frame = NSRect(x: 520, y: 0, width: 200, height: OpalField.height)
+
+        let search = OpalSearchField(placeholder: "Search threads", shortcut: "⌘K")
+        search.frame = NSRect(x: 740, y: 0, width: 260, height: OpalSearchField.height)
+
+        let errorGroup = OpalFieldGroup(label: "Kitten name", value: "", placeholder: "Mittens", error: "Pick a name before saving.")
+        errorGroup.frame = NSRect(x: 0, y: 56, width: 280, height: errorGroup.naturalHeight)
+
+        let select = OpalSelect(["SF Pro", "New York", "SF Mono"], selected: 0, size: .standard)
+        select.setFrameOrigin(NSPoint(x: 304, y: 80))
+
+        let smallSelect = OpalSelect(["Ask before everything", "Accept edits", "Auto"], selected: 1, size: .small)
+        smallSelect.setFrameOrigin(NSPoint(x: select.frame.maxX + Opal.Space.large, y: 84))
+
+        let focusedSelect = OpalSelect(["Small", "Default", "Large"], selected: 1, size: .standard)
+        focusedSelect.forcedFocus = true
+        focusedSelect.setFrameOrigin(NSPoint(x: smallSelect.frame.maxX + Opal.Space.large, y: 80))
+
+        let swOff = QuietSwitch()
+        let swOn = QuietSwitch()
+        swOn.isOn = true
+        let swFocused = QuietSwitch()
+        swFocused.isOn = true
+        swFocused.forcedFocus = true
+        let swSmall = QuietSwitch(size: .small)
+        swSmall.isOn = true
+        let swDisarmed = QuietSwitch()
+        swDisarmed.isOn = true
+        swDisarmed.isArmed = false
+
+        let cbEmpty = QuietCheckbox()
+        cbEmpty.title = "Empty"
+        cbEmpty.role = .body
+        cbEmpty.sizeToFit()
+        let cbTicked = QuietCheckbox()
+        cbTicked.title = "Also send to Steve"
+        cbTicked.role = .body
+        cbTicked.isOn = true
+        cbTicked.sizeToFit()
+        let cbFocused = QuietCheckbox()
+        cbFocused.title = "Focused"
+        cbFocused.role = .body
+        cbFocused.isOn = true
+        cbFocused.forcedFocus = true
+        cbFocused.sizeToFit()
+        let cbDisarmed = QuietCheckbox()
+        cbDisarmed.title = "Disarmed"
+        cbDisarmed.role = .body
+        cbDisarmed.isArmed = false
+        cbDisarmed.sizeToFit()
+
+        let segments = QuietSegments(["Small", "Default", "Large"], selected: 1)
+        let focusedSegments = QuietSegments(["Steer", "Queue"], selected: 0)
+        focusedSegments.forcedFocus = true
+
+        let toggles: [NSView] = [swOff, swOn, swFocused, swSmall, swDisarmed, cbEmpty, cbTicked, cbFocused, cbDisarmed]
+        var x: CGFloat = 0
+        for control in toggles {
+            control.setFrameOrigin(NSPoint(x: x, y: 172 + (28 - control.frame.height) / 2))
             view.addSubview(control)
             x = control.frame.maxX + Opal.Space.large
         }
-        // Outside the repo: AppKit only gives the keyboard to a view in the key window.
-        view.addSubview(SheetRing(frame: focused.frame))
-        let field = OpalField("", placeholder: "Message Shades")
-        field.usesSingleLineMode = true
-        field.frame = NSRect(x: 0, y: 48, width: 280, height: TypeRole.body.line + Opal.Space.medium)
-        view.addSubview(field)
+        segments.setFrameOrigin(NSPoint(x: 0, y: 224))
+        focusedSegments.setFrameOrigin(NSPoint(x: segments.frame.maxX + Opal.Space.row, y: 224))
+        [rest, focused, disarmed, search, errorGroup, select, smallSelect, focusedSelect, segments, focusedSegments].forEach(view.addSubview)
+        return view
+    }
+
+    private static var badgesAndTooltip: NSView {
+        let view = SheetDrawing(height: 44) { _ in }
+        let items: [NSView] = [
+            OpalBadge("Neutral", style: .neutral),
+            OpalBadge("Running", style: .neutral, symbol: "sparkles"),
+            OpalBadge("Waiting on you", style: .warning, symbol: "exclamationmark.circle"),
+            OpalBadge("Failed", style: .error, symbol: "xmark.circle"),
+            OpalBadge("PR 205", style: .outlined, symbol: "arrow.triangle.pull"),
+            OpalCount(3, size: .list),
+            OpalCount(12, size: .tile),
+            OpalDot(.unread),
+            OpalDot(.working),
+            OpalDot(.needsYou),
+            OpalDot(.done),
+            OpalDot(.warning),
+            OpalTooltipView("Open in T3 Code"),
+        ]
+        var x: CGFloat = 0
+        for item in items {
+            item.setFrameOrigin(NSPoint(x: x, y: (36 - item.frame.height) / 2))
+            view.addSubview(item)
+            x = item.frame.maxX + Opal.Space.large
+        }
+        return view
+    }
+
+    private static var overlays: NSView {
+        let dropdown = OpalMenuView([
+            .label("Thread"),
+            .action(OpalMenu.Action(title: "Open in T3 Code", symbol: "arrow.up.forward.app", shortcut: "⌘O")),
+            .action(OpalMenu.Action(title: "Pin to top", symbol: "pin", isChecked: true)),
+            .action(OpalMenu.Action(title: "Move to…", symbol: "folder", submenu: [.action(OpalMenu.Action(title: "Archive"))])),
+            .separator,
+            .action(OpalMenu.Action(title: "Delete thread", symbol: "trash", isDestructive: true)),
+        ], density: .dropdown, minWidth: 236)
+        dropdown.highlighted = 1
+
+        let context = OpalMenuView([
+            .action(OpalMenu.Action(title: "Copy link", symbol: "link")),
+            .action(OpalMenu.Action(title: "Mark unread", symbol: "circle.fill")),
+            .action(OpalMenu.Action(title: "Disabled", symbol: "slash.circle", isArmed: false)),
+            .separator,
+            .action(OpalMenu.Action(title: "Remove", symbol: "trash", isDestructive: true)),
+        ], density: .context, minWidth: 188)
+        context.highlighted = 4
+
+        let popover = OpalPopover(title: "Notifications", note: "Mute this kitten on Mac while keeping alerts on your phone.")
+
+        let renameField = OpalField("Release polish", placeholder: "Thread name")
+        renameField.usesSingleLineMode = true
+        renameField.frame = NSRect(x: 0, y: 0, width: 420, height: OpalField.height)
+        let dialog = OpalDialogCard(
+            title: "Delete this thread?",
+            message: "Its messages go from The Kitty Litter. Files in your workspace stay where they are.",
+            confirmTitle: "Delete",
+            isDestructive: true,
+            body: renameField,
+            onCancel: {},
+            onConfirm: {}
+        )
+        let dialogWidth: CGFloat = 460
+        dialog.frame = NSRect(x: 560, y: 0, width: dialogWidth, height: dialog.naturalHeight(width: dialogWidth))
+
+        dropdown.setFrameOrigin(NSPoint(x: 0, y: 0))
+        context.setFrameOrigin(NSPoint(x: dropdown.frame.maxX + Opal.Space.row, y: 0))
+        popover.setFrameOrigin(NSPoint(x: dropdown.frame.maxX + Opal.Space.row, y: context.frame.maxY + Opal.Space.large))
+
+        let height = max(dropdown.frame.maxY, popover.frame.maxY, dialog.frame.maxY) + Opal.Space.large
+        let view = SheetDrawing(height: height) { _ in }
+        [dropdown, context, popover, dialog].forEach(view.addSubview)
+        return view
+    }
+
+    private static var surfaces: NSView {
+        let columnWidth: CGFloat = 736
+        let banner = OpalBanner("T3 Code isn't answering. Your messages will send once it's back.", symbol: "wifi.exclamationmark", tone: .warning, action: ("Try again", {}))
+        banner.frame = NSRect(x: 0, y: 0, width: columnWidth, height: OpalBanner.height)
+
+        let section = OpalSectionLabel("Waiting on you", count: 2, action: ("Clear", {}))
+        section.frame = NSRect(x: 0, y: banner.frame.maxY + Opal.Space.row, width: columnWidth, height: OpalSectionLabel.height)
+
+        let rowRest = OpalFlatRow(symbol: "bubble.left", title: "Pricing page copy", detail: "Updated the hero headline and added the FAQ rows.", time: "4m", dot: .unread)
+        rowRest.frame = NSRect(x: -OpalFlatRow.horizontalBleed, y: section.frame.maxY + Opal.Space.small, width: columnWidth + OpalFlatRow.horizontalBleed * 2, height: rowRest.naturalHeight(width: columnWidth + OpalFlatRow.horizontalBleed * 2))
+
+        let rowHover = OpalFlatRow(symbol: "wrench.and.screwdriver", title: "Hover row", detail: "Fills raised at once under the pointer.", time: "12m", dot: .working)
+        rowHover.forcedHover = true
+        rowHover.frame = NSRect(x: -OpalFlatRow.horizontalBleed, y: rowRest.frame.maxY, width: columnWidth + OpalFlatRow.horizontalBleed * 2, height: rowHover.naturalHeight(width: columnWidth + OpalFlatRow.horizontalBleed * 2))
+
+        let rowSelected = OpalFlatRow(symbol: "checkmark.circle", title: "Selected and focused row", detail: "Shows selected fill and the 2-point violet line inside.", time: "1h")
+        rowSelected.isSelected = true
+        rowSelected.forcedFocus = true
+        rowSelected.showsDivider = false
+        rowSelected.frame = NSRect(x: -OpalFlatRow.horizontalBleed, y: rowHover.frame.maxY, width: columnWidth + OpalFlatRow.horizontalBleed * 2, height: rowSelected.naturalHeight(width: columnWidth + OpalFlatRow.horizontalBleed * 2))
+
+        let board = OpalBoard(name: "Steve Pawsniak", jacket: Opal.kittens[0], age: "2m ago", rows: [
+            OpalBoardRow(symbol: "hand.raised", title: "Run: swift test", detail: "Waiting for your approval to run the test suite.", isStopped: true, actions: [
+                OpalBoardRow.Action(title: "Deny", style: .outlined) {},
+                OpalBoardRow.Action(title: "Allow", style: .filled) {},
+            ]),
+            OpalBoardRow(symbol: "questionmark.circle", title: "Which colour for the new tile?", detail: "Teal or Sage.", isStopped: false, actions: [
+                OpalBoardRow.Action(title: "Answer", style: .outlined) {},
+            ]),
+        ])
+        board.frame = NSRect(x: 0, y: rowSelected.frame.maxY + Opal.Space.row, width: columnWidth, height: board.naturalHeight(width: columnWidth))
+
+        let narrowBoard = OpalBoard(name: "Narrow wrap", jacket: Opal.kittens[1], age: "5m ago", rows: [
+            OpalBoardRow(symbol: "hand.raised", title: "Approve deploy", detail: "Buttons wrap under the words when narrow.", isStopped: true, actions: [
+                OpalBoardRow.Action(title: "Deny", style: .outlined) {},
+                OpalBoardRow.Action(title: "Allow", style: .filled) {},
+            ]),
+        ])
+        let rightX = columnWidth + Opal.Space.row
+        let rightWidth = OpalSheet.room - rightX
+        narrowBoard.frame = NSRect(x: rightX, y: 0, width: rightWidth, height: narrowBoard.naturalHeight(width: rightWidth))
+
+        let empty = OpalEmptyState(symbol: "tray", title: "Nothing waiting on you", message: "When a kitten stops to ask a question or needs approval, it lands here.", action: ("New thread", {}))
+        empty.frame = NSRect(x: 0, y: board.frame.maxY + Opal.Space.row, width: columnWidth, height: empty.naturalHeight(width: columnWidth))
+
+        let part1 = SheetDrawing(height: TypeRole.name.line + Opal.Space.hair + TypeRole.body.line) { _ in
+            TypeRole.name.words("Approval card", MessagesInk.strong).draw(at: .zero)
+            TypeRole.body.words("Raised surface, 14 corner, 16 inside, no shadow.", MessagesInk.soft).draw(at: NSPoint(x: 0, y: TypeRole.name.line + Opal.Space.hair))
+        }
+        let part2 = SheetDrawing(height: TypeRole.body.line) { _ in
+            TypeRole.body.words("Parts split by a 1-point border hairline.", MessagesInk.text).draw(at: .zero)
+        }
+        let card = OpalCard(parts: [part1, part2])
+        card.frame = NSRect(x: rightX, y: narrowBoard.frame.maxY + Opal.Space.row, width: rightWidth, height: card.naturalHeight(width: rightWidth))
+
+        let height = max(empty.frame.maxY, card.frame.maxY)
+        let view = SheetDrawing(height: height) { _ in }
+        [banner, section, rowRest, rowHover, rowSelected, board, narrowBoard, empty, card].forEach(view.addSubview)
         return view
     }
 
@@ -195,8 +444,4 @@ enum OpalSections {
             }
         }
     }
-}
-
-private final class SheetRing: NSView {
-    override func draw(_ dirtyRect: NSRect) { QuietFocus.ring(capsule: bounds) }
 }
