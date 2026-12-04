@@ -85,6 +85,15 @@ enum PageArt {
           read: ['M3 10l9-6 9 6v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z', 'M3 10l9 6 9-6'],
           done: ['M5 12.5l4.5 4.5L19 7.5'],
           ignore: ['M6 6l12 12', 'M18 6L6 18'],
+          video: ['M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z', 'M10 9l5 3-5 3z'],
+          pdf: ['M6 3h8l4 4v14H6z', 'M14 3v4h4', 'M9 13h6', 'M9 17h4'],
+          doc: ['M6 3h8l4 4v14H6z', 'M14 3v4h4', 'M9 13h6', 'M9 17h6'],
+          code: ['M8.5 8.5 4.5 12l4 3.5', 'M15.5 8.5l4 3.5-4 3.5', 'M13.5 6.5l-3 11'],
+          sheet: ['M4 5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z', 'M4 10h16', 'M10 4v16'],
+          archive: ['M4 6h16v4H4z', 'M6 10v9a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-9', 'M10 14h4'],
+          audio: ['M5 10v4', 'M9 7v10', 'M13 4v16', 'M17 8v8', 'M21 11v2'],
+          image: ['M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z', 'M20 16l-4.5-4.5L9 18'],
+          file: ['M6 3h8l4 4v14H6z', 'M14 3v4h4'],
         };
         function icon(name) {
           const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');

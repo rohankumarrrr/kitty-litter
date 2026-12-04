@@ -26,6 +26,17 @@ enum PageSheets {
         #marks button { font-size: calc(26em / 17); min-width: 50px; min-height: 50px; border-radius: 999px; }
         #marks button:active { background: var(--control); }
         #marks button.on { background: var(--selected); box-shadow: inset 0 0 0 1.5px var(--violet); }
+        #attachactions { display: flex; flex-direction: column; gap: 4px; padding: 2px 0 4px; }
+        .attach-row { display: flex; align-items: center; gap: 12px; width: calc(100% + 12px); margin: 0 -6px; min-height: 52px; padding: 8px 10px;
+          border-radius: var(--corner-control); text-align: left; color: var(--body); }
+        .attach-row:active { background: var(--control); }
+        .attach-row:focus-visible { outline: 2px solid var(--violet); outline-offset: -2px; }
+        .attach-well { flex: none; width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center;
+          background: var(--control); box-shadow: inset 0 0 0 1px var(--border); color: var(--lilac); }
+        .attach-well .symbol { width: 22px; height: 22px; }
+        .attach-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+        .attach-title { color: var(--white); font-size: calc(16em / 17); line-height: calc(21 / 16); font-weight: 500; }
+        .attach-sub { color: var(--secondary); font-size: calc(13em / 17); line-height: calc(18 / 13); }
         """
 
     static let reactScript = #"""

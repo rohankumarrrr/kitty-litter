@@ -448,6 +448,61 @@ final class PhoneServerTests: XCTestCase {
         XCTAssertEqual(ten, 200, "ten attached, ten sent")
     }
 
+    func testPhoneUploadsVideosAndFilesUpToFiftyMegabytes() async throws {
+        var auto = controller.settings
+        auto.frontierMode = .auto
+        controller.apply(auto)
+        let pageResponse = try await call("GET", "/")
+        XCTAssertTrue(
+            pageResponse.value(forHTTPHeaderField: "Content-Security-Policy")?.contains("media-src blob:") == true,
+            "CSP allows local blob video poster frames without opening remote media"
+        )
+        let key = try await pair()
+        let dm = PhonePlace.key(.channel(.of(penny)))
+        let (_, stream) = try await watch(dm, key: key)
+        defer { stream.cancel() }
+
+        func upload(_ body: Data, name: String, type: String) async throws -> (status: Int, id: String?) {
+            var request = URLRequest(url: URL(string: "/file", relativeTo: base)!)
+            request.httpMethod = "POST"
+            request.httpBody = body
+            request.setValue(type, forHTTPHeaderField: "Content-Type")
+            request.setValue(name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name, forHTTPHeaderField: "X-Name")
+            request.setValue("1", forHTTPHeaderField: "X-Shades")
+            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+            let (data, response) = try await session.data(for: request)
+            return ((response as! HTTPURLResponse).statusCode, (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["id"] as? String)
+        }
+
+        let empty = try await upload(Data(), name: "empty.txt", type: "text/plain")
+        XCTAssertEqual(empty.status, 400, "empty uploads are refused")
+
+        let overLimit = try await upload(Data(count: AgentAttachment.maxFileBytes + 1), name: "huge.mp4", type: "video/mp4")
+        XCTAssertEqual(overLimit.status, 413, "uploads past 50 MB are refused before keeping")
+
+        let videoBytes = Data(repeating: 0x2a, count: 13 * 1024 * 1024)
+        let videoUpload = try await upload(videoBytes, name: "demo clip.mp4", type: "video/mp4")
+        XCTAssertEqual(videoUpload.status, 200, "videos larger than the old 12 MB cap upload cleanly")
+        let videoID = try XCTUnwrap(videoUpload.id)
+
+        let textBytes = Data("hello from phone".utf8)
+        let textUpload = try await upload(textBytes, name: "notes.txt", type: "text/plain")
+        XCTAssertEqual(textUpload.status, 200)
+        let textID = try XCTUnwrap(textUpload.id)
+
+        let (sentStatus, _) = try await page(#"{"act":"send","key":"\#(dm)","text":"Check these","files":["\#(videoID)","\#(textID)"]}"#, key: key)
+        XCTAssertEqual(sentStatus, 200)
+        await until { backend.sent.contains { $0.mode == .start } }
+        let started = try XCTUnwrap(backend.sent.first { $0.mode == .start })
+        XCTAssertEqual(started.prompt.attachments.count, 2)
+        XCTAssertEqual(started.prompt.attachments[0].name, "demo clip.mp4")
+        XCTAssertEqual(started.prompt.attachments[0].mimeType, "video/mp4")
+        XCTAssertEqual(started.prompt.attachments[0].data.count, videoBytes.count)
+        XCTAssertEqual(started.prompt.attachments[1].name, "notes.txt")
+        XCTAssertEqual(started.prompt.attachments[1].mimeType, "text/plain")
+        XCTAssertEqual(started.prompt.attachments[1].data, textBytes)
+    }
+
     func testMovingAroundThePhoneKeepsWhatYouJustSent() async throws {
         let key = try await pair()
         let dm = PhonePlace.key(.channel(.of(penny)))
