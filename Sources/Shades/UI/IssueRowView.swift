@@ -19,7 +19,10 @@ final class IssueRowView: ChannelRowView {
     }
 
     override func accessibilityLabel() -> String? {
-        ([thread.title] + CatWords.details(thread, waitingOn, now: now()).dropFirst() + [line].compactMap { $0 }).joined(separator: ", ")
+        var words = [thread.title]
+        words.append(contentsOf: CatWords.details(thread, waitingOn, now: now()).dropFirst())
+        if let line { words.append(line) }
+        return words.joined(separator: ", ")
     }
 
     @available(*, unavailable)
