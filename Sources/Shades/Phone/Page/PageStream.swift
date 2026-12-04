@@ -10,13 +10,14 @@ enum PageStream {
           const holding = pass;
           try {
             const response = await fetch('/events?key=' + encodeURIComponent(key) + '&page=' + page, { headers: headers(), cache: 'no-store', signal: mine.signal });
+            if (mine.signal.aborted || stream !== mine) return;
             if (response.status === 401) return refused(holding);
             if (!response.ok || !response.body) throw new Error(String(response.status));
             const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
             let buffer = '';
             for (;;) {
               const { value, done } = await reader.read();
-              if (done) break;
+              if (done || mine.signal.aborted || stream !== mine) break;
               heard = Date.now();
               buffer += value;
               let end;
@@ -24,6 +25,7 @@ enum PageStream {
                 const event = buffer.slice(0, end);
                 buffer = buffer.slice(end + 2);
                 for (const line of event.split('\n')) {
+                  if (mine.signal.aborted || stream !== mine) break;
                   if (line.startsWith('data: ')) { reached(); show(whole(JSON.parse(line.slice(6)))); shownAt = Date.now(); waiting.splice(0).forEach((resolve) => resolve()); }
                 }
               }
