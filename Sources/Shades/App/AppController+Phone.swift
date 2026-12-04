@@ -1,5 +1,6 @@
 import Foundation
 import ShadesCore
+import ShadesVoice
 
 extension AppController {
     func channelsChanged(_ book: ChannelBook) {
@@ -39,6 +40,20 @@ extension AppController {
         link.takesFiles = { [weak self] in self?.takesFiles($0) ?? false }
         link.fetchWorkspaceFile = { [backend] threadID, path in
             await backend.workspaceFile(threadID: threadID, path: path)
+        }
+        link.transcribeVoice = { [weak self] data, contentType in
+            guard let self, let engine = self.voice as? ParakeetVoiceEngine else { return .unavailable }
+            do {
+                let transcript = try await engine.transcribe(audioData: data, contentType: contentType)
+                return .transcribed(transcript.cleaned)
+            } catch VoiceError.notPrepared {
+                if self.voiceProblem != nil { self.prepareVoice() }
+                return .notReady
+            } catch VoiceError.unreadableAudio {
+                return .unreadable
+            } catch {
+                return .failed
+            }
         }
         phone = link
         Task { [weak self, backend] in

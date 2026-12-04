@@ -65,12 +65,25 @@ enum PageMarkup {
           <div class="composer">
             <div id="attached" hidden></div>
             <textarea id="words" rows="1"></textarea>
-            <div class="tools">
+            <div class="tools" id="tools">
               <div class="tools-left">
                 <button id="attach" class="round" type="button" aria-label="Add a photo or file"><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
                 <label id="alsolabel" hidden><input type="checkbox" id="also"><span id="alsotext"></span></label>
               </div>
-              <button id="send" class="round" type="submit"><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg><span class="unseen">Send</span></button>
+              <div class="tools-right">
+                <button id="mic" class="round" type="button" aria-label="Speak"><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6"/></svg></button>
+                <button id="send" class="round" type="submit"><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg><span class="unseen">Send</span></button>
+              </div>
+            </div>
+            <div id="voicerow" hidden>
+              <button id="voicecancel" class="round" type="button" aria-label="Cancel recording"><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+              <div id="voicestatus" role="status" aria-live="polite">
+                <span id="voicedot" aria-hidden="true"></span>
+                <span id="voicebars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+                <span id="voicetime">0:00</span>
+                <span id="voicelabel" hidden>Transcribing…</span>
+              </div>
+              <button id="voicedone" class="round" type="button" aria-label="Done speaking"><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><rect class="fill" x="7" y="7" width="10" height="10" rx="2.5"/></svg></button>
             </div>
           </div>
           <input id="pick" type="file" accept="image/*,application/pdf" multiple hidden>

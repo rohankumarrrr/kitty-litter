@@ -22,6 +22,7 @@ enum PhonePage {
         PageSearch.hitsStyle,
         PageCards.style,
         PageBox.style,
+        PageVoice.style,
         PageMessage.picturesStyle,
         PageSheets.style,
         PagePairing.style,
@@ -76,6 +77,7 @@ enum PhonePage {
         PageHeader.script,
         PageSheets.script,
         PageBox.script,
+        PageVoice.script,
         PagePairing.codeScript,
         PageStart.lastScript,
     ]
