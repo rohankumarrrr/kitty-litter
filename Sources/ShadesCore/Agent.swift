@@ -38,7 +38,7 @@ public enum RuntimeMode: String, Codable, Sendable, CaseIterable {
 
     // Outside the repo: in Auto, T3 itself allows everything a provider asks for, unless the provider has an Auto of its own.
     public func held(on provider: String) -> RuntimeMode {
-        self == .auto && !["claude", "codex"].contains(where: provider.hasPrefix) ? .approvalRequired : self
+        self == .auto && !["claude", "codex", "antigravity"].contains(where: provider.hasPrefix) ? .approvalRequired : self
     }
 
     public func takesScreen(on provider: String) -> Bool {
@@ -448,7 +448,7 @@ public protocol AgentBackend: AnyObject, Sendable {
     func deliver(threadID: String, text: String) async throws
     func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice?) async throws -> Bool
     func switchModel(of threadID: String, to usual: UsualModel) async throws -> Bool
-    func setMode(_ mode: RuntimeMode, of threadID: String) async throws -> Bool
+    func setMode(_ mode: RuntimeMode, of threadID: String, from expected: RuntimeMode) async throws -> Bool
     func threads(matching words: String) async -> [String]?
     func picture(attachmentID: String) async -> Data?
     func picture(threadID: String, path: String) async -> Data?
@@ -512,7 +512,7 @@ public extension AgentBackend {
     func deliver(threadID: String, text: String) async throws { throw CocoaError(.featureUnsupported) }
     func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice?) async throws -> Bool { false }
     func switchModel(of threadID: String, to usual: UsualModel) async throws -> Bool { false }
-    func setMode(_ mode: RuntimeMode, of threadID: String) async throws -> Bool { false }
+    func setMode(_ mode: RuntimeMode, of threadID: String, from expected: RuntimeMode) async throws -> Bool { false }
     func threads(matching words: String) async -> [String]? { nil }
     func picture(attachmentID: String) async -> Data? { nil }
     func picture(threadID: String, path: String) async -> Data? { nil }

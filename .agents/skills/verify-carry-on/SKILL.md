@@ -7,7 +7,7 @@ description: Check every order in which Claude's limit, T3, the app and you can 
 
 ## What it proves
 
-When Claude's limit stops a turn, that run is carried on once, by The Kitty Litter or by T3, never by both. Once Claude's back and nothing is running, the thread is on the model it had before, unless you picked another. And a stop on the fallback's own limit is never taken for Claude's. A thread in Auto never works on the fallback in Auto, where T3 allows everything without asking, and has it back on Claude. A thread that started on the fallback goes to its usual model too. A thread that waits for Claude never leaves it, and its stopped turn is started again once after the reset. So is any the app didn't see until then.
+When Claude's limit stops a turn, that run is carried on once, by The Kitty Litter or by T3, never by both. Once Claude's back and nothing is running, the thread is on the model it had before, unless you picked another. And a stop on the fallback's own limit is never taken for Claude's. A thread in Auto stays in Auto on Antigravity (and any thread previously held in `approval-required` there gets Auto back when idle), while on any other fallback provider without an Auto of its own it never works in Auto and has Auto back once its provider takes Auto. A thread that started on the fallback goes to its usual model too. A thread that waits for Claude never leaves it, and its stopped turn is started again once after the reset. So is any the app didn't see until then.
 
 The harm it guards against: work done twice, such as a pull request opened or an email sent twice, work that stops until the reset, or a kitten left on the fallback for good.
 
@@ -23,7 +23,7 @@ The harm it guards against: work done twice, such as a pull request opened or an
 | Claude's limit resets, or it runs out again | The clock |
 | T3 resumes the stopped run itself | T3's own auto-resume setting, at the reset |
 | the app reads the thread list | `threadsChanged`, which follows the moves, then `updateClaudeLimit(from:)`, which notes the limit, takes the work it stopped, the threads to bring back and the work to start again |
-| the app has traced the thread it stopped | The trace in `withClaudeOut(_:)`, then putting it on hold if it waits, or holding the thread from Auto before carrying it on. It waits for an earlier `giveAutoBack` on the same thread |
+| the app has traced the thread it stopped | The trace in `withClaudeOut(_:)`, then putting it on hold if it waits, or holding the thread from Auto before carrying it on if the fallback holds Auto. It waits for an earlier `giveAutoBack` on the same thread |
 | what the app sent reaches T3, T3's answer reaches the app, the app loses T3 before it hears back, T3 won't put the thread back yet | `setMode`, `carryOn` and `switchModel` on their way, each as a step of its own. `carryOn` asks again until T3 answers or the limit's over, and starting work again asks until T3 answers |
 | the app restarts | Only `ClaudeUsageLimit.kept` is left, which is what's in `claude-fallback.json` |
 
