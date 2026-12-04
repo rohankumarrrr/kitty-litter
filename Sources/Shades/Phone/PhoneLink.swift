@@ -52,6 +52,7 @@ final class PhoneLink {
     private let now: () -> Date
     private let grace: TimeInterval
     private var watchers: [Watcher] = []
+    private var lastWatched: Set<String> = []
     private var book: ChannelBook?
     private var letting: Task<Void, Never>?
     private var clock: Task<Void, Never>?
@@ -88,6 +89,7 @@ final class PhoneLink {
         server.stop()
         watchers.forEach { $0.stream.close() }
         watchers.removeAll()
+        lastWatched = []
         onWatching?([])
         clock?.cancel()
         clock = nil
@@ -105,6 +107,7 @@ final class PhoneLink {
         self.book = book
         plainWords.readAhead(book)
         watchers.forEach { show(book, to: $0) }
+        notifyWatching(onlyIfChanged: true)
     }
 
     private func show(_ book: ChannelBook, to watcher: Watcher) {
@@ -220,13 +223,15 @@ final class PhoneLink {
         return .stream(stream)
     }
 
-    private func notifyWatching() {
+    private func notifyWatching(onlyIfChanged: Bool = false) {
         guard let onWatching else { return }
-        guard let book else {
-            onWatching([])
-            return
+        let threads: Set<String> = if let book {
+            Set(watchers.compactMap { PhonePlace($0.key, in: book).selection?.thread })
+        } else {
+            []
         }
-        let threads = Set(watchers.compactMap { PhonePlace($0.key, in: book).selection?.thread })
+        if onlyIfChanged, threads == lastWatched { return }
+        lastWatched = threads
         onWatching(threads)
     }
 

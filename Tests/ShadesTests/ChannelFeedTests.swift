@@ -1165,6 +1165,8 @@ extension ChannelFeedTests {
     func testOpeningAnUnreadActivityThreadTriggersAnOnDemandReadOnMacAndPhone() async throws {
         let macWorker = thread("mac-worker", project: "/code/shades", status: .running)
         let phoneWorker = thread("phone-worker", project: "/code/shades", status: .running)
+        var currentWaiting = Waiting()
+        feed.waiting = { currentWaiting }
         backend.threads = [thread("a"), macWorker, phoneWorker]
         backend.say("Mac worker brief", in: "mac-worker")
         backend.say("Phone worker brief", in: "phone-worker")
@@ -1182,6 +1184,7 @@ extension ChannelFeedTests {
         await eventually { self.latest?.threads["mac-worker"]?.parent.text == "Mac worker brief" }
         XCTAssertEqual(latest?.readingThreads.contains("mac-worker"), false)
 
+        currentWaiting = Waiting(shadesWork: [phoneWorker])
         feed.phoneLookingAt(["phone-worker"])
         await eventually { self.latest?.threads["phone-worker"]?.parent.text == "Phone worker brief" }
         feed.phoneLookingAt([])

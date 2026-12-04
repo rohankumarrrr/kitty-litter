@@ -56,7 +56,7 @@ struct ThreadPost: Equatable {
 
 struct ThreadDigest: Equatable {
     var threadID: String
-    var channel: ChannelID
+    var channel: ChannelID?
     var parent: ChannelMessage
     var latest: ChannelMessage?
     var more: Int
@@ -284,7 +284,7 @@ enum ChannelRows {
     private static func digest(of thread: ChannelThread, in book: ChannelBook) -> ThreadDigest {
         ThreadDigest(
             threadID: thread.id,
-            channel: thread.home,
+            channel: book.home(ofThread: thread.id),
             parent: thread.parent,
             latest: thread.replies.last { !($0.isStillGoing && $0.text == nil) },
             more: max(thread.replyCount - 1, 0),

@@ -298,15 +298,19 @@ struct ChannelBook: Equatable {
         )
     }
 
-    static func gather(_ sources: Sources, said: (String) -> String? = ChannelBook.said) -> Gathering {
-        let (kittens, transcripts, messagesThreads, catsWork, couldntRead, reactions) = (sources.kittens, sources.transcripts, sources.messagesThreads, sources.catsWork, sources.couldntRead, sources.reactions)
-        let talkThreads = sources.threads.filter { sources.withShades.contains($0.id) }
-        let threads = sources.threads.filter { !sources.withShades.contains($0.id) }.map { thread -> AgentThread in
+    static func normalized(_ threads: [AgentThread]) -> [AgentThread] {
+        threads.map { thread in
             guard thread.pendingQuestion != nil else { return thread }
             var waiting = thread
             waiting.status = .waitingForAnswer
             return waiting
         }
+    }
+
+    static func gather(_ sources: Sources, said: (String) -> String? = ChannelBook.said) -> Gathering {
+        let (kittens, transcripts, messagesThreads, catsWork, couldntRead, reactions) = (sources.kittens, sources.transcripts, sources.messagesThreads, sources.catsWork, sources.couldntRead, sources.reactions)
+        let talkThreads = sources.threads.filter { sources.withShades.contains($0.id) }
+        let threads = normalized(sources.threads.filter { !sources.withShades.contains($0.id) })
         let threadsByID = Dictionary(threads.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let lookup = KittenBoard.Owners(kittens) { sources.places[$0] ?? FolderPath.standard($0) }
         let owners = Dictionary(threads.map { ($0.id, lookup.of($0)) }, uniquingKeysWith: { first, _ in first })

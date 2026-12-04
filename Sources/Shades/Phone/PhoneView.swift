@@ -35,6 +35,10 @@ struct PhonePlace: Equatable {
         }
         if let thread = selection.thread, let started = book.started[thread] { selection.thread = started }
         if let starting = selection.thread.flatMap({ book.threads[$0] }), starting.isStarting { selection = .thread(starting.id, in: .channel(starting.home)) }
+        guard !Self.staysOnMac(selection, in: book) else {
+            self.init(selection: nil, in: book)
+            return
+        }
         if let thread = selection.thread, !Self.leadsTo(thread, from: selection.place, in: book) {
             self.init(selection: selection.closed, target: nil, key: Self.key(selection.closed))
             return
@@ -43,7 +47,7 @@ struct PhonePlace: Equatable {
     }
 
     static func staysOnMac(_ selection: ChannelSelection, in book: ChannelBook) -> Bool {
-        if let thread = selection.thread, book.talks.contains(thread) || book.home(ofThread: thread) == .shades {
+        if let thread = selection.thread, book.talks.contains(thread) || book.catsWork.contains(thread) || book.home(ofThread: thread) == .shades {
             return !book.onPhone.contains(thread)
         }
         return selection.channelID == .shades && book.onPhone.isEmpty
@@ -618,17 +622,18 @@ struct PhoneView: Encodable, Equatable {
                 let look = ChannelSpeakerLook(latest.speaker, in: book)
                 return Reply(name: look.name, text: latest.text ?? latest.failure, color: look.bubble.map(hex), cat: cat(of: look), at: millis(latest.at))
             }
-            let hidden = digest.channel == .shades && !book.onPhone.contains(digest.threadID)
+            let hidden = PhonePlace.staysOnMac(.thread(digest.threadID, in: place), in: book)
+            let title = hidden ? book.name(of: .shades) : (digest.channel.map(book.name) ?? Self.title(ofThread: digest.threadID, book.title(ofThread: digest.threadID), in: book))
             return Row(
                 kind: "digest",
                 id: digest.threadID,
-                title: book.name(of: digest.channel),
+                title: title,
                 name: look.name,
                 text: hidden ? Self.title(ofThread: digest.threadID, "", in: book) : digest.parent.text,
                 color: look.bubble.map(hex),
                 cat: cat(of: look),
                 at: millis(digest.parent.at),
-                open: hidden ? nil : PhonePlace.key(.thread(digest.threadID, in: .threads)),
+                open: hidden ? nil : PhonePlace.key(.thread(digest.threadID, in: place)),
                 reply: hidden ? nil : reply,
                 more: hidden || digest.more == 0 ? nil : digest.more,
                 unread: digest.isUnread

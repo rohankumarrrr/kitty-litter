@@ -43,6 +43,7 @@ final class ChannelFeed {
     private var runs: [String: [RunWork]] = [:]
     private var readingActivity: Set<String> = []
     private var pendingActivity: [AgentThread] = []
+    private var wantedThreads: Set<String> = []
     private var watchedThreads: Set<String> = []
     private var listedAt: Date?
     private var steady = SteadyLines()
@@ -312,10 +313,12 @@ final class ChannelFeed {
             .sorted { (onScreen($0) ? 0 : 1, $1.updatedAt) < (onScreen($1) ? 0 : 1, $0.updatedAt) }
 
         let wanted = ownedIDs.union(activityIDs)
+        wantedThreads = wanted
         let viewing = viewingThreads
         let onlyInActivity = listed
             .filter { !ownedIDs.contains($0.id) && activityIDs.contains($0.id) }
             .sorted { (viewing.contains($0.id) ? 0 : 1, $1.updatedAt) < (viewing.contains($1.id) ? 0 : 1, $0.updatedAt) }
+        pendingActivity.removeAll { !wanted.contains($0.id) }
         transcripts = transcripts.filter { wanted.contains($0.key) }
         runs = runs.filter { wanted.contains($0.key) }
         readStamps = readStamps.filter { wanted.contains($0.key) }
@@ -340,20 +343,25 @@ final class ChannelFeed {
         unreadable = moved.count - read
         couldntRead = Set(moved.map(\.id)).subtracting(transcripts.keys)
         if unreadable > 0 { isDirty = true }
-        publish()
         readActivity(of: onlyInActivity.filter { readStamps[$0.id] != $0.updatedAt && !readingActivity.contains($0.id) })
+        publish()
     }
 
     private var viewingThreads: Set<String> {
         lookingAt?.thread.map { watchedThreads.union([$0]) } ?? watchedThreads
     }
 
+    private var macViewingThreads: Set<String> {
+        lookingAt?.thread.map { [$0] } ?? []
+    }
+
     private func activityThreadIDs(in listed: [AgentThread], nonTalks: [AgentThread], kittens: [Kitten], owners: KittenBoard.Owners, mine: [String: Date]) -> Set<String> {
-        let nonTalkByID = Dictionary(nonTalks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let normalized = ChannelBook.normalized(nonTalks)
+        let nonTalkByID = Dictionary(normalized.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let unfinished = UnfinishedWork(nonTalkByID, record: record)
         let kittenIDs = Set(kittens.map(\.id))
-        var ids = waiting().threadIDs.union(viewingThreads)
-        for thread in nonTalks where unfinished.contains(thread) {
+        var ids = waiting().threadIDs.union(macViewingThreads)
+        for thread in normalized where unfinished.contains(thread) {
             if owners.of(thread) != nil {
                 ids.insert(thread.id)
             } else if !thread.isLiveTest, mine[thread.id] == nil, !isCatsWork(thread) {
@@ -367,7 +375,8 @@ final class ChannelFeed {
 
     private func readViewedIfNeeded() {
         guard isOpen else { return }
-        let needed = viewingThreads.compactMap { id -> AgentThread? in
+        let viewed = viewingThreads
+        let needed = viewed.compactMap { id -> AgentThread? in
             guard !readingActivity.contains(id), !unreadNew.contains(id),
                   let thread = threads.first(where: { $0.id == id }),
                   !isWithShades(thread) || !thread.isLiveTest,
@@ -375,9 +384,17 @@ final class ChannelFeed {
             else { return nil }
             return thread
         }
-        guard !needed.isEmpty else { return }
-        startActivityReads(needed, priority: true)
-        publish()
+        if !needed.isEmpty {
+            wantedThreads.formUnion(needed.map(\.id))
+            startActivityReads(needed, priority: true)
+            publish()
+            return
+        }
+        let queued = Set(pendingActivity.map(\.id))
+        let inFlight = viewed.intersection(readingActivity.union(queued))
+        if !inFlight.isEmpty, published.map({ !inFlight.isSubset(of: $0.readingThreads) }) ?? true {
+            publish()
+        }
     }
 
     private func readActivity(of threads: [AgentThread]) {
@@ -400,7 +417,7 @@ final class ChannelFeed {
     private func drainActivityReads() {
         while readingActivity.count < Self.readsAtOnce, !pendingActivity.isEmpty {
             let thread = pendingActivity.removeFirst()
-            guard !readingActivity.contains(thread.id), readStamps[thread.id] != thread.updatedAt else { continue }
+            guard wantedThreads.contains(thread.id), !readingActivity.contains(thread.id), readStamps[thread.id] != thread.updatedAt else { continue }
             readingActivity.insert(thread.id)
             Task { [weak self, backend] in
                 let transcript = await backend.transcript(threadID: thread.id)
@@ -411,7 +428,8 @@ final class ChannelFeed {
 
     private func finishActivityRead(_ transcript: ThreadTranscript?, of thread: AgentThread) {
         readingActivity.remove(thread.id)
-        if let transcript {
+        let isStale = readStamps[thread.id].map { $0 >= thread.updatedAt } == true && transcripts[thread.id] != nil
+        if let transcript, wantedThreads.contains(thread.id), threads.contains(where: { $0.id == thread.id }), !isStale {
             if listedAt == nil { listedAt = now() }
             keep(transcript, of: thread)
         }
@@ -503,7 +521,7 @@ final class ChannelFeed {
             couldntRead: couldntRead,
             reactions: reactions(),
             record: record,
-            activityThreads: waiting.threadIDs.union(viewingThreads)
+            activityThreads: waiting.threadIDs.union(macViewingThreads)
         )
         let gathering = gathering.flatMap { $0.sources == sources ? $0 : nil } ?? gather(sources)
         self.gathering = gathering
@@ -512,7 +530,7 @@ final class ChannelFeed {
             runs: runs,
             knowsWhatItsOn: knowsWhatItsOn,
             isReading: !hasRead,
-            readingThreads: unreadNew.union(readingActivity),
+            readingThreads: unreadNew.union(readingActivity).union(pendingActivity.map(\.id)),
             unreadable: unreadable,
             cantReachT3: cantReachT3,
             waiting: waiting,
