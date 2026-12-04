@@ -133,6 +133,23 @@ final class ChannelFeed {
         readViewedIfNeeded()
     }
 
+    func refreshSchedules() {
+        isDirty = true
+        nap?.cancel()
+    }
+
+    func updateScheduledTask(_ task: ScheduledTask) {
+        var list = record.schedules ?? []
+        if let index = list.firstIndex(where: { $0.id == task.id && $0.machine == task.machine }) {
+            list[index] = task
+        } else {
+            list.append(task)
+        }
+        record.schedules = list
+        isDirty = true
+        publish()
+    }
+
     func sent(_ message: ChannelMessage, in channel: ChannelID, startsThread: Bool = false, alsoSent: Bool = false, isReply: Bool = false, target: MessageTarget? = nil) {
         sent.removeAll { $0.message.exchangeID == message.exchangeID }
         sent.append(SentMessage(channel: channel, message: message, startsThread: startsThread, alsoSent: alsoSent, isReply: isReply, target: target))

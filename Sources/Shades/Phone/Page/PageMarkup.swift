@@ -44,6 +44,7 @@ enum PageMarkup {
           <div id="introchips" hidden>
             <button id="link" type="button" hidden></button>
             <button id="backlog" type="button" hidden></button>
+            <button id="routines" type="button" hidden></button>
             <button id="t3" type="button" hidden>Open in T3</button>
           </div>
         </div>

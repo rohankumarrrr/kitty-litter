@@ -150,8 +150,10 @@ enum PageHeader {
           $('link').textContent = next.link ? next.link.label : '';
           $('backlog').hidden = !next.backlog;
           $('backlog').textContent = next.backlog ? next.backlog.label : '';
+          $('routines').hidden = !next.routines;
+          $('routines').textContent = next.routines ? next.routines.label : '';
           $('t3').hidden = !next.t3;
-          $('introchips').hidden = !next.link && !next.backlog && !next.t3;
+          $('introchips').hidden = !next.link && !next.backlog && !next.routines && !next.t3;
           intro.hidden = !$('search').hidden || ($('introcat').hidden && $('introtitle').hidden && $('subtitle').hidden && $('introchips').hidden);
           const usage = next.usage || '';
           $('usage').textContent = usage;
@@ -167,6 +169,7 @@ enum PageHeader {
         $('link').onclick = () => { if (view && view.link) go(view.link.open, isTab(view.link.open) ? 'tab' : 'push'); };
         $('t3').onclick = () => { if (view && view.t3) openInT3(view.t3); };
         $('backlog').onclick = () => { if (view && view.backlog) go(view.backlog.open, 'push'); };
+        $('routines').onclick = () => { if (view && view.routines) go(view.routines.open, 'push'); };
 
         // Outside the repo: T3 Code's own page is at this host on the usual HTTPS port, and asks you to sign in itself.
         function openInT3(path) {

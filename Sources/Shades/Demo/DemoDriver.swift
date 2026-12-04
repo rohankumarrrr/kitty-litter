@@ -337,7 +337,7 @@ final class DemoDriver {
     }
 
     private func phoneKey(_ place: String) -> String {
-        if ["activity", "threads", "shades", "home"].contains(place) { return place }
+        if ["activity", "threads", "shades", "home", "routines"].contains(place) { return place }
         let parts = place.split(separator: "/", maxSplits: 1).map(String.init)
         if parts.count == 2, let kitten = Demo.kittens.first(where: { $0.name.lowercased().hasPrefix(parts[0].lowercased()) }) {
             return PhonePlace.key(.thread(parts[1], in: .channel(.of(kitten))))
@@ -487,6 +487,7 @@ final class DemoDriver {
             switch rest {
             case "activity": stage.channels.view.select(.activity)
             case "threads": stage.channels.view.select(.threads)
+            case "routines": stage.channels.view.selectCustomSection(ChannelsView.routinesSectionID)
             case "shades": stage.channels.view.select(.channel(.shades))
             default: if let kitten, !rest.isEmpty { stage.channels.view.select(.channel(.of(kitten))) }
             }

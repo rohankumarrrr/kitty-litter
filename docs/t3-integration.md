@@ -109,6 +109,9 @@ A `cause` entry is `Fail` with an `error` (`detail` and `message` are for people
 | `attachments.createUploadUrl` | A signed URL for one upload: `type: "image"` for `image/*` up to 10 MB, and `type: "file"` for videos, PDFs, and general files up to 50 MB (any MIME type up to 100 characters). |
 | `assets.createUrl` | A signed URL for something T3 keeps: `{"_tag":"attachment","attachmentId":…,"disposition":"inline"}` for a picture sent with a message, or `{"_tag":"workspace-file","threadId":…,"path":…}` for a picture or PDF in a thread's folder (never `media-file`). |
 | `server.getConfig` | Claude's session and weekly usage windows (`providers[].usageLimits.windows`, `checkedAt`, `resetsAt`, `usedPercent`) for the 80% early-warning line. |
+| `scheduledTasks.subscribe` | Every scheduled routine on this Mac and your server, with schedule, enabled state, bound thread and run timestamps. |
+| `scheduledTasks.setEnabled` | Pauses or resumes one routine (`{id, enabled}`) on the machine it runs on. |
+| `scheduledTasks.runNow` | Runs one routine now (`{id}`) on the machine it runs on. |
 
 ### Starting and following up
 

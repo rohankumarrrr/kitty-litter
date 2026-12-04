@@ -109,6 +109,7 @@ enum PagePlaces {
             backTitle: (parent && parent.title) || (from && words.tabTitles[from]) || '',
             link: null,
             backlog: null,
+            routines: null,
             t3: null,
             unread: null,
             places: lastPlaces,
@@ -328,6 +329,7 @@ enum PagePlaces {
           }
           const isChat = conversation(key) || key === 'shades';
           const isBacklog = key.startsWith('b:');
+          const isRoutines = key === 'routines' || key.startsWith('rt:');
           const multi = hasMultipleSpeakers(next);
           const knownBefore = !fresh && isChat ? (seenIds.get(key) || new Set()) : null;
           let lastSeenIndex = -1;
@@ -375,6 +377,12 @@ enum PagePlaces {
                 freshNodes.push(node);
               }
               if (isBacklog && (item.kind === 'backlog' || (item.kind === 'note' && nodes.length && nodes[nodes.length - 1].classList.contains('backlog-head')))) {
+                if (!backlogCard) {
+                  backlogCard = el('div', 'settings-card');
+                  nodes.push(backlogCard);
+                }
+                backlogCard.append(node);
+              } else if (isRoutines && item.kind === 'routine') {
                 if (!backlogCard) {
                   backlogCard = el('div', 'settings-card');
                   nodes.push(backlogCard);

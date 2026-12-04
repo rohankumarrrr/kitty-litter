@@ -488,6 +488,8 @@ public protocol AgentBackend: AnyObject, Sendable {
     func picture(threadID: String, path: String) async -> Data?
     func workspaceFile(threadID: String, path: String) async -> WorkspaceFileData?
     func scheduledTasks() async -> [ScheduledTask]?
+    func setScheduledTaskEnabled(id: String, enabled: Bool, on machine: Machine) async throws -> ScheduledTask
+    func runScheduledTaskNow(id: String, on machine: Machine) async throws -> ScheduledTask
 }
 
 public struct ServerPrompt: Sendable, Equatable {
@@ -560,4 +562,6 @@ public extension AgentBackend {
     func picture(threadID: String, path: String) async -> Data? { nil }
     func workspaceFile(threadID: String, path: String) async -> WorkspaceFileData? { nil }
     func scheduledTasks() async -> [ScheduledTask]? { nil }
+    func setScheduledTaskEnabled(id: String, enabled: Bool, on machine: Machine) async throws -> ScheduledTask { throw CocoaError(.featureUnsupported) }
+    func runScheduledTaskNow(id: String, on machine: Machine) async throws -> ScheduledTask { throw CocoaError(.featureUnsupported) }
 }

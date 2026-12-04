@@ -94,6 +94,10 @@ enum PageArt {
           audio: ['M5 10v4', 'M9 7v10', 'M13 4v16', 'M17 8v8', 'M21 11v2'],
           image: ['M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z', 'M20 16l-4.5-4.5L9 18'],
           file: ['M6 3h8l4 4v14H6z', 'M14 3v4h4'],
+          routines: ['M12 7v5l3 2', 'M21 12a9 9 0 1 1-2.64-6.36', 'M21 3v5h-5'],
+          clock: ['M12 7v5l3 2', 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z'],
+          pause: ['M9 6v12', 'M15 6v12'],
+          warning: ['M12 9v4', 'M12 17h.01', 'M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z'],
         };
         function icon(name) {
           const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');

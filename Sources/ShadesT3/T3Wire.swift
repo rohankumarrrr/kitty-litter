@@ -31,6 +31,8 @@ enum T3Wire {
         static let createAssetURL = "assets.createUrl"
         static let subscribeScheduledTasks = "scheduledTasks.subscribe"
         static let serverGetConfig = "server.getConfig"
+        static let setScheduledTaskEnabled = "scheduledTasks.setEnabled"
+        static let runScheduledTaskNow = "scheduledTasks.runNow"
     }
 
     static func threadLink(environmentID: String, threadID: String) -> URL? {
@@ -540,23 +542,77 @@ enum T3Wire {
         var limit = 50
     }
 
-    struct ScheduledTaskList: Decodable {
-        struct Entry: Decodable {
-            struct Schedule: Decodable { let type: String }
-            let title: String
-            let enabled: Bool
-            let schedule: Schedule
-            let projectId: String
-            let threadId: String?
-            let nextRunAt: Date?
+    struct SetScheduledTaskEnabled: Encodable {
+        let id: String
+        let enabled: Bool
+    }
+
+    struct RunScheduledTaskNow: Encodable {
+        let id: String
+    }
+
+    struct ScheduledTaskEntry: Decodable {
+        struct Schedule: Decodable {
+            let type: String
+            let everyMs: Int?
+            let timeOfDay: String?
+            let weekdays: [Int]?
+            let runAt: String?
+
+            var value: ScheduledTask.Schedule {
+                switch type {
+                case "interval":
+                    return everyMs.map(ScheduledTask.Schedule.interval) ?? .other(type)
+                case "fixed_time":
+                    return .fixedTime(timeOfDay: timeOfDay ?? "", weekdays: weekdays)
+                case "once":
+                    return .once(runAt: runAt.flatMap(T3Wire.parseDate))
+                case "webhook":
+                    return .webhook
+                default:
+                    return .other(type)
+                }
+            }
         }
 
-        let tasks: [Lossy<Entry>]
+        let id: String
+        let title: String
+        let enabled: Bool
+        let schedule: Schedule
+        let projectId: String
+        let threadId: String?
+        let nextRunAt: Date?
+        let lastRunAt: Date?
+        let lastRunStatus: String?
+        let lastRunError: String?
+        let blockedByPolicy: String?
+
+        var scheduledTask: ScheduledTask {
+            ScheduledTask(
+                id: id,
+                title: title,
+                projectID: projectId,
+                enabled: enabled,
+                schedule: schedule.value,
+                threadID: threadId,
+                nextRunAt: nextRunAt,
+                lastRunAt: lastRunAt,
+                lastRunStatus: lastRunStatus.flatMap(ScheduledTask.RunStatus.init(rawValue:)) ?? .never,
+                lastRunError: lastRunError,
+                blockedByPolicy: blockedByPolicy
+            )
+        }
+    }
+
+    struct ScheduledTaskMutationResult: Decodable {
+        let task: ScheduledTaskEntry
+    }
+
+    struct ScheduledTaskList: Decodable {
+        let tasks: [Lossy<ScheduledTaskEntry>]
 
         var scheduledTasks: [ScheduledTask] {
-            tasks.compactMap(\.value).map {
-                ScheduledTask(title: $0.title, projectID: $0.projectId, enabled: $0.enabled, runsAtSetTime: $0.schedule.type == "fixed_time", threadID: $0.threadId, nextRunAt: $0.nextRunAt)
-            }
+            tasks.compactMap(\.value).map(\.scheduledTask)
         }
     }
 

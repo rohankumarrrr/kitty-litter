@@ -82,6 +82,10 @@ struct T3ThreadList {
         return projectsByID[thread.projectId]?.workspaceRoot
     }
 
+    func projectPath(forID id: String) -> String? {
+        projectsByID[id]?.workspaceRoot
+    }
+
     func effortOptionID(for provider: String) -> String? {
         threads.values
             .filter { ($0.providerInstanceId ?? $0.modelSelection.instanceId) == provider && $0.modelSelection.effortOption != nil }

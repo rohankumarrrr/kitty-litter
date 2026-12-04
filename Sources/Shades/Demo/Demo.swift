@@ -20,6 +20,7 @@ final class DemoBackend: AgentBackend, @unchecked Sendable {
     private var moved: [String: Date] = [:]
     private var opened: [String: String] = [:]
     private var runs = DemoChannels.runs
+    private var schedules = DemoChannels.schedules
     var connectFails = false
     var stuck = false
     var onOpen: ((String) -> Void)?
@@ -178,7 +179,33 @@ final class DemoBackend: AgentBackend, @unchecked Sendable {
         }
     }
 
-    func scheduledTasks() async -> [ScheduledTask]? { DemoChannels.schedules }
+    func scheduledTasks() async -> [ScheduledTask]? { lock.withLock { schedules } }
+
+    func setScheduledTaskEnabled(id: String, enabled: Bool, on machine: Machine) async throws -> ScheduledTask {
+        if connectFails { throw DemoError(errorDescription: CatWords.cantReachT3Yet) }
+        return try lock.withLock {
+            guard let index = schedules.firstIndex(where: { $0.id == id && $0.machine == machine }) else {
+                throw DemoError(errorDescription: CatWords.routineActionFailed)
+            }
+            schedules[index].enabled = enabled
+            schedules[index].nextRunAt = enabled ? Date().addingTimeInterval(3_600) : nil
+            print("[demo] routine \(enabled ? "resumed" : "paused") \(id) on \(machine.rawValue)")
+            return schedules[index]
+        }
+    }
+
+    func runScheduledTaskNow(id: String, on machine: Machine) async throws -> ScheduledTask {
+        if connectFails { throw DemoError(errorDescription: CatWords.cantReachT3Yet) }
+        return try lock.withLock {
+            guard let index = schedules.firstIndex(where: { $0.id == id && $0.machine == machine }) else {
+                throw DemoError(errorDescription: CatWords.routineActionFailed)
+            }
+            schedules[index].lastRunAt = Date()
+            schedules[index].lastRunStatus = .running
+            print("[demo] routine ran \(id) on \(machine.rawValue)")
+            return schedules[index]
+        }
+    }
 
     func origin(of threadID: String) async -> ThreadOrigin? {
         guard let thread = await allThreads()?.first(where: { $0.id == threadID }) else { return nil }

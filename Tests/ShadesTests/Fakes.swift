@@ -311,6 +311,29 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
         return scheduled
     }
     @MainActor func claudeUsage() async -> ClaudeUsage? { usage }
+    var scheduledToggled: [(id: String, enabled: Bool, machine: Machine)] = []
+    var scheduledRan: [(id: String, machine: Machine)] = []
+    var scheduledActionError: Error?
+    @MainActor func setScheduledTaskEnabled(id: String, enabled: Bool, on machine: Machine) async throws -> ScheduledTask {
+        if let scheduledActionError { throw scheduledActionError }
+        scheduledToggled.append((id, enabled, machine))
+        if var list = scheduled, let index = list.firstIndex(where: { $0.id == id }) {
+            list[index].enabled = enabled
+            scheduled = list
+            return list[index]
+        }
+        return ScheduledTask(id: id, title: id, projectID: "p", enabled: enabled, runsAtSetTime: false, threadID: nil, machine: machine)
+    }
+    @MainActor func runScheduledTaskNow(id: String, on machine: Machine) async throws -> ScheduledTask {
+        if let scheduledActionError { throw scheduledActionError }
+        scheduledRan.append((id, machine))
+        if var list = scheduled, let index = list.firstIndex(where: { $0.id == id }) {
+            list[index].lastRunStatus = .running
+            scheduled = list
+            return list[index]
+        }
+        return ScheduledTask(id: id, title: id, projectID: "p", enabled: true, runsAtSetTime: false, threadID: nil, lastRunStatus: .running, machine: machine)
+    }
     @MainActor func exchanges(threadID: String) async -> [Exchange]? { unreadableTranscripts.contains(threadID) ? nil : said[threadID] ?? [] }
     var work: [String: [RunWork]] = [:]
     @MainActor func transcript(threadID: String) async -> ThreadTranscript? {
