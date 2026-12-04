@@ -36,8 +36,13 @@ enum T3Wire {
         URL(string: "t3code://threads/\(encodeComponent(environmentID))/\(encodeComponent(threadID))")
     }
 
-    static let maxImageBytes = 10 * 1024 * 1024
-    static let imageTypes: Set<String> = ["image/gif", "image/jpeg", "image/png", "image/webp"]
+    static let maxImageBytes = AgentAttachment.maxImageBytes
+    static let maxFileBytes = AgentAttachment.maxFileBytes
+    static let imageTypes = AgentAttachment.imageTypes
+
+    static func attachmentKind(for mimeType: String) -> String {
+        imageTypes.contains(mimeType.lowercased()) ? "image" : "file"
+    }
 
     // Outside the repo: T3 builds its IDs with JavaScript's encodeURIComponent.
     static func encodeComponent(_ text: String) -> String {
@@ -315,7 +320,7 @@ enum T3Wire {
         }
     }
 
-    struct ImageAttachment: Encodable {
+    struct ChatAttachment: Encodable {
         var type = "image"
         let id: String
         let name: String
@@ -400,7 +405,7 @@ enum T3Wire {
         struct Message: Encodable {
             let messageId: String
             let text: String
-            let attachments: [ImageAttachment]
+            let attachments: [ChatAttachment]
         }
 
         let commandId: String
@@ -433,7 +438,7 @@ enum T3Wire {
         let threadId: String
         let messageId: String
         let text: String
-        let attachments: [ImageAttachment]
+        let attachments: [ChatAttachment]
         var modelSelection: ModelSelection?
         var deliveryIntent: String?
         var manualContinuationOfRunId: String?
@@ -954,10 +959,11 @@ enum T3Wire {
     static func files(of item: TurnItem) -> [ExchangeFile] {
         let names = item.text.map(Prompts.droppedNames) ?? []
         var kept = item.attachments?.compactMap(\.value) ?? []
-        if names.count == 1, kept.count == 1 { kept[0] = TurnItem.Attachment(id: kept[0].id, name: names[0]) }
+        if names.count == 1, kept.count == 1 { kept[0] = TurnItem.Attachment(id: kept[0].id, name: names[0], mimeType: kept[0].mimeType) }
         return names.map { name in
             guard let index = kept.firstIndex(where: { $0.name == name }) else { return ExchangeFile(name: name) }
-            return ExchangeFile(name: name, attachmentID: kept.remove(at: index).id)
+            let matched = kept.remove(at: index)
+            return ExchangeFile(name: name, attachmentID: matched.id, mimeType: matched.mimeType)
         }
     }
 

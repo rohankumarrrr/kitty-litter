@@ -1596,6 +1596,249 @@ final class PressPhoneTests: XCTestCase {
         try await phone.tap(".swipe.swiped .act")
         try await did("done", .inbox(.done(id: "r1")))
     }
+
+    func testTypingInComposerNeverCallsWindowScrollToAndStaysFixed() async throws {
+        try await open(at: PhonePlace.key(.thread("p", in: .channel(.of(pepper)))))
+        try await phone.run("window.scrollTo(0, document.body.scrollHeight)")
+        try await phone.until("following at foot") { try await phone.read("atFoot") as? Bool == true }
+        try await phone.run("""
+            Object.defineProperty(visualViewport, 'offsetTop', { get: () => 200, configurable: true });
+            Object.defineProperty(visualViewport, 'height', { get: () => document.documentElement.clientHeight - 360, configurable: true });
+            visualViewport.dispatchEvent(new Event('resize'));
+            window.__scrollToCount = 0;
+            window.__scrollByCount = 0;
+            const origScrollTo = window.scrollTo.bind(window);
+            const origScrollBy = window.scrollBy.bind(window);
+            window.scrollTo = (...args) => { window.__scrollToCount += 1; return origScrollTo(...args); };
+            window.scrollBy = (...args) => { window.__scrollByCount += 1; return origScrollBy(...args); };
+            """)
+        try await phone.tap("#words")
+        try await expect("getComputedStyle($('box')).position", "fixed", "composer uses fixed positioning")
+        try await expect("Math.round(document.documentElement.clientHeight - $('box').getBoundingClientRect().bottom)", 160, "composer sits on top of keyboard")
+
+        let heightBefore = try await phone.read("Math.round($('box').offsetHeight)") as? Int ?? 0
+        try await phone.type("Hello world from mobile")
+        try await expect("window.__scrollToCount", 0, "typing never triggers window.scrollTo")
+        try await expect("window.__scrollByCount", 0, "single-line typing never scrolls the viewport")
+        try await expect("Math.round($('box').offsetHeight)", heightBefore, "single-line typing keeps composer height steady")
+        try await expect("Math.round(document.documentElement.clientHeight - $('box').getBoundingClientRect().bottom)", 160, "composer stays anchored above keyboard")
+
+        let keystrokeMs = try await phone.read("""
+            (() => {
+              const t0 = performance.now();
+              const words = $('words');
+              for (let i = 0; i < 40; i += 1) {
+                words.value = 'Hello ' + i;
+                words.dispatchEvent(new Event('input'));
+              }
+              return performance.now() - t0;
+            })()
+            """) as? Double ?? 999
+        XCTAssertLessThan(keystrokeMs, 150, "40 keystroke input events complete quickly without scroll churn: \(keystrokeMs)ms")
+        try await expect("window.__scrollToCount", 0, "burst typing never triggers window.scrollTo")
+
+        try await phone.run("""
+            $('words').value = Array.from({ length: 6 }, (_, i) => 'Line ' + i).join('\\n');
+            $('words').dispatchEvent(new Event('input'));
+            """)
+        let heightAfter = try await phone.read("Math.round($('box').offsetHeight)") as? Int ?? 0
+        XCTAssertGreaterThan(heightAfter, heightBefore, "multi-line text grows composer vertically")
+        try await expect("window.__scrollToCount", 0, "growing composer never calls window.scrollTo")
+        try await expect("document.documentElement.style.getPropertyValue('--box-h')", "\(heightAfter)px", "--box-h tracks composer height")
+    }
+
+    func testRubberBandOverscrollNeverDetachesHeaderOrPushesItMidScreen() async throws {
+        try await open(at: PhonePlace.key(.thread("p", in: .channel(.of(pepper)))))
+        try await phone.run("window.scrollTo(0, document.body.scrollHeight)")
+        try await expect("Math.round($('top').getBoundingClientRect().top)", 0, "header starts pinned to top")
+        try await expect("$('top').classList.contains('away')", false)
+
+        try await phone.run("""
+            Object.defineProperty(visualViewport, 'offsetTop', { get: () => 260, configurable: true });
+            Object.defineProperty(visualViewport, 'height', { get: () => document.documentElement.clientHeight, configurable: true });
+            visualViewport.dispatchEvent(new Event('scroll'));
+            visualViewport.dispatchEvent(new Event('resize'));
+            """)
+        try await expect("document.documentElement.style.getPropertyValue('--above')", "0px", "overscroll without keyboard never sets --above")
+        try await expect("document.documentElement.style.getPropertyValue('--below')", "0px")
+        try await expect("Math.round($('top').getBoundingClientRect().top)", 0, "header never slides into middle of screen on rubber-band overscroll")
+        try await expect("Math.round(document.documentElement.clientHeight - $('box').getBoundingClientRect().bottom)", 0, "composer stays at bottom during overscroll")
+
+        try await phone.run("""
+            const maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+            let fakeY = maxY + 110;
+            Object.defineProperty(window, 'scrollY', { get: () => fakeY, configurable: true });
+            window.dispatchEvent(new Event('touchstart'));
+            window.dispatchEvent(new Event('scroll'));
+            fakeY = maxY + 140;
+            window.dispatchEvent(new Event('scroll'));
+            window.dispatchEvent(new Event('touchend'));
+            """)
+        try await expect("$('top').classList.contains('away')", false, "bottom overscroll never flips header away")
+
+        try await phone.run("""
+            const maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+            let fakeY = maxY + 100;
+            Object.defineProperty(window, 'scrollY', { get: () => fakeY, configurable: true });
+            Object.defineProperty(visualViewport, 'offsetTop', { get: () => 350, configurable: true });
+            Object.defineProperty(visualViewport, 'height', { get: () => document.documentElement.clientHeight - 400, configurable: true });
+            visualViewport.dispatchEvent(new Event('resize'));
+            """)
+        try await expect("Math.round($('top').getBoundingClientRect().top)", 250, "keyboard offset subtracts bottom rubber-band overscroll")
+
+        try await phone.run("""
+            Object.defineProperty(window, 'scrollY', { get: () => -80, configurable: true });
+            Object.defineProperty(visualViewport, 'offsetTop', { get: () => -120, configurable: true });
+            Object.defineProperty(visualViewport, 'height', { get: () => document.documentElement.clientHeight, configurable: true });
+            visualViewport.dispatchEvent(new Event('resize'));
+            window.dispatchEvent(new Event('scroll'));
+            """)
+        try await expect("Math.round($('top').getBoundingClientRect().top)", 0, "top overscroll keeps header anchored at 0")
+        try await expect("$('top').classList.contains('away')", false)
+    }
+
+    func testMobileVoiceMicRecordingCancelTranscribeErrorsAndDraftIsolation() async throws {
+        try await open(at: threadKey)
+        let micMetrics = try await phone.read("""
+            (() => {
+              const mic = $('mic').getBoundingClientRect();
+              const send = $('send').getBoundingClientRect();
+              const composer = document.querySelector('#box .composer').getBoundingClientRect();
+              return {
+                micW: Math.round(mic.width),
+                micH: Math.round(mic.height),
+                gap: Math.round(send.left - mic.right),
+                composerH: Math.round(composer.height),
+                voiceHidden: $('voicerow').hidden,
+              };
+            })()
+            """) as? [String: Any]
+        XCTAssertEqual(micMetrics?["micW"] as? Int, 32)
+        XCTAssertEqual(micMetrics?["micH"] as? Int, 32)
+        XCTAssertEqual(micMetrics?["gap"] as? Int, 8)
+        XCTAssertEqual(micMetrics?["voiceHidden"] as? Bool, true)
+        let restHeight = micMetrics?["composerH"] as? Int ?? 0
+
+        try await phone.run("""
+            window.__micStopped = 0;
+            window.__micError = null;
+            Object.defineProperty(navigator, 'mediaDevices', {
+              configurable: true,
+              value: {
+                getUserMedia: async () => {
+                  if (window.__micError) {
+                    const err = new Error('denied');
+                    err.name = window.__micError;
+                    throw err;
+                  }
+                  return { getTracks: () => [{ stop: () => { window.__micStopped += 1; } }] };
+                },
+              },
+            });
+            window.MediaRecorder = class FakeMediaRecorder {
+              static isTypeSupported(type) { return type === 'audio/mp4'; }
+              constructor(stream, opts) {
+                this.stream = stream;
+                this.mimeType = (opts && opts.mimeType) || 'audio/mp4';
+                this.state = 'inactive';
+              }
+              start() { this.state = 'recording'; }
+              stop() {
+                this.state = 'inactive';
+                if (this.ondataavailable) this.ondataavailable({ data: new Blob(['fake-audio-bytes'], { type: this.mimeType }) });
+                if (this.onstop) this.onstop();
+              }
+            };
+            """)
+
+        try await phone.tap("#mic")
+        try await phone.until("composer enters listening state") {
+            try await phone.read("document.querySelector('#box .composer').classList.contains('listening') && !$('voicerow').hidden && $('tools').hidden") as? Bool == true
+        }
+        let listeningHeight = try await phone.read("Math.round(document.querySelector('#box .composer').getBoundingClientRect().height)") as? Int ?? 0
+        XCTAssertEqual(Double(listeningHeight), Double(restHeight), accuracy: 2.0, "recording row swaps in place without jumping composer height")
+        try await expect("$('voicedot').hidden || $('voicebars').hidden || $('voicetime').hidden", false, "recording indicators visible")
+
+        try await phone.tap("#voicecancel")
+        try await phone.until("cancel returns to idle") {
+            try await phone.read("$('voicerow').hidden && !$('tools').hidden") as? Bool == true
+        }
+        try await expect("window.__micStopped", 1, "cancel stops the microphone track")
+
+        try await phone.press(.returnKey, on: "#mic")
+        try await phone.until("Return activates mic") {
+            try await phone.read("document.querySelector('#box .composer').classList.contains('listening')") as? Bool == true
+        }
+        try await phone.press(.escape)
+        try await phone.until("Escape cancels recording") {
+            try await phone.read("$('voicerow').hidden && !$('tools').hidden") as? Bool == true
+        }
+        try await expect("window.__micStopped", 2)
+
+        phone.holdingVoice = true
+        phone.voiceStatus = 200
+        phone.voiceJSON = ["text": "Check the build."]
+        try await phone.press(.space, on: "#mic")
+        try await phone.until("Space activates mic") {
+            try await phone.read("document.querySelector('#box .composer').classList.contains('listening')") as? Bool == true
+        }
+        try await phone.tap("#voicedone")
+        try await phone.until("composer enters transcribing state and posts /voice") {
+            (try await phone.read("document.querySelector('#box .composer').classList.contains('transcribing') && $('voicelabel').textContent === 'Transcribing\\u2026'") as? Bool == true)
+                && self.phone.voiceUploads.count == 1
+        }
+        XCTAssertEqual(phone.voiceUploads.first?.header, "1", "POST /voice carries X-Shades: 1")
+        XCTAssertEqual(phone.voiceUploads.first?.body, Data("fake-audio-bytes".utf8))
+        try await expect("window.__micStopped", 3, "stopping releases mic hardware before upload finishes")
+
+        phone.letVoiceGo()
+        try await phone.until("transcript inserted into #words") {
+            try await phone.read("$('words').value") as? String == "Check the build."
+        }
+        XCTAssertEqual(asked("send"), 0, "voice transcript never auto-sends")
+        try await expect("$('send').disabled", false, "Send becomes enabled for review")
+
+        phone.voiceJSON = ["text": "Please double check."]
+        try await phone.tap("#mic")
+        try await phone.until("listening again") { try await phone.read("document.querySelector('#box .composer').classList.contains('listening')") as? Bool == true }
+        try await phone.tap("#voicedone")
+        try await phone.until("second transcript appends with a space") {
+            try await phone.read("$('words').value") as? String == "Check the build. Please double check."
+        }
+
+        phone.holdingVoice = true
+        phone.voiceJSON = ["text": "Stay on thread a."]
+        try await phone.tap("#mic")
+        try await phone.until("listening before navigation") { try await phone.read("document.querySelector('#box .composer').classList.contains('listening')") as? Bool == true }
+        try await phone.tap("#voicedone")
+        try await phone.until("third upload sent") { self.phone.voiceUploads.count == 3 }
+        try await phone.tap("#back")
+        try await shows(steveKey)
+        phone.letVoiceGo()
+        try await phone.until("voice returns to idle after remote box finishes") {
+            try await phone.read("!voiceBusy()") as? Bool == true
+        }
+        try await expect("$('words').value", "", "transcript for thread a never leaks into another kitten/channel box")
+        let savedDraft = try await phone.read("JSON.parse(localStorage.getItem('shades.drafts') || '{}')['t:a']") as? String
+        XCTAssertEqual(savedDraft, "Check the build. Please double check. Stay on thread a.")
+
+        phone.voiceStatus = 503
+        phone.voiceJSON = ["error": "not_ready"]
+        try await phone.tap("#mic")
+        try await phone.until("listening for error check") { try await phone.read("document.querySelector('#box .composer').classList.contains('listening')") as? Bool == true }
+        try await phone.tap("#voicedone")
+        try await phone.until("not_ready banner shown") {
+            try await phone.read("$('banner').textContent") as? String == "Voice is still getting ready on your Mac. Try again in a moment."
+        }
+        try await expect("$('voicerow').hidden && !$('tools').hidden", true, "returns cleanly to idle after error")
+
+        try await phone.run("window.__micError = 'NotAllowedError';")
+        try await phone.tap("#mic")
+        try await phone.until("permission denied banner shown") {
+            try await phone.read("$('banner').textContent") as? String == "Allow microphone access in Safari Settings to speak here."
+        }
+        try await expect("$('voicerow').hidden && !$('tools').hidden", true)
+    }
 }
 
 @MainActor
@@ -1636,6 +1879,11 @@ private final class Phone: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var heldUploads: [(task: WKURLSchemeTask, answer: () -> Void)] = []
     var holdingActs = false
     private var heldActs: [() -> Void] = []
+    private(set) var voiceUploads: [(type: String, body: Data, header: String?)] = []
+    var voiceStatus = 200
+    var voiceJSON: [String: String] = ["text": ""]
+    var holdingVoice = false
+    private var heldVoice: [(task: WKURLSchemeTask, answer: () -> Void)] = []
     private(set) var stoppedUploads = 0
     private(set) var watched: [String] = []
     private(set) var followed: [URL] = []
@@ -1846,6 +2094,14 @@ private final class Phone: NSObject, WKNavigationDelegate, WKUIDelegate {
             files[id] = .bytes(body, name: name)
             if holdingUploads { return heldUploads.append((task, { [weak self] in self?.json(task, ["id": id]) })) }
             json(task, ["id": id])
+        case ("POST", "/voice"):
+            guard admitted else { return answer(task, 401) }
+            voiceUploads.append((request.value(forHTTPHeaderField: "Content-Type") ?? "", body, request.value(forHTTPHeaderField: "X-Shades")))
+            let status = voiceStatus
+            let payload = (try? JSONSerialization.data(withJSONObject: voiceJSON)) ?? Data("{}".utf8)
+            let reply: () -> Void = { [weak self] in self?.answer(task, status, "application/json", payload) }
+            if holdingVoice { return heldVoice.append((task, reply)) }
+            reply()
         default:
             answer(task, 404)
         }
@@ -1863,9 +2119,16 @@ private final class Phone: NSObject, WKNavigationDelegate, WKUIDelegate {
         heldUploads = []
     }
 
+    func letVoiceGo() {
+        holdingVoice = false
+        heldVoice.forEach { $0.answer() }
+        heldVoice = []
+    }
+
     fileprivate func stop(_ task: WKURLSchemeTask) {
         if heldUploads.contains(where: { $0.task === task }) { stoppedUploads += 1 }
         heldUploads.removeAll { $0.task === task }
+        heldVoice.removeAll { $0.task === task }
         streams.removeAll { $0.task === task }
         shown[ObjectIdentifier(task)] = nil
     }

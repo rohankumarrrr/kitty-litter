@@ -104,17 +104,40 @@ final class T3WireTests: XCTestCase {
             generateTitle: false,
             modelSelection: .init(.frontier),
             runtimeMode: RuntimeMode.approvalRequired.rawValue,
-            initialMessage: .init(messageId: "m", text: "hi", attachments: [.init(id: "a", name: "s.png", mimeType: "image/png", sizeBytes: 3)])
+            initialMessage: .init(messageId: "m", text: "hi", attachments: [
+                .init(type: "image", id: "a", name: "s.png", mimeType: "image/png", sizeBytes: 3),
+                .init(type: "file", id: "b", name: "clip.mp4", mimeType: "video/mp4", sizeBytes: 1200),
+            ])
         )
         let json = try decoded(T3Wire.encode(launch))
         XCTAssertEqual(json["runtimeMode"] as? String, "approval-required")
         XCTAssertEqual(json["interactionMode"] as? String, "default")
         XCTAssertEqual((json["workspaceStrategy"] as? [String: String])?["type"], "root")
         let message = try XCTUnwrap(json["initialMessage"] as? [String: Any])
-        let attachment = try XCTUnwrap((message["attachments"] as? [[String: Any]])?.first)
-        XCTAssertEqual(attachment["type"] as? String, "image")
-        XCTAssertEqual(attachment["id"] as? String, "a")
-        XCTAssertEqual(attachment["sizeBytes"] as? Int, 3)
+        let attachments = try XCTUnwrap(message["attachments"] as? [[String: Any]])
+        XCTAssertEqual(attachments.count, 2)
+        XCTAssertEqual(attachments[0]["type"] as? String, "image")
+        XCTAssertEqual(attachments[0]["id"] as? String, "a")
+        XCTAssertEqual(attachments[0]["sizeBytes"] as? Int, 3)
+        XCTAssertEqual(attachments[1]["type"] as? String, "file")
+        XCTAssertEqual(attachments[1]["id"] as? String, "b")
+        XCTAssertEqual(attachments[1]["mimeType"] as? String, "video/mp4")
+        XCTAssertEqual(attachments[1]["sizeBytes"] as? Int, 1200)
+    }
+
+    func testAttachmentKindRoutesImagesAndFilesAndPreservesMimeType() throws {
+        XCTAssertEqual(T3Wire.attachmentKind(for: "image/png"), "image")
+        XCTAssertEqual(T3Wire.attachmentKind(for: "image/jpeg"), "image")
+        XCTAssertEqual(T3Wire.attachmentKind(for: "video/mp4"), "file")
+        XCTAssertEqual(T3Wire.attachmentKind(for: "application/pdf"), "file")
+        XCTAssertEqual(T3Wire.attachmentKind(for: "text/plain"), "file")
+
+        let item = try turnItem(#"{"id":"u","type":"user_message","status":"completed","runId":"r","text":"Look\n\n<screen>\nDropped onto the cat instead of a look at the screen: shot.png\nDropped onto the cat instead of a look at the screen: clip.mp4\n</screen>","attachments":[{"type":"image","id":"i1","name":"shot.png","mimeType":"image/png"},{"type":"file","id":"f1","name":"clip.mp4","mimeType":"video/mp4"}]}"#)
+        let files = T3Wire.files(of: item)
+        XCTAssertEqual(files.map(\.name), ["shot.png", "clip.mp4"])
+        XCTAssertEqual(files.map(\.mimeType), ["image/png", "video/mp4"])
+        XCTAssertEqual(files.map(\.isImage), [true, false])
+        XCTAssertEqual(files.map(\.isVideo), [false, true])
     }
 
     func testFollowUpGetsItsOwnRun() throws {

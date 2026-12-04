@@ -29,6 +29,7 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
     var onResize: (() -> Void)?
     var onEscape: (() -> Void)?
     var onMic: (() -> Void)?
+    var onFinishDictation: (() -> Void)?
     var onStopListening: (() -> Void)?
     var onStopDictationAndSend: (() -> Void)?
     var onStopWorking: (() -> Void)?
@@ -80,7 +81,7 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
     private(set) var queuedMessages: [QueuedMessage] = []
     private(set) var dismissedQuestionIDs: Set<String> = []
     private var pendingSendAfterDictation = false
-    private var dictationBaseText: String?
+    private(set) var dictationBaseText: String?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -167,7 +168,7 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
             guard let self else { return }
             if self.mic.isLit {
                 self.pendingSendAfterDictation = false
-                self.onStopListening?()
+                (self.onFinishDictation ?? self.onStopListening)?()
             } else {
                 self.onMic?()
             }
@@ -198,10 +199,8 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
     required init?(coder: NSCoder) { fatalError() }
 
     private func syncDictationState(_ listening: Bool) {
-        if listening {
-            if dictationBaseText == nil { dictationBaseText = textView.string }
-        } else {
-            dictationBaseText = nil
+        if listening, dictationBaseText == nil {
+            dictationBaseText = textView.string
         }
         updateActionButton()
     }
@@ -239,6 +238,25 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
         }
     }
 
+    func cancelDictation() {
+        pendingSendAfterDictation = false
+        guard let base = dictationBaseText else { return }
+        dictationBaseText = nil
+        if textView.string != base {
+            textView.string = base
+            updateNotice()
+            light()
+            updateActionButton()
+            onDraftChanged?(textView.string, attachments)
+            onResize?()
+        }
+    }
+
+    func clearDictationState() {
+        pendingSendAfterDictation = false
+        dictationBaseText = nil
+    }
+
     private func handleQuestionDigit(_ digit: Int) -> Bool {
         guard questionDrawer.question != nil, !questionDrawer.choiceRows.isEmpty,
               !questionDrawer.currentPartTakesWords, textView.string.isEmpty
@@ -251,7 +269,7 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
         guard !drops.isEmpty else { return false }
         let files = drops.filter(\.isFile)
         var refused: [RefusedFile] = drops.filter { !$0.isFile }.map {
-            RefusedFile(name: $0.name, reason: "Only files and pictures can be attached.")
+            RefusedFile(name: $0.name, reason: "Only files, photos, and videos can be attached.")
         }
         guard let target, target.takesFiles else {
             let reason = if case .question = target { CatWords.answersTakeNoFiles } else { "This conversation can't take files." }
@@ -265,7 +283,9 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
         }
         var addedAny = false
         for drop in files where !attachments.contains(drop) {
-            if attachments.count < Self.maxAttachments {
+            if let problem = drop.refusalReason {
+                refused.append(RefusedFile(name: drop.name, reason: problem))
+            } else if attachments.count < Self.maxAttachments {
                 attachments.append(drop)
                 attachmentStrip.add(drop)
                 addedAny = true
@@ -279,7 +299,7 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
             clearRefusedFiles()
         }
         changedAttachments()
-        return addedAny || !files.isEmpty
+        return addedAny
     }
 
     private func removeAttachment(at index: Int) {
@@ -735,7 +755,7 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
             guard InputPanel.returnSends(NSApp.currentEvent?.modifierFlags ?? []) else { return false }
             if mic.isLit {
                 pendingSendAfterDictation = false
-                onStopListening?()
+                (onFinishDictation ?? onStopListening)?()
                 return true
             }
             send()
@@ -761,6 +781,7 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
     var hasDraft: Bool { textView.string.contains { !$0.isWhitespace } || !attachments.isEmpty }
 
     func showDraft(_ text: String, attachments drops: [Drop] = []) {
+        clearDictationState()
         textView.string = text
         textView.undoManager?.removeAllActions()
         restoreAttachments(drops)
@@ -778,6 +799,7 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
             NSSound.beep()
             return
         }
+        clearDictationState()
         let keepFocus = window?.firstResponder === textView || window?.firstResponder === actionButton
         let targetingQuestion: Bool = if case .question = target { true } else { false }
         if questionDrawer.question != nil, !words.isEmpty, questionDrawer.currentPartTakesWords || targetingQuestion {

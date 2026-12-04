@@ -30,10 +30,10 @@ public enum RuntimeMode: String, Codable, Sendable, CaseIterable {
     case auto
     case fullAccess = "full-access"
 
-    public var takesScreen: Bool { self != .fullAccess }
+    public var takesScreen: Bool { true }
 
     public func carrying(screen: Bool) -> RuntimeMode {
-        screen && !takesScreen ? .auto : self
+        self
     }
 
     // Outside the repo: in Auto, T3 itself allows everything a provider asks for, unless the provider has an Auto of its own.
@@ -58,6 +58,11 @@ public enum AgentStatus: String, Codable, Sendable {
 }
 
 public struct AgentAttachment: Sendable, Hashable {
+    public static let imageTypes: Set<String> = ["image/gif", "image/jpeg", "image/png", "image/webp"]
+    public static let maxImageBytes = 10 * 1024 * 1024
+    public static let maxFileBytes = 50 * 1024 * 1024
+    public static let maxMimeTypeLength = 100
+
     public var name: String
     public var mimeType: String
     public var data: Data
@@ -67,6 +72,9 @@ public struct AgentAttachment: Sendable, Hashable {
         self.mimeType = mimeType
         self.data = data
     }
+
+    public var isImage: Bool { Self.imageTypes.contains(mimeType.lowercased()) }
+    public var isVideo: Bool { mimeType.lowercased().hasPrefix("video/") }
 }
 
 public struct AgentPrompt: Sendable {
@@ -385,12 +393,26 @@ public struct Exchange: Sendable, Equatable, Identifiable {
 }
 
 public struct ExchangeFile: Sendable, Equatable {
+    private static let videoExtensions: Set<String> = ["mp4", "mov", "m4v", "webm", "mkv", "avi", "mpeg", "mpg"]
+
     public var name: String
     public var attachmentID: String?
+    public var mimeType: String?
 
-    public init(name: String, attachmentID: String? = nil) {
+    public init(name: String, attachmentID: String? = nil, mimeType: String? = nil) {
         self.name = name
         self.attachmentID = attachmentID
+        self.mimeType = mimeType
+    }
+
+    public var isImage: Bool {
+        if let mimeType { return AgentAttachment.imageTypes.contains(mimeType.lowercased()) }
+        return attachmentID != nil
+    }
+
+    public var isVideo: Bool {
+        if let mimeType { return mimeType.lowercased().hasPrefix("video/") }
+        return Self.videoExtensions.contains(URL(fileURLWithPath: name).pathExtension.lowercased())
     }
 }
 

@@ -153,7 +153,7 @@ final class NeedsMacTests: XCTestCase {
         await end()
         assertItCameHere(with: words, "from the cat")
         XCTAssertTrue(startedHere.first?.text.contains("Their screen was left out on purpose.") == true)
-        XCTAssertEqual(startedHere.first?.runtimeMode, .auto, "as the first one did, so it can be shown your screen when you next ask")
+        XCTAssertEqual(startedHere.first?.runtimeMode, settings.frontierMode, "it stays in Frontier's mode here too")
     }
 
     func testAnAskFromYourPhoneStartsHere() async throws {

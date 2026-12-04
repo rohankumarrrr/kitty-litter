@@ -232,7 +232,9 @@ extension AppController {
         guard !files.isEmpty else { return send(words, to: target, shownIn: channel, alsoSent: alsoSent, echoID: echoID, snapshot: nil, alternate: alternate) }
         let words = words.isEmpty ? CatWords.summarize : words
         let files = Array(files.prefix(Drop.mostAtOnce))
-        let shown = files.map { ChannelFile(name: $0.name, thumbnail: $0.thumbnail()) }
+        let shown = files.map {
+            ChannelFile(name: $0.name, thumbnail: $0.thumbnail(), isVideo: $0.isVideo, mimeType: $0.mimeType, byteCount: $0.byteCount)
+        }
         attachTask = Task {
             let snapshot = await Task.detached { Drop.snapshot(of: files) }.value
             guard let snapshot else {
@@ -321,9 +323,6 @@ extension AppController {
         }
         let briefs = await briefs(for: sessions)
         let kittens = owners.filter { !$0.planned }
-        if file != nil, settings.quickMode == .fullAccess {
-            return channels.failed(echoID, because: CatWords.cantTakeFiles(ModelNames.friendly(effectiveQuickModel)))
-        }
         let model: ModelChoice
         let projectID: String
         do {

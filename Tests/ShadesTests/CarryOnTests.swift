@@ -255,6 +255,8 @@ final class CarryOnTests: XCTestCase {
     }
 
     func testAHandOffStartedOnGeminiStaysInAutoAndGoesToItsUsualModelAfterTheReset() async {
+        settings.frontierMode = .auto
+        controller = launch()
         _ = await stop()
         backend.replies = [[.finished(fullText: "Done.")]]
         controller.startFrontier(title: "Look at this", text: "Look at this", snapshot: ScreenSnapshot(appName: "Safari", pageText: "a page"))
@@ -274,13 +276,14 @@ final class CarryOnTests: XCTestCase {
     func testAHandOffStartedOnAFallbackWithoutAutoGoesToItsUsualModelAndModeAfterTheReset() async {
         let heldFallback = ModelChoice(provider: "grok", model: "grok-4", effort: "high")
         settings.fallbackModel = heldFallback
+        settings.frontierMode = .auto
         controller = launch()
         _ = await stop()
         backend.replies = [[.finished(fullText: "Done.")]]
         controller.startFrontier(title: "Look at this", text: "Look at this", snapshot: ScreenSnapshot(appName: "Safari", pageText: "a page"))
         await until { self.controller.claudeLimit.moves["thread-1"] != nil }
         XCTAssertEqual(started.first?.model, heldFallback)
-        XCTAssertEqual(started.first?.runtimeMode, .approvalRequired, "it carries your screen, and Auto there allows everything")
+        XCTAssertEqual(started.first?.runtimeMode, .approvalRequired, "Auto there allows everything, so it's held")
 
         controller.threadsChanged([thread("thread-1", run: 1, .completed, on: heldFallback, in: nil, mode: .approvalRequired)])
         clock = resetAt.addingTimeInterval(1)
@@ -292,13 +295,15 @@ final class CarryOnTests: XCTestCase {
         XCTAssertEqual(backend.modes["thread-1"], .auto)
     }
 
-    func testAThreadInAutoGetsYourScreenOnClaudeAndGeminiButNeverOnAHeldProviderOrInFullAccess() async {
+    func testAThreadGetsYourScreenInAutoOnClaudeAndGeminiAndInFullAccessButNeverInAutoOnAHeldProvider() async {
         let held = ModelChoice(provider: "grok", model: "grok-4", effort: "high")
         let cases: [(ModelChoice, RuntimeMode, Bool)] = [
             (.fallback, .auto, true),
-            (.fallback, .fullAccess, false),
+            (.fallback, .fullAccess, true),
             (.frontier, .auto, true),
+            (.frontier, .fullAccess, true),
             (held, .auto, false),
+            (held, .fullAccess, true),
         ]
         for (model, mode, gets) in cases {
             let before = backend.sent.count

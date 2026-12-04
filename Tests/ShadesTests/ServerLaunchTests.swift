@@ -272,14 +272,14 @@ final class ServerLaunchTests: XCTestCase {
         XCTAssertEqual(startedOnThisMac.count, 1)
     }
 
-    func testWithYourScreenTurnedOnAnAskThatCarriesItStartsOnTheServerInAutoWithThePictureAttached() async {
+    func testWithYourScreenTurnedOnAnAskThatCarriesItStartsOnTheServerInFullAccessWithThePictureAttached() async {
         sendsScreen = true
         frontierMode = .fullAccess
         await start(snapshot: ScreenBoundaryTests.screen)
         let prompt = server.started.first
         XCTAssertEqual(server.started.count, 1)
         XCTAssertEqual(startedOnThisMac.count, 0)
-        XCTAssertEqual(prompt?.runtimeMode, .auto, "Frontier is full access, and a thread that carries your screen never is")
+        XCTAssertEqual(prompt?.runtimeMode, .fullAccess, "Frontier is full access, and a thread that carries your screen stays in full access")
         XCTAssertEqual(prompt?.attachments.map(\.name), ["screen.jpg"], "the picture goes as an attachment")
         XCTAssertTrue(prompt?.text.contains("<screen>") == true && prompt?.text.contains("Page-5ad1") == true, "marked as data, as it is here")
         XCTAssertFalse(prompt?.text.contains("Screenshot file:") == true, "never as a path on this Mac")

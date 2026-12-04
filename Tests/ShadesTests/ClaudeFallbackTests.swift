@@ -274,7 +274,7 @@ final class ClaudeFallbackTests: XCTestCase {
 
         XCTAssertEqual(started.last?.model, .fallback)
         XCTAssertEqual(started.last?.runtimeMode, .approvalRequired, "an off-Claude front door never runs in fullAccess")
-        XCTAssertFalse(started.last?.text.contains("secret page") == true)
+        XCTAssertTrue(started.last?.text.contains("secret page") == true)
 
         var manual = controller.settings
         manual.quickModel = .fallback

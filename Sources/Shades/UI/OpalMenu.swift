@@ -78,12 +78,12 @@ final class OpalMenuView: QuietView {
     private var opensUp = false
     private var tracking: NSTrackingArea?
 
-    init(_ entries: [OpalMenu.Entry], density: OpalMenu.Density = .dropdown, minWidth: CGFloat? = nil) {
+    init(_ entries: [OpalMenu.Entry], density: OpalMenu.Density = .dropdown, minWidth: CGFloat? = nil, maxWidth: CGFloat? = nil) {
         self.entries = entries
         self.density = density
         super.init(frame: .zero)
         Opal.Lift.menu.raise(self)
-        let width = max(naturalWidth, minWidth ?? density.minWidth)
+        let width = min(max(naturalWidth, minWidth ?? density.minWidth), maxWidth ?? .greatestFiniteMagnitude)
         layoutRows(width: width)
         setAccessibilityElement(true)
         setAccessibilityRole(.menu)

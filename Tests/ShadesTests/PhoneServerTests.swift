@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import CZlib
 import CryptoKit
 import Darwin
@@ -6,6 +7,7 @@ import Network
 @testable import Shades
 import ShadesContext
 import ShadesCore
+import ShadesVoice
 import TestSupport
 import XCTest
 
@@ -360,12 +362,28 @@ final class PhoneServerTests: XCTestCase {
         XCTAssertEqual(backend.sent.count, 1)
     }
 
-    func testAKittensChannelOffersPhotosSinceAThreadCarryingOneRunsInAuto() async throws {
+    func testAKittensChannelAndFullAccessThreadOfferPhotosOnThePhone() async throws {
         XCTAssertEqual(controller.settings.frontierMode, .fullAccess)
+        let full = AgentThread(id: "full", title: "Budget", projectTitle: penny.name, status: .completed, model: "m", updatedAt: Date(), runtimeMode: .fullAccess, projectPath: penny.folder)
+        backend.listed = [full]
+        backend.said["full"] = [Exchange(id: "e1", asker: .you, askedAt: Date(), ask: "How's the budget?", reply: "On track.", repliedAt: Date())]
+        controller.threadsChanged([full])
         let key = try await pair()
         let (first, stream) = try await watch(PhonePlace.key(.channel(.of(penny))), key: key)
         defer { stream.cancel() }
         XCTAssertEqual((first["box"] as? [String: Any])?["files"] as? Bool, true)
+        let place = PhonePlace.key(.thread("full", in: .channel(.of(penny))))
+        var request = URLRequest(url: URL(string: "/events?key=\(place.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)", relativeTo: base)!)
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        let (bytes, _) = try await session.bytes(for: request)
+        var lines = bytes.lines.makeAsyncIterator()
+        var files: Bool?
+        while files == nil, let line = try await lines.next() {
+            guard line.hasPrefix("data: ") else { continue }
+            let view = try JSONSerialization.jsonObject(with: Data(line.dropFirst(6).utf8)) as? [String: Any]
+            files = (view?["box"] as? [String: Any])?["files"] as? Bool
+        }
+        XCTAssertEqual(files, true)
     }
 
 
@@ -1131,5 +1149,184 @@ final class PhoneServerTests: XCTestCase {
             """.write(to: tool, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
         return (tool.path, { (try? String(contentsOf: said, encoding: .utf8))?.split(separator: "\n").map(String.init) ?? [] })
+    }
+
+    func testVoiceEndpointEnforcesAuthHeaderSizeTimeoutAndReturnsTranscript() async throws {
+        let key = try await pair()
+
+        func postVoice(_ body: Data, key: String?, headers: [String: String] = ["X-Shades": "1"], contentType: String = "audio/mp4") async throws -> (response: HTTPURLResponse, json: [String: Any]) {
+            var request = URLRequest(url: URL(string: "/voice", relativeTo: base)!)
+            request.httpMethod = "POST"
+            request.httpBody = body
+            request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+            if let key { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
+            for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+            let (data, response) = try await session.data(for: request)
+            let object = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            return (response as! HTTPURLResponse, object)
+        }
+
+        let wrongMethod = try await call("GET", "/voice", key: key)
+        XCTAssertEqual(wrongMethod.statusCode, 405)
+
+        let stranger = try await postVoice(Data([1, 2, 3]), key: "made-up")
+        XCTAssertEqual(stranger.response.statusCode, 401)
+
+        let unmarked = try await postVoice(Data([1, 2, 3]), key: key, headers: [:])
+        XCTAssertEqual(unmarked.response.statusCode, 400)
+
+        let empty = try await postVoice(Data(), key: key)
+        XCTAssertEqual(empty.response.statusCode, 400)
+
+        let tooBig = try await postVoice(Data(count: PhoneServer.biggestVoice + 1), key: key)
+        XCTAssertEqual(tooBig.response.statusCode, 413)
+
+        let unavailable = try await postVoice(Data([1, 2, 3]), key: key)
+        XCTAssertEqual(unavailable.response.statusCode, 503)
+        XCTAssertEqual(unavailable.json["error"] as? String, "unavailable")
+
+        var capturedBytes = Data()
+        var capturedType: String?
+        controller.phone?.transcribeVoice = { data, type in
+            capturedBytes = data
+            capturedType = type
+            return .transcribed("Check the budget.")
+        }
+        let sample = Data("voice-bytes".utf8)
+        let ok = try await postVoice(sample, key: key, contentType: "audio/webm;codecs=opus")
+        XCTAssertEqual(ok.response.statusCode, 200)
+        XCTAssertEqual(ok.json["text"] as? String, "Check the budget.")
+        XCTAssertEqual(ok.response.value(forHTTPHeaderField: "Cache-Control"), "no-store")
+        XCTAssertNil(ok.response.value(forHTTPHeaderField: "Content-Encoding"))
+        XCTAssertEqual(capturedBytes, sample)
+        XCTAssertEqual(capturedType, "audio/webm;codecs=opus")
+
+        controller.phone?.transcribeVoice = { _, _ in .notReady }
+        let notReady = try await postVoice(sample, key: key)
+        XCTAssertEqual(notReady.response.statusCode, 503)
+        XCTAssertEqual(notReady.json["error"] as? String, "not_ready")
+
+        controller.phone?.transcribeVoice = { _, _ in .unreadable }
+        let badAudio = try await postVoice(sample, key: key)
+        XCTAssertEqual(badAudio.response.statusCode, 400)
+        XCTAssertEqual(badAudio.json["error"] as? String, "unreadable")
+
+        final class Gate: @unchecked Sendable {
+            private let lock = NSLock()
+            private var continuation: CheckedContinuation<Void, Never>?
+            private var opened = false
+
+            func wait() async {
+                await withTaskCancellationHandler {
+                    await withCheckedContinuation { cont in
+                        lock.withLock {
+                            if opened { cont.resume() } else { continuation = cont }
+                        }
+                    }
+                } onCancel: { self.open() }
+            }
+
+            func open() {
+                let cont = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+                    opened = true
+                    let waiting = continuation
+                    continuation = nil
+                    return waiting
+                }
+                cont?.resume()
+            }
+        }
+        let gate = Gate()
+        defer { gate.open() }
+        controller.phone?.voiceTimeout = 0.05
+        controller.phone?.transcribeVoice = { _, _ in
+            await gate.wait()
+            return .transcribed("late")
+        }
+        let timedOut = try await postVoice(sample, key: key)
+        XCTAssertEqual(timedOut.response.statusCode, 504)
+        XCTAssertEqual(timedOut.json["error"] as? String, "timed_out")
+    }
+
+    func testVoiceEndpointTranscribesThroughParakeetVoiceEngine() async throws {
+        final class StubRecognizer: SpeechRecognizing {
+            func load(progress: @escaping @Sendable (Double) -> Void) async throws { progress(1) }
+            func setVocabulary(_ words: [String]) async {}
+            func draft(_ samples: [Float]) async throws -> String { "" }
+            func finish(_ samples: [Float]) async throws -> String { "Um, ship it to git hub." }
+        }
+        final class StubSource: AudioSource {
+            func prepare() throws {}
+            func start(_ onSamples: @escaping ([Float]) -> Void) throws {}
+            func stop() {}
+        }
+
+        var options = ParakeetVoiceEngine.Options()
+        options.useCleanupModel = false
+        let engine = ParakeetVoiceEngine(source: StubSource(), recognizer: StubRecognizer(), options: options)
+        try await engine.prepare()
+        await engine.applyVocabulary(["GitHub"])
+
+        controller.stopPhone()
+        var settings = Settings()
+        settings.phone = true
+        let voiceKeys = MemoryPhoneKeys()
+        let voiceController = AppController(
+            dependencies: AppDependencies(
+                backend: backend,
+                context: context,
+                voice: engine,
+                inserter: FakeInserter(),
+                keys: FakeKeys(),
+                settings: settings,
+                saveSettings: { _ in },
+                kittens: { [unowned self] in [self.penny] },
+                routerFolder: { "/shades/router" },
+                phoneKeys: voiceKeys,
+                servePhone: { _ in "https://mac.example.ts.net:4797" },
+                stopServingPhone: {}
+            ),
+            stage: stage
+        )
+        defer { voiceController.stopPhone() }
+        voiceController.startPhone()
+        await voiceController.phoneTask?.value
+        await until { stage.pairings.last??.code != nil }
+        let voicePort = try XCTUnwrap(voiceController.phoneListening)
+        let voiceBase = URL(string: "http://127.0.0.1:\(voicePort)")!
+
+        let code = try XCTUnwrap(stage.pairings.last??.code)
+        var pairRequest = URLRequest(url: URL(string: "/pair", relativeTo: voiceBase)!)
+        pairRequest.httpMethod = "POST"
+        pairRequest.httpBody = Data(#"{"code":"\#(code)"}"#.utf8)
+        pairRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        pairRequest.setValue("1", forHTTPHeaderField: "X-Shades")
+        let (pairBody, _) = try await session.data(for: pairRequest)
+        let key = try XCTUnwrap((try JSONSerialization.jsonObject(with: pairBody) as? [String: Any])?["key"] as? String)
+
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("phone-voice-\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+        let frames: AVAudioFrameCount = 8_000
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
+        buffer.frameLength = frames
+        let channel = try XCTUnwrap(buffer.floatChannelData?[0])
+        for index in 0..<Int(frames) { channel[index] = 0.2 * sinf(Float(index) * 2 * .pi * 440 / 16_000) }
+        do {
+            let file = try AVAudioFile(forWriting: url, settings: format.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+            try file.write(from: buffer)
+        }
+        let wav = try Data(contentsOf: url)
+
+        var voiceRequest = URLRequest(url: URL(string: "/voice", relativeTo: voiceBase)!)
+        voiceRequest.httpMethod = "POST"
+        voiceRequest.httpBody = wav
+        voiceRequest.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
+        voiceRequest.setValue("1", forHTTPHeaderField: "X-Shades")
+        voiceRequest.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        let (body, response) = try await session.data(for: voiceRequest)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        let payload = try XCTUnwrap(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+        XCTAssertEqual(payload["text"] as? String, "Ship it to GitHub.")
     }
 }

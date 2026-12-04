@@ -127,6 +127,7 @@ enum PagePlaces {
           if (how === true) how = 'push';
           if (how === false) how = 'cut';
           if (!next || next === key) return;
+          cancelRecording();
           closeSwiped();
           const fromY = $('search').hidden ? window.scrollY : searchY;
           if (!$('search').hidden) searching(false);
@@ -308,6 +309,7 @@ enum PagePlaces {
           updateTabs(next.key, next.places);
           if (fresh || moved) fill();
           showBox();
+          syncVoiceUI();
           if (fresh || !next.box || !next.box.files) unattach();
           if (next.box) {
             $('label').textContent = next.box.label;

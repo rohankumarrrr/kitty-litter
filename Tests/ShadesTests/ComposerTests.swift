@@ -156,25 +156,31 @@ final class ComposerTests: XCTestCase {
         let drops: [Drop] = [
             .bytes(png(), name: "shot.png"),
             .bytes(Data("hello".utf8), name: "spec.txt"),
+            .bytes(Data("video-bytes".utf8), name: "clip.mp4"),
         ]
         XCTAssertTrue(composer.attach(drops))
         layout(composer, in: window)
 
-        XCTAssertEqual(composer.attachmentStrip.tiles.count, 2)
+        XCTAssertEqual(composer.attachmentStrip.tiles.count, 3)
         XCTAssertTrue(composer.attachmentStrip.tiles[0].isPicture)
+        XCTAssertFalse(composer.attachmentStrip.tiles[0].isVideo)
         XCTAssertEqual(composer.attachmentStrip.tiles[0].frame.width, 80, accuracy: 1)
         XCTAssertFalse(composer.attachmentStrip.tiles[1].isPicture)
         XCTAssertEqual(composer.attachmentStrip.tiles[1].frame.width, 160, accuracy: 1)
+        XCTAssertTrue(composer.attachmentStrip.tiles[2].isVideo)
         XCTAssertEqual(composer.attachmentStrip.tiles[0].remove.accessibilityLabel(), CatWords.remove("shot.png"))
 
         try Press.click(composer.attachmentStrip.tiles[0].remove)
         layout(composer, in: window)
-        XCTAssertEqual(composer.attachments.map(\.name), ["spec.txt"])
+        XCTAssertEqual(composer.attachments.map(\.name), ["spec.txt", "clip.mp4"])
 
-        let overflow = (0..<10).map { Drop.bytes(Data("x\($0)".utf8), name: "f\($0).txt") }
+        XCTAssertFalse(composer.attach([.bytes(Data(), name: "empty.txt")]))
+        XCTAssertEqual(composer.refusedFiles.map(\.name), ["empty.txt"])
+
+        let overflow = (0..<11).map { Drop.bytes(Data("x\($0)".utf8), name: "f\($0).txt") }
         XCTAssertTrue(composer.attach(overflow))
         layout(composer, in: window)
-        XCTAssertEqual(composer.attachments.count, 8)
+        XCTAssertEqual(composer.attachments.count, ChannelComposer.maxAttachments)
         XCTAssertEqual(composer.refusedFiles.count, 3)
         XCTAssertFalse(composer.refusedView.isHidden)
 

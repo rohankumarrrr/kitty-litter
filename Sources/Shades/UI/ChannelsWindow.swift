@@ -214,7 +214,9 @@ final class ChannelsView: QuietView {
     var onShowOnPhone: ((String) -> Void)? { didSet { panes.forEach { $0.onShowOnPhone = onShowOnPhone } } }
     var onAttach: ((ChannelComposer, NSView) -> Void)? { didSet { panes.forEach { $0.onAttach = onAttach } } }
     var onMic: (() -> Void)?
+    var onFinishDictation: (() -> Void)?
     var onStopListening: (() -> Void)?
+    var onStopDictationAndSend: (() -> Void)?
     var micTip = "" { didSet { panes.forEach { $0.composer.mic.toolTip = micTip } } }
     var draftStore: DraftStore? { didSet { panes.forEach { $0.draftStore = draftStore } } }
 
@@ -306,7 +308,9 @@ final class ChannelsView: QuietView {
                 pane?.focusComposer()
                 self?.onMic?()
             }
+            pane.composer.onFinishDictation = { [weak self] in self?.onFinishDictation?() }
             pane.composer.onStopListening = { [weak self] in self?.onStopListening?() }
+            pane.composer.onStopDictationAndSend = { [weak self] in self?.onStopDictationAndSend?() }
         }
         registerForDraggedTypes(Drop.types)
     }

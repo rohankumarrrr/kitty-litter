@@ -42,7 +42,9 @@ final class PhoneServer {
 
     private static let biggestRequest = 64 * 1024
     static let biggestFile = 12 * 1024 * 1024
+    static let biggestVoice = 10 * 1024 * 1024
     private static let fileRequest = Data("POST /file ".utf8)
+    private static let voiceRequest = Data("POST /voice ".utf8)
     private static let mostConnections = 32
     private static let requestSeconds: TimeInterval = 10
     private static let fileSeconds: TimeInterval = 90
@@ -144,10 +146,12 @@ final class PhoneServer {
                 var buffer = buffer
                 if let data { buffer.append(data) }
                 let isFile = buffer.starts(with: Self.fileRequest)
-                if isFile, self.sendingFiles.insert(ObjectIdentifier(connection)).inserted {
+                let isVoice = buffer.starts(with: Self.voiceRequest)
+                if isFile || isVoice, self.sendingFiles.insert(ObjectIdentifier(connection)).inserted {
                     self.giveUp(on: connection, after: self.fileTimeout)
                 }
-                guard buffer.count <= (isFile ? Self.biggestFile : Self.biggestRequest) else { return self.send(.status(413), on: connection) }
+                let limit = isFile ? Self.biggestFile : (isVoice ? Self.biggestVoice : Self.biggestRequest)
+                guard buffer.count <= limit else { return self.send(.status(413), on: connection) }
                 switch Self.parse(buffer) {
                 case .request(let request):
                     self.answer(request, on: connection)
@@ -237,7 +241,9 @@ final class PhoneServer {
         case 409: return "Conflict"
         case 413: return "Payload Too Large"
         case 429: return "Too Many Requests"
+        case 500: return "Internal Server Error"
         case 503: return "Service Unavailable"
+        case 504: return "Gateway Timeout"
         default: return "Error"
         }
     }

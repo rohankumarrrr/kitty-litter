@@ -316,16 +316,16 @@ final class T3TranscriptTests: XCTestCase {
         ]
         let files = fold([try user(sent, at: 0, extra: ["attachments": pictures])]).first?.files
         XCTAssertEqual(files, [
-            ExchangeFile(name: "chart.png", attachmentID: "att-chart"),
+            ExchangeFile(name: "chart.png", attachmentID: "att-chart", mimeType: "image/jpeg"),
             ExchangeFile(name: "syllabus.pdf"),
-            ExchangeFile(name: "desk.png", attachmentID: "att-desk"),
+            ExchangeFile(name: "desk.png", attachmentID: "att-desk", mimeType: "image/jpeg"),
         ])
     }
 
     func testAPictureSentBeforePicturesWentByNameStillComesBack() throws {
         let sent = Prompts.forwarded(words: "Like this?", snapshot: ScreenSnapshot(droppedNames: ["keyboard.png"]), screenshotPath: nil, screenLeftOut: false)
         let old: [[String: Any]] = [["type": "image", "id": "att-1", "name": "screen.jpg", "mimeType": "image/jpeg", "sizeBytes": 10]]
-        XCTAssertEqual(fold([try user(sent, at: 0, extra: ["attachments": old])]).first?.files, [ExchangeFile(name: "keyboard.png", attachmentID: "att-1")])
+        XCTAssertEqual(fold([try user(sent, at: 0, extra: ["attachments": old])]).first?.files, [ExchangeFile(name: "keyboard.png", attachmentID: "att-1", mimeType: "image/jpeg")])
     }
 
     func testALookAtTheScreenNeverComesBackAsAFile() throws {

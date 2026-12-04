@@ -119,6 +119,73 @@ final class MessagesVoiceTests: XCTestCase {
         let scroll = try XCTUnwrap(view.threadPane.subviews.compactMap { $0 as? QuietScrollView }.first)
         XCTAssertEqual(scroll.frame.maxY, view.threadPane.bounds.height, accuracy: 1)
     }
+
+    func testLiveDictationStreamsIntoMessagesAndFinishesOrSendsCleanly() async {
+        let stage = FakeStage(log: Log())
+        stage.isMessagesBoxTyping = true
+        let voice = FakeVoice()
+        voice.transcript = Transcript(raw: "check the build", cleaned: "Check the build.", audioSeconds: 1, latencySeconds: 0.1)
+        let controller = controller(stage: stage, voice: voice)
+
+        controller.micPressed(in: .messages)
+        XCTAssertTrue(stage.messagesBoxHeld)
+        controller.heardSoFar("check")
+        controller.heardSoFar("check the build")
+        XCTAssertEqual(stage.streamedInMessages, ["check", "check the build"])
+
+        controller.finishDictationInMessages(send: false)
+        await controller.voiceTask?.value
+        XCTAssertEqual(stage.finishedDictationInMessages, ["Check the build."])
+        XCTAssertTrue(stage.sentInMessages.isEmpty)
+        XCTAssertFalse(stage.messagesBoxHeld)
+
+        voice.transcript = Transcript(raw: "ship it now", cleaned: "Ship it now.", audioSeconds: 1, latencySeconds: 0.1)
+        controller.micPressed(in: .messages)
+        controller.heardSoFar("ship it")
+        controller.finishDictationInMessages(send: true)
+        await controller.voiceTask?.value
+        XCTAssertEqual(stage.sentInMessages, ["Ship it now."])
+        XCTAssertFalse(stage.messagesBoxHeld)
+    }
+
+    func testLiveDictationInChannelPaneNeverDuplicatesStreamedWordsAndRestoresOnCancel() throws {
+        let view = ChannelsView(frame: NSRect(x: 0, y: 0, width: 820, height: 560))
+        var sent: [String] = []
+        view.onAction = { action in
+            if case .send(let text, _, _, _, _, _) = action { sent.append(text) }
+        }
+        view.show(book())
+        view.select(.thread("t", in: .channel(.of(steve))))
+        let pane = view.threadPane
+
+        pane.composer.textView.string = "Please check"
+        pane.startSpeaking()
+        pane.composer.mic.showListening(true)
+        pane.streamDictation("the tests")
+        XCTAssertEqual(pane.composer.textView.string, "Please check the tests")
+
+        pane.composer.mic.showListening(false)
+        pane.finishDictation("the tests now.")
+        XCTAssertEqual(pane.composer.textView.string, "Please check the tests now.")
+        XCTAssertTrue(sent.isEmpty)
+
+        pane.startSpeaking()
+        pane.composer.mic.showListening(true)
+        pane.streamDictation("and ship it")
+        XCTAssertEqual(pane.composer.textView.string, "Please check the tests now. and ship it")
+        pane.composer.mic.showListening(false)
+        pane.spoke("and ship it.")
+        XCTAssertEqual(sent, ["Please check the tests now. and ship it."])
+
+        pane.composer.textView.string = "Draft"
+        pane.startSpeaking()
+        pane.composer.mic.showListening(true)
+        pane.streamDictation("accidental words")
+        XCTAssertEqual(pane.composer.textView.string, "Draft accidental words")
+        pane.composer.mic.showListening(false)
+        pane.stopSpeaking()
+        XCTAssertEqual(pane.composer.textView.string, "Draft")
+    }
 }
 
 private final class HeldVoice: VoiceEngine {

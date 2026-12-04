@@ -7,7 +7,7 @@ struct RefusedFile: Equatable {
 }
 
 final class ComposerAttachmentStrip: QuietView {
-    static let maxCount = 8
+    static let maxCount = Drop.mostAtOnce
     static let tileHeight: CGFloat = Opal.Space.block * 2 + Opal.Space.large
     static let pictureWidth: CGFloat = tileHeight
     static let fileWidth: CGFloat = tileHeight * 2
@@ -121,43 +121,32 @@ final class ComposerAttachmentStrip: QuietView {
 
 final class ComposerAttachmentTile: QuietView {
     static let removeSide = Opal.Space.roomy
-    private static let sizeFormatter: ByteCountFormatter = {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
-        return formatter
-    }()
 
     var onRemove: (() -> Void)?
     let drop: Drop
     let isPicture: Bool
+    let isVideo: Bool
     let remove: QuietButton
 
-    private let pictureView = NSImageView()
+    private let thumbnailImage: NSImage?
     private let fileName: String
-    private let sizeLabel: String
+    private let detailLabel: String
     private let symbolName: String
 
     init(drop: Drop) {
         self.drop = drop
         let thumbnail = drop.thumbnail(side: ComposerAttachmentStrip.tileHeight * 2).flatMap(NSImage.init(data:))
+        thumbnailImage = thumbnail
         isPicture = thumbnail != nil
+        isVideo = drop.isVideo
         fileName = drop.name
-        sizeLabel = Self.byteLabel(for: drop)
-        symbolName = Self.symbol(for: drop)
+        detailLabel = FilePresentation.subtitle(for: drop.name, byteCount: drop.byteCount)
+        symbolName = FilePresentation.symbol(for: drop.name, mimeType: drop.mimeType, isVideo: drop.isVideo)
         remove = QuietButton(CatWords.remove(drop.name), style: .quiet, size: .iconTiny)
         super.init(frame: .zero)
         wantsLayer = true
         if let layer { Opal.round(layer, .control) }
         layer?.masksToBounds = true
-
-        if let thumbnail {
-            pictureView.image = thumbnail
-            pictureView.imageScaling = .scaleProportionallyUpOrDown
-            pictureView.wantsLayer = true
-            if let pictureLayer = pictureView.layer { Opal.round(pictureLayer, .control) }
-            pictureView.layer?.masksToBounds = true
-            addSubview(pictureView)
-        }
 
         remove.symbol = "xmark"
         remove.iconSizeOverride = .tiny
@@ -178,7 +167,6 @@ final class ComposerAttachmentTile: QuietView {
 
     override func layout() {
         super.layout()
-        if isPicture { pictureView.frame = bounds }
         remove.frame = NSRect(
             x: bounds.width - Self.removeSide - Opal.Space.tight,
             y: Opal.Space.tight,
@@ -188,9 +176,22 @@ final class ComposerAttachmentTile: QuietView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        if isPicture {
+        if let thumbnailImage, thumbnailImage.size.width > 0, thumbnailImage.size.height > 0 {
+            NSGraphicsContext.saveGraphicsState()
+            NSBezierPath(bounds, .control).addClip()
+            let size = thumbnailImage.size
+            let fill = max(bounds.width / max(size.width, 1), bounds.height / max(size.height, 1))
+            let cut = NSSize(width: bounds.width / fill, height: bounds.height / fill)
+            let from = NSRect(x: (size.width - cut.width) / 2, y: (size.height - cut.height) / 2, width: cut.width, height: cut.height)
+            thumbnailImage.draw(in: bounds, from: from, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            NSGraphicsContext.restoreGraphicsState()
+            if isVideo {
+                FilePresentation.drawPlayBadge(in: bounds)
+            }
+            let edge = NSBezierPath(bounds, .control, inset: Opal.line / 2)
+            edge.lineWidth = Opal.line
             MessagesInk.line.setStroke()
-            NSBezierPath(bounds, .control, inset: Opal.line / 2).stroke()
+            edge.stroke()
             return
         }
         Opal.surface(bounds, .control, fill: Ink.hex(Opal.control), edge: MessagesInk.line)
@@ -201,28 +202,10 @@ final class ComposerAttachmentTile: QuietView {
         let nameTop = iconRect.maxY + Opal.Space.snug
         let nameWords = TypeRole.label.words(fileName, MessagesInk.text, cut: .byTruncatingMiddle)
         nameWords.draw(in: NSRect(x: pad, y: nameTop, width: textWidth, height: TypeRole.label.line))
-        let sizeTop = nameTop + TypeRole.label.line + Opal.Space.hair
-        if !sizeLabel.isEmpty {
-            let sizeWords = TypeRole.caption.words(sizeLabel, MessagesInk.soft, cut: .byTruncatingTail)
-            sizeWords.draw(in: NSRect(x: pad, y: sizeTop, width: textWidth, height: TypeRole.caption.line))
-        }
-    }
-
-    private static func symbol(for drop: Drop) -> String {
-        let lower = drop.name.lowercased()
-        if lower.hasSuffix(".pdf") || lower.hasSuffix(".txt") || lower.hasSuffix(".md") { return "doc.text" }
-        return "doc"
-    }
-
-    private static func byteLabel(for drop: Drop) -> String {
-        switch drop {
-        case .bytes(let data, _), .picture(let data):
-            return sizeFormatter.string(fromByteCount: Int64(data.count))
-        case .file(let url):
-            let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-            return bytes > 0 ? sizeFormatter.string(fromByteCount: Int64(bytes)) : ""
-        case .link:
-            return ""
+        let detailTop = nameTop + TypeRole.label.line + Opal.Space.hair
+        if !detailLabel.isEmpty {
+            let detailWords = TypeRole.caption.words(detailLabel, MessagesInk.soft, cut: .byTruncatingTail)
+            detailWords.draw(in: NSRect(x: pad, y: detailTop, width: textWidth, height: TypeRole.caption.line))
         }
     }
 }

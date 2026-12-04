@@ -4,6 +4,15 @@ import ShadesCore
 
 @MainActor
 final class PhoneLink {
+    enum VoiceResult: Equatable, Sendable {
+        case transcribed(String)
+        case notReady
+        case unreadable
+        case unavailable
+        case timedOut
+        case failed
+    }
+
     static let port: UInt16 = 4797
 
     private final class Watcher {
@@ -30,6 +39,8 @@ final class PhoneLink {
     var readPriorities: ([Kitten]) -> Priorities = { _ in Priorities() }
     var takesFiles: (MessageTarget) -> Bool = { $0.takesFiles }
     var fetchWorkspaceFile: (String, String) async -> WorkspaceFileData? = { _, _ in nil }
+    var transcribeVoice: (Data, String?) async -> VoiceResult = { _, _ in .unavailable }
+    var voiceTimeout: TimeInterval = 30
     var refreshEvery: TimeInterval = 60
     private var priorities = Priorities()
     private var prioritiesRead: Date?
@@ -141,6 +152,8 @@ final class PhoneLink {
             return door.admits(request) ? perform(request) : .status(401)
         case ("POST", "/file"):
             return door.admits(request) ? keep(request) : .status(401)
+        case ("POST", "/voice"):
+            return door.admits(request) ? transcribe(request) : .status(401)
         case ("POST", "/workspace-file"):
             return door.admits(request) ? workspaceFile(request) : .status(401)
         case ("POST", "/search"):
@@ -149,7 +162,7 @@ final class PhoneLink {
             return door.admits(request) ? .json(["key": pushes.publicKey]) : .status(401)
         case ("POST", "/push"):
             return door.admits(request) ? subscribe(request) : .status(401)
-        case (_, "/"), (_, "/hello"), (_, "/pair"), (_, "/events"), (_, "/act"), (_, "/file"), (_, "/workspace-file"), (_, "/push"), (_, "/search"):
+        case (_, "/"), (_, "/hello"), (_, "/pair"), (_, "/events"), (_, "/act"), (_, "/file"), (_, "/voice"), (_, "/workspace-file"), (_, "/push"), (_, "/search"):
             return .status(405)
         default:
             return .status(404)
@@ -298,6 +311,54 @@ final class PhoneLink {
                   WorkspaceFile.isValidContent(fetched.data, for: ref.kind)
             else { return .status(404) }
             return .download(status: 200, type: ref.kind.contentType, body: fetched.data, filename: ref.name, kind: ref.kind)
+        }
+    }
+
+    private struct Spoken: Encodable {
+        var text: String
+    }
+
+    private struct VoiceProblem: Encodable {
+        var error: String
+    }
+
+    private func transcribe(_ request: PhoneServer.Request) -> PhoneServer.Response {
+        guard request.headers["x-shades"] == "1", !request.body.isEmpty else { return .status(400) }
+        guard request.body.count <= PhoneServer.biggestVoice else { return .status(413) }
+        let run = transcribeVoice
+        let body = request.body
+        let contentType = request.headers["content-type"]
+        let timeout = voiceTimeout
+        return .async {
+            let outcome = await Self.withTimeout(timeout) { await run(body, contentType) }
+            switch outcome {
+            case .transcribed(let text):
+                return .json(Spoken(text: text))
+            case .notReady:
+                return .json(VoiceProblem(error: "not_ready"), status: 503)
+            case .unreadable:
+                return .json(VoiceProblem(error: "unreadable"), status: 400)
+            case .unavailable:
+                return .json(VoiceProblem(error: "unavailable"), status: 503)
+            case .timedOut:
+                return .json(VoiceProblem(error: "timed_out"), status: 504)
+            case .failed:
+                return .json(VoiceProblem(error: "failed"), status: 500)
+            }
+        }
+    }
+
+    private static func withTimeout(_ seconds: TimeInterval, _ work: @escaping () async -> VoiceResult) async -> VoiceResult {
+        guard seconds > 0 else { return await work() }
+        return await withTaskGroup(of: VoiceResult.self) { group in
+            group.addTask { await work() }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                return .timedOut
+            }
+            let first = await group.next() ?? .failed
+            group.cancelAll()
+            return first
         }
     }
 }

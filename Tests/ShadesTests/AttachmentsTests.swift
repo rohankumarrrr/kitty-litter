@@ -140,12 +140,19 @@ final class AttachmentsTests: XCTestCase {
 
     func testSeveralFilesGoAsOneWithEveryNameAndEachPictureByItsOwn() throws {
         let pdf = try XCTUnwrap(Demo.samplePDF())
-        let snapshot = try XCTUnwrap(Drop.snapshot(of: [.bytes(png(), name: "keyboard.png"), .file(pdf), .bytes(png(16), name: "desk.png")]))
-        XCTAssertEqual(snapshot.droppedNames, ["keyboard.png", "syllabus.pdf", "desk.png"])
+        let snapshot = try XCTUnwrap(Drop.snapshot(of: [
+            .bytes(png(), name: "keyboard.png"),
+            .file(pdf),
+            .bytes(Data("notes".utf8), name: "notes.txt"),
+            .bytes(png(16), name: "desk.png"),
+        ]))
+        XCTAssertEqual(snapshot.droppedNames, ["keyboard.png", "syllabus.pdf", "notes.txt", "desk.png"])
         XCTAssertEqual(snapshot.pictures.map(\.name), ["keyboard.png", "desk.png"])
+        XCTAssertEqual(snapshot.files.map(\.name), ["syllabus.pdf", "notes.txt"])
+        XCTAssertEqual(snapshot.files.map(\.mimeType), ["application/pdf", "text/plain"])
         XCTAssertEqual(snapshot.screenshotJPEG, snapshot.pictures.first?.data)
         XCTAssertTrue(snapshot.pageText?.hasPrefix("syllabus.pdf:\n") == true, "each PDF's text under its name")
-        XCTAssertNil(Drop.snapshot(of: [.bytes(png(), name: "keyboard.png"), .bytes(Data("notes".utf8), name: "notes.txt")]), "one that can't be read stops them all")
+        XCTAssertNil(Drop.snapshot(of: [.bytes(png(), name: "keyboard.png"), .bytes(Data(), name: "empty.txt")]), "an empty file stops them all")
     }
 
     func testAPhoneSendsSeveralFilesOnlyByWhatItUploaded() throws {
@@ -207,9 +214,80 @@ final class AttachmentsTests: XCTestCase {
         ], home: home)
         XCTAssertEqual(kept.map(\.lastPathComponent), ["new.pdf", "mid.jpg", "old.png"])
         XCTAssertEqual(RecentFiles.kept((0..<30).map { file("Desktop/\($0).png", Double($0)) }, home: home).count, RecentFiles.shown)
-        let menu = RecentFiles().items(kept)
-        XCTAssertEqual(menu.prefix(3).map(\.title), ["new.pdf", "mid.jpg", "old.png"])
-        XCTAssertEqual(RecentFiles().items([]).first?.title, CatWords.noRecentFiles)
+        let titles = RecentFiles().entries(kept).compactMap { entry -> String? in
+            if case .action(let action) = entry { return action.title }
+            return nil
+        }
+        XCTAssertEqual(titles, [CatWords.chooseFiles, CatWords.chooseMedia, "new.pdf", "mid.jpg", "old.png"])
+        let emptyTitles = RecentFiles().entries([]).compactMap { entry -> String? in
+            if case .action(let action) = entry { return action.title }
+            return nil
+        }
+        XCTAssertEqual(emptyTitles, [CatWords.chooseFiles, CatWords.chooseMedia, CatWords.noRecentFiles])
+    }
+
+    func testAttachMenuHitTestingAndKeyboardNavigation() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("attach-menu-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let doc = folder.appendingPathComponent("brief.md")
+        let photo = folder.appendingPathComponent("shot.png")
+        let clip = folder.appendingPathComponent("demo.mp4")
+        try Data("# Brief".utf8).write(to: doc)
+        try png().write(to: photo)
+        try Data("video-bytes".utf8).write(to: clip)
+
+        let window = ChannelsMainWindow()
+        let root = QuietView(frame: NSRect(x: 0, y: 0, width: 960, height: 520))
+        let composer = ChannelComposer(frame: NSRect(x: 0, y: 380, width: 960, height: 140))
+        root.addSubview(composer)
+        window.contentView = root
+        window.setContentSize(NSSize(width: 960, height: 520))
+        let pinComposer = {
+            composer.frame = NSRect(x: 0, y: 520 - composer.height, width: 960, height: composer.height)
+            composer.layoutSubtreeIfNeeded()
+        }
+        composer.onResize = pinComposer
+        composer.show(.newThread(steve))
+        pinComposer()
+
+        let recent = RecentFiles()
+        var pickerCalls: [Bool] = []
+        recent.pickFiles = { _, mediaOnly, done in
+            pickerCalls.append(mediaOnly)
+            done(mediaOnly ? [photo, clip] : [doc])
+        }
+        composer.onAttach = { anchor in
+            recent.show([doc, photo], under: anchor) { urls in
+                composer.attach(urls.map(Drop.file))
+            }
+        }
+
+        try Press.click(composer.attachButton)
+        let menu1 = try XCTUnwrap(recent.openMenu)
+        XCTAssertTrue(menu1.frame.maxY <= root.convert(composer.attachButton.bounds, from: composer.attachButton).minY + 1)
+        let chooseFilesRect = try XCTUnwrap(menu1.rowRect(at: 0))
+        try Press.click(menu1, at: NSPoint(x: chooseFilesRect.midX, y: chooseFilesRect.midY))
+        XCTAssertEqual(pickerCalls, [false])
+        XCTAssertEqual(composer.attachments.map(\.name), ["brief.md"])
+        XCTAssertNil(recent.openMenu)
+
+        try Press.click(composer.attachButton)
+        let menu2 = try XCTUnwrap(recent.openMenu)
+        let chooseMediaRect = try XCTUnwrap(menu2.rowRect(at: 1))
+        try Press.click(menu2, at: NSPoint(x: chooseMediaRect.midX, y: chooseMediaRect.midY))
+        XCTAssertEqual(pickerCalls, [false, true])
+        XCTAssertEqual(composer.attachments.map(\.name), ["brief.md", "shot.png", "demo.mp4"])
+
+        composer.showDraft("")
+        try Press.click(composer.attachButton)
+        let menu3 = try XCTUnwrap(recent.openMenu)
+        try Press.key("\u{F701}", keyCode: 125, on: menu3)
+        try Press.key("\u{F701}", keyCode: 125, on: menu3)
+        try Press.key("\u{F701}", keyCode: 125, on: menu3)
+        try Press.key("\r", keyCode: 36, on: menu3)
+        XCTAssertEqual(composer.attachments.map(\.name), ["brief.md"])
+        XCTAssertNil(recent.openMenu)
     }
 
     func testTheBoxHoldsSeveralFilesForWhereTheyWereAttachedOnly() {

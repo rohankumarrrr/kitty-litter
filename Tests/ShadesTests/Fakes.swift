@@ -128,9 +128,16 @@ final class FakeStage: CatStage {
     func updateChannels(_ book: ChannelBook) { channelsUpdated.append(book) }
     func hideChannels() { isChannelsOpen = false }
     var isMessagesBoxTyping = false
+    var streamedInMessages: [String] = []
+    var finishedDictationInMessages: [String] = []
     var sentInMessages: [String] = []
     var messagesBoxHeld = false
     func holdMessagesBox() { messagesBoxHeld = true }
+    func streamInMessages(_ text: String) { streamedInMessages.append(text) }
+    func finishDictationInMessages(_ text: String) {
+        finishedDictationInMessages.append(text)
+        messagesBoxHeld = false
+    }
     func sendInMessages(_ text: String) {
         sentInMessages.append(text)
         messagesBoxHeld = false
