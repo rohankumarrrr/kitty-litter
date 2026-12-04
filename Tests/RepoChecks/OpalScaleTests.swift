@@ -62,7 +62,7 @@ final class OpalScaleTests: XCTestCase {
         Scale(
             name: "icon",
             byHand: #"\bsystemSymbolName:|\bSymbolConfiguration\("#,
-            left: ["Sources/Shades/UI/ChannelComposer.swift": 1],
+            left: [:],
             instead: "An icon is one size of `Icon`, always regular: `Icon.standard.draw(\"bell\", color, in: rect)` or `.image(\"bell\", color)`."
         ),
         Scale(
@@ -74,7 +74,6 @@ final class OpalScaleTests: XCTestCase {
             left: [
                 "Sources/Shades/UI/AppStage.swift": 3,
                 "Sources/Shades/UI/BubbleLayout.swift": 3,
-                "Sources/Shades/UI/ChannelComposer.swift": 1,
                 "Sources/Shades/UI/ChannelsWindow.swift": 1,
                 "Sources/Shades/UI/MenuBar.swift": 6,
                 "Sources/Shades/UI/MessagesShortcuts.swift": 1,

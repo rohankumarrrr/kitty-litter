@@ -310,6 +310,16 @@ The window never scrolls. What's in the page scrolls inside it.
 - What it did on the way is one line, "Worked for 12m", that opens.
 - There are no faces, names or times in the column. The header says who, and the side says which of you. A day change is one centred `caption`.
 
+### The box
+
+- Centred at most **768** wide (scaling with Text Size) and 16 from the pane's sides and foot, in `raised` with a `card` corner and a 1-point `border` edge.
+- **Flat at rest, even with the caret in it.** Only when it has the keyboard and words or attachments does its Opal glow light over 150 ms (instant under Reduce Motion).
+- Words in `said` open 2 lines tall and grow up to 160 points (scaled with Text Size) before scrolling inside. Its controls sit on their own 32-point row 8 below the words so they never shift: `+` at the left (omitted where files can't go) and the round mic and filled Send/Queue/Stop button at the right.
+- **Attachments:** up to 8 per message via `+`, paste or drag anywhere on the box, shown in a horizontal strip above the words as 80×80 pictures or 160×80 file chips with a 20-point round `×` 4 inside the corner. Refused files list in one dashed destructive box above the composer with one `×`.
+- **Notices and links:** notices are a plain `body` line 8 above the box in `secondary` or `errorText`; links and web pictures still confirm in a floating bar aligned to the box's column before opening.
+- **Question drawer:** when a kitten waits on an answer, a `control` drawer tucked 16 behind the box (20 narrower each side, top `card` corners, no bottom edge, scrolling past 320) lists choices with radio/checkbox marks and `1`–`9` keys, never pre-selecting or letting bare Return confirm, while the box placeholder switches to "Type your answer…".
+- **Queueing and dictation:** typing while a kitten works stays open; queued follow-ups sit above the box as 60% bubbles with "Queued · Send now · Remove" and join with line breaks when the turn finishes. Dictation streams into the box while the mic turns into a `control` Stop with a pulsing `MotionLoop` ring (stopped under Reduce Motion or when hidden); Return stops and keeps the words, Send stops and sends.
+
 ### A page
 
 - One column of 736, centred, 48 above and 64 below, with the scroll bar at the page's own edge.
@@ -528,11 +538,13 @@ A change that finishes one of these takes its line out.
 - `Sources/Shades/UI/Entrance.swift`: `Motion.show`, `hide` and `remove` with an entrance: `.menu(from:)`, `.dialog`, `.arriving`, `.listed`, `.popping`, `.sheet` or `.appearing`, a plain fade. `Motion.list` brings rows in one after another.
 - `Sources/Shades/UI/MotionLoop.swift`: anything that repeats. It runs only while it's wanted, its window can be seen and Reduce Motion is off.
 - `Sources/Shades/UI/Shimmer.swift`: the band of light over working words. `Shimmer(on: view).isOn = true`.
-- `Sources/Shades/UI/BoxSurface.swift`: the box's surface and its glow. `isLit` is the whole of it.
+- `Sources/Shades/UI/BoxSurface.swift`: the box's surface and its glow. `isLit` and `isDropTarget` are the whole of it.
+- `Sources/Shades/UI/ChannelComposer.swift`, `ComposerAttachmentStrip.swift`, `ComposerNoticeView.swift`, `ComposerQueueView.swift`, `QuestionDrawerView.swift`, `LinkBar.swift`: the centred message box, controls row, attachments and refused files, notices, two-step link bar, tucked question drawer, local follow-up queue and in-place dictation button.
 - `Sources/Shades/Demo/OpalSections.swift`: the design sheet. A new section is one more `OpalSheet.Section` in `all(jackets:)`.
 - `Tests/RepoChecks/OpalRoleTests.swift`: fails on a colour or text size drawn outside Opal's own files: a hex, an `NSColor` of its own, a literal `ofSize:`, or a hex on the phone page outside its roles. What's left is counted file by file, and can only go down.
 - `Tests/RepoChecks/OpalScaleTests.swift`: the same for a text style, a corner, a shadow, an icon, a space, a time and a curve picked by hand, and says which token to use instead.
 - `Tests/ShadesTests/OpalControlsTests.swift`: hit-test click, keyboard and state tests for every control.
+- `Tests/ShadesTests/ComposerTests.swift`: hit-test click, keyboard, IME, glow, attachment, question drawer, queue, dictation and link-bar tests for the Mac composer.
 - `Tests/ShadesTests/MotionTests.swift`: fails if something reversed jumps, if what you closed still takes a click, if a key animates what it opened, or if a loop runs where nobody can see it.
 - `Tests/ShadesTests/TypeRoleTests.swift`: fails if a role's words don't fill its line or sit off its middle, at any text size or in any face.
 - `Tests/ShadesTests/SelectionTests.swift`: fails on selected words under 4.5:1 or hard to see on any surface, and on a selection drawn differently without the keyboard.
