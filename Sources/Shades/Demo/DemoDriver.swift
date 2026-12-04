@@ -35,6 +35,7 @@ final class DemoDriver {
             fflush(stdout)
         }
         if let steve = Demo.kittens.first { controller.channels.sent(DemoChannels.alsoSentEcho, in: .of(steve), alsoSent: true) }
+        controller.inbox.shadesRoutes = DemoChannels.shadesRoutes
         DemoBench.markLaunch()
         readCommands()
         print(Offstage.isOn ? "Demo mode, out of sight. Type a command. Try: help" : "Demo mode. Type a command, or use the menu bar item. Try: help")
@@ -362,6 +363,13 @@ final class DemoDriver {
 
     private var shownThreads: [(id: String, words: String)] {
         let view = stage.channels.view
+        if !view.shadesPage.isHidden {
+            return view.shadesPage.recentRows.map { row in
+                let id = row.content.id
+                let words = view.book?.threads[id]?.parent.text ?? row.content.title
+                return (id, words)
+            }
+        }
         if !view.kittenPage.isHidden {
             let rows = view.kittenPage.inProgressRows + view.kittenPage.recentRows
             return rows.map { row in
@@ -436,6 +444,7 @@ final class DemoDriver {
             ("input", stage.input.panel.contentView),
             ("box", stage.channels.view.pane.composer),
             ("kittenbox", stage.channels.view.kittenPage.composer),
+            ("shadesbox", stage.channels.view.shadesPage.composer),
             ("threadbox", stage.channels.view.threadPane.composer),
             ("pairing", stage.pairing.panel.contentView),
         ]
@@ -637,6 +646,13 @@ final class DemoDriver {
                     let next = min(max(clip.bounds.origin.y + points, 0), maxOffset)
                     clip.scroll(to: NSPoint(x: 0, y: next))
                     view.activityPage.shell.scroll.reflectScrolledClipView(clip)
+                } else if !view.shadesPage.isHidden {
+                    let clip = view.shadesPage.shell.scroll.contentView
+                    let docHeight = view.shadesPage.shell.document.frame.height
+                    let maxOffset = max(docHeight - clip.bounds.height, 0)
+                    let next = min(max(clip.bounds.origin.y + points, 0), maxOffset)
+                    clip.scroll(to: NSPoint(x: 0, y: next))
+                    view.shadesPage.shell.scroll.reflectScrolledClipView(clip)
                 } else if !view.kittenPage.isHidden {
                     let clip = view.kittenPage.shell.scroll.contentView
                     let docHeight = view.kittenPage.shell.document.frame.height
@@ -935,7 +951,10 @@ final class DemoDriver {
         case "header":
             let view = stage.channels.view
             let button: QuietButton?
-            if !view.kittenPage.isHidden {
+            if !view.shadesPage.isHidden {
+                let candidates = view.shadesPage.headerView.subviews.compactMap { $0 as? QuietButton } + [view.shadesPage.sidebarButton]
+                button = candidates.first { !$0.isHidden && $0.accessibilityLabel() == rest }
+            } else if !view.kittenPage.isHidden {
                 let candidates = view.kittenPage.headerView.subviews.compactMap { $0 as? QuietButton } + [view.kittenPage.sidebarButton]
                 button = candidates.first { !$0.isHidden && $0.accessibilityLabel() == rest }
             } else {

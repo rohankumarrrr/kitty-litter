@@ -24,6 +24,10 @@ struct PhoneAsk: Decodable {
             guard let target = place.target, attached.isEmpty || target.takesFiles else { return nil }
             switch target {
             case .router:
+                if book.waiting.lockdown == nil, let kitten = MessageTarget.mentioned(in: words, among: book.mentionable) {
+                    let topic = newTopic()
+                    return (.startTopic(words, with: kitten, id: topic, files: attached), PhonePlace.key(.thread(topic, in: .channel(.of(kitten)))))
+                }
                 return (.send(words, to: target, shownIn: place.selection?.channelID, files: attached), nil)
             case .thread(let id, _, _):
                 let home = book.home(ofThread: id) ?? .shades
@@ -77,8 +81,16 @@ struct PhoneAsk: Decodable {
             else { return nil }
             return (.markUnread(thread, from: id), nil)
         case "retry":
-            guard let message = id.flatMap(book.message), message.canTryAgain else { return nil }
-            return (.tryAgain(message.exchangeID), nil)
+            if let message = id.flatMap(book.message), message.canTryAgain {
+                return (.tryAgain(message.exchangeID), nil)
+            }
+            if let id, id.hasPrefix("route-ask:"), id.hasSuffix(":ask") {
+                let routeID = String(id.dropFirst("route-ask:".count).dropLast(":ask".count))
+                if book.shadesRoutes.contains(where: { $0.id == routeID && $0.kind == .failed }) {
+                    return (.tryAgain(routeID), nil)
+                }
+            }
+            return nil
         case "react":
             guard let message = id.flatMap(book.message), message.reactions != nil, let reaction = value.flatMap(Reaction.init(rawValue:)) else { return nil }
             return (.react(message.id, reaction), nil)

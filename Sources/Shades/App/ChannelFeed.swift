@@ -20,6 +20,7 @@ final class ChannelFeed {
     var isWithShades: (AgentThread) -> Bool = { _ in false }
     var isCatsWork: (AgentThread) -> Bool = { _ in false }
     var onPhone: () -> Set<String> = { [] }
+    var shadesRoutes: () -> [ShadesRoute] = { [] }
     var hasPhone: () -> Bool = { false }
     var pinnedThreads: () -> Set<String> = { [] }
     var alsoSent: () -> Set<String> = { [] }
@@ -556,6 +557,7 @@ final class ChannelFeed {
             isUnread: isUnread,
             firstNew: firstNew,
             onPhone: onPhone(),
+            shadesRoutes: shadesRoutes(),
             hasPhone: hasPhone(),
             pinnedThreads: pinnedThreads(),
             alsoSent: alsoSent(),

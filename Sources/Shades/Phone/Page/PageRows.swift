@@ -274,6 +274,7 @@ enum PageRows {
               return node;
             }
             case 'message': return message(item, showSpeaker);
+            case 'routed': return routedCard(item);
             case 'parent': {
               const node = message(item, showSpeaker);
               const bar = replybar(item);

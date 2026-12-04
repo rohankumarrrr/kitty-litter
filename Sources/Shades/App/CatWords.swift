@@ -155,9 +155,33 @@ enum CatWords {
     static func routineCount(_ count: Int) -> String { count == 1 ? "1 routine" : "\(count) routines" }
     static func allRoutines(_ count: Int) -> String { "All routines (\(count))" }
     static let kittensHeading = "Kittens"
-    static let shadesSubtitle = "What you've asked me"
-    static let shadesOnPhone = "Work you chose to show here"
-    static let shadesEmpty = "Say something, or ask me anywhere, and it shows up here."
+    static let shadesSubtitle = "Ask anything, and I'll answer or route to the right kitten"
+    static let shadesSidebarSubtitle = "Routes to the right kitten"
+    static let shadesOnPhone = "Ask anything, and I'll answer or route to the right kitten"
+    static let shadesEmpty = "Ask Shades anything — it answers quickly or routes to the right kitten."
+    static let routing = "Routing…"
+    static let routeQueuedNote = "Queued behind current work."
+    static let routeFileLeftOutNote = "File left out — this kitten can't see your screen."
+    static let routeOpenThread = "Open thread"
+    static let routeOnMacNote = "Saved on your Mac."
+    static func routeAction(_ route: ShadesRoute, kittenName: String?) -> String {
+        switch route.kind {
+        case .routing: return routing
+        case .answered: return shades
+        case .kitten: return kittenName.map { "Routed to \($0)" } ?? "Routed to a kitten"
+        case .directMention: return kittenName.map { "Sent to \($0)" } ?? "Sent to a kitten"
+        case .session, .busySession: return kittenName.map { "Forwarded to \($0)" } ?? "Forwarded to thread"
+        case .correction: return kittenName.map { "Correction to \($0)" } ?? "Sent correction"
+        case .handoff: return "Started work"
+        case .lockdown: return kittenName.map { "Locked to \($0)" } ?? "Sent in lockdown"
+        case .failed: return "Couldn't route"
+        }
+    }
+    static func routeNote(_ route: ShadesRoute) -> String? {
+        if route.fileLeftOut { return routeFileLeftOutNote }
+        if route.kind == .busySession { return routeQueuedNote }
+        return route.note
+    }
     static func handedOff(_ task: String) -> String { "I started on that: \(task)" }
     static let passedOnToSession = "I passed that on to the work it carries on from."
     static let passedOnToBusySession = "I passed that on to the work it carries on from. It'll get to it once it's done with what it's on."

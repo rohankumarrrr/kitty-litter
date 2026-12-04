@@ -49,8 +49,9 @@ final class PhoneTests: XCTestCase {
         XCTAssertNil(PhonePlace("t:@shades", in: book).selection)
         XCTAssertEqual(PhonePlace(PhonePlace.key(.thread("made-up", in: .channel(.of(steve)))), in: book).selection, .channel(.of(steve)), "a thread nothing leads to is its place")
         XCTAssertEqual(PhonePlace("needs", in: book).selection, .activity, "a page still open from before")
-        for gone in ["general", "everyone"] {
-            XCTAssertNil(PhonePlace(gone, in: book).selection, "#general went into the cat's conversation, which stays on the Mac")
+        for alias in ["shades", "general", "everyone"] {
+            XCTAssertEqual(PhonePlace(alias, in: book).selection, .channel(.shades), "\(alias) opens the Shades routing channel on mobile")
+            XCTAssertEqual(PhonePlace(alias, in: book).target, .router)
         }
     }
 
@@ -100,9 +101,8 @@ final class PhoneTests: XCTestCase {
             ask("send", key: PhonePlace.key(.thread("p", in: .channel(.of(steve)))), text: "Hi"),
             ask("send", key: "activity", text: "Hi"),
             ask("send", key: "threads", text: "Hi"),
-            ask("send", key: "shades", text: "Hi"),
+            ask("send", key: PhonePlace.key(.thread("r", in: .channel(.shades))), text: "Hi"),
             ask("send", key: "home", text: "Hi"),
-            ask("send", key: "general", text: "Hi"),
             ask("send", key: "general"),
             ask("send", text: "Hi"),
             ask("speak", key: "general", text: "Hi"),
@@ -553,10 +553,10 @@ final class PhoneTests: XCTestCase {
         let book = book(waiting: waiting)
 
         let home = PhoneView(PhonePlace("home", in: book), in: book, now: noon)
-        XCTAssertEqual(home.places.map(\.title), ["Activity", "Threads", "Steve Pawsniak", "Pepper"], "by name, as the sidebar writes them")
-        XCTAssertEqual(home.places.map(\.group), [nil, nil, CatWords.kittensHeading, CatWords.kittensHeading])
+        XCTAssertEqual(home.places.map(\.title), ["Activity", "Threads", "Shades", "Steve Pawsniak", "Pepper"], "by name, as the sidebar writes them")
+        XCTAssertEqual(home.places.map(\.group), [nil, nil, CatWords.kittensHeading, CatWords.kittensHeading, CatWords.kittensHeading])
         XCTAssertEqual(home.places[0].count, 1)
-        XCTAssertEqual(home.places[2].count, 1, "Steve's channel has its badge")
+        XCTAssertEqual(home.places[3].count, 1, "Steve's channel has its badge")
         XCTAssertNil(home.box)
         XCTAssertEqual(home.rows, [])
 
@@ -628,6 +628,7 @@ final class PhoneTests: XCTestCase {
         case .approval: return "approval"
         case .question: return "question"
         case .report: return "report"
+        case .routed: return "routed"
         case .note: return "note"
         case .older: return "older"
         }
@@ -637,10 +638,16 @@ final class PhoneTests: XCTestCase {
 extension PhoneTests {
     func testWhatYouAskedTheCatStaysOnTheMac() {
         let book = book()
-        XCTAssertFalse(PhoneView(PhonePlace("home", in: book), in: book, now: Date()).places.contains { $0.key == PhonePlace.key(.channel(.shades)) }, "it can be about your screen")
-        XCTAssertNil(PhonePlace(PhonePlace.key(.channel(.shades)), in: book).selection, "and a link to it is the list of places")
-        XCTAssertNil(PhonePlace(PhonePlace.key(.thread("r", in: .channel(.shades))), in: book).selection)
-        XCTAssertNil(PhonePlace("shades", in: book).selection)
+        let home = PhoneView(PhonePlace("home", in: book), in: book, now: Date())
+        let shadesPlace = home.places.first { $0.key == PhonePlace.key(.channel(.shades)) }
+        XCTAssertNotNil(shadesPlace, "Shades routing channel is always reachable on mobile")
+        XCTAssertEqual(shadesPlace?.featured, true)
+        let shades = PhonePlace("shades", in: book)
+        XCTAssertEqual(shades.selection, .channel(.shades))
+        XCTAssertEqual(shades.target, .router)
+        let shadesView = PhoneView(shades, in: book, now: Date())
+        XCTAssertFalse(shadesView.rows.contains { $0.open?.contains("r") == true || $0.text?.contains("What's here?") == true }, "desktop Ask-box talks stay on the Mac")
+        XCTAssertNil(PhonePlace(PhonePlace.key(.thread("r", in: .channel(.shades))), in: book).selection, "a desktop talk thread never opens on mobile")
     }
 }
 
@@ -669,10 +676,10 @@ extension PhoneTests {
         waiting.status = .waitingForApproval
         let book = ChannelBook.build(kittens: [steve, pepper, cali], threads: [waiting, working], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false)
         let places = PhoneView(PhonePlace("home", in: book), in: book, now: noon).places
-        XCTAssertEqual(places.map(\.title), ["Activity", "Threads", "Steve Pawsniak", "Pepper"], "as the sidebar writes them, beside their icon or cat, and no kitten that's only planned")
-        XCTAssertEqual(places.map(\.icon), ["activity", "threads", nil, nil])
-        XCTAssertEqual(places.map(\.cat), [nil, nil, cat(.alert, steve), cat(.work, pepper)])
-        XCTAssertEqual(places.map(\.dot), [nil, nil, Opal.hex(Opal.error), Opal.hex(Opal.lilac)], "needs you, then working")
+        XCTAssertEqual(places.map(\.title), ["Activity", "Threads", "Shades", "Steve Pawsniak", "Pepper"], "as the sidebar writes them, beside their icon or cat, and no kitten that's only planned")
+        XCTAssertEqual(places.map(\.icon), ["activity", "threads", nil, nil, nil])
+        XCTAssertEqual(places.map(\.cat), [nil, nil, "sit/shades", cat(.alert, steve), cat(.work, pepper)])
+        XCTAssertEqual(places.map(\.dot), [nil, nil, nil, Opal.hex(Opal.error), Opal.hex(Opal.lilac)], "needs you, then working")
 
         let fix = AgentThread(id: "fix", title: "Fix: the total", projectTitle: nil, status: .completed, model: "m", updatedAt: noon)
         let shown = ChannelBook.build(kittens: [steve, pepper, cali], threads: [fix, waiting], transcripts: ["fix": [Exchange(id: "f", asker: .you, askedAt: noon, ask: "Fix the total", reply: "Fixed.", repliedAt: noon)]], isReading: false, unreadable: 0, cantReachT3: false, catsWork: ["fix"], onPhone: ["fix"])
@@ -1040,9 +1047,9 @@ extension PhoneTests {
             waiting: Waiting(approvals: [approval], owners: ["ap": steve.id])
         )
         let places = PhoneView(PhonePlace("home", in: book), in: book, now: noon).places.filter { $0.icon == nil }
-        XCTAssertEqual(places.map(\.state), ["Needs you", "Working"], "and no kitten that's only planned")
-        XCTAssertEqual(places.map(\.count), [1, nil])
-        XCTAssertEqual(places.map(\.dot), [nil, Opal.hex(Opal.lilac)], "Steve's count, with no dot beside it")
+        XCTAssertEqual(places.map(\.state), [CatWords.shadesSidebarSubtitle, "Needs you", "Working"], "Shades router plus active kittens, no planned kitten")
+        XCTAssertEqual(places.map(\.count), [nil, 1, nil])
+        XCTAssertEqual(places.map(\.dot), [nil, nil, Opal.hex(Opal.lilac)], "Steve's count, with no dot beside it")
     }
 
     func testReactIsOutOfSightUntilTheKeyboardIsOnIt() {

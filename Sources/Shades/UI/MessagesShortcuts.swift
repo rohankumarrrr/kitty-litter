@@ -841,6 +841,10 @@ extension ChannelsView {
                 threadPane.focusComposer()
                 return true
             }
+            if !shadesPage.isHidden, shadesPage.composer.target != nil {
+                shadesPage.focusComposer()
+                return true
+            }
             if !kittenPage.isHidden, kittenPage.composer.target != nil {
                 kittenPage.focusComposer()
                 return true

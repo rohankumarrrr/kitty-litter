@@ -154,7 +154,8 @@ enum PageHeader {
           $('routines').textContent = next.routines ? next.routines.label : '';
           $('t3').hidden = !next.t3;
           $('introchips').hidden = !next.link && !next.backlog && !next.routines && !next.t3;
-          intro.hidden = !$('search').hidden || ($('introcat').hidden && $('introtitle').hidden && $('subtitle').hidden && $('introchips').hidden);
+          renderShadesChips(next);
+          intro.hidden = !$('search').hidden || ($('introcat').hidden && $('introtitle').hidden && $('subtitle').hidden && $('introchips').hidden && $('shadeschips').hidden);
           const usage = next.usage || '';
           $('usage').textContent = usage;
           $('usage').hidden = !usage || !$('search').hidden;

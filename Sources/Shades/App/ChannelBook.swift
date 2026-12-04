@@ -150,6 +150,7 @@ struct ChannelBook: Equatable {
     var talks: Set<String>
     var catsWork: Set<String> = []
     var onPhone: Set<String> = []
+    var shadesRoutes: [ShadesRoute] = []
     var hasPhone = false
     var alsoSentHeard: [String: HeardAlsoSent] = [:]
 
@@ -264,6 +265,7 @@ struct ChannelBook: Equatable {
         withShades: Set<String> = [],
         catsWork: Set<String> = [],
         onPhone: Set<String> = [],
+        shadesRoutes: [ShadesRoute] = [],
         hasPhone: Bool = false,
         pinnedThreads: Set<String> = [],
         alsoSent: Set<String> = [],
@@ -289,6 +291,7 @@ struct ChannelBook: Equatable {
             isUnread: isUnread,
             firstNew: firstNew,
             onPhone: onPhone,
+            shadesRoutes: shadesRoutes,
             hasPhone: hasPhone,
             pinnedThreads: pinnedThreads,
             alsoSent: alsoSent,
@@ -415,6 +418,7 @@ struct ChannelBook: Equatable {
         isUnread: (AgentThread) -> Bool = { _ in false },
         firstNew: (AgentThread, [ChannelMessage]) -> String? = { _, _ in nil },
         onPhone: Set<String> = [],
+        shadesRoutes: [ShadesRoute] = [],
         hasPhone: Bool = false,
         pinnedThreads: Set<String> = [],
         alsoSent: Set<String> = [],
@@ -543,6 +547,8 @@ struct ChannelBook: Equatable {
         let started = Dictionary(sent.compactMap { $0.startsThread && !$0.message.threadID.isEmpty ? ($0.message.exchangeID, $0.message.threadID) : nil }, uniquingKeysWith: { first, _ in first })
             .merging(passedOn) { first, _ in first }
         let catsWork = gathering.sources.catsWork
+        let shadesWork = catsWork.union(gathering.sources.messagesThreads.keys)
+        let knownNonTalks = Set(built.keys).union(threadsByID.keys).subtracting(gathering.talks)
         return ChannelBook(
             statuses: gathering.statuses,
             channels: channels,
@@ -560,7 +566,8 @@ struct ChannelBook: Equatable {
             started: started,
             talks: gathering.talks,
             catsWork: catsWork.intersection(threadsByID.keys),
-            onPhone: onPhone.intersection(catsWork).intersection(threadsByID.keys),
+            onPhone: onPhone.intersection(shadesWork).intersection(knownNonTalks),
+            shadesRoutes: shadesRoutes,
             hasPhone: hasPhone,
             alsoSentHeard: alsoSentHeard,
             isReading: isReading,

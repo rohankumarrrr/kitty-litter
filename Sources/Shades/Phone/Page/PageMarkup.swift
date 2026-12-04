@@ -47,6 +47,7 @@ enum PageMarkup {
             <button id="routines" type="button" hidden></button>
             <button id="t3" type="button" hidden>Open in T3</button>
           </div>
+          <div id="shadeschips" hidden></div>
         </div>
         <div id="notify" hidden>
           <label class="notify-copy" for="notifybutton">

@@ -140,7 +140,7 @@ final class PressPhoneTests: XCTestCase {
         try await phone.press(.returnKey)
         try await shows(PhonePlace.home)
         try await expect("$('pair').hidden", true)
-        try await expect("document.querySelectorAll('.place').length", 2, "each kitten")
+        try await expect("document.querySelectorAll('.place').length", 3, "Shades plus each kitten")
         try await expect("document.querySelectorAll('#tabs button[data-tab]').length", 3, "Kittens, Threads and Activity tabs")
     }
 
@@ -1257,7 +1257,8 @@ final class PressPhoneTests: XCTestCase {
         let homeMetrics = try await phone.read("""
             (() => {
               const tabs = $('tabs').getBoundingClientRect();
-              const row = document.querySelector('#rows .row.place').getBoundingClientRect();
+              const row = document.querySelector('#rows .row.place:not(.featured)').getBoundingClientRect();
+              const featured = document.querySelector('#rows .row.place.featured').getBoundingClientRect();
               const titleStyle = getComputedStyle($('title'));
               const tabButtons = [...document.querySelectorAll('#tabs button[data-tab]')].map((b) => {
                 const r = b.getBoundingClientRect();
@@ -1271,7 +1272,9 @@ final class PressPhoneTests: XCTestCase {
                 rowLeft: Math.round(row.left),
                 rowW: Math.round(row.width),
                 rowH: Math.round(row.height),
-                rowRadius: getComputedStyle(document.querySelector('#rows .row.place')).borderRadius,
+                rowRadius: getComputedStyle(document.querySelector('#rows .row.place:not(.featured)')).borderRadius,
+                featuredLeft: Math.round(featured.left),
+                featuredRadius: getComputedStyle(document.querySelector('#rows .row.place.featured')).borderRadius,
                 titleSize: parseFloat(titleStyle.fontSize),
                 titleWeight: titleStyle.fontWeight,
                 findW: Math.round(findRect.width),
@@ -1289,6 +1292,8 @@ final class PressPhoneTests: XCTestCase {
         XCTAssertEqual(homeMetrics?["rowW"] as? Int, 390, "rows span full phone width")
         XCTAssertGreaterThanOrEqual(homeMetrics?["rowH"] as? Int ?? 0, 64, "list rows are at least 64px")
         XCTAssertEqual(homeMetrics?["rowRadius"] as? String, "0px")
+        XCTAssertEqual(homeMetrics?["featuredLeft"] as? Int, 16, "featured Shades card is inset on mobile Home")
+        XCTAssertEqual(homeMetrics?["featuredRadius"] as? String, "20px")
         XCTAssertEqual(round(homeMetrics?["titleSize"] as? Double ?? 0), 28)
         XCTAssertEqual(homeMetrics?["titleWeight"] as? String, "700")
         XCTAssertGreaterThanOrEqual(homeMetrics?["findW"] as? Int ?? 0, 44)
@@ -2100,6 +2105,49 @@ final class PressPhoneTests: XCTestCase {
         guard case .send(_, _, _, _, let sentFiles, _)? = try await did("send") else { return XCTFail("not a reply") }
         XCTAssertEqual(sentFiles.count, 6)
         try await phone.until("attachments clear on send") { try await phone.read("document.querySelectorAll('.attachment').length") as? Int == 0 }
+    }
+
+    func testShadesChannelOpensFromHomeInsertsChipMentionsRoutesAndOpensDestinationThread() async throws {
+        var book = book()
+        book.shadesRoutes = [
+            ShadesRoute(
+                id: "r-steve",
+                asked: "Review the launch copy",
+                at: noon.addingTimeInterval(-60),
+                kind: .kitten,
+                kittenID: steve.id,
+                kittenName: steve.name,
+                threadID: "a",
+                threadTitle: "Work"
+            ),
+        ]
+        phone = Phone(book: book, now: noon, paired: true)
+        phone.open(PhonePlace.home)
+        try await shows(PhonePlace.home)
+        try await phone.tap(".row.place.featured")
+        try await shows("shades")
+        try await expect("$('box').hidden", false, "Shades composer is active on mobile")
+        try await expect("$('shadeschips').hidden", false, "kitten chips appear in Shades intro")
+        try await expect("document.querySelectorAll('#shadeschips .kchip').length", 2)
+
+        try await phone.tap("#shadeschips .kchip", steve.name)
+        try await expect("$('words').value", "@steve-pawsniak ")
+        try await phone.tap("#shadeschips .kchip", pepper.name)
+        try await expect("$('words').value", "@pepper ")
+
+        try await phone.type("check my budget")
+        try await phone.tap("#send")
+        let action = try await did("send")
+        guard case .startTopic(let words, let kitten, _, _)? = action else { return XCTFail("expected direct mention startTopic, got \(String(describing: action))") }
+        XCTAssertEqual(words, "@pepper check my budget")
+        XCTAssertEqual(kitten, pepper)
+
+        try await phone.run("go('shades', 'cut')")
+        try await phone.until("back on Shades with routed card") { try await phone.read("Boolean(document.querySelector('.routed.tappable'))") as? Bool == true }
+        try await phone.tap(".routed.tappable")
+        try await phone.until("tapping routed card opens destination thread") {
+            try await phone.read("view && view.key") as? String == PhonePlace.key(.thread("a", in: .channel(.of(steve))))
+        }
     }
 }
 

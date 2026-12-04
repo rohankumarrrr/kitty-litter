@@ -77,6 +77,7 @@ enum ChannelRow: Equatable {
     case approval(ApprovalRequest)
     case question(AgentQuestion)
     case report(InboxEntry)
+    case routed(ShadesRoute)
     case note(String)
     case older(isLoading: Bool)
 

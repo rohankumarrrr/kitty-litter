@@ -65,10 +65,11 @@ struct PhonePlace: Equatable {
     }
 
     static func staysOnMac(_ selection: ChannelSelection, in book: ChannelBook) -> Bool {
-        if let thread = selection.thread, book.talks.contains(thread) || book.catsWork.contains(thread) || book.home(ofThread: thread) == .shades {
+        if let thread = selection.thread,
+           selection.channelID == .shades || book.talks.contains(thread) || book.catsWork.contains(thread) || book.home(ofThread: thread) == .shades {
             return !book.onPhone.contains(thread)
         }
-        return selection.channelID == .shades && book.onPhone.isEmpty
+        return false
     }
 
     private static func exists(_ place: ChannelPlace, in book: ChannelBook) -> Bool {
@@ -99,7 +100,6 @@ struct PhonePlace: Equatable {
             selection.thread.map { MessageTarget.reply(in: $0, of: book) } ?? MessageTarget.standard(for: selection.place, in: book)
         }
         if case .question = target { target = nil }
-        if selection == .channel(.shades) { target = nil }
         self.init(selection: selection, target: target, key: selection.map(Self.key) ?? Self.home)
     }
 
@@ -220,6 +220,13 @@ struct PhoneView: Encodable, Equatable {
         var state: String?
         var dot: String?
         var icon: String?
+        var featured: Bool?
+    }
+
+    struct KittenChip: Encodable, Equatable {
+        var slug: String
+        var name: String
+        var cat: String
     }
 
     struct Link: Encodable, Equatable {
@@ -335,6 +342,7 @@ struct PhoneView: Encodable, Equatable {
     var marks = Reaction.allCases.map { Choice(label: $0.emoji, value: $0.rawValue) }
     var t3: String?
     var backlog: Link?
+    var kittens: [KittenChip]?
     var usage: String?
     var routines: Link?
 
@@ -416,7 +424,17 @@ struct PhoneView: Encodable, Equatable {
             }
             back = PhonePlace.home
             backTitle = CatWords.appName
-            if selection.place == .channel(.shades) { subtitle = CatWords.shadesOnPhone }
+            if selection.place == .channel(.shades) {
+                subtitle = CatWords.shadesOnPhone
+                let list = book.mentionable.map { kitten in
+                    KittenChip(
+                        slug: ChannelBook.slug(kitten.name),
+                        name: kitten.name,
+                        cat: PhoneCat.key(.sit, jacket: ChannelSpeakerLook.color(of: kitten))
+                    )
+                }
+                kittens = list.isEmpty ? nil : list
+            }
             rows = Self.rows(selection, in: book, now: now, newFrom: newFrom, t3: environment)
         }
     }
@@ -521,19 +539,76 @@ struct PhoneView: Encodable, Equatable {
     }
 
     private static func shownOnPhone(in book: ChannelBook) -> [ChannelRow] {
-        var rows: [ChannelRow] = []
-        var day: ChannelRow?
-        for row in ChannelRows.rows(.channel(.shades), in: book) {
-            switch row {
-            case .day:
-                day = row
-            case .parent(let post) where book.onPhone.contains(post.threadID):
-                if let shown = day { rows.append(shown) }
-                day = nil
-                rows.append(row)
-            default:
+        var dated: [(at: Date, order: Int, row: ChannelRow)] = []
+        var sequence = 0
+        let routedThreadIDs = Set(book.shadesRoutes.compactMap(\.threadID))
+        for route in book.shadesRoutes {
+            let ask = ChannelMessage(
+                exchangeID: "route-ask:\(route.id)",
+                kind: .ask,
+                speaker: .you,
+                text: route.asked,
+                at: route.at,
+                threadID: "",
+                threadTitle: "",
+                failure: route.kind == .failed ? (route.note ?? CatWords.noReply) : nil,
+                isSending: route.kind == .routing
+            )
+            dated.append((route.at, sequence, .message(ask)))
+            sequence += 1
+            switch route.kind {
+            case .routing:
+                let state = ChannelMessage(
+                    exchangeID: "route-state:\(route.id)",
+                    kind: .reply,
+                    speaker: .cat,
+                    text: nil,
+                    at: route.updatedAt,
+                    threadID: "",
+                    threadTitle: "",
+                    isStillGoing: true
+                )
+                dated.append((max(route.at, route.updatedAt), sequence, .message(state)))
+                sequence += 1
+            case .answered:
+                let reply = ChannelMessage(
+                    exchangeID: "route-reply:\(route.id)",
+                    kind: .reply,
+                    speaker: .cat,
+                    text: route.answer,
+                    at: route.updatedAt,
+                    threadID: "",
+                    threadTitle: ""
+                )
+                dated.append((max(route.at, route.updatedAt), sequence, .message(reply)))
+                sequence += 1
+            case .failed:
                 break
+            case .kitten, .session, .busySession, .correction, .handoff, .directMention, .lockdown:
+                dated.append((max(route.at, route.updatedAt), sequence, .routed(route)))
+                sequence += 1
             }
+        }
+        for row in ChannelRows.rows(.channel(.shades), in: book) {
+            if case .parent(let post) = row, book.onPhone.contains(post.threadID), !routedThreadIDs.contains(post.threadID) {
+                dated.append((post.parent.at, sequence, row))
+                sequence += 1
+            }
+        }
+        guard !dated.isEmpty else { return [.note(CatWords.shadesEmpty)] }
+        dated.sort { lhs, rhs in
+            if lhs.at != rhs.at { return lhs.at < rhs.at }
+            return lhs.order < rhs.order
+        }
+        var rows: [ChannelRow] = []
+        var lastDay = Date.distantPast
+        for item in dated {
+            let day = Calendar.current.startOfDay(for: item.at)
+            if day > lastDay {
+                rows.append(.day(day))
+                lastDay = day
+            }
+            rows.append(item.row)
         }
         return rows
     }
@@ -544,18 +619,22 @@ struct PhoneView: Encodable, Equatable {
 
     private static func places(in book: ChannelBook, now: Date) -> [Place] {
         var result = ChannelSidebarItem.groups(in: book).flatMap { group in
-            group.items.filter { $0.place.channelID != .shades || !book.onPhone.isEmpty }.map { item in
+            group.items.map { item in
                 var cat: String?
                 var state: String?
                 var dot: UInt32?
                 var icon: String?
+                var featured: Bool?
                 let unread = unreadThreads(in: item.place, of: book).count
                 switch item.icon {
                 case .kitten(let status):
                     cat = PhoneCat.key(PhoneCat.Pose(status.state), jacket: ChannelSpeakerLook.color(of: status.kitten))
                     state = CatWords.kittenState(status.state)
                     dot = item.badge > 0 ? nil : status.state.dot
-                case .shades: cat = PhoneCat.key(.sit, jacket: nil)
+                case .shades:
+                    cat = PhoneCat.key(.sit, jacket: nil)
+                    state = CatWords.shadesSidebarSubtitle
+                    featured = true
                 case .activity: icon = "activity"
                 case .threads: icon = "threads"
                 }
@@ -568,7 +647,8 @@ struct PhoneView: Encodable, Equatable {
                     cat: cat,
                     state: state,
                     dot: dot.map(hex),
-                    icon: icon
+                    icon: icon,
+                    featured: featured
                 )
             }
         }
@@ -590,8 +670,13 @@ struct PhoneView: Encodable, Equatable {
     }
 
     private static func cat(of channel: ChannelID, in book: ChannelBook) -> String? {
-        guard case .kitten(let kitten) = channel, book.kitten(kitten) != nil else { return nil }
-        return cat(of: ChannelSpeakerLook(.kitten(kitten), in: book))
+        switch channel {
+        case .shades:
+            return PhoneCat.key(.sit, jacket: nil)
+        case .kitten(let kitten):
+            guard book.kitten(kitten) != nil else { return nil }
+            return cat(of: ChannelSpeakerLook(.kitten(kitten), in: book))
+        }
     }
 
     private static func cat(of look: ChannelSpeakerLook, _ pose: PhoneCat.Pose = .sit) -> String? {
@@ -619,7 +704,9 @@ struct PhoneView: Encodable, Equatable {
         let showsWords = Self.showsWords(message.threadID, at: place, in: book)
         let working: String?
         if isLiveWorking {
-            if case .working(let on)? = book.waitingOn[message.threadID] {
+            if message.exchangeID.hasPrefix("route-state:") {
+                working = CatWords.routing
+            } else if case .working(let on)? = book.waitingOn[message.threadID] {
                 working = CatWords.workingOn(on, sayingItsWords: showsWords, now: now)
             } else {
                 working = CatWords.workingOn(nil, sayingItsWords: false, now: now)
@@ -814,6 +901,27 @@ struct PhoneView: Encodable, Equatable {
                 $0.open = PhonePlace.reply(to: entry)
                 $0.choices = [Choice(label: entry.kind == .decision ? "Reply" : "Ask", value: "reply")]
             }
+        case .routed(let route):
+            let kitten = route.kittenID.flatMap { book.kitten($0) }
+            let kittenName = kitten?.name ?? route.kittenName
+            let catKey = kitten.map { PhoneCat.key(.sit, jacket: ChannelSpeakerLook.color(of: $0)) } ?? PhoneCat.key(.sit, jacket: nil)
+            let open: String? = route.threadID.flatMap { threadID in
+                let home: ChannelPlace = (book.home(ofThread: threadID) ?? kitten.map(ChannelID.of)).map(ChannelPlace.channel) ?? .channel(.shades)
+                return PhonePlace.opening(.thread(threadID, in: home), in: book).map(PhonePlace.key)
+            }
+            let liveTitle: String? = open == nil ? nil : route.threadID.map { Self.title(ofThread: $0, book.title(ofThread: $0), in: book) }.flatMap { $0.isEmpty ? nil : $0 }
+            let title = liveTitle ?? (open == nil && route.kind == .handoff ? ChannelRows.firstWords(of: route.asked) : route.threadTitle)
+            let detail = CatWords.routeNote(route) ?? (open == nil && route.threadID != nil ? CatWords.routeOnMacNote : nil)
+            return Row(
+                kind: "routed",
+                id: "route-card:\(route.id)",
+                title: title,
+                name: CatWords.routeAction(route, kittenName: kittenName),
+                detail: detail,
+                cat: catKey,
+                at: millis(route.updatedAt),
+                open: open
+            )
         case .note(let text):
             return Row(kind: "note", text: text)
         case .older(let isLoading):

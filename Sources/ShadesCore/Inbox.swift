@@ -93,16 +93,18 @@ public struct Inbox: Codable, Equatable, Sendable {
     private var readingsAreChecked: Bool?
     private var toServer: SentToServer?
     private var pinned: [String: Date]?
+    private var routes: [ShadesRoute]?
     public private(set) var yourThreadsSince: Date?
     public var record = WaitingRecord()
     private var appWrites: [String: [Date]] = [:]
 
     private enum CodingKeys: String, CodingKey {
         case entries, since, handled, read, readTo, markedUnread, corrections, general, withShades, answeredInGeneral
-        case alsoShownInGeneral, missed, alsoShown, shownOnPhone, reacted, forYou, requests, upward, readingsAreChecked, toServer, pinned, yourThreadsSince
+        case alsoShownInGeneral, missed, alsoShown, shownOnPhone, reacted, forYou, requests, upward, readingsAreChecked, toServer, pinned, routes, yourThreadsSince
     }
 
     public static let placesKept = 300
+    public static let routesKept = 100
 
     public init(since: Date) {
         self.since = since
@@ -123,6 +125,34 @@ public struct Inbox: Codable, Equatable, Sendable {
     public var onPhone: [String: Date] {
         get { shownOnPhone ?? [:] }
         set { shownOnPhone = Self.newest(newValue) }
+    }
+
+    public var shadesRoutes: [ShadesRoute] {
+        get { routes ?? [] }
+        set {
+            var ordered = newValue
+            ordered.sort { $0.at < $1.at }
+            let trimmed = Array(ordered.suffix(Self.routesKept))
+            routes = trimmed.isEmpty ? nil : trimmed
+        }
+    }
+
+    public mutating func recordRoute(_ route: ShadesRoute) {
+        var list = shadesRoutes
+        if let index = list.firstIndex(where: { $0.id == route.id }) {
+            list[index] = route
+        } else {
+            list.append(route)
+        }
+        shadesRoutes = list
+    }
+
+    public mutating func updateRoute(_ id: String, at date: Date, _ change: (inout ShadesRoute) -> Void) {
+        var list = shadesRoutes
+        guard let index = list.firstIndex(where: { $0.id == id }) else { return }
+        change(&list[index])
+        list[index].updatedAt = date
+        shadesRoutes = list
     }
 
     public var away: [Missed] {

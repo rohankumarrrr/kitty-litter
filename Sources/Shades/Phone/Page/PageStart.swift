@@ -41,7 +41,7 @@ enum PageStart {
         const $ = (id) => document.getElementById(id);
         const TABS = new Set(['home', 'threads', 'activity']);
         const isTab = (name) => TABS.has(name);
-        const conversation = (key) => /^(c|t|r):/.test(key);
+        const conversation = (key) => /^(c|t|r):/.test(key) || key === 'shades';
         const boxOf = (key) => {
           if (key.startsWith('t:sent-')) return key;
           const [page, thread] = key.split('@');
