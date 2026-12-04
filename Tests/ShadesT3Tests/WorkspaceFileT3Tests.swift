@@ -1,0 +1,192 @@
+import Foundation
+import ShadesCore
+@testable import ShadesT3
+import XCTest
+
+final class WorkspaceFileT3Tests: XCTestCase {
+    private static let session = #"{"authenticated":true,"permissions":["orchestration:read","orchestration:operate","filesystem:read","access:write"],"expiresAt":"2099-01-01T00:00:00.000Z"}"#
+
+    private func makeBackend(
+        yours: LocalT3
+    ) -> T3Backend {
+        let store = MemoryCredentialStore()
+        store.save(T3Credential(sessionID: "saved", token: "t-saved"))
+        let server = Server(address: URL(string: yours.origin)!, environmentID: "e", signInHost: "box", sendsScreen: false)
+        return T3Backend(
+            machine: .server(server, ssh: URL(fileURLWithPath: "/usr/bin/false"), takesPlainHTTPToThisMac: true),
+            credentials: store,
+            label: "Shades test",
+            sessionTTL: "30d",
+            renewBefore: 3600,
+            revokesSignInsItDidntMake: false,
+            openLink: { _ in }
+        )
+    }
+
+    private func baseServer(
+        onAsset: @escaping (LocalT3.Asked) -> (Int, [String: String], String) = { _ in (404, [:], "") }
+    ) async throws -> LocalT3 {
+        try await LocalT3 { asked in
+            switch asked.path {
+            case "/.well-known/t3/environment":
+                return (200, [:], #"{"environmentId":"e","serverVersion":"1","orchestrationProtocolVersion":2}"#)
+            case "/api/auth/session":
+                return (200, [:], Self.session)
+            case "/ws":
+                return (200, [:], "")
+            default:
+                return onAsset(asked)
+            }
+        }
+    }
+
+    func testFetchesPDFViaWorkspaceFileAssetNeverMediaFile() async throws {
+        let pdfBytes = "%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n"
+        let yours = try await baseServer { asked in
+            if asked.path == "/api/assets/pdf-1" {
+                return (200, ["Content-Type": "application/pdf"], pdfBytes)
+            }
+            return (404, [:], "")
+        }
+        let lock = NSLock()
+        var sawRPCs: [String] = []
+        yours.reply = { frame in
+            if frame.contains("Ping") { return #"{"_tag":"Pong"}"# }
+            guard let request = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any],
+                  let id = request["id"] as? String
+            else { return nil }
+            lock.withLock { sawRPCs.append(frame) }
+            if frame.contains("assets.createUrl") {
+                return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Success","value":{"relativeUrl":"/api/assets/pdf-1"}}}"#
+            }
+            return nil
+        }
+        defer { yours.stop() }
+        let backend = makeBackend(yours: yours)
+        defer { Task { await backend.disconnect() } }
+
+        let file = await backend.workspaceFile(threadID: "t-1", path: "outputs/report.pdf")
+        XCTAssertEqual(file?.ref.path, "outputs/report.pdf")
+        XCTAssertEqual(file?.ref.kind, .pdf)
+        XCTAssertEqual(file?.data, Data(pdfBytes.utf8))
+
+        let rpcs = lock.withLock { sawRPCs }
+        XCTAssertTrue(rpcs.contains { $0.contains("workspace-file") && $0.contains("outputs\\/report.pdf") || $0.contains("outputs/report.pdf") })
+        XCTAssertFalse(rpcs.contains { $0.contains("media-file") })
+    }
+
+    func testRejectsOffOriginPDFAndHTMLDisguisedAsPDF() async throws {
+        let elsewhere = try await LocalT3 { _ in (200, ["Content-Type": "application/pdf"], "%PDF-1.4\nsecret") }
+        let yours = try await baseServer { asked in
+            if asked.path == "/api/assets/fake-pdf" {
+                return (200, ["Content-Type": "application/pdf"], "<html><script>alert(1)</script></html>")
+            }
+            if asked.path == "/api/assets/html-mime" {
+                return (200, ["Content-Type": "text/html"], "%PDF-1.4\nbody")
+            }
+            return (404, [:], "")
+        }
+        let elsewherePort = elsewhere.port
+        yours.reply = { frame in
+            if frame.contains("Ping") { return #"{"_tag":"Pong"}"# }
+            guard let request = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any],
+                  let id = request["id"] as? String
+            else { return nil }
+            if frame.contains("off-origin.pdf") {
+                return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Success","value":{"relativeUrl":"http://localhost:\#(elsewherePort)/take"}}}"#
+            }
+            if frame.contains("fake.pdf") {
+                return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Success","value":{"relativeUrl":"/api/assets/fake-pdf"}}}"#
+            }
+            if frame.contains("wrong-mime.pdf") {
+                return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Success","value":{"relativeUrl":"/api/assets/html-mime"}}}"#
+            }
+            return nil
+        }
+        defer {
+            yours.stop()
+            elsewhere.stop()
+        }
+        let backend = makeBackend(yours: yours)
+        defer { Task { await backend.disconnect() } }
+
+        let offOrigin = await backend.workspaceFile(threadID: "t-1", path: "outputs/off-origin.pdf")
+        XCTAssertNil(offOrigin)
+        XCTAssertTrue(elsewhere.asked.isEmpty)
+
+        let fakePDF = await backend.workspaceFile(threadID: "t-1", path: "outputs/fake.pdf")
+        XCTAssertNil(fakePDF)
+
+        let wrongMime = await backend.workspaceFile(threadID: "t-1", path: "outputs/wrong-mime.pdf")
+        XCTAssertNil(wrongMime)
+    }
+
+    func testFetchesTextFilesViaProjectsReadFileUsingThreadWorktreeAndRejectsTruncatedOrMissing() async throws {
+        let yours = try await baseServer()
+        let lock = NSLock()
+        var readFilePayloads: [[String: Any]] = []
+        yours.reply = { frame in
+            if frame.contains("Ping") { return #"{"_tag":"Pong"}"# }
+            guard let request = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any],
+                  let id = request["id"] as? String,
+                  let tag = request["tag"] as? String
+            else { return nil }
+            if tag == "orchestration.getThreadProjection" {
+                return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Success","value":{"thread":{"title":"Work","projectId":"p1","worktreePath":"/worktrees/t-1"},"runs":[],"turnItems":[]}}}"#
+            }
+            if tag == "projects.readFile", let payload = request["payload"] as? [String: Any] {
+                lock.withLock { readFilePayloads.append(payload) }
+                let rel = payload["relativePath"] as? String ?? ""
+                if rel == "outputs/notes.md" {
+                    return ##"{"_tag":"Exit","requestId":"\##(id)","exit":{"_tag":"Success","value":{"relativePath":"outputs/notes.md","contents":"# Summary\nAll good.","byteLength":19,"truncated":false,"exists":true}}}"##
+                }
+                if rel == "outputs/huge.csv" {
+                    return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Success","value":{"relativePath":"outputs/huge.csv","contents":"a,b","byteLength":3,"truncated":true,"exists":true}}}"#
+                }
+                if rel == "outputs/missing.json" {
+                    return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Success","value":{"relativePath":"outputs/missing.json","contents":"","byteLength":0,"truncated":false,"exists":false}}}"#
+                }
+            }
+            return nil
+        }
+        defer { yours.stop() }
+        let backend = makeBackend(yours: yours)
+        defer { Task { await backend.disconnect() } }
+
+        let md = await backend.workspaceFile(threadID: "t-1", path: "outputs/notes.md")
+        XCTAssertEqual(md?.ref.kind, .markdown)
+        XCTAssertEqual(md?.data, Data("# Summary\nAll good.".utf8))
+
+        let huge = await backend.workspaceFile(threadID: "t-1", path: "outputs/huge.csv")
+        XCTAssertNil(huge)
+
+        let missing = await backend.workspaceFile(threadID: "t-1", path: "outputs/missing.json")
+        XCTAssertNil(missing)
+
+        let payloads = lock.withLock { readFilePayloads }
+        XCTAssertEqual(payloads.count, 3)
+        XCTAssertTrue(payloads.allSatisfy { ($0["cwd"] as? String) == "/worktrees/t-1" })
+    }
+
+    func testHostilePathsNeverReachT3Socket() async throws {
+        let yours = try await baseServer()
+        let lock = NSLock()
+        var sawFileRPC = false
+        yours.reply = { frame in
+            if frame.contains("Ping") { return #"{"_tag":"Pong"}"# }
+            if frame.contains("readFile") || frame.contains("createUrl") {
+                lock.withLock { sawFileRPC = true }
+            }
+            return nil
+        }
+        defer { yours.stop() }
+        let backend = makeBackend(yours: yours)
+        defer { Task { await backend.disconnect() } }
+
+        for bad in ["../secret.pdf", "/etc/passwd.txt", ".env", "outputs/page.html", "outputs/%2e%2e/a.pdf"] {
+            let result = await backend.workspaceFile(threadID: "t-1", path: bad)
+            XCTAssertNil(result)
+        }
+        XCTAssertFalse(lock.withLock { sawFileRPC })
+    }
+}

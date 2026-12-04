@@ -38,4 +38,5 @@ struct AppDependencies {
     var savePhonePushHold: (PhonePushHold) -> Void = { _ in }
     var recentFiles: @Sendable () -> [URL] = { [] }
     var webPicture: @Sendable (URL) async -> Data? = { _ in nil }
+    var openWorkspaceFile: @Sendable (URL, WorkspaceFileKind) async -> Bool = WorkspaceFileOpener.openInViewer
 }

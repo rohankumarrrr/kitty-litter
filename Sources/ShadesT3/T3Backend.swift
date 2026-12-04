@@ -76,7 +76,10 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         self.socket = socket
         scratchRoot = machine.scratchRoot
         hub = T3ThreadHub(socket: socket, scratchRoot: machine.scratchRoot)
-        uploads = URLSession(configuration: .ephemeral, delegate: StaysAtTheOrigin(), delegateQueue: nil)
+        let transferConfig = URLSessionConfiguration.ephemeral
+        transferConfig.timeoutIntervalForRequest = 15
+        transferConfig.timeoutIntervalForResource = 30
+        uploads = URLSession(configuration: transferConfig, delegate: StaysAtTheOrigin(), delegateQueue: nil)
         self.openLink = openLink
     }
 
@@ -478,11 +481,59 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         await asset(.workspaceFile(threadID: threadID, path: path))
     }
 
+    public func workspaceFile(threadID: String, path: String) async -> WorkspaceFileData? {
+        guard !threadID.isEmpty, let ref = WorkspaceFile.validate(path) else { return nil }
+        guard (try? await connect()) != nil else { return nil }
+        if ref.kind.usesAssetURL {
+            guard let link: T3Wire.AssetURL = try? await socket.call(
+                    T3Wire.Method.createAssetURL,
+                    T3Wire.CreateAssetURL(resource: .workspaceFile(threadID: threadID, path: ref.path))
+                  ),
+                  let origin = try? await auth.currentOrigin(),
+                  let url = URL(string: link.relativeUrl, relativeTo: origin)?.absoluteURL,
+                  url.scheme == origin.scheme, url.host == origin.host, url.port == origin.port,
+                  let data = await BoundedDownload.fetch(url: url, expectedMediaType: ref.kind.mediaType, maxBytes: ref.kind.maxBytes),
+                  WorkspaceFile.isValidContent(data, for: ref.kind)
+            else { return nil }
+            return WorkspaceFileData(ref: ref, data: data)
+        }
+        guard let cwd = await workspaceRoot(of: threadID), !cwd.isEmpty else { return nil }
+        guard let result: T3Wire.ReadFileResult = try? await socket.call(
+                T3Wire.Method.readFile,
+                T3Wire.ReadFile(cwd: cwd, relativePath: ref.path)
+              ),
+              result.exists != false,
+              !result.truncated,
+              result.byteLength <= ref.kind.maxBytes
+        else { return nil }
+        let data = Data(result.contents.utf8)
+        guard WorkspaceFile.isValidContent(data, for: ref.kind) else { return nil }
+        return WorkspaceFileData(ref: ref, data: data)
+    }
+
+    private func workspaceRoot(of threadID: String) async -> String? {
+        if let root = await hub.workspaceRoot(of: threadID), !root.isEmpty { return root }
+        if let root = lock.withLock({ catalog.workspaceRoot(of: threadID) }), !root.isEmpty { return root }
+        if let projection: T3Wire.Projection = try? await socket.call(
+            T3Wire.Method.getThreadProjection,
+            T3Wire.GetThreadProjection(threadId: threadID)
+        ) {
+            if let worktree = projection.thread.worktreePath, !worktree.isEmpty { return worktree }
+            if let projectID = projection.thread.projectId {
+                if let path = await hub.projects().first(where: { $0.id == projectID })?.path, !path.isEmpty {
+                    return path
+                }
+            }
+        }
+        _ = await allThreads()
+        return lock.withLock { catalog.workspaceRoot(of: threadID) }
+    }
+
     private func asset(_ resource: T3Wire.Asset) async -> Data? {
         guard let link: T3Wire.AssetURL = try? await socket.call(T3Wire.Method.createAssetURL, T3Wire.CreateAssetURL(resource: resource)),
               let origin = try? await auth.currentOrigin(),
-              let url = URL(string: link.relativeUrl, relativeTo: origin),
-              url.host == origin.host, url.port == origin.port,
+              let url = URL(string: link.relativeUrl, relativeTo: origin)?.absoluteURL,
+              url.scheme == origin.scheme, url.host == origin.host, url.port == origin.port,
               let (data, response) = try? await uploads.data(from: url),
               let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
               http.mimeType?.lowercased().hasPrefix("image/") == true,
@@ -735,5 +786,121 @@ private final class OutageTimer: @unchecked Sendable {
             task?.cancel()
             task = nil
         }
+    }
+}
+
+private final class BoundedDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let expectedMediaType: String
+    private let maxBytes: Int
+    private let lock = NSLock()
+    private var buffer = Data()
+    private var rejected = false
+    private var continuation: CheckedContinuation<Data?, Never>?
+    private var session: URLSession?
+    private var task: URLSessionDataTask?
+
+    private init(expectedMediaType: String, maxBytes: Int) {
+        self.expectedMediaType = expectedMediaType.lowercased()
+        self.maxBytes = maxBytes
+    }
+
+    static func fetch(url: URL, expectedMediaType: String, maxBytes: Int) async -> Data? {
+        let download = BoundedDownload(expectedMediaType: expectedMediaType, maxBytes: maxBytes)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                download.start(url: url, continuation: continuation)
+            }
+        } onCancel: {
+            download.abort()
+        }
+    }
+
+    private func start(url: URL, continuation: CheckedContinuation<Data?, Never>) {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 15
+        config.timeoutIntervalForResource = 30
+        let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+        let task = session.dataTask(with: url)
+        let alreadyRejected = lock.withLock { () -> Bool in
+            if rejected { return true }
+            self.continuation = continuation
+            self.session = session
+            self.task = task
+            return false
+        }
+        if alreadyRejected {
+            session.invalidateAndCancel()
+            continuation.resume(returning: nil)
+            return
+        }
+        task.resume()
+    }
+
+    private func abort() {
+        let toCancel = lock.withLock { () -> (URLSessionDataTask?, URLSession?, CheckedContinuation<Data?, Never>?) in
+            rejected = true
+            let pair = (task, session, continuation)
+            task = nil
+            session = nil
+            continuation = nil
+            return pair
+        }
+        toCancel.0?.cancel()
+        toCancel.1?.invalidateAndCancel()
+        toCancel.2?.resume(returning: nil)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        guard let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode),
+              http.mimeType?.lowercased() == expectedMediaType,
+              http.expectedContentLength <= Int64(maxBytes)
+        else {
+            lock.withLock { rejected = true }
+            completionHandler(.cancel)
+            return
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let overflow = lock.withLock { () -> Bool in
+            if rejected || buffer.count + data.count > maxBytes {
+                rejected = true
+                return true
+            }
+            buffer.append(data)
+            return false
+        }
+        if overflow { dataTask.cancel() }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let outcome = lock.withLock { () -> (CheckedContinuation<Data?, Never>?, Data?, URLSession?) in
+            let next = continuation
+            let finishedSession = self.session
+            continuation = nil
+            self.task = nil
+            self.session = nil
+            if error != nil || rejected { return (next, nil, finishedSession) }
+            return (next, buffer, finishedSession)
+        }
+        outcome.2?.finishTasksAndInvalidate()
+        outcome.0?.resume(returning: outcome.1)
     }
 }

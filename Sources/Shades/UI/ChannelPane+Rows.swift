@@ -233,6 +233,7 @@ extension ChannelPane {
         if message.reactions != nil { view.onReact = { [weak self] in self?.onAction?(.react(message.id, $0)) } }
         view.onShowPicture = { [weak self] in self?.ask(toShowPicture: $0) }
         view.onInspectPicture = { [weak self] picture, name in self?.showLightbox(picture: picture, name: name) }
+        view.onOpenFile = { [weak self] file in self?.onAction?(.openWorkspaceFile(threadID: message.threadID, file: file)) }
         view.onShowMore = { [weak self, weak view] in
             self?.expanded.insert(message.id)
             view?.isExpanded = true

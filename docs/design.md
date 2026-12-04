@@ -407,6 +407,7 @@ Where the rows would be: a 1-point dashed line in a `card` corner, 24 inside, ce
 - **The board row,** for something that waits on you: a 28 tile, 12 and 14 inside, its name, a line of detail, and its buttons at the right, 28 tall and 6 apart. The tile is `warning` on `warningSurface` where a kitten has stopped for you. In a narrow page its buttons go under the words.
 - **The board** it sits on: a `group` corner and a line, its header on `raised` with the kitten's cat at 24, its name and how long it's waited.
 - **The card,** for something in a conversation: `raised`, a line, a `card` corner, 16 inside, with lines between its parts. It has no shadow.
+- **The sent-file card,** under a kitten's reply (`SentFileCardView` on Mac, `.sent-file` on phone): at most 384 wide, `card` corner (14), `control` at 40% with a 1-point `border` edge, `medium` (12) inside, a 40-point `group`-corner file-type tile (`strip` icon), the filename in `name`, its kind and folder in `caption`, and a `small` (28-point) `outlined` Open button.
 
 ### Scrollers
 

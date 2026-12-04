@@ -194,6 +194,18 @@ final class DemoBackend: AgentBackend, @unchecked Sendable {
         (threadID, path) == DemoChannels.folderPicture ? Demo.samplePicture() : nil
     }
 
+    func workspaceFile(threadID: String, path: String) async -> WorkspaceFileData? {
+        guard threadID == "demo-steve-fonts", let ref = WorkspaceFile.validate(path) else { return nil }
+        switch ref.path {
+        case "outputs/font-spec.pdf":
+            return WorkspaceFileData(ref: ref, data: Data("%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n".utf8))
+        case "outputs/metrics.csv":
+            return WorkspaceFileData(ref: ref, data: Data("font,size,line\nSilkscreen,12,16\n".utf8))
+        default:
+            return nil
+        }
+    }
+
     func exchanges(threadID: String) async -> [Exchange]? {
         lock.withLock { said[threadID] } ?? DemoChannels.transcripts[threadID] ?? DemoBusy.transcripts[threadID] ?? []
     }

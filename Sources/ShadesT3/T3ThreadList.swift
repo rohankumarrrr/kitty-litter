@@ -76,6 +76,12 @@ struct T3ThreadList {
         threads[threadID]?.runtimeMode
     }
 
+    func workspaceRoot(of threadID: String) -> String? {
+        guard let thread = threads[threadID] else { return nil }
+        if let worktree = thread.worktreePath, !worktree.isEmpty { return worktree }
+        return projectsByID[thread.projectId]?.workspaceRoot
+    }
+
     var projects: [T3Project] {
         projectsByID.values
             .filter { !isScratch($0) }

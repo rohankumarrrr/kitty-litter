@@ -57,6 +57,10 @@ actor T3ThreadHub {
         list.runtimeMode(of: threadID)
     }
 
+    func workspaceRoot(of threadID: String) -> String? {
+        list.workspaceRoot(of: threadID)
+    }
+
     func projects() async -> [T3Project] {
         if !list.isLoaded {
             await withCheckedContinuation { loadWaiters.append($0) }

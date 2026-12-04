@@ -457,6 +457,18 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
 
     var isWatched: Bool { watcher != nil }
 
+    var workspaceFiles: [String: Data] = [:]
+    private var _workspaceFilesRequested: [(threadID: String, path: String)] = []
+    var workspaceFilesRequested: [(threadID: String, path: String)] { lock.withLock { _workspaceFilesRequested } }
+
+    func workspaceFile(threadID: String, path: String) async -> WorkspaceFileData? {
+        lock.withLock { _workspaceFilesRequested.append((threadID, path)) }
+        guard let ref = WorkspaceFile.validate(path),
+              let data = lock.withLock({ workspaceFiles["\(threadID):\(ref.path)"] ?? workspaceFiles[ref.path] })
+        else { return nil }
+        return WorkspaceFileData(ref: ref, data: data)
+    }
+
     func show(_ threads: [AgentThread]) {
         watcher?.yield(threads)
     }

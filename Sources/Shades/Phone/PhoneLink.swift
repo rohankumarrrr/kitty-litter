@@ -29,6 +29,7 @@ final class PhoneLink {
     var t3: String?
     var readPriorities: ([Kitten]) -> Priorities = { _ in Priorities() }
     var takesFiles: (MessageTarget) -> Bool = { $0.takesFiles }
+    var fetchWorkspaceFile: (String, String) async -> WorkspaceFileData? = { _, _ in nil }
     var refreshEvery: TimeInterval = 60
     private var priorities = Priorities()
     private var prioritiesRead: Date?
@@ -140,13 +141,15 @@ final class PhoneLink {
             return door.admits(request) ? perform(request) : .status(401)
         case ("POST", "/file"):
             return door.admits(request) ? keep(request) : .status(401)
+        case ("POST", "/workspace-file"):
+            return door.admits(request) ? workspaceFile(request) : .status(401)
         case ("POST", "/search"):
             return door.admits(request) ? search(request) : .status(401)
         case ("GET", "/push"):
             return door.admits(request) ? .json(["key": pushes.publicKey]) : .status(401)
         case ("POST", "/push"):
             return door.admits(request) ? subscribe(request) : .status(401)
-        case (_, "/"), (_, "/hello"), (_, "/pair"), (_, "/events"), (_, "/act"), (_, "/file"), (_, "/push"), (_, "/search"):
+        case (_, "/"), (_, "/hello"), (_, "/pair"), (_, "/events"), (_, "/act"), (_, "/file"), (_, "/workspace-file"), (_, "/push"), (_, "/search"):
             return .status(405)
         default:
             return .status(404)
@@ -272,5 +275,29 @@ final class PhoneLink {
         let id = UUID().uuidString
         files[id] = (.bytes(request.body, name: name), now())
         return .json(Kept(id: id))
+    }
+
+    private struct WorkspaceFileRequest: Decodable {
+        var thread: String
+        var path: String
+    }
+
+    private func workspaceFile(_ request: PhoneServer.Request) -> PhoneServer.Response {
+        guard Self.isFromPage(request),
+              let ask = try? JSONDecoder().decode(WorkspaceFileRequest.self, from: request.body),
+              !ask.thread.isEmpty,
+              WorkspaceFile.validate(ask.path) != nil
+        else { return .status(400) }
+        guard let book else { return .status(503) }
+        guard PhoneWorkspaceFiles.mayShow(threadID: ask.thread, in: book) else { return .status(403) }
+        guard let ref = PhoneWorkspaceFiles.allowedRef(threadID: ask.thread, path: ask.path, in: book) else { return .status(404) }
+        let fetch = fetchWorkspaceFile
+        let threadID = ask.thread
+        return .async {
+            guard let fetched = await fetch(threadID, ref.path),
+                  WorkspaceFile.isValidContent(fetched.data, for: ref.kind)
+            else { return .status(404) }
+            return .download(status: 200, type: ref.kind.contentType, body: fetched.data, filename: ref.name)
+        }
     }
 }

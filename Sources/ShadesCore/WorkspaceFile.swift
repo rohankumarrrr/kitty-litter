@@ -1,0 +1,329 @@
+import Foundation
+
+public enum WorkspaceFileKind: String, Codable, Sendable, Hashable, CaseIterable {
+    case pdf
+    case markdown
+    case text
+    case csv
+    case json
+
+    public init?(fileExtension: String) {
+        switch fileExtension.lowercased() {
+        case "pdf": self = .pdf
+        case "md": self = .markdown
+        case "txt": self = .text
+        case "csv": self = .csv
+        case "json": self = .json
+        default: return nil
+        }
+    }
+
+    public var fileExtension: String {
+        switch self {
+        case .pdf: "pdf"
+        case .markdown: "md"
+        case .text: "txt"
+        case .csv: "csv"
+        case .json: "json"
+        }
+    }
+
+    public var label: String {
+        switch self {
+        case .pdf: "PDF"
+        case .markdown: "Markdown"
+        case .text: "Text"
+        case .csv: "CSV"
+        case .json: "JSON"
+        }
+    }
+
+    public var mediaType: String {
+        switch self {
+        case .pdf: "application/pdf"
+        case .markdown: "text/markdown"
+        case .text: "text/plain"
+        case .csv: "text/csv"
+        case .json: "application/json"
+        }
+    }
+
+    public var contentType: String {
+        self == .pdf ? mediaType : "\(mediaType); charset=utf-8"
+    }
+
+    public var symbol: String {
+        switch self {
+        case .pdf: "doc.richtext"
+        case .markdown: "doc.text"
+        case .text: "doc.plaintext"
+        case .csv: "tablecells"
+        case .json: "curlybraces"
+        }
+    }
+
+    public var maxBytes: Int {
+        self == .pdf ? 25 * 1024 * 1024 : 5 * 1024 * 1024
+    }
+
+    public var usesAssetURL: Bool {
+        self == .pdf
+    }
+}
+
+public struct WorkspaceFileRef: Sendable, Hashable, Codable {
+    public var path: String
+    public var name: String
+    public var kind: WorkspaceFileKind
+
+    public init(path: String, name: String, kind: WorkspaceFileKind) {
+        self.path = path
+        self.name = name
+        self.kind = kind
+    }
+
+    public var folder: String? {
+        guard let slash = path.lastIndex(of: "/") else { return nil }
+        return String(path[..<slash])
+    }
+}
+
+public struct WorkspaceFileData: Sendable, Equatable {
+    public var ref: WorkspaceFileRef
+    public var data: Data
+
+    public init(ref: WorkspaceFileRef, data: Data) {
+        self.ref = ref
+        self.data = data
+    }
+
+    public var byteCount: Int { data.count }
+}
+
+public enum WorkspaceFile {
+    public static let maxPathBytes = 1024
+    public static let maxPerMessage = 10
+    public static let pdfHeader = Data("%PDF-".utf8)
+
+    public static func validate(_ raw: String) -> WorkspaceFileRef? {
+        guard !raw.isEmpty, raw.utf8.count <= maxPathBytes else { return nil }
+        guard raw == raw.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        guard !raw.hasPrefix("/"), !raw.hasPrefix("~") else { return nil }
+        for scalar in raw.unicodeScalars {
+            let value = scalar.value
+            if value < 0x20 || value == 0x7f { return nil }
+            if scalar == "\\" || scalar == ":" || scalar == "%" || scalar == "?" || scalar == "#" { return nil }
+        }
+        let normalized = raw.hasPrefix("./") ? String(raw.dropFirst(2)) : raw
+        guard !normalized.isEmpty else { return nil }
+        let segments = normalized.split(separator: "/", omittingEmptySubsequences: false)
+        guard !segments.isEmpty else { return nil }
+        for segment in segments {
+            guard !segment.isEmpty, segment != ".", segment != "..", segment != "~" else { return nil }
+            guard !segment.hasPrefix(".") else { return nil }
+            guard segment == segment.trimmingCharacters(in: .whitespaces) else { return nil }
+        }
+        let name = String(segments[segments.count - 1])
+        guard let dot = name.lastIndex(of: "."), dot > name.startIndex else { return nil }
+        let ext = String(name[name.index(after: dot)...])
+        guard let kind = WorkspaceFileKind(fileExtension: ext) else { return nil }
+        return WorkspaceFileRef(path: normalized, name: name, kind: kind)
+    }
+
+    public static func references(in reply: String) -> [WorkspaceFileRef] {
+        let stripped = withoutFencedCodeBlocks(reply)
+        var candidates: [(position: String.Index, ref: WorkspaceFileRef)] = []
+        collectMarkdownLinks(in: stripped, into: &candidates)
+        collectInlineCode(in: stripped, into: &candidates)
+        candidates.sort { $0.position < $1.position }
+        var seen: Set<String> = []
+        var result: [WorkspaceFileRef] = []
+        for candidate in candidates {
+            guard seen.insert(candidate.ref.path).inserted else { continue }
+            result.append(candidate.ref)
+            if result.count >= maxPerMessage { break }
+        }
+        return result
+    }
+
+    public static func isValidContent(_ data: Data, for kind: WorkspaceFileKind) -> Bool {
+        guard !data.isEmpty, data.count <= kind.maxBytes else { return false }
+        if kind == .pdf { return data.starts(with: pdfHeader) }
+        return true
+    }
+
+    public static func safeAttachmentName(_ name: String) -> String {
+        let filtered = name.unicodeScalars.map { scalar -> Character in
+            let v = scalar.value
+            if v >= 0x20 && v < 0x7f && scalar != "\"" && scalar != "\\" && scalar != "/" && scalar != ";" {
+                return Character(scalar)
+            }
+            return "_"
+        }
+        let cleaned = String(filtered).trimmingCharacters(in: .whitespaces)
+        return cleaned.isEmpty ? "file" : String(cleaned.prefix(180))
+    }
+
+    public static func resolveOnDisk(relativePath: String, within root: String) -> URL? {
+        guard validate(relativePath) != nil, !root.isEmpty else { return nil }
+        guard let canonicalRoot = realPath(root) else { return nil }
+        var rootIsDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: canonicalRoot, isDirectory: &rootIsDir), rootIsDir.boolValue else { return nil }
+        let rawCandidate = canonicalRoot.hasSuffix("/") ? canonicalRoot + relativePath : canonicalRoot + "/" + relativePath
+        guard let canonicalCandidate = realPath(rawCandidate) else { return nil }
+        let rootPrefix = canonicalRoot.hasSuffix("/") ? canonicalRoot : canonicalRoot + "/"
+        guard canonicalCandidate.hasPrefix(rootPrefix) else { return nil }
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: canonicalCandidate, isDirectory: &isDir), !isDir.boolValue else { return nil }
+        let candidateURL = URL(fileURLWithPath: canonicalCandidate)
+        guard let values = try? candidateURL.resourceValues(forKeys: [.isRegularFileKey]), values.isRegularFile == true else { return nil }
+        return candidateURL
+    }
+
+    private static func realPath(_ path: String) -> String? {
+        guard let resolved = realpath(path, nil) else { return nil }
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }
+
+    public static func formattedBytes(_ count: Int) -> String {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        formatter.allowedUnits = [.useBytes, .useKB, .useMB]
+        return formatter.string(fromByteCount: Int64(max(count, 0)))
+    }
+
+    private static func withoutFencedCodeBlocks(_ text: String) -> String {
+        var kept: [String] = []
+        var fence: Character?
+        var fenceCount = 0
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
+            if let open = fence {
+                let run = trimmed.prefix(while: { $0 == open }).count
+                if run >= fenceCount && trimmed.dropFirst(run).allSatisfy({ $0 == " " || $0 == "\t" }) {
+                    fence = nil
+                    fenceCount = 0
+                }
+                kept.append("")
+                continue
+            }
+            if let first = trimmed.first, first == "`" || first == "~" {
+                let run = trimmed.prefix(while: { $0 == first }).count
+                if run >= 3 {
+                    fence = first
+                    fenceCount = run
+                    kept.append("")
+                    continue
+                }
+            }
+            kept.append(String(line))
+        }
+        return kept.joined(separator: "\n")
+    }
+
+    private static func collectMarkdownLinks(in text: String, into results: inout [(position: String.Index, ref: WorkspaceFileRef)]) {
+        var index = text.startIndex
+        while index < text.endIndex {
+            guard text[index] == "[" else {
+                index = text.index(after: index)
+                continue
+            }
+            let isImage = index > text.startIndex && text[text.index(before: index)] == "!"
+            guard let closeBracket = findClosing("]", in: text, from: text.index(after: index)) else {
+                index = text.index(after: index)
+                continue
+            }
+            let afterBracket = text.index(after: closeBracket)
+            guard afterBracket < text.endIndex, text[afterBracket] == "(" else {
+                index = text.index(after: index)
+                continue
+            }
+            guard let closeParen = findClosing(")", in: text, from: text.index(after: afterBracket)) else {
+                index = text.index(after: index)
+                continue
+            }
+            if !isImage {
+                let rawTarget = String(text[text.index(after: afterBracket)..<closeParen]).trimmingCharacters(in: .whitespaces)
+                if let decoded = markdownLinkPath(rawTarget), let ref = validate(decoded) {
+                    results.append((index, ref))
+                }
+            }
+            index = text.index(after: closeParen)
+        }
+    }
+
+    private static func markdownLinkPath(_ raw: String) -> String? {
+        guard !raw.isEmpty else { return nil }
+        var target = raw
+        if target.hasPrefix("<"), let end = target.firstIndex(of: ">") {
+            target = String(target[target.index(after: target.startIndex)..<end])
+        } else if let space = target.firstIndex(where: { $0 == " " || $0 == "\t" }) {
+            let rest = target[space...].trimmingCharacters(in: .whitespaces)
+            if rest.hasPrefix("\"") || rest.hasPrefix("'") {
+                target = String(target[..<space])
+            }
+        }
+        guard !target.contains("://") else { return nil }
+        return target.replacingOccurrences(of: "%20", with: " ")
+    }
+
+    private static func collectInlineCode(in text: String, into results: inout [(position: String.Index, ref: WorkspaceFileRef)]) {
+        var index = text.startIndex
+        while index < text.endIndex {
+            guard text[index] == "`" else {
+                index = text.index(after: index)
+                continue
+            }
+            var endTicks = index
+            while endTicks < text.endIndex && text[endTicks] == "`" {
+                endTicks = text.index(after: endTicks)
+            }
+            let tickCount = text.distance(from: index, to: endTicks)
+            var search = endTicks
+            var closeStart: String.Index?
+            while search < text.endIndex {
+                if text[search] == "`" {
+                    var runEnd = search
+                    while runEnd < text.endIndex && text[runEnd] == "`" {
+                        runEnd = text.index(after: runEnd)
+                    }
+                    if text.distance(from: search, to: runEnd) == tickCount {
+                        closeStart = search
+                        break
+                    }
+                    search = runEnd
+                } else {
+                    search = text.index(after: search)
+                }
+            }
+            guard let close = closeStart else {
+                index = endTicks
+                continue
+            }
+            let inner = String(text[endTicks..<close]).trimmingCharacters(in: .whitespaces)
+            if !inner.isEmpty,
+               !inner.contains(where: \.isWhitespace),
+               let ref = validate(inner) {
+                results.append((index, ref))
+            }
+            index = text.index(close, offsetBy: tickCount)
+        }
+    }
+
+    private static func findClosing(_ closing: Character, in text: String, from start: String.Index) -> String.Index? {
+        var index = start
+        while index < text.endIndex {
+            let ch = text[index]
+            if ch == "\n" { return nil }
+            if ch == "\\" {
+                let next = text.index(after: index)
+                index = next < text.endIndex ? text.index(after: next) : next
+                continue
+            }
+            if ch == closing { return index }
+            index = text.index(after: index)
+        }
+        return nil
+    }
+}

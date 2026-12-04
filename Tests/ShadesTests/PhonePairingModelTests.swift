@@ -357,9 +357,11 @@ struct PairingWorld: PhoneModel {
         case .stream:
             let view = PhoneView(PhonePlace(request.query["key"] ?? place, in: book), in: book, now: noon)
             return .stream(String(decoding: (try? JSONEncoder().encode(view)) ?? Data(), as: UTF8.self))
-        case .full(let status, _, let body):
+        case .full(let status, _, let body), .download(let status, _, let body, _):
             guard status == 200, let json = try? JSONSerialization.jsonObject(with: body) else { return .status(status) }
             return .json(json)
+        case .async:
+            return .status(501)
         }
     }
 

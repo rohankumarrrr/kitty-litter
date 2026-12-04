@@ -26,6 +26,7 @@ final class MessageRowView: ChannelRowView {
     var onReact: ((Reaction) -> Void)?
     var onShowPicture: ((URL) -> Void)?
     var onInspectPicture: ((NSImage, String) -> Void)?
+    var onOpenFile: ((WorkspaceFileRef) -> Void)?
     var onPress: (() -> Void)?
     var onMarkUnread: (() -> Void)?
     var onMarkRead: (() -> Void)?
@@ -72,10 +73,12 @@ final class MessageRowView: ChannelRowView {
     private var addReaction: QuietButton?
     private(set) var codeButtons: [QuietButton] = []
     private(set) var imageTiles: [ImageTileButton] = []
+    private(set) var fileCards: [SentFileCardView] = []
     private(set) var bubble = NSRect.zero
     private var wordsOrigin = NSPoint.zero
     private var fileFrames: [NSRect] = []
     private lazy var pictures: [NSImage?] = message.files.map { $0.thumbnail.flatMap(NSImage.init(data:)) }
+    private lazy var workspaceFiles: [WorkspaceFileRef] = message.workspaceFiles
     private var tileButtons: [Int: ImageTileButton] = [:]
     private var webButtons: [Int: QuietButton] = [:]
     var webPictures: [URL] { message.files.compactMap { $0.thumbnail == nil ? $0.source?.webAddress : nil } }
@@ -105,7 +108,7 @@ final class MessageRowView: ChannelRowView {
         let said = message.text ?? (message.isStillGoing ? CatWords.stillGoing : nil)
         let reactions = message.reactions?.map(\.emoji).joined(separator: " ")
         let notes = message.earlierNotes > 0 ? CatWords.earlierNotes(message.earlierNotes) : nil
-        return ([context, look.name, notes, time, said] + message.files.map { CatWords.attached($0.name) } + [hasVisibleFailure ? message.failure : nil, reactions.flatMap { $0.isEmpty ? nil : $0 }, replyBar?.accessibilityWords(now: Date())]).compactMap { $0 }.joined(separator: ", ")
+        return ([context, look.name, notes, time, said] + message.files.map { CatWords.attached($0.name) } + workspaceFiles.map(\.name) + [hasVisibleFailure ? message.failure : nil, reactions.flatMap { $0.isEmpty ? nil : $0 }, replyBar?.accessibilityWords(now: Date())]).compactMap { $0 }.joined(separator: ", ")
     }
 
     override var isPressable: Bool { onPress != nil }
@@ -343,9 +346,11 @@ final class MessageRowView: ChannelRowView {
             }
             layOutFiles(top: bottom + (words == nil ? 0 : Opal.Space.small), room: col.width, left: col.minX, right: col.maxX)
             if let lowest = fileFrames.map(\.maxY).max() { bottom = lowest }
+            layOutWorkspaceFiles(top: bottom + (words == nil && fileFrames.isEmpty ? 0 : Opal.Space.small), room: col.width, left: col.minX)
+            if let lowest = fileCards.map(\.frame.maxY).max() { bottom = lowest }
         }
 
-        var hadExtrasBelowBody = false
+        var hadExtrasBelowBody = !fileCards.isEmpty
         if let failure, !isFailureDismissed {
             if onTryAgain != nil {
                 let button = tryAgain ?? QuietButton("Try again", style: .outlined, size: .small) { [weak self] in self?.onTryAgain?() }
@@ -363,7 +368,7 @@ final class MessageRowView: ChannelRowView {
             if dismiss.superview == nil { addSubview(dismiss) }
             dismiss.isHidden = false
             dismissFailure = dismiss
-            let top = bottom + (words == nil && fileFrames.isEmpty ? 0 : Opal.Space.small)
+            let top = bottom + (words == nil && fileFrames.isEmpty && fileCards.isEmpty ? 0 : Opal.Space.small)
             let built = StoppedNoticeLayout.fit(
                 block: failure,
                 in: col,
@@ -543,6 +548,25 @@ final class MessageRowView: ChannelRowView {
                 x += size.width + Self.fileGap
             }
             y += (line.map(\.size.height).max() ?? 0) + Self.fileGap
+        }
+    }
+
+    private func layOutWorkspaceFiles(top: CGFloat, room: CGFloat, left: CGFloat) {
+        guard !workspaceFiles.isEmpty else { return }
+        if fileCards.isEmpty {
+            fileCards = workspaceFiles.map { file in
+                let card = SentFileCardView(file: file) { [weak self] in self?.onOpenFile?(file) }
+                addSubview(card)
+                return card
+            }
+        }
+        let cardWidth = min(SentFileCardView.maxWidth, room)
+        var y = top
+        for card in fileCards {
+            card.frame = NSRect(x: left, y: y, width: cardWidth, height: SentFileCardView.height)
+            card.needsLayout = true
+            card.layoutSubtreeIfNeeded()
+            y += SentFileCardView.height + Self.fileGap
         }
     }
 
