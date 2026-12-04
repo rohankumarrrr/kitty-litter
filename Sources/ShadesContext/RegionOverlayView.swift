@@ -135,14 +135,16 @@ final class RegionOverlayView: NSView {
 
 final class OverlayPill: NSView {
     private let label = NSTextField(labelWithString: "")
+    private let pillCorner: CGFloat?
     private static let padding = CGSize(width: 12, height: 6)
 
     init(text: String, font: NSFont, look: RegionLook) {
+        self.pillCorner = look.pillCorner
         super.init(frame: .zero)
         wantsLayer = true
         layer?.backgroundColor = look.pillFill.cgColor
         layer?.borderColor = look.pillEdge.cgColor
-        layer?.borderWidth = 0.5
+        layer?.borderWidth = look.pillEdge == .clear ? 0 : 0.5
         layer?.cornerCurve = .continuous
         label.font = font
         label.textColor = look.pillWords
@@ -163,7 +165,7 @@ final class OverlayPill: NSView {
             height: (size.height + Self.padding.height * 2).rounded(.up)
         ))
         label.setFrameOrigin(CGPoint(x: Self.padding.width, y: Self.padding.height))
-        layer?.cornerRadius = frame.height / 2
+        layer?.cornerRadius = pillCorner ?? (frame.height / 2)
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }

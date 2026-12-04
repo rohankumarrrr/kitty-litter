@@ -57,7 +57,9 @@ final class BubbleController {
         relayout(keepingWidth: !isNew)
         if isNew {
             shownAt = Date()
+            enter()
             panel.fadeIn()
+            view.checkMotion()
             installClickMonitor()
             onVisibilityChange?()
         }
@@ -77,8 +79,24 @@ final class BubbleController {
         armTimer?.invalidate()
         if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
         clickMonitor = nil
+        view.stopMotion()
         panel.fadeOut()
         onVisibilityChange?()
+    }
+
+    private func enter() {
+        view.wantsLayer = true
+        guard let layer = view.layer else { return }
+        guard !Motion.isReduced, !Motion.isThere(.open) else {
+            layer.transform = CATransform3DIdentity
+            return
+        }
+        let offset = view.tailOnTop ? Opal.Space.tight : -Opal.Space.tight
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.transform = CATransform3DMakeTranslation(0, offset, 0)
+        CATransaction.commit()
+        Motion.change(layer, .open, .shape(CATransform3DIdentity))
     }
 
     static var onAnnounce: ((String, NSAccessibilityPriorityLevel) -> Void)?

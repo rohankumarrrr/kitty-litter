@@ -2,20 +2,29 @@ import AppKit
 
 @MainActor
 final class InputPanel: NSObject, NSTextViewDelegate, NSWindowDelegate {
-    private static let width: CGFloat = 320
-    private static let padding = Opal.Space.small
-    private static let inside = NSSize(width: Opal.Space.cozy, height: Opal.Space.small)
+    private static let boxWidth: CGFloat = 420
+    private static let sideGlow = Opal.Space.medium
+    private static let topGlow = Opal.Space.small
+    private static let bottomGlow = Opal.Space.large
+    private static let sidePad = Opal.Space.large
+    private static let trailingPad = Opal.Space.cozy
+    private static let verticalPad = Opal.Space.cozy
     private static let gap = Opal.Space.snug
+    private static let stripGap = Opal.Space.small
+    private static let controlSide = Opal.Space.block
     private static let maxLines: CGFloat = 5
     private static let role = TypeRole.said
 
     let panel: QuietPanel
-    private let balloon = AskBoxView()
+    private let host = QuietView()
+    private let surface = BoxSurface()
     private let scroll = OverlayScrollView()
     private let textView = PlaceholderTextView()
     private let caption = NSTextField(wrappingLabelWithString: "")
-    private let attachment = DropChip()
+    private let attachment = AttachmentTile()
+    private let dictationRing = DictationRing()
     let mic = QuietButton.mic()
+    let send = QuietButton(CatWords.sendPicked, style: .filled, size: .icon)
     private var request: InputRequest?
 
     var anchor: () -> (frame: NSRect, visible: NSRect) = { (.zero, .zero) }
@@ -26,12 +35,17 @@ final class InputPanel: NSObject, NSTextViewDelegate, NSWindowDelegate {
         let panel = panel ?? QuietPanel(allowsKey: true)
         self.panel = panel
         super.init()
-        panel.contentView = balloon
+        host.wantsLayer = true
+        host.clipsToBounds = false
+        host.layer?.masksToBounds = false
+        panel.contentView = host
         panel.delegate = self
+
+        host.addSubview(surface)
 
         scroll.hasVerticalScroller = true
         scroll.documentView = textView
-        balloon.addSubview(scroll)
+        host.addSubview(scroll)
 
         textView.delegate = self
         textView.isRichText = false
@@ -46,42 +60,82 @@ final class InputPanel: NSObject, NSTextViewDelegate, NSWindowDelegate {
         textView.autoresizingMask = [.width]
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
+        textView.onFocusChange = { [weak self] in self?.updateGlow() }
 
         caption.isHidden = true
-        balloon.addSubview(caption)
-        balloon.addSubview(attachment)
+        host.addSubview(caption)
+        host.addSubview(attachment)
+        host.addSubview(dictationRing)
 
+        mic.setFrameSize(NSSize(width: Self.controlSide, height: Self.controlSide))
+        mic.iconSizeOverride = .standard
         mic.onPress = { [weak self] in self?.onMic?() }
-        balloon.addSubview(mic)
+        mic.onLitChange = { [weak self] listening in self?.listeningChanged(listening) }
+        host.addSubview(mic)
+
+        send.symbol = "arrow.up"
+        send.iconSizeOverride = .small
+        send.isRound = true
+        send.isArmed = false
+        send.onPress = { [weak self] in self?.submit() }
+        host.addSubview(send)
+
+        let initialBoxHeight = Self.verticalPad * 2 + Self.controlSide
+        panel.setContentSize(NSSize(
+            width: Self.boxWidth + Self.sideGlow * 2,
+            height: initialBoxHeight + Self.topGlow + Self.bottomGlow
+        ))
+        surface.frame = NSRect(x: Self.sideGlow, y: Self.topGlow, width: Self.boxWidth, height: initialBoxHeight)
     }
 
     var isVisible: Bool { panel.isVisible }
     var frame: NSRect { panel.frame }
+    var boxFrame: NSRect { surface.frame }
     var typedText: String { textView.string }
+    var isLit: Bool { surface.isLit }
+    var isDictationAnimating: Bool { dictationRing.isRunning }
 
     func show(_ request: InputRequest) {
         self.request = request
         textView.string = ""
         textView.set(Self.role, MessagesInk.text)
-        textView.placeholder = request.placeholder
+        textView.placeholder = mic.isLit ? "Listening…" : request.placeholder
         caption.attributedStringValue = TypeRole.caption.words(request.caption ?? "", MessagesInk.soft)
         caption.isHidden = request.caption == nil
-        attachment.name = request.attachment
+        let hadAttachment = !attachment.isHidden
+        attachment.configure(name: request.attachment, thumbnail: nil, onRemove: nil)
+        updateControls()
         relayout()
         panel.fadeIn()
+        if !hadAttachment && !attachment.isHidden {
+            Motion.show(attachment, .arriving)
+        }
         panel.makeKey()
         panel.makeFirstResponder(textView)
+        updateGlow()
+    }
+
+    func setAttachment(_ name: String?, thumbnail: NSImage? = nil, onRemove: (() -> Void)? = nil) {
+        let hadAttachment = !attachment.isHidden
+        attachment.configure(name: name, thumbnail: thumbnail, onRemove: onRemove)
+        relayout()
+        if !hadAttachment && !attachment.isHidden && panel.isVisible {
+            Motion.show(attachment, .arriving)
+        }
     }
 
     func setText(_ text: String) {
         textView.string = text
         textView.needsDisplay = true
+        updateControls()
         relayout()
+        updateGlow()
         textView.scrollToEndOfDocument(nil)
     }
 
     func hide() {
         request = nil
+        stopMotion()
         panel.orderOut(nil)
         onLayout?()
     }
@@ -93,51 +147,90 @@ final class InputPanel: NSObject, NSTextViewDelegate, NSWindowDelegate {
         apply(placement)
     }
 
+    private func listeningChanged(_ listening: Bool) {
+        dictationRing.isListening = listening
+        if listening {
+            mic.symbol = "stop.fill"
+            mic.iconSizeOverride = .tiny
+            textView.placeholder = "Listening…"
+        } else {
+            mic.symbol = "mic"
+            mic.iconSizeOverride = .standard
+            textView.placeholder = request?.placeholder ?? ""
+        }
+    }
+
+    private func stopMotion() {
+        surface.isLit = false
+        dictationRing.isListening = false
+        if mic.isLit { mic.showListening(false) }
+    }
+
+    private func updateControls() {
+        let hasText = !textView.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        send.isArmed = hasText || request?.allowsEmpty == true
+    }
+
+    private func updateGlow() {
+        surface.isLit = panel.isKeyWindow && panel.firstResponder === textView && !textView.string.isEmpty
+    }
+
     private func relayout() {
-        let padding = Self.padding
-        let inside = Self.inside
-        let fieldWidth = Self.width - padding * 2
-        let side = QuietButton.micSide
-        let textWidth = fieldWidth - inside.width - side - Opal.Space.tight
+        let controlsWidth = Self.controlSide * 2 + Self.gap
+        let textWidth = Self.boxWidth - Self.sidePad - Self.trailingPad - controlsWidth - Self.stripGap
         let lineHeight = ceil(Self.role.line)
+        textView.textContainer?.size = NSSize(width: textWidth, height: .greatestFiniteMagnitude)
         textView.layoutManager?.ensureLayout(for: textView.textContainer!)
         let used = textView.layoutManager?.usedRect(for: textView.textContainer!).height ?? 0
         let lines = max(lineHeight, ceil(used))
         let visibleText = min(lines, ceil(Self.role.line * Self.maxLines))
-        let chipRow = attachment.isHidden ? 0 : DropChip.height + Self.gap
-        let fieldHeight = visibleText + inside.height * 2 + chipRow
+        let rowHeight = max(visibleText, Self.controlSide)
+
+        let captionWidth = Self.boxWidth - Self.sidePad - Self.trailingPad + NSTextField.sidePad * 2
         // Outside the repo: other measures of an NSTextField's wrapped words come up short, so its cell measures them.
         let captionHeight = caption.isHidden ? 0 : ceil(caption.cell!.cellSize(
-            forBounds: NSRect(x: 0, y: 0, width: fieldWidth - inside.width * 2 + NSTextField.sidePad * 2, height: .greatestFiniteMagnitude)
+            forBounds: NSRect(x: 0, y: 0, width: captionWidth, height: .greatestFiniteMagnitude)
         ).height)
-        let height = padding * 2 + fieldHeight + (caption.isHidden ? 0 : captionHeight + Self.gap) + BubbleLayout.tailHeight
+        let captionSpace = caption.isHidden ? 0 : captionHeight + Self.gap
+        let stripSpace = attachment.isHidden ? 0 : attachment.tileSize.height + Self.stripGap
+        let boxHeight = Self.verticalPad * 2 + captionSpace + stripSpace + rowHeight
+        let panelSize = NSSize(
+            width: Self.boxWidth + Self.sideGlow * 2,
+            height: boxHeight + Self.topGlow + Self.bottomGlow
+        )
 
         let (frame, visible) = anchor()
-        let placement = BubbleLayout.place(size: NSSize(width: Self.width, height: height), over: frame, in: visible)
+        let placement = BubbleLayout.place(size: panelSize, over: frame, in: visible)
         apply(placement)
 
-        let body = balloon.body
-        let field = NSRect(x: padding, y: body.maxY - padding - fieldHeight, width: fieldWidth, height: fieldHeight)
-        balloon.field = field
-        var top = field.maxY - inside.height
-        if !attachment.isHidden {
-            top -= DropChip.height
-            attachment.frame = NSRect(x: field.minX + inside.width - Opal.Space.tight, y: top, width: min(attachment.fittingSize.width, textWidth), height: DropChip.height)
-            top -= Self.gap
+        let boxRect = NSRect(x: Self.sideGlow, y: Self.topGlow, width: Self.boxWidth, height: boxHeight)
+        surface.frame = boxRect
+
+        var top = boxRect.minY + Self.verticalPad
+        if !caption.isHidden {
+            caption.frame = NSRect(x: boxRect.minX + Self.sidePad - NSTextField.sidePad, y: top, width: captionWidth, height: captionHeight)
+            top += captionHeight + Self.gap
         }
-        scroll.frame = NSRect(x: field.minX + inside.width, y: top - visibleText, width: textWidth, height: visibleText)
+        if !attachment.isHidden {
+            let tileSize = attachment.tileSize
+            attachment.frame = NSRect(x: boxRect.minX + Self.sidePad, y: top, width: tileSize.width, height: tileSize.height)
+            top += tileSize.height + Self.stripGap
+        }
+
+        let textY = visibleText < rowHeight ? top + ((rowHeight - visibleText) / 2).rounded() : top
+        scroll.frame = NSRect(x: boxRect.minX + Self.sidePad, y: textY, width: textWidth, height: visibleText)
         textView.minSize = NSSize(width: textWidth, height: 0)
         textView.maxSize = NSSize(width: textWidth, height: .greatestFiniteMagnitude)
         textView.frame = NSRect(x: 0, y: 0, width: textWidth, height: lines)
-        mic.frame = NSRect(x: field.maxX - Opal.Space.tight - side, y: top - (lineHeight + side) / 2, width: side, height: side)
-        caption.frame = NSRect(x: field.minX + inside.width - NSTextField.sidePad, y: field.minY - Self.gap - captionHeight, width: fieldWidth - inside.width * 2 + NSTextField.sidePad * 2, height: captionHeight)
-        balloon.needsDisplay = true
+
+        let controlsY = top + rowHeight - Self.controlSide
+        send.frame = NSRect(x: boxRect.maxX - Self.trailingPad - Self.controlSide, y: controlsY, width: Self.controlSide, height: Self.controlSide)
+        mic.frame = NSRect(x: send.frame.minX - Self.gap - Self.controlSide, y: controlsY, width: Self.controlSide, height: Self.controlSide)
+        dictationRing.frame = mic.frame.insetBy(dx: -Opal.Space.tight, dy: -Opal.Space.tight)
         panel.invalidateShadow()
     }
 
     private func apply(_ placement: BubbleLayout.Placement) {
-        balloon.tailX = placement.tailX
-        balloon.tailOnTop = placement.below
         if panel.frame != placement.frame {
             panel.setFrame(placement.frame, display: true)
             panel.invalidateShadow()
@@ -146,7 +239,9 @@ final class InputPanel: NSObject, NSTextViewDelegate, NSWindowDelegate {
     }
 
     func textDidChange(_ notification: Notification) {
+        updateControls()
         relayout()
+        updateGlow()
     }
 
     func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -168,11 +263,11 @@ final class InputPanel: NSObject, NSTextViewDelegate, NSWindowDelegate {
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
-        balloon.needsDisplay = true
+        updateGlow()
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        balloon.needsDisplay = true
+        updateGlow()
         if request != nil, !ClickAway.isPaused { cancel() }
     }
 
@@ -184,6 +279,7 @@ final class InputPanel: NSObject, NSTextViewDelegate, NSWindowDelegate {
             return
         }
         self.request = nil
+        stopMotion()
         panel.orderOut(nil)
         onLayout?()
         request.onSubmit(text)
@@ -197,6 +293,7 @@ final class InputPanel: NSObject, NSTextViewDelegate, NSWindowDelegate {
     func cancel() {
         guard let request else { return }
         self.request = nil
+        stopMotion()
         panel.orderOut(nil)
         onLayout?()
         request.onCancel()
@@ -205,16 +302,31 @@ final class InputPanel: NSObject, NSTextViewDelegate, NSWindowDelegate {
 
 class PlaceholderTextView: NSTextView {
     var placeholder = "" { didSet { needsDisplay = true } }
+    var onFocusChange: (() -> Void)?
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var needsPanelToBecomeKey: Bool { true }
 
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { onFocusChange?() }
+        return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned { onFocusChange?() }
+        return resigned
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        guard string.isEmpty else { return }
-        var attributes = typingAttributes
-        attributes[.foregroundColor] = MessagesInk.soft
-        NSAttributedString(string: placeholder, attributes: attributes).draw(at: .zero)
+        guard string.isEmpty, !placeholder.isEmpty else { return }
+        let words = TypeRole.said.words(placeholder, MessagesInk.soft, cut: .byTruncatingTail)
+        words.draw(
+            with: NSRect(x: 0, y: 0, width: bounds.width, height: TypeRole.said.line),
+            options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine]
+        )
     }
 
     override func didChangeText() {
@@ -223,48 +335,170 @@ class PlaceholderTextView: NSTextView {
     }
 }
 
-private final class AskBoxView: BalloonView {
-    var field = NSRect.zero { didSet { needsDisplay = true } }
+private final class DictationRing: QuietView {
+    private static let pulseKey = "dictation-pulse"
+    private static let pulseSeconds: CFTimeInterval = 0.9
 
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-        Opal.field(in: field, focused: window?.isKeyWindow == true)
+    private let ring = CALayer()
+    private let halo = CALayer()
+
+    private lazy var loop = MotionLoop(
+        on: self,
+        start: { [weak self] _ in self?.startPulse() },
+        stop: { [weak self] _ in self?.stopPulse() }
+    )
+
+    var isListening = false {
+        didSet {
+            guard isListening != oldValue else { return }
+            isHidden = !isListening
+            loop.isWanted = isListening
+            if !isListening { stopPulse() }
+            needsLayout = true
+        }
+    }
+
+    var isRunning: Bool { loop.isRunning }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        isHidden = true
+        wantsLayer = true
+        layer?.addSublayer(halo)
+        layer?.addSublayer(ring)
+        halo.backgroundColor = MessagesInk.accent.withAlphaComponent(0.22).cgColor
+        ring.backgroundColor = Ink.hex(Opal.control).cgColor
+        ring.borderColor = MessagesInk.link.withAlphaComponent(0.6).cgColor
+        ring.borderWidth = Opal.line
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        loop.check()
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        halo.frame = bounds
+        Opal.roundCapsule(halo, height: bounds.height)
+        let inner = bounds.insetBy(dx: Opal.Space.tight, dy: Opal.Space.tight)
+        ring.frame = inner
+        Opal.roundCapsule(ring, height: inner.height)
+        CATransaction.commit()
+    }
+
+    private func startPulse() {
+        let pulse = Motion.travel("opacity", from: 0.25, to: 0.85, every: Self.pulseSeconds)
+        pulse.autoreverses = true
+        halo.add(pulse, forKey: Self.pulseKey)
+    }
+
+    private func stopPulse() {
+        halo.removeAnimation(forKey: Self.pulseKey)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        halo.opacity = isListening ? 0.55 : 0
+        CATransaction.commit()
     }
 }
 
-private final class DropChip: NSView {
-    static var height: CGFloat { TypeRole.caption.line + Opal.Space.snug }
-    private static let clipRoom = Opal.Space.small + Icon.tiny.rawValue + Opal.Space.tight
+private final class AttachmentTile: QuietView {
+    private static let thumbSide: CGFloat = 80
+    private static let fileWidth: CGFloat = 160
+    private static let removeSide = Opal.Space.roomy
 
-    var name: String? {
-        didSet {
-            isHidden = name == nil
-            setAccessibilityLabel(name)
-            needsDisplay = true
-        }
-    }
+    private var name: String?
+    private var thumbnail: NSImage?
+    private let remove = QuietButton("", style: .quiet, size: .iconTiny)
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         isHidden = true
         setAccessibilityElement(true)
         setAccessibilityRole(.staticText)
+
+        remove.symbol = "xmark"
+        remove.iconSizeOverride = .tiny
+        remove.isRound = true
+        remove.setFrameSize(NSSize(width: Self.removeSide, height: Self.removeSide))
+        remove.isHidden = true
+        addSubview(remove)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    private var label: NSAttributedString { TypeRole.caption.words(name ?? "", MessagesInk.text, cut: .byTruncatingMiddle) }
+    var tileSize: NSSize {
+        NSSize(width: thumbnail != nil ? Self.thumbSide : Self.fileWidth, height: Self.thumbSide)
+    }
 
-    override var fittingSize: NSSize {
-        NSSize(width: ceil(label.size().width) + Self.clipRoom + Opal.Space.cozy, height: Self.height)
+    func configure(name: String?, thumbnail: NSImage?, onRemove: (() -> Void)?) {
+        self.name = name
+        self.thumbnail = thumbnail
+        isHidden = name == nil
+        setAccessibilityLabel(name)
+        remove.isHidden = onRemove == nil || name == nil
+        if let name { remove.setAccessibilityLabel(CatWords.remove(name)) }
+        remove.onPress = onRemove
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    override func layout() {
+        super.layout()
+        remove.frame = NSRect(
+            x: bounds.maxX - Opal.Space.tight - Self.removeSide,
+            y: Opal.Space.tight,
+            width: Self.removeSide,
+            height: Self.removeSide
+        )
+    }
+
+    private var fileKind: (symbol: String, label: String) {
+        let ext = (name as NSString?)?.pathExtension.lowercased() ?? ""
+        switch ext {
+        case "png", "jpg", "jpeg", "heic", "webp", "gif": return ("photo", "Image")
+        case "pdf": return ("doc.text", "PDF")
+        default: return ("paperclip", "File")
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        Ink.hex(Opal.control).setFill()
-        NSBezierPath(capsule: bounds).fill()
-        Icon.tiny.draw("paperclip", MessagesInk.soft, in: NSRect(x: Opal.Space.small, y: 0, width: Icon.tiny.rawValue, height: bounds.height))
-        let height = TypeRole.caption.line
-        label.draw(with: NSRect(x: Self.clipRoom, y: (bounds.height - height) / 2, width: bounds.width - Self.clipRoom - Opal.Space.cozy, height: height), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        if let thumbnail {
+            let clip = NSBezierPath(bounds, .control)
+            NSGraphicsContext.saveGraphicsState()
+            clip.addClip()
+            let side = min(thumbnail.size.width, thumbnail.size.height)
+            let source = NSRect(
+                x: (thumbnail.size.width - side) / 2,
+                y: (thumbnail.size.height - side) / 2,
+                width: side,
+                height: side
+            )
+            thumbnail.draw(in: bounds, from: source, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: [.interpolation: NSNumber(value: NSImageInterpolation.high.rawValue)])
+            NSGraphicsContext.restoreGraphicsState()
+            MessagesInk.line.setStroke()
+            NSBezierPath(bounds, .control, inset: Opal.line / 2).stroke()
+            return
+        }
+
+        Opal.surface(bounds, .control, fill: Ink.hex(Opal.control), edge: MessagesInk.line)
+        let kind = fileKind
+        Icon.strip.draw(kind.symbol, MessagesInk.soft, in: NSRect(x: Opal.Space.cozy, y: Opal.Space.cozy, width: Icon.strip.rawValue, height: Icon.strip.rawValue))
+
+        let textWidth = bounds.width - Opal.Space.cozy * 2
+        let kindTop = bounds.height - Opal.Space.cozy - TypeRole.caption.line
+        let nameTop = kindTop - TypeRole.label.line - Opal.Space.hair
+        let title = TypeRole.label.words(name ?? "", MessagesInk.text, cut: .byTruncatingMiddle)
+        title.draw(with: NSRect(x: Opal.Space.cozy, y: nameTop, width: textWidth, height: TypeRole.label.line), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        let subtitle = TypeRole.caption.words(kind.label, MessagesInk.soft, cut: .byTruncatingTail)
+        subtitle.draw(with: NSRect(x: Opal.Space.cozy, y: kindTop, width: textWidth, height: TypeRole.caption.line), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }
 }
