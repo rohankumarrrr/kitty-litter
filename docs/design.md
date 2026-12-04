@@ -4,7 +4,7 @@ The Kitty Litter is laid out, built and animated the way [OpenBot](https://githu
 
 OpenBot is MIT licensed, copyright 2026 CopilotKit. Everything here is rebuilt in AppKit and CSS from its measurements, at commit `887e6d9`, and none of its code or drawings is copied. If that changes, its notice goes in a third-party notices file that ships with the app.
 
-This page is the spec. Every surface is built from it, and nobody picks a size, a corner, a shadow, a time or a curve by hand. `DesignTests` and `OpalRoleTests` hold the parts a test can.
+This page is the spec. Every surface is built from it, and nobody picks a size, a corner, a shadow, a time or a curve by hand. `DesignTests`, `OpalRoleTests` and `OpalScaleTests` hold the parts a test can.
 
 - [Principles](#principles)
 - [Colour](#colour)
@@ -414,7 +414,8 @@ The system's overlay scrollers, on every Mac and with a mouse plugged in too. Th
 | `sidebar` | 200 ms | In and out, `(.77, 0, .175, 1)` | The panel |
 | `sheet` | 250 ms | Sheet, `(.32, .72, 0, 1)` | A sheet, 40 in from its edge |
 | `pane` | 300 ms | House | A pane beside the page |
-| `settle` | 150 ms | Plain ease-out, `(0, 0, .2, 1)` | A dialog, a switch, the box's glow |
+| `settle` | 150 ms | Plain ease-out, `(0, 0, .2, 1)` | A dialog, a switch, a window that comes or goes |
+| `glow` | 150 ms | Plain ease-out | The box's glow |
 | `slide` | A spring with no bounce, 250 ms to the eye | | The bar beside the open section |
 
 The house curve is `cubic-bezier(.23, 1, .32, 1)`: 68% done at a fifth of the time, so it answers at once and settles softly.
@@ -424,7 +425,9 @@ The house curve is `cubic-bezier(.23, 1, .32, 1)`: 68% done at a fifth of the ti
 - **Working is one look:** a soft band of light crosses the words in 2.4 s, never under 55%, for every kind of waiting. A working cat runs. Never both dots and a running cat.
 - **The box's glow:** with the keyboard and words in it, the box's edge goes to violet at 60%, a 4-point band of violet at 15% goes round it, violet at 20% falls under it, and the rim's light lies along its foot.
 - **Everything carries on from where it is.** Reverse something halfway and it turns round there, in proportion to how far it had got. Nothing jumps and nothing restarts.
-- **What a key opened is just there.** ⌘K, ⌘B, ⌘[ and the rest don't animate. What arrives does, whatever you pressed.
+- **What a key opened is just there.** ⌘K, ⌘B, ⌘[ and the rest don't animate. What arrives does, whatever you pressed, and so does the box's glow, since typing is what lights it.
+- **A button gives to 97% while it's held,** unless it opens a menu, which opens under it without a give.
+- **What you closed is gone at once.** It takes no more clicks, Tab or VoiceOver from the moment it's closed, and only a picture of it plays out.
 - **Words you're reading never move.** An answer isn't faded in word by word, following it never scrolls smoothly, and search results never animate.
 - **Loops are for work under way,** and they stop when the window is covered.
 - **Reduce Motion** drops every move, stagger and loop, and keeps a fade where one helps.
@@ -492,7 +495,7 @@ Where an app you use every day has a settled way of doing something, do it that 
 The window is being rebuilt to this page a piece at a time, and each piece looks right on its own. Until its piece lands, a place keeps its own layout on these scales:
 
 - Buttons, switches, segmented controls and fields still have their capsule shapes, and a menu, a tooltip and a dialog are still the system's or a plain sheet.
-- Nothing in the window moves yet but the cats.
+- A menu and a pane don't move yet, a list's rows don't come in one by one, and a conversation's newest rows are there when you open it.
 - A kitten's message is still a lit bubble, beside its cat, with a time over it.
 - The sidebar is one list, a kitten's threads are in its channel, and a thread opens beside it.
 - The cat's windows and Settings have their old layouts, and the phone has its old stylesheet.
@@ -509,12 +512,17 @@ A change that finishes one of these takes its line out.
 - `Sources/Shades/UI/MessagesInk.swift`: the colour roles views draw with, such as `paper`, `text`, `soft` and `link`, mapped onto Opal's tokens.
 - `Sources/Shades/UI/QuietButton.swift` and `QuietPanel.swift`: the buttons, the focus ring, and the floating panels.
 - `Sources/Shades/UI/SettingsControls.swift`: Settings' underlined tab, segmented control, switch and field.
-- `Sources/Shades/UI/Motion.swift`: the curve, the durations, and Reduce Motion.
+- `Sources/Shades/UI/Motion.swift`: the times and curves, as `Motion.Time`. `Motion.change(layer, .change, .fill(color))` eases a layer's opacity, fill, edge, shape or position from wherever it is, `Motion.fade` does a window, and `Motion.give` is a button's give. `Motion.during(event)` is how a window says a key is the cause, so nothing else has to ask, and Reduce Motion is in here too.
+- `Sources/Shades/UI/Entrance.swift`: `Motion.show`, `hide` and `remove` with an entrance: `.menu(from:)`, `.dialog`, `.arriving`, `.listed`, `.popping`, `.sheet` or `.appearing`, a plain fade. `Motion.list` brings rows in one after another.
+- `Sources/Shades/UI/MotionLoop.swift`: anything that repeats. It runs only while it's wanted, its window can be seen and Reduce Motion is off.
+- `Sources/Shades/UI/Shimmer.swift`: the band of light over working words. `Shimmer(on: view).isOn = true`.
+- `Sources/Shades/UI/BoxSurface.swift`: the box's surface and its glow. `isLit` is the whole of it.
 - `Sources/Shades/Demo/OpalSections.swift`: the design sheet. A new section is one more `OpalSheet.Section` in `all(jackets:)`.
 - `Tests/RepoChecks/OpalRoleTests.swift`: fails on a colour or text size drawn outside Opal's own files: a hex, an `NSColor` of its own, a literal `ofSize:`, or a hex on the phone page outside its roles. What's left is counted file by file, and can only go down.
-- `Tests/RepoChecks/OpalScaleTests.swift`: the same for a text style, a corner, a shadow, an icon and a space picked by hand, and says which token to use instead.
+- `Tests/RepoChecks/OpalScaleTests.swift`: the same for a text style, a corner, a shadow, an icon, a space, a time and a curve picked by hand, and says which token to use instead.
+- `Tests/ShadesTests/MotionTests.swift`: fails if something reversed jumps, if what you closed still takes a click, if a key animates what it opened, or if a loop runs where nobody can see it.
 - `Tests/ShadesTests/TypeRoleTests.swift`: fails if a role's words don't fill its line or sit off its middle, at any text size or in any face.
 - `Tests/ShadesTests/SelectionTests.swift`: fails on selected words under 4.5:1 or hard to see on any surface, and on a selection drawn differently without the keyboard.
 - `Tests/ShadesTests/DesignTests.swift`: fails on any orange in `Sources/`, on any word role under 4.5:1 on a surface it sits on, on a kitten colour that's too loud, too pale, too close to another or to a status, and on a token that drifts from Opal's value.
 
-`swift run shades --demo --no-script --commands .agents/skills/verify-shades/journeys/opal.txt` draws the design sheet to `.verify/shades/opal/`.
+`swift run shades --demo --no-script --commands .agents/skills/verify-shades/journeys/opal.txt` draws the design sheet to `.verify/shades/opal/`. `journeys/motion.txt` films each motion as a strip of frames with their times.

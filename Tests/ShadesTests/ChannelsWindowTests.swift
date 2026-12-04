@@ -223,6 +223,9 @@ final class ChannelsWindowTests: XCTestCase {
         defer { channels.window.close() }
         let running = AgentThread(id: "t", title: "Work", projectTitle: "Steve", status: .running, model: "m", updatedAt: at, projectPath: "/k/steve")
         channels.show(ChannelBook.build(kittens: [steve, pepper], threads: [running], transcripts: ["t": []], isReading: false, unreadable: 0, cantReachT3: false), centeredIn: NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900))
+        let seen = MotionLoop.isSeen
+        MotionLoop.isSeen = { _ in true }
+        defer { MotionLoop.isSeen = seen }
         let cats = subviews(of: channels.view).compactMap { $0 as? SidebarCat }
         XCTAssertEqual(cats.count, 2, "Steve's and Pepper's")
         let steves = try XCTUnwrap(cats.first { $0.moves }, "Steve is working")
@@ -1926,7 +1929,7 @@ extension ChannelsWindowTests {
         XCTAssertTrue(stops().allSatisfy { $0.isDescendant(of: newest) }, "↓ goes back")
     }
 
-    func testTheBoxIsAnOpalFieldWithAVioletRingWhileYouTypeAndItsAttachBesideTheMic() throws {
+    func testTheBoxLightsOnlyWhileYouTypeInItAndItsAttachIsBesideTheMic() throws {
         let view = view()
         let window = keyWindow(showing: view)
         view.show(book())
@@ -1939,15 +1942,16 @@ extension ChannelsWindowTests {
         XCTAssertTrue(field.contains(attach.frame), "Attach is in the field, as Slack and iMessage keep it")
         XCTAssertEqual(attach.frame.midY, composer.mic.frame.midY, accuracy: 1, "beside the mic")
 
-        func edge() throws -> NSColor {
-            let rep = try XCTUnwrap(ChannelImages.bitmap(of: composer, scale: 2))
-            return try XCTUnwrap(rep.colorAt(x: Int((field.minX + 1) * 2), y: Int(field.midY * 2))?.usingColorSpace(.sRGB))
-        }
-        let violet = Ink.hex(Opal.violet).usingColorSpace(.sRGB)!
-        XCTAssertGreaterThan(abs(try edge().blueComponent - violet.blueComponent), 0.2, "no ring until you type in it")
         XCTAssertTrue(window.makeFirstResponder(composer.textView))
-        XCTAssertEqual(try edge().blueComponent, violet.blueComponent, accuracy: 0.05, "Opal's violet ring while you do")
-        XCTAssertEqual(try edge().redComponent, violet.redComponent, accuracy: 0.05)
+        XCTAssertFalse(composer.surface.isLit, "having the keyboard isn't enough, since a conversation's box always has it")
+        composer.textView.insertText("If it wraps", replacementRange: NSRange(location: 0, length: 0))
+        XCTAssertTrue(composer.surface.isLit, "words in it and the keyboard are")
+        window.makeFirstResponder(nil)
+        XCTAssertFalse(composer.surface.isLit, "and it goes flat when you leave it")
+        window.makeFirstResponder(composer.textView)
+        XCTAssertTrue(composer.surface.isLit)
+        composer.send("If it wraps, make the label shorter")
+        XCTAssertFalse(composer.surface.isLit, "or once they're sent")
     }
 }
 

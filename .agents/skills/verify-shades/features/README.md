@@ -31,6 +31,7 @@ Each starts with a title and a paragraph on what a person sees, then four sectio
 - [Notifications](./notifications.md) covers the macOS notification for something new in Activity or a finished session, clicking or tapping it to open its thread, taking it back, and each channel's notifications on the Mac and the phone.
 - [Do Not Disturb](./dnd.md) covers the switch, the cat asleep, every pop-up staying quiet, and catching up in Activity.
 - [Kittens](./kittens.md) covers the view of every kitten and how each is doing.
+- [Motion](./motion.md) covers how things move: the box's glow, a message arriving, the light over working words, the shortcuts opening, and none of it for a key.
 - [Keyboard](./keyboard.md) covers reaching and pressing every button in Settings, The Kitty Litter and the bubble with Tab and Space while Keyboard navigation is on, the ring on the one Tab is on, and none of it giving a window the keyboard.
 - [Mic](./mic.md) covers talking into the Ask box or The Kitty Litter's box with its mic, with no look at the screen.
 - [VoiceOver](./voiceover.md) covers what VoiceOver says as the bubble changes, and pressing the cat, a kitten and the sidebar with it.

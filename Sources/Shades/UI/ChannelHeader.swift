@@ -65,7 +65,7 @@ final class ChannelHeader: QuietView {
     private func notificationsButton(for id: ChannelID, in book: ChannelBook) -> Action {
         let current = book.waiting.notifications[id.settingsKey] ?? ChannelNotifications()
         let phone = book.waiting.phone
-        return Action(current.muted ? CatWords.muted : CatWords.notifications, symbol: current.muted ? "bell.slash" : "bell") { [weak self] in
+        return Action(current.muted ? CatWords.muted : CatWords.notifications, symbol: current.muted ? "bell.slash" : "bell", opensMenu: true) { [weak self] in
             guard let self, let anchor = self.buttons.last else { return }
             self.notificationsMenu.show(current, phone: phone, under: anchor) { [weak self] in self?.onNotifications?(id, $0) }
         }
@@ -94,11 +94,13 @@ final class ChannelHeader: QuietView {
     private struct Action {
         var title: String
         var symbol: String?
+        var opensMenu: Bool
         var run: () -> Void
 
-        init(_ title: String, symbol: String? = nil, run: @escaping () -> Void) {
+        init(_ title: String, symbol: String? = nil, opensMenu: Bool = false, run: @escaping () -> Void) {
             self.title = title
             self.symbol = symbol
+            self.opensMenu = opensMenu
             self.run = run
         }
     }
@@ -108,6 +110,7 @@ final class ChannelHeader: QuietView {
         var edge = bounds.width - ChannelRowView.margin + Opal.Space.snug
         buttons = right.reversed().map { action in
             let button = action.symbol.map { MessageToolbar.button(action.title, symbol: $0, onPress: action.run) } ?? QuietButton(action.title, style: .text, onPress: action.run)
+            button.opensMenu = action.opensMenu
             edge -= button.frame.width
             button.frame.origin = NSPoint(x: edge, y: ((Self.height - button.frame.height) / 2).rounded())
             button.autoresizingMask = [.minXMargin]

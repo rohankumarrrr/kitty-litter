@@ -18,6 +18,7 @@ final class MessageToolbar: QuietView {
         buttons = actions.map { Self.button($0.name, symbol: $0.symbol, onPress: $0.run) }
         self.more = Self.button("More", symbol: "ellipsis", onPress: more)
         super.init(frame: .zero)
+        self.more.opensMenu = true
         (buttons + [self.more]).forEach(addSubview)
         Opal.Lift.menu.raise(self)
         showOrHide()
@@ -28,7 +29,7 @@ final class MessageToolbar: QuietView {
 
     // Outside the repo: Tab skips a view that's isHidden, but not one that's see-through.
     private func showOrHide() {
-        alphaValue = isShowing ? 1 : 0
+        if let layer { Motion.change(layer, .change, .opacity(isShowing ? 1 : 0)) }
         (buttons + [more]).forEach { $0.setAccessibilityElement(isShowing) }
     }
 

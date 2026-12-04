@@ -413,12 +413,28 @@ enum DemoBench {
                 stage.channels.view.select(.channel(.of(steve)))
                 stage.channels.view.open(thread: DemoBusy.longThread)
             }),
-            ("closed", { stage.hideChannels() }),
+            ("working", {
+                stage.channels.view.select(.channel(.of(steve)))
+                if let going = DemoBusy.going { stage.channels.view.open(thread: going) }
+                window.makeKey()
+                let box = stage.channels.view.threadPane.composer.textView
+                window.makeFirstResponder(box)
+                box.insertText("If it wraps, make the label shorter", replacementRange: NSRange(location: 0, length: 0))
+                stage.showBubble(.thinking(note: nil))
+            }),
+            ("closed", {
+                stage.channels.view.threadPane.composer.textView.string = ""
+                stage.showBubble(nil)
+                stage.hideChannels()
+            }),
             ("bubble", { stage.showBubble(.reply(text: longAnswer, done: true, threadID: nil, note: nil)) }),
         ]
-        await finishReading(controller)
+        let wasSeen = MotionLoop.isSeen
+        MotionLoop.isSeen = { $0.isVisible }
+        defer { MotionLoop.isSeen = wasSeen }
         for state in states {
             state.setUp()
+            await finishReading(controller)
             settle(window)
             for reduced in [false, true] {
                 Motion.forced = reduced
@@ -431,7 +447,7 @@ enum DemoBench {
                 let cpu = (after.cpu - before.cpu) / elapsed * 100
                 let name = "idle-\(state.name)\(reduced ? "-reduced" : "")"
                 if cpu > idleBudget { missed.append(name) }
-                print(String(format: "perf %@ cpu=%.2f%% wakeups=%.1f/s seconds=%.0f visible=%@ budget=%.1f%%%@", name, cpu, Double(after.wakeups - before.wakeups) / elapsed, elapsed, window.occlusionState.contains(.visible) ? "yes" : "no", idleBudget, cpu > idleBudget ? " missed" : ""))
+                print(String(format: "perf %@ cpu=%.2f%% wakeups=%.1f/s loops=%d seconds=%.0f visible=%@ budget=%.1f%%%@", name, cpu, Double(after.wakeups - before.wakeups) / elapsed, MotionLoop.running, elapsed, window.occlusionState.contains(.visible) ? "yes" : "no", idleBudget, cpu > idleBudget ? " missed" : ""))
                 fflush(stdout)
             }
         }

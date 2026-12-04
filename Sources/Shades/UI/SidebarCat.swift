@@ -27,22 +27,26 @@ final class SidebarCat: QuietView {
 
     override func updateLayer() {
         guard let layer else { return }
-        let frames = (0..<(moves ? Self.framesInACycle : 1)).map { CatStamp.image(status.pose(tick: $0), jacket: jacket, on: self) }
         layer.magnificationFilter = .nearest
         layer.minificationFilter = .nearest
-        layer.contents = frames[0]
-        layer.removeAnimation(forKey: Self.poseKey)
-        guard frames.count > 1 else { return }
-        let running = CAKeyframeAnimation(keyPath: "contents")
-        running.values = frames
-        running.keyTimes = (0...frames.count).map { NSNumber(value: Double($0) / Double(frames.count)) }
-        running.calculationMode = .discrete
-        running.duration = Double(frames.count) * Self.frameSeconds
-        running.repeatCount = .infinity
-        running.isRemovedOnCompletion = false
-        let now = CACurrentMediaTime()
-        running.beginTime = now - now.truncatingRemainder(dividingBy: running.duration)
-        layer.add(running, forKey: Self.poseKey)
+        layer.contents = CatStamp.image(status.pose(tick: 0), jacket: jacket, on: self)
+        loop.restart()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        loop.check()
+    }
+
+    private lazy var loop: MotionLoop = {
+        let loop = MotionLoop(on: self, start: { [weak self] in self?.run(on: $0) }, stop: { $0.removeAnimation(forKey: Self.poseKey) })
+        loop.isWanted = status.state.dotColor != nil
+        return loop
+    }()
+
+    private func run(on layer: CALayer) {
+        let frames = (0..<Self.framesInACycle).map { CatStamp.image(status.pose(tick: $0), jacket: jacket, on: self) }
+        layer.add(Motion.frames(frames, each: Self.frameSeconds), forKey: Self.poseKey)
     }
 
     override func draw(_ dirtyRect: NSRect) {

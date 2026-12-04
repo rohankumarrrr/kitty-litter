@@ -38,19 +38,19 @@ extension ChannelPane {
         let line = newLine
         let above = line.map { $0.index < first || frames.indices.contains($0.index - first) && frames[$0.index - first].maxY <= scroll.contentView.bounds.minY } ?? false
         guard let line, above, !isHidden else {
-            jump?.removeFromSuperview()
+            jump.map { Motion.remove($0, .popping) }
             jump = nil
             return
         }
         let title = CatWords.jumpToNew(line.count)
-        if jump?.accessibilityLabel() != title {
-            jump?.removeFromSuperview()
-            let button = QuietButton(title, style: .filled) { [weak self] in self?.jumpToNew() }
-            Opal.Lift.menu.raise(button)
-            addSubview(button, positioned: .above, relativeTo: scroll)
-            jump = button
-        }
-        jump?.frame.origin = NSPoint(x: ((bounds.width - (jump?.frame.width ?? 0)) / 2).rounded(), y: ChannelHeader.height + Opal.Space.small)
+        let button = jump ?? QuietButton(title, style: .filled) { [weak self] in self?.jumpToNew() }
+        button.retitle(title)
+        button.frame.origin = NSPoint(x: ((bounds.width - button.frame.width) / 2).rounded(), y: ChannelHeader.height + Opal.Space.small)
+        guard jump == nil else { return }
+        Opal.Lift.menu.raise(button)
+        addSubview(button, positioned: .above, relativeTo: scroll)
+        jump = button
+        Motion.show(button, .popping)
     }
 
     func jumpToNew() {

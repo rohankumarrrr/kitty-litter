@@ -73,12 +73,19 @@ final class QuietButton: NSView {
     var isArmed = true { didSet { needsDisplay = true } }
     var symbol: String? { didSet { needsDisplay = true } }
     var isLit = false { didSet { needsDisplay = true } }
-    var showsChevrons = false { didSet { setFrameSize(NSSize(width: naturalWidth, height: Self.height)); needsDisplay = true } }
+    var opensMenu = false
+    var showsChevrons = false { didSet { opensMenu = showsChevrons; setFrameSize(NSSize(width: naturalWidth, height: Self.height)); needsDisplay = true } }
 
     let style: Style
     private var title: String
     private var hovering = false { didSet { needsDisplay = true } }
-    private var pressing = false { didSet { needsDisplay = true } }
+    private var pressing = false {
+        didSet {
+            guard pressing != oldValue else { return }
+            needsDisplay = true
+            if !opensMenu { Motion.give(self, pressing && isArmed) }
+        }
+    }
     private var flashed: String? { didSet { needsDisplay = true } }
     private var flashTimer: Timer?
 

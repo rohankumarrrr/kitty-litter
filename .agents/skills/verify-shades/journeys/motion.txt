@@ -1,0 +1,36 @@
+front
+channels
+wait 1
+channel steve
+wait 1
+key new
+wait 0.5
+film .verify/shades/motion/box-lights.png channels 0.3 800,680,480,120
+draft If it wraps
+wait 1
+send If it wraps, make the label shorter
+wait 2
+film .verify/shades/motion/message-arrives.png channels 0.25 812,64,460,180
+send Make the checkout button bigger too
+wait 3
+busy
+wait 3
+notification busy-steve-1
+wait 2
+film .verify/shades/motion/working.png channels 2.4 812,600,260,80
+wait 3
+film .verify/shades/motion/shortcuts-by-mouse.png channels 0.25 380,90,520,140
+sidebar ⌘/ Shortcuts
+wait 1
+key esc
+wait 1
+film .verify/shades/motion/shortcuts-by-key.png channels 0.25 380,90,520,140
+key shortcuts
+wait 1
+key esc
+ask What's on this page?
+wait 0.4
+film .verify/shades/motion/thinking.png bubble 2.4
+wait 3
+front
+windows

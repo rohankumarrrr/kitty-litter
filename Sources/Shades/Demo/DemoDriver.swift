@@ -793,6 +793,17 @@ final class DemoDriver {
                     fflush(stdout)
                 }
             }
+        case "film":
+            let parts = rest.split(separator: " ").map(String.init)
+            guard parts.count >= 3, let seconds = Double(parts[2]), let view = windows.first(where: { $0.0 == parts[1] })?.1.contentView else { return print("film <file.png> <window> <seconds> [x,y,width,height]") }
+            let numbers = parts.dropFirst(3).first?.split(separator: ",").compactMap { Double($0) }.map { CGFloat($0) } ?? []
+            let file = URL(fileURLWithPath: parts[0])
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let film = DemoFilm(of: view, part: numbers.count == 4 ? NSRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3]) : nil, to: file)
+            Task {
+                print(await film.shoot(for: seconds))
+                fflush(stdout)
+            }
         case "bubble":
             let button = stage.bubble.view.subviews.compactMap { $0 as? QuietButton }.first { $0.accessibilityLabel() == rest }
             print(button == nil ? "no bubble button [\(rest)]" : "pressed \(rest)")

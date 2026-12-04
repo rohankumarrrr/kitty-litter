@@ -9,12 +9,14 @@ final class OpalScaleTests: XCTestCase {
         var left: [String: Int]
         var instead: String
         var tokens: String?
+        var home = OpalScaleTests.home
     }
 
     static let home: Set<String> = OpalRoleTests.designSystem.union([
         "Sources/Shades/UI/OpalScale.swift",
         "Sources/Shades/UI/TypeRole.swift",
         "Sources/Shades/UI/Icon.swift",
+        "Sources/Shades/UI/BoxSurface.swift",
     ])
 
     private static let number = #"(?:[2-9]|[1-9][0-9]+)(?:\.[0-9]+)?(?![\w.])"#
@@ -84,14 +86,28 @@ final class OpalScaleTests: XCTestCase {
             instead: "Space comes from Opal.Space, such as `Opal.Space.small`.",
             tokens: "Space"
         ),
+        Scale(
+            name: "motion",
+            byHand: #"\bCAMediaTimingFunction\(|\bCA(Basic|Spring|Keyframe|Property)Animation\(|\bCATransition\(|\bNSAnimationContext\b|\banimator\(\)|\bsetAnimationDuration\(|\.(duration|timingFunction|repeatCount)\s*="#,
+            left: [
+                "Sources/ShadesContext/RegionOverlayView.swift": 3,
+                "Sources/ShadesContext/RegionPicker.swift": 3,
+            ],
+            instead: """
+            Only `Motion` moves anything, so every move has a name, carries on from where it is, is just there for a key and \
+            stills under Reduce Motion: `Motion.show(view, .dialog)`, `.hide(view, .dialog)`, `.change(layer, .change, .opacity(1))`, \
+            `.give(view, isHeld)`, `Motion.fade(window, to: 1, .arrive)`, and a `Shimmer` or a `MotionLoop` for what loops.
+            """,
+            home: ["Sources/Shades/UI/Motion.swift"]
+        ),
     ]
 
-    func testNobodyPicksATextStyleACornerAShadowAnIconOrASpaceByHand() throws {
+    func testNobodyPicksATextStyleACornerAShadowAnIconASpaceATimeOrACurveByHand() throws {
         for scale in Self.scales {
             let pattern = try NSRegularExpression(pattern: scale.byHand)
             let tokens = try scale.tokens.map(Self.tokens) ?? []
             var found: [String: [Match]] = [:]
-            for file in try Repo.files(under: scale.places, endingIn: [".swift"]) where !Self.home.contains(file) {
+            for file in try Repo.files(under: scale.places, endingIn: [".swift"]) where !scale.home.contains(file) {
                 found[file] = SwiftLexer(try Repo.read(file)).matches(of: pattern, in: .code).map { Match(line: $0.line, text: $0.text + Self.hint(for: $0.text, among: tokens)) }
             }
             Allowance(name: "OpalScaleTests' \(scale.name)", left: scale.left).check(found) { file, count, allowed in
