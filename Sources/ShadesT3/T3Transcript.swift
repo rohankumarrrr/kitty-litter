@@ -6,14 +6,22 @@ enum T3Transcript {
     private static let cutEnding = "\n\nThe rest is in T3."
 
     static func exchanges(in items: [T3Wire.TurnItem], runs: [T3Wire.Run], sender: (String) -> String?) -> [Exchange] {
+        transcript(in: items, runs: runs, plans: [], sender: sender).exchanges
+    }
+
+    static func transcript(in items: [T3Wire.TurnItem], runs: [T3Wire.Run], plans: [T3Wire.Plan], sender: (String) -> String?) -> ThreadTranscript {
         let askedInRun = Dictionary(runs.map { ($0.id, $0.userMessageId) }, uniquingKeysWith: { $1 })
         var exchanges: [Exchange] = []
         var byMessage: [String: Int] = [:]
         var steered: [String: Int] = [:]
+        var woken: [String: Int] = [:]
+
+        func exchange(thatStarted run: String) -> Int? {
+            steered[run] ?? askedInRun[run].flatMap { byMessage[$0] }
+        }
 
         func exchange(answeredBy item: T3Wire.TurnItem) -> Int {
-            if let run = item.runId, let steer = steered[run] { return steer }
-            if let message = item.runId.flatMap({ askedInRun[$0] }), let index = byMessage[message] { return index }
+            if let started = item.runId.flatMap(exchange(thatStarted:)) { return started }
             if let latest = exchanges.indices.last { return latest }
             exchanges.append(Exchange(id: item.id, asker: .you, askedAt: item.when))
             return 0
@@ -53,8 +61,12 @@ enum T3Transcript {
             } else if item.isError {
                 exchanges[exchange(answeredBy: item)].failure = shown(item.failure?.message) ?? "Something went wrong."
             }
+            if let run = item.runId, exchange(thatStarted: run) == nil { woken[run] = exchanges.indices.last }
         }
-        return exchanges
+        let work = T3Steps.runs(in: items, runs: runs, plans: plans) { run in
+            (exchange(thatStarted: run) ?? woken[run]).map { exchanges[$0].id }
+        }
+        return ThreadTranscript(exchanges: exchanges, runs: work)
     }
 
     private static func ownWords(_ text: String?) -> String? {

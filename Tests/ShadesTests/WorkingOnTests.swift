@@ -1,0 +1,196 @@
+import AppKit
+@testable import Shades
+import ShadesCore
+import TestSupport
+import XCTest
+
+@MainActor
+final class WorkingOnTests: XCTestCase {
+    private let steve = Kitten(name: "Steve", role: "The website", covers: "the site", folder: "/k/steve", usesInbox: true)
+    private let now = Date(timeIntervalSince1970: 1_795_000_000)
+    private let sentinel = "SENTINEL-STEP"
+
+    private func ago(_ minutes: Double) -> Date { now.addingTimeInterval(-minutes * 60) }
+
+    private func thread(_ id: String, _ status: AgentStatus = .running, in folder: String? = "/k/steve", run: String? = "r") -> AgentThread {
+        AgentThread(id: id, title: "Tidy the page", projectTitle: nil, status: status, model: "m", updatedAt: now, projectPath: folder, lastRunID: run, activeRunID: status.isActive ? run : nil)
+    }
+
+    private func work(_ kind: RunWork.Kind? = .command, inARow: Int = 1, for minutes: Double = 4, underWay: Bool = true, moved: Double = 0, run: String = "r", over: Bool = false, list checklist: [RunWork.ListedStep] = []) -> RunWork {
+        RunWork(id: run, startedAt: ago(40), endedAt: over ? ago(1) : nil, movedAt: ago(moved), latest: kind.map { RunWork.Latest(kind: $0, inARow: inARow, since: ago(minutes), endedAt: underWay ? nil : ago(moved)) }, checklist: checklist)
+    }
+
+    private func listed(_ words: String) -> [RunWork.ListedStep] {
+        [RunWork.ListedStep("Read the page", state: .done), RunWork.ListedStep("Edit it", state: .done), RunWork.ListedStep(words, state: .underWay, since: ago(12))]
+            + (4...6).map { RunWork.ListedStep("Later \($0)", state: .waiting) }
+    }
+
+    private func book(_ threads: [AgentThread], runs: [String: [RunWork]], waiting: Waiting = Waiting(), catsWork: Set<String> = [], onPhone: Set<String> = []) -> ChannelBook {
+        let ask = { (id: String) in Exchange(id: "\(id)-e", asker: .you, askedAt: self.ago(40), ask: "Tidy the pricing page.") }
+        return ChannelBook.build(
+            kittens: [steve], threads: threads, transcripts: Dictionary(uniqueKeysWithValues: threads.filter { $0.projectPath != "/code/app" }.map { ($0.id, [ask($0.id)]) }), runs: runs,
+            isReading: false, unreadable: 0, cantReachT3: false, waiting: waiting, catsWork: catsWork, onPhone: onPhone, hasPhone: true, now: now
+        )
+    }
+
+    private func line(_ threads: [AgentThread], runs: [String: [RunWork]]) -> String? {
+        let built = book(threads, runs: runs)
+        return ChannelRows.rows(.activity, in: built).compactMap { row -> String? in
+            guard case .issue(_, let waiting?) = row else { return nil }
+            return CatWords.waitingOn(waiting, sayingItsWords: true, now: now)
+        }.first
+    }
+
+    func testEachLineSaysWhatItsOnAndForHowLong() {
+        let cases: [(RunWork?, String)] = [
+            (work(list: listed("run the tests")), "Step 3 of 6: run the tests, 12 minutes"),
+            (work(.edit, inARow: 3), "Editing files, 4 minutes"),
+            (work(.edit, for: 0.9), "Editing a file"),
+            (work(.command, for: 1), "Running a command, 1 minute"),
+            (work(.command, inARow: 2, for: 72), "Running commands, 1 hour 12 minutes"),
+            (work(.search, for: 120), "Searching, 2 hours"),
+            (work(.read, for: 0), "Reading a file"),
+            (work(.subtask, for: 25), "Running a subtask, 25 minutes"),
+            (work(.tool, inARow: 4, for: 0), "Using its tools"),
+            (work(nil), "Working on it, 40 minutes"),
+            (work(underWay: false, moved: 2), "Thinking, 2 minutes"),
+            (work(underWay: false, moved: 5), "Nothing new for 5 minutes"),
+            (work(underWay: false, moved: 5, list: listed("run the tests")), "Step 3 of 6: run the tests, nothing new for 5 minutes"),
+            (work(for: 90, moved: 90), "Running a command, 1 hour 30 minutes"),
+            (nil, "Working on it"),
+        ]
+        for (work, words) in cases { XCTAssertEqual(line([thread("t")], runs: work.map { ["t": [$0]] } ?? [:]), words) }
+        XCTAssertEqual(CatWords.waitingOn(.working(work(list: listed(sentinel)).workingOn(at: now)), now: now), "Step 3 of 6, 12 minutes", "a place that doesn't ask for a step's words doesn't get them")
+    }
+
+    func testOnlyTheRunThatsGoingSaysWhatTheThreadIsOn() {
+        XCTAssertEqual(line([thread("t", run: "r2")], runs: ["t": [work(.edit, run: "r", over: true), work(.read, run: "r2")]]), "Reading a file, 4 minutes")
+        XCTAssertEqual(line([thread("t", run: "r2")], runs: ["t": [work(.edit, run: "r")]]), "Working on it", "its next run has started and hasn't been read yet")
+        XCTAssertEqual(line([thread("t", run: "r")], runs: ["t": [work(.edit, run: "r"), work(nil, run: "r2", over: true)]]), "Editing a file, 4 minutes")
+        XCTAssertEqual(line([thread("t", run: nil)], runs: ["t": [work(.edit, run: "r")]]), "Editing a file, 4 minutes", "a T3 that doesn't name the run that's going")
+    }
+
+    func testAThreadThatNeedsYouOrIsOverSaysNothingAboutItsSteps() {
+        for status in [AgentStatus.waitingForApproval, .waitingForAnswer, .failed, .interrupted] {
+            let built = book([thread("t", status)], runs: ["t": [work()]])
+            if case .working? = built.waitingOn["t"] { XCTFail("\(status)") }
+        }
+        var between = thread("t")
+        between.turnEnded = true
+        between.awaiting = .pullRequest(number: 4, checking: true)
+        XCTAssertEqual(book([between], runs: ["t": [work()]]).waitingOn["t"], .pullRequest(4, checking: true))
+    }
+
+    func testTheChannelsReplyBarSaysTheSameAsActivity() throws {
+        let built = book([thread("t")], runs: ["t": [work(list: listed("run the tests"))]])
+        let post = try XCTUnwrap(ChannelRows.rows(.channel(.of(steve)), in: built).compactMap { row -> ThreadPost? in if case .parent(let post) = row { post } else { nil } }.first)
+        XCTAssertEqual(ReplyBar(post, in: built).accessibilityWords(now: now), "Step 3 of 6: run the tests, 12 minutes")
+    }
+
+    func testNoRowChangesHeightOrRunsOffItsEdgeAsTheLineChanges() throws {
+        let long = String(repeating: "Check the checkout button ", count: 8)
+        let lines: [WorkingOn?] = [nil, work(nil).workingOn(at: now), work(.edit, for: 0).workingOn(at: now), work(list: listed(long)).workingOn(at: now), work(underWay: false, moved: 600, list: listed(long)).workingOn(at: now)]
+        for width in [320.0, 700] {
+            XCTAssertEqual(Set(lines.map { IssueRowView(thread: thread("t"), waitingOn: .working($0), now: { self.now }).fit(width: width) }).count, 1)
+            let heights = lines.map { line -> CGFloat in
+                let built = book([thread("t")], runs: [:])
+                let parent = built.threads["t"]!.parent
+                let row = MessageRowView(message: parent, look: ChannelSpeakerLook(parent.speaker, in: built))
+                row.replyBar = ReplyBar(ThreadPost(built.threads["t"]!, waitingOn: .working(line), needsYou: false, isUnread: false), in: built)
+                return row.fit(width: width)
+            }
+            XCTAssertEqual(Set(heights).count, 1, "\(heights)")
+        }
+        let bar = { (line: WorkingOn?) throws -> NSBitmapImageRep in
+            let built = self.book([self.thread("t")], runs: [:])
+            let parent = built.threads["t"]!.parent
+            let row = MessageRowView(message: parent, look: ChannelSpeakerLook(parent.speaker, in: built))
+            row.replyBar = ReplyBar(ThreadPost(built.threads["t"]!, waitingOn: .working(line), needsYou: false, isUnread: false), in: built)
+            let host = QuietView(frame: NSRect(x: 0, y: 0, width: 320, height: row.fit(width: 320)))
+            host.appearance = NSAppearance(named: .aqua)
+            host.addSubview(row)
+            row.frame = host.bounds
+            return try XCTUnwrap(ChannelImages.bitmap(of: host, scale: 1))
+        }
+        let (short, cut) = (try bar(nil), try bar(lines[3]))
+        for y in 0..<cut.pixelsHigh {
+            for x in (cut.pixelsWide - 8)..<cut.pixelsWide { XCTAssertEqual(cut.colorAt(x: x, y: y), short.colorAt(x: x, y: y), "the bar stops before the row's edge") }
+        }
+    }
+
+    func testThePhoneIsSentNothingOfWhatAThreadIsOn() throws {
+        let threads = [thread("t"), thread("cat", in: nil), thread("worker", in: "/code/app")]
+        let runs = Dictionary(uniqueKeysWithValues: threads.map { ($0.id, [work(list: listed(sentinel))]) })
+        for onPhone in [[], ["cat"]] as [Set<String>] {
+            let built = book(threads, runs: runs, waiting: Waiting(shadesWork: [threads[1], threads[2]]), catsWork: ["cat"], onPhone: onPhone)
+            let bare = book(threads, runs: [:], waiting: Waiting(shadesWork: [threads[1], threads[2]]), catsWork: ["cat"], onPhone: onPhone)
+            XCTAssertTrue(String(describing: built).contains(sentinel))
+            let places = ["home", "activity", "threads", "shades", "c:%2Fk%2Fsteve", "t:t@activity", "t:t@c:%2Fk%2Fsteve", "t:cat@shades", "t:worker@activity"]
+            for key in places {
+                let sent = { (book: ChannelBook) in PhoneView(PhonePlace(key, in: book), in: book, now: self.now) }
+                XCTAssertEqual(sent(built), sent(bare), key)
+                XCTAssertFalse(String(decoding: try JSONEncoder().encode(sent(built)), as: UTF8.self).contains(sentinel), key)
+            }
+        }
+    }
+
+    func testAStepsWordsReachNoModelNoOtherThreadAndNoNotification() async throws {
+        let backend = FakeBackend()
+        let clock = now
+        var alerts: [NeedsYouAlert] = []
+        var saved: Inbox?
+        backend.replyTo = { $0.text.hasPrefix("Below is the final report") ? [.finished(fullText: "DECISION: Merge it?")] : nil }
+        let stage = FakeStage(log: Log())
+        var settings = Settings()
+        settings.privateFolders = PrivateFolders([])
+        settings.notifyFinished = true
+        let controller = AppController(
+            dependencies: AppDependencies(
+                backend: backend, context: FakeContext(log: Log()), voice: FakeVoice(), inserter: FakeInserter(), keys: FakeKeys(), settings: settings, saveSettings: { _ in },
+                kittens: { [steve] in [steve] }, home: NSTemporaryDirectory(), routerFolder: { "/shades/router" }, inbox: Inbox(since: .distantPast), saveInbox: { saved = $0 }, notify: { alerts.append($0) }
+            ),
+            stage: stage, now: { clock }
+        )
+        controller.threadListWait = 0
+        controller.reportDelay = 0
+        let launcher = thread("launcher", .completed, run: "l")
+        var ended = thread("t", .completed)
+        ended.startedByAgent = true
+        ended.lastRunEndedAt = clock
+        backend.said["t"] = [Exchange(id: "e", asker: .agent(threadID: "launcher"), askedAt: ago(40), ask: "Tidy it.", reply: "Tidied. Should I merge it?" + String(repeating: " More about it.", count: 60), repliedAt: clock, opensRun: "r")]
+        backend.reports["t"] = backend.said["t"]?.first?.reply
+        backend.runs["t"] = [EndedRun(id: "r", report: backend.reports["t"], startedAt: ago(40), endedAt: clock)]
+        backend.work["t"] = [work(list: listed(sentinel))]
+        backend.listed = [thread("t"), launcher]
+
+        controller.threadsChanged([thread("t"), launcher])
+        controller.channelsPressed(selecting: .activity)
+        await until { self.shows(self.sentinel, controller) }
+        XCTAssertTrue(shows(sentinel, controller), "The Kitty Litter's window has it")
+        controller.messagesAction(.send("How's the page going?", to: .router, shownIn: .shades))
+        await until { backend.sent.contains { $0.prompt.text.contains("How's the page going?") } }
+        controller.messagesAction(.send("Make it wider.", to: .thread(id: "t", title: "Tidy the page"), shownIn: .of(steve)))
+        await until { backend.sent.contains { $0.prompt.text.contains("Make it wider.") } }
+        backend.listed = [ended, launcher]
+        controller.threadsChanged([ended, launcher])
+        for _ in 0..<4 { await until(seconds: 2) { controller.readers.isEmpty && controller.judging.isEmpty } }
+
+        XCTAssertGreaterThan(backend.sent.count, 2)
+        for sent in backend.sent { XCTAssertFalse(sent.prompt.text.contains(sentinel) || sent.prompt.title?.contains(sentinel) == true, sent.prompt.text) }
+        XCTAssertFalse(String(describing: alerts).contains(sentinel))
+        XCTAssertFalse(String(describing: controller.currentBubble).contains(sentinel))
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(saved), as: UTF8.self).contains(sentinel), "and none of it is kept on disk")
+    }
+
+    private func shows(_ words: String, _ controller: AppController) -> Bool {
+        String(describing: controller.channels.open(threads: [])).contains(words)
+    }
+
+    func testVoiceOverHearsTheTimeTheRowShowsHoweverLongAgoItWasMade() {
+        var clock = now
+        let row = IssueRowView(thread: thread("t"), waitingOn: .working(work().workingOn(at: now)), now: { clock })
+        XCTAssertEqual(row.accessibilityLabel(), "Tidy the page, Working, Running a command, 4 minutes")
+        clock = now.addingTimeInterval(56 * 60)
+        XCTAssertEqual(row.accessibilityLabel(), "Tidy the page, Working, Running a command, 1 hour")
+    }
+}

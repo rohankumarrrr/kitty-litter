@@ -15,6 +15,7 @@ struct ReplyBar {
     var faces: [Face]
     var lastReply: Date?
     var isGoing: Bool
+    var workingOn: WorkingOn?
     var needsYou: Bool
     var isUnread: Bool
     private static let unreadDot: CGFloat = 8
@@ -26,6 +27,7 @@ struct ReplyBar {
         }
         lastReply = post.lastReply
         isGoing = post.isGoing
+        workingOn = post.workingOn
         needsYou = post.needsYou
         isUnread = post.isUnread
     }
@@ -35,7 +37,7 @@ struct ReplyBar {
     private func words(now: Date) -> (strong: String, soft: String) {
         var soft: [String] = []
         if count > 0, let lastReply { soft.append(CatWords.lastReply(lastReply, now: now)) }
-        if isGoing { soft.append(CatWords.workingOnIt) }
+        if isGoing { soft.append(CatWords.workingOn(workingOn, sayingItsWords: true, now: now)) }
         return (count > 0 ? CatWords.replies(count) : "", soft.joined(separator: "  ·  "))
     }
 
@@ -86,12 +88,24 @@ struct ReplyBar {
         ] where !text.isEmpty {
             let label = Self.attributed(text, color: color, bold: bold)
             let size = label.size()
-            label.draw(at: NSPoint(x: x, y: rect.midY - size.height / 2))
+            let place = NSPoint(x: x, y: rect.midY - size.height / 2)
+            if x + size.width <= rect.maxX {
+                label.draw(at: place)
+            } else {
+                label.addAttribute(.paragraphStyle, value: Self.truncating, range: NSRange(location: 0, length: label.length))
+                label.draw(in: NSRect(origin: place, size: NSSize(width: max(rect.maxX - x, 0), height: size.height)))
+            }
             x += ceil(size.width) + 8
         }
     }
 
-    private static func attributed(_ text: String, color: NSColor, bold: Bool) -> NSAttributedString {
-        NSAttributedString(string: text, attributes: [.font: MessagesInk.font(ofSize: MessagesInk.meta + 1, weight: bold ? .semibold : .regular, tabular: true), .foregroundColor: color])
+    private static let truncating: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        return style
+    }()
+
+    private static func attributed(_ text: String, color: NSColor, bold: Bool) -> NSMutableAttributedString {
+        NSMutableAttributedString(string: text, attributes: [.font: MessagesInk.font(ofSize: MessagesInk.meta + 1, weight: bold ? .semibold : .regular, tabular: true), .foregroundColor: color])
     }
 }

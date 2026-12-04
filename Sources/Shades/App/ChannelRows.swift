@@ -37,16 +37,18 @@ struct ThreadPost: Equatable {
     var repliers: [Speaker]
     var lastReply: Date?
     var isGoing: Bool
+    var workingOn: WorkingOn?
     var needsYou: Bool
     var isUnread: Bool
 
-    init(_ thread: ChannelThread, needsYou: Bool, isUnread: Bool) {
+    init(_ thread: ChannelThread, waitingOn: WaitingOn? = nil, needsYou: Bool, isUnread: Bool) {
         threadID = thread.id
         parent = thread.parent
         replies = thread.replyCount
         repliers = thread.repliers
         lastReply = thread.replies.last { !($0.isStillGoing && $0.text == nil) }?.at
         isGoing = thread.isGoing
+        if case .working(let on) = waitingOn { workingOn = on }
         self.needsYou = needsYou
         self.isUnread = isUnread
     }
@@ -301,7 +303,7 @@ enum ChannelRows {
             switch post {
             case .thread(let threadID):
                 guard let thread = book.threads[threadID] else { continue }
-                row = .parent(ThreadPost(thread, needsYou: needsYou(threadID, in: book), isUnread: book.unreadThreads.contains(threadID)))
+                row = .parent(ThreadPost(thread, waitingOn: book.waitingOn[threadID], needsYou: needsYou(threadID, in: book), isUnread: book.unreadThreads.contains(threadID)))
                 at = thread.parent.at
             case .message(let message):
                 row = .message(message)

@@ -293,6 +293,10 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
     }
     @MainActor func scheduledTasks() async -> [ScheduledTask]? { scheduled }
     @MainActor func exchanges(threadID: String) async -> [Exchange]? { unreadableTranscripts.contains(threadID) ? nil : said[threadID] ?? [] }
+    var work: [String: [RunWork]] = [:]
+    @MainActor func transcript(threadID: String) async -> ThreadTranscript? {
+        await exchanges(threadID: threadID).map { ThreadTranscript(exchanges: $0, runs: work[threadID] ?? []) }
+    }
 
     private func play(threadID: String, prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> {
         let routed = routerSays.first { prompt.text.contains("Their question: \($0.key)") }?.value

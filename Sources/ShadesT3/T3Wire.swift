@@ -765,6 +765,7 @@ enum T3Wire {
         let thread: Thread
         let runs: [Lossy<Run>]
         let turnItems: [Lossy<TurnItem>]
+        let plans: [Lossy<Plan>]?
 
         var isFromPerson: Bool { thread.createdBy == "user" }
         var isWorking: Bool { runs.compactMap(\.value).contains { $0.outcome == nil && $0.status != "queued" } }
@@ -848,8 +849,10 @@ enum T3Wire {
         let parentItemId: String?
         let nativeItemRef: NativeRef?
         let startedAt: Date?
+        let completedAt: Date?
         let updatedAt: Date?
         let title: String?
+        let toolName: String?
         let messageId: String?
         let text: String?
         let requestId: String?
@@ -857,7 +860,8 @@ enum T3Wire {
         let prompt: String?
         let reason: String?
         let appName: String?
-        let input: String?
+        // Outside the repo: a command's input is words, but any other tool's is an object of its own shape.
+        let input: Lossy<String>?
         let fileName: String?
         let failure: Failure?
         let questions: [Question]?
@@ -971,7 +975,7 @@ enum T3Wire {
         let said = item?.prompt ?? item?.title ?? item?.reason
         switch kind {
         case .command:
-            let command = related?.input.map(unwrappedCommand) ?? said
+            let command = related?.input?.value.map(unwrappedCommand) ?? said
             return shortened(command).map { "Run: \($0)" } ?? "Run a command"
         case .fileChange:
             return shortened(related?.fileName ?? said).map { "Change: \($0)" } ?? "Change some files"

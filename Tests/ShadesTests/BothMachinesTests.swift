@@ -52,6 +52,17 @@ final class BothMachinesTests: XCTestCase {
         }
     }
 
+    func testWhatAThreadIsOnIsReadFromTheMachineItLivesOn() async {
+        _ = await listed()
+        let run = { (id: String) in RunWork(id: id, startedAt: self.clock, movedAt: self.clock) }
+        mac.work = ["here": [run("mac")], "there": [run("wrong")]]
+        server.work = ["there": [run("server")], "here": [run("wrong")]]
+        let here = await both.transcript(threadID: "here")
+        let there = await both.transcript(threadID: "there")
+        XCTAssertEqual(here?.runs.map(\.id), ["mac"])
+        XCTAssertEqual(there?.runs.map(\.id), ["server"])
+    }
+
     func testThreadsFromBothMachinesComeAsOneListAndAServerThreadSitsInItsKittensFolderHere() async {
         let all = await listed()
         XCTAssertEqual(Set(all.map(\.id)), ["here", "there", "elsewhere"])

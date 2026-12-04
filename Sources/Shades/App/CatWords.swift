@@ -437,8 +437,48 @@ enum CatWords {
         }
     }
 
-    static func waitingOn(_ waiting: WaitingOn, now: Date) -> String {
+    static func workingOn(_ working: WorkingOn?, sayingItsWords: Bool, now: Date) -> String {
+        guard let working else { return workingOnIt }
+        let what: String
+        switch working.what {
+        case .step(let number, let count, let words): what = "Step \(number) of \(count)" + (sayingItsWords && !words.isEmpty ? ": \(words)" : "")
+        case .kind(let kind, let isOne): what = step(kind, isOne: isOne)
+        case .thinking: what = thinking
+        case nil: what = workingOnIt
+        }
+        switch working.time {
+        case .on(let since):
+            return [what, since.flatMap { lasted(since: $0, now: now) }].compactMap { $0 }.joined(separator: ", ")
+        case .quiet(let since):
+            let forHowLong = lasted(since: since, now: now).map { " for \($0)" } ?? ""
+            if case .step = working.what { return "\(what), nothing new\(forHowLong)" }
+            return "Nothing new\(forHowLong)"
+        }
+    }
+
+    static let thinking = "Thinking"
+
+    static func step(_ kind: RunWork.Kind, isOne: Bool) -> String {
+        switch kind {
+        case .command: return isOne ? "Running a command" : "Running commands"
+        case .edit: return isOne ? "Editing a file" : "Editing files"
+        case .search: return "Searching"
+        case .read: return isOne ? "Reading a file" : "Reading files"
+        case .subtask: return isOne ? "Running a subtask" : "Running subtasks"
+        case .tool: return isOne ? "Using a tool" : "Using its tools"
+        }
+    }
+
+    private static func lasted(since: Date, now: Date) -> String? {
+        let minutes = Int(now.timeIntervalSince(since) / 60)
+        guard minutes > 0 else { return nil }
+        let parts = [(minutes / 60, "hour"), (minutes % 60, "minute")].filter { $0.0 > 0 }
+        return parts.map { $0.0 == 1 ? "1 \($0.1)" : "\($0.0) \($0.1)s" }.joined(separator: " ")
+    }
+
+    static func waitingOn(_ waiting: WaitingOn, sayingItsWords: Bool = false, now: Date) -> String {
         switch waiting {
+        case .working(let on): return workingOn(on, sayingItsWords: sayingItsWords, now: now)
         case .you: return "Waiting on you, above"
         case .claude(let reset): return "Waiting for Claude until \(clock(reset, now: now))"
         case .pullRequest(let number, checking: true): return "Waiting on CI for PR #\(number)"

@@ -2,6 +2,7 @@ import Foundation
 import ShadesCore
 
 enum WaitingOn: Equatable {
+    case working(WorkingOn?)
     case you
     case claude(until: Date)
     case pullRequest(Int, checking: Bool)

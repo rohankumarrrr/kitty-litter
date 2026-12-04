@@ -93,7 +93,7 @@ final class UnfinishedWorkTests: XCTestCase {
         XCTAssertEqual(lines(built), [:])
         var running = routines
         running[0].status = .running
-        XCTAssertEqual(lines(book(running, schedules: [check(on: "daily")])), ["daily": "Working"], "while it runs it's there, as any thread is")
+        XCTAssertEqual(lines(book(running, schedules: [check(on: "daily")])), ["daily": "Working on it"], "while it runs it's there, as any thread is")
         for ended in [AgentStatus.failed, .interrupted] {
             let last = [thread("daily", status: ended)]
             XCTAssertEqual(lines(book(last, schedules: [check(on: "daily")])), [:], "its next run tries again")
@@ -142,7 +142,7 @@ final class UnfinishedWorkTests: XCTestCase {
         XCTAssertEqual(ChannelRows.rows(.activity, in: built).filter { $0 == .report(decision) }.count, 1)
         XCTAssertEqual(built.waiting.count, 1, "and it counts once")
 
-        XCTAssertEqual(lines(book([thread("t", status: .running)], waiting: Waiting(reports: [decision]))), ["t": "Working"], "a row you haven't answered doesn't hide that it's working again")
+        XCTAssertEqual(lines(book([thread("t", status: .running)], waiting: Waiting(reports: [decision]))), ["t": "Working on it"], "a row you haven't answered doesn't hide that it's working again")
         XCTAssertEqual(lines(book([thread("t", awaiting: .backgroundTask)], waiting: Waiting(reports: [decision]))), ["t": "Waiting on you, above"], "your answer comes before what it left running")
 
         var ignored = thread("i")

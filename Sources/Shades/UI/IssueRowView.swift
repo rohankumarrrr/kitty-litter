@@ -16,10 +16,13 @@ final class IssueRowView: ChannelRowView {
         super.init(frame: .zero)
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
+    }
+
+    override func accessibilityLabel() -> String? {
         var words = [thread.title]
         words.append(contentsOf: CatWords.details(thread, waitingOn, now: now()).dropFirst())
         if let line { words.append(line) }
-        setAccessibilityLabel(words.joined(separator: ", "))
+        return words.joined(separator: ", ")
     }
 
     @available(*, unavailable)
@@ -30,7 +33,7 @@ final class IssueRowView: ChannelRowView {
     override func fit(width: CGFloat) -> CGFloat { titleHeight + (waitingOn == nil ? 0 : MessagesInk.meta + 7) }
 
     private var titleHeight: CGFloat { MessagesInk.body + 17 }
-    private var line: String? { waitingOn.map { CatWords.waitingOn($0, now: now()) } }
+    private var line: String? { waitingOn.map { CatWords.waitingOn($0, sayingItsWords: true, now: now()) } }
 
     override func draw(_ dirtyRect: NSRect) {
         let left = Self.textLeft

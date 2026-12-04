@@ -19,6 +19,7 @@ final class DemoBackend: AgentBackend, @unchecked Sendable {
     private var said: [String: [Exchange]] = [:]
     private var moved: [String: Date] = [:]
     private var opened: [String: String] = [:]
+    private var runs = DemoChannels.runs
     var connectFails = false
     var stuck = false
     var onOpen: ((String) -> Void)?
@@ -195,6 +196,25 @@ final class DemoBackend: AgentBackend, @unchecked Sendable {
 
     func exchanges(threadID: String) async -> [Exchange]? {
         lock.withLock { said[threadID] } ?? DemoChannels.transcripts[threadID] ?? DemoBusy.transcripts[threadID] ?? []
+    }
+
+    func transcript(threadID: String) async -> ThreadTranscript? {
+        guard let exchanges = await exchanges(threadID: threadID) else { return nil }
+        return ThreadTranscript(exchanges: exchanges, runs: lock.withLock { runs[threadID] } ?? DemoBusy.runs[threadID] ?? [])
+    }
+
+    func take(_ step: RunWork.Kind?, in threadID: String) {
+        lock.withLock {
+            guard var run = runs[threadID]?.last else { return }
+            let now = Date()
+            run.movedAt = step == nil ? now.addingTimeInterval(-RunWork.quietAfter - 60) : now
+            run.latest = RunWork.Latest(kind: step ?? run.latest?.kind ?? .command, since: step == nil ? run.movedAt : now, endedAt: step == nil ? run.movedAt : nil)
+            runs[threadID] = [run]
+        }
+        update { threads in
+            guard let index = threads.firstIndex(where: { $0.id == threadID }) else { return }
+            threads[index].updatedAt = Date()
+        }
     }
 
     func threads(matching words: String) async -> [String]? {

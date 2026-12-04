@@ -7,6 +7,7 @@ final class ChannelFeed {
     private static let readsAtOnce = 4
     private static let quietGaps = 5
     private static let showEvery: TimeInterval = 0.15
+    private static let workIsOldAfter: TimeInterval = 60
     private static let sentKept = 100
     private static let foundAtOnce = 8
     private static let foundKept = 30
@@ -29,9 +30,15 @@ final class ChannelFeed {
     private let backend: AgentBackend
     private let kittens: () -> [Kitten]
     private let gap: Duration
+    private let now: () -> Date
 
     private var threads: [AgentThread] = []
     private var transcripts: [String: [Exchange]] = [:]
+    private var runs: [String: [RunWork]] = [:]
+    private var workStamps: [String: Date] = [:]
+    private var readingWork: Set<String> = []
+    private var listedAt: Date?
+    private var steady = SteadyLines()
     private var readStamps: [String: Date] = [:]
     private var record = WorkRecord()
     private var unreadNew: Set<String> = []
@@ -59,10 +66,11 @@ final class ChannelFeed {
 
     let pictures: PictureShelf
 
-    init(backend: AgentBackend, kittens: @escaping () -> [Kitten], gap: Duration = .seconds(3), web: @escaping @Sendable (URL) async -> Data? = { await WebPicture.fetch($0) }) {
+    init(backend: AgentBackend, kittens: @escaping () -> [Kitten], gap: Duration = .seconds(3), now: @escaping () -> Date = Date.init, web: @escaping @Sendable (URL) async -> Data? = { await WebPicture.fetch($0) }) {
         self.backend = backend
         self.kittens = kittens
         self.gap = gap
+        self.now = now
         pictures = PictureShelf(backend: backend, web: web)
         pictures.onChange = { [weak self] in self?.refresh() }
     }
@@ -78,6 +86,7 @@ final class ChannelFeed {
         if !isOpen {
             isOpen = true
             isDirty = true
+            steady = SteadyLines()
             if !hasRead { self.threads = threads }
             nap?.cancel()
             run()
@@ -177,8 +186,8 @@ final class ChannelFeed {
                 .filter { self.transcripts[$0.id] == nil && shows($0) }
                 .prefix(Self.foundAtOnce))
             self.found = Array((self.found.filter { id in !new.contains { $0.id == id } } + new.map(\.id)).suffix(Self.foundKept))
-            _ = await self.read(new) { thread, exchanges in
-                if let exchanges { self.keep(exchanges, of: thread) }
+            _ = await self.read(new) { thread, transcript in
+                if let transcript { self.keep(transcript, of: thread) }
             }
             guard !Task.isCancelled else { return }
             self.searching = nil
@@ -244,6 +253,8 @@ final class ChannelFeed {
             isDirty = false
             quiet = 0
             await pass()
+        } else if isOpen, steady.isHoldingOneBack {
+            publish()
         }
         quiet += 1
         guard isOpen else {
@@ -260,6 +271,7 @@ final class ChannelFeed {
             publish()
             return
         }
+        listedAt = now()
         record = await readRecord(listed)
 
         let owners = KittenBoard.Owners(kittens())
@@ -283,16 +295,20 @@ final class ChannelFeed {
             .sorted { (onScreen($0) ? 0 : 1, $1.updatedAt) < (onScreen($1) ? 0 : 1, $0.updatedAt) }
 
         let wanted = Set(owned.map(\.id))
+        let onlyInActivity = listed.filter { !wanted.contains($0.id) && isShownWorking($0.id) }
         transcripts = transcripts.filter { wanted.contains($0.key) }
+        let rows = Set(onlyInActivity.map(\.id))
+        runs = runs.filter { wanted.contains($0.key) || rows.contains($0.key) }
+        workStamps = workStamps.filter { rows.contains($0.key) }
         readStamps = readStamps.filter { wanted.contains($0.key) }
         threads = listed
         unreadNew = Set(moved.map(\.id)).subtracting(transcripts.keys)
         cantReachT3 = false
 
         var lastShown = Date()
-        let read = await read(moved) { thread, exchanges in
+        let read = await read(moved) { thread, transcript in
             unreadNew.remove(thread.id)
-            if let exchanges { keep(exchanges, of: thread) }
+            if let transcript { keep(transcript, of: thread) }
             if Date().timeIntervalSince(lastShown) >= Self.showEvery {
                 lastShown = Date()
                 publish()
@@ -307,12 +323,42 @@ final class ChannelFeed {
         couldntRead = Set(moved.map(\.id)).subtracting(transcripts.keys)
         if unreadable > 0 { isDirty = true }
         publish()
+        readWork(of: onlyInActivity.filter { workStamps[$0.id] != $0.updatedAt && !readingWork.contains($0.id) })
     }
 
-    private func keep(_ exchanges: [Exchange], of thread: AgentThread) {
+    private func isShownWorking(_ thread: String) -> Bool {
+        if case .working? = published?.waitingOn[thread] { true } else { false }
+    }
+
+    private func readWork(of threads: [AgentThread]) {
+        for thread in threads.prefix(max(Self.readsAtOnce - readingWork.count, 0)) {
+            readingWork.insert(thread.id)
+            Task { [weak self, backend] in
+                let transcript = await backend.transcript(threadID: thread.id)
+                self?.readWork(transcript, of: thread)
+            }
+        }
+    }
+
+    private func readWork(_ transcript: ThreadTranscript?, of thread: AgentThread) {
+        readingWork.remove(thread.id)
+        guard let transcript, readStamps[thread.id] == nil else { return }
+        runs[thread.id] = transcript.runs.last.map { [$0] }
+        workStamps[thread.id] = thread.updatedAt
+        refresh()
+    }
+
+    private func knowsWhatItsOn(_ thread: AgentThread) -> Bool {
+        guard let listedAt, let read = readStamps[thread.id] ?? workStamps[thread.id] else { return false }
+        return now().timeIntervalSince(listedAt) < Self.workIsOldAfter && thread.updatedAt.timeIntervalSince(read) < Self.workIsOldAfter
+    }
+
+    private func keep(_ transcript: ThreadTranscript, of thread: AgentThread) {
+        let exchanges = transcript.exchanges
         transcripts[thread.id] = exchanges.count > ChannelBook.keptExchanges
             ? Array(exchanges.prefix(1) + exchanges.suffix(ChannelBook.keptExchanges - 1))
             : exchanges
+        runs[thread.id] = transcript.runs.isEmpty ? nil : transcript.runs.suffix(ChannelBook.keptExchanges)
         readStamps[thread.id] = thread.updatedAt
     }
 
@@ -335,21 +381,21 @@ final class ChannelFeed {
         return { $0.id == open || place($0) }
     }
 
-    private func read(_ threads: [AgentThread], landed: (AgentThread, [Exchange]?) -> Void) async -> Int {
+    private func read(_ threads: [AgentThread], landed: (AgentThread, ThreadTranscript?) -> Void) async -> Int {
         let backend = backend
         let atOnce = isOpen ? Self.readsAtOnce : 1
-        return await withTaskGroup(of: (AgentThread, [Exchange]?).self) { group in
+        return await withTaskGroup(of: (AgentThread, ThreadTranscript?).self) { group in
             var waiting = threads.makeIterator()
             func readNext() {
                 guard !Task.isCancelled, let thread = waiting.next() else { return }
-                group.addTask { (thread, await backend.exchanges(threadID: thread.id)) }
+                group.addTask { (thread, await backend.transcript(threadID: thread.id)) }
             }
             for _ in 0..<atOnce { readNext() }
 
             var read = 0
-            while let (thread, exchanges) = await group.next() {
-                if exchanges != nil { read += 1 }
-                landed(thread, exchanges)
+            while let (thread, transcript) = await group.next() {
+                if transcript != nil { read += 1 }
+                landed(thread, transcript)
                 readNext()
             }
             return read
@@ -390,6 +436,8 @@ final class ChannelFeed {
         self.gathering = gathering
         var book = ChannelBook.build(
             gathering,
+            runs: runs,
+            knowsWhatItsOn: knowsWhatItsOn,
             isReading: !hasRead,
             unreadable: unreadable,
             cantReachT3: cantReachT3,
@@ -403,8 +451,10 @@ final class ChannelFeed {
             alsoSent: alsoSent(),
             olderPages: olderPages,
             loadingOlder: loadingOlder,
-            searchingT3: searching?.words
+            searchingT3: searching?.words,
+            now: now()
         )
+        steady.hold(&book.waitingOn, now: now())
         pictures.fill(&book)
         return book
     }
