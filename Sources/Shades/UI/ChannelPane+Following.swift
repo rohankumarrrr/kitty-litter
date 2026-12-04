@@ -43,7 +43,7 @@ extension ChannelPane {
             return
         }
         let title = CatWords.jumpToNew(line.count)
-        let button = jump ?? QuietButton(title, style: .filled) { [weak self] in self?.jumpToNew() }
+        let button = jump ?? QuietButton(title, style: .filled, size: .small) { [weak self] in self?.jumpToNew() }
         button.retitle(title)
         button.frame.origin = NSPoint(x: ((bounds.width - button.frame.width) / 2).rounded(), y: ChannelHeader.height + Opal.Space.small)
         guard jump == nil else { return }

@@ -11,7 +11,7 @@ final class CardRowView: ChannelRowView {
 
     private static let pad = Opal.Space.small
     private static var wordsTop: CGFloat { pad + TypeRole.name.line + Opal.Space.hair }
-    private static let buttonHeight: CGFloat = 26
+    private static let buttonHeight = QuietButton.Size.small.height
 
     let buttons: [QuietButton]
     private let look: ChannelSpeakerLook
@@ -33,7 +33,7 @@ final class CardRowView: ChannelRowView {
         self.answer = answered.map(ChannelTextBlock.init)
         self.footer = footer
         self.buttons = buttons.map { button in
-            let view = QuietButton(button.title, style: button.isWayOut ? .text : button.isPicked == true ? .filled : .plain, onPress: button.action)
+            let view = QuietButton(button.title, style: button.isWayOut ? .text : button.isPicked == true ? .filled : .plain, size: .small, onPress: button.action)
             view.isArmed = button.isArmed
             if let picked = button.isPicked {
                 view.setAccessibilityRole(.checkBox)

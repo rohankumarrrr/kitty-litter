@@ -156,12 +156,18 @@ final class QuietControlsTests: XCTestCase {
         XCTAssertEqual(ChannelImages.png(of: button), plain, "no ring once the window gives up the keyboard")
     }
 
-    func testPressingAPlainButtonShowsMoreThanHoveringOverIt() throws {
-        let button = QuietButton("Theme ▾", style: .plain)
+    func testPressingAButtonGivesWithoutChangingColour() throws {
+        let button = QuietButton("Theme", style: .plain)
         button.mouseEntered(with: mouseEntered)
         let hovering = try XCTUnwrap(ChannelImages.png(of: button))
         button.mouseDown(with: mouseDown)
-        XCTAssertNotEqual(ChannelImages.png(of: button), hovering)
+        XCTAssertEqual(ChannelImages.png(of: button), hovering, "no colour changes while held")
+        XCTAssertEqual(Double(button.layer?.transform.m11 ?? 0), 0.97, accuracy: 0.001)
+
+        let opener = QuietButton("Theme ▾", style: .plain)
+        opener.opensMenu = true
+        opener.mouseDown(with: mouseDown)
+        XCTAssertEqual(Double(opener.layer?.transform.m11 ?? 0), 1, accuracy: 0.001, "a button that opens a menu doesn't give")
     }
 
     func testCopyPressedTwiceQuicklyStillGoesBackToCopy() throws {

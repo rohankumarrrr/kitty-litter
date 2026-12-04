@@ -371,8 +371,8 @@ An icon's name, above it, after half a second of hovering: body for its fill and
 
 ### Menu and popover
 
-- `raised` with a `fieldEdge` line, a `card` corner, 4 inside and the `menu` shadow, 4 from what opened it.
-- A row is 28 tall in `body` in a `control` corner, 6 at its sides, a `standard` icon and 6. The picked one is `controlHover` at once. What deletes is `errorText` on `errorSurface`. A tick sits at the right, and a shortcut is there in `keys`.
+- `raised` with a `fieldEdge` line, a `card` corner, 6 inside for a dropdown and 4 for a context menu, and the `menu` shadow, 4 from what opened it.
+- A dropdown row is 32 tall in `body` in a `control` corner, 8 at its sides, a `standard` icon and 8; a context menu row is 28 tall with 6 at its sides and 6 after the icon. The picked one is `controlHover` at once. What deletes is `errorText` on `errorSurface`. A tick sits at the right, and a shortcut is there in `keys`.
 - Groups have a `label` and a line between them. A menu under a row opens beside it, its first row level.
 - The arrow keys move, a letter goes to the next row that starts with it, Return and Space pick, Escape closes, and Home and End go to the ends.
 - **A popover** is the same surface, 288 wide and 10 inside, for a little more than a list.
@@ -388,7 +388,7 @@ One line across the top of the page for what's true of the whole app, such as T3
 
 ### Empty state
 
-Where the rows would be: a 1-point dashed line in a `group` corner, 24 inside, centred, a 32 tile with a `standard` icon, what's missing in `name`, one sentence on how the first one arrives in secondary, and an `outlined` button if there's something to press.
+Where the rows would be: a 1-point dashed line in a `card` corner, 24 inside, centred, a 32 tile in a `group` corner with a `standard` icon, what's missing in `name`, one sentence on how the first one arrives in secondary, and an `outlined` button if there's something to press.
 
 ### Rows and cards
 
@@ -494,7 +494,6 @@ Where an app you use every day has a settled way of doing something, do it that 
 
 The window is being rebuilt to this page a piece at a time, and each piece looks right on its own. Until its piece lands, a place keeps its own layout on these scales:
 
-- Buttons, switches, segmented controls and fields still have their capsule shapes, and a menu, a tooltip and a dialog are still the system's or a plain sheet.
 - A menu and a pane don't move yet, a list's rows don't come in one by one, and a conversation's newest rows are there when you open it.
 - A kitten's message is still a lit bubble, beside its cat, with a time over it.
 - The sidebar is one list, a kitten's threads are in its channel, and a thread opens beside it.
@@ -508,10 +507,16 @@ A change that finishes one of these takes its line out.
 - `Sources/Shades/UI/OpalScale.swift`: `Opal.Space`, `Opal.Corner`, `Opal.Lift` and `Opal.line`, and the two ways to make a rounded shape.
 - `Sources/Shades/UI/TypeRole.swift`: every type role. `TypeRole.body.words(text, color)` makes words, `.line([…])` puts several roles on one line, and `textView.set(.said, color)` sets a box.
 - `Sources/Shades/UI/Icon.swift`: the icon sizes, and drawing an SF Symbol in one.
-- `Sources/Shades/UI/OpalLight.swift`: the drawing helpers: `surface`, `floating`, `card`, `tile`, `rim` and `rimLine`, `meter`, `field`.
+- `Sources/Shades/UI/OpalLight.swift`: the drawing helpers: `surface`, `dashedSurface`, `floating`, `card`, `tile`, `rim` and `rimLine`, `meter`, `field`, `drawFocus` and `rowFocus`.
 - `Sources/Shades/UI/MessagesInk.swift`: the colour roles views draw with, such as `paper`, `text`, `soft` and `link`, mapped onto Opal's tokens.
-- `Sources/Shades/UI/QuietButton.swift` and `QuietPanel.swift`: the buttons, the focus ring, and the floating panels.
-- `Sources/Shades/UI/SettingsControls.swift`: Settings' underlined tab, segmented control, switch and field.
+- `Sources/Shades/UI/QuietButton.swift` and `QuietPanel.swift`: `QuietButton` (all five styles and eight sizes), `QuietFocus` (outer 3-point focus band and row ring), and the floating panels.
+- `Sources/Shades/UI/SettingsControls.swift`: `SettingsTab`, `QuietSegments`, `QuietSwitch`, `QuietCheckbox`, `OpalField`, `OpalFieldGroup` and `OpalSearchField`.
+- `Sources/Shades/UI/OpalBadge.swift`: `OpalBadge`, `OpalCount` and `OpalDot`.
+- `Sources/Shades/UI/OpalTooltip.swift`: `OpalTooltipView` and `OpalTooltip` (500 ms first hover, 400 ms instant neighbour window).
+- `Sources/Shades/UI/OpalMenu.swift`: `OpalMenu`, `OpalMenuView` (dropdown and context densities, submenus, keyboard navigation), `OpalSelect` and `OpalPopover`.
+- `Sources/Shades/UI/OpalDialog.swift`: `OpalDialogCard` and `OpalDialog`.
+- `Sources/Shades/UI/OpalBanner.swift`: `OpalBanner` and `OpalEmptyState`.
+- `Sources/Shades/UI/OpalRows.swift`: `OpalSectionLabel`, `OpalFlatRow`, `OpalBoardRow`, `OpalBoard` and `OpalCard`.
 - `Sources/Shades/UI/Motion.swift`: the times and curves, as `Motion.Time`. `Motion.change(layer, .change, .fill(color))` eases a layer's opacity, fill, edge, shape or position from wherever it is, `Motion.fade` does a window, and `Motion.give` is a button's give. `Motion.during(event)` is how a window says a key is the cause, so nothing else has to ask, and Reduce Motion is in here too.
 - `Sources/Shades/UI/Entrance.swift`: `Motion.show`, `hide` and `remove` with an entrance: `.menu(from:)`, `.dialog`, `.arriving`, `.listed`, `.popping`, `.sheet` or `.appearing`, a plain fade. `Motion.list` brings rows in one after another.
 - `Sources/Shades/UI/MotionLoop.swift`: anything that repeats. It runs only while it's wanted, its window can be seen and Reduce Motion is off.
@@ -520,6 +525,7 @@ A change that finishes one of these takes its line out.
 - `Sources/Shades/Demo/OpalSections.swift`: the design sheet. A new section is one more `OpalSheet.Section` in `all(jackets:)`.
 - `Tests/RepoChecks/OpalRoleTests.swift`: fails on a colour or text size drawn outside Opal's own files: a hex, an `NSColor` of its own, a literal `ofSize:`, or a hex on the phone page outside its roles. What's left is counted file by file, and can only go down.
 - `Tests/RepoChecks/OpalScaleTests.swift`: the same for a text style, a corner, a shadow, an icon, a space, a time and a curve picked by hand, and says which token to use instead.
+- `Tests/ShadesTests/OpalControlsTests.swift`: hit-test click, keyboard and state tests for every control.
 - `Tests/ShadesTests/MotionTests.swift`: fails if something reversed jumps, if what you closed still takes a click, if a key animates what it opened, or if a loop runs where nobody can see it.
 - `Tests/ShadesTests/TypeRoleTests.swift`: fails if a role's words don't fill its line or sit off its middle, at any text size or in any face.
 - `Tests/ShadesTests/SelectionTests.swift`: fails on selected words under 4.5:1 or hard to see on any surface, and on a selection drawn differently without the keyboard.

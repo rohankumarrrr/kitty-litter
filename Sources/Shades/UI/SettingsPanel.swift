@@ -397,7 +397,7 @@ final class SettingsPanel: NSObject, NSWindowDelegate {
     }
 
     private func menuButton(_ title: String, onPress: @escaping (NSView) -> Void) -> QuietButton {
-        let button = QuietButton(title, style: .plain)
+        let button = QuietButton(title, style: .plain, size: .small)
         button.showsChevrons = true
         button.widthAnchor.constraint(equalToConstant: min(button.frame.width, Self.contentWidth * 0.65)).isActive = true
         button.heightAnchor.constraint(equalToConstant: button.frame.height).isActive = true
@@ -411,7 +411,7 @@ final class SettingsPanel: NSObject, NSWindowDelegate {
     }
 
     private func plainButton(_ title: String, style: QuietButton.Style, onPress: @escaping () -> Void) -> QuietButton {
-        let button = QuietButton(title, style: style, onPress: onPress)
+        let button = QuietButton(title, style: style, size: .small, onPress: onPress)
         button.widthAnchor.constraint(equalToConstant: min(button.frame.width, Self.contentWidth)).isActive = true
         button.heightAnchor.constraint(equalToConstant: button.frame.height).isActive = true
         return button

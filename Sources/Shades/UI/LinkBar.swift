@@ -11,8 +11,8 @@ final class LinkBar: QuietView {
     var onCancel: (() -> Void)?
     private(set) var link: URL?
     private(set) var isPicture = false
-    let open = QuietButton(CatWords.openLink, style: .filled)
-    let cancel = QuietButton("Cancel", style: .text)
+    let open = QuietButton(CatWords.openLink, style: .filled, size: .small)
+    let cancel = QuietButton("Cancel", style: .text, size: .small)
 
     override init(frame: NSRect) {
         super.init(frame: frame)

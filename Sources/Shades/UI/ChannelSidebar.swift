@@ -46,10 +46,10 @@ final class ChannelSidebar: QuietView {
     var onSettings: (() -> Void)?
     var onDoNotDisturb: (() -> Void)?
     private(set) var rows: [ChannelSidebarRow] = []
-    let shortcutsButton = QuietButton(CatWords.shortcutsButton, style: .text)
-    let settingsButton = QuietButton(CatWords.settingsButton, style: .text)
-    let quietButton = QuietButton(CatWords.doNotDisturb, style: .text)
-    let quietOnButton = QuietButton(CatWords.doNotDisturbOn, style: .plain)
+    let shortcutsButton = QuietButton(CatWords.shortcutsButton, style: .text, size: .small)
+    let settingsButton = QuietButton(CatWords.settingsButton, style: .text, size: .small)
+    let quietButton = QuietButton(CatWords.doNotDisturb, style: .text, size: .small)
+    let quietOnButton = QuietButton(CatWords.doNotDisturbOn, style: .plain, size: .small)
 
     var focus: String? {
         didSet {

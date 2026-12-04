@@ -4,7 +4,7 @@ final class OlderRowView: ChannelRowView {
     private let button: QuietButton
 
     init(isLoading: Bool, onPress: @escaping () -> Void) {
-        button = QuietButton(isLoading ? CatWords.loadingOlder : CatWords.loadOlder, style: .text, onPress: onPress)
+        button = QuietButton(isLoading ? CatWords.loadingOlder : CatWords.loadOlder, style: .text, size: .small, onPress: onPress)
         button.isArmed = !isLoading
         super.init(frame: .zero)
         addSubview(button)

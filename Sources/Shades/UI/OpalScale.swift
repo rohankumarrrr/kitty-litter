@@ -45,9 +45,26 @@ extension Opal {
             view.wantsLayer = true
             view.shadow = shadow
         }
+
+        @MainActor
+        func raise(_ layer: CALayer, flipped: Bool = true) {
+            layer.shadowColor = Ink.hex(Opal.black).cgColor
+            layer.shadowOpacity = Float(parts.alpha)
+            layer.shadowRadius = parts.blur / 2
+            layer.shadowOffset = CGSize(width: 0, height: flipped ? parts.down : -parts.down)
+        }
     }
 
     static let line: CGFloat = 1
+
+    static func round(_ layer: CALayer, _ corner: Corner) {
+        layer.cornerRadius = corner.rawValue
+        layer.cornerCurve = .continuous
+    }
+
+    static func roundCapsule(_ layer: CALayer, height: CGFloat) {
+        layer.cornerRadius = height / 2
+    }
 }
 
 extension NSBezierPath {

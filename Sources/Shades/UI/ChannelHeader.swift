@@ -109,7 +109,7 @@ final class ChannelHeader: QuietView {
         buttons.forEach { $0.removeFromSuperview() }
         var edge = bounds.width - ChannelRowView.margin + Opal.Space.snug
         buttons = right.reversed().map { action in
-            let button = action.symbol.map { MessageToolbar.button(action.title, symbol: $0, onPress: action.run) } ?? QuietButton(action.title, style: .text, onPress: action.run)
+            let button = action.symbol.map { MessageToolbar.button(action.title, symbol: $0, onPress: action.run) } ?? QuietButton(action.title, style: .text, size: .small, onPress: action.run)
             button.opensMenu = action.opensMenu
             edge -= button.frame.width
             button.frame.origin = NSPoint(x: edge, y: ((Self.height - button.frame.height) / 2).rounded())

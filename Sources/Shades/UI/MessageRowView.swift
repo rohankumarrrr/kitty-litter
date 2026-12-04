@@ -266,7 +266,7 @@ final class MessageRowView: ChannelRowView {
             bottom = failureTop + failure.height
         }
         if onTryAgain != nil {
-            let tryAgain = tryAgain ?? QuietButton("Try again", style: .text) { [weak self] in self?.onTryAgain?() }
+            let tryAgain = tryAgain ?? QuietButton("Try again", style: .text, size: .small) { [weak self] in self?.onTryAgain?() }
             if tryAgain.superview == nil { addSubview(tryAgain) }
             self.tryAgain = tryAgain
             tryAgain.frame.origin = NSPoint(x: look.isYou ? bubble.maxX - tryAgain.frame.width + Opal.Space.small : bubble.minX - Opal.Space.small, y: bottom + Opal.Space.hair)
@@ -274,7 +274,7 @@ final class MessageRowView: ChannelRowView {
         }
         showMore?.isHidden = !isCut
         if isCut {
-            let showMore = showMore ?? QuietButton("Show more", style: .text) { [weak self] in self?.onShowMore?() }
+            let showMore = showMore ?? QuietButton("Show more", style: .text, size: .small) { [weak self] in self?.onShowMore?() }
             if showMore.superview == nil { addSubview(showMore) }
             self.showMore = showMore
             showMore.frame.origin = NSPoint(x: look.isYou ? bubble.maxX - showMore.frame.width + Opal.Space.small : bubble.minX - Opal.Space.small, y: bottom + Opal.Space.hair)
@@ -300,7 +300,7 @@ final class MessageRowView: ChannelRowView {
         guard !reactions.isEmpty else { return top }
         if reactionChips.isEmpty {
             reactionChips = reactions.map { reaction in
-                let chip = QuietButton(reaction.emoji, style: .plain) { [weak self] in self?.onReact?(reaction) }
+                let chip = QuietButton(reaction.emoji, style: .plain, size: .small) { [weak self] in self?.onReact?(reaction) }
                 chip.isArmed = onReact != nil
                 chip.setFrameSize(NSSize(width: chip.frame.width - Opal.Space.tight, height: Self.chipHeight))
                 addSubview(chip)
@@ -401,7 +401,7 @@ final class MessageRowView: ChannelRowView {
                 let scale = min(Self.pictureSide / picture.size.width, Self.pictureSide / picture.size.height)
                 size = several ? NSSize(width: Self.tileSide, height: Self.tileSide) : NSSize(width: floor(picture.size.width * scale), height: floor(picture.size.height * scale))
             } else if let link = file.source?.webAddress {
-                let button = webButtons[index] ?? QuietButton(file.couldntShow ? "\(file.name) · \(CatWords.couldntShow)" : "🖼 \(CatWords.pictureFrom(link.host ?? ""))") { [weak self] in
+                let button = webButtons[index] ?? QuietButton(file.couldntShow ? "\(file.name) · \(CatWords.couldntShow)" : "🖼 \(CatWords.pictureFrom(link.host ?? ""))", size: .small) { [weak self] in
                     self?.onShowPicture?(link)
                 }
                 if button.superview == nil { addSubview(button) }

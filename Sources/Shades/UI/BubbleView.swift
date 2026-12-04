@@ -229,7 +229,7 @@ final class BubbleView: BalloonView {
 
         @discardableResult
         func add(_ title: String, _ style: QuietButton.Style, _ action: BubbleAction) -> QuietButton {
-            let button = QuietButton(title, style: style) { [weak self] in self?.onAction?(action) }
+            let button = QuietButton(title, style: style, size: .small) { [weak self] in self?.onAction?(action) }
             buttons.append(button)
             addSubview(button)
             return button

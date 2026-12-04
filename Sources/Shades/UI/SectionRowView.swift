@@ -6,7 +6,7 @@ final class SectionRowView: ChannelRowView {
 
     init(title: String, onClear: (() -> Void)?) {
         self.title = title
-        clear = onClear.map { QuietButton("Clear", style: .text, onPress: $0) }
+        clear = onClear.map { QuietButton("Clear", style: .text, size: .small, onPress: $0) }
         super.init(frame: .zero)
         if let clear { addSubview(clear) }
         setAccessibilityElement(true)
