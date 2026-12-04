@@ -23,6 +23,7 @@ final class PhonePageTests: XCTestCase {
     }
 
     private var steveKey: String { PhonePlace.key(.channel(.of(steve))) }
+    private var pepperKey: String { PhonePlace.key(.channel(.of(pepper))) }
     private var threadKey: String { PhonePlace.key(.thread("a", in: .channel(.of(steve)))) }
 
     private func view(_ key: String, in book: ChannelBook) -> PhoneView {
@@ -42,6 +43,7 @@ final class PhonePageTests: XCTestCase {
         var refusing = false
         var acts: [PhoneAsk] = []
         var searches: [String] = []
+        var sends: [String] { acts.filter { $0.act == "send" }.map { "\($0.key ?? "") \($0.text ?? "")" } }
 
         init(_ book: ChannelBook) { self.book = book }
     }
@@ -208,6 +210,45 @@ final class PhonePageTests: XCTestCase {
         phone.send(text(starting), on: phone.streams[0])
         phone.settle()
         XCTAssertEqual(phone.read("document.getElementById('send').disabled") as? Bool, true, "a new thread that's still starting")
+    }
+
+    private func words(_ phone: PhoneScript) -> String {
+        phone.read("document.getElementById('words').value") as? String ?? ""
+    }
+
+    private func canSend(_ phone: PhoneScript) -> Bool {
+        phone.read("document.getElementById('send').disabled") as? Bool == false
+    }
+
+    private func go(_ key: String, _ phone: PhoneScript) {
+        phone.run("window.dispatchEvent(Object.assign(new Event('popstate'), { state: { key: '\(key)' } }))")
+        phone.settle()
+    }
+
+    func testWhatYouTypeForOneKittenNeverShowsInAnothersBoxOrGoesToIt() {
+        let mac = Mac(book())
+        let phone = open(steveKey, mac)
+        phone.type("The resume is wrong", into: "#words")
+        phone.tap("#back")
+        phone.tap("#rows .place", "Pepper")
+        XCTAssertEqual(phone.key, pepperKey)
+        XCTAssertEqual(words(phone), "", "Pepper's box is empty")
+        XCTAssertFalse(canSend(phone), "with nothing to send")
+        phone.type("How much is left?", into: "#words")
+        phone.tap("#send")
+        XCTAssertEqual(mac.sends, ["\(pepperKey) How much is left?"])
+        XCTAssertEqual(phone.errors, [])
+    }
+
+    func testNothingGoesToTheNextKittenWhileItsPageIsStillComing() {
+        let mac = Mac(book())
+        let phone = open(steveKey, mac)
+        phone.type("The resume is wrong", into: "#words")
+        let held = phone.mac
+        phone.mac = { $0.path == "/events" ? nil : held($0) }
+        go(pepperKey, phone)
+        XCTAssertEqual(words(phone), "", "the words went with the page they were typed on")
+        XCTAssertFalse(canSend(phone), "and there's nothing to press Send on until the page is here")
     }
 
     func testReactionsComeUpInASheetSoNothingOnThePageMoves() {
