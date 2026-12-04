@@ -288,6 +288,7 @@ final class AppController {
         channels.isCatsWork = { [weak self] in self?.isCatsWork($0) ?? false }
         channels.onPhone = { [weak self] in Set(self?.onPhone.keys ?? [:].keys) }
         channels.hasPhone = { [weak self] in self?.settings.phone == true }
+        channels.pinnedThreads = { [weak self] in self?.inbox.pinnedThreads ?? [] }
         channels.alsoSent = { [weak self] in Set(self?.inbox.alsoSent.keys ?? [:].keys) }
         channels.keepAlsoSent = { [weak self] in self?.keepAlsoSent($0) }
         channels.readRecord = { [weak self] in await self?.workRecord(of: $0) ?? WorkRecord() }

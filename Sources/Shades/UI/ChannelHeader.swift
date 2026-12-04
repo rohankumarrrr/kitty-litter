@@ -10,12 +10,37 @@ final class ChannelHeader: QuietView {
     var onOpen: (() -> Void)?
     var onNotifications: ((ChannelID, ChannelNotifications) -> Void)?
     var onBacklog: ((String) -> Void)?
+    var onShowSidebar: (() -> Void)?
+    var showsSidebarButton = false {
+        didSet {
+            guard showsSidebarButton != oldValue else { return }
+            sidebarButton.isHidden = !showsSidebarButton
+            needsLayout = true
+            needsDisplay = true
+        }
+    }
+    let sidebarButton: QuietButton = {
+        let button = QuietButton("", style: .quiet, size: .icon, leadingSymbol: "sidebar.leading")
+        button.setAccessibilityLabel("Show sidebar")
+        button.toolTip = "Show sidebar (⌘B)"
+        button.isHidden = true
+        return button
+    }()
     private let notificationsMenu = NotificationsMenu()
     var onPhone: (() -> Void)?
     private var title = ""
     private var subtitle: String?
     private var cat: ChannelSpeakerLook?
     private var buttons: [QuietButton] = []
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        sidebarButton.onPress = { [weak self] in self?.onShowSidebar?() }
+        addSubview(sidebarButton)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
     static func words(for place: ChannelPlace, in book: ChannelBook) -> (title: String, subtitle: String?) {
         switch place {
@@ -132,8 +157,22 @@ final class ChannelHeader: QuietView {
             .map(\.maxX).max()
     }
 
+    private var leadingMargin: CGFloat {
+        windowButtonsEnd.map { max($0 + Opal.Space.medium, ChannelRowView.margin) } ?? ChannelRowView.margin
+    }
+
+    override func layout() {
+        super.layout()
+        if showsSidebarButton {
+            sidebarButton.frame.origin = NSPoint(
+                x: max(leadingMargin - Opal.Space.tight, Opal.Space.small),
+                y: ((bounds.height - sidebarButton.frame.height) / 2).rounded()
+            )
+        }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
-        var left = windowButtonsEnd.map { max($0 + Opal.Space.medium, ChannelRowView.margin) } ?? ChannelRowView.margin
+        var left = showsSidebarButton ? sidebarButton.frame.maxX + Opal.Space.small : leadingMargin
         if let cat {
             let tile = NSRect(x: left, y: ((Self.height - Self.tileSide) / 2).rounded(), width: Self.tileSide, height: Self.tileSide)
             Opal.tile(in: tile, light: cat.jacket.map(Opal.Light.of) ?? .shades)
@@ -152,6 +191,6 @@ final class ChannelHeader: QuietView {
         }
 
         MessagesInk.line.setFill()
-        NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1).fill()
+        NSRect(x: 0, y: bounds.height - Opal.line, width: bounds.width, height: Opal.line).fill()
     }
 }

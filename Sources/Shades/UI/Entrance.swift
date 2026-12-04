@@ -16,6 +16,7 @@ extension Motion {
         static let opening = Entrance(time: .opening, below: 6)
         static let popping = Entrance(time: .arrive, scale: 0.95, below: 8, slidesAway: true)
         static let sheet = Entrance(time: .sheet, beside: 40, slidesAway: true)
+        static let leftSheet = Entrance(time: .sheet, beside: -40, slidesAway: true)
         static func menu(from pivot: NSPoint, opensUp: Bool = false) -> Entrance {
             Entrance(time: .open, scale: 0.95, below: opensUp ? 8 : -8, pivot: pivot)
         }

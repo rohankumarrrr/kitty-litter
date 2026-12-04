@@ -11,9 +11,14 @@ enum MessagesAction: Equatable {
     case inbox(InboxAction)
     case seen(ChannelSelection, keepingUnread: Set<String> = [])
     case markUnread(String, from: String)
+    case markThreadUnread(String)
     case markRead([String])
+    case togglePin(String)
     case tryAgain(String)
     case doNotDisturb
+    case lockdown(Kitten)
+    case lockdownNewThread
+    case lockdownOff
     case older(ChannelID)
     case notifications(ChannelID, ChannelNotifications)
     case react(String, Reaction)
@@ -100,7 +105,7 @@ extension AppController {
 
     var waiting: Waiting {
         let owners = KittenBoard.Owners(loadKittens())
-        var waiting = Waiting(approvals: approvals.pending, reports: inbox.entries, away: away, doNotDisturb: settings.doNotDisturb)
+        var waiting = Waiting(approvals: approvals.pending, reports: inbox.entries, away: away, doNotDisturb: settings.doNotDisturb, lockdown: settings.lockdown)
         waiting.notifications = settings.channelNotifications
         waiting.phone = settings.phone
         waiting.shadesWork = watch.rows(at: now()).filter { !hiddenThreads.contains($0.id) && owners.of($0) == nil }
@@ -140,6 +145,12 @@ extension AppController {
             inboxAction(action)
         case .doNotDisturb:
             doNotDisturbPressed()
+        case .lockdown(let kitten):
+            lockdownPicked(kitten)
+        case .lockdownNewThread:
+            lockdownNewThread()
+        case .lockdownOff:
+            lockdownOff()
         case .seen(let selection, let kept):
             if selection.place == .activity, !away.isEmpty { awaySeen = true }
             channels.lookingAt = selection
@@ -150,6 +161,19 @@ extension AppController {
             markRead(threads.compactMap(channels.listed))
         case .markUnread(let thread, let message):
             inbox.markUnread(thread, from: message, of: channels.messages(in: thread).map(\.id))
+            keepInbox()
+            channels.refresh()
+        case .markThreadUnread(let thread):
+            let ids = channels.messages(in: thread).map(\.id)
+            if let last = ids.last {
+                inbox.markUnread(thread, from: last, of: ids)
+            } else {
+                inbox.markThreadUnread(thread)
+            }
+            keepInbox()
+            channels.refresh()
+        case .togglePin(let thread):
+            inbox.togglePin(thread, at: now())
             keepInbox()
             channels.refresh()
         case .tryAgain(let id):

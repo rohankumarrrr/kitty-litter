@@ -77,17 +77,32 @@ final class PressMarkReadTests: XCTestCase {
         _ = action?.handler?()
     }
 
+    private func chooseOpalMenu(_ title: String, in menu: OpalMenuView, file: StaticString = #filePath, line: UInt = #line) throws {
+        let index = try XCTUnwrap(menu.entries.firstIndex {
+            if case .action(let action) = $0 { return action.title == title }
+            return false
+        }, "\(title) is in menu", file: file, line: line)
+        let rect = menu.rowFrames[index]
+        try Press.click(menu, at: NSPoint(x: rect.midX, y: rect.midY), file: file, line: line)
+    }
+
     func testRightClickingAChannelInTheSidebarMarksItOrEverythingRead() throws {
         let (_, view, sent) = messages(book(unread: ["a", "b", "p"]), at: .channel(.of(pepper)))
-        let row = try XCTUnwrap(view.sidebar.row(for: .channel(.of(steve))))
-        XCTAssertEqual(row.item.unread, 2)
+        let row = try XCTUnwrap(view.kittensPanel.kittenButton(for: .of(steve)))
+        XCTAssertEqual(row.unread, 2)
         XCTAssertTrue(row.accessibilityLabel()?.contains("2 unread") == true, "it says how much is new without opening it")
 
-        let menu = try rightClick(row)
-        XCTAssertEqual(menu.items.map(\.title), [CatWords.markRead, CatWords.markAllRead])
-        choose(CatWords.markRead, in: menu)
+        let menu = row.openContextMenu(at: NSPoint(x: 40, y: 40), in: view)
+        let titles = menu.entries.compactMap { entry -> String? in
+            if case .action(let action) = entry { return action.title }
+            return nil
+        }
+        XCTAssertEqual(titles, [CatWords.newThread, CatWords.markRead, CatWords.markAllRead])
+        try chooseOpalMenu(CatWords.markRead, in: menu)
         XCTAssertEqual(sent(), [.markRead(["a", "b"])])
-        choose(CatWords.markAllRead, in: menu)
+
+        let menu2 = row.openContextMenu(at: NSPoint(x: 40, y: 40), in: view)
+        try chooseOpalMenu(CatWords.markAllRead, in: menu2)
         XCTAssertEqual(sent().last, .markRead(["a", "b", "p"]))
 
         voiceOver(CatWords.markRead, on: row)
@@ -96,15 +111,27 @@ final class PressMarkReadTests: XCTestCase {
 
     func testAChannelWithNothingNewOffersOnlyMarkAllAsRead() throws {
         let (_, view, sent) = messages(book(unread: ["a"]), at: .channel(.of(steve)))
-        let pepperRow = try XCTUnwrap(view.sidebar.row(for: .channel(.of(pepper))))
-        XCTAssertEqual(pepperRow.item.unread, 0)
-        XCTAssertEqual(try rightClick(pepperRow).items.map(\.title), [CatWords.markAllRead])
+        let pepperRow = try XCTUnwrap(view.kittensPanel.kittenButton(for: .of(pepper)))
+        XCTAssertEqual(pepperRow.unread, 0)
+        let menu = pepperRow.openContextMenu(at: NSPoint(x: 40, y: 40), in: view)
+        let titles = menu.entries.compactMap { entry -> String? in
+            if case .action(let action) = entry { return action.title }
+            return nil
+        }
+        XCTAssertEqual(titles, [CatWords.newThread, CatWords.markAllRead])
+        menu.dismiss()
         voiceOver(CatWords.markAllRead, on: pepperRow)
         XCTAssertEqual(sent(), [.markRead(["a"])])
 
         let (_, readView, _) = messages(book(unread: []), at: .channel(.of(steve)))
-        let quiet = try XCTUnwrap(readView.sidebar.row(for: .channel(.of(steve))))
-        XCTAssertNil(quiet.menu(for: try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))), "nothing to mark, so no menu")
+        let quiet = try XCTUnwrap(readView.kittensPanel.kittenButton(for: .of(steve)))
+        let quietMenu = quiet.openContextMenu(at: NSPoint(x: 40, y: 40), in: readView)
+        let quietTitles = quietMenu.entries.compactMap { entry -> String? in
+            if case .action(let action) = entry { return action.title }
+            return nil
+        }
+        XCTAssertEqual(quietTitles, [CatWords.newThread], "nothing to mark read")
+        quietMenu.dismiss()
     }
 
     func testShiftEscapeMarksEverythingRead() throws {

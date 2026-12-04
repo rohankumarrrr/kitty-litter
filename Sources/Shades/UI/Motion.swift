@@ -98,6 +98,19 @@ enum Motion {
         }, completionHandler: { MainActor.assumeIsolated(done) })
     }
 
+    static func layout(_ time: Time, _ work: () -> Void, then done: @escaping () -> Void = {}) {
+        guard !isReduced, !isThere(time) else {
+            work()
+            return done()
+        }
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = time.seconds
+            context.timingFunction = time.curve
+            context.allowsImplicitAnimation = true
+            work()
+        }, completionHandler: { MainActor.assumeIsolated(done) })
+    }
+
     private static func set(_ change: Change, on layer: CALayer) {
         if change.key == "opacity", let view = layer.delegate as? NSView, let alpha = change.value as? NSNumber {
             let target = CGFloat(truncating: alpha)

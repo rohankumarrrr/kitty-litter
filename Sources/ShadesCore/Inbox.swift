@@ -92,13 +92,14 @@ public struct Inbox: Codable, Equatable, Sendable {
     private var upward: [String: PassedUp]?
     private var readingsAreChecked: Bool?
     private var toServer: SentToServer?
+    private var pinned: [String: Date]?
     public private(set) var yourThreadsSince: Date?
     public var record = WaitingRecord()
     private var appWrites: [String: [Date]] = [:]
 
     private enum CodingKeys: String, CodingKey {
         case entries, since, handled, read, readTo, markedUnread, corrections, general, withShades, answeredInGeneral
-        case alsoShownInGeneral, missed, alsoShown, shownOnPhone, reacted, forYou, requests, upward, readingsAreChecked, toServer, yourThreadsSince
+        case alsoShownInGeneral, missed, alsoShown, shownOnPhone, reacted, forYou, requests, upward, readingsAreChecked, toServer, pinned, yourThreadsSince
     }
 
     public static let placesKept = 300
@@ -538,6 +539,24 @@ public struct Inbox: Codable, Equatable, Sendable {
             }
         }
         return changed
+    }
+
+    public var pinnedThreads: Set<String> { Set((pinned ?? [:]).keys) }
+
+    public mutating func togglePin(_ threadID: String, at date: Date) {
+        var current = pinned ?? [:]
+        if current[threadID] != nil {
+            current[threadID] = nil
+        } else {
+            current[threadID] = date
+        }
+        pinned = current.isEmpty ? nil : Self.newest(current)
+    }
+
+    public mutating func markThreadUnread(_ threadID: String) {
+        read?[threadID] = nil
+        readTo?[threadID] = nil
+        markedUnread = (markedUnread ?? []).union([threadID])
     }
 
     public mutating func markUnread(_ threadID: String, from message: String, of messages: [String]) {

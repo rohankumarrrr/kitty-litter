@@ -625,6 +625,8 @@ final class OpalSearchField: QuietView, NSTextFieldDelegate {
     static let height = OpalField.height
 
     let input = NSTextField(frame: .zero)
+    let corner: Opal.Corner
+    let surfaceFill: NSColor
     var shortcut: String? { didSet { needsLayout = true; needsDisplay = true } }
     var onChange: ((String) -> Void)?
     var onSubmit: ((String) -> Void)?
@@ -639,8 +641,10 @@ final class OpalSearchField: QuietView, NSTextFieldDelegate {
 
     private let focusRing = QuietFocus.Ring()
 
-    init(placeholder: String = "Search", shortcut: String? = nil) {
+    init(placeholder: String = "Search", shortcut: String? = nil, corner: Opal.Corner = .control, surfaceFill: NSColor = Ink.hex(Opal.raised)) {
         self.shortcut = shortcut
+        self.corner = corner
+        self.surfaceFill = surfaceFill
         super.init(frame: NSRect(x: 0, y: 0, width: Opal.Space.block * 8, height: Self.height))
         wantsLayer = true
         clipsToBounds = false
@@ -670,7 +674,7 @@ final class OpalSearchField: QuietView, NSTextFieldDelegate {
     private var isEditing: Bool { forcedFocus || (input.currentEditor() != nil && window?.isKeyWindow == true) }
 
     private func updateRing() {
-        focusRing.update(on: self, rect: bounds, corner: .control, shown: isEditing, animated: false)
+        focusRing.update(on: self, rect: bounds, corner: corner, shown: isEditing, animated: false)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -688,7 +692,7 @@ final class OpalSearchField: QuietView, NSTextFieldDelegate {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        Opal.surface(bounds, .control, fill: Ink.hex(Opal.raised), edge: isEditing ? Ink.hex(Opal.violet) : Ink.hex(Opal.fieldEdge))
+        Opal.surface(bounds, corner, fill: surfaceFill, edge: isEditing ? Ink.hex(Opal.violet) : Ink.hex(Opal.fieldEdge))
         Icon.standard.draw("magnifyingglass", MessagesInk.soft, in: NSRect(x: Opal.Space.small, y: (bounds.height - Icon.standard.rawValue) / 2, width: Icon.standard.rawValue, height: Icon.standard.rawValue))
         if let shortcut, input.stringValue.isEmpty {
             let words = TypeRole.keys.words(shortcut, MessagesInk.soft)

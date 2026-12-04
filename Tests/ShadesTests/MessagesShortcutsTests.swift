@@ -311,7 +311,7 @@ final class MessagesShortcutsTests: XCTestCase {
         XCTAssertEqual(closed, 1)
 
         XCTAssertTrue(view.cheatsheet.isHidden)
-        XCTAssertTrue(view.sidebar.shortcutsButton.accessibilityPerformPress())
+        view.strip.onShortcuts?()
         XCTAssertFalse(view.cheatsheet.isHidden)
         let listed = view.cheatsheet.accessibilityLabel() ?? ""
         for keys in ["⌘⇧[", "⌥↑", "⌥⇧↑", "⌘[", "⌘1", "⌘K", "Esc", "⌘⇧T", "⌘⇧M", "⌘B", "⌘N", "⌘W", "⌘/"] {
