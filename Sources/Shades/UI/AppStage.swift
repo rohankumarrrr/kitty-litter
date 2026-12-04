@@ -101,7 +101,9 @@ final class AppStage: CatStage {
         channels.view.onShowOnPhone = { [weak self] id in self?.controller?.showOnPhonePressed(id) }
         channels.view.onAttach = { [weak self] composer, anchor in self?.showRecentFiles(for: composer, under: anchor) }
         channels.view.onMic = { [weak self] in self?.controller?.micPressed(in: .messages) }
+        channels.view.onFinishDictation = { [weak self] in self?.controller?.finishDictationInMessages(send: false) }
         channels.view.onStopListening = { [weak self] in self?.controller?.cancelListening() }
+        channels.view.onStopDictationAndSend = { [weak self] in self?.controller?.finishDictationInMessages(send: true) }
         input.onMic = { [weak self] in self?.controller?.micPressed(in: .ask) }
         channels.view.onCloseWindow = { [weak self] in self?.channels.window.close() }
 
@@ -290,12 +292,19 @@ final class AppStage: CatStage {
     }
 
     private func showRecentFiles(for composer: ChannelComposer, under anchor: NSView) {
+        if recentFiles.openMenu != nil {
+            recentFiles.show([], under: anchor) { _ in }
+            return
+        }
         guard let find = controller?.recentFiles else { return }
         Task { [weak self, weak composer, weak anchor] in
             let files = await Task.detached { find() }.value
             guard let self, let anchor, anchor.window != nil else { return }
-            self.recentFiles.show(files, under: anchor) { file in
-                composer?.attach([.file(file)])
+            self.recentFiles.show(files, under: anchor) { picked in
+                guard let composer else { return }
+                composer.attach(picked.map(Drop.file))
+                composer.window?.makeKey()
+                composer.window?.makeFirstResponder(composer.textView)
             }
         }
     }
@@ -307,6 +316,15 @@ final class AppStage: CatStage {
     func holdMessagesBox() {
         spokenPane = channels.view.typingPane
         spokenPane?.startSpeaking()
+    }
+
+    func streamInMessages(_ text: String) {
+        spokenPane?.streamDictation(text)
+    }
+
+    func finishDictationInMessages(_ text: String) {
+        spokenPane?.finishDictation(text)
+        spokenPane = nil
     }
 
     func sendInMessages(_ text: String) {

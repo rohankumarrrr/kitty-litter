@@ -78,7 +78,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         hub = T3ThreadHub(socket: socket, scratchRoot: machine.scratchRoot)
         let transferConfig = URLSessionConfiguration.ephemeral
         transferConfig.timeoutIntervalForRequest = 15
-        transferConfig.timeoutIntervalForResource = 30
+        transferConfig.timeoutIntervalForResource = 120
         uploads = URLSession(configuration: transferConfig, delegate: StaysAtTheOrigin(), delegateQueue: nil)
         self.openLink = openLink
     }
@@ -223,7 +223,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
 
     private func send(
         _ text: String,
-        attachments: [T3Wire.ImageAttachment],
+        attachments: [T3Wire.ChatAttachment],
         model: T3Wire.ModelSelection?,
         title: String,
         to threadID: String,
@@ -639,35 +639,40 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         }
     }
 
-    private func upload(_ attachments: [AgentAttachment]) async throws -> [T3Wire.ImageAttachment] {
+    private func upload(_ attachments: [AgentAttachment]) async throws -> [T3Wire.ChatAttachment] {
         if attachments.isEmpty { return [] }
         for attachment in attachments {
-            guard T3Wire.imageTypes.contains(attachment.mimeType.lowercased()) else {
-                throw T3Error.attachmentNotSupported(name: attachment.name, reason: "only images can be attached.")
-            }
-            guard attachment.data.count <= T3Wire.maxImageBytes else {
-                throw T3Error.attachmentNotSupported(name: attachment.name, reason: "images can be up to 10 MB.")
-            }
             guard !attachment.data.isEmpty else {
                 throw T3Error.attachmentNotSupported(name: attachment.name, reason: "the file is empty.")
+            }
+            let mime = attachment.mimeType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !mime.isEmpty, mime.count <= AgentAttachment.maxMimeTypeLength else {
+                throw T3Error.attachmentNotSupported(name: attachment.name, reason: "the file type isn't supported.")
+            }
+            let isImage = T3Wire.imageTypes.contains(mime)
+            let limit = isImage ? T3Wire.maxImageBytes : T3Wire.maxFileBytes
+            guard attachment.data.count <= limit else {
+                throw T3Error.attachmentNotSupported(name: attachment.name, reason: isImage ? "images can be up to 10 MB." : "files can be up to 50 MB.")
             }
         }
 
         let origin = try await auth.currentOrigin()
-        return try await withThrowingTaskGroup(of: (Int, T3Wire.ImageAttachment).self) { group in
+        return try await withThrowingTaskGroup(of: (Int, T3Wire.ChatAttachment).self) { group in
             for (index, attachment) in attachments.enumerated() {
                 group.addTask { (index, try await self.upload(attachment, to: origin)) }
             }
-            var uploaded: [(Int, T3Wire.ImageAttachment)] = []
+            var uploaded: [(Int, T3Wire.ChatAttachment)] = []
             for try await result in group { uploaded.append(result) }
             return uploaded.sorted { $0.0 < $1.0 }.map(\.1)
         }
     }
 
-    private func upload(_ attachment: AgentAttachment, to origin: URL) async throws -> T3Wire.ImageAttachment {
+    private func upload(_ attachment: AgentAttachment, to origin: URL) async throws -> T3Wire.ChatAttachment {
+        let mime = attachment.mimeType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let kind = T3Wire.attachmentKind(for: mime)
         let ticket: T3Wire.UploadTicket = try await socket.call(
             T3Wire.Method.createUploadURL,
-            T3Wire.CreateUploadURL(name: attachment.name, mimeType: attachment.mimeType.lowercased(), sizeBytes: attachment.data.count)
+            T3Wire.CreateUploadURL(type: kind, name: attachment.name, mimeType: mime, sizeBytes: attachment.data.count)
         )
         guard let url = URL(string: ticket.relativeUrl, relativeTo: origin)?.absoluteURL,
               url.scheme == origin.scheme, url.host == origin.host, url.port == origin.port
@@ -675,15 +680,16 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.setValue(attachment.mimeType.lowercased(), forHTTPHeaderField: "Content-Type")
+        request.setValue(mime, forHTTPHeaderField: "Content-Type")
         let (_, response) = try await uploads.upload(for: request, from: attachment.data)
         guard let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else {
             throw T3Error.attachmentNotSupported(name: attachment.name, reason: "T3 Code wouldn't take the upload.")
         }
-        return T3Wire.ImageAttachment(
+        return T3Wire.ChatAttachment(
+            type: kind,
             id: ticket.attachmentId,
             name: attachment.name,
-            mimeType: attachment.mimeType.lowercased(),
+            mimeType: mime,
             sizeBytes: attachment.data.count
         )
     }

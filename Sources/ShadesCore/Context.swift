@@ -16,6 +16,7 @@ public struct ScreenSnapshot: Sendable {
     public var isPrivate: Bool
     public var droppedNames: [String]
     public var pictures: [AgentAttachment]
+    public var files: [AgentAttachment]
 
     public init(
         capturedAt: Date = Date(),
@@ -31,7 +32,8 @@ public struct ScreenSnapshot: Sendable {
         elements: [ScreenElement] = [],
         isPrivate: Bool = false,
         droppedNames: [String] = [],
-        pictures: [AgentAttachment] = []
+        pictures: [AgentAttachment] = [],
+        files: [AgentAttachment] = []
     ) {
         self.capturedAt = capturedAt
         self.appName = appName
@@ -47,6 +49,7 @@ public struct ScreenSnapshot: Sendable {
         self.isPrivate = isPrivate
         self.droppedNames = droppedNames
         self.pictures = pictures
+        self.files = files
     }
 
     public var isDropped: Bool { !droppedNames.isEmpty }
@@ -59,14 +62,14 @@ public struct ScreenSnapshot: Sendable {
 
     public var attachments: [AgentAttachment] {
         if isPrivate { return [] }
-        if isDropped { return pictures }
+        if isDropped { return pictures + files }
         return screenshotJPEG.map { [AgentAttachment(name: "screen.jpg", mimeType: "image/jpeg", data: $0)] } ?? []
     }
 
     public var isEmpty: Bool {
         screenshotJPEG == nil && appName == nil && windowTitle == nil && url == nil
             && selectedText?.isEmpty != false && pageText?.isEmpty != false
-            && elements.isEmpty && droppedNames.isEmpty && pictures.isEmpty
+            && elements.isEmpty && droppedNames.isEmpty && pictures.isEmpty && files.isEmpty
     }
 }
 

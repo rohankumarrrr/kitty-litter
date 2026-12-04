@@ -397,10 +397,16 @@ extension ChannelPane {
         }
     }
 
-    func spoke(_ text: String) {
+    func streamDictation(_ text: String) {
+        guard let spot = spokenTo, spot.selection == selection else { return }
+        composer.streamDictation(text)
+    }
+
+    func finishDictation(_ text: String) {
         let spot = spokenTo
         spokenTo = nil
         if let spot, let book, let away = box(of: spot.selection, in: book), away != box(of: selection, in: book) {
+            composer.clearDictationState()
             let existing = drafts[away]
             let typed = existing?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let updated = Draft(
@@ -413,7 +419,31 @@ extension ChannelPane {
             NSSound.beep()
             return
         }
-        let typed = composer.textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
+        composer.finishDictation(finalText: text)
+        updateComposer(keepingDraft: true)
+        arrange(force: true)
+    }
+
+    func spoke(_ text: String) {
+        let spot = spokenTo
+        spokenTo = nil
+        if let spot, let book, let away = box(of: spot.selection, in: book), away != box(of: selection, in: book) {
+            composer.clearDictationState()
+            let existing = drafts[away]
+            let typed = existing?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let updated = Draft(
+                text: typed.isEmpty ? text : "\(typed) \(text)",
+                attachments: existing?.attachments ?? [],
+                target: existing?.target ?? spot.target
+            )
+            drafts[away] = updated
+            persistDraft(text: updated.text, target: updated.target, for: away, flush: true)
+            NSSound.beep()
+            return
+        }
+        let base = composer.dictationBaseText ?? composer.textView.string
+        composer.clearDictationState()
+        let typed = base.trimmingCharacters(in: .whitespacesAndNewlines)
         let words = typed.isEmpty ? text : "\(typed) \(text)"
         let samePart = if case .question(let question) = spot?.target { parts.answers[question.id]?.count ?? 0 == spot?.answered } else { true }
         guard let spot, spot.selection == selection, let book, spot.target.isReady, spot.target.isStill(in: book), samePart else {
@@ -433,6 +463,7 @@ extension ChannelPane {
 
     func stopSpeaking() {
         spokenTo = nil
+        composer.cancelDictation()
         updateComposer(keepingDraft: true)
         arrange(force: true)
     }

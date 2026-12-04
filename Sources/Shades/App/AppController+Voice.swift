@@ -33,6 +33,11 @@ extension AppController {
         }
     }
 
+    func finishDictationInMessages(send: Bool) {
+        guard voiceMode == .talk, hearing, talkToMessages != nil else { return }
+        voiceTask = Task { await talkUp(sendInMessages: send) }
+    }
+
     private func finishAtTheLimit(_ box: VoiceBox) {
         guard voiceMode == .talk else { return }
         let take = takes
@@ -73,7 +78,7 @@ extension AppController {
         }
     }
 
-    func talkUp() async {
+    func talkUp(sendInMessages: Bool = true) async {
         guard hearing, voiceMode == .talk else { return }
         let take = takes
         let forMessages = talkToMessages != nil
@@ -95,7 +100,11 @@ extension AppController {
                 let held = talkToMessages
                 talkToMessages = nil
                 if !text.isEmpty, let held, held == messagesClosings, stage.isMessagesBoxTyping {
-                    stage.sendInMessages(text)
+                    if sendInMessages {
+                        stage.sendInMessages(text)
+                    } else {
+                        stage.finishDictationInMessages(text)
+                    }
                 } else {
                     stage.releaseMessagesBox()
                 }
@@ -213,7 +222,11 @@ extension AppController {
     func heardSoFar(_ text: String) {
         guard hearing, voiceMode == .talk else { return }
         if boxTakesVoiceNow {
-            if talkBoxIsStillUp { stage.setInputText(text) }
+            if talkBoxIsStillUp {
+                stage.setInputText(text)
+            } else if let held = talkToMessages, held == messagesClosings, stage.isMessagesBoxTyping {
+                stage.streamInMessages(text)
+            }
         } else {
             heard = text
             renderBubble()

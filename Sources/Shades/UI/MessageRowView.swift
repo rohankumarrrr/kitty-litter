@@ -511,7 +511,7 @@ final class MessageRowView: ChannelRowView {
             let size: NSSize
             if let picture = pictures[index], picture.size.width > 0, picture.size.height > 0 {
                 let side = min(ImageTileButton.side, room)
-                let tile = tileButtons[index] ?? ImageTileButton(picture: picture, name: file.name) { [weak self] in
+                let tile = tileButtons[index] ?? ImageTileButton(picture: picture, name: file.name, isVideo: file.isVideo) { [weak self] in
                     self?.onInspectPicture?(picture, file.name)
                 }
                 if tile.superview == nil { addSubview(tile) }
@@ -574,11 +574,22 @@ final class MessageRowView: ChannelRowView {
         Opal.surface(fileFrame, .card, fill: MessagesInk.raised, edge: MessagesInk.line)
         let pad = Opal.Space.medium
         let glyph = NSRect(x: fileFrame.minX + pad, y: fileFrame.minY + pad, width: Opal.Space.row, height: Opal.Space.row)
-        Icon.strip.draw(file.source == nil ? "doc" : "photo", MessagesInk.soft, in: glyph)
+        let symbol = file.source != nil && !file.isVideo && file.mimeType == nil
+            ? "photo"
+            : FilePresentation.symbol(for: file.name, mimeType: file.mimeType, isVideo: file.isVideo)
+        Icon.strip.draw(symbol, MessagesInk.soft, in: glyph)
         let nameWidth = max(fileFrame.width - pad * 2, Opal.Space.large)
+        let subtitle = FilePresentation.subtitle(for: file.name, byteCount: file.byteCount)
+        let captionSpace = subtitle.isEmpty ? 0 : TypeRole.caption.line + Opal.Space.hair
         let label = TypeRole.name.words(file.name, MessagesInk.text, cut: .byTruncatingMiddle)
-        let nameRect = NSRect(x: fileFrame.minX + pad, y: fileFrame.maxY - pad - TypeRole.name.line * 2, width: nameWidth, height: TypeRole.name.line * 2)
+        let nameTop = fileFrame.maxY - pad - captionSpace - TypeRole.name.line * 2
+        let nameRect = NSRect(x: fileFrame.minX + pad, y: nameTop, width: nameWidth, height: TypeRole.name.line * 2)
         label.draw(with: nameRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        if !subtitle.isEmpty {
+            let detail = TypeRole.caption.words(subtitle, MessagesInk.soft, cut: .byTruncatingTail)
+            let detailRect = NSRect(x: fileFrame.minX + pad, y: fileFrame.maxY - pad - TypeRole.caption.line, width: nameWidth, height: TypeRole.caption.line)
+            detail.draw(in: detailRect)
+        }
     }
 
     private func speakerHeader(in col: NSRect) -> (label: NSAttributedString, frame: NSRect) {

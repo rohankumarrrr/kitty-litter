@@ -1413,7 +1413,7 @@ final class FlowTests: XCTestCase {
         controller.dropped(nil)
         await settle()
         XCTAssertNil(stage.input)
-        XCTAssertEqual(stage.bubble, .line("I can only read PDFs, pictures and links.", threadID: nil))
+        XCTAssertEqual(stage.bubble, .line(CatWords.cantReadThat, threadID: nil))
     }
 
     private let note = "correct something you look after"
@@ -4784,14 +4784,14 @@ final class FlowTests: XCTestCase {
         await settle()
         let sent = try XCTUnwrap(backend.sent.last { $0.mode == .forward })
         XCTAssertEqual(backend.sent.filter { $0.mode == .forward }.count, 1, "one message")
-        XCTAssertEqual(sent.prompt.attachments.map(\.name), ["keyboard.png", "desk.png"], "each picture by its own name")
+        XCTAssertEqual(sent.prompt.attachments.map(\.name), ["keyboard.png", "desk.png", "syllabus.pdf"], "each picture and file by its own name")
         XCTAssertEqual(Prompts.droppedNames(in: sent.prompt.text), ["keyboard.png", "syllabus.pdf", "desk.png"])
         XCTAssertTrue(sent.prompt.text.contains("Week 2: Probability"), "and the PDF's text")
         let shown = try XCTUnwrap(shownBook?.threads["s"]?.messages.last)
         XCTAssertEqual(shown.files.map(\.name), ["keyboard.png", "syllabus.pdf", "desk.png"])
         XCTAssertTrue(shown.files.allSatisfy { $0.thumbnail != nil }, "a small copy of each while Shades runs, the PDF's first page too")
 
-        controller.messagesAction(.send("And these?", to: .thread(id: "s", title: "Tidy the site"), shownIn: .of(steve), files: [picture, .bytes(Data("notes".utf8), name: "notes.txt")]))
+        controller.messagesAction(.send("And these?", to: .thread(id: "s", title: "Tidy the site"), shownIn: .of(steve), files: [picture, .bytes(Data(), name: "empty.txt")]))
         await settle()
         XCTAssertEqual(backend.sent.filter { $0.mode == .forward }.count, 1, "one it can't read stops them all")
         XCTAssertEqual(shownBook?.threads["s"]?.messages.last?.failure, CatWords.cantReadThat)
