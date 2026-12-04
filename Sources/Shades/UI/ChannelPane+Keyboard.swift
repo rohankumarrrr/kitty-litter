@@ -22,6 +22,10 @@ extension ChannelPane {
             }
         } while views.indices.contains(index) && !views[index].takesFocus
         guard views.indices.contains(index) else { return }
+        if step < 0, followsLatest, document.frame.height > visibleHeight {
+            isFollowing = false
+            sentAnchorMessageID = nil
+        }
         current = views[index]
         reveal(views[index])
     }
@@ -36,6 +40,8 @@ extension ChannelPane {
             scrollOffset = min(frame.maxY + Self.topPad - seen.height, bottomOffset)
         }
         attach()
+        updateScrollToBottom()
+        updateTranscriptRail()
     }
 
     func keepCurrent() {

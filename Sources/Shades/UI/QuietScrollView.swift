@@ -25,6 +25,11 @@ class OverlayScroller: NSScroller {
 }
 
 final class QuietScrollView: OverlayScrollView {
+    var onScrollWheel: ((NSEvent) -> Void)?
+    var onScrollerDrag: (() -> Void)? {
+        didSet { (verticalScroller as? QuietScroller)?.onDrag = onScrollerDrag }
+    }
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var acceptsFirstResponder: Bool { false }
 
@@ -33,9 +38,21 @@ final class QuietScrollView: OverlayScrollView {
         verticalScroller = QuietScroller()
         hasVerticalScroller = true
     }
+
+    override func scrollWheel(with event: NSEvent) {
+        onScrollWheel?(event)
+        super.scrollWheel(with: event)
+    }
 }
 
 final class QuietScroller: OverlayScroller {
+    var onDrag: (() -> Void)?
+
     override var acceptsFirstResponder: Bool { false }
     override var needsPanelToBecomeKey: Bool { false }
+
+    override func mouseDown(with event: NSEvent) {
+        onDrag?()
+        super.mouseDown(with: event)
+    }
 }
