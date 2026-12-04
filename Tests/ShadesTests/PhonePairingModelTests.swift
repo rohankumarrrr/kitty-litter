@@ -44,9 +44,9 @@ final class PhonePairingModelTests: XCTestCase {
         }
         world.phone.visible(false)
         world.phone.visible(true)
-        XCTAssertEqual(world.phone.pending.map(\.path), ["/pair", "/act"], "coming back marks the thread seen, with no key yet")
+        XCTAssertEqual(world.phone.pending.map(\.path), ["/pair"], "coming back doesn't send an unpaired thread's seen")
         _ = world.apply(.answer(0))
-        XCTAssertNil(world.finish(), "and the Mac refusing that doesn't throw away the key the code just gave")
+        XCTAssertNil(world.finish(), "and the key the code just gave stays paired")
         XCTAssertTrue(world.phone.isHidden("pair"))
     }
 
@@ -284,8 +284,11 @@ struct PairingWorld: PhoneModel {
     func broken() -> String? {
         if let error = phone.errors.first { return "the page threw \(error)" }
         if admits(keyBeforeStep), !admits(storedKey) { return "the page lost a key the Mac takes" }
-        if asking, let shown = phone.read("['top', 'head', 'rows', 'box', 'search', 'found'].filter((id) => !$(id).hidden)") as? [String], !shown.isEmpty {
+        if asking, let shown = phone.read("['top', 'intro', 'notify', 'rows', 'box', 'tabs', 'search', 'found'].filter((id) => !$(id).hidden)") as? [String], !shown.isEmpty {
             return "the page asks for a code with \(shown) still showing"
+        }
+        if asking, phone.read("kept.size") as? Int ?? 0 > 0 {
+            return "the page asks for a code and still caches old pages"
         }
         if asking, let open = phone.read("[...document.querySelectorAll('dialog')].filter((sheet) => sheet.open).map((sheet) => sheet.id)") as? [String], !open.isEmpty {
             return "the page asks for a code with \(open) still open over it"

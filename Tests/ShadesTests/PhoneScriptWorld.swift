@@ -392,12 +392,27 @@ enum PhoneScriptWorld {
             place.hash = next.hash;
           };
           globalThis.__open = (address) => move(address);
+          const entries = [{ state: null, address: place.pathname + place.search + place.hash }];
+          let at = 0;
           globalThis.history = {
-            state: null,
-            length: 1,
-            pushState(state, title, address) { this.state = state; this.length += 1; move(address); },
-            replaceState(state, title, address) { this.state = state; move(address); },
-            back() {},
+            get state() { return entries[at].state; },
+            get length() { return entries.length; },
+            pushState(state, title, address) {
+              entries.splice(at + 1);
+              move(address);
+              entries.push({ state, address: place.pathname + place.search + place.hash });
+              at = entries.length - 1;
+            },
+            replaceState(state, title, address) {
+              move(address);
+              entries[at] = { state, address: place.pathname + place.search + place.hash };
+            },
+            back() {
+              if (at === 0) return;
+              at -= 1;
+              move(entries[at].address);
+              globalThis.window.dispatchEvent(Object.assign(new Event('popstate'), { state: entries[at].state }));
+            },
           };
 
           const storage = new Map(Object.entries(JSON.parse(native.storage)));

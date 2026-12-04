@@ -70,7 +70,9 @@ final class PressPhoneTests: XCTestCase {
     }
 
     private func shows(_ key: String, file: StaticString = #filePath, line: UInt = #line) async throws {
-        try await phone.until("the page shows \(key)", file: file, line: line) { try await phone.read("!window.stale && view && view.key") as? String == key }
+        try await phone.until("the page shows \(key)", file: file, line: line) {
+            try await phone.read("!window.stale && !document.documentElement.dataset.turn && view && view.key") as? String == key
+        }
     }
 
     private func did(_ act: String, file: StaticString = #filePath, line: UInt = #line) async throws -> MessagesAction? {
@@ -126,7 +128,8 @@ final class PressPhoneTests: XCTestCase {
         try await phone.press(.returnKey)
         try await shows(PhonePlace.home)
         try await expect("$('pair').hidden", true)
-        try await expect("document.querySelectorAll('.place').length", 4, "Activity, Threads and each kitten")
+        try await expect("document.querySelectorAll('.place').length", 2, "each kitten")
+        try await expect("document.querySelectorAll('#tabs button[data-tab]').length", 3, "Kittens, Threads and Activity tabs")
     }
 
     func testScanningTheCodeOpensThePagePaired() async throws {
@@ -192,38 +195,72 @@ final class PressPhoneTests: XCTestCase {
         try await open()
         try await phone.tap(".place", "Steve Pawsniak")
         try await shows(steveKey)
-        try await expect("$('title').textContent", "Steve Pawsniak")
+        try await expect("$('pillname').textContent", "Steve Pawsniak")
+        try await expect("$('tabs').hidden", true, "pushed pages cover the tab bar")
         try await phone.tap("#back")
         try await shows(PhonePlace.home)
+        try await expect("$('tabs').hidden", false)
         try await phone.press(.returnKey, on: ".place", "Steve Pawsniak")
         try await shows(steveKey)
         try await phone.press(.space, on: "#back")
         try await shows(PhonePlace.home)
-        for place in ["Activity", "Threads", "Pepper"] {
-            try await phone.tap(".place", place)
-            try await phone.until("\(place) opens") { try await phone.read("$('title').textContent") as? String != CatWords.appName }
-            try await phone.tap("#back")
-            try await shows(PhonePlace.home)
+        try await phone.tap(".place", "Pepper")
+        try await shows(PhonePlace.key(.channel(.of(pepper))))
+        try await phone.tap("#back")
+        try await shows(PhonePlace.home)
+        for (tab, title) in [("threads", "Threads"), ("activity", "Activity")] {
+            try await phone.tap("#tabs button[data-tab=\"\(tab)\"]")
+            try await shows(tab)
+            try await expect("$('title').textContent", title)
+            try await expect("$('back').hidden", true, "top-level tabs have no Back button")
+            try await expect("$('tabs').hidden", false)
         }
+        try await phone.tap("#tabs button[data-tab=\"home\"]")
+        try await shows(PhonePlace.home)
     }
 
-    // Outside the repo: an iPhone's WebKit doesn't always redraw what changes in a sticky bar unless it's on its own layer.
+    // Outside the repo: an iPhone's WebKit doesn't always redraw what changes in a fixed bar unless it's on its own layer.
     func testWhatChangesInTheBarIsOnItsOwnLayerSoAnIPhoneDrawsIt() async throws {
-        try await open(at: "activity")
+        try await open(at: steveKey)
         try await expect("$('back').hidden", false)
-        for part in ["back", "bartitle", "actions"] {
+        for part in ["back", "title", "pill", "actions"] {
             try await expect("getComputedStyle($('\(part)')).willChange", "transform", part)
         }
     }
 
-    func testTheBarTakesTheTitleOnceItsScrolledUnder() async throws {
+    func testTheChatHeaderHidesOnDownwardDragAndReturnsOnUpwardDrag() async throws {
         try await open(at: PhonePlace.key(.thread("p", in: .channel(.of(pepper)))))
         try await phone.run("window.scrollTo(0, 0)")
-        try await phone.until("the large title shows under the bar") { try await phone.read("$('top').classList.contains('collapsed')") as? Bool == false }
-        try await phone.run("window.scrollTo(0, document.body.scrollHeight)")
-        try await phone.until("the bar takes the title") { try await phone.read("$('top').classList.contains('collapsed')") as? Bool == true }
-        try await expect("getComputedStyle($('bartitle')).visibility", "visible")
-        try await expect("$('bartitle').textContent", "Thread")
+        try await expect("$('top').classList.contains('away')", false, "shown at the top")
+        try await phone.run("""
+            window.scrollTo(0, 140);
+            window.dispatchEvent(new Event('touchstart'));
+            window.scrollTo(0, 220);
+            window.dispatchEvent(new Event('scroll'));
+            window.dispatchEvent(new Event('touchend'));
+            """)
+        try await phone.until("downward finger drag hides the chat header") { try await phone.read("$('top').classList.contains('away')") as? Bool == true }
+        try await phone.run("window.pushedShows = 0; const origShow = show; show = (next, cached) => { window.pushedShows += 1; return origShow(next, cached); };")
+        phone.push()
+        try await phone.until("the stream update arrived") { try await phone.read("window.pushedShows") as? Int ?? 0 >= 1 }
+        try await expect("$('top').classList.contains('away')", true, "a stream update doesn't drop the header back down")
+        try await phone.run("""
+            window.dispatchEvent(new Event('touchstart'));
+            window.scrollTo(0, 190);
+            window.dispatchEvent(new Event('scroll'));
+            window.dispatchEvent(new Event('touchend'));
+            """)
+        try await phone.until("upward finger drag brings the chat header back") { try await phone.read("$('top').classList.contains('away')") as? Bool == false }
+        try await phone.run("""
+            window.scrollTo(0, 220);
+            window.dispatchEvent(new Event('touchstart'));
+            window.scrollTo(0, 300);
+            window.dispatchEvent(new Event('scroll'));
+            window.dispatchEvent(new Event('touchend'));
+            """)
+        try await phone.until("hidden again") { try await phone.read("$('top').classList.contains('away')") as? Bool == true }
+        try await phone.run("window.scrollTo(0, 20); window.dispatchEvent(new Event('scroll'))")
+        try await phone.until("always returns near the top") { try await phone.read("$('top').classList.contains('away')") as? Bool == false }
     }
 
     func testTheBarAndTheBoxStayInSightWithTheKeyboardUp() async throws {
@@ -253,7 +290,7 @@ final class PressPhoneTests: XCTestCase {
         try await expect("$('link').textContent", "1 in progress")
         try await phone.tap("#link")
         try await shows("activity")
-        try await phone.tap("#back")
+        try await phone.tap("#tabs button[data-tab=\"home\"]")
         try await shows(PhonePlace.home)
         try await phone.tap(".place", "Steve Pawsniak")
         try await shows(steveKey)
@@ -419,7 +456,7 @@ final class PressPhoneTests: XCTestCase {
         try await phone.tap("#back")
         try await shows(PhonePlace.home)
         try await phone.tap(".place", "Pepper")
-        try await phone.until("Pepper opens") { try await phone.read("$('title').textContent") as? String == "Pepper" }
+        try await shows(PhonePlace.key(.channel(.of(pepper))))
         try await expect("$('words').value", "", "nothing of Steve's")
         try await expect(height, empty, "in a box one line high")
         try await expect("$('send').disabled", true)
@@ -698,11 +735,11 @@ final class PressPhoneTests: XCTestCase {
     func testThreadsOpensEachThread() async throws {
         try await open(at: "threads")
         try await phone.tap(".digest")
-        try await phone.until("a thread opens") { (try await phone.read("view.key") as? String)?.hasPrefix("t:") == true }
+        try await phone.until("a thread opens") { (try await phone.read("!document.documentElement.dataset.turn && view && view.key") as? String)?.hasPrefix("t:") == true }
         try await phone.tap("#back")
         try await shows("threads")
         try await phone.press(.returnKey, on: ".digest")
-        try await phone.until("Return opens it too") { (try await phone.read("view.key") as? String)?.hasPrefix("t:") == true }
+        try await phone.until("Return opens it too") { (try await phone.read("!document.documentElement.dataset.turn && view && view.key") as? String)?.hasPrefix("t:") == true }
     }
 
     func testMarkAsReadMarksAChannelsNewThreadsRead() async throws {
@@ -843,7 +880,7 @@ final class PressPhoneTests: XCTestCase {
         try await open(at: threadKey)
         let under = try await phone.run("""
             const link = document.querySelector('.bubble .link');
-            const bar = document.getElementById('bartitle');
+            const bar = document.getElementById('pill');
             for (let i = 0; i < 40; i++) {
                 const l = link.getBoundingClientRect(), b = bar.getBoundingClientRect();
                 const delta = (l.top + l.height / 2) - (b.top + b.height / 2);
@@ -851,9 +888,9 @@ final class PressPhoneTests: XCTestCase {
                 scrollBy(0, delta);
             }
             const l = link.getBoundingClientRect();
-            return document.elementFromPoint(l.left + l.width / 2, l.top + l.height / 2)?.id;
+            return document.elementFromPoint(l.left + l.width / 2, l.top + l.height / 2)?.closest('#pill')?.id;
             """) as? String
-        XCTAssertEqual(under, "bartitle", "the link starts under the bar")
+        XCTAssertEqual(under, "pill", "the link starts under the bar")
         try await phone.tap(".bubble .link")
         try await expectOpen("linksheet", true)
     }
@@ -1113,6 +1150,91 @@ final class PressPhoneTests: XCTestCase {
         XCTAssertEqual(Set(replyHeights).count, 1, "replybar heights stayed equal across every working line: \(replyHeights)")
         try await phone.tap(".replybar")
         try await phone.until("tapping the replybar opens its thread") { (try await phone.read("view.key") as? String)?.hasPrefix("t:") == true }
+    }
+
+    func testP1LayoutGeometryTouchTargetsAndFloatingBannerNeverShiftsRows() async throws {
+        try await open(at: PhonePlace.home)
+        let homeMetrics = try await phone.read("""
+            (() => {
+              const tabs = $('tabs').getBoundingClientRect();
+              const row = document.querySelector('#rows .row.place').getBoundingClientRect();
+              const titleStyle = getComputedStyle($('title'));
+              const tabButtons = [...document.querySelectorAll('#tabs button[data-tab]')].map((b) => {
+                const r = b.getBoundingClientRect();
+                return [Math.round(r.width), Math.round(r.height)];
+              });
+              const findRect = $('find').getBoundingClientRect();
+              return {
+                tabsW: Math.round(tabs.width),
+                tabsH: Math.round(tabs.height),
+                tabsRadius: getComputedStyle($('tabs')).borderRadius,
+                rowLeft: Math.round(row.left),
+                rowW: Math.round(row.width),
+                rowH: Math.round(row.height),
+                rowRadius: getComputedStyle(document.querySelector('#rows .row.place')).borderRadius,
+                titleSize: parseFloat(titleStyle.fontSize),
+                titleWeight: titleStyle.fontWeight,
+                findW: Math.round(findRect.width),
+                findH: Math.round(findRect.height),
+                tabMinW: Math.min(...tabButtons.map((b) => b[0])),
+                tabMinH: Math.min(...tabButtons.map((b) => b[1])),
+                rowsTopBefore: Math.round($('rows').getBoundingClientRect().top),
+              };
+            })()
+            """) as? [String: Any]
+        XCTAssertEqual(homeMetrics?["tabsW"] as? Int, 236)
+        XCTAssertEqual(homeMetrics?["tabsH"] as? Int, 64)
+        XCTAssertEqual(homeMetrics?["tabsRadius"] as? String, "32px")
+        XCTAssertEqual(homeMetrics?["rowLeft"] as? Int, 0, "rows stretch edge to edge")
+        XCTAssertEqual(homeMetrics?["rowW"] as? Int, 390, "rows span full phone width")
+        XCTAssertGreaterThanOrEqual(homeMetrics?["rowH"] as? Int ?? 0, 64, "list rows are at least 64px")
+        XCTAssertEqual(homeMetrics?["rowRadius"] as? String, "0px")
+        XCTAssertEqual(round(homeMetrics?["titleSize"] as? Double ?? 0), 28)
+        XCTAssertEqual(homeMetrics?["titleWeight"] as? String, "700")
+        XCTAssertGreaterThanOrEqual(homeMetrics?["findW"] as? Int ?? 0, 44)
+        XCTAssertGreaterThanOrEqual(homeMetrics?["findH"] as? Int ?? 0, 44)
+        XCTAssertGreaterThanOrEqual(homeMetrics?["tabMinW"] as? Int ?? 0, 44)
+        XCTAssertGreaterThanOrEqual(homeMetrics?["tabMinH"] as? Int ?? 0, 44)
+
+        let topBefore = homeMetrics?["rowsTopBefore"] as? Int ?? -1
+        try await phone.run("banner('Checking floating banner layout')")
+        let topAfter = try await phone.read("Math.round($('rows').getBoundingClientRect().top)") as? Int
+        XCTAssertEqual(topAfter, topBefore, "floating banner causes zero layout shift")
+
+        try await phone.tap("#tabs button[data-tab=\"threads\"]")
+        try await shows("threads")
+        let digest = try await phone.read("""
+            (() => {
+              const r = document.querySelector('#rows .row.chat.digest').getBoundingClientRect();
+              return { left: Math.round(r.left), width: Math.round(r.width), height: Math.round(r.height) };
+            })()
+            """) as? [String: Int]
+        XCTAssertEqual(digest?["left"], 0)
+        XCTAssertEqual(digest?["width"], 390)
+        XCTAssertGreaterThanOrEqual(digest?["height"] ?? 0, 108, "ConversationRow is at least 108px")
+
+        try await phone.tap("#tabs button[data-tab=\"activity\"]")
+        try await shows("activity")
+        let sectionTransform = try await phone.read("getComputedStyle(document.querySelector('.section span')).textTransform") as? String
+        XCTAssertEqual(sectionTransform, "none", "section labels are never small-caps or uppercase")
+    }
+
+    func testP1TextSizeScalingAndReducedMotion() async throws {
+        try await open(at: PhonePlace.home)
+        let baseTitle = try await phone.read("parseFloat(getComputedStyle($('title')).fontSize)") as? Double ?? 0
+        let baseName = try await phone.read("parseFloat(getComputedStyle(document.querySelector('.row .name')).fontSize)") as? Double ?? 0
+        try await phone.run("document.documentElement.style.setProperty('--size', '129%')")
+        let largeTitle = try await phone.read("parseFloat(getComputedStyle($('title')).fontSize)") as? Double ?? 0
+        let largeName = try await phone.read("parseFloat(getComputedStyle(document.querySelector('.row .name')).fontSize)") as? Double ?? 0
+        XCTAssertGreaterThan(largeTitle, baseTitle * 1.2)
+        XCTAssertGreaterThan(largeName, baseName * 1.2)
+        let widths = try await phone.read("[document.documentElement.scrollWidth, document.documentElement.clientWidth]") as? [Int]
+        XCTAssertLessThanOrEqual(widths?[0] ?? 999, widths?[1] ?? 0, "larger text size does not overflow horizontally")
+
+        try await phone.run("window.matchMedia = () => ({ matches: true });")
+        try await phone.tap(".place", "Steve Pawsniak")
+        try await expect("document.documentElement.dataset.turn || ''", "", "reduced motion skips the slide transition")
+        try await shows(steveKey)
     }
 }
 

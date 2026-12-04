@@ -14,22 +14,37 @@ enum PageArt {
         .tile::after { content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 1.5px; pointer-events: none;
           background: linear-gradient(rgba(255, 255, 255, .22), transparent 40%, transparent 60%, var(--light));
           -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; }
+        .tile.large { width: 72px; height: 72px; }
         """
 
     static let facesStyle = """
         .cat { width: 32px; height: 32px; flex: none; image-rendering: -webkit-optimize-contrast; image-rendering: pixelated; }
         .cat.small { width: 16px; height: 16px; }
+        .cat.bar { width: 24px; height: 24px; }
+        .cat.large { width: 48px; height: 48px; }
         .face { width: 16px; height: 16px; flex: none; border-radius: 4px; background: var(--selected); box-shadow: inset 0 0 0 1px var(--dim); }
         .you { width: 32px; height: 32px; flex: none; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 .5px var(--border); }
         .you.small { width: 16px; height: 16px; }
         """
 
     static let script = #"""
-        function cat(key, small) {
-          const node = el('img', small ? 'cat small' : 'cat');
+        function cat(key, size) {
+          const kind = size === true ? 'small' : size;
+          const node = el('img', kind ? 'cat ' + kind : 'cat');
           node.alt = '';
           node.src = '/cat/dark/' + key + '.png';
           return node;
+        }
+
+        function chevron() {
+          const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          svg.setAttribute('viewBox', '0 0 24 24');
+          svg.setAttribute('aria-hidden', 'true');
+          svg.setAttribute('class', 'symbol chevron');
+          const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          path.setAttribute('d', 'M9 6l6 6-6 6');
+          svg.append(path);
+          return svg;
         }
 
         function lit(node, key) {

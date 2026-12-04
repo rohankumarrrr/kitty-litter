@@ -1,23 +1,130 @@
 enum PagePlaces {
+    static let style = """
+        ::view-transition, ::view-transition-group(*), ::view-transition-image-pair(*), ::view-transition-old(*), ::view-transition-new(*) { pointer-events: none; }
+        @keyframes in-from-right { from { transform: translateX(100%); } to { transform: none; } }
+        @keyframes out-to-right { from { transform: none; } to { transform: translateX(100%); } }
+        @keyframes out-to-left { from { transform: none; } to { transform: translateX(-25%); } }
+        @keyframes in-from-left { from { transform: translateX(-25%); } to { transform: none; } }
+        html[data-turn="push"]::view-transition-new(root) { z-index: 2; animation: in-from-right var(--time-page) var(--ease-page) both; }
+        html[data-turn="push"]::view-transition-old(root) { animation: out-to-left var(--time-page) var(--ease-page) both; }
+        html[data-turn="pop"]::view-transition-old(root) { z-index: 2; animation: out-to-right var(--time-page) var(--ease-page) both; }
+        html[data-turn="pop"]::view-transition-new(root) { animation: in-from-left var(--time-page) var(--ease-page) both; }
+        html[data-turn="tab"]::view-transition-old(root), html[data-turn="tab"]::view-transition-new(root),
+        html[data-turn="cut"]::view-transition-old(root), html[data-turn="cut"]::view-transition-new(root) { animation: none; }
+        """
+
     static let script = #"""
-        function go(next, push = true, stillTyping = false) {
+        let turnToken = 0;
+        let turnPending = false;
+        let turnNext = null;
+        function slide(how, draw) {
+          if (how === 'cut' || how === 'tab' || still() || !document.startViewTransition) {
+            turnPending = false;
+            turnNext = null;
+            return draw();
+          }
+          const mine = ++turnToken;
+          turnPending = true;
+          turnNext = null;
+          document.documentElement.dataset.turn = how;
+          const turn = document.startViewTransition(() => {
+            turnPending = false;
+            draw();
+            if (turnNext) {
+              const fresh = turnNext;
+              turnNext = null;
+              show(fresh);
+            }
+          });
+          turn.finished.catch(() => {}).finally(() => {
+            if (turnToken === mine) delete document.documentElement.dataset.turn;
+          });
+        }
+
+        function updateTabs(activeKey, placeList) {
+          const shown = isTab(activeKey) && $('search').hidden && $('pair').hidden;
+          $('tabs').hidden = !shown;
+          for (const button of $('tabs').querySelectorAll('button[data-tab]')) {
+            const on = button.dataset.tab === activeKey;
+            button.classList.toggle('active', on);
+            if (on) button.setAttribute('aria-current', 'page');
+            else button.removeAttribute('aria-current');
+          }
+          const activity = (placeList || lastPlaces).find((place) => place.key === 'activity');
+          const count = (activity && activity.count) || 0;
+          $('tabbadge').hidden = !count;
+          $('tabbadge').textContent = count > 99 ? '99+' : count ? String(count) : '';
+          const activityTab = $('tabs').querySelector('button[data-tab="activity"]');
+          if (activityTab) activityTab.setAttribute('aria-label', count ? 'Activity, ' + words.waiting(count) : 'Activity');
+        }
+
+        function blank(next, from, stillTyping) {
+          const place = lastPlaces.find((item) => item.key === next);
+          const parent = lastPlaces.find((item) => item.key === from);
+          const mode = pageMode(next);
+          renderHeader({
+            key: next,
+            title: (place && place.title) || words.tabTitles[next] || '',
+            subtitle: '',
+            cat: place ? place.cat : null,
+            back: isTab(next) ? null : from || 'home',
+            backTitle: (parent && parent.title) || (from && words.tabTitles[from]) || '',
+            link: null,
+            backlog: null,
+            t3: null,
+            unread: null,
+            places: lastPlaces,
+          });
+          $('box').hidden = !stillTyping;
+          $('notify').hidden = next !== 'home' || !$('notifytext').textContent;
+          $('rows').className = mode === 'chat' ? 'chat' : isTab(next) ? 'list with-tabs' : 'list';
+          $('rows').replaceChildren();
+          updateTabs(next);
+          away(false);
+          fill();
+          window.scrollTo(0, 0);
+        }
+
+        function go(next, how = 'push', stillTyping = false) {
+          if (how === true) how = 'push';
+          if (how === false) how = 'cut';
           if (!next || next === key) return;
+          const fromY = $('search').hidden ? window.scrollY : searchY;
           if (!$('search').hidden) searching(false);
+          if (view) kept.set(key, { view, y: fromY });
+          const from = key;
           key = next;
           banner('');
-          for (const id of ['back', 'headcat', 'link', 't3', 'backlog', 'unread', 'read']) $(id).hidden = true;
-          for (const id of ['title', 'subtitle', 'bartitle']) $(id).textContent = '';
           keptUnread = null;
           jumped = false;
-          view = null;
-          $('box').hidden = !stillTyping;
-          fill();
-          if (push) history.pushState({ key }, '', '?key=' + encodeURIComponent(key));
-          $('rows').replaceChildren();
+          away(false);
+          if (how === 'push') history.pushState({ key, from }, '', address(key));
+          else if (how === 'tab') history.replaceState({ key, from: null }, '', address(key));
+          const had = kept.get(key);
+          const jumpingToHit = Boolean(landing && landing.key === key);
+          slide(how, () => {
+            view = null;
+            if (had) {
+              show(had.view, true);
+              if (!jumpingToHit) window.scrollTo(0, had.y);
+            } else {
+              blank(key, from, stillTyping);
+            }
+          });
           listen();
         }
 
-        window.addEventListener('popstate', (event) => go((event.state && event.state.key) || 'home', false));
+        function back() {
+          const up = view && view.back;
+          if (!up) return;
+          if (history.state && history.state.from === up) return history.back();
+          go(up, 'pop');
+          history.replaceState({ key: up, from: null }, '', address(up));
+        }
+
+        window.addEventListener('popstate', (event) => {
+          go((event.state && event.state.key) || 'home', event.hasUAVisualTransition ? 'cut' : 'pop');
+        });
 
         let held = null;
         function selecting() {
@@ -32,11 +139,21 @@ enum PagePlaces {
         });
 
         function lowestInSight() {
-          const seen = [...$('rows').children].filter(child => {
+          const seen = [...$('rows').children].filter((child) => {
             const box = child.getBoundingClientRect();
             return child.dataset.id && box.bottom > 0 && box.top < window.innerHeight;
           }).pop();
           return seen ? { id: seen.dataset.id, top: seen.getBoundingClientRect().top } : null;
+        }
+
+        function reuseRows(before, next) {
+          if (!before || before.key !== next.key || before.you !== next.you) return;
+          const same = new Map();
+          for (const item of before.rows) if (item.id) same.set(item.id, [JSON.stringify(item), item]);
+          next.rows = next.rows.map((item) => {
+            const old = item.id && same.get(item.id);
+            return old && old[0] === JSON.stringify(item) ? old[1] : item;
+          });
         }
 
         let drawn = new WeakMap();
@@ -50,33 +167,25 @@ enum PagePlaces {
           while (at) { const next = at.nextSibling; at.remove(); at = next; }
         }
 
-        function show(next) {
+        function show(next, cached = false) {
+          if (!cached && turnPending && next.key === key) { turnNext = next; return; }
           if (view && view.key === next.key && selecting()) { held = next; return; }
           held = null;
           const fresh = !view || view.key !== next.key;
           const before = view;
+          reuseRows(before, next);
           const nearBottom = !jumped && window.innerHeight + window.scrollY >= document.body.scrollHeight - 60;
           const moved = moveStarted(next.newThreads || {});
           if (next.key !== key) {
             key = next.key;
-            history.replaceState({ key }, '', '?key=' + encodeURIComponent(key));
+            history.replaceState({ key, from: history.state ? history.state.from : null }, '', address(key));
           }
           view = next;
-          $('title').textContent = next.title;
-          $('bartitle').textContent = next.title;
-          $('subtitle').textContent = next.subtitle || '';
-          $('headcat').replaceChildren(...(next.cat ? [cat(next.cat)] : []));
-          lit($('headcat'), next.cat);
-          $('headcat').hidden = !next.cat;
-          $('link').hidden = !next.link;
-          $('link').textContent = next.link ? next.link.label : '';
-          $('t3').hidden = !next.t3;
-          $('backlog').hidden = !next.backlog;
-          $('backlog').textContent = next.backlog ? next.backlog.label : '';
-          $('back').hidden = !next.back;
-          $('backtitle').textContent = next.back ? next.backTitle : '';
-          $('unread').hidden = !next.unread;
-          $('read').hidden = !(next.places.find((place) => place.key === next.key) || {}).unread;
+          if (next.places && next.places.length) lastPlaces = next.places;
+          renderHeader(next);
+          const mode = pageMode(next.key);
+          $('rows').className = mode === 'chat' ? 'chat' : isTab(next.key) ? 'list with-tabs' : 'list';
+          updateTabs(next.key, next.places);
           if (fresh || moved) fill();
           showBox();
           if (fresh || !next.box || !next.box.files) unattach();
@@ -89,9 +198,9 @@ enum PagePlaces {
             $('alsotext').textContent = next.box.also || '';
             if (fresh) $('also').checked = false;
           }
-          const kept = fresh || nearBottom || !conversation(key) ? null : lowestInSight();
+          const anchor = fresh || nearBottom || !conversation(key) ? null : lowestInSight();
           if (fresh || !before || before.you !== next.you) drawn = new WeakMap();
-          place(key === 'home' ? places(next.places) : next.rows.map(item => {
+          place(key === 'home' ? places(next.places) : next.rows.map((item) => {
             let node = drawn.get(item);
             if (!node) {
               node = row(item);
@@ -102,15 +211,17 @@ enum PagePlaces {
           }));
           cutLong();
           $('notify').hidden = key !== 'home' || !$('notifytext').textContent;
-          if (conversation(key) && (fresh || nearBottom)) window.scrollTo(0, document.body.scrollHeight);
-          else if (fresh) window.scrollTo(0, 0);
-          else if (kept) {
-            const node = [...$('rows').children].find(child => child.dataset.id === kept.id);
-            if (node) window.scrollBy(0, node.getBoundingClientRect().top - kept.top);
+          if (!cached) {
+            if (conversation(key) && (fresh || nearBottom)) window.scrollTo(0, document.body.scrollHeight);
+            else if (fresh) window.scrollTo(0, 0);
+            else if (anchor) {
+              const node = [...$('rows').children].find((child) => child.dataset.id === anchor.id);
+              if (node) window.scrollBy(0, node.getBoundingClientRect().top - anchor.top);
+            }
           }
           foot();
           if (landing && landing.key !== next.key) landing = null;
-          const landed = landing && [...$('rows').children].find(child => child.dataset.id === landing.id);
+          const landed = landing && [...$('rows').children].find((child) => child.dataset.id === landing.id);
           if (landed) {
             landing = null;
             landed.scrollIntoView({ block: 'center' });
@@ -118,8 +229,10 @@ enum PagePlaces {
             setTimeout(() => landed.classList.remove('landed'), 2500);
           }
           showJump();
-          collapse();
-          seen();
+          if (!cached) {
+            kept.set(next.key, { view: next, y: window.scrollY });
+            seen();
+          }
         }
         """#
 }

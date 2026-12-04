@@ -431,17 +431,51 @@ final class PhoneTests: XCTestCase {
     }
 
     func testEachRuleIsWrittenOnceSoNoneQuietlyOverridesAnother() throws {
-        let selectors = try Self.rules().map(\.selector).filter { $0 != ":root" }
+        let selectors = try Self.rules().filter { $0.selector != ":root" }.map { $0.scope.isEmpty ? $0.selector : "\($0.scope) :: \($0.selector)" }
         let twice = Dictionary(grouping: selectors, by: { $0 }).filter { $0.value.count > 1 }.keys
         XCTAssertEqual(twice.sorted(), [], "such as a pull request's chip and what's attached over the box")
     }
 
-    private static func rules() throws -> [(selector: String, body: String)] {
-        let style = PhonePage.style
-        return try NSRegularExpression(pattern: "([^{}]+)\\{([^{}]*)\\}").matches(in: style, range: NSRange(style.startIndex..., in: style)).map {
-            (style[Range($0.range(at: 1), in: style)!].components(separatedBy: "*/").last!.trimmingCharacters(in: .whitespacesAndNewlines),
-             String(style[Range($0.range(at: 2), in: style)!]))
+    private static func rules() throws -> [(scope: String, selector: String, body: String)] {
+        let stripped = try NSRegularExpression(pattern: "/\\*[\\s\\S]*?\\*/")
+            .stringByReplacingMatches(in: PhonePage.style, range: NSRange(PhonePage.style.startIndex..., in: PhonePage.style), withTemplate: "")
+        var found: [(String, String, String)] = []
+        var scopes: [String] = []
+        var inKeyframes = false
+        var cursor = stripped.startIndex
+        var tokenStart = cursor
+        while cursor < stripped.endIndex {
+            let char = stripped[cursor]
+            if char == "{" {
+                let header = stripped[tokenStart..<cursor].trimmingCharacters(in: .whitespacesAndNewlines)
+                let afterBrace = stripped.index(after: cursor)
+                if header.hasPrefix("@keyframes") {
+                    inKeyframes = true
+                    cursor = afterBrace
+                    tokenStart = cursor
+                } else if header.hasPrefix("@") {
+                    scopes.append(header)
+                    cursor = afterBrace
+                    tokenStart = cursor
+                } else if let close = stripped[afterBrace...].firstIndex(of: "}") {
+                    if !inKeyframes {
+                        found.append((scopes.joined(separator: " | "), header, String(stripped[afterBrace..<close])))
+                    }
+                    cursor = stripped.index(after: close)
+                    tokenStart = cursor
+                } else {
+                    break
+                }
+            } else if char == "}" {
+                if inKeyframes { inKeyframes = false }
+                else if !scopes.isEmpty { scopes.removeLast() }
+                cursor = stripped.index(after: cursor)
+                tokenStart = cursor
+            } else {
+                cursor = stripped.index(after: cursor)
+            }
         }
+        return found
     }
 
     private static func colors() throws -> [String: PageColor] {
@@ -785,7 +819,8 @@ extension PhoneTests {
 
     func testWhatSearchFoundGoesWithThePairing() throws {
         let script = PhonePage.script
-        let pairing = try XCTUnwrap(script.range(of: "function pairing() {").map { String(script[$0.upperBound...].prefix(600)) })
+        let pairing = try XCTUnwrap(script.range(of: "function pairing() {").map { String(script[$0.upperBound...].prefix(900)) })
+        XCTAssertTrue(pairing.contains("kept.clear();"), "cached pages go with the pairing")
         XCTAssertTrue(pairing.contains("$('found').replaceChildren();"), "what kittens said goes with the pairing")
         XCTAssertTrue(pairing.contains("'search', 'found']) $(id).hidden = true;"))
     }
@@ -863,7 +898,7 @@ extension PhoneTests {
 
 extension PhoneTests {
     func testTheHeaderStaysAtTheTopOfWhatYouSeeKeyboardOrNot() {
-        XCTAssertTrue(PhonePage.style.contains("#top { position: sticky; top: var(--above, 0px);"))
+        XCTAssertTrue(PhonePage.style.contains("#top { position: fixed; top: var(--above, 0px);"))
     }
 
     func testASheetFloatsOverADimmedPageWithRoundCorners() throws {
@@ -894,7 +929,7 @@ extension PhoneTests {
 
     func testNothingThePageSaysIsSeeThrough() throws {
         for rule in try Self.rules() where rule.body.contains("opacity:") {
-            XCTAssertTrue(rule.selector.hasSuffix(" .cat") || rule.selector.contains(":disabled"), rule.selector)
+            XCTAssertTrue(rule.selector.hasSuffix(" .cat") || rule.selector.contains(":disabled") || rule.selector.contains(".away"), rule.selector)
         }
     }
 
@@ -944,11 +979,15 @@ extension PhoneTests {
         Dictionary(try rules().map { ($0.selector, $0.body) }, uniquingKeysWith: { first, _ in first })
     }
 
-    func testTheLargeTitleAndTheBarItFoldsIntoAreOpals() throws {
+    func testTheThreeHeadersAndFloatingTabsFollowOpalAndOpenBot() throws {
         let rules = try Self.ruleBodies()
-        XCTAssertEqual(rules["#title"]?.contains("color: var(--white); font-size: calc(32em / 17); font-weight: 700"), true)
-        XCTAssertEqual(rules["#top.collapsed"]?.contains("background: var(--glass)"), true)
-        XCTAssertEqual(rules["#top.collapsed #bartitle"]?.contains("visibility: visible"), true)
+        XCTAssertEqual(rules["#top.tab #title"]?.contains("font-size: calc(28em / 17); line-height: calc(34 / 28); font-weight: 700"), true)
+        XCTAssertEqual(rules["#title"]?.contains("color: var(--white); font-size: 1em; line-height: calc(22 / 17); font-weight: 600"), true)
+        XCTAssertEqual(rules["#top.chat #back, #top.chat #actions .icon"]?.contains("background: var(--glass-surface)"), true)
+        XCTAssertEqual(rules["#tabs"]?.contains("width: min(236px, calc(100% - 32px)); height: var(--tabs)"), true)
+        XCTAssertEqual(rules["#tabs"]?.contains("background: var(--glass-surface)"), true)
+        XCTAssertEqual(rules[".group, .section span"]?.contains("font-size: calc(12em / 17)"), true)
+        XCTAssertEqual(rules[".group, .section span"]?.contains("uppercase"), false)
     }
 
     func testAKittensMessageIsBlackGlassLitAlongItsEdgeWithBodyWords() throws {
@@ -975,7 +1014,7 @@ extension PhoneTests {
     func testThePageDrawsNoHorizon() throws {
         let sheet = PhonePage.style + PhonePage.colors
         for part in ["html::after", "--horizon", "image/svg+xml", "#box[hidden]) main"] { XCTAssertFalse(sheet.contains(part), part) }
-        XCTAssertEqual(try Self.ruleBodies()["main"]?.contains("24px calc(env(safe-area-inset-left) + 16px)"), true, "a list ends as any page does")
+        XCTAssertEqual(try Self.ruleBodies()["main"]?.contains("padding: 4px 0 24px"), true, "a list ends as any page does")
     }
 
     func testStatesAndErrorsAreInOpalsStatusColours() throws {

@@ -87,18 +87,27 @@ final class PhonePageTests: XCTestCase {
         let command = ApprovalRequest(id: "ap", threadID: "a", threadTitle: "Work", kind: .command, summary: "Run: ls", createdAt: noon)
         let mac = Mac(book(waiting: Waiting(approvals: [command], owners: ["ap": steve.id])))
         let phone = open(PhonePlace.home, mac)
-        let places = view(PhonePlace.home, in: mac.book).places
+        let places = view(PhonePlace.home, in: mac.book).places.filter { $0.key != "activity" && $0.key != "threads" }
         let drawn = phone.read("""
             [...document.querySelectorAll('#rows .place')].map((place) => ({
               label: place.getAttribute('aria-label'), tile: place.children[0].className, light: place.children[0].style['--light'] || '',
               art: place.children[0].children[0].localName, src: place.children[0].children[0].getAttribute('src') || '' }))
             """) as? [[String: String]] ?? []
-        XCTAssertEqual(drawn.map { $0["label"] }, ["Activity, 1 waiting", "Threads", "Steve Pawsniak, Needs you, 1 waiting", "Pepper, Working"], "as VoiceOver says the window's sidebar")
-        XCTAssertEqual(drawn.map { $0["art"] }, ["svg", "svg", "img", "img"], "Activity and Threads drawn as the window's icons")
-        XCTAssertEqual(drawn.dropFirst(2).map { $0["src"] }, places.dropFirst(2).map { "/cat/dark/\($0.cat ?? "").png" }, "each kitten the window's cat, with the outline it has on a dark page")
-        XCTAssertEqual(drawn.map { $0["tile"] }, ["tile", "tile", "tile", "tile"])
+        XCTAssertEqual(drawn.map { $0["label"] }, ["Steve Pawsniak, Needs you, 1 waiting", "Pepper, Working"], "as VoiceOver says the window's sidebar")
+        XCTAssertEqual(drawn.map { $0["art"] }, ["img", "img"])
+        XCTAssertEqual(drawn.map { $0["src"] }, places.map { "/cat/dark/\($0.cat ?? "").png" }, "each kitten the window's cat, with the outline it has on a dark page")
+        XCTAssertEqual(drawn.map { $0["tile"] }, ["tile", "tile"])
         let jacket = { (kitten: Kitten) in Opal.hex(ChannelSpeakerLook.color(of: kitten)!) }
-        XCTAssertEqual(drawn.map { $0["light"] }, ["hsl(172 100% 68%)", "hsl(344 100% 68%)", jacket(steve), jacket(pepper)], "lit teal to pink, and each kitten in its own colour")
+        XCTAssertEqual(drawn.map { $0["light"] }, [jacket(steve), jacket(pepper)], "each kitten in its own colour")
+        let tabs = phone.read("""
+            [...document.querySelectorAll('#tabs button[data-tab]')].map((tab) => ({
+              tab: tab.dataset.tab, label: tab.getAttribute('aria-label'), current: tab.getAttribute('aria-current') || '' }))
+            """) as? [[String: String]] ?? []
+        XCTAssertEqual(tabs.map { $0["tab"] }, ["home", "threads", "activity"])
+        XCTAssertEqual(tabs.map { $0["label"] }, ["Kittens", "Threads", "Activity, 1 waiting"])
+        XCTAssertEqual(tabs.map { $0["current"] }, ["page", "", ""])
+        XCTAssertEqual(phone.text("tabbadge"), "1")
+        XCTAssertFalse(phone.isHidden("tabbadge"))
         let words = phone.text("rows")
         for emoji in ["🔔", "💬"] { XCTAssertFalse(words.contains(emoji), "drawn to match the window instead") }
         XCTAssertEqual(phone.errors, [])
@@ -572,8 +581,9 @@ final class PhonePageTests: XCTestCase {
         phone.run("window.dispatchEvent(Object.assign(new Event('popstate'), { state: { key: 'home' } }))")
         phone.settle()
         XCTAssertTrue(phone.isHidden("search"), "Back put Search away")
-        XCTAssertEqual(["title", "subtitle", "bartitle"].map(phone.text).joined(), "", "and the old title")
-        XCTAssertEqual(["back", "headcat", "link", "t3", "unread"].allSatisfy(phone.isHidden), true, "and the old buttons, before the new page comes")
+        XCTAssertEqual(phone.text("title"), "Kittens", "and shows the destination title instead of the old one")
+        XCTAssertEqual(phone.text("subtitle"), "")
+        XCTAssertEqual(["back", "pill", "intro", "link", "t3", "unread"].allSatisfy(phone.isHidden), true, "and the old buttons, before the new page comes")
     }
 
     func testPairingAgainTakesWhatSearchFoundWithIt() {
@@ -590,7 +600,7 @@ final class PhonePageTests: XCTestCase {
         XCTAssertFalse(phone.isHidden("pair"), "the Mac no longer takes this phone's key")
         XCTAssertNil(phone.stored["shades.key"])
         XCTAssertEqual(phone.read("document.getElementById('found').childElementCount") as? Int, 0, "what it found goes with the pairing")
-        XCTAssertEqual(["top", "head", "rows", "box", "search", "found"].allSatisfy(phone.isHidden), true, "and nothing kittens said shows")
+        XCTAssertEqual(["top", "intro", "notify", "rows", "box", "tabs", "search", "found"].allSatisfy(phone.isHidden), true, "and nothing kittens said shows")
     }
 
     func testWhatAMessageSaysIsTextAndNoAddressInItLoadsOrOpensByItself() {
@@ -664,5 +674,122 @@ final class PhonePageTests: XCTestCase {
         XCTAssertEqual(channel.read("document.querySelector('.replybar .working').children.length") as? Int, 0)
         XCTAssertEqual(activity.errors, [])
         XCTAssertEqual(channel.errors, [])
+    }
+
+    func testNavigatingBackRestoresTheCachedPageAndScrollPositionWithoutGoingBlank() {
+        let mac = Mac(book())
+        let phone = open(PhonePlace.home, mac)
+        phone.run("window.scrollTo(0, 240)")
+        let lengthBefore = phone.read("history.length") as? Int ?? 0
+        phone.tap(".place", "Steve Pawsniak")
+        phone.settle()
+        XCTAssertEqual(phone.read("history.length") as? Int, lengthBefore + 1)
+        XCTAssertEqual(phone.read("history.state.key") as? String, steveKey)
+        XCTAssertEqual(phone.read("history.state.from") as? String, PhonePlace.home)
+
+        let held = phone.mac
+        phone.mac = { $0.path == "/events" ? nil : held($0) }
+        phone.tap("#back")
+        XCTAssertEqual(phone.read("document.querySelectorAll('#rows .place').length") as? Int, 2, "cached home rows draw immediately without going blank")
+        XCTAssertEqual(phone.read("window.scrollY") as? Int, 240, "previous scroll position is restored")
+        XCTAssertEqual(phone.text("title"), "Kittens")
+        XCTAssertEqual(phone.errors, [])
+    }
+
+    func testTabsReplaceHistoryAndKeepEachTabsScrollPosition() {
+        let mac = Mac(book())
+        let phone = open(PhonePlace.home, mac)
+        let lengthAtStart = phone.read("history.length") as? Int ?? 0
+        phone.run("window.scrollTo(0, 120)")
+        phone.tap("#tabs button[data-tab=\"threads\"]")
+        phone.settle()
+        XCTAssertEqual(phone.read("history.length") as? Int, lengthAtStart, "switching tabs replaces history instead of stacking")
+        XCTAssertEqual(phone.text("title"), "Threads")
+        phone.run("window.scrollTo(0, 310)")
+        phone.tap("#tabs button[data-tab=\"activity\"]")
+        phone.settle()
+        XCTAssertEqual(phone.read("history.length") as? Int, lengthAtStart)
+        XCTAssertEqual(phone.text("title"), "Activity")
+
+        let held = phone.mac
+        phone.mac = { $0.path == "/events" ? nil : held($0) }
+        phone.tap("#tabs button[data-tab=\"threads\"]")
+        XCTAssertGreaterThan(phone.read("document.querySelectorAll('#rows .digest').length") as? Int ?? 0, 0)
+        XCTAssertEqual(phone.read("window.scrollY") as? Int, 310)
+        phone.tap("#tabs button[data-tab=\"home\"]")
+        XCTAssertEqual(phone.read("document.querySelectorAll('#rows .place').length") as? Int, 2)
+        XCTAssertEqual(phone.read("window.scrollY") as? Int, 120)
+        XCTAssertEqual(phone.errors, [])
+    }
+
+    func testTheActivityTabBadgeCapsAtNinetyNinePlusAndHidesAtZero() {
+        let empty = open(PhonePlace.home, Mac(book()))
+        XCTAssertTrue(empty.isHidden("tabbadge"))
+        XCTAssertEqual(empty.read("document.querySelector('#tabs button[data-tab=\"activity\"]').getAttribute('aria-label')") as? String, "Activity")
+
+        let approvals = (0..<120).map { i in
+            ApprovalRequest(id: "ap\(i)", threadID: "a", threadTitle: "Work", kind: .command, summary: "Run: ls", createdAt: noon)
+        }
+        let owners = Dictionary(uniqueKeysWithValues: approvals.map { ($0.id, steve.id) })
+        let full = open(PhonePlace.home, Mac(book(waiting: Waiting(approvals: approvals, owners: owners))))
+        XCTAssertFalse(full.isHidden("tabbadge"))
+        XCTAssertEqual(full.text("tabbadge"), "99+")
+        XCTAssertEqual(full.read("document.querySelector('#tabs button[data-tab=\"activity\"]').getAttribute('aria-label')") as? String, "Activity, 120 waiting")
+    }
+
+    func testTheThreeHeaderModesAndPushedBackButton() {
+        let mac = Mac(book())
+
+        let home = open(PhonePlace.home, mac)
+        XCTAssertEqual(home.read("$('top').classList.contains('tab')") as? Bool, true)
+        XCTAssertTrue(home.isHidden("back"))
+        XCTAssertTrue(home.isHidden("pill"))
+        XCTAssertFalse(home.isHidden("tabs"))
+        XCTAssertEqual(home.text("title"), "Kittens")
+
+        let backlog = open(PhonePlace.backlog(of: steve.id), mac)
+        XCTAssertEqual(backlog.read("$('top').classList.contains('pushed')") as? Bool, true)
+        XCTAssertFalse(backlog.isHidden("back"))
+        XCTAssertEqual(backlog.text("back"), "", "Back is chevron-only visually")
+        XCTAssertEqual(backlog.read("$('back').getAttribute('aria-label')") as? String, "Back to Steve Pawsniak")
+        XCTAssertTrue(backlog.isHidden("pill"))
+        XCTAssertTrue(backlog.isHidden("tabs"))
+        XCTAssertEqual(backlog.text("title"), "Backlog")
+
+        let thread = open(threadKey, mac)
+        XCTAssertEqual(thread.read("$('top').classList.contains('chat')") as? Bool, true)
+        XCTAssertFalse(thread.isHidden("back"))
+        XCTAssertEqual(thread.text("back"), "")
+        XCTAssertFalse(thread.isHidden("pill"))
+        XCTAssertEqual(thread.text("pillname"), "Steve Pawsniak")
+        XCTAssertTrue(thread.isHidden("tabs"))
+        XCTAssertFalse(thread.isHidden("intro"))
+        XCTAssertEqual(thread.text("introtitle"), view(threadKey, in: mac.book).title)
+    }
+
+    func testThreadsShowConversationRowsWithLitTileAgeAndTwoLinePreview() {
+        let mac = Mac(book())
+        let phone = open("threads", mac)
+        let row = phone.read("""
+            (() => {
+              const node = document.querySelector('#rows .row.chat.digest');
+              if (!node) return null;
+              return {
+                hasTile: Boolean(node.querySelector('.tile img')),
+                hasLight: Boolean(node.querySelector('.tile').style['--light']),
+                who: node.querySelector('.over .who')?.textContent || '',
+                hasTime: Boolean(node.querySelector('.over time')?.textContent),
+                name: node.querySelector('.name')?.textContent || '',
+                preview: node.querySelector('.preview')?.textContent || '',
+              };
+            })()
+            """) as? [String: Any]
+        XCTAssertEqual(row?["hasTile"] as? Bool, true)
+        XCTAssertEqual(row?["hasLight"] as? Bool, true)
+        XCTAssertEqual(row?["who"] as? String, "Steve Pawsniak")
+        XCTAssertEqual(row?["hasTime"] as? Bool, true)
+        XCTAssertEqual(row?["name"] as? String, "How's it going?")
+        XCTAssertFalse((row?["preview"] as? String ?? "").isEmpty)
+        XCTAssertEqual(phone.errors, [])
     }
 }

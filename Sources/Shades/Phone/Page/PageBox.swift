@@ -6,7 +6,7 @@ enum PageBox {
 
     static let style = """
         #box { position: sticky; bottom: var(--below, 0px); background: var(--glass); box-shadow: 0 -1px var(--glass-edge); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px);
-          padding: 8px calc(env(safe-area-inset-right) + 12px) calc(env(safe-area-inset-bottom) + 8px) calc(env(safe-area-inset-left) + 8px); }
+          padding: 8px calc(env(safe-area-inset-right, 0px) + 12px) calc(var(--foot) + 8px) calc(env(safe-area-inset-left, 0px) + 8px); }
         #label { display: block; color: var(--secondary); font-size: calc(13em / 17); margin: 0 4px 6px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .field { display: flex; align-items: flex-end; gap: 4px; }
         #attach { color: var(--body); }
@@ -97,7 +97,8 @@ enum PageBox {
           $('also').checked = false;
           attached = [];
           chips();
-          if (done.open) return go(done.open, true, true);
+          away(false);
+          if (done.open) return go(done.open, 'push', true);
           jumped = false;
           window.scrollTo(0, document.body.scrollHeight);
           foot();
