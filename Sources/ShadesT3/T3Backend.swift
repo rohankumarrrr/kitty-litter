@@ -464,6 +464,14 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         ) { lists in lists.first?.scheduledTasks }
     }
 
+    public func claudeUsage() async -> ClaudeUsage? {
+        guard (try? await socket.connect()) != nil else { return nil }
+        guard let config: T3Wire.ServerConfig = try? await socket.call(T3Wire.Method.serverGetConfig, T3Wire.Empty()) else {
+            return nil
+        }
+        return config.claudeUsage
+    }
+
     public func exchanges(threadID: String) async -> [Exchange]? {
         await transcript(threadID: threadID)?.exchanges
     }

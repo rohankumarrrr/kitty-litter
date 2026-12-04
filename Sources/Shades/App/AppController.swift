@@ -33,8 +33,11 @@ final class AppController {
     let saveInbox: (Inbox) throws -> Void
     let lastRan: Date
     let saveClaudeLimit: (ClaudeUsageLimit) -> Void
+    let readClaudeUsage: @Sendable () async -> ClaudeUsage?
+    let saveClaudeUsageNotice: (ClaudeUsageNotice) -> Void
     let hidesTestThreads: Bool
     let notify: (NeedsYouAlert) -> Void
+    let notifyUsage: (String, String, String) -> Void
     let withdrawNotifications: ([String]) -> Void
     let clearNotifications: () -> Void
     let phoneKeys: PhoneKeyStoring
@@ -106,6 +109,16 @@ final class AppController {
             if claudeLimit.kept != oldValue.kept { saveClaudeLimit(claudeLimit) }
         }
     }
+    var claudeUsageNotice: ClaudeUsageNotice {
+        didSet {
+            if claudeUsageNotice != oldValue { saveClaudeUsageNotice(claudeUsageNotice) }
+        }
+    }
+    var claudeUsage: ClaudeUsage?
+    var claudeUsageNextRefreshAt: Date?
+    var claudeUsageRefreshEvery: TimeInterval = 5 * 60
+    var claudeUsageTask: Task<Void, Never>?
+    var claudeUsageTickTask: Task<Void, Never>?
     var filing: Set<String> = []
     var readRuns: [String: (run: String, done: Bool)] = [:]
     var reading: [String: Task<Void, Never>] = [:]
@@ -268,8 +281,12 @@ final class AppController {
         lastRan = dependencies.lastRan
         claudeLimit = dependencies.claudeLimit
         saveClaudeLimit = dependencies.saveClaudeLimit
+        readClaudeUsage = dependencies.claudeUsage ?? { nil }
+        claudeUsageNotice = dependencies.claudeUsageNotice
+        saveClaudeUsageNotice = dependencies.saveClaudeUsageNotice
         hidesTestThreads = dependencies.hidesTestThreads
         notify = dependencies.notify
+        notifyUsage = dependencies.notifyUsage
         withdrawNotifications = dependencies.withdrawNotifications
         clearNotifications = dependencies.clearNotifications
         phoneKeys = dependencies.phoneKeys

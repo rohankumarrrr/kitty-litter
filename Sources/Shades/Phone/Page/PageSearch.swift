@@ -27,7 +27,7 @@ enum PageSearch {
           for (const id of ['search', 'found']) $(id).hidden = !open;
           for (const id of ['bar', 'rows']) $(id).hidden = open;
           if (open) {
-            for (const id of ['intro', 'notify', 'tabs']) $(id).hidden = true;
+            for (const id of ['usage', 'intro', 'notify', 'tabs']) $(id).hidden = true;
           } else {
             if (view) renderHeader(view);
             $('notify').hidden = key !== 'activity' || !$('notifytext').textContent;

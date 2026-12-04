@@ -23,6 +23,23 @@ final class NeedsYouNotifications: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    func post(id: String, title: String, body: String) {
+        guard let center else { return }
+        let content = Self.content(title: title, body: body)
+        center.requestAuthorization(options: [.alert, .sound]) { allowed, _ in
+            guard allowed else { return }
+            center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+        }
+    }
+
+    static func content(title: String, body: String) -> UNNotificationContent {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        return content
+    }
+
     static func content(_ alert: NeedsYouAlert) -> UNNotificationContent {
         let content = UNMutableNotificationContent()
         if let who = alert.who {

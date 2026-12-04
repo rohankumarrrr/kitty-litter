@@ -678,6 +678,10 @@ In ask-first, T3 still asks you before a thread there edits a file, runs a comma
 
 After the reset its threads go back to Claude and to their settings, except one the kitten started itself while it was there. That one stays on the fallback until you change its model in T3.
 
+### Early warning when Claude is running low
+
+Before Claude hits its limit, The Kitty Litter reads Claude's session and weekly usage windows from T3 Code. Once either reaches 80% — and while Claude isn't already on the fallback — one quiet warning line appears beside the focus banner on the Mac and at the top of the phone page with the reset time and how long ago T3 checked it. When the weekly window crosses 80%, you also get one notification for that reset window, tracked in `claude-usage.json` so it never repeats until the next week. Nothing is paused or switched automatically.
+
 ### What isn't
 
 These are still open, and most can only be fixed in T3:

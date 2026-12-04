@@ -154,7 +154,8 @@ enum PagePairing {
           $('bar').hidden = false;
           $('top').classList.remove('away', 'searching');
           banner('');
-          for (const id of ['top', 'intro', 'notify', 'rows', 'box', 'tabs', 'search', 'found']) $(id).hidden = true;
+          for (const id of ['top', 'usage', 'intro', 'notify', 'rows', 'box', 'tabs', 'search', 'found']) $(id).hidden = true;
+          $('usage').textContent = '';
           if (navigator.standalone || matchMedia('(display-mode: standalone)').matches) $('pairhow').textContent = words.pairHomeScreen;
           $('pair').hidden = false;
         }

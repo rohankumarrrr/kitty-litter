@@ -108,6 +108,7 @@ A `cause` entry is `Fail` with an `error` (`detail` and `message` are for people
 | `projects.readFile` | Reads a validated relative `.md`, `.txt`, `.csv` or `.json` file from a thread's own workspace root when you open a file card. |
 | `attachments.createUploadUrl` | A signed URL for one upload: `type: "image"` for `image/*` up to 10 MB, and `type: "file"` for videos, PDFs, and general files up to 50 MB (any MIME type up to 100 characters). |
 | `assets.createUrl` | A signed URL for something T3 keeps: `{"_tag":"attachment","attachmentId":…,"disposition":"inline"}` for a picture sent with a message, or `{"_tag":"workspace-file","threadId":…,"path":…}` for a picture or PDF in a thread's folder (never `media-file`). |
+| `server.getConfig` | Claude's session and weekly usage windows (`providers[].usageLimits.windows`, `checkedAt`, `resetsAt`, `usedPercent`) for the 80% early-warning line. |
 
 ### Starting and following up
 
@@ -151,6 +152,10 @@ Idle Claude threads bound to an enabled scheduled task are also switched proacti
 - **Work that waits for Claude.** Once the limit has reset, the app sends the same message without a `modelSelection`, so the thread stays on its own model, with `shades-resume:<run>` as its command ID, since T3 turns a command it once refused away for good. `manualContinuationOfRunId` makes it start once beside T3's own `autoResumeLimitedThreads`, which is off unless you turn it on. T3 only knows when a limit resets if Claude Code tells it, which it does for a subscription and not for an API key. What's waiting is kept in `claude-fallback.json` too. The fake T3 and `probe-t3 limit` both check this.
 
 A subagent isn't listed, so it's never carried on. T3 tells its parent it failed, and the parent decides. `probe-t3 limit` makes a real limit failure, and `probe-t3 carry-on` takes a real turn to Gemini and back.
+
+#### Warning before Claude runs out
+
+The Kitty Litter reads Claude's `usageLimits` (`checkedAt` and `windows`) from `server.getConfig` on this Mac's T3 when it connects and every five minutes as activity arrives. Once Claude's overall weekly window (`seven_day`) or session window (`five_hour`) reaches 80% and hasn't reset yet — and while Claude isn't already in full fallback — it shows one quiet warning line by the focus banner on the Mac and at the top of the phone page, with the reset time and how fresh T3's figure is (`Claude: 84% of this week used, resets Mon 8 PM · checked 4m ago`). Weekly takes priority over session if both are at 80% or above, model-scoped windows are left out, and nothing shows if T3 has no numbers or usage is under 80%. When the weekly window crosses 80% for a given reset time, it posts one macOS notification and keeps that reset timestamp in `claude-usage.json` so restarts and later polls never repeat it until the next week's window. It only informs you and never pauses or switches work on its own. `probe-t3 usage` prints the live windows T3 reports.
 
 Only send `thread.runtime-mode.set` when the mode really changes. For providers that can't switch mode inside a session, it ends the session, and the next turn pays to start a new one.
 

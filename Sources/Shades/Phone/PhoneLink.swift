@@ -39,6 +39,7 @@ final class PhoneLink {
     var t3: String?
     var readPriorities: ([Kitten]) -> Priorities = { _ in Priorities() }
     var takesFiles: (MessageTarget) -> Bool = { $0.takesFiles }
+    var usageLine: () -> String? = { nil }
     var fetchWorkspaceFile: (String, String) async -> WorkspaceFileData? = { _, _ in nil }
     var transcribeVoice: (Data, String?) async -> VoiceResult = { _, _ in .unavailable }
     var voiceTimeout: TimeInterval = 30
@@ -110,10 +111,15 @@ final class PhoneLink {
         notifyWatching(onlyIfChanged: true)
     }
 
+    func refreshUsage() {
+        guard let book, !watchers.isEmpty else { return }
+        watchers.forEach { show(book, to: $0) }
+    }
+
     private func show(_ book: ChannelBook, to watcher: Watcher) {
         let place = PhonePlace(watcher.key, in: book)
         watcher.newFrom.merge(book.newFrom) { _, now in now }
-        let view = PhoneView(place, in: book, now: now(), newFrom: watcher.newFrom, t3: t3, priorities: priorities(for: book), takesFiles: takesFiles)
+        let view = PhoneView(place, in: book, now: now(), newFrom: watcher.newFrom, t3: t3, priorities: priorities(for: book), takesFiles: takesFiles, usage: usageLine())
         if place.selection?.thread != nil { watcher.opening = false }
         if !watcher.opening { watcher.key = view.key }
         guard view != watcher.shown else { return }

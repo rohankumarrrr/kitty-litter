@@ -313,11 +313,13 @@ struct PhoneView: Encodable, Equatable {
     var marks = Reaction.allCases.map { Choice(label: $0.emoji, value: $0.rawValue) }
     var t3: String?
     var backlog: Link?
+    var usage: String?
 
-    init(_ place: PhonePlace, in book: ChannelBook, now: Date, newFrom: [String: String] = [:], t3 environment: String? = nil, priorities: Priorities = Priorities(), takesFiles: (MessageTarget) -> Bool = { $0.takesFiles }) {
+    init(_ place: PhonePlace, in book: ChannelBook, now: Date, newFrom: [String: String] = [:], t3 environment: String? = nil, priorities: Priorities = Priorities(), takesFiles: (MessageTarget) -> Bool = { $0.takesFiles }, usage: String? = nil) {
         key = place.key
         places = Self.places(in: book)
         cantReachT3 = book.cantReachT3
+        self.usage = usage
         newThreads = Self.boxesOfNewThreads(in: book)
         let also = place.alsoSendTo(in: book).map { CatWords.alsoSendTo(book.name(of: $0)) }
         box = place.target.map { target in

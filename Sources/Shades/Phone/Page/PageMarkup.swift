@@ -36,6 +36,7 @@ enum PageMarkup {
           <button id="jumpnew" type="button" hidden></button>
           <div id="banner" role="status"></div>
         </header>
+        <div id="usage" role="status" hidden></div>
         <div id="intro" hidden>
           <span id="introcat" class="tile large" hidden></span>
           <h2 id="introtitle" hidden></h2>
