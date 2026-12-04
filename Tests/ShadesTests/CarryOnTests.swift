@@ -156,17 +156,63 @@ final class CarryOnTests: XCTestCase {
         return await controller.carriesOn(after: stopped)
     }
 
-    func testWorkInAutoAsksFirstOnTheFallbackAndHasAutoBackOnClaude() async {
+    func testWorkInAutoStaysInAutoOnGeminiAndAHeldGeminiThreadGetsAutoBackOnStart() async {
+        let carriedOn = await stopInAuto()
+        XCTAssertTrue(carriedOn)
+        XCTAssertEqual(backend.modesSet, [])
+        XCTAssertEqual(savedLimit.heldFromAuto, [])
+        XCTAssertEqual(backend.carriedOn.count, 1)
+
+        var withHeld = ClaudeUsageLimit(resetAt: resetAt)
+        withHeld.holdFromAuto("held")
+        withHeld.holdFromAuto("moved")
+        withHeld.holdFromAuto("unlisted-moved")
+        savedLimit = Self.onDisk(withHeld)
+        backend.modes["held"] = .approvalRequired
+        backend.modes["moved"] = .fullAccess
+        backend.modes["unlisted-moved"] = .fullAccess
+        controller = launch()
+        controller.threadsChanged([
+            thread("held", run: 2, .completed, on: .fallback, mode: .approvalRequired),
+            thread("moved", run: 2, .completed, on: .fallback, mode: .fullAccess),
+        ])
+        await until { self.savedLimit.heldFromAuto.isEmpty }
+        XCTAssertEqual(backend.modes["held"], .auto)
+        XCTAssertEqual(backend.modes["moved"], .fullAccess)
+        XCTAssertEqual(backend.modes["unlisted-moved"], .fullAccess)
+        XCTAssertEqual(backend.modesSet, [.auto])
+    }
+
+    func testAPreviouslyHeldThreadCarriedOnToGeminiGetsAutoBackEvenIfGiveAutoBackFailedOnce() async {
+        var withHeld = ClaudeUsageLimit()
+        withHeld.holdFromAuto("w")
+        savedLimit = Self.onDisk(withHeld)
+        backend.modes["w"] = .approvalRequired
+        backend.modeChangesToRefuse = 1
+        controller = launch()
+        let stopped = thread(run: 1, .failed, stopped: true, mode: .approvalRequired)
+        controller.threadsChanged([stopped])
+        let carriedOn = await controller.carriesOn(after: stopped)
+        XCTAssertTrue(carriedOn)
+        XCTAssertEqual(backend.modes["w"], .auto)
+        XCTAssertEqual(savedLimit.heldFromAuto, [])
+        XCTAssertEqual(backend.carriedOn.count, 1)
+    }
+
+    func testWorkInAutoAsksFirstOnAFallbackWithoutAutoAndHasAutoBackOnClaude() async {
+        let heldFallback = ModelChoice(provider: "grok", model: "grok-4", effort: "high")
+        settings.fallbackModel = heldFallback
+        controller = launch()
         let carriedOn = await stopInAuto()
         XCTAssertTrue(carriedOn)
         XCTAssertEqual(backend.modesSet, [.approvalRequired], "set before it's carried on, or it runs commands without asking")
         XCTAssertEqual(backend.carriedOn.count, 1)
 
-        controller.threadsChanged([thread(run: 2, .completed, on: .fallback, mode: .approvalRequired)])
+        controller.threadsChanged([thread(run: 2, .completed, on: heldFallback, mode: .approvalRequired)])
         XCTAssertEqual(backend.modes["w"], .approvalRequired)
         clock = resetAt.addingTimeInterval(1)
         controller = launch()
-        controller.threadsChanged([thread(run: 2, .completed, on: .fallback, mode: .approvalRequired)])
+        controller.threadsChanged([thread(run: 2, .completed, on: heldFallback, mode: .approvalRequired)])
         await until { !self.backend.switched.isEmpty }
         controller.threadsChanged([thread(run: 2, .completed, mode: .approvalRequired)])
         await until { self.savedLimit.heldFromAuto.isEmpty }
@@ -174,6 +220,8 @@ final class CarryOnTests: XCTestCase {
     }
 
     func testWorkT3WontCarryOnHasAutoBackAtOnce() async {
+        settings.fallbackModel = ModelChoice(provider: "grok", model: "grok-4", effort: "high")
+        controller = launch()
         backend.refusesCarryOns = true
         let carriedOn = await stopInAuto()
         XCTAssertFalse(carriedOn)
@@ -192,17 +240,37 @@ final class CarryOnTests: XCTestCase {
         XCTAssertEqual(savedLimit.heldFromAuto, [])
     }
 
-    func testAHandOffStartedOnTheFallbackGoesToItsUsualModelAndModeAfterTheReset() async {
+    func testAHandOffStartedOnGeminiStaysInAutoAndGoesToItsUsualModelAfterTheReset() async {
         _ = await stop()
         backend.replies = [[.finished(fullText: "Done.")]]
         controller.startFrontier(title: "Look at this", text: "Look at this", snapshot: ScreenSnapshot(appName: "Safari", pageText: "a page"))
         await until { self.controller.claudeLimit.moves["thread-1"] != nil }
         XCTAssertEqual(started.first?.model, .fallback)
+        XCTAssertEqual(started.first?.runtimeMode, .auto)
+        XCTAssertEqual(savedLimit.heldFromAuto, [])
+
+        controller.threadsChanged([thread("thread-1", run: 1, .completed, on: .fallback, in: nil, mode: .auto)])
+        clock = resetAt.addingTimeInterval(1)
+        controller.threadsChanged([thread("thread-1", run: 1, .completed, on: .fallback, in: nil, mode: .auto)])
+        await until { self.backend.switched["thread-1"] != nil }
+        XCTAssertEqual(backend.switched["thread-1"], .model(.frontier))
+        XCTAssertEqual(backend.modesSet, [])
+    }
+
+    func testAHandOffStartedOnAFallbackWithoutAutoGoesToItsUsualModelAndModeAfterTheReset() async {
+        let heldFallback = ModelChoice(provider: "grok", model: "grok-4", effort: "high")
+        settings.fallbackModel = heldFallback
+        controller = launch()
+        _ = await stop()
+        backend.replies = [[.finished(fullText: "Done.")]]
+        controller.startFrontier(title: "Look at this", text: "Look at this", snapshot: ScreenSnapshot(appName: "Safari", pageText: "a page"))
+        await until { self.controller.claudeLimit.moves["thread-1"] != nil }
+        XCTAssertEqual(started.first?.model, heldFallback)
         XCTAssertEqual(started.first?.runtimeMode, .approvalRequired, "it carries your screen, and Auto there allows everything")
 
-        controller.threadsChanged([thread("thread-1", run: 1, .completed, on: .fallback, in: nil, mode: .approvalRequired)])
+        controller.threadsChanged([thread("thread-1", run: 1, .completed, on: heldFallback, in: nil, mode: .approvalRequired)])
         clock = resetAt.addingTimeInterval(1)
-        controller.threadsChanged([thread("thread-1", run: 1, .completed, on: .fallback, in: nil, mode: .approvalRequired)])
+        controller.threadsChanged([thread("thread-1", run: 1, .completed, on: heldFallback, in: nil, mode: .approvalRequired)])
         await until { self.backend.switched["thread-1"] != nil }
         XCTAssertEqual(backend.switched["thread-1"], .model(.frontier))
         controller.threadsChanged([thread("thread-1", run: 1, .completed, on: .frontier, in: nil, mode: .approvalRequired)])
@@ -210,14 +278,21 @@ final class CarryOnTests: XCTestCase {
         XCTAssertEqual(backend.modes["thread-1"], .auto)
     }
 
-    func testAThreadInAutoOnTheFallbackNeverGetsYourScreen() async {
-        for (model, gets) in [(ModelChoice.fallback, false), (.frontier, true)] {
+    func testAThreadInAutoGetsYourScreenOnClaudeAndGeminiButNeverOnAHeldProviderOrInFullAccess() async {
+        let held = ModelChoice(provider: "grok", model: "grok-4", effort: "high")
+        let cases: [(ModelChoice, RuntimeMode, Bool)] = [
+            (.fallback, .auto, true),
+            (.fallback, .fullAccess, false),
+            (.frontier, .auto, true),
+            (held, .auto, false),
+        ]
+        for (model, mode, gets) in cases {
             let before = backend.sent.count
-            let open = thread("open", run: 1, .completed, on: model, mode: .auto)
+            let open = thread("open", run: 1, .completed, on: model, mode: mode)
             controller.threadsChanged([open])
             controller.forward("and this?", to: open, snapshot: ScreenSnapshot(appName: "Safari", pageText: "Page-5ad1"))
             await until { self.backend.sent.count > before }
-            XCTAssertEqual(backend.sent.last?.prompt.text.contains("Page-5ad1"), gets, model.provider)
+            XCTAssertEqual(backend.sent.last?.prompt.text.contains("Page-5ad1"), gets, "\(model.provider) in \(mode.rawValue)")
         }
     }
 

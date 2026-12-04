@@ -409,7 +409,14 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
         return true
     }
 
-    @MainActor func setMode(_ mode: RuntimeMode, of threadID: String) async throws -> Bool {
+    var modeChangesToRefuse = 0
+
+    @MainActor func setMode(_ mode: RuntimeMode, of threadID: String, from expected: RuntimeMode) async throws -> Bool {
+        if modeChangesToRefuse > 0 {
+            modeChangesToRefuse -= 1
+            return false
+        }
+        if let current = modes[threadID], current != expected { return true }
         lock.withLock { _modesSet.append(mode) }
         modes[threadID] = mode
         return true

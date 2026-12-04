@@ -154,6 +154,9 @@ final class BothMachinesTests: XCTestCase {
 
     func testTheLastCheckAsksTheSameRuleAsTheThreadItselfOnAProviderWithNoAutoOfItsOwn() async {
         both = BothMachines(mac: mac, server: server, sendsScreen: true)
+        var onGrok = thread("grok", at: "/home/someone/kittens/steve", mode: .auto)
+        onGrok.provider = "grok"
+        onGrok.model = "grok-4"
         var onGemini = thread("gemini", at: "/home/someone/kittens/steve", mode: .auto)
         onGemini.provider = "antigravity"
         onGemini.model = "gemini-4-neon"
@@ -162,19 +165,22 @@ final class BothMachinesTests: XCTestCase {
         let showing = Task { [mac, server] in
             await until { mac!.isWatched && server!.isWatched }
             mac!.show([])
-            server!.show([onGemini, onClaude])
+            server!.show([onGrok, onGemini, onClaude])
         }
         var latest: [AgentThread] = []
-        while latest.count < 2, let next = await lists.next() { latest = next }
+        while latest.count < 3, let next = await lists.next() { latest = next }
         await showing.value
-        XCTAssertEqual(latest.first { $0.id == "gemini" }?.takesScreen, false, "T3 allows everything in Auto there without asking")
+        XCTAssertEqual(latest.first { $0.id == "grok" }?.takesScreen, false, "T3 allows everything in Auto there without asking")
+        XCTAssertEqual(latest.first { $0.id == "gemini" }?.takesScreen, true)
 
         let picture = AgentAttachment(name: "screen.jpg", mimeType: "image/jpeg", data: Data("Picture-5ad1".utf8))
+        let toGrok = await outcome(of: both.forward(threadID: "grok", text: "this one", attachments: [picture], behavior: .queue))
         let toGemini = await outcome(of: both.forward(threadID: "gemini", text: "this one", attachments: [picture], behavior: .queue))
         let toClaude = await outcome(of: both.forward(threadID: "claude", text: "this one", attachments: [picture], behavior: .queue))
-        XCTAssertEqual(toGemini, CatWords.screenStaysOnThisMac)
+        XCTAssertEqual(toGrok, CatWords.screenStaysOnThisMac)
+        XCTAssertEqual(toGemini, "sent")
         XCTAssertEqual(toClaude, "sent")
-        XCTAssertEqual(sent(to: server), ["claude"])
+        XCTAssertEqual(sent(to: server), ["gemini", "claude"])
     }
 
     func testAServerThreadListedBeforeItsRepositoryIsKnownIsPlacedOnceItIs() async {

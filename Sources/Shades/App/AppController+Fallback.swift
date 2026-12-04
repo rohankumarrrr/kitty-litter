@@ -124,13 +124,16 @@ extension AppController {
                 guard case .leaves(let kittens) = standing else { break }
                 let next = model(for: own, waitsForClaude: false)
                 guard !next.isClaude else { break }
-                let usesAuto = thread.runtimeMode == .auto || claudeLimit.heldFromAuto.contains(thread.id)
+                let usesAuto = thread.runtimeMode == .auto || thread.runtimeMode == .approvalRequired && claudeLimit.heldFromAuto.contains(thread.id)
                 while let giving = autoReturns[thread.id] { await giving.value }
                 claudeLimit.willCarryOn(thread, on: next)
                 let held = RuntimeMode.auto.held(on: next.provider)
                 if usesAuto, held != .auto {
                     claudeLimit.holdFromAuto(thread.id)
-                    guard try await backend.setMode(held, of: thread.id) else { break }
+                    guard try await backend.setMode(held, of: thread.id, from: .auto) else { break }
+                } else if claudeLimit.heldFromAuto.contains(thread.id) {
+                    guard try await backend.setMode(.auto, of: thread.id, from: .approvalRequired) else { break }
+                    claudeLimit.triedToGiveAutoBack(to: thread.id, isOver: true)
                 }
                 if try await backend.carryOn(threadID: thread.id, after: run, text: Prompts.carryOn(for: kittens.map(\.folder)), on: next) { return true }
                 claudeLimit.wontCarryOn(thread)
@@ -215,7 +218,7 @@ extension AppController {
         for id in claudeLimit.takeThreadsToGiveAutoBack(listed: latestThreads) {
             let isListed = latestThreads.contains { $0.id == id }
             autoReturns[id] = Task {
-                let taken = try? await backend.setMode(.auto, of: id)
+                let taken = try? await backend.setMode(.auto, of: id, from: .approvalRequired)
                 let isOver = taken == true || taken != nil && !isListed
                 claudeLimit.triedToGiveAutoBack(to: id, isOver: isOver)
                 autoReturns[id] = nil
