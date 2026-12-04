@@ -362,12 +362,28 @@ final class PhoneServerTests: XCTestCase {
         XCTAssertEqual(backend.sent.count, 1)
     }
 
-    func testAKittensChannelOffersPhotosSinceAThreadCarryingOneRunsInAuto() async throws {
+    func testAKittensChannelAndFullAccessThreadOfferPhotosOnThePhone() async throws {
         XCTAssertEqual(controller.settings.frontierMode, .fullAccess)
+        let full = AgentThread(id: "full", title: "Budget", projectTitle: penny.name, status: .completed, model: "m", updatedAt: Date(), runtimeMode: .fullAccess, projectPath: penny.folder)
+        backend.listed = [full]
+        backend.said["full"] = [Exchange(id: "e1", asker: .you, askedAt: Date(), ask: "How's the budget?", reply: "On track.", repliedAt: Date())]
+        controller.threadsChanged([full])
         let key = try await pair()
         let (first, stream) = try await watch(PhonePlace.key(.channel(.of(penny))), key: key)
         defer { stream.cancel() }
         XCTAssertEqual((first["box"] as? [String: Any])?["files"] as? Bool, true)
+        let place = PhonePlace.key(.thread("full", in: .channel(.of(penny))))
+        var request = URLRequest(url: URL(string: "/events?key=\(place.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)", relativeTo: base)!)
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        let (bytes, _) = try await session.bytes(for: request)
+        var lines = bytes.lines.makeAsyncIterator()
+        var files: Bool?
+        while files == nil, let line = try await lines.next() {
+            guard line.hasPrefix("data: ") else { continue }
+            let view = try JSONSerialization.jsonObject(with: Data(line.dropFirst(6).utf8)) as? [String: Any]
+            files = (view?["box"] as? [String: Any])?["files"] as? Bool
+        }
+        XCTAssertEqual(files, true)
     }
 
 

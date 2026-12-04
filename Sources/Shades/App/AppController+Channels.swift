@@ -323,9 +323,6 @@ extension AppController {
         }
         let briefs = await briefs(for: sessions)
         let kittens = owners.filter { !$0.planned }
-        if file != nil, settings.quickMode == .fullAccess {
-            return channels.failed(echoID, because: CatWords.cantTakeFiles(ModelNames.friendly(effectiveQuickModel)))
-        }
         let model: ModelChoice
         let projectID: String
         do {

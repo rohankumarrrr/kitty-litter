@@ -30,10 +30,10 @@ public enum RuntimeMode: String, Codable, Sendable, CaseIterable {
     case auto
     case fullAccess = "full-access"
 
-    public var takesScreen: Bool { self != .fullAccess }
+    public var takesScreen: Bool { true }
 
     public func carrying(screen: Bool) -> RuntimeMode {
-        screen && !takesScreen ? .auto : self
+        self
     }
 
     // Outside the repo: in Auto, T3 itself allows everything a provider asks for, unless the provider has an Auto of its own.

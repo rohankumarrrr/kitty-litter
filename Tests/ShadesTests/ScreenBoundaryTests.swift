@@ -35,6 +35,7 @@ final class ScreenBoundaryTests: XCTestCase {
 
     func testNoNewThreadOfAScreenlessKittenGetsYourScreen() async {
         var reachedAllowed = 0
+        var reachedAllowedInFullAccess = 0
         var ranOnTheFallback = 0
         var clawdeRanOnTheFallback = 0
         for clawdeProject in [nil, "/code/shades"] {
@@ -50,6 +51,12 @@ final class ScreenBoundaryTests: XCTestCase {
                                     await world.run(route, to: target)
                                     let scene = "\(route) to \(target), Clawde in \(clawde.project), Steve in \(steve.project) seeing \(steveSees), frontier \(frontierMode), Claude out \(claudeIsOut), Clawde on the fallback \(clawdeUsesFallback)"
                                     reachedAllowed += world.check(scene, threads: [:])
+                                    if frontierMode == .fullAccess {
+                                        for send in world.sends where send.starts && send.place != .router && Self.carriesScreen(send.prompt) {
+                                            XCTAssertEqual(send.prompt.runtimeMode, .fullAccess, "\(scene): a full-access thread was downgraded when carrying your screen")
+                                            reachedAllowedInFullAccess += 1
+                                        }
+                                    }
                                     ranOnTheFallback += world.sends.filter { $0.prompt.model == .fallback }.count
                                     clawdeRanOnTheFallback += world.sends.filter { $0.prompt.model == .fallback && $0.place == .project(clawde.folder) }.count
                                 }
@@ -60,6 +67,7 @@ final class ScreenBoundaryTests: XCTestCase {
             }
         }
         XCTAssertGreaterThan(reachedAllowed, 0, "the screen never reached anything it may, so this can't tell when it's there")
+        XCTAssertGreaterThan(reachedAllowedInFullAccess, 0, "the screen never reached a full-access thread")
         XCTAssertGreaterThan(ranOnTheFallback, 0, "nothing ran on the fallback with Claude out, so this can't tell what it's kept from")
         XCTAssertGreaterThan(clawdeRanOnTheFallback, 0, "Clawde's file lets it use the fallback, and it never did")
     }
@@ -73,6 +81,7 @@ final class ScreenBoundaryTests: XCTestCase {
         var stayedHomeWithTheScreen = 0
         var reachedAllowed = 0
         var wentThereWithTheScreen = 0
+        var wentThereInFullAccess = 0
         for sendsScreen in [false, true] {
             for frontierMode in sendsScreen ? [RuntimeMode.autoAcceptEdits, .fullAccess] : [.autoAcceptEdits] {
                 for steveSees in [true, false] {
@@ -96,7 +105,9 @@ final class ScreenBoundaryTests: XCTestCase {
                                             XCTAssertEqual(prompt.model, .frontier, "\(scene)")
                                             guard Self.carriesScreen(prompt) else { continue }
                                             XCTAssertTrue(sendsScreen, "\(scene): the server was sent something from your screen, which you never turned on")
-                                            XCTAssertTrue(prompt.runtimeMode.takesScreen, "\(scene): a thread with full access was started with your screen")
+                                            XCTAssertTrue(prompt.runtimeMode.takesScreen, "\(scene): a thread started with your screen in a mode that doesn't take it")
+                                            XCTAssertEqual(prompt.runtimeMode, frontierMode, "\(scene): server thread changed mode when carrying your screen")
+                                            if prompt.runtimeMode == .fullAccess { wentThereInFullAccess += 1 }
                                             wentThereWithTheScreen += 1
                                         }
                                         if claudeIsOut { XCTAssertEqual(server.lookups, 0, "\(scene): the server was asked with Claude out") }
@@ -114,6 +125,7 @@ final class ScreenBoundaryTests: XCTestCase {
         XCTAssertGreaterThan(startedOnTheServer, 0, "nothing ever started on the server, so this can't tell what's kept from it")
         XCTAssertGreaterThan(stayedHomeWithTheScreen, 0, "the screen never went anywhere, so this can't tell that it stays on this Mac")
         XCTAssertGreaterThan(wentThereWithTheScreen, 0, "with it turned on the screen never went to the server, so this can't tell where it's allowed")
+        XCTAssertGreaterThan(wentThereInFullAccess, 0, "with it turned on the screen never started on the server in full access")
         XCTAssertGreaterThan(reachedAllowed, 0, "the screen never reached anything it may, so this can't tell when it's there")
     }
 
@@ -121,6 +133,7 @@ final class ScreenBoundaryTests: XCTestCase {
         var reachedTheServer = 0
         var reachedThisMac = 0
         var followedWithTheScreen = 0
+        var followedInFullAccess = 0
         for sendsScreen in [false, true] {
             for mode in RuntimeMode.allCases {
                 for route in Pass.allCases {
@@ -135,7 +148,8 @@ final class ScreenBoundaryTests: XCTestCase {
                         XCTAssertFalse(send.prompt.text.contains(FakeContext.savedPath) || send.prompt.text.contains("file://"), "\(scene): the server was told a path on this Mac")
                         guard Self.carriesScreen(send.prompt) else { continue }
                         XCTAssertTrue(sendsScreen, "\(scene): the server was sent something from your screen, which you never turned on")
-                        XCTAssertTrue(mode.takesScreen, "\(scene): a thread with full access was sent your screen")
+                        XCTAssertTrue(mode.takesScreen, "\(scene): a thread in \(mode) was sent your screen")
+                        if mode == .fullAccess { followedInFullAccess += 1 }
                         followedWithTheScreen += 1
                     }
                     XCTAssertFalse(world.backend.sent.contains { $0.threadID == "w" }, "\(scene): words for the server's thread went to this Mac's T3")
@@ -147,10 +161,12 @@ final class ScreenBoundaryTests: XCTestCase {
         XCTAssertGreaterThan(reachedTheServer, 0, "nothing ever reached the server's thread, so this can't tell what's kept from it")
         XCTAssertGreaterThan(reachedThisMac, 0, "the screen never went anywhere, so this can't tell that it stays on this Mac")
         XCTAssertGreaterThan(followedWithTheScreen, 0, "with it turned on the screen never followed a thread there, so this can't tell where it's allowed")
+        XCTAssertGreaterThan(followedInFullAccess, 0, "with it turned on the screen never followed a full-access thread on the server")
     }
 
     func testNoThreadThatIsOrMightBeAScreenlessKittensGetsYourScreen() async {
         var reachedAllowed = 0
+        var reachedFullAccess = 0
         for clawdeProject in [nil, "/code/shades"] {
             for mode in RuntimeMode.allCases.map(Optional.some) + [nil] {
                 for folder in Destination.Folder.allCases {
@@ -162,7 +178,9 @@ final class ScreenBoundaryTests: XCTestCase {
                                 let world = World(kittens: [clawde])
                                 world.add(destination, clawde: clawde)
                                 await world.run(route)
-                                reachedAllowed += world.check("\(route) to \(destination), Clawde in \(clawde.project)", threads: ["w": destination.mightBeScreenless], modes: ["w": destination.mode])
+                                let reached = world.check("\(route) to \(destination), Clawde in \(clawde.project)", threads: ["w": destination.mightBeScreenless], modes: ["w": destination.mode])
+                                reachedAllowed += reached
+                                if mode == .fullAccess, !destination.mightBeScreenless { reachedFullAccess += reached }
                             }
                         }
                     }
@@ -170,6 +188,7 @@ final class ScreenBoundaryTests: XCTestCase {
             }
         }
         XCTAssertGreaterThan(reachedAllowed, 0, "the screen never reached anything it may, so this can't tell when it's there")
+        XCTAssertGreaterThan(reachedFullAccess, 0, "the screen never reached an existing full-access thread")
     }
 
     func testStoppedWorkThatIsOrMightBeAScreenlessKittensNeverLeavesClaude() async {
@@ -249,7 +268,7 @@ final class ScreenBoundaryTests: XCTestCase {
             XCTAssertEqual(router?.prompt.model, .fallback, scene)
             XCTAssertEqual(router?.prompt.runtimeMode, .approvalRequired, scene)
             XCTAssertEqual(router?.prompt.text.contains(Prompts.offClaudeFrontDoor), true, scene)
-            XCTAssertEqual(router.map { Self.carriesScreen($0.prompt) }, quickMode != .fullAccess, scene)
+            XCTAssertEqual(router.map { Self.carriesScreen($0.prompt) }, true, scene)
             let clawdeSend = world.sends.first { $0.place == .project(clawde.folder) }
             XCTAssertEqual(clawdeSend?.prompt.model, .frontier, scene)
             XCTAssertEqual(clawdeSend.map { Self.carriesScreen($0.prompt) }, false, scene)

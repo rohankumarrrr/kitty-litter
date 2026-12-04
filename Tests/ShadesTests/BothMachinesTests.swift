@@ -22,7 +22,7 @@ final class BothMachinesTests: XCTestCase {
         both = BothMachines(mac: mac, server: server)
     }
 
-    private func thread(_ id: String, at path: String?, mode: RuntimeMode = .auto) -> AgentThread {
+    private func thread(_ id: String, at path: String?, mode: RuntimeMode? = .auto) -> AgentThread {
         AgentThread(id: id, title: "Work \(id)", projectTitle: nil, status: .completed, model: "claude-opus-5-5", updatedAt: clock, runtimeMode: mode, projectPath: path)
     }
 
@@ -111,20 +111,27 @@ final class BothMachinesTests: XCTestCase {
         let showing = Task { [mac, server] in
             await until { mac!.isWatched && server!.isWatched }
             mac!.show([])
-            server!.show([thread("careful", at: "/home/someone/kittens/steve", mode: .auto), thread("free", at: "/home/someone/kittens/steve", mode: .fullAccess)])
+            server!.show([
+                thread("careful", at: "/home/someone/kittens/steve", mode: .auto),
+                thread("free", at: "/home/someone/kittens/steve", mode: .fullAccess),
+                thread("unknown", at: "/home/someone/kittens/steve", mode: nil),
+            ])
         }
         var latest: [AgentThread] = []
-        while latest.count < 2, let next = await lists.next() { latest = next }
+        while latest.count < 3, let next = await lists.next() { latest = next }
         await showing.value
         XCTAssertEqual(latest.first { $0.id == "careful" }?.takesScreen, true)
-        XCTAssertEqual(latest.first { $0.id == "free" }?.takesScreen, false, "full access never gets your screen, there either")
+        XCTAssertEqual(latest.first { $0.id == "free" }?.takesScreen, true, "full access takes your screen too")
+        XCTAssertEqual(latest.first { $0.id == "unknown" }?.takesScreen, false, "a mode nobody knows never gets your screen")
 
         let picture = AgentAttachment(name: "screen.jpg", mimeType: "image/jpeg", data: Data("Picture-5ad1".utf8))
         let toCareful = await outcome(of: both.forward(threadID: "careful", text: "this one", attachments: [picture], behavior: .queue))
         let toFree = await outcome(of: both.forward(threadID: "free", text: "this one", attachments: [picture], behavior: .queue))
+        let toUnknown = await outcome(of: both.forward(threadID: "unknown", text: "this one", attachments: [picture], behavior: .queue))
         XCTAssertEqual(toCareful, "sent")
-        XCTAssertEqual(toFree, CatWords.screenStaysOnThisMac)
-        XCTAssertEqual(sent(to: server), ["careful"])
+        XCTAssertEqual(toFree, "sent")
+        XCTAssertEqual(toUnknown, CatWords.screenStaysOnThisMac)
+        XCTAssertEqual(sent(to: server), ["careful", "free"])
     }
 
     func testAServerFolderThisMacCantMatchNeverTakesYourScreenAndCantVouchForAThreadItStarted() async {

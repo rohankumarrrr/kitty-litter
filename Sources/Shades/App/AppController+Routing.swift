@@ -285,7 +285,7 @@ extension AppController {
         guard target.takesFiles else { return false }
         switch target {
         case .router:
-            guard settings.lockdown != nil else { return settings.quickMode != .fullAccess }
+            guard settings.lockdown != nil else { return true }
             guard let kitten = lockedDownKitten else { return false }
             if let id = settings.lockdown?.thread { return latestThreads.first { $0.id == id }.map(takesFiles) ?? false }
             return mayHaveScreen(kitten)
