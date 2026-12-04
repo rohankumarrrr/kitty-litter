@@ -44,13 +44,20 @@ enum PageScroll {
           $('top').classList.toggle('away', Boolean(on) && $('top').classList.contains('chat') && $('search').hidden);
         }
 
-        function trackHeader() {
-          const y = Math.max(0, window.scrollY);
+        function clampedY() {
           const maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-          if (y <= NEAR_TOP) { away(false); dragY = y; return; }
+          return Math.min(maxY, Math.max(0, window.scrollY));
+        }
+
+        function trackHeader() {
+          const rawY = window.scrollY;
+          const maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+          if (rawY <= NEAR_TOP) { away(false); dragY = Math.max(0, rawY); return; }
+          if (rawY >= maxY) { dragY = maxY; return; }
+          const y = rawY;
           if (!$('top').classList.contains('chat') || !$('search').hidden) { dragY = y; return; }
           const active = dragging || (Date.now() - dragEnd <= 150) || (Date.now() - wheelAt <= 150);
-          if (!active || y >= maxY) { dragY = y; return; }
+          if (!active) { dragY = y; return; }
           if (dragY === null) { dragY = y; return; }
           const delta = y - dragY;
           if (delta >= TURN) { away(true); dragY = y; }
@@ -58,26 +65,43 @@ enum PageScroll {
         }
 
         // Outside the repo: with the keyboard up, Safari on iPhone slides the visual viewport down the page instead of making the page shorter.
+        let lastAbove = '';
+        let lastBelow = '';
         function followKeyboard() {
           const seen = window.visualViewport;
+          if (!seen) return;
           const zoomed = seen.scale > 1.01;
-          const keyboard = !zoomed && document.documentElement.clientHeight - seen.height > 100;
+          const shift = Math.max(0, document.documentElement.clientHeight - seen.height);
+          const keyboard = !zoomed && shift > 100;
           document.documentElement.classList.toggle('keyboard', keyboard);
-          const focused = document.activeElement && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName);
-          const rawAbove = zoomed ? 0 : Math.max(0, seen.offsetTop);
-          const above = !focused && !keyboard && rawAbove <= 24 ? 0 : rawAbove;
-          const below = zoomed ? 0 : Math.max(0, document.documentElement.clientHeight - seen.height - seen.offsetTop);
-          document.documentElement.style.setProperty('--above', above + 'px');
-          document.documentElement.style.setProperty('--below', below + 'px');
+          let above = 0;
+          let below = 0;
+          if (keyboard) {
+            const maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+            const overscroll = Math.max(0, window.scrollY - maxY);
+            const offset = Math.max(0, seen.offsetTop - overscroll);
+            above = Math.min(shift, Math.round(offset));
+            below = Math.max(0, Math.round(shift - above));
+          }
+          const nextAbove = above + 'px';
+          const nextBelow = below + 'px';
+          if (nextAbove !== lastAbove) {
+            lastAbove = nextAbove;
+            document.documentElement.style.setProperty('--above', nextAbove);
+          }
+          if (nextBelow !== lastBelow) {
+            lastBelow = nextBelow;
+            document.documentElement.style.setProperty('--below', nextBelow);
+          }
         }
         if (window.visualViewport) {
           visualViewport.addEventListener('resize', followKeyboard);
           visualViewport.addEventListener('scroll', followKeyboard);
         }
-        window.addEventListener('touchstart', () => { dragging = true; dragY = Math.max(0, window.scrollY); }, { passive: true });
+        window.addEventListener('touchstart', () => { dragging = true; dragY = clampedY(); }, { passive: true });
         window.addEventListener('touchend', () => { dragging = false; dragEnd = Date.now(); }, { passive: true });
         window.addEventListener('touchcancel', () => { dragging = false; dragEnd = Date.now(); }, { passive: true });
-        window.addEventListener('wheel', () => { wheelAt = Date.now(); if (dragY === null) dragY = Math.max(0, window.scrollY); }, { passive: true });
+        window.addEventListener('wheel', () => { wheelAt = Date.now(); if (dragY === null) dragY = clampedY(); }, { passive: true });
         $('top').addEventListener('focusin', () => away(false));
         window.addEventListener('scroll', () => {
           const prevY = footY;

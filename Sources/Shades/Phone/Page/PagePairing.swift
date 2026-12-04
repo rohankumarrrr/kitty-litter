@@ -131,6 +131,7 @@ enum PagePairing {
           stream = null;
           held = null;
           view = null;
+          cancelVoice();
           cancelTurn();
           closeSwiped();
           kept.clear();

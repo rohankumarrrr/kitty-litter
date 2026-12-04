@@ -11,10 +11,10 @@ enum PageBox {
         """
 
     static let style = """
-        #box { position: sticky; bottom: var(--below, 0px); background: var(--page);
+        #box { position: fixed; left: 0; right: 0; bottom: var(--below, 0px); z-index: 25; background: var(--page);
           padding: 4px calc(env(safe-area-inset-right, 0px) + 12px) calc(max(var(--foot) - var(--below, 0px), 0px) + 8px) calc(env(safe-area-inset-left, 0px) + 12px); }
         .composer { display: grid; gap: 4px; padding: 8px; border-radius: 24px; background: var(--raised); border: 1px solid var(--border);
-          transition: border-color var(--time-press) var(--ease); }
+          transition: border-color var(--time-press) var(--ease), box-shadow var(--time-press) var(--ease); }
         .composer:focus-within { border-color: var(--violet); }
         #words { width: 100%; min-width: 0; min-height: 40px; max-height: 144px; padding: 6px 8px 4px; border: 0; outline: none; background: none; resize: none;
           font: inherit; font-size: max(16px, 1em); line-height: calc(24 / 17); color: var(--white); caret-color: var(--lilac); field-sizing: content; }
@@ -76,10 +76,31 @@ enum PageBox {
           }
           sendable();
         }
+        let lastBoxH = 0;
+        function syncBoxHeight(grow) {
+          const box = $('box');
+          if (box.hidden) return;
+          const height = Math.round(box.offsetHeight);
+          if (!height || height === lastBoxH) return;
+          const prev = lastBoxH;
+          lastBoxH = height;
+          document.documentElement.style.setProperty('--box-h', height + 'px');
+          if (grow && prev > 0 && height > prev && atFoot && !jumped && $('search').hidden) {
+            window.scrollBy(0, height - prev);
+          }
+        }
+        if (typeof ResizeObserver === 'function') {
+          new ResizeObserver(() => syncBoxHeight(true)).observe($('box'));
+        }
         function showBox() {
           const wasHidden = $('box').hidden;
           $('box').hidden = !$('search').hidden || !(view && view.box);
-          if (wasHidden && !$('box').hidden) fit();
+          if ($('box').hidden) {
+            cancelRecording();
+          } else {
+            if (wasHidden) fit();
+            syncBoxHeight(false);
+          }
         }
 
         const going = new Map();
@@ -143,6 +164,7 @@ enum PageBox {
           banner(attached.length + files.length > 10 ? words.tooMany : '');
           uploading = true;
           $('send').disabled = true;
+          if ($('mic')) $('mic').disabled = true;
           try {
             for (const file of files.slice(0, 10 - attached.length)) {
               const isPicture = file.type.startsWith('image/');
@@ -221,10 +243,13 @@ enum PageBox {
           }));
           $('attached').hidden = !attached.length;
           sendable();
+          syncBoxHeight(false);
         }
 
         function sendable() {
-          $('send').disabled = !(view && view.box && view.box.ready) || uploading || going.has(boxOf(key)) || (!$('words').value.trim() && !attached.length);
+          const ready = Boolean(view && view.box && view.box.ready);
+          $('send').disabled = !ready || uploading || going.has(boxOf(key)) || (!$('words').value.trim() && !attached.length);
+          if ($('mic')) $('mic').disabled = !ready || uploading || voiceBusy();
         }
 
         function preview(blob) {
@@ -279,7 +304,7 @@ enum PageBox {
           keepDraft(boxOf(key), $('words').value);
           fit();
           sendable();
-          settle();
+          syncBoxHeight(true);
         });
 
         window.addEventListener('storage', (event) => { if (event.key === 'shades.drafts') fill(); });
