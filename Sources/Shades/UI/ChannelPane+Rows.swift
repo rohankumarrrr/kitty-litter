@@ -6,12 +6,13 @@ enum PaneRow: Equatable {
     case work(RunWork, speaker: Speaker, isGoing: Bool)
     case thinking(id: String, speaker: Speaker, since: Date)
     case stopped(id: String, text: String, canTryAgain: Bool, exchangeID: String)
+    case answeredDecision(ChannelPane.AnsweredDecisionRecord)
 
     var messageID: String? {
         switch self {
         case .channel(let row): return row.messageID
         case .thinking(let id, _, _), .stopped(let id, _, _, _): return id
-        case .work: return nil
+        case .work, .answeredDecision: return nil
         }
     }
 
@@ -111,6 +112,17 @@ extension ChannelPane {
             }
         }
         flushUnplacedRuns()
+        let activeDecisionIDs = Set(rows.compactMap { row -> String? in
+            switch row {
+            case .approval(let request): return request.id
+            case .question(let question): return question.id
+            case .report(let entry): return entry.id
+            default: return nil
+            }
+        })
+        for record in answeredDecisions[threadID] ?? [] where !activeDecisionIDs.contains(record.answered.id) {
+            result.append(.answeredDecision(record))
+        }
         return result
     }
 
@@ -145,6 +157,8 @@ extension ChannelPane {
             }
             row.onDismiss = { [weak self] in self?.dismissFailure(id) }
             return row
+        case .answeredDecision(let record):
+            return card(for: record)
         }
     }
 

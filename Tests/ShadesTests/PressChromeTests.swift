@@ -368,21 +368,48 @@ extension PressChromeTests {
         subviews(of: pane.list).compactMap { $0 as? ChannelRowView }
     }
 
-    private func card(_ text: String, in view: ChannelsView, file: StaticString = #filePath, line: UInt = #line) throws -> CardRowView {
-        let pane = view.pane
-        func shown() -> CardRowView? { rows(in: pane).compactMap { $0 as? CardRowView }.first { $0.accessibilityLabel()?.contains(text) == true } }
-        let end = pane.scrollOffset + pane.distanceFromBottom
-        for offset in stride(from: 0, through: end, by: pane.visibleHeight / 2) where shown() == nil {
-            pane.scrollOffset = offset
-        }
-        let card = try XCTUnwrap(shown(), "a card saying \(text)", file: file, line: line)
-        card.scrollToVisible(card.bounds)
-        return card
+    private func boardRow(_ text: String, in view: ChannelsView, file: StaticString = #filePath, line: UInt = #line) throws -> ActivityBoardRow {
+        let row = try XCTUnwrap(
+            view.activityPage.allBoardRows.first { $0.accessibilityLabel()?.contains(text) == true },
+            "an Activity row saying \(text)",
+            file: file,
+            line: line
+        )
+        row.scrollToVisible(row.bounds)
+        view.layoutSubtreeIfNeeded()
+        return row
     }
 
-    private func cardButton(_ title: String, on text: String, in view: ChannelsView, file: StaticString = #filePath, line: UInt = #line) throws -> QuietButton {
-        let card = try card(text, in: view, file: file, line: line)
-        return try XCTUnwrap(card.buttons.first { $0.accessibilityLabel() == title }, "\(title) on \(text)", file: file, line: line)
+    private func pressBoardAction(_ title: String, on text: String, in view: ChannelsView, panel: KeyWindow, byKeyboard: Bool, file: StaticString = #filePath, line: UInt = #line) throws {
+        let row = try boardRow(text, in: view, file: file, line: line)
+        if let button = row.buttons.first(where: { $0.accessibilityLabel() == title }) {
+            if byKeyboard {
+                try tabAndSpace(button, in: panel, file: file, line: line)
+            } else {
+                try click(button, title, file: file, line: line)
+            }
+            return
+        }
+        let overflow = try XCTUnwrap(row.overflowButton, "overflow menu for \(title) on \(text)", file: file, line: line)
+        if byKeyboard {
+            try tabAndSpace(overflow, in: panel, file: file, line: line)
+        } else {
+            try click(overflow, "More actions", file: file, line: line)
+        }
+        let menu = try XCTUnwrap(row.openMenu, "open overflow menu for \(title)", file: file, line: line)
+        let actionIndex = try XCTUnwrap(
+            menu.entries.firstIndex {
+                if case .action(let action) = $0 { return action.title == title }
+                return false
+            },
+            "\(title) in overflow menu on \(text)",
+            file: file,
+            line: line
+        )
+        if case .action(let action) = menu.entries[actionIndex] {
+            menu.dismiss()
+            action.run?()
+        }
     }
 
     private func arrow(to row: () throws -> ChannelRowView, in pane: ChannelPane, panel: NSWindow, file: StaticString = #filePath, line: UInt = #line) throws {
@@ -396,12 +423,7 @@ extension PressChromeTests {
         for byKeyboard in [false, true] {
             QuietFocus.fullKeyboardAccess = { byKeyboard }
             let (panel, view, calls) = messages(activityBook())
-            if byKeyboard {
-                try arrow(to: { try card(text, in: view) }, in: view.pane, panel: panel, file: file, line: line)
-                try tabAndSpace(try cardButton(title, on: text, in: view, file: file, line: line), in: panel, file: file, line: line)
-            } else {
-                try click(try cardButton(title, on: text, in: view, file: file, line: line), title, file: file, line: line)
-            }
+            try pressBoardAction(title, on: text, in: view, panel: panel, byKeyboard: byKeyboard, file: file, line: line)
             try check(view, calls, "\(title) on \(text) \(byKeyboard ? "by keyboard" : "by mouse")")
         }
     }
@@ -416,8 +438,9 @@ extension PressChromeTests {
             XCTAssertEqual(calls.actions, [.ignore(approval)], name)
         }
         let (_, view, _) = messages(activityBook())
-        XCTAssertEqual(try card("Run: ls", in: view).buttons.map { $0.accessibilityLabel() ?? "" }, ["Deny", "Allow", "Allow for this session", CatWords.ignore, CatWords.viewThread])
-        XCTAssertTrue(try card("Run: ls", in: view).accessibilityLabel()?.hasSuffix(CatWords.ignoreLeavesItWaiting) == true, "it says Ignore leaves the agent waiting")
+        let row = try boardRow("Run: ls", in: view)
+        XCTAssertEqual(row.buttons.map { $0.accessibilityLabel() ?? "" }, ["Deny", "Allow"])
+        XCTAssertTrue(row.accessibilityLabel()?.contains(CatWords.ignoreLeavesItWaiting) == true, "it says Ignore leaves the agent waiting")
         try pressEveryWay(CatWords.viewThread, on: "Run: ls") { view, calls, name in
             XCTAssertEqual(view.selection, .thread("s1", in: .channel(.of(steve))), name)
             XCTAssertEqual(calls.actions, [], name)
@@ -426,8 +449,21 @@ extension PressChromeTests {
 
     func testAQuestionsOptionsAnswerIt() throws {
         for (option, value) in [("Serif", "serif"), ("Sans", "sans")] {
-            try pressEveryWay(option, on: "Which font?") { _, calls, name in
-                XCTAssertEqual(calls.actions, [.answer(question, [[value]])], name)
+            for byKeyboard in [false, true] {
+                QuietFocus.fullKeyboardAccess = { byKeyboard }
+                let (panel, view, calls) = messages(activityBook())
+                try pressBoardAction("Answer", on: "Which font?", in: view, panel: panel, byKeyboard: byKeyboard)
+                let dialog = try XCTUnwrap(view.answerDialog)
+                XCTAssertFalse(dialog.sendButton.isArmed, "no choice pre-selected")
+                let choice = try XCTUnwrap(dialog.choiceRows.first { $0.title == option })
+                if byKeyboard {
+                    try tabAndSpace(choice, in: panel)
+                    try tabAndSpace(dialog.sendButton, in: panel)
+                } else {
+                    try click(choice, option)
+                    try click(dialog.sendButton, "Send answer")
+                }
+                XCTAssertEqual(calls.actions, [.answer(question, [[value]])], "\(option) \(byKeyboard ? "by keyboard" : "by mouse")")
             }
         }
         try pressEveryWay(CatWords.viewThread, on: "Which font?") { view, _, name in
@@ -439,24 +475,28 @@ extension PressChromeTests {
         for byKeyboard in [false, true] {
             QuietFocus.fullKeyboardAccess = { byKeyboard }
             let (panel, view, calls) = messages(activityBook())
-            func press(_ title: String) throws {
-                let button = try cardButton(title, on: "Which months?", in: view)
-                if byKeyboard {
-                    try arrow(to: { try card("Which months?", in: view) }, in: view.pane, panel: panel)
-                    try tabAndSpace(button, in: panel)
-                } else {
-                    try click(button, title)
-                }
-            }
+            try pressBoardAction("Answer", on: "Which months?", in: view, panel: panel, byKeyboard: byKeyboard)
+            let dialog = try XCTUnwrap(view.answerDialog)
             let name = byKeyboard ? "by keyboard" : "by mouse"
-            try press(CatWords.sendPicked)
-            XCTAssertEqual(calls.actions, [], "\(name): nothing's picked, so Send does nothing")
-            try press("Dec")
-            XCTAssertEqual(try cardButton("Dec", on: "Which months?", in: view).accessibilityValue() as? Int, 1, "\(name): picked")
+            XCTAssertFalse(dialog.sendButton.isArmed, "\(name): nothing's picked, so Send is disabled")
+            let dec = try XCTUnwrap(dialog.choiceRows.first { $0.title == "Dec" })
+            let jan = try XCTUnwrap(dialog.choiceRows.first { $0.title == "Jan" })
+            if byKeyboard {
+                try tabAndSpace(dec, in: panel)
+            } else {
+                try click(dec, "Dec")
+            }
+            XCTAssertEqual(dec.accessibilityValue() as? Int, 1, "\(name): picked")
             XCTAssertEqual(calls.actions, [], "\(name): picking only marks it")
-            try press("Jan")
-            try press("Jan")
-            try press(CatWords.sendPicked)
+            if byKeyboard {
+                try tabAndSpace(jan, in: panel)
+                try tabAndSpace(jan, in: panel)
+                try tabAndSpace(dialog.sendButton, in: panel)
+            } else {
+                try click(jan, "Jan")
+                try click(jan, "Jan")
+                try click(dialog.sendButton, "Send answer")
+            }
             XCTAssertEqual(calls.actions, [.answer(months, [["dec"]])], name)
         }
     }
@@ -496,8 +536,8 @@ extension PressChromeTests {
             XCTAssertEqual(calls.actions, [.inbox(.ignore(id: "c"))], name)
         }
         let (_, view, _) = messages(activityBook())
-        XCTAssertEqual(try card("Only a comma.", in: view).buttons.map { $0.accessibilityLabel() ?? "" }, ["Deny", "Allow", CatWords.ignore, CatWords.viewThread], "Deny comes first, and there's no Reply or Done")
-        XCTAssertEqual(try card("Mine too.", in: view).buttons.map { $0.accessibilityLabel() ?? "" }, ["Deny", CatWords.ignore, CatWords.viewThread], "one that can't be made takes no Allow")
+        XCTAssertEqual(try boardRow("Only a comma.", in: view).buttons.map { $0.accessibilityLabel() ?? "" }, ["Deny", "Allow"], "Deny comes first, and there's no Reply or Done")
+        XCTAssertEqual(try boardRow("Mine too.", in: view).buttons.map { $0.accessibilityLabel() ?? "" }, ["Deny"], "one that can't be made takes no Allow")
         try pressEveryWay("Deny", on: "Mine too.") { _, calls, name in
             XCTAssertEqual(calls.actions, [.inbox(.deny(id: "u"))], name)
         }
@@ -530,25 +570,19 @@ extension PressChromeTests {
             }
         }
         let (_, view, _) = messages(activityBook())
-        XCTAssertEqual(try card("Fine to send", in: view).buttons.map { $0.accessibilityLabel() ?? "" }, ["Deny", "Allow", CatWords.ignore, CatWords.viewThread])
-        XCTAssertEqual(try card("Safe to merge", in: view).buttons.map { $0.accessibilityLabel() ?? "" }, ["Deny", "Allow", "Reply", CatWords.ignore, CatWords.viewThread])
-        XCTAssertTrue(try card("Safe to merge", in: view).accessibilityLabel()?.contains("If you allow it, Steve Pawsniak will: Merge pull request 12.") == true)
+        XCTAssertEqual(try boardRow("Fine to send", in: view).buttons.map { $0.accessibilityLabel() ?? "" }, ["Deny", "Allow"])
+        XCTAssertEqual(try boardRow("Safe to merge", in: view).buttons.map { $0.accessibilityLabel() ?? "" }, ["Deny", "Allow"])
+        XCTAssertTrue(try boardRow("Safe to merge", in: view).accessibilityLabel()?.contains("If you allow it, Steve Pawsniak will: Merge pull request 12.") == true)
     }
 
     func testClearingASectionOfActivityByMouseAndKeyboard() throws {
         for byKeyboard in [false, true] {
             QuietFocus.fullKeyboardAccess = { byKeyboard }
             let (panel, view, calls) = messages(activityBook())
-            func section() throws -> SectionRowView {
-                let list = view.pane.list
-                list.scrollToVisible(NSRect(x: 0, y: list.bounds.maxY - 1, width: 1, height: 1))
-                let row = try XCTUnwrap(rows(in: view.pane).compactMap { $0 as? SectionRowView }.first { $0.clear != nil })
-                row.scrollToVisible(row.bounds)
-                return row
-            }
-            let clear = try XCTUnwrap(try section().clear)
+            let clear = try XCTUnwrap(view.activityPage.clearButtons[.shipped])
+            clear.scrollToVisible(clear.bounds)
+            view.layoutSubtreeIfNeeded()
             if byKeyboard {
-                try arrow(to: section, in: view.pane, panel: panel)
                 try tabAndSpace(clear, in: panel)
             } else {
                 try click(clear, "Clear")
@@ -561,16 +595,13 @@ extension PressChromeTests {
         for byKeyboard in [false, true] {
             QuietFocus.fullKeyboardAccess = { byKeyboard }
             let (panel, view, _) = messages(book())
-            func issue() throws -> IssueRowView {
-                let row = try XCTUnwrap(rows(in: view.pane).compactMap { $0 as? IssueRowView }.first)
-                row.scrollToVisible(row.bounds)
-                return row
-            }
+            let row = try XCTUnwrap(view.activityPage.progressRows.first)
+            row.scrollToVisible(row.bounds)
+            view.layoutSubtreeIfNeeded()
             if byKeyboard {
-                try arrow(to: issue, in: view.pane, panel: panel)
-                try space(in: panel)
+                try tabAndSpace(row, in: panel)
             } else {
-                try click(try issue(), "Cover letter, in progress")
+                try click(row, "Cover letter, in progress")
             }
             XCTAssertEqual(view.selection, .thread("s2", in: .channel(.of(steve))), byKeyboard ? "by keyboard" : "by mouse")
         }
@@ -596,14 +627,14 @@ extension PressChromeTests {
         for byKeyboard in [false, true] {
             QuietFocus.fullKeyboardAccess = { byKeyboard }
             let (panel, view, calls) = messages(loadingBook)
-            func workerIssue() throws -> IssueRowView {
-                let row = try XCTUnwrap(rows(in: view.pane).compactMap { $0 as? IssueRowView }.first { $0.accessibilityLabel()?.contains("Fix nav") == true })
+            func workerIssue() throws -> ActivityProgressRow {
+                let row = try XCTUnwrap(view.activityPage.progressRows.first { $0.accessibilityLabel()?.contains("Fix nav") == true })
                 row.scrollToVisible(row.bounds)
+                view.layoutSubtreeIfNeeded()
                 return row
             }
             if byKeyboard {
-                try arrow(to: workerIssue, in: view.pane, panel: panel)
-                try space(in: panel)
+                try tabAndSpace(try workerIssue(), in: panel)
             } else {
                 try click(try workerIssue(), "Fix nav worker issue")
             }
@@ -617,12 +648,12 @@ extension PressChromeTests {
 
             view.select(.activity)
             calls.openedInT3 = []
-            try click(try cardButton(CatWords.viewThread, on: "Run: deploy", in: view), "View thread on listed non-channel approval")
+            try pressBoardAction(CatWords.viewThread, on: "Run: deploy", in: view, panel: panel, byKeyboard: byKeyboard)
             XCTAssertEqual(view.selection, .thread("other", in: .activity), mode)
             XCTAssertEqual(calls.openedInT3, [], mode)
 
             view.select(.activity)
-            try click(try cardButton(CatWords.openInT3, on: "Run: old", in: view), "Open in T3 on unlisted approval")
+            try pressBoardAction(CatWords.openInT3, on: "Run: old", in: view, panel: panel, byKeyboard: byKeyboard)
             XCTAssertEqual(calls.openedInT3, ["gone"], mode)
         }
     }

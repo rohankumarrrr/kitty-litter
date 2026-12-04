@@ -7,6 +7,15 @@ final class PartAnswers {
 }
 
 extension ChannelPane {
+    struct AnsweredDecisionRecord: Equatable {
+        var answered: DecisionCardView.Answered
+        var title: String
+        var subtitle: String?
+        var bodyText: String?
+        var bodyIsCode: Bool
+        var review: String?
+    }
+
     func part(of question: AgentQuestion) -> (index: Int, part: AnswerForm.Part)? {
         guard let parts = question.form?.parts else { return nil }
         let index = self.parts.answers[question.id]?.count ?? 0
@@ -27,13 +36,6 @@ extension ChannelPane {
         arrange(force: true)
     }
 
-    private func toggle(_ value: String, of question: AgentQuestion) {
-        var picked = parts.picked[question.id] ?? []
-        if let at = picked.firstIndex(of: value) { picked.remove(at: at) } else { picked.append(value) }
-        parts.picked[question.id] = picked
-        rebuild(.question(question))
-    }
-
     private func rebuild(_ row: ChannelRow) {
         guard let book, let index = items.firstIndex(of: .channel(row)), index >= first else { return }
         let fresh = view(for: .channel(row), in: book, among: items)
@@ -43,130 +45,328 @@ extension ChannelPane {
         attach()
     }
 
-    private func look(_ kitten: Kitten?, in book: ChannelBook) -> ChannelSpeakerLook {
-        ChannelSpeakerLook(kitten.map { .kitten($0.id) } ?? .someoneElse, in: book)
+    private func recordAnswered(_ answered: DecisionCardView.Answered, title: String, subtitle: String?, bodyText: String?, bodyIsCode: Bool, review: String?) {
+        guard role == .thread, let threadID = selection.thread else { return }
+        var list = answeredDecisions[threadID] ?? []
+        guard !list.contains(where: { $0.answered.id == answered.id }) else { return }
+        list.append(AnsweredDecisionRecord(
+            answered: answered,
+            title: title,
+            subtitle: subtitle,
+            bodyText: bodyText,
+            bodyIsCode: bodyIsCode,
+            review: review
+        ))
+        answeredDecisions[threadID] = list
     }
 
-    private func heading(_ kitten: Kitten?, title: String) -> String {
-        kitten.map { "\($0.name) · \(ChannelBook.title(of: title, owner: $0))" } ?? title
+    private func subtitle(_ kitten: Kitten?, title: String, at: Date? = nil) -> String {
+        let owner = kitten?.name
+        let cleanTitle = kitten.map { ChannelBook.title(of: title, owner: $0) } ?? title
+        let age = at.map { CatWords.age(of: $0, now: now()) }
+        return [owner, cleanTitle.isEmpty ? nil : cleanTitle, age].compactMap { $0 }.joined(separator: " · ")
     }
 
-    func card(for request: ApprovalRequest, in book: ChannelBook) -> CardRowView {
+    private func openSecondary(_ threadID: String, in book: ChannelBook) -> DecisionCardView.SecondaryAction? {
+        if book.knows(thread: threadID), !(role == .thread && selection.thread == threadID) {
+            let place: ChannelPlace = book.home(ofThread: threadID).map(ChannelPlace.channel) ?? .activity
+            return DecisionCardView.SecondaryAction(title: CatWords.viewThread, style: .text) { [weak self] in
+                self?.onOpen?(threadID, place, false, nil)
+            }
+        }
+        return DecisionCardView.SecondaryAction(title: CatWords.openInT3, style: .text) { [weak self] in
+            self?.onOpenThread?(threadID)
+        }
+    }
+
+    private func wireFold(on card: DecisionCardView, title: String, subtitle: String?, bodyText: String?, bodyIsCode: Bool, review: String?) {
+        card.onAnswered = { [weak self] answered in
+            self?.recordAnswered(answered, title: title, subtitle: subtitle, bodyText: bodyText, bodyIsCode: bodyIsCode, review: review)
+        }
+        card.onFoldChanged = { [weak self] in
+            guard let self else { return }
+            let anchors = self.inSight
+            self.stack()
+            if !anchors.isEmpty { self.keep(anchors) }
+            self.attach()
+            self.updateScrollToBottom()
+            self.updateTranscriptRail()
+        }
+    }
+
+    func card(for record: AnsweredDecisionRecord) -> DecisionCardView {
+        let body: DecisionCardView.Body? = record.bodyText.map { record.bodyIsCode ? .code($0) : .markdown($0) }
+        let card = DecisionCardView(
+            id: record.answered.id,
+            title: record.title,
+            subtitle: record.subtitle,
+            body: body,
+            review: record.review,
+            options: [],
+            answered: record.answered
+        )
+        card.onFoldChanged = { [weak self] in
+            guard let self else { return }
+            let anchors = self.inSight
+            self.stack()
+            if !anchors.isEmpty { self.keep(anchors) }
+            self.attach()
+        }
+        return card
+    }
+
+    func card(for request: ApprovalRequest, in book: ChannelBook) -> DecisionCardView {
         let kitten = book.kitten(of: request.id)
-        var buttons = [
-            CardRowView.Button(title: "Deny") { [weak self] in self?.onAction?(.approval(request, .decline)) },
-            CardRowView.Button(title: "Allow") { [weak self] in self?.onAction?(.approval(request, .accept)) },
+        let title = ApprovalCardCopy.title(for: request)
+        let sub = subtitle(kitten, title: request.threadTitle, at: request.createdAt)
+        var options: [DecisionCardView.Option] = [
+            DecisionCardView.Option(
+                id: "allow",
+                title: "Allow once",
+                detail: "Allow this action once.",
+                confirmTitle: "Allow once",
+                summaryVerb: "Allowed once",
+                run: { [weak self] in self?.onAction?(.approval(request, .accept)) }
+            ),
         ]
         if ApprovalPolicy.offersSessionAllow(request.kind) {
-            buttons.append(CardRowView.Button(title: "Allow for this session") { [weak self] in self?.onAction?(.approval(request, .acceptForSession)) })
+            options.append(DecisionCardView.Option(
+                id: "session",
+                title: "Allow for this session",
+                detail: "Allow similar actions in this session.",
+                confirmTitle: "Allow for this session",
+                summaryVerb: "Allowed for this session",
+                run: { [weak self] in self?.onAction?(.approval(request, .acceptForSession)) }
+            ))
         }
-        buttons.append(CardRowView.Button(title: CatWords.ignore) { [weak self] in self?.onAction?(.ignore(request)) })
-        buttons.append(openButton(book.thread(holding: request.id, else: request.threadID), in: book))
-        return CardRowView(look: look(kitten, in: book), heading: heading(kitten, title: request.threadTitle), at: request.createdAt, text: request.summary, footer: CatWords.ignoreLeavesItWaiting, buttons: buttons)
+        options.append(DecisionCardView.Option(
+            id: "deny",
+            title: "Deny",
+            detail: "Decline this request.",
+            confirmTitle: "Deny",
+            summaryVerb: "Denied",
+            run: { [weak self] in self?.onAction?(.approval(request, .decline)) }
+        ))
+        options.append(DecisionCardView.Option(
+            id: "ignore",
+            title: CatWords.ignore,
+            detail: CatWords.ignoreLeavesItWaiting,
+            confirmTitle: CatWords.ignore,
+            summaryVerb: "Ignored",
+            run: { [weak self] in self?.onAction?(.ignore(request)) }
+        ))
+        let secondary = [openSecondary(book.thread(holding: request.id, else: request.threadID), in: book)].compactMap { $0 }
+        let card = DecisionCardView(
+            id: request.id,
+            title: title,
+            subtitle: sub,
+            body: .code(request.summary),
+            footerNote: CatWords.ignoreLeavesItWaiting,
+            options: options,
+            secondaryActions: secondary
+        )
+        wireFold(on: card, title: title, subtitle: sub, bodyText: request.summary, bodyIsCode: true, review: nil)
+        return card
     }
 
-    func card(for question: AgentQuestion, in book: ChannelBook) -> CardRowView {
+    func card(for question: AgentQuestion, in book: ChannelBook) -> DecisionCardView {
         let kitten = book.kitten(of: question.id)
-        var buttons: [CardRowView.Button] = []
-        var text = question.text
+        let sub = subtitle(kitten, title: question.threadTitle)
+        var options: [DecisionCardView.Option] = []
+        var secondary: [DecisionCardView.SecondaryAction] = []
+        var title = question.text
+        var picksSeveral = false
+        var multiSubmitTitle = CatWords.sendPicked
         var footer = question.form == nil ? CatWords.answerInT3 : nil
+
         if let (index, part) = part(of: question) {
             let count = question.form?.parts.count ?? 1
-            text = CatWords.part(index, of: count, part.text)
-            let picked = parts.picked[question.id] ?? []
-            buttons = part.options.indices.filter { part.values.indices.contains($0) }.map { option in
+            title = CatWords.part(index, of: count, part.text)
+            picksSeveral = part.picksSeveral
+            multiSubmitTitle = index + 1 < count ? CatWords.nextPart : CatWords.sendPicked
+            if part.picksSeveral { footer = CatWords.picksSeveral }
+            options = part.options.indices.filter { part.values.indices.contains($0) }.map { option in
                 let value = part.values[option]
-                guard part.picksSeveral else {
-                    return CardRowView.Button(title: part.options[option]) { [weak self] in self?.answer(question, with: [value]) }
-                }
-                return CardRowView.Button(title: part.options[option], isPicked: picked.contains(value)) { [weak self] in self?.toggle(value, of: question) }
-            }
-            if part.picksSeveral, !buttons.isEmpty {
-                buttons.append(CardRowView.Button(title: index + 1 < count ? CatWords.nextPart : CatWords.sendPicked, isArmed: !picked.isEmpty) { [weak self] in
-                    guard let self, let picked = self.parts.picked[question.id], !picked.isEmpty else { return }
-                    self.answer(question, with: part.values.filter(picked.contains))
-                })
-                footer = CatWords.picksSeveral
+                return DecisionCardView.Option(
+                    id: value,
+                    title: part.options[option],
+                    detail: nil,
+                    confirmTitle: index + 1 < count ? CatWords.nextPart : part.options[option],
+                    summaryVerb: "Answered",
+                    run: { [weak self] in self?.answer(question, with: [value]) }
+                )
             }
             if part.takesOwnWords {
                 let thread = book.thread(holding: question.id, else: question.threadID)
                 let place: ChannelPlace = (book.home(ofThread: thread) ?? kitten.map(ChannelID.of)).map(ChannelPlace.channel) ?? .activity
-                buttons.append(CardRowView.Button(title: CatWords.answerInWords) { [weak self] in
+                secondary.append(DecisionCardView.SecondaryAction(title: CatWords.answerInWords, style: .outlined) { [weak self] in
                     self?.onOpen?(thread, place, true, nil)
                 })
             }
         }
-        buttons.append(openButton(book.thread(holding: question.id, else: question.threadID), in: book))
-        text = text.isEmpty ? CatWords.unreadableQuestion : text
-        return CardRowView(look: look(kitten, in: book), heading: heading(kitten, title: question.threadTitle), at: nil, text: text, footer: footer, buttons: buttons)
+        if let open = openSecondary(book.thread(holding: question.id, else: question.threadID), in: book) {
+            secondary.append(open)
+        }
+        title = title.isEmpty ? CatWords.unreadableQuestion : title
+        let card = DecisionCardView(
+            id: question.id,
+            title: title,
+            subtitle: sub,
+            body: nil,
+            footerNote: footer,
+            options: options,
+            picksSeveral: picksSeveral,
+            multiSubmitTitle: multiSubmitTitle,
+            secondaryActions: secondary
+        )
+        if picksSeveral, let (_, part) = part(of: question) {
+            card.onSubmitMulti = { [weak self] pickedIDs in
+                let ordered = part.values.filter(pickedIDs.contains)
+                guard !ordered.isEmpty else { return }
+                self?.answer(question, with: ordered)
+            }
+        }
+        wireFold(on: card, title: title, subtitle: sub, bodyText: nil, bodyIsCode: false, review: nil)
+        return card
     }
 
-    func card(for entry: InboxEntry, in book: ChannelBook) -> CardRowView {
+    func card(for entry: InboxEntry, in book: ChannelBook) -> DecisionCardView {
         let kitten = book.kitten(of: entry.id)
         if let change = entry.change { return card(for: change, of: entry, by: kitten, in: book) }
         if let ask = entry.ask { return card(for: ask, of: entry, by: kitten, in: book) }
-        let reply = CardRowView.Button(title: entry.kind == .decision ? "Reply" : "Ask") { [weak self] in self?.reply(to: entry) }
-        var buttons = [reply]
-        if entry.kind == .decision {
-            buttons.append(CardRowView.Button(title: "Done") { [weak self] in self?.onAction?(.inbox(.done(id: entry.id))) })
-        }
-        buttons.append(openButton(entry.threadID, in: book))
-        return CardRowView(
-            look: look(kitten, in: book),
-            heading: heading(kitten, title: entry.threadTitle),
-            at: entry.at,
-            text: entry.text,
-            answer: entry.answer,
-            footer: entry.repliedAt == nil ? nil : CatWords.inboxSent,
-            buttons: buttons
-        )
-    }
-
-    private func card(for change: ChangeRequest, of entry: InboxEntry, by kitten: Kitten?, in book: ChannelBook) -> CardRowView {
-        var buttons = [CardRowView.Button(title: "Deny") { [weak self] in self?.onAction?(.inbox(.deny(id: entry.id))) }]
-        if change.problem == nil {
-            buttons.append(CardRowView.Button(title: "Allow") { [weak self] in self?.onAction?(.inbox(.allow(id: entry.id))) })
-        }
-        buttons.append(ignoreButton(entry))
-        buttons.append(openButton(entry.threadID, in: book))
-        return CardRowView(
-            look: look(kitten, in: book),
-            heading: heading(kitten, title: entry.threadTitle),
-            at: entry.at,
-            text: CatWords.changeCard(change, by: kitten?.name ?? "The kitten"),
-            answer: CatWords.changeReview(change),
-            buttons: buttons
-        )
-    }
-
-    private func card(for ask: AskRequest, of entry: InboxEntry, by kitten: Kitten?, in book: ChannelBook) -> CardRowView {
-        var buttons = [
-            CardRowView.Button(title: "Deny") { [weak self] in self?.onAction?(.inbox(.deny(id: entry.id))) },
-            CardRowView.Button(title: "Allow") { [weak self] in self?.onAction?(.inbox(.allow(id: entry.id))) },
+        let title = entry.threadTitle
+        let sub = subtitle(kitten, title: "", at: entry.at)
+        var secondary: [DecisionCardView.SecondaryAction] = [
+            DecisionCardView.SecondaryAction(title: entry.kind == .decision ? "Reply" : "Ask", style: .filled) { [weak self] in
+                self?.reply(to: entry)
+            },
         ]
-        if ask.readFromWords { buttons.append(CardRowView.Button(title: "Reply") { [weak self] in self?.reply(to: entry) }) }
-        buttons.append(ignoreButton(entry))
-        buttons.append(openButton(entry.threadID, in: book))
-        return CardRowView(
-            look: look(kitten, in: book),
-            heading: heading(kitten, title: entry.threadTitle),
-            at: entry.at,
-            text: CatWords.askCard(ask, decision: ask.readFromWords ? entry.text : nil, by: kitten?.name ?? "The kitten"),
-            answer: CatWords.askReview(ask),
-            footer: entry.repliedAt == nil ? nil : CatWords.inboxSent,
-            buttons: buttons
-        )
-    }
-
-    private func ignoreButton(_ entry: InboxEntry) -> CardRowView.Button {
-        CardRowView.Button(title: CatWords.ignore) { [weak self] in self?.onAction?(.inbox(.ignore(id: entry.id))) }
-    }
-
-    private func openButton(_ threadID: String, in book: ChannelBook) -> CardRowView.Button {
-        guard book.knows(thread: threadID), !(role == .thread && selection.thread == threadID) else {
-            return CardRowView.Button(title: CatWords.openInT3, isWayOut: true) { [weak self] in self?.onOpenThread?(threadID) }
+        if entry.kind == .decision {
+            secondary.append(DecisionCardView.SecondaryAction(title: "Done", style: .outlined) { [weak self] in
+                self?.onAction?(.inbox(.done(id: entry.id)))
+            })
         }
-        let place: ChannelPlace = book.home(ofThread: threadID).map(ChannelPlace.channel) ?? .activity
-        return CardRowView.Button(title: CatWords.viewThread, isWayOut: true) { [weak self] in self?.onOpen?(threadID, place, false, nil) }
+        if let open = openSecondary(entry.threadID, in: book) { secondary.append(open) }
+        let card = DecisionCardView(
+            id: entry.id,
+            title: title,
+            subtitle: sub.isEmpty ? nil : sub,
+            body: .markdown(entry.text),
+            review: entry.answer,
+            footerNote: entry.repliedAt == nil ? nil : CatWords.inboxSent,
+            options: [],
+            secondaryActions: secondary
+        )
+        wireFold(on: card, title: title, subtitle: sub, bodyText: entry.text, bodyIsCode: false, review: entry.answer)
+        return card
+    }
+
+    private func card(for change: ChangeRequest, of entry: InboxEntry, by kitten: Kitten?, in book: ChannelBook) -> DecisionCardView {
+        let title = change.file.isEmpty ? "Settings change" : "\(change.replace == nil ? "Create" : "Change") \(change.file)"
+        let sub = subtitle(kitten, title: entry.threadTitle, at: entry.at)
+        let bodyText = CatWords.changeCard(change, by: kitten?.name ?? "The kitten")
+        let review = CatWords.changeReview(change)
+        var options: [DecisionCardView.Option] = []
+        if change.problem == nil {
+            options.append(DecisionCardView.Option(
+                id: "allow",
+                title: "Allow",
+                detail: "Apply this change to the settings file.",
+                confirmTitle: "Allow",
+                summaryVerb: "Allowed",
+                run: { [weak self] in self?.onAction?(.inbox(.allow(id: entry.id))) }
+            ))
+        }
+        options.append(DecisionCardView.Option(
+            id: "deny",
+            title: "Deny",
+            detail: "Decline this settings change.",
+            confirmTitle: "Deny",
+            summaryVerb: "Denied",
+            run: { [weak self] in self?.onAction?(.inbox(.deny(id: entry.id))) }
+        ))
+        options.append(DecisionCardView.Option(
+            id: "ignore",
+            title: CatWords.ignore,
+            detail: "Dismiss this card without changing the file.",
+            confirmTitle: CatWords.ignore,
+            summaryVerb: "Ignored",
+            run: { [weak self] in self?.onAction?(.inbox(.ignore(id: entry.id))) }
+        ))
+        let secondary = [openSecondary(entry.threadID, in: book)].compactMap { $0 }
+        let card = DecisionCardView(
+            id: entry.id,
+            title: title,
+            subtitle: sub,
+            body: .markdown(bodyText),
+            review: review,
+            options: options,
+            secondaryActions: secondary
+        )
+        wireFold(on: card, title: title, subtitle: sub, bodyText: bodyText, bodyIsCode: false, review: review)
+        return card
+    }
+
+    private func card(for ask: AskRequest, of entry: InboxEntry, by kitten: Kitten?, in book: ChannelBook) -> DecisionCardView {
+        let title = ask.ask
+        let sub = subtitle(kitten, title: entry.threadTitle, at: entry.at)
+        let bodyText = CatWords.askCard(ask, decision: ask.readFromWords ? entry.text : nil, by: kitten?.name ?? "The kitten")
+        let review = CatWords.askReview(ask)
+        let options: [DecisionCardView.Option] = [
+            DecisionCardView.Option(
+                id: "allow",
+                title: "Allow",
+                detail: "Allow \(kitten?.name ?? "the kitten") to proceed.",
+                confirmTitle: "Allow",
+                summaryVerb: "Allowed",
+                run: { [weak self] in self?.onAction?(.inbox(.allow(id: entry.id))) }
+            ),
+            DecisionCardView.Option(
+                id: "deny",
+                title: "Deny",
+                detail: "Decline this request.",
+                confirmTitle: "Deny",
+                summaryVerb: "Denied",
+                run: { [weak self] in self?.onAction?(.inbox(.deny(id: entry.id))) }
+            ),
+            DecisionCardView.Option(
+                id: "ignore",
+                title: CatWords.ignore,
+                detail: "Dismiss this card.",
+                confirmTitle: CatWords.ignore,
+                summaryVerb: "Ignored",
+                run: { [weak self] in self?.onAction?(.inbox(.ignore(id: entry.id))) }
+            ),
+        ]
+        var secondary: [DecisionCardView.SecondaryAction] = []
+        if ask.readFromWords {
+            secondary.append(DecisionCardView.SecondaryAction(title: "Reply", style: .outlined) { [weak self] in
+                self?.reply(to: entry)
+            })
+        }
+        if let open = openSecondary(entry.threadID, in: book) { secondary.append(open) }
+        let card = DecisionCardView(
+            id: entry.id,
+            title: title,
+            subtitle: sub,
+            body: .markdown(bodyText),
+            review: review,
+            footerNote: entry.repliedAt == nil ? nil : CatWords.inboxSent,
+            options: options,
+            secondaryActions: secondary
+        )
+        wireFold(on: card, title: title, subtitle: sub, bodyText: bodyText, bodyIsCode: false, review: review)
+        return card
+    }
+}
+
+enum ApprovalCardCopy {
+    static func title(for request: ApprovalRequest) -> String {
+        switch request.kind {
+        case .command: "Run a command"
+        case .fileChange: "Edit a file"
+        case .fileRead: "Read a file"
+        case .mcpElicitation, .permission: "Needs your approval"
+        }
     }
 }

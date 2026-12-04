@@ -618,6 +618,13 @@ final class DemoDriver {
                 if !view.threadPane.isHidden {
                     let pane = view.threadPane
                     pane.scrollOffset = min(max(pane.scrollOffset + points, 0), pane.scrollOffset + pane.distanceFromBottom)
+                } else if !view.activityPage.isHidden {
+                    let clip = view.activityPage.shell.scroll.contentView
+                    let docHeight = view.activityPage.shell.document.frame.height
+                    let maxOffset = max(docHeight - clip.bounds.height, 0)
+                    let next = min(max(clip.bounds.origin.y + points, 0), maxOffset)
+                    clip.scroll(to: NSPoint(x: 0, y: next))
+                    view.activityPage.shell.scroll.reflectScrolledClipView(clip)
                 } else if !view.kittenPage.isHidden {
                     let clip = view.kittenPage.shell.scroll.contentView
                     let docHeight = view.kittenPage.shell.document.frame.height
@@ -704,8 +711,11 @@ final class DemoDriver {
                 controller.channelsPressed(selecting: .activity)
             }
         case "card":
-            let cards = allSubviews(of: stage.channels.view.pane).compactMap { $0 as? CardRowView }
-            let button = cards.lazy.flatMap(\.buttons).first { $0.accessibilityLabel() == rest }
+            let boardButtons = stage.channels.view.activityPage.allBoardRows.flatMap(\.buttons)
+            let decisionButtons = (stage.channels.view.threadPane.shownDecisionCards + stage.channels.view.pane.shownDecisionCards)
+                .flatMap { [$0.submitButton] + $0.secondaryButtons }
+            let legacyButtons = allSubviews(of: stage.channels.view.pane).compactMap { $0 as? CardRowView }.flatMap(\.buttons)
+            let button = (boardButtons + decisionButtons + legacyButtons).first { $0.accessibilityLabel() == rest }
             guard let button else { return print("no card button [\(rest)]") }
             print(button.accessibilityPerformPress() ? "pressed \(rest)" : "didn't press \(rest)")
         case "notification":

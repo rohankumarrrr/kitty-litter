@@ -454,7 +454,9 @@ extension ChannelsView {
             toggleBox(.search, book)
             return true
         case .escape:
-            if isAccountMenuOpen {
+            if answerDialog != nil {
+                dismissAnswerDialog()
+            } else if isAccountMenuOpen {
                 dismissAccountMenu()
             } else if isSheetOpen {
                 setSheetOpen(false)
@@ -608,6 +610,7 @@ extension ChannelsView {
     }
 
     private func hideOverlays() {
+        dismissAnswerDialog()
         closeJump()
         cheatsheet.isHidden = true
         backlogSheet.isHidden = true

@@ -222,11 +222,11 @@ final class WindowShellTests: XCTestCase {
         XCTAssertTrue(view.isNarrow)
         XCTAssertFalse(view.isPanelShown)
         XCTAssertEqual(view.panel.minX, Opal.Space.small)
-        XCTAssertEqual(view.pane.frame.minY, view.panel.minY + ChannelsView.topWindowClearance)
-        XCTAssertTrue(view.pane.showsSidebarButton)
+        XCTAssertEqual(view.activityPage.frame.minY, view.panel.minY + ChannelsView.topWindowClearance)
+        XCTAssertTrue(view.activityPage.showsSidebarButton)
         XCTAssertTrue(view.sheetScrim.isHidden)
 
-        try press(view.pane.header.sidebarButton, in: view)
+        try press(view.activityPage.sidebarButton, in: view)
         XCTAssertTrue(view.isSheetOpen)
         XCTAssertFalse(view.sheetScrim.isHidden)
         XCTAssertEqual(view.sheetCard.frame.width, ChannelsView.sheetWidth)
@@ -253,7 +253,7 @@ final class WindowShellTests: XCTestCase {
 
         XCTAssertEqual(view.banners.banners.count, 3, "offline, lockdown, and DND banners stack")
         XCTAssertEqual(view.banners.frame.height, OpalBanner.height * 3)
-        XCTAssertEqual(view.pane.frame.minY, view.banners.frame.maxY)
+        XCTAssertEqual(view.activityPage.frame.minY, view.banners.frame.maxY)
 
         XCTAssertEqual(try XCTUnwrap(view.strip.button(for: .kittens)).alphaValue, 1, accuracy: 0.01)
         XCTAssertEqual(try XCTUnwrap(view.strip.button(for: .activity)).alphaValue, 0.5, accuracy: 0.01, "Lockdown dims other sections to 50%")
@@ -306,7 +306,7 @@ final class WindowShellTests: XCTestCase {
         view.setCustomPage(settingsPage)
         view.layoutSubtreeIfNeeded()
         XCTAssertTrue(view.strip.isHidden)
-        XCTAssertTrue(view.pane.isHidden)
+        XCTAssertTrue(view.activityPage.isHidden)
         XCTAssertEqual(settingsSidebar.frame, view.sidebarHost.bounds)
         XCTAssertEqual(settingsPage.frame.width, view.panel.width)
 
@@ -314,6 +314,6 @@ final class WindowShellTests: XCTestCase {
         view.setCustomPage(nil)
         view.layoutSubtreeIfNeeded()
         XCTAssertFalse(view.strip.isHidden)
-        XCTAssertFalse(view.pane.isHidden)
+        XCTAssertFalse(view.activityPage.isHidden)
     }
 }

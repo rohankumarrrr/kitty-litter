@@ -18,6 +18,7 @@ enum Motion {
         static let settle = Time(seconds: 0.15, curve: CAMediaTimingFunction(controlPoints: 0, 0, 0.2, 1), isThereForKeys: true)
         static let glow = Time(seconds: 0.15, curve: CAMediaTimingFunction(controlPoints: 0, 0, 0.2, 1), isThereForKeys: false)
         static let arrive = Time(seconds: 0.2, curve: house, isThereForKeys: false)
+        static let fold = Time(seconds: 0.22, curve: house, isThereForKeys: false)
         static let opening = Time(seconds: 0.24, curve: house, isThereForKeys: false)
         static let sidebar = Time(seconds: 0.2, curve: CAMediaTimingFunction(controlPoints: 0.77, 0, 0.175, 1), isThereForKeys: true)
         static let sheet = Time(seconds: 0.25, curve: CAMediaTimingFunction(controlPoints: 0.32, 0.72, 0, 1), isThereForKeys: true)
@@ -151,6 +152,15 @@ enum Motion {
         travel.fromValue = start
         travel.toValue = end
         return inStep(travel, every: seconds)
+    }
+
+    static func pulse(from high: CGFloat = 1, to low: CGFloat = 0.5, every seconds: CFTimeInterval = 2) -> CAAnimation {
+        let pulse = CAKeyframeAnimation(keyPath: "opacity")
+        pulse.values = [high, low, high]
+        pulse.keyTimes = [0, 0.5, 1]
+        let curve = CAMediaTimingFunction(controlPoints: 0.4, 0, 0.6, 1)
+        pulse.timingFunctions = [curve, curve]
+        return inStep(pulse, every: seconds)
     }
 
     static func give(_ view: NSView, _ isHeld: Bool) {
