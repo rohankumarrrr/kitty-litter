@@ -56,6 +56,13 @@ enum PageHeader {
         body:has(#box:not([hidden])) #banner { top: auto; bottom: calc(var(--below, 0px) + var(--box-h, 114px) + 8px); }
         body:has(#tabs:not([hidden])) #banner { top: auto; bottom: calc(var(--below, 0px) + var(--tabs) + var(--foot) + 12px); }
         #banner:empty { padding: 0; box-shadow: none; pointer-events: none; }
+        #usage { margin: calc(env(safe-area-inset-top, 0px) + var(--bar) + 8px) calc(env(safe-area-inset-right, 0px) + var(--gutter)) 0 calc(env(safe-area-inset-left, 0px) + var(--gutter));
+          padding: 10px 14px; border-radius: var(--corner-control);
+          color: var(--warning); background: var(--warning-surface); box-shadow: inset 0 0 0 1px var(--border);
+          font-size: calc(14em / 17); line-height: calc(20 / 14); font-weight: 500; }
+        #usage:not([hidden]) + #intro { padding-top: 12px; }
+        #usage:not([hidden]) + #intro[hidden] + #notify { padding-top: 14px; }
+        #usage:not([hidden]) + #intro[hidden] + #notify[hidden] + #rows { padding-top: 12px; }
 
         #intro { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1);
           padding: calc(env(safe-area-inset-top, 0px) + var(--bar) + 12px) calc(env(safe-area-inset-right, 0px) + var(--gutter)) 12px calc(env(safe-area-inset-left, 0px) + var(--gutter)); }
@@ -146,6 +153,9 @@ enum PageHeader {
           $('t3').hidden = !next.t3;
           $('introchips').hidden = !next.link && !next.backlog && !next.t3;
           intro.hidden = !$('search').hidden || ($('introcat').hidden && $('introtitle').hidden && $('subtitle').hidden && $('introchips').hidden);
+          const usage = next.usage || '';
+          $('usage').textContent = usage;
+          $('usage').hidden = !usage || !$('search').hidden;
         }
 
         $('back').onclick = back;

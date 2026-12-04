@@ -291,6 +291,10 @@ final class AppStage: CatStage {
         channels.view.flushDrafts()
     }
 
+    func showUsageLine(_ line: String?) {
+        channels.view.setUsageLine(line, symbol: "gauge.with.needle", tone: .warning)
+    }
+
     private func showRecentFiles(for composer: ChannelComposer, under anchor: NSView) {
         if recentFiles.openMenu != nil {
             recentFiles.show([], under: anchor) { _ in }

@@ -5,6 +5,7 @@ extension AppController {
     func connect() async {
         do {
             try await backend.connect()
+            refreshClaudeUsageIfNeeded()
         } catch {
             stage.showStatus(CatWords.cantReachT3, needsYou: false)
             say(CatWords.problem(error, while: .agents), unasked: true)
@@ -36,6 +37,7 @@ extension AppController {
         }
         threadListArrived = true
         updateClaudeLimit(from: threads)
+        refreshClaudeUsageIfNeeded()
         for thread in threads where isWithShades(thread) { watch.markQuick(thread.id) }
         let asked = Set(threads.compactMap(\.pendingQuestion?.id))
         answeredQuestions.formIntersection(asked)

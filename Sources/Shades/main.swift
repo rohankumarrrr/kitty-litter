@@ -89,8 +89,14 @@ MainActor.assumeIsolated {
                 saveClaudeLimit: { limit in
                     if !keepsToItself, !DevFlags.wantsFlow { try? limit.save() }
                 },
+                claudeUsage: { await backend.claudeUsage() },
+                claudeUsageNotice: keepsToItself ? ClaudeUsageNotice() : ClaudeUsageNotice.load(),
+                saveClaudeUsageNotice: { notice in
+                    if !keepsToItself, !DevFlags.wantsFlow { try? notice.save() }
+                },
                 hidesTestThreads: !DevFlags.wantsFlow,
                 notify: { notifications?.post($0) },
+                notifyUsage: { id, title, body in notifications?.post(id: id, title: title, body: body) },
                 withdrawNotifications: { notifications?.withdraw($0) },
                 clearNotifications: { notifications?.clear() },
                 phoneKeys: keepsToItself ? MemoryPhoneKeys() : KeychainPhoneKeys(),

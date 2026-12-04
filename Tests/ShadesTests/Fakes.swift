@@ -50,6 +50,7 @@ final class FakeStage: CatStage {
     var channelsUpdated: [ChannelBook] = []
     var copied: String?
     var openedSettings: [Permissions.Pane] = []
+    var usageLines: [String?] = []
     var arriveImmediately = true
     var isPointerOnBubble = false
     var pendingArrival: (() -> Void)?
@@ -164,6 +165,7 @@ final class FakeStage: CatStage {
     }
     func copyToPasteboard(_ text: String) { copied = text }
     func openSettings(_ pane: Permissions.Pane) { openedSettings.append(pane) }
+    func showUsageLine(_ line: String?) { usageLines.append(line) }
 
     func type(_ text: String) {
         submitInput(text)
@@ -196,6 +198,7 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
     var projects: [String: String] = [:]
     var repositories: [String: String] = [:]
     var scheduled: [ScheduledTask]?
+    var usage: ClaudeUsage?
     private var _settled: [String] = []
     private var _archived: [String] = []
     var settled: [String] { lock.withLock { _settled } }
@@ -307,6 +310,7 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
         if neverGivesItsSchedules { for await _ in neverScheduled.stream {} }
         return scheduled
     }
+    @MainActor func claudeUsage() async -> ClaudeUsage? { usage }
     @MainActor func exchanges(threadID: String) async -> [Exchange]? { unreadableTranscripts.contains(threadID) ? nil : said[threadID] ?? [] }
     var work: [String: [RunWork]] = [:]
     @MainActor func transcript(threadID: String) async -> ThreadTranscript? {

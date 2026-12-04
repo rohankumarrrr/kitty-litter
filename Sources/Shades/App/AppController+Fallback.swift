@@ -64,6 +64,7 @@ extension AppController {
         messagesQuick.reset()
         bringThreadsBack()
         resumeStoppedWork()
+        updateClaudeUsageDisplay()
         return true
     }
 
@@ -77,6 +78,7 @@ extension AppController {
             messagesQuick.reset()
         }
         scheduleClaudeLimitReset()
+        updateClaudeUsageDisplay()
         if health != nil { healthTask = Task { await runHealthCheck() } }
     }
 
@@ -109,6 +111,7 @@ extension AppController {
         if (cleared || changed), health != nil {
             healthTask = Task { await runHealthCheck() }
         }
+        if cleared || changed { updateClaudeUsageDisplay() }
         if claudeLimit.isActive(at: now()) {
             refreshScheduledTasksIfNeeded(threads: threads)
             actOnClaudeLimit(in: threads)

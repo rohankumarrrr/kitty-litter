@@ -25,8 +25,12 @@ struct AppDependencies {
     var saveInbox: (Inbox) throws -> Void = { _ in }
     var claudeLimit = ClaudeUsageLimit()
     var saveClaudeLimit: (ClaudeUsageLimit) -> Void = { _ in }
+    var claudeUsage: (@Sendable () async -> ClaudeUsage?)?
+    var claudeUsageNotice = ClaudeUsageNotice()
+    var saveClaudeUsageNotice: (ClaudeUsageNotice) -> Void = { _ in }
     var hidesTestThreads = true
     var notify: (NeedsYouAlert) -> Void = { _ in }
+    var notifyUsage: (String, String, String) -> Void = { _, _, _ in }
     var withdrawNotifications: ([String]) -> Void = { _ in }
     var clearNotifications: () -> Void = {}
     var phoneKeys: PhoneKeyStoring = MemoryPhoneKeys()

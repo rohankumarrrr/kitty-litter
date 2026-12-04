@@ -372,6 +372,80 @@ final class T3WireTests: XCTestCase {
         ])
     }
 
+    func testServerConfigDecodesClaudeUsageWindowsAndIgnoresUnsupportedOrEmpty() throws {
+        let json = """
+        {
+          "providers": [
+            {
+              "instanceId": "codex",
+              "driver": "codex",
+              "enabled": true,
+              "installed": true,
+              "usageLimits": {
+                "checkedAt": "2026-12-04T21:00:00Z",
+                "windows": [{"id": "primary", "kind": "weekly", "label": "Weekly", "usedPercent": 99}]
+              }
+            },
+            {
+              "instanceId": "claudeAgent",
+              "driver": "claudeAgent",
+              "enabled": true,
+              "installed": true,
+              "usageLimits": {
+                "checkedAt": "2026-12-04T21:21:09.000Z",
+                "windows": [
+                  {"id": "five_hour", "kind": "session", "label": "Session", "usedPercent": 42.5, "resetsAt": "2026-12-04T23:00:00Z"},
+                  {"id": "seven_day", "kind": "weekly", "label": "Weekly", "usedPercent": 84, "resetsAt": "2026-12-09T02:00:00Z"},
+                  {"id": "seven_day_fable", "kind": "weekly", "label": "Weekly · Fable", "usedPercent": 98, "resetsAt": "2026-12-09T02:00:00Z"},
+                  {"broken": true}
+                ]
+              }
+            }
+          ]
+        }
+        """
+        let config = try T3Wire.decoder().decode(T3Wire.ServerConfig.self, from: Data(json.utf8))
+        let usage = try XCTUnwrap(config.claudeUsage)
+        XCTAssertEqual(usage.checkedAt, T3Wire.parseDate("2026-12-04T21:21:09.000Z"))
+        XCTAssertEqual(usage.windows.map(\.id), ["five_hour", "seven_day", "seven_day_fable"])
+        XCTAssertEqual(usage.windows[1].usedPercent, 84)
+        XCTAssertEqual(usage.windows[1].resetsAt, T3Wire.parseDate("2026-12-09T02:00:00Z"))
+
+        let unsupported = """
+        {
+          "providers": [
+            {
+              "instanceId": "claudeAgent",
+              "driver": "claudeAgent",
+              "enabled": true,
+              "installed": true,
+              "usageLimits": {
+                "checkedAt": "2026-12-04T21:21:09Z",
+                "windows": [{"id": "seven_day", "kind": "weekly", "label": "Weekly", "usedPercent": 90}],
+                "unavailable": {"reason": "unsupported"}
+              }
+            }
+          ]
+        }
+        """
+        XCTAssertNil(try T3Wire.decoder().decode(T3Wire.ServerConfig.self, from: Data(unsupported.utf8)).claudeUsage)
+
+        let empty = """
+        {
+          "providers": [
+            {
+              "instanceId": "claudeAgent",
+              "driver": "claudeAgent",
+              "enabled": true,
+              "installed": true,
+              "usageLimits": {"checkedAt": "2026-12-04T21:21:09Z", "windows": []}
+            }
+          ]
+        }
+        """
+        XCTAssertNil(try T3Wire.decoder().decode(T3Wire.ServerConfig.self, from: Data(empty.utf8)).claudeUsage)
+    }
+
     func testDatesParseWithAndWithoutFractions() {
         XCTAssertNotNil(T3Wire.parseDate("2026-11-05T03:44:48.210Z"))
         XCTAssertNotNil(T3Wire.parseDate("2026-11-05T03:44:48Z"))

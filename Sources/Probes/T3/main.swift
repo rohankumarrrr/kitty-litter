@@ -1397,6 +1397,26 @@ func probeSort() async throws {
     await backend.disconnect()
 }
 
+func probeUsage() async throws {
+    let backend = makeBackend()
+    let began = clock.now
+    try await backend.connect()
+    let usage = await backend.claudeUsage()
+    say("claudeUsage after \(milliseconds(clock.now - began)):")
+    if let usage {
+        say("  checkedAt: \(usage.checkedAt.ISO8601Format()) (\(ClaudeUsage.formatFreshness(checkedAt: usage.checkedAt, now: Date())))")
+        for window in usage.windows {
+            let reset = window.resetsAt.map { $0.ISO8601Format() } ?? "none"
+            say("  window \(window.id) [\(window.kind.rawValue)] \(window.label): \(window.usedPercent)% resets=\(reset) modelIDs=\(window.modelIDs ?? [])")
+        }
+        say("  warningLine: \(usage.warningLine(at: Date()) ?? "none")")
+    } else {
+        say("  nil (no Claude usage windows returned)")
+    }
+    await backend.signOut()
+    await backend.disconnect()
+}
+
 let probes: [String: () async throws -> Void] = [
     "connect": probeConnect,
     "keychain": probeKeychain,
@@ -1422,6 +1442,7 @@ let probes: [String: () async throws -> Void] = [
     "carry-on": probeCarryOn,
     "limit": probeLimit,
     "limits": probeLimits,
+    "usage": probeUsage,
     "routines": probeRoutines,
     "server": probeServer,
     "server-launch": probeServerLaunch,

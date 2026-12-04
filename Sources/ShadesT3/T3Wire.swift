@@ -30,6 +30,7 @@ enum T3Wire {
         static let createUploadURL = "attachments.createUploadUrl"
         static let createAssetURL = "assets.createUrl"
         static let subscribeScheduledTasks = "scheduledTasks.subscribe"
+        static let serverGetConfig = "server.getConfig"
     }
 
     static func threadLink(environmentID: String, threadID: String) -> URL? {
@@ -1069,6 +1070,68 @@ enum T3Wire {
         guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
         guard trimmed.count > summaryLimit else { return trimmed }
         return String(trimmed.prefix(summaryLimit)) + "…"
+    }
+
+    struct ServerConfig: Decodable {
+        struct Provider: Decodable {
+            struct UsageLimits: Decodable {
+                struct Window: Decodable {
+                    let id: String
+                    let kind: String
+                    let label: String
+                    let usedPercent: Double
+                    let resetsAt: Date?
+                    let modelIds: [String]?
+
+                    var claudeWindow: ClaudeUsageWindow? {
+                        guard usedPercent.isFinite, !id.isEmpty else { return nil }
+                        let parsedKind = ClaudeUsageWindow.Kind(rawValue: kind) ?? .other
+                        return ClaudeUsageWindow(
+                            id: id,
+                            kind: parsedKind,
+                            label: label,
+                            usedPercent: max(0, min(100, usedPercent)),
+                            resetsAt: resetsAt,
+                            modelIDs: modelIds
+                        )
+                    }
+                }
+
+                struct Unavailable: Decodable {
+                    let reason: String
+                    let message: String?
+                }
+
+                let checkedAt: Date
+                let windows: [Lossy<Window>]
+                let unavailable: Unavailable?
+            }
+
+            let instanceId: String
+            let driver: String
+            let enabled: Bool?
+            let installed: Bool?
+            let usageLimits: UsageLimits?
+
+            var isClaude: Bool {
+                instanceId == ModelChoice.frontier.provider || driver == ModelChoice.frontier.provider
+            }
+        }
+
+        let providers: [Lossy<Provider>]
+
+        var claudeUsage: ClaudeUsage? {
+            let candidates = providers.compactMap(\.value).filter { provider in
+                provider.isClaude && provider.enabled != false && provider.installed != false
+            }
+            let picked = candidates.first { $0.instanceId == ModelChoice.frontier.provider } ?? candidates.first
+            guard let limits = picked?.usageLimits,
+                  limits.unavailable?.reason != "unsupported"
+            else { return nil }
+            let windows = limits.windows.compactMap { $0.value?.claudeWindow }
+            guard !windows.isEmpty else { return nil }
+            return ClaudeUsage(checkedAt: limits.checkedAt, windows: windows)
+        }
     }
 
     private static let summaryLimit = 400

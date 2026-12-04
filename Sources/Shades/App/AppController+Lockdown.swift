@@ -36,6 +36,7 @@ extension AppController {
             catchingUp = false
         } else {
             catchingUp = !settings.doNotDisturb && !awayNow.isEmpty
+            checkClaudeUsageNotification()
         }
         channels.refresh()
         renderBubble()

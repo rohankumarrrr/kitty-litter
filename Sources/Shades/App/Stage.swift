@@ -97,10 +97,12 @@ protocol CatStage: AnyObject {
     func showPairing(_ card: PhonePairingCard?)
     func copyToPasteboard(_ text: String)
     func openSettings(_ pane: Permissions.Pane)
+    func showUsageLine(_ line: String?)
 }
 
 extension CatStage {
     func flushDrafts() {}
+    func showUsageLine(_ line: String?) {}
 }
 
 struct SettingsForm: Equatable {
