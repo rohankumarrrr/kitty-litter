@@ -117,7 +117,7 @@ enum DemoBusy {
                 endedAt: isGoing ? nil : exchange.repliedAt,
                 movedAt: exchange.repliedAt ?? now,
                 taken: [.command: 20 + index, .edit: 4, .read: 11],
-                latest: RunWork.Latest(kind: .command, inARow: 1 + index % 4, since: exchange.askedAt.addingTimeInterval(300), isUnderWay: isGoing)
+                latest: RunWork.Latest(kind: .command, inARow: 1 + index % 4, since: exchange.askedAt.addingTimeInterval(300), endedAt: isGoing ? nil : exchange.repliedAt)
             )
         })
     })

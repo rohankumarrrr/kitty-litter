@@ -18,6 +18,7 @@ enum T3Steps {
                 movedAt: max(movedAt, startedAt),
                 taken: Dictionary(items.compactMap { item in item.stepKind.map { ($0, 1) } }, uniquingKeysWith: +),
                 latest: latest(in: items, isOver: isOver),
+                subtasks: isOver ? nil : subtasksUnderWay(in: items),
                 checklist: lists[run.id]?.listed ?? []
             )
         }
@@ -29,7 +30,13 @@ enum T3Steps {
         guard let current = steps.lastIndex(where: { $0.at > wentOn && $0.item.isRunning }) ?? steps.indices.last else { return nil }
         let kind = steps[current].kind
         let first = steps[..<current].lastIndex { $0.kind != kind }.map { $0 + 1 } ?? 0
-        return RunWork.Latest(kind: kind, inARow: current - first + 1, since: steps[first].item.when, isUnderWay: !isOver && steps[current].item.isRunning)
+        let item = steps[current].item
+        return RunWork.Latest(kind: kind, inARow: current - first + 1, since: steps[first].item.when, endedAt: item.isRunning && !isOver ? nil : item.completedAt ?? item.updatedAt ?? item.when)
+    }
+
+    private static func subtasksUnderWay(in items: [T3Wire.TurnItem]) -> RunWork.Latest? {
+        let going = items.filter { $0.stepKind == .subtask && $0.isRunning }
+        return going.first.map { RunWork.Latest(kind: .subtask, inARow: going.count, since: $0.when) }
     }
 }
 

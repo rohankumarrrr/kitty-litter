@@ -2,6 +2,7 @@ import Foundation
 
 public struct RunWork: Sendable, Equatable, Identifiable {
     public static let quietAfter: TimeInterval = 3 * 60
+    public static let thinkingAfter: TimeInterval = 60
 
     public enum Kind: String, Sendable, CaseIterable {
         case command, edit, search, read, subtask, tool
@@ -11,13 +12,15 @@ public struct RunWork: Sendable, Equatable, Identifiable {
         public var kind: Kind
         public var inARow: Int
         public var since: Date
-        public var isUnderWay: Bool
+        public var endedAt: Date?
 
-        public init(kind: Kind, inARow: Int = 1, since: Date, isUnderWay: Bool) {
+        public var isUnderWay: Bool { endedAt == nil }
+
+        public init(kind: Kind, inARow: Int = 1, since: Date, endedAt: Date? = nil) {
             self.kind = kind
             self.inARow = inARow
             self.since = since
-            self.isUnderWay = isUnderWay
+            self.endedAt = endedAt
         }
     }
 
@@ -55,9 +58,10 @@ public struct RunWork: Sendable, Equatable, Identifiable {
     public var movedAt: Date
     public var taken: [Kind: Int]
     public var latest: Latest?
+    public var subtasks: Latest?
     public var checklist: [ListedStep]
 
-    public init(id: String, exchangeID: String? = nil, startedAt: Date, endedAt: Date? = nil, movedAt: Date, taken: [Kind: Int] = [:], latest: Latest? = nil, checklist: [ListedStep] = []) {
+    public init(id: String, exchangeID: String? = nil, startedAt: Date, endedAt: Date? = nil, movedAt: Date, taken: [Kind: Int] = [:], latest: Latest? = nil, subtasks: Latest? = nil, checklist: [ListedStep] = []) {
         self.id = id
         self.exchangeID = exchangeID
         self.startedAt = startedAt
@@ -65,21 +69,37 @@ public struct RunWork: Sendable, Equatable, Identifiable {
         self.movedAt = movedAt
         self.taken = taken
         self.latest = latest
+        self.subtasks = subtasks
         self.checklist = checklist
     }
 
     public func workingOn(at now: Date) -> WorkingOn {
-        let listed = checklist.firstIndex { $0.state == .underWay } ?? checklist.firstIndex { $0.state == .waiting }
-        let what = listed.map { WorkingOn.What.step($0 + 1, of: checklist.count, words: checklist[$0].words) } ?? latest.map { .kind($0.kind, isOne: $0.inARow == 1) }
-        if latest?.isUnderWay != true, now.timeIntervalSince(movedAt) >= Self.quietAfter { return WorkingOn(what: what, time: .quiet(since: movedAt)) }
-        return WorkingOn(what: what, time: .on(since: listed.map { checklist[$0].since } ?? latest?.since ?? startedAt))
+        let idle = now.timeIntervalSince(movedAt)
+        let isQuiet = idle >= Self.quietAfter && latest?.isUnderWay != true && subtasks == nil
+        let (what, since) = whatItsOn(at: now, idle: idle)
+        return WorkingOn(run: id, what: what, time: isQuiet ? .quiet(since: movedAt) : .on(since: since))
     }
+
+    private func whatItsOn(at now: Date, idle: TimeInterval) -> (WorkingOn.What?, since: Date?) {
+        if let listed = checklist.firstIndex(where: { $0.state == .underWay }) ?? checklist.firstIndex(where: { $0.state == .waiting }) {
+            return (.step(listed + 1, of: checklist.count, words: checklist[listed].words), checklist[listed].since)
+        }
+        guard let latest else { return (nil, startedAt) }
+        guard let endedAt = latest.endedAt, now.timeIntervalSince(endedAt) >= Self.thinkingAfter else { return (latest.what, latest.since) }
+        if let subtasks, idle >= Self.thinkingAfter { return (subtasks.what, subtasks.since) }
+        return (.thinking, endedAt)
+    }
+}
+
+private extension RunWork.Latest {
+    var what: WorkingOn.What { .kind(kind, isOne: inARow == 1) }
 }
 
 public struct WorkingOn: Sendable, Equatable {
     public enum What: Sendable, Equatable {
         case step(Int, of: Int, words: String)
         case kind(RunWork.Kind, isOne: Bool)
+        case thinking
     }
 
     public enum Time: Sendable, Equatable {
@@ -87,10 +107,12 @@ public struct WorkingOn: Sendable, Equatable {
         case quiet(since: Date)
     }
 
+    public var run: String
     public var what: What?
     public var time: Time
 
-    public init(what: What?, time: Time) {
+    public init(run: String, what: What?, time: Time) {
+        self.run = run
         self.what = what
         self.time = time
     }

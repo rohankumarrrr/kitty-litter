@@ -358,6 +358,7 @@ struct ChannelBook: Equatable {
     static func build(
         _ gathering: Gathering,
         runs: [String: [RunWork]] = [:],
+        knowsWhatItsOn: (AgentThread) -> Bool = { _ in true },
         isReading: Bool,
         unreadable: Int,
         cantReachT3: Bool,
@@ -480,7 +481,7 @@ struct ChannelBook: Equatable {
         var waitingOn: [String: WaitingOn] = [:]
         for thread in gathering.issues.flatMap(\.threads) + waiting.shadesWork {
             waitingOn[thread.id] = gathering.unfinished.waitingOn(thread, asksYou: asksYou, title: { gathering.named[$0.id]?.title ?? $0.title }, now: now)
-                ?? (thread.isWorking && !KittenBoard.needsYou(thread) ? .working(run(of: thread, in: runs[thread.id] ?? [])?.workingOn(at: now)) : nil)
+                ?? (thread.isWorking && !KittenBoard.needsYou(thread) ? .working(knowsWhatItsOn(thread) ? run(of: thread, in: runs[thread.id] ?? [])?.workingOn(at: now) : nil) : nil)
         }
         let unreadShown = Set(built.keys.filter { threadsByID[$0].map(isUnread) == true })
         let newFrom = Dictionary(uniqueKeysWithValues: unreadShown.compactMap { id -> (String, String)? in

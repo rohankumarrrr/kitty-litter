@@ -11,25 +11,26 @@ final class RunWorkTests: XCTestCase {
     }
 
     func testWhatItsOnIsTheChecklistsStepThenTheKindOfStep() {
-        let commands = RunWork.Latest(kind: .command, inARow: 3, since: after(4), isUnderWay: false)
+        let commands = RunWork.Latest(kind: .command, inARow: 3, since: after(4), endedAt: after(10.5))
         let list = [RunWork.ListedStep("Read it", state: .done), RunWork.ListedStep("Run the tests", state: .underWay, since: after(6)), RunWork.ListedStep("Ship it", state: .waiting, since: after(6))]
-        XCTAssertEqual(run(commands, list).workingOn(at: after(11)), WorkingOn(what: .step(2, of: 3, words: "Run the tests"), time: .on(since: after(6))))
+        XCTAssertEqual(run(commands, list).workingOn(at: after(11)), WorkingOn(run: "r", what: .step(2, of: 3, words: "Run the tests"), time: .on(since: after(6))))
         var between = list
         between[1].state = .done
         XCTAssertEqual(run(commands, between).workingOn(at: after(11)).what, .step(3, of: 3, words: "Ship it"), "between two steps it's on the next")
         between[2].state = .done
-        XCTAssertEqual(run(commands, between).workingOn(at: after(11)), WorkingOn(what: .kind(.command, isOne: false), time: .on(since: after(4))), "a checklist that's all done says nothing about now")
-        XCTAssertEqual(run(RunWork.Latest(kind: .command, since: after(4), isUnderWay: true)).workingOn(at: after(11)).what, .kind(.command, isOne: true))
-        XCTAssertEqual(run().workingOn(at: after(11)), WorkingOn(what: nil, time: .on(since: start)))
+        XCTAssertEqual(run(commands, between).workingOn(at: after(11)), WorkingOn(run: "r", what: .kind(.command, isOne: false), time: .on(since: after(4))), "a checklist that's all done says nothing about now")
+        XCTAssertEqual(run(RunWork.Latest(kind: .command, since: after(4))).workingOn(at: after(11)).what, .kind(.command, isOne: true))
+        XCTAssertEqual(run().workingOn(at: after(11)), WorkingOn(run: "r", what: nil, time: .on(since: start)))
     }
 
     func testItsOnlyQuietWhenNothingIsUnderWayAndNothingHasMovedForAWhile() {
-        let between = RunWork.Latest(kind: .command, since: after(4), isUnderWay: false)
+        let between = RunWork.Latest(kind: .command, since: after(4), endedAt: after(10))
         let quiet = WorkingOn.Time.quiet(since: after(10))
-        XCTAssertEqual(run(between).workingOn(at: after(12.9)).time, .on(since: after(4)))
+        XCTAssertEqual(run(between).workingOn(at: after(10.9)), WorkingOn(run: "r", what: .kind(.command, isOne: true), time: .on(since: after(4))))
+        XCTAssertEqual(run(between).workingOn(at: after(12.9)), WorkingOn(run: "r", what: .thinking, time: .on(since: after(10))))
         XCTAssertEqual(run(between).workingOn(at: after(13)).time, quiet)
-        XCTAssertEqual(run(RunWork.Latest(kind: .command, since: after(4), isUnderWay: true)).workingOn(at: after(90)).time, .on(since: after(4)), "a long command says how long it's been instead")
-        XCTAssertEqual(run(between, [RunWork.ListedStep("Run the tests", state: .underWay, since: after(6))]).workingOn(at: after(13)), WorkingOn(what: .step(1, of: 1, words: "Run the tests"), time: quiet))
+        XCTAssertEqual(run(RunWork.Latest(kind: .command, since: after(4))).workingOn(at: after(90)).time, .on(since: after(4)), "a long command says how long it's been instead")
+        XCTAssertEqual(run(between, [RunWork.ListedStep("Run the tests", state: .underWay, since: after(6))]).workingOn(at: after(13)), WorkingOn(run: "r", what: .step(1, of: 1, words: "Run the tests"), time: quiet))
         XCTAssertEqual(run().workingOn(at: after(13)).time, quiet, "a run that never got going")
     }
 

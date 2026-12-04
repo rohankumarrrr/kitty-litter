@@ -185,6 +185,7 @@ Each step is a turn item with a `runId`, a `status`, `startedAt`, `completedAt` 
 | `reasoning`, `assistant_message` | not steps, but a sign that it's moving. Both are updated as they stream |
 
 - **A tool's `input` is an object**, and only a command's is words. Reading it as words makes the whole item fail, which is how the app never saw a tool's step before.
+- **A subtask that's still going** counts as under way however quiet the agent is, so waiting on one is never "nothing new".
 - **The one under way** is the last that's `running` and that the agent hasn't gone on from, by thinking or talking after it, so a command left running in the background isn't taken for what it's on. `pending` doesn't count: on Antigravity, an edit that waited for a yes stays `pending` until the run is over, beside a second item for the same edit, so there an edit it asked about counts twice.
 - **The run** has `startedAt`, `completedAt` and its `status`. The thread list's `activeRunId` says which one is going.
 
@@ -198,7 +199,7 @@ Each step is a turn item with a `runId`, a `status`, `startedAt`, `completedAt` 
 
 `probe-t3 steps` runs a small three-step job on each and prints what the app reads as it goes. `probe-t3 steps real` counts the steps and checklists in your newest threads, and nothing they say.
 
-**What T3 doesn't say.** Nothing says an agent is stuck. In 269 hours of real runs there were 31 stretches of more than 3 minutes with nothing under way, and several ended in an error, which is where the 3 minutes before "Nothing new" comes from. A step has no progress of its own, so a command is only as far along as how long it's been. A thread on a server that's out of reach keeps the last thing it was on, with its time still counting.
+**What T3 doesn't say.** Nothing says an agent is stuck. In 269 hours of real runs there were 31 stretches of more than 3 minutes with nothing under way, and several ended in an error, which is where the 3 minutes before "Nothing new" comes from. A step has no progress of its own, so a command is only as far along as how long it's been. While this Mac's T3 is out of reach, the line goes back to "Working on it" after a minute. A server that's out of reach can't be told from a quiet one in the thread list, so a thread there keeps the last thing it was on, with its time still counting, or says nothing is new.
 
 ### The thread list
 

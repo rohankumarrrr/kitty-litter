@@ -134,7 +134,7 @@ enum DemoChannels {
             startedAt: ago(minutes: 41),
             movedAt: now,
             taken: [.command: 18, .edit: 7, .read: 9, .search: 3],
-            latest: RunWork.Latest(kind: .command, since: ago(minutes: 2), isUnderWay: true),
+            latest: RunWork.Latest(kind: .command, since: ago(minutes: 2)),
             checklist: [
                 RunWork.ListedStep("Read the pricing page", state: .done),
                 RunWork.ListedStep("Move the plans onto the new grid", state: .done),
@@ -150,7 +150,7 @@ enum DemoChannels {
             startedAt: ago(minutes: 9),
             movedAt: now,
             taken: [.search: 6, .read: 4],
-            latest: RunWork.Latest(kind: .search, inARow: 3, since: ago(minutes: 4), isUnderWay: true)
+            latest: RunWork.Latest(kind: .search, inARow: 3, since: ago(minutes: 4))
         )],
     ]
 

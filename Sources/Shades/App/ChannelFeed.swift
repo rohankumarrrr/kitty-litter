@@ -7,6 +7,7 @@ final class ChannelFeed {
     private static let readsAtOnce = 4
     private static let quietGaps = 5
     private static let showEvery: TimeInterval = 0.15
+    private static let workIsOldAfter: TimeInterval = 60
     private static let sentKept = 100
     private static let foundAtOnce = 8
     private static let foundKept = 30
@@ -35,6 +36,8 @@ final class ChannelFeed {
     private var transcripts: [String: [Exchange]] = [:]
     private var runs: [String: [RunWork]] = [:]
     private var workStamps: [String: Date] = [:]
+    private var readingWork: Set<String> = []
+    private var listedAt: Date?
     private var steady = SteadyLines()
     private var readStamps: [String: Date] = [:]
     private var record = WorkRecord()
@@ -83,6 +86,7 @@ final class ChannelFeed {
         if !isOpen {
             isOpen = true
             isDirty = true
+            steady = SteadyLines()
             if !hasRead { self.threads = threads }
             nap?.cancel()
             run()
@@ -267,6 +271,7 @@ final class ChannelFeed {
             publish()
             return
         }
+        listedAt = now()
         record = await readRecord(listed)
 
         let owners = KittenBoard.Owners(kittens())
@@ -318,21 +323,34 @@ final class ChannelFeed {
         couldntRead = Set(moved.map(\.id)).subtracting(transcripts.keys)
         if unreadable > 0 { isDirty = true }
         publish()
-        await readWork(of: onlyInActivity.filter { workStamps[$0.id] != $0.updatedAt })
+        readWork(of: onlyInActivity.filter { workStamps[$0.id] != $0.updatedAt && !readingWork.contains($0.id) })
     }
 
     private func isShownWorking(_ thread: String) -> Bool {
         if case .working? = published?.waitingOn[thread] { true } else { false }
     }
 
-    private func readWork(of threads: [AgentThread]) async {
-        guard !threads.isEmpty else { return }
-        _ = await read(threads) { thread, transcript in
-            guard let transcript else { return }
-            runs[thread.id] = transcript.runs.last.map { [$0] }
-            workStamps[thread.id] = thread.updatedAt
+    private func readWork(of threads: [AgentThread]) {
+        for thread in threads.prefix(max(Self.readsAtOnce - readingWork.count, 0)) {
+            readingWork.insert(thread.id)
+            Task { [weak self, backend] in
+                let transcript = await backend.transcript(threadID: thread.id)
+                self?.readWork(transcript, of: thread)
+            }
         }
-        publish()
+    }
+
+    private func readWork(_ transcript: ThreadTranscript?, of thread: AgentThread) {
+        readingWork.remove(thread.id)
+        guard let transcript, readStamps[thread.id] == nil else { return }
+        runs[thread.id] = transcript.runs.last.map { [$0] }
+        workStamps[thread.id] = thread.updatedAt
+        refresh()
+    }
+
+    private func knowsWhatItsOn(_ thread: AgentThread) -> Bool {
+        guard let listedAt, let read = readStamps[thread.id] ?? workStamps[thread.id] else { return false }
+        return now().timeIntervalSince(listedAt) < Self.workIsOldAfter && thread.updatedAt.timeIntervalSince(read) < Self.workIsOldAfter
     }
 
     private func keep(_ transcript: ThreadTranscript, of thread: AgentThread) {
@@ -419,6 +437,7 @@ final class ChannelFeed {
         var book = ChannelBook.build(
             gathering,
             runs: runs,
+            knowsWhatItsOn: knowsWhatItsOn,
             isReading: !hasRead,
             unreadable: unreadable,
             cantReachT3: cantReachT3,

@@ -899,7 +899,7 @@ extension ChannelFeedTests {
 
 extension ChannelFeedTests {
     private func work(_ kind: RunWork.Kind, at moved: Date) -> RunWork {
-        RunWork(id: "run", startedAt: start, movedAt: moved, latest: RunWork.Latest(kind: kind, since: moved, isUnderWay: true))
+        RunWork(id: "run", startedAt: start, movedAt: moved, latest: RunWork.Latest(kind: kind, since: moved))
     }
 
     func testAWorkingRowWhoseWordsArentShownHasItsStepReadAndNoneOfItsWordsKept() async throws {
@@ -984,5 +984,131 @@ extension ChannelFeedTests {
         feed.refresh()
         XCTAssertEqual(feed.open(threads: []).threads["a"]?.home, .of(kitten), "the thread is the kitten's at the next refresh, with nothing else changed")
         XCTAssertTrue(feed.open(threads: []) == fresh(), "and the book is what a fresh build gives")
+    }
+}
+
+extension ChannelFeedTests {
+    private func running(_ id: String = "a", run: String = "r1", at moved: Date) -> AgentThread {
+        AgentThread(id: id, title: "Work", projectTitle: nil, status: .running, model: "m", updatedAt: moved, projectPath: "/k/steve", lastRunID: run, activeRunID: run)
+    }
+
+    private func run(_ kind: RunWork.Kind, id: String = "r1", at moved: Date, over: Bool = false) -> RunWork {
+        RunWork(id: id, startedAt: moved, endedAt: over ? moved : nil, movedAt: moved, latest: RunWork.Latest(kind: kind, since: moved, endedAt: over ? moved : nil))
+    }
+
+    private func line(_ book: ChannelBook?, at now: Date) -> String {
+        book?.waitingOn["a"].map { CatWords.waitingOn($0, sayingItsWords: true, now: now) } ?? "no line"
+    }
+
+    private func makeFeed(clock: @escaping () -> Date) {
+        feed = ChannelFeed(backend: backend, kittens: { [steve] in [steve] }, gap: .milliseconds(20), now: clock)
+        feed.onChange = { [unowned self] in self.books.append($0) }
+        backend.say("Tidy it", in: "a")
+    }
+
+    func testOpeningAgainNeverSaysWhatItWasOnWhenYouClosedIt() async {
+        var clock = Date(timeIntervalSince1970: 100_000)
+        makeFeed { clock }
+        backend.threads = [running(at: clock)]
+        var first = run(.read, at: clock)
+        first.latest?.endedAt = clock
+        backend.set([first], workOf: "a")
+        await openAndRead()
+        XCTAssertEqual(line(latest, at: clock), "Reading a file")
+        feed.close()
+        await holdOn()
+
+        clock = clock.addingTimeInterval(57 * 60)
+        backend.threads = [running(at: clock)]
+        backend.set([run(.command, at: clock)], workOf: "a")
+        XCTAssertEqual(line(feed.open(threads: []), at: clock), "Working on it", "it hasn't been read since")
+        await eventually("and once it has, its new step never showed") { self.line(self.latest, at: clock) == "Running a command" }
+    }
+
+    func testTheNextRunNeverShowsTheLastOnesStep() async {
+        var clock = Date(timeIntervalSince1970: 100_000)
+        makeFeed { clock }
+        backend.threads = [running(at: clock)]
+        backend.set([RunWork(id: "r1", startedAt: clock, movedAt: clock, checklist: [.init("Publish the site", state: .underWay, since: clock)])], workOf: "a")
+        await openAndRead()
+        XCTAssertEqual(line(latest, at: clock), "Step 1 of 1: Publish the site")
+
+        clock = clock.addingTimeInterval(3)
+        backend.threads = [running(run: "r2", at: clock)]
+        backend.set([run(.edit, at: clock, over: true), run(.search, id: "r2", at: clock)], workOf: "a")
+        feed.threadsChanged([])
+        await eventually { self.latest?.runs["a"]?.count == 2 }
+        XCTAssertEqual(line(latest, at: clock), "Searching")
+    }
+
+    func testALineChangesOnceInTenSecondsEvenAsTheNextRunIsStillBeingRead() async {
+        var clock = Date(timeIntervalSince1970: 100_000)
+        makeFeed { clock }
+        backend.say("Other", in: "b")
+        backend.threads = [running(at: clock), running("b", at: clock)]
+        backend.set([run(.edit, at: clock)], workOf: "a")
+        await openAndRead()
+        var lines = [line(latest, at: clock)]
+        let first = books.count
+
+        clock = clock.addingTimeInterval(3)
+        backend.holdsReads = true
+        backend.threads = [running(run: "r2", at: clock), running("b", at: clock)]
+        backend.set([run(.search, id: "r2", at: clock)], workOf: "a")
+        feed.threadsChanged([])
+        await eventually { self.backend.heldReads > 0 }
+        feed.refresh()
+        clock = clock.addingTimeInterval(1)
+        backend.releaseReads()
+        await eventually { self.latest?.runs["a"]?.last?.id == "r2" }
+        for book in books[first...] where line(book, at: clock) != lines.last { lines.append(line(book, at: clock)) }
+        XCTAssertEqual(lines, ["Editing a file", "Working on it"])
+        clock = clock.addingTimeInterval(9)
+        await eventually { self.line(self.latest, at: clock) == "Searching" }
+    }
+
+    func testAThreadThatMovedAndCantBeReadNeverSaysNothingIsNew() async {
+        var clock = Date(timeIntervalSince1970: 100_000)
+        makeFeed { clock }
+        backend.threads = [running(at: clock)]
+        backend.set([run(.read, at: clock)], workOf: "a")
+        await openAndRead()
+        backend.failing = ["a"]
+        clock = clock.addingTimeInterval(20 * 60)
+        backend.threads = [running(at: clock)]
+        feed.threadsChanged([])
+        await eventually { self.latest?.unreadable == 1 }
+        XCTAssertEqual(line(latest, at: clock), "Working on it")
+
+        backend.failing = []
+        feed.threadsChanged([])
+        await eventually { self.latest?.unreadable == 0 }
+        backend.threads = nil
+        clock = clock.addingTimeInterval(20 * 60)
+        feed.threadsChanged([])
+        await eventually { self.latest?.cantReachT3 == true }
+        XCTAssertEqual(line(latest, at: clock), "Working on it", "nor when T3 is out of reach")
+    }
+
+    func testAWorkersSlowReadHoldsUpNobodyElse() async {
+        var worker = thread("worker", project: nil, status: .running)
+        feed.waiting = { Waiting(shadesWork: [worker]) }
+        backend.threads = [thread("a"), worker]
+        backend.say("Before", in: "a")
+        await openAndRead()
+        await eventually { self.backend.reads.contains("worker") }
+
+        backend.holdsReads = true
+        worker = moved(worker, by: 5)
+        backend.threads = [thread("a"), worker]
+        feed.threadsChanged([])
+        await eventually { self.backend.heldReads == 1 }
+        backend.holdsReads = false
+        backend.say("After", in: "a")
+        backend.threads = [moved(thread("a"), by: 9), worker]
+        feed.threadsChanged([])
+        await eventually("a kitten's new words waited for a worker's read") { self.words(in: self.latest) == ["After"] }
+        XCTAssertEqual(backend.heldReads, 1, "with the worker's still going")
+        backend.releaseReads()
     }
 }

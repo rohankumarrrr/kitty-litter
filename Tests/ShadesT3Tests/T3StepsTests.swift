@@ -73,7 +73,7 @@ final class T3StepsTests: XCTestCase {
             step("checkpoint", 28, to: 28),
         ]).runs.first)
         XCTAssertEqual(work.taken, [.command: 2, .edit: 1, .search: 3, .read: 1, .subtask: 1, .tool: 2])
-        XCTAssertEqual(work.latest, RunWork.Latest(kind: .tool, inARow: 2, since: try date(24), isUnderWay: false))
+        XCTAssertEqual(work.latest, RunWork.Latest(kind: .tool, inARow: 2, since: try date(24), endedAt: try date(27)))
         XCTAssertEqual(work.movedAt, try date(28))
         XCTAssertNil(work.endedAt)
     }
@@ -119,19 +119,19 @@ final class T3StepsTests: XCTestCase {
         let latest = { (items: [[String: Any]]) in try self.read([self.asked("m1", at: 0)] + items).runs.first?.latest }
         XCTAssertEqual(
             try latest([said(1), step("dynamic_tool", 2, to: 3, tool: "Read"), step("command_execution", 4), step("dynamic_tool", 5, to: 6, tool: "Read")]),
-            RunWork.Latest(kind: .command, since: try date(4), isUnderWay: true), "called together, and the command is what it waits for"
+            RunWork.Latest(kind: .command, since: try date(4)), "called together, and the command is what it waits for"
         )
         XCTAssertEqual(
             try latest([said(1), step("command_execution", 2), said(3), step("file_change", 4, to: 5), step("file_change", 6, to: 7)]),
-            RunWork.Latest(kind: .edit, inARow: 2, since: try date(4), isUnderWay: false), "it left the command running and went on"
+            RunWork.Latest(kind: .edit, inARow: 2, since: try date(4), endedAt: try date(7)), "it left the command running and went on"
         )
         XCTAssertEqual(
             try latest([step("file_change", 2, status: "pending"), step("command_execution", 8, to: 9)]),
-            RunWork.Latest(kind: .command, since: try date(8), isUnderWay: false), "an edit that waited for a yes stays pending until the run is over"
+            RunWork.Latest(kind: .command, since: try date(8), endedAt: try date(9)), "an edit that waited for a yes stays pending until the run is over"
         )
         XCTAssertEqual(
             try latest([step("command_execution", 1, to: 2), said(3), step("command_execution", 4, to: 5), said(6, type: "assistant_message"), step("command_execution", 7)]),
-            RunWork.Latest(kind: .command, inARow: 3, since: try date(1), isUnderWay: true), "thinking and talking between them doesn't start the count again"
+            RunWork.Latest(kind: .command, inARow: 3, since: try date(1)), "thinking and talking between them doesn't start the count again"
         )
         let over = try read([asked("m1", at: 0), step("command_execution", 4)], runs: [run("r1", asked: "m1", status: "interrupted", to: 9)]).runs.first
         XCTAssertEqual(over?.latest?.isUnderWay, false, "nothing is under way in a run that's over")
@@ -162,5 +162,22 @@ final class T3StepsTests: XCTestCase {
             asked("m1", at: 0), step("subagent", 1), step("command_execution", 2, to: 3, extra: ["parentItemId": "subagent-1"]), step("file_change", 4, to: 5, run: "other"),
         ])
         XCTAssertEqual(transcript.runs.first?.taken, [.subtask: 1])
+    }
+
+    private func workingOn(_ items: [[String: Any]], at second: Int) throws -> WorkingOn {
+        try XCTUnwrap(read([asked("m1", at: 0)] + items).runs.first).workingOn(at: try date(second))
+    }
+
+    func testASubtaskStillGoingIsNeverNothingNewHoweverQuietTheAgentIs() throws {
+        let items = [step("subagent", 2), said(3, type: "assistant_message"), step("dynamic_tool", 4, to: 5, tool: "Read"), said(6, type: "assistant_message")]
+        XCTAssertEqual(try workingOn(items, at: 606), WorkingOn(run: "r1", what: .kind(.subtask, isOne: true), time: .on(since: try date(2))))
+        XCTAssertEqual(try workingOn(items, at: 30).what, .kind(.read, isOne: true), "while it's still busy itself, that's what it's on")
+    }
+
+    func testAStepThatsOverGivesWayToThinkingAfterAMinute() throws {
+        let thinking = step("reasoning", 4, extra: ["text": "Hm.", "updatedAt": time(1500)])
+        let items = [step("dynamic_tool", 2, to: 3, tool: "Read"), thinking]
+        XCTAssertEqual(try workingOn(items, at: 1501), WorkingOn(run: "r1", what: .thinking, time: .on(since: try date(3))))
+        XCTAssertEqual(try workingOn(items, at: 40).what, .kind(.read, isOne: true), "not between two steps")
     }
 }

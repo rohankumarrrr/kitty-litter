@@ -16,10 +16,10 @@ final class IssueRowView: ChannelRowView {
         super.init(frame: .zero)
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        var words = [thread.title]
-        words.append(contentsOf: CatWords.details(thread, waitingOn, now: now()).dropFirst())
-        if let line { words.append(line) }
-        setAccessibilityLabel(words.joined(separator: ", "))
+    }
+
+    override func accessibilityLabel() -> String? {
+        ([thread.title] + CatWords.details(thread, waitingOn, now: now()).dropFirst() + [line].compactMap { $0 }).joined(separator: ", ")
     }
 
     @available(*, unavailable)

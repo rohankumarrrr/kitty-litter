@@ -17,7 +17,7 @@ final class WorkingOnTests: XCTestCase {
     }
 
     private func work(_ kind: RunWork.Kind? = .command, inARow: Int = 1, for minutes: Double = 4, underWay: Bool = true, moved: Double = 0, run: String = "r", over: Bool = false, list checklist: [RunWork.ListedStep] = []) -> RunWork {
-        RunWork(id: run, startedAt: ago(40), endedAt: over ? ago(1) : nil, movedAt: ago(moved), latest: kind.map { RunWork.Latest(kind: $0, inARow: inARow, since: ago(minutes), isUnderWay: underWay) }, checklist: checklist)
+        RunWork(id: run, startedAt: ago(40), endedAt: over ? ago(1) : nil, movedAt: ago(moved), latest: kind.map { RunWork.Latest(kind: $0, inARow: inARow, since: ago(minutes), endedAt: underWay ? nil : ago(moved)) }, checklist: checklist)
     }
 
     private func listed(_ words: String) -> [RunWork.ListedStep] {
@@ -53,6 +53,7 @@ final class WorkingOnTests: XCTestCase {
             (work(.subtask, for: 25), "Running a subtask, 25 minutes"),
             (work(.tool, inARow: 4, for: 0), "Using its tools"),
             (work(nil), "Working on it, 40 minutes"),
+            (work(underWay: false, moved: 2), "Thinking, 2 minutes"),
             (work(underWay: false, moved: 5), "Nothing new for 5 minutes"),
             (work(underWay: false, moved: 5, list: listed("run the tests")), "Step 3 of 6: run the tests, nothing new for 5 minutes"),
             (work(for: 90, moved: 90), "Running a command, 1 hour 30 minutes"),
@@ -183,5 +184,13 @@ final class WorkingOnTests: XCTestCase {
 
     private func shows(_ words: String, _ controller: AppController) -> Bool {
         String(describing: controller.channels.open(threads: [])).contains(words)
+    }
+
+    func testVoiceOverHearsTheTimeTheRowShowsHoweverLongAgoItWasMade() {
+        var clock = now
+        let row = IssueRowView(thread: thread("t"), waitingOn: .working(work().workingOn(at: now)), now: { clock })
+        XCTAssertEqual(row.accessibilityLabel(), "Tidy the page, Working, Running a command, 4 minutes")
+        clock = now.addingTimeInterval(56 * 60)
+        XCTAssertEqual(row.accessibilityLabel(), "Tidy the page, Working, Running a command, 1 hour")
     }
 }

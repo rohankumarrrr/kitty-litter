@@ -325,12 +325,13 @@ While a thread works, the line under its title in In progress says what it's on 
 |---|---|
 | Step 3 of 6: run the tests, 12 minutes | The agent keeps a checklist. It's the step it has marked as under way, or the next one when it's between two |
 | Editing files, 4 minutes | It keeps none, or it's all done. It's the kind of step, and how long it's done nothing else: a command, an edit, a search, a read, a subtask, or any other tool |
-| Step 3 of 6: run the tests, nothing new for 5 minutes, or Nothing new for 5 minutes | No step is under way, and nothing has come from the agent for 3 minutes, not even thinking |
-| Working on it | It hasn't taken a step yet, or The Kitty Litter hasn't read it yet |
+| Thinking, 4 minutes | Its last step ended over a minute ago, and it's been thinking or writing since |
+| Step 3 of 6: run the tests, nothing new for 5 minutes, or Nothing new for 5 minutes | No step or subtask is under way, and nothing has come from the agent for 3 minutes, not even thinking |
+| Working on it | It hasn't taken a step yet, or The Kitty Litter hasn't read what it's on in the last minute, such as when you've just opened it or T3 is out of reach |
 
 - **The kind of step, never what it was done to.** The command, the file, the page and the words of a step are never read out of what T3 sends, so nothing can show them.
 - **A checklist's step is the agent's own words.** They're cut to one plain line of 80 letters, they decide nothing, and they're only in The Kitty Litter's window. No model, other thread, notification or file on your Mac gets them, and your phone doesn't yet say what a working thread is on at all.
-- **It stays long enough to read.** Steps can come several times a second, so a line changes at most once every 10 seconds, then shows the newest. Each line has the same height, so nothing under it moves.
+- **It stays long enough to read.** Steps can come several times a second, so a line changes at most once every 10 seconds, then shows the newest. Only the next run starting changes it sooner, since what the last one was on is over. Each line has the same height, so nothing under it moves.
 - **How fresh it is.** A thread that has moved is read again about every 3 seconds while The Kitty Litter or your phone is open, and never otherwise. Besides the threads it shows, it reads only those with a working row in Activity, and keeps what they're on and none of their words.
 
 **You'll mostly see the kind of step.** In December 2026, not one of about 2,200 runs had a checklist, since Claude Code gives its newer models no to-do tool. [What T3 sends](t3-integration.md#what-a-run-is-on) has which models do, and the setting.

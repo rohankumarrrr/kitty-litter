@@ -208,7 +208,7 @@ final class DemoBackend: AgentBackend, @unchecked Sendable {
             guard var run = runs[threadID]?.last else { return }
             let now = Date()
             run.movedAt = step == nil ? now.addingTimeInterval(-RunWork.quietAfter - 60) : now
-            run.latest = RunWork.Latest(kind: step ?? run.latest?.kind ?? .command, since: step == nil ? run.movedAt : now, isUnderWay: step != nil)
+            run.latest = RunWork.Latest(kind: step ?? run.latest?.kind ?? .command, since: step == nil ? run.movedAt : now, endedAt: step == nil ? run.movedAt : nil)
             runs[threadID] = [run]
         }
         update { threads in

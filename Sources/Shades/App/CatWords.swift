@@ -443,6 +443,7 @@ enum CatWords {
         switch working.what {
         case .step(let number, let count, let words): what = "Step \(number) of \(count)" + (sayingItsWords && !words.isEmpty ? ": \(words)" : "")
         case .kind(let kind, let isOne): what = step(kind, isOne: isOne)
+        case .thinking: what = thinking
         case nil: what = workingOnIt
         }
         switch working.time {
@@ -454,6 +455,8 @@ enum CatWords {
             return "Nothing new\(forHowLong)"
         }
     }
+
+    static let thinking = "Thinking"
 
     static func step(_ kind: RunWork.Kind, isOne: Bool) -> String {
         switch kind {
