@@ -9,10 +9,11 @@ struct SavedDraft: Codable, Equatable, Sendable {
     var text: String
     var updatedAt: Date
     var questionID: String?
+    var questionPart: Int?
     var reportID: String?
 
     func matchesContent(_ other: SavedDraft) -> Bool {
-        text == other.text && questionID == other.questionID && reportID == other.reportID
+        text == other.text && questionID == other.questionID && questionPart == other.questionPart && reportID == other.reportID
     }
 }
 
@@ -200,7 +201,6 @@ final class DraftStore {
         guard let storageKey = Self.key(for: box), let saved = entries[storageKey] else { return nil }
         guard !isExpired(saved, at: now()) else {
             entries.removeValue(forKey: storageKey)
-            if lockedExistingFile { removedWhileLocked.insert(storageKey) }
             isDirty = true
             flush()
             return nil
@@ -228,7 +228,6 @@ final class DraftStore {
             }
         } else {
             let had = entries.removeValue(forKey: storageKey) != nil
-            if lockedExistingFile { removedWhileLocked.insert(storageKey) }
             if had {
                 isDirty = true
                 flush()
@@ -282,14 +281,7 @@ final class DraftStore {
     private func loadFromDisk() {
         guard let fileURL else { return }
         switch Self.readFile(at: fileURL) {
-        case .missing:
-            let available = keys.loadAll()
-            if let first = available.first {
-                cachedKey = first
-            } else if !keys.cantRead {
-                cachedKey = keys.create()
-            }
-        case .unreadable:
+        case .missing, .unreadable:
             cachedKey = keys.loadAll().first
         case .data(let raw):
             let available = keys.loadAll()
@@ -355,7 +347,6 @@ final class DraftStore {
             cachedKey = loaded
             return loaded
         }
-        guard !keys.cantRead else { return nil }
         let created = keys.create()
         cachedKey = created
         return created
@@ -394,7 +385,7 @@ final class DraftStore {
     }
 
     private static func readFile(at file: URL) -> DiskRead {
-        let fd = open(file.path, O_RDONLY | O_NOFOLLOW)
+        let fd = open(file.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
         if fd < 0 {
             return errno == ENOENT ? .missing : .unreadable
         }

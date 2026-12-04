@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import Darwin
 import Foundation
 @testable import Shades
 import ShadesContext
@@ -411,5 +412,167 @@ final class DraftStoreTests: XCTestCase {
         window.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: window.window))
         XCTAssertFalse(store.hasPendingWrite)
         XCTAssertEqual(DraftStore(fileURL: file, keys: keys, now: { self.baseDate }).draft(for: .place(.channel(.of(steve))))?.text, "Saved on close")
+    }
+
+    func testPriorUnreadableBuildKeychainItemDoesNotBlockNewInstallWhenFileIsMissing() throws {
+        let file = try tempFile()
+        let oldKey = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+        let keychain = FakeDraftKeychain(build: "build-b", items: [("key.old", oldKey, "build-a")])
+        keychain.readsOtherBuilds = false
+
+        let store = DraftStore(fileURL: file, keys: KeychainDraftKeys(keychain: keychain), now: { self.baseDate }, debounce: 0)
+        store.set(SavedDraft(text: "Draft typed in Build B", updatedAt: baseDate), for: .place(.channel(.of(steve))))
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        let reloaded = DraftStore(fileURL: file, keys: KeychainDraftKeys(keychain: keychain), now: { self.baseDate }, debounce: 0)
+        XCTAssertEqual(reloaded.draft(for: .place(.channel(.of(steve))))?.text, "Draft typed in Build B")
+    }
+
+    func testSwitchingAwayWhileKeychainLockedPreservesPreExistingEncryptedDraftOnUnlock() throws {
+        let file = try tempFile()
+        let keys = MemoryDraftKeys()
+        let initial = DraftStore(fileURL: file, keys: keys, now: { self.baseDate }, debounce: 0)
+        initial.set(SavedDraft(text: "Important draft in Steve", updatedAt: baseDate), for: .place(.channel(.of(steve))))
+
+        keys.cantRead = true
+        let lockedStore = DraftStore(fileURL: file, keys: keys, now: { self.baseDate }, debounce: 0)
+        let view = ChannelsView(frame: NSRect(x: 0, y: 0, width: 960, height: 600))
+        view.draftStore = lockedStore
+        view.show(makeBook())
+
+        view.select(.channel(.of(steve)))
+        view.select(.channel(.of(pepper)))
+        type("Draft in Pepper", into: view.pane.composer)
+
+        keys.cantRead = false
+        view.flushDrafts()
+
+        let reloaded = DraftStore(fileURL: file, keys: keys, now: { self.baseDate }, debounce: 0)
+        XCTAssertEqual(reloaded.draft(for: .place(.channel(.of(steve))))?.text, "Important draft in Steve")
+        XCTAssertEqual(reloaded.draft(for: .place(.channel(.of(pepper))))?.text, "Draft in Pepper")
+    }
+
+    func testStartingThreadDraftSurvivesRestartWhenPaneClosedBeforeThreadStarts() throws {
+        let file = try tempFile()
+        let keys = MemoryDraftKeys()
+        let store = DraftStore(fileURL: file, keys: keys, now: { self.baseDate }, debounce: 0)
+
+        let topicID = "topic-pending"
+        let starting = SentMessage(
+            channel: .of(steve),
+            message: ChannelMessage(exchangeID: topicID, kind: .ask, speaker: .you, text: "Start work", at: baseDate, threadID: "", threadTitle: ""),
+            startsThread: true
+        )
+        let startingBook = ChannelBook.build(
+            kittens: [steve, pepper],
+            threads: [],
+            transcripts: [:],
+            isReading: false,
+            unreadable: 0,
+            cantReachT3: false,
+            sent: [starting]
+        )
+
+        let view = ChannelsView(frame: NSRect(x: 0, y: 0, width: 960, height: 600))
+        view.draftStore = store
+        view.show(startingBook)
+        view.open(thread: topicID, from: .channel(.of(steve)))
+        type("Follow-up typed while starting", into: view.threadPane.composer)
+
+        view.closeThread()
+
+        let realThread = AgentThread(id: "real-1", title: "Start work", projectTitle: "Steve", status: .completed, model: "m", updatedAt: baseDate, projectPath: "/k/steve")
+        let started = SentMessage(
+            channel: .of(steve),
+            message: ChannelMessage(exchangeID: topicID, kind: .ask, speaker: .you, text: "Start work", at: baseDate, threadID: "real-1", threadTitle: "Start work"),
+            startsThread: true
+        )
+        let startedBook = ChannelBook.build(
+            kittens: [steve, pepper],
+            threads: [realThread],
+            transcripts: ["real-1": [Exchange(id: "e-real", asker: .you, askedAt: baseDate, ask: "Start work", reply: "On it", repliedAt: baseDate)]],
+            isReading: false,
+            unreadable: 0,
+            cantReachT3: false,
+            sent: [started]
+        )
+        view.show(startedBook)
+        view.flushDrafts()
+
+        let restarted = DraftStore(fileURL: file, keys: keys, now: { self.baseDate }, debounce: 0)
+        XCTAssertEqual(restarted.draft(for: .thread("real-1"))?.text, "Follow-up typed while starting")
+    }
+
+    func testMultiPartQuestionPart1DraftRestoresHeldOnPart0AfterRestart() throws {
+        let file = try tempFile()
+        let keys = MemoryDraftKeys()
+        let store = DraftStore(fileURL: file, keys: keys, now: { self.baseDate }, debounce: 0)
+
+        let form = AnswerForm(parts: [
+            .init(key: "env", text: "Which environment?", options: ["Prod", "Staging"], values: ["Prod", "Staging"], takesOwnWords: true),
+            .init(key: "why", text: "Why?", options: [], values: [], takesOwnWords: true),
+        ])
+        let q1 = AgentQuestion(id: "q1", threadID: "t2", threadTitle: "Second", text: "Which environment?", form: form)
+        let book = makeBook(questions: [q1])
+
+        let view = ChannelsView(frame: NSRect(x: 0, y: 0, width: 960, height: 600))
+        view.draftStore = store
+        view.show(book)
+        view.open(thread: "t2", from: .channel(.of(pepper)))
+
+        XCTAssertTrue(view.threadPane.composer.questionDrawer.answerCurrentPart(with: "Prod"))
+        XCTAssertEqual(view.threadPane.composer.questionDrawer.partIndex, 1)
+        type("Because billing rounds wrong", into: view.threadPane.composer)
+        view.flushDrafts()
+
+        let restartedStore = DraftStore(fileURL: file, keys: keys, now: { self.baseDate }, debounce: 0)
+        let restartedView = ChannelsView(frame: NSRect(x: 0, y: 0, width: 960, height: 600))
+        restartedView.draftStore = restartedStore
+        restartedView.show(book)
+        restartedView.open(thread: "t2", from: .channel(.of(pepper)))
+
+        XCTAssertEqual(restartedView.threadPane.composer.textView.string, "Because billing rounds wrong")
+        XCTAssertTrue(restartedView.threadPane.composer.isHeld)
+        restartedView.threadPane.composer.send("Because billing rounds wrong")
+        XCTAssertNil(restartedView.threadPane.composer.questionDrawer.selections[0])
+
+        restartedView.open(thread: "t1", from: .channel(.of(steve)))
+        restartedView.open(thread: "t2", from: .channel(.of(pepper)))
+        XCTAssertEqual(restartedView.threadPane.composer.textView.string, "Because billing rounds wrong")
+        XCTAssertTrue(restartedView.threadPane.composer.isHeld)
+
+        let secondRestartStore = DraftStore(fileURL: file, keys: keys, now: { self.baseDate }, debounce: 0)
+        let secondRestartView = ChannelsView(frame: NSRect(x: 0, y: 0, width: 960, height: 600))
+        secondRestartView.draftStore = secondRestartStore
+        secondRestartView.show(book)
+        secondRestartView.open(thread: "t2", from: .channel(.of(pepper)))
+        XCTAssertTrue(secondRestartView.threadPane.composer.isHeld)
+
+        type("", into: secondRestartView.threadPane.composer)
+        secondRestartView.threadPane.typed()
+        XCTAssertFalse(secondRestartView.threadPane.composer.isHeld)
+        type("Prod", into: secondRestartView.threadPane.composer)
+        secondRestartView.flushDrafts()
+
+        let part0Store = DraftStore(fileURL: file, keys: keys, now: { self.baseDate }, debounce: 0)
+        let part0View = ChannelsView(frame: NSRect(x: 0, y: 0, width: 960, height: 600))
+        part0View.draftStore = part0Store
+        part0View.show(book)
+        part0View.open(thread: "t2", from: .channel(.of(pepper)))
+        XCTAssertEqual(part0View.threadPane.composer.textView.string, "Prod")
+        XCTAssertFalse(part0View.threadPane.composer.isHeld)
+    }
+
+    func testFIFOAtDraftsPathDoesNotBlockStartup() throws {
+        let file = try tempFile()
+        XCTAssertEqual(mkfifo(file.path, 0o600), 0)
+
+        let keys = MemoryDraftKeys()
+        let store = DraftStore(fileURL: file, keys: keys, now: { self.baseDate }, debounce: 0)
+        XCTAssertEqual(store.count, 0)
+
+        store.set(SavedDraft(text: "Replaced FIFO", updatedAt: baseDate), for: .thread("t1"))
+        let reloaded = DraftStore(fileURL: file, keys: keys, now: { self.baseDate }, debounce: 0)
+        XCTAssertEqual(reloaded.draft(for: .thread("t1"))?.text, "Replaced FIFO")
     }
 }
