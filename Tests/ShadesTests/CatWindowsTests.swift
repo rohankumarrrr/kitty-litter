@@ -154,4 +154,68 @@ final class CatWindowsTests: XCTestCase {
         XCTAssertNil(QuietPanel.editAction(for: try keys([.command, .option], "z")))
         XCTAssertNil(QuietPanel.editAction(for: try keys([.command, .shift], "C")))
     }
+
+    func testApprovalCardUsesOutlinedDenyAndNeverConfirmsOnReturn() throws {
+        Motion.forced = true
+        let bubble = bubble()
+        var actions: [BubbleAction] = []
+        bubble.view.onAction = { actions.append($0) }
+        bubble.show(.approval(request, position: 1, total: 1))
+        bubble.view.setButtonsArmed(true)
+        let row = buttons(bubble.view)
+        XCTAssertEqual(row.map(\.style), [.text, .outlined, .filled])
+        let allow = try XCTUnwrap(row.last)
+        XCTAssertFalse(bubble.panel.firstResponder === allow)
+        let returnKey = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: bubble.panel.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        bubble.panel.sendEvent(returnKey)
+        allow.keyDown(with: returnKey)
+        allow.keyUp(with: returnKey)
+        XCTAssertTrue(actions.isEmpty)
+        bubble.hide()
+    }
+
+    func testStreamingReplyHoldsRoomForItsButtonsSoFinishingDoesntJump() {
+        let view = BubbleView(frame: .zero)
+        let streaming = view.update(.reply(text: "The answer.", done: false, threadID: "t", note: nil), keepingWidth: false, limitHeight: 600)
+        let finished = view.update(.reply(text: "The answer.", done: true, threadID: "t", note: nil), keepingWidth: true, limitHeight: 600)
+        XCTAssertEqual(finished.height, streaming.height)
+    }
+
+    func testHidingAThinkingBubbleStopsItsShimmerLoop() {
+        Motion.forced = false
+        let seen = MotionLoop.isSeen
+        MotionLoop.isSeen = { $0.isVisible }
+        defer { MotionLoop.isSeen = seen }
+        let before = MotionLoop.running
+        let bubble = bubble()
+        bubble.show(.thinking(note: nil))
+        XCTAssertEqual(MotionLoop.running, before + 1)
+        bubble.hide()
+        XCTAssertEqual(MotionLoop.running, before)
+        runMainLoop { !bubble.panel.isVisible }
+    }
+
+    func testSayPillUsesWorkingNowCapsuleHeightAndListeningDot() {
+        Motion.forced = true
+        let pill = SayPill()
+        let cat = NSRect(x: away.midX, y: away.minY, width: 64, height: 64)
+        pill.say("Purr", over: cat, in: away, seconds: nil)
+        XCTAssertEqual(pill.panel.frame.height, SayPill.height)
+        let plainDot = pill.panel.contentView?.subviews.compactMap { $0 as? OpalDot }.first
+        XCTAssertEqual(plainDot?.isHidden, true)
+
+        pill.say(CatWords.listening, over: cat, in: away, seconds: nil)
+        XCTAssertEqual(pill.panel.frame.height, SayPill.height)
+        XCTAssertEqual(plainDot?.isHidden, false)
+        pill.hide()
+    }
+
+    func testRegionLookOpalMatchesOpalTooltip() {
+        let look = RegionLook.opal
+        XCTAssertEqual(look.pillFill, MessagesInk.text)
+        XCTAssertEqual(look.pillWords, MessagesInk.paper)
+        XCTAssertEqual(look.pillEdge, .clear)
+        XCTAssertEqual(look.hintFont, TypeRole.caption.font)
+        XCTAssertEqual(look.pillCorner, Opal.Corner.control.rawValue)
+    }
 }

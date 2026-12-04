@@ -313,6 +313,54 @@ final class PressWindowsTests: XCTestCase {
         XCTAssertTrue(backend.sent.first?.prompt.text.contains("Week 1: cats.") == true, "it goes with the question: \(backend.sent.map(\.prompt.text))")
     }
 
+    func testTheAskBoxGlowsOnlyWithFocusAndWordsAndSendButtonSubmits() async throws {
+        controller.askPressed()
+        await controller.flow?.value
+        let (input, panel) = try await askBox()
+        let field = try field(panel)
+        XCTAssertFalse(input.isLit, "flat at rest even with the caret in it")
+        XCTAssertFalse(input.send.isArmed)
+
+        try typeKeys("Check this", into: field)
+        XCTAssertTrue(input.isLit, "lights once focused and non-empty")
+        XCTAssertTrue(input.send.isArmed)
+
+        try click(input.send, "Send")
+        XCTAssertFalse(input.isVisible)
+        XCTAssertFalse(input.isLit)
+        await settle()
+        XCTAssertTrue(backend.sent.first?.prompt.text.contains("Check this") == true)
+    }
+
+    func testLiveDictationInTheAskBoxTurnsMicIntoStopAndStopsMotionOnHide() async throws {
+        controller.askPressed()
+        await controller.flow?.value
+        let (input, _) = try await askBox()
+        input.mic.showListening(true)
+        XCTAssertEqual(input.mic.symbol, "stop.fill")
+        try click(input.mic, "Done speaking")
+        XCTAssertEqual(voice.began, 1)
+
+        input.hide()
+        XCTAssertFalse(input.mic.isLit)
+        XCTAssertEqual(input.mic.symbol, "mic")
+        XCTAssertFalse(input.isDictationAnimating)
+    }
+
+    func testAskBoxAttachmentThumbnailAndRemoveButtonWorkByClick() async throws {
+        controller.askPressed()
+        await controller.flow?.value
+        let (input, panel) = try await askBox()
+        var removed = 0
+        let picture = NSImage(size: NSSize(width: 64, height: 64))
+        input.setAttachment("photo.png", thumbnail: picture) { removed += 1 }
+        let tile = try XCTUnwrap(subviews(of: panel.contentView).first { $0.accessibilityLabel() == "photo.png" })
+        XCTAssertEqual(tile.frame.size, NSSize(width: 80, height: 80))
+        let removeButton = try button(CatWords.remove("photo.png"), in: panel.contentView)
+        try click(removeButton, "Remove photo.png")
+        XCTAssertEqual(removed, 1)
+    }
+
     func testEachKittensTileOpensWhereItsWorkIs() throws {
         kittens = [steve, pepper]
         controller.threadsChanged([AgentThread(id: "s", title: "Tidy the site", projectTitle: "Steve", status: .completed, model: "m", updatedAt: at, projectPath: steve.folder)])
@@ -330,6 +378,24 @@ final class PressWindowsTests: XCTestCase {
             XCTAssertEqual(stage.selections.last, opened, status.kitten.name)
             XCTAssertFalse(view.isVisible, "and the view goes")
         }
+    }
+
+    func testKittenPanelUses24PointCatsStopsMotionOnHideAndSupportsSelection() throws {
+        kittens = [steve, pepper]
+        controller.threadsChanged([AgentThread(id: "s", title: "Working", projectTitle: "Steve", status: .running, model: "m", updatedAt: at, projectPath: steve.folder)])
+        let panel = HiddenPanel()
+        let view = KittenPanel(panel: panel)
+        view.anchor = { [screen] in (NSRect(x: 500, y: 100, width: 64, height: 64), screen) }
+        view.onOpen = { [unowned controller] in controller!.kittenPressed($0) }
+        view.show(controller.kittenStatuses)
+        XCTAssertEqual(KittenRow.catSide, Opal.Space.row)
+        view.selectNext()
+        view.selectNext()
+        XCTAssertEqual(view.selectedIndex, 1)
+        view.openSelected()
+        XCTAssertEqual(stage.selections.last, .channel(.of(pepper)))
+        XCTAssertFalse(view.isVisible)
+        XCTAssertFalse(view.hasRunningMotion)
     }
 
     func testVoiceOverPressesAKittensTileAndTabNeverReachesOne() throws {

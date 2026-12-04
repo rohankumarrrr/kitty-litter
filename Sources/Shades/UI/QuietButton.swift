@@ -213,7 +213,14 @@ final class QuietButton: NSView, FocusUpdating {
     var symbol: String? { didSet { needsDisplay = true } }
     var leadingSymbol: String? { didSet { sizeToFit(); needsDisplay = true } }
     var iconSizeOverride: Icon? { didSet { needsDisplay = true } }
-    var isLit = false { didSet { needsDisplay = true } }
+    var isLit = false {
+        didSet {
+            guard isLit != oldValue else { return }
+            onLitChange?(isLit)
+            needsDisplay = true
+        }
+    }
+    var onLitChange: ((Bool) -> Void)?
     var isRound = false { didSet { updateSurface(animated: false); needsDisplay = true } }
     var opensMenu = false
     var isMenuOpen = false { didSet { updateSurface(animated: true); needsDisplay = true } }
@@ -492,8 +499,8 @@ extension QuietButton {
 
     func showListening(_ listening: Bool) {
         guard listening != isLit else { return }
-        isLit = listening
         symbol = listening ? "mic.fill" : "mic"
         setAccessibilityLabel(listening ? CatWords.doneSpeaking : CatWords.speak)
+        isLit = listening
     }
 }

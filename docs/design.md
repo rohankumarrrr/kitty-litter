@@ -490,6 +490,14 @@ Where an app you use every day has a settled way of doing something, do it that 
 - Don't animate anything a key did, anything you're reading, or a list because it was read.
 - Don't follow the system's light appearance. This is dark only, and `NSApp.appearance` stays dark.
 
+### The cat's windows
+
+- **The bubble:** a rimlit card (`card` corner, 16 at the sides and 12 above and below, at most 340 wide). Answers use `reply`, notices and status lines use `body`, and commands to approve sit in `smallCode` inside a `control` surface. Long answers fade smoothly over their last line, streaming answers hold room for their buttons from the start, errors carry a rose dot, and approvals and questions separate their action row with a hairline, a warning badge, `outlined` Deny and `filled` Allow (never pre-selected, and Return never confirms).
+- **The Ask box:** the one-line composer on `BoxSurface` (420 wide, growing up to five lines, with 32-point round mic and primary Send pinned to the bottom right). Flat at rest even with the insertion point in it, lighting only when it has both keyboard focus and words. Dropped files open above the line as 80×80 picture thumbnails or 160×80 file chips (with a 20-point round `×` when removable), and live dictation turns the mic into a Stop button with a pulsing ring driven by `MotionLoop`.
+- **The kittens view:** a `raised` popover in fixed kitten order, with 24-point pixel-sharp cats on no tile (GPU `MotionLoop` frames only while working or needing you, zero wakeups when idle or hidden) and a trailing `OpalDot` for state.
+- **The word over the cat (`SayPill`):** a 28-point `raised` capsule in `label` with a mint dot while listening, rising and fading over `Motion`.
+- **The region picker hint:** matches `OpalTooltip` (`body` fill, `page` words in `caption`, `control` corner).
+
 ## Not there yet
 
 The window is being rebuilt to this page a piece at a time, and each piece looks right on its own. Until its piece lands, a place keeps its own layout on these scales:
@@ -497,7 +505,7 @@ The window is being rebuilt to this page a piece at a time, and each piece looks
 - A menu and a pane don't move yet, a list's rows don't come in one by one, and a conversation's newest rows are there when you open it.
 - A kitten's message is still a lit bubble, beside its cat, with a time over it.
 - The sidebar is one list, a kitten's threads are in its channel, and a thread opens beside it.
-- The cat's windows and Settings have their old layouts, and the phone has its old stylesheet.
+- Settings has its old layout, and the phone has its old stylesheet.
 
 A change that finishes one of these takes its line out.
 

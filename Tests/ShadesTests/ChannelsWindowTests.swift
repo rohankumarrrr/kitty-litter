@@ -1674,7 +1674,7 @@ extension ChannelsWindowTests {
 
         let windows: [(String, QuietPanel, NSPoint, UInt32)] = [
             ("bubble", bubble.panel, NSPoint(x: bubble.view.bounds.midX, y: 4), Opal.cardTop),
-            ("Ask box", input.panel, NSPoint(x: 6, y: 50), Opal.raised),
+            ("Ask box", input.panel, NSPoint(x: input.boxFrame.minX + 6, y: input.boxFrame.midY), Opal.raised),
             ("kittens", kittens.panel, NSPoint(x: 4, y: kittens.frame.height / 2), Opal.raised),
             ("pairing", pairing.panel, NSPoint(x: 12, y: 12), Opal.raised),
             ("pill", pill.panel, NSPoint(x: 4, y: pill.panel.frame.height / 2), Opal.raised),

@@ -3,13 +3,14 @@ import ShadesContext
 import ShadesCore
 
 final class BubbleView: BalloonView {
-    private static let inset = NSEdgeInsets(top: Opal.Space.large, left: Opal.Space.large, bottom: Opal.Space.large, right: Opal.Space.large)
+    private static let inset = NSEdgeInsets(top: Opal.Space.medium, left: Opal.Space.large, bottom: Opal.Space.medium, right: Opal.Space.large)
     private static let maxWidth: CGFloat = 340
     private static let minWidth: CGFloat = 96
     private static let maxTextHeight: CGFloat = 280
     private static let maxCodeHeight: CGFloat = 120
     private static let rowGap = Opal.Space.medium
-    private static let buttonGap = Opal.Space.small
+    private static let dividerGap = Opal.Space.small
+    private static let buttonGap = Opal.Space.snug
     private static let codePadding = Opal.Space.small
     private static let lineGap = Opal.Space.snug
 
@@ -23,14 +24,20 @@ final class BubbleView: BalloonView {
     private let caption = NSTextField(labelWithString: "")
     private let counter = NSTextField(labelWithString: "")
     private let heading = NSTextField(wrappingLabelWithString: "")
+    private let waitingBadge = OpalBadge(CatWords.needsYouLabel, style: .warning)
+    private let errorDot = OpalDot(.needsYou)
     private var buttons: [QuietButton] = []
     private var leadingButtons = 0
     private var opensHere: Bool?
     private var codeBlock: NSRect?
+    private var dividerY: CGFloat?
 
     private var content: BubbleContent?
     private var grownWidth: CGFloat = 0
     private var followEnd = false
+    private var renderedText = ""
+    private var renderedRole: TypeRole?
+    private var renderedSoft = false
     private lazy var shimmer = Shimmer(on: scroll)
 
     override init(frame: NSRect) {
@@ -65,6 +72,13 @@ final class BubbleView: BalloonView {
         }
         heading.isHidden = true
         addSubview(heading)
+
+        waitingBadge.setAccessibilityElement(false)
+        waitingBadge.isHidden = true
+        addSubview(waitingBadge)
+
+        errorDot.isHidden = true
+        addSubview(errorDot)
     }
 
     @available(*, unavailable)
@@ -74,9 +88,13 @@ final class BubbleView: BalloonView {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        guard let codeBlock else { return }
-        MessagesInk.text.withAlphaComponent(0.08).setFill()
-        NSBezierPath(codeBlock, .control).fill()
+        if let codeBlock {
+            Opal.surface(codeBlock, .control, fill: Ink.hex(Opal.control), edge: MessagesInk.line)
+        }
+        if let dividerY {
+            MessagesInk.line.setFill()
+            NSRect(x: Self.inset.left, y: dividerY, width: bounds.width - Self.inset.left - Self.inset.right, height: Opal.line).fill()
+        }
     }
 
     func update(_ content: BubbleContent, keepingWidth: Bool, limitHeight: CGFloat) -> NSSize {
@@ -95,18 +113,36 @@ final class BubbleView: BalloonView {
         setLabel(caption, words.caption.map { TypeRole.time.words($0, MessagesInk.soft, cut: .byTruncatingTail) })
         setLabel(counter, words.counter.map { TypeRole.time.words($0, MessagesInk.soft, cut: .byTruncatingTail) })
         setLabel(heading, words.heading.map { TypeRole.name.words($0, MessagesInk.strong) })
+        waitingBadge.isHidden = !content.isUrgent
+        errorDot.isHidden = !content.isError
         if rebuild {
             look = .card(content.speaker.flatMap(kittenColor).map(Opal.Light.of) ?? .shades)
             buildButtons(for: content)
         }
 
-        let role: TypeRole = code ? .smallCode : .body
-        if textView.string != body || textView.font != role.font {
+        let role = content.bodyRole
+        if renderedText != body || renderedRole != role || renderedSoft != words.isSoft {
+            renderedText = body
+            renderedRole = role
+            renderedSoft = words.isSoft
             textView.textStorage?.setAttributedString(role.words(body, words.isSoft ? MessagesInk.soft : MessagesInk.text))
         }
         textView.isSelectable = content.hasSelectableText
-        defer { if case .thinking = content { shimmer.isOn = true } else { shimmer.isOn = false } }
-        return layout(limitHeight: limitHeight, code: code)
+        let size = layout(limitHeight: limitHeight, code: code, role: role)
+        if case .thinking = content {
+            shimmer.isOn = true
+        } else {
+            shimmer.isOn = false
+        }
+        return size
+    }
+
+    func checkMotion() {
+        shimmer.fit()
+    }
+
+    func stopMotion() {
+        shimmer.isOn = false
     }
 
     func setButtonsArmed(_ armed: Bool, where match: (QuietButton) -> Bool = { _ in true }) {
@@ -118,28 +154,35 @@ final class BubbleView: BalloonView {
         label.isHidden = words == nil
     }
 
-    private func layout(limitHeight: CGFloat, code: Bool) -> NSSize {
+    private func layout(limitHeight: CGFloat, code: Bool, role: TypeRole) -> NSSize {
         let inset = Self.inset
         let content = self.content!
         let codeRoom = code ? Self.codePadding * 2 : 0
+        let dotRoom = errorDot.isHidden ? 0 : OpalDot.side + Opal.Space.small
         let groupGap = leadingButtons > 0 && leadingButtons < buttons.count ? Self.rowGap : 0
         let buttonsWidth = buttons.reduce(0) { $0 + $1.frame.width } + CGFloat(max(0, buttons.count - 1)) * Self.buttonGap + groupGap
         let inner = Self.maxWidth - inset.left - inset.right
 
         // Outside the repo: once NSLayoutManager has laid the same words out before, its usedRect comes back as wide as its container.
         let natural = ceil(textView.attributedString().boundingRect(
-            with: NSSize(width: inner - codeRoom, height: .greatestFiniteMagnitude),
+            with: NSSize(width: inner - codeRoom - dotRoom, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading]
-        ).width) + codeRoom
+        ).width) + codeRoom + dotRoom
         var extras: CGFloat = 0
-        if !caption.isHidden { extras = max(extras, ceil(caption.intrinsicContentSize.width)) }
+        if !caption.isHidden || !waitingBadge.isHidden || !counter.isHidden {
+            var headerWidth: CGFloat = 0
+            if !caption.isHidden { headerWidth += ceil(caption.intrinsicContentSize.width) }
+            if !waitingBadge.isHidden { headerWidth += (headerWidth > 0 ? Opal.Space.small : 0) + waitingBadge.frame.width }
+            if !counter.isHidden { headerWidth += (headerWidth > 0 ? Opal.Space.snug : 0) + ceil(counter.intrinsicContentSize.width) }
+            extras = max(extras, headerWidth)
+        }
         if !heading.isHidden { extras = max(extras, ceil(heading.attributedStringValue.size().width)) }
         var innerWidth = min(inner, max(natural + 1, buttonsWidth, extras, Self.minWidth - inset.left - inset.right))
         if content.fixedWidth { innerWidth = inner }
         innerWidth = max(innerWidth, grownWidth)
         grownWidth = innerWidth
         let width = innerWidth + inset.left + inset.right
-        let textWidth = innerWidth - codeRoom
+        let textWidth = innerWidth - codeRoom - dotRoom
 
         let container = textView.textContainer!
         let manager = textView.layoutManager!
@@ -148,10 +191,15 @@ final class BubbleView: BalloonView {
         let textHeight = ceil(manager.usedRect(for: container).height)
 
         var chrome = inset.top + inset.bottom + codeRoom
-        var captionHeight: CGFloat = 0
-        if !caption.isHidden || !counter.isHidden {
-            captionHeight = ceil(caption.intrinsicContentSize.height)
-            chrome += captionHeight + Self.lineGap
+        let hasHeader = !caption.isHidden || !counter.isHidden || !waitingBadge.isHidden
+        var headerHeight: CGFloat = 0
+        if hasHeader {
+            let labelHeight = max(
+                caption.isHidden ? 0 : ceil(caption.intrinsicContentSize.height),
+                counter.isHidden ? 0 : ceil(counter.intrinsicContentSize.height)
+            )
+            headerHeight = max(labelHeight, waitingBadge.isHidden ? 0 : waitingBadge.frame.height)
+            chrome += headerHeight + Self.lineGap
         }
         var headingHeight: CGFloat = 0
         if !heading.isHidden {
@@ -161,24 +209,43 @@ final class BubbleView: BalloonView {
             ).height)
             chrome += headingHeight + Self.lineGap
         }
-        let buttonsHeight: CGFloat = buttons.isEmpty ? 0 : 26
-        if !buttons.isEmpty { chrome += buttonsHeight + Self.rowGap }
+        let hasButtonRow = !buttons.isEmpty || content.isStreaming
+        let showsDivider = content.isUrgent && !buttons.isEmpty
+        let buttonsHeight: CGFloat = hasButtonRow ? QuietButton.Size.small.height : 0
+        let buttonsGap: CGFloat = showsDivider ? Self.dividerGap * 2 + Opal.line : Self.rowGap
+        if hasButtonRow { chrome += buttonsHeight + buttonsGap }
 
         let room = limitHeight - chrome - BubbleLayout.tailHeight
         let cap = min(room, code ? Self.maxCodeHeight : Self.maxTextHeight)
-        let visibleText = max(TypeRole.body.line, min(textHeight, cap))
+        let visibleText = max(role.line, min(textHeight, cap))
 
         let height = chrome + visibleText + BubbleLayout.tailHeight
         let size = NSSize(width: width, height: height)
         setFrameSize(size)
 
         var y = body.maxY - inset.top
-        if !caption.isHidden || !counter.isHidden {
-            y -= captionHeight
-            let counterWidth = counter.isHidden ? 0 : ceil(counter.intrinsicContentSize.width) + NSTextField.sidePad * 2
-            let captionWidth = counter.isHidden ? innerWidth + NSTextField.sidePad * 2 : innerWidth - counterWidth - NSTextField.sidePad
-            caption.frame = NSRect(x: inset.left - NSTextField.sidePad, y: y, width: captionWidth, height: captionHeight)
-            counter.frame = NSRect(x: inset.left + innerWidth - counterWidth, y: y, width: counterWidth + NSTextField.sidePad, height: captionHeight)
+        if hasHeader {
+            y -= headerHeight
+            var right = inset.left + innerWidth
+            if !counter.isHidden {
+                let counterWidth = ceil(counter.intrinsicContentSize.width) + NSTextField.sidePad * 2
+                let counterHeight = ceil(counter.intrinsicContentSize.height)
+                right -= counterWidth - NSTextField.sidePad
+                counter.frame = NSRect(x: right, y: y + ((headerHeight - counterHeight) / 2).rounded(), width: counterWidth, height: counterHeight)
+                right -= Opal.Space.snug
+            }
+            if !waitingBadge.isHidden {
+                right -= waitingBadge.frame.width
+                waitingBadge.setFrameOrigin(NSPoint(x: right, y: y + ((headerHeight - waitingBadge.frame.height) / 2).rounded()))
+                right -= Opal.Space.small
+            }
+            if !caption.isHidden {
+                let captionHeight = ceil(caption.intrinsicContentSize.height)
+                let captionWidth = (counter.isHidden && waitingBadge.isHidden)
+                    ? innerWidth + NSTextField.sidePad * 2
+                    : max(0, right - inset.left + NSTextField.sidePad * 2)
+                caption.frame = NSRect(x: inset.left - NSTextField.sidePad, y: y + ((headerHeight - captionHeight) / 2).rounded(), width: captionWidth, height: captionHeight)
+            }
             y -= Self.lineGap
         }
         if !heading.isHidden {
@@ -188,8 +255,11 @@ final class BubbleView: BalloonView {
         }
         y -= visibleText + codeRoom
         codeBlock = code ? NSRect(x: inset.left, y: y, width: innerWidth, height: visibleText + codeRoom) : nil
-        let textX = inset.left + codeRoom / 2
+        let textX = inset.left + dotRoom + codeRoom / 2
         scroll.frame = NSRect(x: textX, y: y + codeRoom / 2, width: width - Opal.Space.hair - textX, height: visibleText)
+        if !errorDot.isHidden {
+            errorDot.setFrameOrigin(NSPoint(x: inset.left, y: (scroll.frame.maxY - (role.line + OpalDot.side) / 2).rounded()))
+        }
         let scrolls = !content.isStreaming && textHeight > visibleText
         if scrolls && !scroll.hasVerticalScroller {
             scroll.hasVerticalScroller = true
@@ -201,6 +271,8 @@ final class BubbleView: BalloonView {
         textView.frame = NSRect(x: 0, y: 0, width: max(textWidth, scroll.contentSize.width), height: max(textHeight, visibleText))
         if followEnd { textView.scrollToEndOfDocument(nil) }
         textScrolled()
+
+        dividerY = showsDivider ? body.minY + inset.bottom + buttonsHeight + Self.dividerGap : nil
 
         var x = inset.left - (buttons.first?.style == .text ? Opal.Space.small : 0)
         for button in buttons.prefix(leadingButtons) {
@@ -265,7 +337,7 @@ final class BubbleView: BalloonView {
                 add("Allow for this session", .text, .approval(request, .acceptForSession))
                 leadingButtons = 1
             }
-            add("Deny", .plain, .approval(request, .decline))
+            add("Deny", .outlined, .approval(request, .decline))
             add("Allow", .filled, .approval(request, .accept))
         case .inbox:
             add("Open", .plain, .openMessages)
@@ -295,7 +367,7 @@ final class BubbleScroller: OverlayScroller {
 }
 
 final class BubbleTextView: NSTextView {
-    private static let fadeHeight: CGFloat = 28
+    private static let fadeHeight = Opal.Space.block
 
     var onScrollByUser: (() -> Void)?
     var fades = (top: false, bottom: false) {
@@ -380,6 +452,42 @@ extension BubbleContent {
         }
     }
 
+    var isError: Bool {
+        guard case .line(let text, nil) = self else { return false }
+        if settingsPane != nil { return true }
+        let known: Set<String> = [
+            CatWords.cantReachT3,
+            CatWords.cantReachT3Yet,
+            CatWords.cantReadThat,
+            CatWords.cantPoint,
+            CatWords.noReply,
+            CatWords.didntCatch,
+            CatWords.approvalFailed,
+            CatWords.noBoxToTypeIn,
+            CatWords.frontDoorNoFolder,
+            CatWords.frontDoorNotClaude,
+            CatWords.serverOutOfReach,
+            CatWords.screenStaysOnThisMac,
+            CatWords.changeIsOnTheServer,
+            CatWords.cantAllowYet,
+            CatWords.allowNeedsYourWords,
+            CatWords.lostTheSession,
+            CatWords.lostTheCorrection,
+            CatWords.earlierMessageFailed,
+            CatWords.lockdownKittenGone,
+            CatWords.answersTakeNoFiles,
+            CatWords.didntStart,
+        ]
+        if known.contains(text) { return true }
+        return text.hasPrefix("I can't ") || text.hasPrefix("Couldn't ") || text.hasPrefix("My ears ") || text.contains("can't take files")
+    }
+
+    fileprivate var bodyRole: TypeRole {
+        if words.isCode { return .smallCode }
+        if case .reply = self { return .reply }
+        return .body
+    }
+
     fileprivate var kind: Int {
         switch self {
         case .thinking: return 0
@@ -408,7 +516,7 @@ extension BubbleContent {
         case .thinking, .listening: return ""
         case .reply(let text, let done, let thread, _, let canReplace): return done ? "reply|\(thread ?? "")|\(canReplace)|\(text)" : ""
         case .line(_, let thread): return "line|\(thread ?? "")|\(settingsPane?.rawValue ?? "")"
-        case .notice(_, _, let thread, _): return "notice|\(thread ?? "")"
+        case .notice(_, _, let thread, let asks): return "notice|\(thread ?? "")|\(asks)"
         case .approval(let request, _, _): return "approval|\(request.id)"
         case .inbox: return "inbox"
         }
