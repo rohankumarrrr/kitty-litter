@@ -12,6 +12,7 @@ With **The Kitty Litter on my phone** on in Settings, the cat shows a code and a
 - `phone-picture` draws your picture, if you've given The Kitty Litter one, beside your messages and in place of your square, from what a paired phone is sent rather than an address of its own. `journeys/picture.txt` drives it, as [messages.md](messages.md) says, and `swift test --filter PhoneServerTests/testYourPictureGoesOnlyToAPairedPhone` checks nothing unpaired gets it.
 - `phone-answer` allows or denies an approval, answers a question from its card, and replies to a report.
 - `phone-send` starts a new thread from a kitten's channel, which opens on its own page, and replies in a thread, with its Also send to its kitten. Shades has no box on the phone, since what you say to the cat stays on the Mac. The box is iMessage's: **+** for a photo or PDF, which shows over the box at once, faded with how much has gone up, such as "keyboard.jpg · 40%", or "Sending…" once the browser has handed it all over, until it's on the Mac, an arrow inside the field that's armed only once there's something to send, and Return making a new line. What you send says "Sending…" until T3 has it, and what never got there has Try again. `journeys/delivery.txt` ends with it, as [The Kitty Litter](./messages.md) describes under Delivery.
+- `phone-draft` keeps what you've half typed with the place or thread you typed it in, through going elsewhere and the page loading again, until you send it or the phone is unpaired.
 - `phone-notify` sends each new thing in Activity to a subscribed phone, encrypted for it, saying only who and what kind.
 - `phone-formatting` draws a message's lists, tables, quotes, code blocks with Copy and pull request chips from what the Mac read, and tapping a link shows its whole address before Open. See `messages-formatting` in [messages.md](messages.md), whose journey covers both.
 - `phone-select` holds back what's new while you're selecting words, on the page's Opal colours: a phone's black, with violet for what you press and lilac for links.
@@ -62,6 +63,12 @@ Journey: `journeys/phone-select.txt`.
 - **Load older.** Journey `journeys/phone-older.txt`. `busy`, then `phone open pepper`, scrolled to the top, where the first row is "Load older messages". `phone js` runs a line of script on the page and prints what it comes to, here each row on the screen with how far down it is. After `phone press Load older messages`, the `after` line has a larger `scrollY`, with the lowest posts at the same heights as in `before`, since the older threads come in above them, and among them where one started between two you could see.
 - **Colours.** `phone open steve`. `1-steve` shows the page on a phone's black, your bubbles on Opal's selected violet-black, each kitten's bubble black glass lit at its edge in its colour, the violet arrow in the box, and every cat drawn with the light outline the window uses on a dark page.
 - **Selecting.** `phone select feels cramped` does what dragging over those words, in a parent on Steve's channel, does, and prints `[phone] selected [feels cramped]`. A new thread started from the window doesn't reach the page's `phone text` while they're selected, and does after `phone unselect`. The web view's pictures don't show a selection.
+
+Journey: `journeys/phone-draft.txt`.
+
+- **Stays.** Two lines typed in Steve's box, in `1-steve`. `phone go pepper` prints `on the way: box [], Send off` before Pepper's page has come, then `Pepper: box [], Send off`, and `2-pepper` shows the box empty and one line high. `phone send How much is left this month?` prints `[demo] started` with only those words.
+- **Comes back.** `phone go steve` prints both lines in a box as tall as they need, with Send on, as `3-back-to-steve` shows, and prints the same once the page has been loaded again.
+- **Goes.** Pressing Send prints `[demo] started` with both lines. Steve's box is then empty, `kept {}` says nothing is left in the page's storage, and `4-sent` shows it.
 
 Journey: `journeys/phone-size.txt`, in light mode, then Opal.
 

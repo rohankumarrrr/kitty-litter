@@ -20,13 +20,13 @@ struct PhonePlace: Equatable {
             return
         }
         if key.hasPrefix("r:") {
-            guard let id = Self.unescape(key.dropFirst(2)), let entry = book.waiting.reports.first(where: { $0.id == id && $0.change == nil }), !Self.staysOnMac(.thread(entry.threadID, in: .activity), in: book) else {
+            guard let id = Self.unescape(key.dropFirst(2).prefix { $0 != "@" }), let entry = book.waiting.reports.first(where: { $0.id == id && $0.change == nil }), !Self.staysOnMac(.thread(entry.threadID, in: .activity), in: book) else {
                 self.init(selection: .activity, in: book)
                 return
             }
             let title = book.title(ofThread: entry.threadID)
             let target = MessageTarget.thread(id: entry.threadID, title: title.isEmpty ? entry.threadTitle : title, report: entry.id)
-            self.init(selection: .thread(entry.threadID, in: .activity), target: target, key: key)
+            self.init(selection: .thread(entry.threadID, in: .activity), target: target, key: Self.reply(to: entry))
             return
         }
         guard var selection = Self.selection(key), !Self.staysOnMac(selection, in: book), Self.exists(selection.place, in: book) else {
@@ -107,7 +107,7 @@ struct PhonePlace: Equatable {
     }
 
     static func reply(to entry: InboxEntry) -> String {
-        "r:\(escape(entry.id))"
+        "r:\(escape(entry.id))@\(escape(entry.threadID))"
     }
 
     static func backlog(of kitten: String) -> String {
@@ -251,6 +251,7 @@ struct PhoneView: Encodable, Equatable {
     }
 
     var key: String
+    var startedAs: String?
     var title: String
     var subtitle: String?
     var cat: String?
@@ -297,6 +298,7 @@ struct PhoneView: Encodable, Equatable {
         }
         you = MessagesInk.picture.map { "data:image/jpeg;base64,\($0.base64EncodedString())" }
         if let thread = selection.thread {
+            startedAs = book.started.filter { $0.value == thread }.keys.min().map { PhonePlace.key(.thread($0, in: selection.place)) }
             (title, subtitle) = ChannelHeader.words(forThread: thread, in: book)
             if book.home(ofThread: thread) == .shades { subtitle = book.name(of: .shades) }
             cat = book.home(ofThread: thread).flatMap { Self.cat(of: $0, in: book) }

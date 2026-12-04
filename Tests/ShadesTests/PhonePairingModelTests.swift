@@ -73,6 +73,7 @@ final class PhonePairingModelTests: XCTestCase {
         old.mac = { PairingWorld.answer($0, from: link) }
         old.settle()
         XCTAssertTrue(old.isHidden("pair"))
+        old.type("Half a thought", into: "#words")
         keys.saved = [:]
         link = PairingWorld.mac(keys)
         for stream in old.streams { old.end(stream) }
@@ -85,6 +86,22 @@ final class PhonePairingModelTests: XCTestCase {
         old.advance(5)
         XCTAssertEqual(old.stored["shades.key"], given, "the tab still holding the forgotten key leaves the one both tabs share alone")
         XCTAssertTrue(old.isHidden("pair"), "and takes it up itself")
+        XCTAssertTrue(old.stored["shades.drafts"]?.contains("Half a thought") == true, "with what you'd typed")
+    }
+
+    func testATabThatHearsItsKeyWasForgottenAfterAnotherThrewItAwayKeepsNothingYouTypedSince() throws {
+        let link = PairingWorld.mac(MemoryPhoneKeys())
+        let key = try XCTUnwrap(link.door.pair(link.door.openPairing(now: PairingWorld.noon).code, now: PairingWorld.noon))
+        let tab = PhoneScript(at: PairingWorld.place, stored: ["shades.key": key])
+        tab.mac = { PairingWorld.answer($0, from: link) }
+        tab.settle()
+        tab.run("localStorage.removeItem('shades.key')")
+        tab.type("Half a thought", into: "#words")
+        tab.mac = { _ in .status(401) }
+        for stream in tab.streams { tab.end(stream) }
+        tab.advance(5)
+        XCTAssertFalse(tab.isHidden("pair"))
+        XCTAssertEqual(tab.stored, [:])
     }
 
     func testAnOldPairingLinkLeavesAPairedPhonePaired() {
@@ -102,11 +119,11 @@ final class PhonePairingModelTests: XCTestCase {
 @MainActor
 struct PairingWorld: PhoneModel {
     enum Event: Hashable {
-        case show, scanShowing, scanOld, openShowing, typeShowing, typeWrong, forget, oldKey, answer(Int), drop, settle, wait
+        case show, scanShowing, scanOld, openShowing, typeShowing, typeWrong, forget, oldKey, answer(Int), drop, settle, wait, draft
     }
 
-    static let events: [Event] = [.show, .scanShowing, .scanOld, .openShowing, .typeShowing, .typeWrong, .forget, .oldKey, .answer(0), .answer(1), .drop, .settle, .wait]
-    private static let bounded: [Event] = [.show, .scanShowing, .scanOld, .openShowing, .typeShowing, .typeWrong, .forget, .oldKey, .drop, .wait]
+    static let events: [Event] = [.show, .scanShowing, .scanOld, .openShowing, .typeShowing, .typeWrong, .forget, .oldKey, .answer(0), .answer(1), .drop, .settle, .wait, .draft]
+    private static let bounded: [Event] = [.show, .scanShowing, .scanOld, .openShowing, .typeShowing, .typeWrong, .forget, .oldKey, .drop, .wait, .draft]
     static let noon = Date(timeIntervalSince1970: 1_000_000)
     private static let steve = Kitten(name: "Steve Pawsniak", role: "Professional", covers: "", folder: "/k/steve")
     private static let book = ChannelBook.build(
@@ -119,6 +136,7 @@ struct PairingWorld: PhoneModel {
     private static let forgotten = "a-key-from-before-the-mac-forgot-this-phone"
     private static let wrong = "WXYZ-2345"
     private static let used = "HJKM-NPQR"
+    private static let halfTyped = "Half a thought"
 
     private(set) var phone = PhoneScript(at: PairingWorld.place, stored: [:])
     private let keys = MemoryPhoneKeys()
@@ -129,6 +147,7 @@ struct PairingWorld: PhoneModel {
     private var used: [Event: Int] = [:]
     private var keyBeforeStep: String?
     private var sentRefusedKey = false
+    private var hasDraft = false
 
     init() {
         link = Self.mac(keys)
@@ -144,6 +163,7 @@ struct PairingWorld: PhoneModel {
     private var old: String? { codes.last { $0 != showing }?.shown ?? (codes.count > 1 ? nil : Self.used) }
     private var asking: Bool { phone.read("!document.getElementById('pair').hidden") as? Bool == true }
     private var storedKey: String? { phone.stored["shades.key"] }
+    private var inBox: String { phone.read("$('words').value") as? String ?? "" }
 
     private func admits(_ key: String?) -> Bool {
         guard let key else { return false }
@@ -166,6 +186,7 @@ struct PairingWorld: PhoneModel {
         case .drop: return !phone.pending.isEmpty && count(.drop) < 1
         case .settle: return !phone.pending.isEmpty
         case .wait: return phone.pending.isEmpty && phone.nextTimer != nil && count(.wait) < 1
+        case .draft: return !asking && !phone.isHidden("box") && count(.draft) < 1
         }
     }
 
@@ -177,6 +198,7 @@ struct PairingWorld: PhoneModel {
         defer {
             notePairs()
             if wasAsking, [.scanShowing, .scanOld, .typeShowing, .typeWrong].contains(event) { noteRefusedKey(after: sentBefore) }
+            if asking { hasDraft = false }
         }
         switch event {
         case .show:
@@ -219,7 +241,7 @@ struct PairingWorld: PhoneModel {
             return "the Mac restarts as a build that can't read its pairing, so it forgets this phone"
         case .oldKey:
             notePairs()
-            phone = PhoneScript(at: Self.place, stored: ["shades.key": Self.forgotten])
+            phone = PhoneScript(at: Self.place, stored: phone.stored.merging(["shades.key": Self.forgotten]) { $1 })
             phone.settle()
             return "you come back to a page that still holds a key the Mac has since forgotten"
         case .answer(let index):
@@ -240,6 +262,10 @@ struct PairingWorld: PhoneModel {
             let before = phone.clock
             if let next = phone.nextTimer { phone.advance((next - before) / 1000) }
             return "\(Int((phone.clock - before) / 1000)) seconds pass"
+        case .draft:
+            phone.type(Self.halfTyped, into: "#words")
+            hasDraft = true
+            return "you type half a thought in the thread's box"
         }
     }
 
@@ -252,7 +278,7 @@ struct PairingWorld: PhoneModel {
         let key = storedKey.map { admits($0) ? "admitted" : "refused" } ?? "none"
         let door = "\(label(showing?.shown)) \(codes.count) \(keys.hashes.count)"
         return [pending.joined(separator: ";"), page, key, door, handed.map(label).joined(separator: ","),
-                Self.bounded.map { "\(count($0))" }.joined(separator: ","), phone.timers].joined(separator: "\n")
+                Self.bounded.map { "\(count($0))" }.joined(separator: ","), phone.timers, "\(hasDraft) \(inBox) \(phone.stored["shades.drafts"] ?? "")"].joined(separator: "\n")
     }
 
     func broken() -> String? {
@@ -263,6 +289,9 @@ struct PairingWorld: PhoneModel {
         }
         if asking, let open = phone.read("[...document.querySelectorAll('dialog')].filter((sheet) => sheet.open).map((sheet) => sheet.id)") as? [String], !open.isEmpty {
             return "the page asks for a code with \(open) still open over it"
+        }
+        if asking, inBox.contains(Self.halfTyped) || phone.stored.values.contains(where: { $0.contains(Self.halfTyped) }) {
+            return "the page asks for a code and still keeps what you typed"
         }
         if sentRefusedKey { return "the page asking for a code sent the key the Mac had refused along with the code you gave it" }
         if phone.read("location.hash.includes('pair=')") as? Bool == true, phone.pending.isEmpty, phone.timersDue == 0 {
@@ -284,6 +313,7 @@ struct PairingWorld: PhoneModel {
         if admits(storedKey) {
             if asking { return "the page asks for a code with a key the Mac takes" }
             if phone.isHidden("rows") { return "the page shows nothing kittens said with a key the Mac takes" }
+            if hasDraft, inBox != Self.halfTyped { return "the page lost what you typed, though the phone was paired throughout" }
             if !phone.text("banner").isEmpty, phone.text("banner") != "That code didn't work, but this phone is still paired." { return "the page says \"\(phone.text("banner"))\"" }
         } else {
             if storedKey != nil { return "the page keeps a key the Mac refuses" }

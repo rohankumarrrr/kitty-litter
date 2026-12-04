@@ -18,13 +18,14 @@ struct PhoneWalk {
 }
 
 @MainActor
-func walkEveryOrder<Model: PhoneModel>(_ model: Model.Type, upTo depth: Int) -> PhoneWalk {
+func walkEveryOrder<Model: PhoneModel>(_ model: Model.Type, of only: [Model.Event]? = nil, upTo depth: Int) -> PhoneWalk {
+    let events = only ?? Model.events
     var walk = PhoneWalk()
     var seen: Set<String> = []
     var frontier: [(path: [Model.Event], enabled: [Model.Event])] = []
     var start = Model()
     seen.insert(start.fingerprint)
-    frontier.append(([], Model.events.filter(start.enabled)))
+    frontier.append(([], events.filter(start.enabled)))
     if let problem = start.broken() ?? start.finish() {
         walk.counterexample = "From the start: \(problem)"
         return walk
@@ -43,7 +44,7 @@ func walkEveryOrder<Model: PhoneModel>(_ model: Model.Type, upTo depth: Int) -> 
                     walk.counterexample = "\(story)\nThen: \(problem)"
                     return walk
                 }
-                next.append((path + [event], Model.events.filter(model.enabled)))
+                next.append((path + [event], events.filter(model.enabled)))
                 if let problem = model.finish() {
                     walk.counterexample = "\(story)\nThen, with the network fine from here on: \(problem)"
                     return walk

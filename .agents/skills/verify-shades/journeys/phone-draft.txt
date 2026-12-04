@@ -1,0 +1,35 @@
+front
+phone on
+wait 3
+phone pair
+wait 1
+phone open steve
+wait 4
+phone js $('words').value = 'The second bullet is\nstill too long'; $('words').dispatchEvent(new Event('input')); 'typed for ' + $('title').textContent
+wait 1
+draw .verify/shades/phone-draft/1-steve
+phone go pepper
+phone js 'on the way: box [' + $('words').value + '], Send ' + ($('send').disabled ? 'off' : 'on')
+wait 3
+phone js $('title').textContent + ': box [' + $('words').value + '], Send ' + ($('send').disabled ? 'off' : 'on')
+draw .verify/shades/phone-draft/2-pepper
+phone send How much is left this month?
+wait 4
+phone go steve
+wait 3
+phone js $('title').textContent + ': box [' + $('words').value + '], ' + Math.round($('words').getBoundingClientRect().height) + ' tall, Send ' + ($('send').disabled ? 'off' : 'on')
+draw .verify/shades/phone-draft/3-back-to-steve
+phone js setTimeout(() => location.reload(), 0); 'loading the page again'
+wait 5
+phone js $('title').textContent + ': box [' + $('words').value + '], ' + Math.round($('words').getBoundingClientRect().height) + ' tall, Send ' + ($('send').disabled ? 'off' : 'on')
+phone js $('send').click(); 'pressed Send'
+wait 4
+phone go steve
+wait 3
+phone js $('title').textContent + ': box [' + $('words').value + '], kept ' + localStorage.getItem('shades.drafts')
+draw .verify/shades/phone-draft/4-sent
+phone close
+phone off
+wait 1
+front
+windows
