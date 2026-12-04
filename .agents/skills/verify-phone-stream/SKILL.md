@@ -51,7 +51,7 @@ Swift and `swift test` were chosen over TLA+ because the question is whether the
 swift test --filter PhoneStreamModelTests
 ```
 
-Run `swift` on its own, with no pipe and no `cd`. It takes about 20 seconds and passes with `Executed 5 tests, with 0 failures`. The stream's walk sees about 800 states and the drafts' about DRAFTSTATES.
+Run `swift` on its own, with no pipe and no `cd`. It takes about 20 seconds and passes with `Executed 5 tests, with 0 failures`. The stream's walk sees about 800 states and the drafts' about 720.
 
 ## Proving it can fail
 
@@ -60,6 +60,11 @@ Run `swift` on its own, with no pipe and no `cd`. It takes about 20 seconds and 
 | `PhonePage.swift` from before #108 (`git show 1afe65e4^:Sources/Shades/Phone/PhonePage.swift`), with no quiet check | "1. the connection under the page's stream goes dead … Then, with the network fine from here on: the page isn't listening on a live stream" |
 | `PhonePage.swift` from before #109 (`git show 1afe65e4:…`), which gives up on a 503 | "1. the connection … goes dead 2. the Mac notices … 3. 20 seconds pass … and the Mac lets go 4. you send … Then: the Mac has [] of what you sent, though the network was fine from when you pressed send" |
 | The same page, with the stand-in Mac saying 409 for nobody looking, as `PhoneLink.perform` did before #109 | "1. you send … 2–4. the connection dies, the Mac notices and lets go. Then: the page says it changed, though nothing had" |
+| `go` and `show` without `fill()`, which is the one box for every place from before drafts | "1. you send "Ship it." from Steve's thread 2. you go to Pepper's channel. Then: Pepper's channel's box has "Ship it.", which you typed in Steve's thread", and `testWordsHalfTypedForOneKittenNeverGoToTheNext` says they went to `c:%2Fk%2Fpepper` |
+| `go` alone without `fill()`, so the words change only once the next page is here | The same two steps, since Send would take them to the next place until then |
+| `onsubmit` and `sendable` without `going` | "1. you send "Ship it." 2. you send "Ship it." Then, with the network fine from here on: the Mac got "Ship it." 2 times" |
+| A send that worked emptying the box, whatever's in it by then | "1. you send "Ship it." 2. you type "Not the last page." … and don't send it. Then …: "Not the last page." is neither with the kitten nor in Steve's thread's box" |
+| The draft dropped as you press send, rather than once the Mac has it | "1. you send "Ship it." 2. the phone throws the page away and loads it again. Then …: "Ship it." is neither with the kitten nor in Steve's thread's box" |
 
 To repeat one, copy the old `PhonePage.swift` over the current one, run the command, and restore it with `git checkout Sources/Shades/Phone/PhonePage.swift`.
 

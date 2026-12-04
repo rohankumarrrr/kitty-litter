@@ -218,12 +218,12 @@ struct StreamWorld: PhoneModel {
         let macOnly = macStreams.keys.filter { id in !phone.streams.contains { $0.id == id } }.count
         let page = phone.read("""
             [() => key, () => $('banner').textContent, () => $('words').value, () => $('send').disabled, () => stream !== null, () => received !== null,
-             () => waiting.length, ...[() => heard, () => began, () => shownAt].map((at) => () => Math.min(Date.now() - at(), 30001))]
+             () => waiting.length, () => going.size, ...[() => heard, () => began, () => shownAt].map((at) => () => Math.min(Date.now() - at(), 30001))]
               .map((part) => { try { return String(part()); } catch (error) { return '-'; } }).join(',')
             """) as? String ?? ""
         return [pending.joined(separator: ";"), streams.joined(separator: ";"), "\(macOnly) \(holding) \(delivered.count)",
                 "\(sent) \(troubleSinceSend) \(deaths) \(updates) \(waits) \(aways) \(trips) \(drops) \(reloads)", page, phone.timers,
-                phone.stored["shades.drafts"] ?? "", delivered.joined(separator: ";"), phone.read("String(going.size)") as? String ?? ""].joined(separator: "\n")
+                phone.stored["shades.drafts"] ?? "", delivered.joined(separator: ";")].joined(separator: "\n")
     }
 
     private mutating func type(_ words: String) {

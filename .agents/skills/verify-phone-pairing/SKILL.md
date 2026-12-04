@@ -38,7 +38,7 @@ After every event it checks that a key the Mac took before the event is still ta
 swift test --filter PhonePairingModelTests
 ```
 
-Run `swift` on its own, with no pipe and no `cd`. It takes about 30 seconds and passes with `Executed 7 tests, with 0 failures`. The walk sees about 2,400 states.
+Run `swift` on its own, with no pipe and no `cd`. It takes about 35 seconds and passes with `Executed 8 tests, with 0 failures`. The walk sees about 2,400 states.
 
 ## Proving it can fail
 
@@ -52,6 +52,8 @@ Run `swift` on its own, with no pipe and no `cd`. It takes about 30 seconds and 
 | `pairing()` without closing the sheets | `testALinksSheetGoesWithThePageWhenItAsksForACode`: "the page asks for a code with ["linksheet"] still open over it", and the Pair button "is covered by a sheet" |
 | `pairing()` removing the stored key whatever it is, so one tab's refusal wipes another's new key | `testAnotherTabsNewKeySurvivesTheOldTabHearingItsKeyWasForgotten`: the shared key was `nil` |
 | Today's `pairing()` without `localStorage.removeItem('shades.key')` | "1. you scan the code showing … 2. the Mac answers the page's /pair with 200 3. the Mac restarts as a build that can't read its pairing … Then: the page keeps a key the Mac refuses" |
+| `pairing()` leaving `shades.drafts` in storage | "1. you scan the code showing … 2. the Mac answers everything waiting, in order 3. the Mac restarts as a build that can't read its pairing … 4. you type half a thought in the thread's box. Then …: the page asks for a code and still keeps what you typed" |
+| `pairing()` throwing drafts away only if the stored key is its own, so a tab whose key another tab has already thrown away keeps them | `testATabThatHearsItsKeyWasForgottenAfterAnotherThrewItAwayKeepsNothingYouTypedSince`: `shades.drafts` was still there |
 
 To repeat one, copy the old `PhonePage.swift` over the current one, run the command, and restore it with `git checkout Sources/Shades/Phone/PhonePage.swift`.
 
