@@ -251,7 +251,11 @@ final class YourThreadsTests: XCTestCase {
         XCTAssertEqual(sent.map(\.threadID), ["mine"])
         XCTAssertEqual(sent.first.flatMap { Prompts.ownWords(in: $0.prompt.text) }, "Both in one view")
         XCTAssertEqual(waiting.map(\.threadID), ["second"])
-        XCTAssertEqual(controller.channels.messages(in: "mine").map(\.isSending), [false], "its own words in T3 are never read here, so nothing else says it arrived")
+        XCTAssertEqual(controller.channels.messages(in: "mine").last?.text, "Both in one view")
+        XCTAssertTrue(controller.channels.messages(in: "mine").allSatisfy { !$0.isSending }, "your reply settled once sent")
+        let currentBook = controller.channels.open(threads: Array(listed.values))
+        XCTAssertEqual(currentBook.channel(.shades)?.posts, [], "it stays out of channels")
+        XCTAssertEqual(currentBook.channel(.of(steve))?.posts, [])
         controller.channels.close()
     }
 
@@ -279,13 +283,17 @@ final class YourThreadsTests: XCTestCase {
         view.layoutSubtreeIfNeeded()
         let card = try XCTUnwrap(descendants(of: view).compactMap { $0 as? CardRowView }.first)
         XCTAssertTrue(card.accessibilityLabel()?.contains("Connect my notes") == true)
-        XCTAssertEqual(card.buttons.compactMap { $0.accessibilityLabel() }, ["Reply", "Done", CatWords.openInT3])
+        XCTAssertEqual(card.buttons.compactMap { $0.accessibilityLabel() }, ["Reply", "Done", CatWords.viewThread])
         did = []
         try Press.click(card.buttons[1])
         XCTAssertEqual(did, [.inbox(.done(id: row.id))])
         try Press.click(card.buttons[2])
-        XCTAssertEqual(opened, ["mine"])
-        try Press.click(card.buttons[0])
+        XCTAssertEqual(opened, [], "View thread opens inside The Kitty Litter, not T3")
+        XCTAssertEqual(view.selection, .thread("mine", in: .activity))
+        view.closeThread()
+        view.layoutSubtreeIfNeeded()
+        let returnedCard = try XCTUnwrap(descendants(of: view.pane).compactMap { $0 as? CardRowView }.first)
+        try Press.click(returnedCard.buttons[0])
         view.layoutSubtreeIfNeeded()
         let targets = descendants(of: view).compactMap { ($0 as? ChannelPane)?.composer.target }
         XCTAssertTrue(targets.contains(.thread(id: "mine", title: "Connect my notes", report: row.id)), "its box is open on that thread, about that row")

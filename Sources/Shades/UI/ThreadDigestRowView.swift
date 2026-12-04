@@ -17,7 +17,7 @@ final class ThreadDigestRowView: ChannelRowView {
     init(digest: ThreadDigest, in book: ChannelBook, now: @escaping () -> Date) {
         self.digest = digest
         self.now = now
-        channel = book.name(of: digest.channel)
+        channel = digest.channel.map(book.name) ?? book.title(ofThread: digest.threadID)
         said = ([digest.parent] + [digest.latest].compactMap { $0 }).map { (ChannelSpeakerLook($0.speaker, in: book), $0) }
         super.init(frame: .zero)
         setAccessibilityElement(true)

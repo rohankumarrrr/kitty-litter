@@ -121,7 +121,8 @@ enum MessageSearch {
             }
         }
         let threaded = book.threads.values.flatMap { thread in
-            thread.messages.map { ($0, ChannelSelection.thread(thread.id, in: .channel(thread.home))) }
+            let place: ChannelPlace = book.home(ofThread: thread.id).map(ChannelPlace.channel) ?? .activity
+            return thread.messages.map { ($0, ChannelSelection.thread(thread.id, in: place)) }
         }
         let all = (loose + threaded).enumerated().filter { $0.element.0.text != nil }
         return all.sorted { a, b in

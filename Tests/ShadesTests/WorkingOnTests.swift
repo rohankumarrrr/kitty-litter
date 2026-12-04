@@ -157,10 +157,16 @@ final class WorkingOnTests: XCTestCase {
         let offIssues = Dictionary(uniqueKeysWithValues: offActivity.rows.filter { $0.kind == "issue" }.map { ($0.title ?? "", $0) })
         XCTAssertEqual(offIssues["Tidy the page"]?.text, "Step 3 of 6: run the tests, 12 minutes", "a kitten's thread the phone opens gets the step's words")
         XCTAssertEqual(offIssues["Tidy the page"]?.open, PhonePlace.key(.thread("t", in: .activity)))
-        for title in ["Unread work", "Worker task", "Tidy cat.", "Tidy hidden.", "Tidy talk."] {
+        for title in ["Tidy cat.", "Tidy hidden.", "Tidy talk."] {
             let row = try XCTUnwrap(offIssues[title], title)
             XCTAssertEqual(row.text, "Step 3 of 6, 12 minutes", "threads that stay on the Mac never get a step's words on the phone: \(title)")
             XCTAssertNil(row.open, title)
+            XCTAssertFalse(row.text?.contains(sentinel) == true, title)
+        }
+        for (title, id) in [("Unread work", "unread"), ("Worker task", "worker")] {
+            let row = try XCTUnwrap(offIssues[title], title)
+            XCTAssertEqual(row.text, "Step 3 of 6, 12 minutes", "an unread thread gets no step words until its messages are loaded: \(title)")
+            XCTAssertEqual(row.open, PhonePlace.key(.thread(id, in: .activity)), "any listed Activity thread opens in-app on phone: \(title)")
             XCTAssertFalse(row.text?.contains(sentinel) == true, title)
         }
         for key in ["home", "activity", "threads", "shades", "t:cat@shades", "t:cat@activity", "t:hidden@shades", "t:talk@shades", "t:worker@activity", "t:unread@activity"] {

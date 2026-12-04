@@ -195,8 +195,9 @@ extension ChannelPane {
             return HeadingRowView(status: status)
         case .issue(let thread, let waiting):
             let view = IssueRowView(thread: thread, waitingOn: waiting, now: now)
-            if let home = book.threads[thread.id]?.home {
-                view.onPress = { [weak self] in self?.onOpen?(thread.id, .channel(home), false, nil) }
+            if book.knows(thread: thread.id) {
+                let place: ChannelPlace = book.home(ofThread: thread.id).map(ChannelPlace.channel) ?? .activity
+                view.onPress = { [weak self] in self?.onOpen?(thread.id, place, false, nil) }
             } else {
                 view.onPress = { [weak self] in self?.onOpenThread?(thread.id) }
             }
@@ -250,7 +251,7 @@ extension ChannelPane {
             return .kitten(id)
         case .thread:
             guard let thread = selection.thread else { return nil }
-            switch book.threads[thread]?.home {
+            switch book.home(ofThread: thread) {
             case .kitten(let id): return .kitten(id)
             case .shades: return .cat
             case nil: return nil

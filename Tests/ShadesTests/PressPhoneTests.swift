@@ -1022,12 +1022,74 @@ final class PressPhoneTests: XCTestCase {
         try await phone.until("and from the keyboard") { phone.followed.count == 2 }
     }
 
-    func testAnActivityCardOpensItsThreadInT3() async throws {
+    func testAnActivityCardOpensItsThreadInAppAndItsHeaderStillOpensInT3() async throws {
         try await open(at: "activity")
-        try await phone.tap(".card.approval button", "Open in T3")
-        try await phone.until("the card's thread opens in T3") { phone.followed.count == 1 }
-        XCTAssertEqual(phone.followed.last?.absoluteString, "https://mac/env%201/a")
         try await expect("$('t3').hidden", true, "Activity itself isn't a thread")
+        try await phone.tap(".card.approval button", "View thread")
+        try await shows(PhonePlace.key(.thread("a", in: .activity)))
+        XCTAssertEqual(phone.followed, [], "tapping View thread stays inside The Kitty Litter")
+        try await phone.tap("#t3")
+        try await phone.until("Open in T3 in the thread header still opens T3") { phone.followed.count == 1 }
+        XCTAssertEqual(phone.followed.last?.absoluteString, "https://mac/env%201/a")
+    }
+
+    func testTappingAWorkerIssueAndActivityCardsOpensThreadsInAppOnPhone() async throws {
+        let worker = AgentThread(id: "worker", title: "Fix nav", projectTitle: "shades", status: .running, model: "m", updatedAt: noon, projectPath: "/code/shades")
+        let settingsThread = thread("settings", of: steve)
+        let question = AgentQuestion(id: "q", threadID: "p", threadTitle: "Work", text: "Which font?", form: AnswerForm(parts: [AnswerForm.Part(key: "font", text: "Which font?", options: ["Silkscreen"], values: ["s"], takesOwnWords: false)]))
+        let report = InboxEntry(id: "r1", kind: .decision, text: "Ship it?", threadID: "p", threadTitle: "Work", at: noon)
+        let ask = InboxEntry(id: "k1", kind: .decision, text: "Asks for your yes to: Send it.", threadID: "a", threadTitle: "Work", at: noon, ask: AskRequest(ask: "Send it.", readFromWords: false))
+        let change = InboxEntry(id: "c1", kind: .decision, text: "Asks to change ~/k/.claude/settings.json.", threadID: "settings", threadTitle: "Settings", at: noon, change: ChangeRequest(file: "~/k/.claude/settings.json", replace: "a", with: "b", why: nil))
+        var waiting = Waiting(questions: [question], reports: [report, ask, change])
+        waiting.owners = ["q": pepper.id, "r1": pepper.id, "k1": steve.id, "c1": steve.id]
+        func makeBook(workerLoaded: Bool) -> ChannelBook {
+            var transcripts: [String: [Exchange]] = [
+                "a": [Exchange(id: "e1", asker: .you, askedAt: noon, ask: "Check it", reply: "Checked.", repliedAt: noon)],
+                "p": [Exchange(id: "e2", asker: .you, askedAt: noon, ask: "Font?", reply: "Ready.", repliedAt: noon)],
+                "settings": [Exchange(id: "e3", asker: .you, askedAt: noon, ask: "Settings?", reply: "Updated.", repliedAt: noon)],
+            ]
+            if workerLoaded {
+                transcripts["worker"] = [Exchange(id: "ew", asker: .agent(threadID: "a"), askedAt: noon, ask: "Fix the Activity click.", reply: "Fixed.", repliedAt: noon)]
+            }
+            return ChannelBook.build(
+                kittens: [steve, pepper],
+                threads: [thread("a", of: steve), thread("p", of: pepper), settingsThread, worker],
+                transcripts: transcripts,
+                isReading: false,
+                readingThreads: workerLoaded ? [] : ["worker"],
+                unreadable: 0,
+                cantReachT3: false,
+                waiting: waiting,
+                record: WorkRecord(doing: ["worker": steve.id])
+            )
+        }
+        phone = Phone(book: makeBook(workerLoaded: false), now: noon, paired: true)
+        phone.open("activity")
+        try await shows("activity")
+
+        try await phone.tap(".issue")
+        try await shows(PhonePlace.key(.thread("worker", in: .activity)))
+        XCTAssertEqual(phone.followed, [], "tapping a worker issue never opens T3")
+        try await expect("document.querySelector('.note').textContent", CatWords.readingMessages)
+
+        phone.book = makeBook(workerLoaded: true)
+        phone.push()
+        try await phone.until("worker messages render once loaded") {
+            try await phone.read("document.body.textContent.includes('Fix the Activity click.')") as? Bool == true
+        }
+
+        for (selector, target) in [
+            (".card.question button", "p"),
+            (".card.report button", "p"),
+            (".card.ask button", "a"),
+            (".card.change button", "settings"),
+        ] {
+            try await phone.tap("#back")
+            try await shows("activity")
+            try await phone.tap(selector, "View thread")
+            try await shows(PhonePlace.key(.thread(target, in: .activity)))
+            XCTAssertEqual(phone.followed, [], "\(selector) stays in-app")
+        }
     }
 
     private func streams(of key: String) -> Int {

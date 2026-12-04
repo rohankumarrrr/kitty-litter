@@ -181,7 +181,7 @@ final class PhonePageTests: XCTestCase {
         let mac = Mac(book(waiting: Waiting(approvals: [command], owners: ["ap": steve.id])))
         let phone = open("activity", mac)
         XCTAssertEqual(phone.read("[...\(row("ap")).querySelectorAll('.buttons button')].map((b) => b.textContent + ':' + (b.className || 'quiet')).join(', ')") as? String,
-                       "Deny:quiet, Allow:go, Allow for this session:session, Ignore:quiet, Open in T3:quiet")
+                       "Deny:quiet, Allow:go, Allow for this session:session, Ignore:quiet, View thread:quiet")
         XCTAssertEqual(phone.read("\(row("ap")).querySelector('.tile').style['--light']") as? String, Opal.hex(ChannelSpeakerLook.color(of: steve)!))
         XCTAssertNil(phone.read("\(row("ap")).querySelector('.card').style['--light']") as? String, "Activity rows light only their kitten tile")
 

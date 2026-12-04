@@ -109,7 +109,9 @@ extension JumpItem {
             .filter { !$0.isStarting }
             .sorted { ($0.latest.at, $0.id) > ($1.latest.at, $1.id) }
             .map { thread in
-                JumpItem(title: book.title(ofThread: thread.id), detail: book.name(of: thread.home), selection: .thread(thread.id, in: .channel(thread.home)))
+                let home = book.home(ofThread: thread.id)
+                let place: ChannelPlace = home.map(ChannelPlace.channel) ?? .activity
+                return JumpItem(title: book.title(ofThread: thread.id), detail: home.map(book.name(of:)) ?? CatWords.activityTitle, selection: .thread(thread.id, in: place))
             }
         return places + threads
     }

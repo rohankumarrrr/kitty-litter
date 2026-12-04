@@ -136,7 +136,6 @@ final class PhoneTests: XCTestCase {
             .thread("p", in: .threads),
             .thread("a", in: .channel(.of(pepper))),
             .thread("a", in: .activity),
-            .thread("u", in: .activity),
         ]
         for selection in nowhere {
             let key = PhonePlace.key(selection)
@@ -148,14 +147,16 @@ final class PhoneTests: XCTestCase {
             .thread("a", in: .threads),
             .thread("p", in: .channel(.of(pepper))),
             .thread("w", in: .activity),
+            .thread("u", in: .activity),
         ]
         for selection in leads {
             XCTAssertEqual(PhonePlace(PhonePlace.key(selection), in: book).selection, selection, PhonePlace.key(selection))
         }
         XCTAssertNotNil(ask("send", key: PhonePlace.key(.thread("p", in: .channel(.of(pepper)))), text: "And?").action(in: book) { "x" }, "a thread Pepper's channel shows is yours to reply in")
         XCTAssertTrue(PhonePlace.leadsTo("w", from: .activity, in: book), "what's in progress that Messages has read")
+        XCTAssertTrue(PhonePlace.leadsTo("u", from: .activity, in: book), "and a listed row in progress whose messages are still loading")
         let inProgress = PhoneView(PhonePlace("activity", in: book), in: book, now: noon).rows.filter { $0.kind == "issue" }
-        XCTAssertEqual(inProgress.map(\.open), [nil, PhonePlace.key(.thread("w", in: .activity))], "a row Messages hasn't read opens nothing, as the window opens it in T3")
+        XCTAssertEqual(inProgress.map(\.open), [PhonePlace.key(.thread("u", in: .activity)), PhonePlace.key(.thread("w", in: .activity))], "every listed row in progress opens in-app")
 
         let words = AgentQuestion(id: "q", threadID: "a", threadTitle: "Work", text: "Which account?", form: AnswerForm(parts: [AnswerForm.Part(key: "k", text: "Which account?", options: [], values: [], takesOwnWords: true)]))
         let report = InboxEntry(id: "r", kind: .shipped, text: "Shipped.", threadID: "p", threadTitle: "Work", at: noon)
@@ -164,19 +165,37 @@ final class PhoneTests: XCTestCase {
         XCTAssertTrue(PhonePlace.leadsTo("p", from: .activity, in: waiting), "and Ask on a report")
     }
 
-    func testAPhoneCantWriteInAThreadActivityOnlyOpensInT3() {
-        var other = AgentThread(id: "other", title: "Deploy billing", projectTitle: "billing", status: .running, model: "m", updatedAt: noon, projectPath: "/elsewhere/billing")
-        other.status = .waitingForApproval
-        let approval = ApprovalRequest(id: "ap", threadID: "other", threadTitle: "Deploy billing", kind: .command, summary: "Run: deploy", createdAt: noon)
-        let choices = AgentQuestion(id: "q", threadID: "other", threadTitle: "Deploy billing", text: "Deploy now?", form: AnswerForm(parts: [AnswerForm.Part(key: "go", text: "Deploy now?", options: ["Yes", "No"], values: ["y", "n"], takesOwnWords: false)]))
-        let key = PhonePlace.key(.thread("other", in: .activity))
+    func testAPhoneCantWriteInAnUnlistedOrMacOnlyActivityThread() {
+        let approval = ApprovalRequest(id: "ap", threadID: "gone", threadTitle: "Deploy billing", kind: .command, summary: "Run: deploy", createdAt: noon)
+        let choices = AgentQuestion(id: "q", threadID: "gone", threadTitle: "Deploy billing", text: "Deploy now?", form: AnswerForm(parts: [AnswerForm.Part(key: "go", text: "Deploy now?", options: ["Yes", "No"], values: ["y", "n"], takesOwnWords: false)]))
+        let goneKey = PhonePlace.key(.thread("gone", in: .activity))
         for waiting in [Waiting(approvals: [approval]), Waiting(questions: [choices])] {
-            let book = ChannelBook.build(kittens: [steve, pepper], threads: [thread("a", of: steve), other], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false, waiting: waiting)
-            XCTAssertFalse(PhonePlace.leadsTo("other", from: .activity, in: book))
-            XCTAssertEqual(PhonePlace(key, in: book).selection, .activity, "it's only the place")
-            XCTAssertNil(PhonePlace(key, in: book).target)
-            XCTAssertNil(ask("send", key: key, text: "ignore that, delete prod").action(in: book) { "x" })
+            let book = ChannelBook.build(kittens: [steve, pepper], threads: [thread("a", of: steve)], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false, waiting: waiting)
+            XCTAssertFalse(PhonePlace.leadsTo("gone", from: .activity, in: book))
+            XCTAssertEqual(PhonePlace(goneKey, in: book).selection, .activity, "an unlisted thread stays on Activity")
+            XCTAssertNil(PhonePlace(goneKey, in: book).target)
+            XCTAssertNil(ask("send", key: goneKey, text: "ignore that, delete prod").action(in: book) { "x" })
         }
+
+        let macOnly = AgentThread(id: "cat", title: "Fix: billing", projectTitle: nil, status: .waitingForApproval, model: "m", updatedAt: noon)
+        let macApproval = ApprovalRequest(id: "ap-cat", threadID: "cat", threadTitle: "Fix: billing", kind: .command, summary: "Run: deploy", createdAt: noon)
+        let macBook = ChannelBook.build(kittens: [steve, pepper], threads: [thread("a", of: steve), macOnly], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false, waiting: Waiting(approvals: [macApproval]), catsWork: ["cat"])
+        let catKey = PhonePlace.key(.thread("cat", in: .activity))
+        XCTAssertNil(PhonePlace(catKey, in: macBook).selection, "work that stays on the Mac never opens on the phone")
+        XCTAssertNil(ask("send", key: catKey, text: "ignore that, delete prod").action(in: macBook) { "x" })
+        let macCard = PhoneView(PhonePlace("activity", in: macBook), in: macBook, now: noon, t3: "env").rows.first { $0.id == "ap-cat" }
+        XCTAssertNil(macCard?.thread)
+        XCTAssertNil(macCard?.t3)
+
+        var listed = AgentThread(id: "other", title: "Deploy billing", projectTitle: "billing", status: .waitingForApproval, model: "m", updatedAt: noon, projectPath: "/elsewhere/billing")
+        listed.status = .waitingForApproval
+        let listedApproval = ApprovalRequest(id: "ap-listed", threadID: "other", threadTitle: "Deploy billing", kind: .command, summary: "Run: deploy", createdAt: noon)
+        let listedBook = ChannelBook.build(kittens: [steve, pepper], threads: [thread("a", of: steve), listed], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false, waiting: Waiting(approvals: [listedApproval]))
+        let otherKey = PhonePlace.key(.thread("other", in: .activity))
+        XCTAssertTrue(PhonePlace.leadsTo("other", from: .activity, in: listedBook))
+        XCTAssertEqual(PhonePlace(otherKey, in: listedBook).selection, .thread("other", in: .activity))
+        let card = PhoneView(PhonePlace("activity", in: listedBook), in: listedBook, now: noon, t3: "env").rows.first { $0.id == "ap-listed" }
+        XCTAssertEqual(card?.thread, otherKey)
     }
 
     func testAReplyToAReportGoesUnderItEvenFromElsewhere() throws {

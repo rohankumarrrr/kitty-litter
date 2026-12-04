@@ -182,6 +182,9 @@ enum PageCards {
 
           const buttons = el('div', 'buttons');
           const disableAll = () => { buttons.querySelectorAll('button').forEach((b) => { b.disabled = true; }); };
+          const openBtn = () => item.thread
+            ? button(words.viewThread, () => go(item.thread, 'push'))
+            : item.t3 ? button(words.openInT3, () => openInT3(item.t3)) : null;
           if (item.kind === 'approval' || item.kind === 'ask') {
             const choices = item.choices || [];
             const actKind = item.kind === 'approval' ? 'approval' : 'ask';
@@ -202,7 +205,8 @@ enum PageCards {
               buttons.append(pair);
             }
             const rest = choices.filter((c) => !(deny && allow && (c.value === 'decline' || c.value === 'accept')));
-            if (rest.length || item.t3) {
+            const open = openBtn();
+            if (rest.length || open) {
               const extra = el('div', 'extra');
               for (const choice of rest) {
                 if (choice.value === 'reply') {
@@ -216,7 +220,7 @@ enum PageCards {
                 if (choice.value === 'accept' || choice.value === 'acceptForSession') blockReturn(btn);
                 extra.append(btn);
               }
-              if (item.t3) extra.append(button(words.openInT3, () => openInT3(item.t3)));
+              if (open) extra.append(open);
               buttons.append(extra);
             }
           } else if (item.kind === 'change') {
@@ -226,13 +230,16 @@ enum PageCards {
                 act({ act: 'ask', id: item.id, value: choice.value });
               }));
             }
-            if (item.t3) buttons.append(button(words.openInT3, () => openInT3(item.t3)));
+            const open = openBtn();
+            if (open) buttons.append(open);
           } else if (item.kind === 'report') {
             if (item.choices && item.choices.length) buttons.append(button(item.choices[0].label, () => go(item.open, 'push')));
             if (item.done) buttons.append(button(words.done, () => act({ act: 'done', id: item.id })));
-            if (item.t3) buttons.append(button(words.openInT3, () => openInT3(item.t3)));
-          } else if (item.t3) {
-            buttons.append(button(words.openInT3, () => openInT3(item.t3)));
+            const open = openBtn();
+            if (open) buttons.append(open);
+          } else {
+            const open = openBtn();
+            if (open) buttons.append(open);
           }
 
           if (buttons.childElementCount) body.append(buttons);

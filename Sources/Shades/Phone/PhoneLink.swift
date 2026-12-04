@@ -34,6 +34,7 @@ final class PhoneLink {
     let door: PhoneDoor
     let pushes: PhonePushes
     var onPaired: (() -> Void)?
+    var onWatching: ((Set<String>) -> Void)?
     var textSize = TextSize.standard
     var t3: String?
     var readPriorities: ([Kitten]) -> Priorities = { _ in Priorities() }
@@ -51,6 +52,7 @@ final class PhoneLink {
     private let now: () -> Date
     private let grace: TimeInterval
     private var watchers: [Watcher] = []
+    private var lastWatched: Set<String> = []
     private var book: ChannelBook?
     private var letting: Task<Void, Never>?
     private var clock: Task<Void, Never>?
@@ -86,6 +88,9 @@ final class PhoneLink {
         files = [:]
         server.stop()
         watchers.forEach { $0.stream.close() }
+        watchers.removeAll()
+        lastWatched = []
+        onWatching?([])
         clock?.cancel()
         clock = nil
         letting?.cancel()
@@ -102,6 +107,7 @@ final class PhoneLink {
         self.book = book
         plainWords.readAhead(book)
         watchers.forEach { show(book, to: $0) }
+        notifyWatching(onlyIfChanged: true)
     }
 
     private func show(_ book: ChannelBook, to watcher: Watcher) {
@@ -202,6 +208,7 @@ final class PhoneLink {
         stream.onClose = { [weak self, weak watcher] in
             guard let self else { return }
             self.watchers.removeAll { $0 === watcher }
+            self.notifyWatching()
             guard self.watchers.isEmpty else { return }
             self.clock?.cancel()
             self.clock = nil
@@ -211,8 +218,21 @@ final class PhoneLink {
                 self.forget()
             }
         }
+        notifyWatching()
         if let book { show(book, to: watcher) }
         return .stream(stream)
+    }
+
+    private func notifyWatching(onlyIfChanged: Bool = false) {
+        guard let onWatching else { return }
+        let threads: Set<String> = if let book {
+            Set(watchers.compactMap { PhonePlace($0.key, in: book).selection?.thread })
+        } else {
+            []
+        }
+        if onlyIfChanged, threads == lastWatched { return }
+        lastWatched = threads
+        onWatching(threads)
     }
 
     private func startClock() {

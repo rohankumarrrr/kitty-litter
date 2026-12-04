@@ -53,7 +53,7 @@ enum PageStart {
           wrongCode: "That code didn't work. Turn pairing on again in The Kitty Litter on your Mac for a new one.",
           pairHomeScreen: "Turn on The Kitty Litter on my phone in Settings on your Mac, and it shows a code. Type it here, since scanning it opens Safari rather than this app.",
           stillPaired: "That code didn't work, but this phone is still paired.",
-          answer: 'Send answer', openInT3: 'Open in T3', more: 'Show more', less: 'Show less', done: 'Done', clear: 'Clear', copy: 'Copy', copied: 'Copied', react: 'React', openThread: 'Open thread',
+          answer: 'Send answer', openInT3: 'Open in T3', viewThread: 'View thread', more: 'Show more', less: 'Show less', done: 'Done', clear: 'Clear', copy: 'Copy', copied: 'Copied', react: 'React', openThread: 'Open thread',
           waitingOnYou: 'Waiting on you', chooseAnswer: 'Choose an answer',
           markDone: 'Mark done', ignoreItem: 'Ignore',
           markRead: (name) => 'Mark ' + name + ' as read',

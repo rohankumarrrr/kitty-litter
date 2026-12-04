@@ -514,23 +514,37 @@ extension MessagesShortcutsTests {
 }
 
 extension MessagesShortcutsTests {
-    func testActivitysThreadKeysOnlyGoWhereAClickThereOpensABox() {
+    func testActivitysThreadKeysReachListedCardsAndSkipUnlistedOnes() {
         var other = AgentThread(id: "other", title: "Deploy billing", projectTitle: "billing", status: .running, model: "m", updatedAt: at, projectPath: "/elsewhere/billing")
         other.status = .waitingForApproval
+        let unlistedApproval = ApprovalRequest(id: "ap-gone", threadID: "gone", threadTitle: "Archived", kind: .command, summary: "Run: deploy", createdAt: at)
+        let unlistedChoices = AgentQuestion(id: "q-gone", threadID: "gone", threadTitle: "Archived", text: "Deploy now?", form: AnswerForm(parts: [AnswerForm.Part(key: "go", text: "Deploy now?", options: ["Yes", "No"], values: ["y", "n"], takesOwnWords: false)]))
+        let unlistedBook = ChannelBook.build(
+            kittens: [steve, pepper], threads: [thread("s1", of: steve, title: "Resume")],
+            transcripts: ["s1": said("e1", "Tidy my resume", at: 0)],
+            isReading: false, unreadable: 0, cantReachT3: false,
+            waiting: Waiting(approvals: [unlistedApproval], questions: [unlistedChoices])
+        )
+        let view = ChannelsView(frame: NSRect(origin: .zero, size: ChannelsWindow.size))
+        view.show(unlistedBook)
+        XCTAssertEqual(view.threadOrder(in: unlistedBook), [], "an unlisted thread still opens in T3")
+        XCTAssertFalse(view.perform(.nextThread))
+        XCTAssertNil(view.selection.thread)
+        XCTAssertTrue(view.threadPane.isHidden)
+
         let approval = ApprovalRequest(id: "ap", threadID: "other", threadTitle: "Deploy billing", kind: .command, summary: "Run: deploy", createdAt: at)
         let choices = AgentQuestion(id: "q", threadID: "other", threadTitle: "Deploy billing", text: "Deploy now?", form: AnswerForm(parts: [AnswerForm.Part(key: "go", text: "Deploy now?", options: ["Yes", "No"], values: ["y", "n"], takesOwnWords: false)]))
-        let book = ChannelBook.build(
+        let listedBook = ChannelBook.build(
             kittens: [steve, pepper], threads: [thread("s1", of: steve, title: "Resume"), other],
             transcripts: ["s1": said("e1", "Tidy my resume", at: 0)],
             isReading: false, unreadable: 0, cantReachT3: false,
             waiting: Waiting(approvals: [approval], questions: [choices])
         )
-        let view = ChannelsView(frame: NSRect(origin: .zero, size: ChannelsWindow.size))
-        view.show(book)
-        XCTAssertEqual(view.threadOrder(in: book), [], "an approval and a question with only choices open in T3")
-        XCTAssertFalse(view.perform(.nextThread))
-        XCTAssertNil(view.selection.thread)
-        XCTAssertTrue(view.threadPane.isHidden)
+        view.show(listedBook)
+        XCTAssertEqual(view.threadOrder(in: listedBook), ["other"], "a listed thread in Activity opens in The Kitty Litter")
+        XCTAssertTrue(view.perform(.nextThread))
+        XCTAssertEqual(view.selection, .thread("other", in: .activity))
+        XCTAssertFalse(view.threadPane.isHidden)
     }
 
     func testActivitysThreadKeysFollowTypeAnAnswerReplyAndWhatsInProgress() {
@@ -549,7 +563,7 @@ extension MessagesShortcutsTests {
         )
         let view = ChannelsView(frame: NSRect(origin: .zero, size: ChannelsWindow.size))
         view.show(book)
-        XCTAssertEqual(view.threadOrder(in: book), ["p1", "s1", "s2"], "Type an answer, Reply, then what's in progress that's been read")
+        XCTAssertEqual(view.threadOrder(in: book), ["p1", "s1", "s2", "s9"], "Type an answer, Reply, then every listed thread in progress")
         view.perform(.nextThread)
         XCTAssertEqual(view.threadPane.composer.target, .question(words))
     }

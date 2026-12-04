@@ -35,6 +35,10 @@ struct PhonePlace: Equatable {
         }
         if let thread = selection.thread, let started = book.started[thread] { selection.thread = started }
         if let starting = selection.thread.flatMap({ book.threads[$0] }), starting.isStarting { selection = .thread(starting.id, in: .channel(starting.home)) }
+        guard !Self.staysOnMac(selection, in: book) else {
+            self.init(selection: nil, in: book)
+            return
+        }
         if let thread = selection.thread, !Self.leadsTo(thread, from: selection.place, in: book) {
             self.init(selection: selection.closed, target: nil, key: Self.key(selection.closed))
             return
@@ -43,7 +47,7 @@ struct PhonePlace: Equatable {
     }
 
     static func staysOnMac(_ selection: ChannelSelection, in book: ChannelBook) -> Bool {
-        if let thread = selection.thread, book.talks.contains(thread) || book.home(ofThread: thread) == .shades {
+        if let thread = selection.thread, book.talks.contains(thread) || book.catsWork.contains(thread) || book.home(ofThread: thread) == .shades {
             return !book.onPhone.contains(thread)
         }
         return selection.channelID == .shades && book.onPhone.isEmpty
@@ -271,6 +275,7 @@ struct PhoneView: Encodable, Equatable {
         var retry: Bool?
         var at: Double?
         var open: String?
+        var thread: String?
         var clear: String?
         var done: Bool?
         var choices: [Choice]?
@@ -392,12 +397,24 @@ struct PhoneView: Encodable, Equatable {
         shown(selection, in: book, newFrom: newFrom).map { shown in
             var row = Self.row(shown, at: selection.place, in: book, now: now)
             let thread: String?
+            var isCard = false
             switch shown {
-            case .approval(let request): thread = book.thread(holding: request.id, else: request.threadID)
-            case .question(let question): thread = book.thread(holding: question.id, else: question.threadID)
-            case .report(let entry): thread = entry.threadID
-            case .issue(let issue, _): thread = row.open == nil ? issue.id : nil
-            default: thread = nil
+            case .approval(let request):
+                thread = book.thread(holding: request.id, else: request.threadID)
+                isCard = true
+            case .question(let question):
+                thread = book.thread(holding: question.id, else: question.threadID)
+                isCard = true
+            case .report(let entry):
+                thread = entry.threadID
+                isCard = true
+            case .issue(let issue, _):
+                thread = row.open == nil ? issue.id : nil
+            default:
+                thread = nil
+            }
+            if selection.place == .activity, selection.thread == nil, isCard, let thread, Self.canOpen(thread, at: .activity, in: book) {
+                row.thread = PhonePlace.key(.thread(thread, in: .activity))
             }
             row.t3 = environment.flatMap { environment in thread.flatMap { t3(environment, thread: $0, in: book) } }
             return row
@@ -499,18 +516,18 @@ struct PhoneView: Encodable, Equatable {
     private static func message(_ message: ChannelMessage, at place: ChannelPlace, in book: ChannelBook, now: Date) -> Row {
         let look = ChannelSpeakerLook(message.speaker, in: book)
         let isLiveWorking = message.isStillGoing && message.text == nil
-        let opens = Self.opens(message.threadID, at: place, in: book)
+        let showsWords = Self.showsWords(message.threadID, at: place, in: book)
         let working: String?
         if isLiveWorking {
             if case .working(let on)? = book.waitingOn[message.threadID] {
-                working = CatWords.workingOn(on, sayingItsWords: opens, now: now)
+                working = CatWords.workingOn(on, sayingItsWords: showsWords, now: now)
             } else {
                 working = CatWords.workingOn(nil, sayingItsWords: false, now: now)
             }
         } else {
             working = nil
         }
-        let run: RunWork? = if !look.isYou, opens, let runs = book.runs[message.threadID] {
+        let run: RunWork? = if !look.isYou, showsWords, let runs = book.runs[message.threadID] {
             if message.isStillGoing {
                 runs.last { $0.endedAt == nil } ?? runs.last { $0.exchangeID == message.exchangeID }
             } else if message.kind == .reply {
@@ -565,7 +582,11 @@ struct PhoneView: Encodable, Equatable {
         )
     }
 
-    private static func opens(_ thread: String, at place: ChannelPlace, in book: ChannelBook) -> Bool {
+    private static func canOpen(_ thread: String, at place: ChannelPlace, in book: ChannelBook) -> Bool {
+        book.knows(thread: thread) && !PhonePlace.staysOnMac(.thread(thread, in: place), in: book)
+    }
+
+    private static func showsWords(_ thread: String, at place: ChannelPlace, in book: ChannelBook) -> Bool {
         book.threads[thread] != nil && !PhonePlace.staysOnMac(.thread(thread, in: place), in: book)
     }
 
@@ -587,7 +608,7 @@ struct PhoneView: Encodable, Equatable {
             }
             row.waiting = post.needsYou ? true : nil
             row.unread = post.isUnread ? true : nil
-            row.working = post.isGoing ? CatWords.workingOn(post.workingOn, sayingItsWords: Self.opens(post.threadID, at: place, in: book), now: now) : nil
+            row.working = post.isGoing ? CatWords.workingOn(post.workingOn, sayingItsWords: Self.showsWords(post.threadID, at: place, in: book), now: now) : nil
             row.steps = nil
             return row
         case .alsoSent(let message, let threadID, let parent):
@@ -601,17 +622,18 @@ struct PhoneView: Encodable, Equatable {
                 let look = ChannelSpeakerLook(latest.speaker, in: book)
                 return Reply(name: look.name, text: latest.text ?? latest.failure, color: look.bubble.map(hex), cat: cat(of: look), at: millis(latest.at))
             }
-            let hidden = digest.channel == .shades && !book.onPhone.contains(digest.threadID)
+            let hidden = PhonePlace.staysOnMac(.thread(digest.threadID, in: place), in: book)
+            let title = hidden ? book.name(of: .shades) : (digest.channel.map(book.name) ?? Self.title(ofThread: digest.threadID, book.title(ofThread: digest.threadID), in: book))
             return Row(
                 kind: "digest",
                 id: digest.threadID,
-                title: book.name(of: digest.channel),
+                title: title,
                 name: look.name,
                 text: hidden ? Self.title(ofThread: digest.threadID, "", in: book) : digest.parent.text,
                 color: look.bubble.map(hex),
                 cat: cat(of: look),
                 at: millis(digest.parent.at),
-                open: hidden ? nil : PhonePlace.key(.thread(digest.threadID, in: .threads)),
+                open: hidden ? nil : PhonePlace.key(.thread(digest.threadID, in: place)),
                 reply: hidden ? nil : reply,
                 more: hidden || digest.more == 0 ? nil : digest.more,
                 unread: digest.isUnread
@@ -630,14 +652,15 @@ struct PhoneView: Encodable, Equatable {
                 cat: PhoneCat.key(PhoneCat.Pose(status.state), jacket: ChannelSpeakerLook.color(of: status.kitten))
             )
         case .issue(let thread, let waiting):
-            let opens = Self.opens(thread.id, at: .activity, in: book)
+            let canOpen = Self.canOpen(thread.id, at: .activity, in: book)
+            let showsWords = Self.showsWords(thread.id, at: .activity, in: book)
             return Row(
                 kind: "issue",
                 title: Self.title(ofThread: thread.id, thread.title, in: book),
                 detail: CatWords.details(thread, waiting, now: now).joined(separator: " · "),
-                text: waiting.map { CatWords.waitingOn($0, sayingItsWords: opens, now: now) },
+                text: waiting.map { CatWords.waitingOn($0, sayingItsWords: showsWords, now: now) },
                 dot: thread.dot(waiting).map(hex),
-                open: opens ? PhonePlace.key(.thread(thread.id, in: .activity)) : nil,
+                open: canOpen ? PhonePlace.key(.thread(thread.id, in: .activity)) : nil,
                 stalled: waiting == .nothing ? true : nil
             )
         case .approval(let request):

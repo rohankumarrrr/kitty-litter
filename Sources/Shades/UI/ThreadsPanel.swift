@@ -72,7 +72,7 @@ struct SidebarThreadEntry: Equatable {
             ))
         }
 
-        for thread in book.threads.values {
+        for thread in book.threads.values where thread.isPosted {
             let updatedAt = max(thread.latest.at, book.listed[thread.id]?.updatedAt ?? .distantPast)
             append(thread.id, title: thread.title, home: thread.home, updatedAt: updatedAt)
         }

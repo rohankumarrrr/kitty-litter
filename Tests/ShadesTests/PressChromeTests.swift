@@ -576,6 +576,57 @@ extension PressChromeTests {
         }
     }
 
+    func testClickingOrPressingSpaceOnAWorkerIssueAndNonChannelCardInActivityOpensInTheKittyLitter() throws {
+        var worker = AgentThread(id: "worker", title: "Fix nav", projectTitle: "shades", status: .running, model: "m", updatedAt: at, projectPath: "/code/shades")
+        worker.updatedAt = at.addingTimeInterval(20)
+        let other = AgentThread(id: "other", title: "Deploy billing", projectTitle: "billing", status: .waitingForApproval, model: "m", updatedAt: at, projectPath: "/elsewhere/billing")
+        let approval = ApprovalRequest(id: "ap", threadID: "other", threadTitle: "Deploy billing", kind: .command, summary: "Run: deploy", createdAt: at)
+        let unlistedApproval = ApprovalRequest(id: "ap-gone", threadID: "gone", threadTitle: "Archived work", kind: .command, summary: "Run: old", createdAt: at)
+        let loadingBook = ChannelBook.build(
+            kittens: [steve, pepper],
+            threads: [thread("s1", of: steve, title: "Resume"), worker, other],
+            transcripts: ["s1": said("s1", "Tidy my resume", at: 0)],
+            isReading: false,
+            readingThreads: ["worker"],
+            unreadable: 0,
+            cantReachT3: false,
+            waiting: Waiting(approvals: [approval, unlistedApproval]),
+            record: WorkRecord(doing: ["worker": steve.id])
+        )
+        for byKeyboard in [false, true] {
+            QuietFocus.fullKeyboardAccess = { byKeyboard }
+            let (panel, view, calls) = messages(loadingBook)
+            func workerIssue() throws -> IssueRowView {
+                let row = try XCTUnwrap(rows(in: view.pane).compactMap { $0 as? IssueRowView }.first { $0.accessibilityLabel()?.contains("Fix nav") == true })
+                row.scrollToVisible(row.bounds)
+                return row
+            }
+            if byKeyboard {
+                try arrow(to: workerIssue, in: view.pane, panel: panel)
+                try space(in: panel)
+            } else {
+                try click(try workerIssue(), "Fix nav worker issue")
+            }
+            let mode = byKeyboard ? "by keyboard" : "by mouse"
+            XCTAssertEqual(view.selection, .thread("worker", in: .activity), mode)
+            XCTAssertEqual(calls.openedInT3, [], "\(mode): clicking a worker in Activity never opens T3")
+            XCTAssertEqual(view.threadPane.shown, [.note(CatWords.readingMessages)], "\(mode): shows reading placeholder while loading")
+
+            try click(try button(CatWords.openInT3, in: view.threadPane.header), "thread header Open in T3")
+            XCTAssertEqual(calls.openedInT3, ["worker"], "\(mode): Open in T3 in the thread header still opens T3")
+
+            view.select(.activity)
+            calls.openedInT3 = []
+            try click(try cardButton(CatWords.viewThread, on: "Run: deploy", in: view), "View thread on listed non-channel approval")
+            XCTAssertEqual(view.selection, .thread("other", in: .activity), mode)
+            XCTAssertEqual(calls.openedInT3, [], mode)
+
+            view.select(.activity)
+            try click(try cardButton(CatWords.openInT3, on: "Run: old", in: view), "Open in T3 on unlisted approval")
+            XCTAssertEqual(calls.openedInT3, ["gone"], mode)
+        }
+    }
+
     func testThreadsRowsOpenEachThreadBesideTheList() throws {
         for byKeyboard in [false, true] {
             QuietFocus.fullKeyboardAccess = { byKeyboard }

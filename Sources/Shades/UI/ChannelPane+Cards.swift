@@ -90,9 +90,9 @@ extension ChannelPane {
             }
             if part.takesOwnWords {
                 let thread = book.thread(holding: question.id, else: question.threadID)
-                let home = book.home(ofThread: thread) ?? book.home(of: kitten)
+                let place: ChannelPlace = (book.home(ofThread: thread) ?? kitten.map(ChannelID.of)).map(ChannelPlace.channel) ?? .activity
                 buttons.append(CardRowView.Button(title: CatWords.answerInWords) { [weak self] in
-                    self?.onOpen?(thread, .channel(home), true, nil)
+                    self?.onOpen?(thread, place, true, nil)
                 })
             }
         }
@@ -163,9 +163,10 @@ extension ChannelPane {
     }
 
     private func openButton(_ threadID: String, in book: ChannelBook) -> CardRowView.Button {
-        guard book.threads[threadID] != nil, let home = book.home(ofThread: threadID) else {
+        guard book.knows(thread: threadID), !(role == .thread && selection.thread == threadID) else {
             return CardRowView.Button(title: CatWords.openInT3, isWayOut: true) { [weak self] in self?.onOpenThread?(threadID) }
         }
-        return CardRowView.Button(title: CatWords.viewThread, isWayOut: true) { [weak self] in self?.onOpen?(threadID, .channel(home), false, nil) }
+        let place: ChannelPlace = book.home(ofThread: threadID).map(ChannelPlace.channel) ?? .activity
+        return CardRowView.Button(title: CatWords.viewThread, isWayOut: true) { [weak self] in self?.onOpen?(threadID, place, false, nil) }
     }
 }
