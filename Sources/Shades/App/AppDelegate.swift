@@ -35,6 +35,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBar.dockMenu()
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        controller.willTerminate()
+    }
+
     nonisolated static func isLoginLaunch(_ event: NSAppleEventDescriptor?) -> Bool {
         guard let event, event.eventID == AEEventID(kAEOpenApplication) else { return false }
         return event.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == OSType(keyAELaunchedAsLogInItem)

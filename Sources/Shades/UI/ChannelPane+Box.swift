@@ -50,15 +50,118 @@ extension ChannelPane {
         onOpen?(entry.threadID, .channel(book?.home(of: book?.kitten(of: entry.id)) ?? .shades), true, entry)
     }
 
+    private static let draftStores = NSMapTable<ChannelPane, DraftStore>.weakToStrongObjects()
+
+    var draftStore: DraftStore? {
+        get { Self.draftStores.object(forKey: self) }
+        set {
+            if let newValue {
+                Self.draftStores.setObject(newValue, forKey: self)
+                composer.onDraftChanged = { [weak self] text, _ in
+                    self?.draftChanged(text)
+                }
+            } else {
+                Self.draftStores.removeObject(forKey: self)
+                composer.onDraftChanged = nil
+            }
+        }
+    }
+
+    func draftChanged(_ text: String) {
+        guard !isShowing, let book, let currentBox = box(of: selection, in: book), let target = composer.target else { return }
+        persistDraft(text: text, target: target, for: currentBox, flush: false)
+    }
+
+    func flushDraft() {
+        guard let draftStore else { return }
+        if let book, let currentBox = box(of: selection, in: book), let target = composer.target {
+            persistDraft(text: composer.textView.string, target: target, for: currentBox, flush: true)
+        } else {
+            draftStore.flush()
+        }
+    }
+
+    func syncMigratedDrafts(_ started: [String: String]) {
+        guard !started.isEmpty, let draftStore else { return }
+        for (_, thread) in started {
+            let box = Box.thread(thread)
+            guard let draft = drafts[box] else { continue }
+            if case .starting = draft.target {
+                draftStore.set(SavedDraft(text: draft.text, updatedAt: now()), for: box, flush: true)
+            } else {
+                persistDraft(text: draft.text, target: draft.target, for: box, flush: true)
+            }
+        }
+    }
+
+    private func persistDraft(text: String, target: MessageTarget, for box: Box, flush: Bool) {
+        guard let draftStore else { return }
+        if case .starting = target {
+            if flush { draftStore.flush() }
+            return
+        }
+        draftStore.set(savedDraft(text: text, target: target), for: box, flush: flush)
+    }
+
+    private func savedDraft(text: String, target: MessageTarget) -> SavedDraft? {
+        guard text.contains(where: { !$0.isWhitespace }) else { return nil }
+        switch target {
+        case .router, .newThread:
+            return SavedDraft(text: text, updatedAt: now())
+        case .thread(_, _, let report):
+            return SavedDraft(text: text, updatedAt: now(), reportID: report)
+        case .question(let question):
+            return SavedDraft(text: text, updatedAt: now(), questionID: question.id)
+        case .starting:
+            return nil
+        }
+    }
+
+    private func loadDraft(for box: Box, in book: ChannelBook) -> Draft? {
+        if let memory = drafts.removeValue(forKey: box) { return memory }
+        guard let saved = draftStore?.draft(for: box), let target = restoredTarget(for: saved, box: box, in: book) else { return nil }
+        return Draft(text: saved.text, attachments: [], target: target)
+    }
+
+    private func restoredTarget(for saved: SavedDraft, box: Box, in book: ChannelBook) -> MessageTarget? {
+        switch box {
+        case .place(let place):
+            return MessageTarget.standard(for: place, in: book)
+        case .thread(let id):
+            guard !book.talks.contains(id), book.home(ofThread: id) != .shades || book.catsWork.contains(id) || book.threads[id] != nil else { return nil }
+            if case .kitten(let owner)? = book.home(ofThread: id),
+               book.statuses.first(where: { $0.id == owner })?.state == .notSetUp {
+                return nil
+            }
+            if let questionID = saved.questionID {
+                if let live = book.waiting.questions.first(where: { $0.id == questionID && book.thread(holding: $0.id, else: $0.threadID) == id }) {
+                    return .question(live)
+                }
+                let hasThread = book.knows(thread: id) || book.waiting.questions.contains { book.thread(holding: $0.id, else: $0.threadID) == id }
+                guard hasThread else { return nil }
+                return .question(AgentQuestion(id: questionID, threadID: id, threadTitle: book.title(ofThread: id), text: ""))
+            }
+            if let thread = book.threads[id], thread.isStarting { return nil }
+            guard book.knows(thread: id) else { return nil }
+            return .thread(id: id, title: book.title(ofThread: id), report: saved.reportID)
+        }
+    }
+
     func swapDraft(for selection: ChannelSelection, in book: ChannelBook) -> MessageTarget? {
         if let left = box(of: self.selection, in: book) {
-            drafts[left] = composer.hasDraft ? composer.target.map {
+            let inMemory: Draft? = composer.hasDraft ? composer.target.map {
                 Draft(text: composer.textView.string, attachments: composer.attachments, target: $0)
             } : nil
+            drafts[left] = inMemory
+            if let target = composer.target {
+                persistDraft(text: composer.textView.string, target: target, for: left, flush: true)
+            } else {
+                draftStore?.flush()
+            }
         }
         held = nil
         composer.showQueuedMessages([])
-        let draft = box(of: selection, in: book).flatMap { drafts.removeValue(forKey: $0) }
+        let draft = box(of: selection, in: book).flatMap { loadDraft(for: $0, in: book) }
         composer.showDraft(draft?.text ?? "", attachments: draft?.attachments ?? [])
         guard let draft else { return nil }
         if case .starting = draft.target {} else if !draft.target.isStill(in: book) { held = draft.target }
@@ -73,6 +176,8 @@ extension ChannelPane {
     }
 
     func updateComposer(keepingDraft: Bool = false, typedFor restored: MessageTarget? = nil) {
+        let hadTarget = composer.target != nil
+        let wasStarting: Bool = if case .starting = composer.target { true } else { false }
         if composer.onAnswerQuestion == nil {
             composer.onAnswerQuestion = { [weak self] question, answers in
                 guard let self else { return }
@@ -99,8 +204,15 @@ extension ChannelPane {
                 }
             }
         }
+        var effectiveRestored = restored
+        if !hadTarget, !composer.hasDraft, target != nil, let book, let currentBox = box(of: selection, in: book),
+           let loaded = loadDraft(for: currentBox, in: book) {
+            composer.showDraft(loaded.text, attachments: loaded.attachments)
+            if case .starting = loaded.target {} else if !loaded.target.isStill(in: book) { held = loaded.target }
+            effectiveRestored = loaded.target
+        }
         if let spokenTo, spokenTo.selection == selection { target = spokenTo.target }
-        if composer.hasDraft, let typedFor = restored ?? (keepingDraft ? composer.target : nil), let book, typedFor.isStill(in: book) {
+        if composer.hasDraft, let typedFor = effectiveRestored ?? (keepingDraft ? composer.target : nil), let book, typedFor.isStill(in: book) {
             target = typedFor
         }
         if !composer.hasDraft { held = nil }
@@ -117,6 +229,11 @@ extension ChannelPane {
         if held != nil { label = CatWords.heldDraft }
         composer.isHeld = held != nil
         composer.show(target, label: label, alsoSendTo: also, mentionable: book?.mentionable ?? [], replyToName: replyToName)
+        if wasStarting, let newTarget = composer.target, let book, let currentBox = box(of: selection, in: book) {
+            if case .starting = newTarget {} else if composer.textView.string.contains(where: { !$0.isWhitespace }) {
+                persistDraft(text: composer.textView.string, target: newTarget, for: currentBox, flush: true)
+            }
+        }
 
         let wasWorking = composer.isWorking
         let threadWorking = (role == .thread ? selection.thread.flatMap { book?.threads[$0]?.isGoing } : nil) ?? false
@@ -164,11 +281,13 @@ extension ChannelPane {
         if let spot, let book, let away = box(of: spot.selection, in: book), away != box(of: selection, in: book) {
             let existing = drafts[away]
             let typed = existing?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            drafts[away] = Draft(
+            let updated = Draft(
                 text: typed.isEmpty ? text : "\(typed) \(text)",
                 attachments: existing?.attachments ?? [],
                 target: existing?.target ?? spot.target
             )
+            drafts[away] = updated
+            persistDraft(text: updated.text, target: updated.target, for: away, flush: true)
             NSSound.beep()
             return
         }
@@ -178,6 +297,9 @@ extension ChannelPane {
         guard let spot, spot.selection == selection, let book, spot.target.isReady, spot.target.isStill(in: book), samePart else {
             composer.textView.string = words
             updateComposer(keepingDraft: true)
+            if let book, let currentBox = box(of: selection, in: book), let target = composer.target {
+                persistDraft(text: words, target: target, for: currentBox, flush: true)
+            }
             arrange(force: true)
             NSSound.beep()
             return

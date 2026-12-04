@@ -97,6 +97,10 @@ protocol CatStage: AnyObject {
     func openSettings(_ pane: Permissions.Pane)
 }
 
+extension CatStage {
+    func flushDrafts() {}
+}
+
 struct SettingsForm: Equatable {
     struct Channel: Equatable {
         var id: ChannelID

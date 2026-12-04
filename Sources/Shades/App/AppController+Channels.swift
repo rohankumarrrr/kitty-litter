@@ -94,6 +94,10 @@ extension AppController {
         renderBubble()
     }
 
+    func willTerminate() {
+        stage.flushDrafts()
+    }
+
     var waiting: Waiting {
         let owners = KittenBoard.Owners(loadKittens())
         var waiting = Waiting(approvals: approvals.pending, reports: inbox.entries, away: away, doNotDisturb: settings.doNotDisturb)

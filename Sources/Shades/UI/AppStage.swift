@@ -286,6 +286,10 @@ final class AppStage: CatStage {
         channels.putAway()
     }
 
+    func flushDrafts() {
+        channels.view.flushDrafts()
+    }
+
     private func showRecentFiles(for composer: ChannelComposer, under anchor: NSView) {
         guard let find = controller?.recentFiles else { return }
         Task { [weak self, weak composer, weak anchor] in

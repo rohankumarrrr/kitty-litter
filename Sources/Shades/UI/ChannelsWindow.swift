@@ -149,6 +149,7 @@ final class ChannelsView: QuietView {
     var onMic: (() -> Void)?
     var onStopListening: (() -> Void)?
     var micTip = "" { didSet { panes.forEach { $0.composer.mic.toolTip = micTip } } }
+    var draftStore: DraftStore? { didSet { panes.forEach { $0.draftStore = draftStore } } }
 
     private var panes: [ChannelPane] { [pane, threadPane] }
 
@@ -276,11 +277,13 @@ final class ChannelsView: QuietView {
     func show(_ book: ChannelBook) {
         let isFresh = self.book == nil
         self.book = book
+        draftStore?.migrate(started: book.started)
         if let thread = selection.thread, let started = book.started[thread] { selection.thread = started }
         arrange()
         sidebar.show(book, selection: selection.place)
         pane.show(selection, in: book, isNewSelection: isFresh)
         if selection.thread != nil { threadPane.show(selection, in: book, isNewSelection: isFresh) }
+        threadPane.syncMigratedDrafts(book.started)
         jumpBox.readAhead(book)
         if !jumpBox.isHidden { jumpBox.update(book) }
         onSeen?(selection)
@@ -309,6 +312,7 @@ final class ChannelsView: QuietView {
 
     func select(_ selection: ChannelSelection) {
         let old = self.selection
+        if old.thread != nil, selection.thread == nil { threadPane.flushDraft() }
         self.selection = selection
         if selection.thread != old.thread { threadPane.leaveThread() }
         if selection != old { keptUnread = [] }
@@ -348,8 +352,13 @@ final class ChannelsView: QuietView {
 
     func closeThread() {
         guard selection.thread != nil else { return }
+        threadPane.flushDraft()
         if window?.firstResponder === threadPane.composer.textView { window?.makeFirstResponder(nil) }
         select(selection.closed)
+    }
+
+    func flushDrafts() {
+        panes.forEach { $0.flushDraft() }
     }
 
     var typingPane: ChannelPane? {
@@ -478,6 +487,8 @@ final class ChannelsWindow: NSObject, NSWindowDelegate {
         view.isSidebarHidden = defaults?.bool(forKey: Self.sidebarHiddenKey) ?? false
         view.onHideSidebar = { defaults?.set($0, forKey: Self.sidebarHiddenKey) }
         NotificationCenter.default.addObserver(self, selector: #selector(appBecameActive), name: NSApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(flushDrafts), name: NSApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(flushDrafts), name: NSApplication.willTerminateNotification, object: nil)
     }
 
     func show(_ book: ChannelBook, centeredIn visible: NSRect) {
@@ -555,6 +566,7 @@ final class ChannelsWindow: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        view.flushDrafts()
         isOpen = false
         clock?.invalidate()
         clock = nil
@@ -568,6 +580,10 @@ final class ChannelsWindow: NSObject, NSWindowDelegate {
 
     @objc private func appBecameActive() {
         if window.isKeyWindow { onBecomeFront?() }
+    }
+
+    @objc private func flushDrafts() {
+        view.flushDrafts()
     }
 
     private func updateTimer() {

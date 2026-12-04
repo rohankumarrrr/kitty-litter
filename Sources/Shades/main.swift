@@ -116,6 +116,7 @@ MainActor.assumeIsolated {
         macPresence.onLeave = { [weak real] in real?.macLeft() }
         macPresence.onWake = { [weak real] in real?.macWoke() }
         stage.channels.view.readPriorities = { Priorities.read(for: $0) }
+        if !keepsToItself { stage.channels.view.draftStore = DraftStore.live() }
         real.readPriorities = { Priorities.read(for: $0) }
         notifications?.onClick = { [weak real] in real?.showInMessages($0) }
         keys.onCancel = { [weak real] _ in
@@ -134,7 +135,10 @@ MainActor.assumeIsolated {
             MenuBar.Extra(title: "Check Myself") { real.checkMyselfPressed() },
             MenuBar.Extra(title: "Permissions…", action: Setup.openSettingsForWhatsMissing),
             MenuBar.Extra(title: "Keyboard Settings…", action: KeyHoldMonitor.openKeyboardSettings),
-            MenuBar.Extra(title: "Restart", action: Setup.restart),
+            MenuBar.Extra(title: "Restart") {
+                stage.flushDrafts()
+                Setup.restart()
+            },
         ]
     }
 
