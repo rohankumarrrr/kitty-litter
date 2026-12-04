@@ -1,9 +1,18 @@
 import AppKit
+import AVFoundation
 import ImageIO
 import PDFKit
 import ShadesCore
+import UniformTypeIdentifiers
 
 public enum Drop: Sendable, Equatable {
+    public enum Kind: Sendable, Equatable {
+        case picture
+        case video
+        case file
+        case link
+    }
+
     case file(URL)
     case picture(Data)
     case link(URL)
@@ -12,6 +21,28 @@ public enum Drop: Sendable, Equatable {
     public static let types: [NSPasteboard.PasteboardType] = [.fileURL, .png, .tiff, .URL]
 
     public static let mostAtOnce = 10
+
+    private static let fallbackMimeTypes: [String: String] = [
+        "csv": "text/csv",
+        "json": "application/json",
+        "m4v": "video/x-m4v",
+        "markdown": "text/markdown",
+        "md": "text/markdown",
+        "mkv": "video/x-matroska",
+        "mov": "video/quicktime",
+        "mp4": "video/mp4",
+        "pdf": "application/pdf",
+        "swift": "text/x-swift",
+        "ts": "text/typescript",
+        "tsx": "text/typescript",
+        "txt": "text/plain",
+        "webm": "video/webm",
+        "yaml": "text/yaml",
+        "yml": "text/yaml",
+        "zip": "application/zip",
+    ]
+
+    private static let videoExtensions: Set<String> = ["mp4", "mov", "m4v", "webm", "mkv", "avi", "mpeg", "mpg"]
 
     public init?(_ pasteboard: NSPasteboard) {
         guard let first = Self.all(pasteboard).first else { return nil }
@@ -33,13 +64,102 @@ public enum Drop: Sendable, Equatable {
         guard !read.isEmpty, read.count == drops.count else { return nil }
         if read.count == 1 { return read[0] }
         let pictures = read.flatMap(\.pictures)
+        let files = read.flatMap(\.files)
         let texts = read.compactMap { part in part.pageText.map { "\(part.droppedNames.joined()):\n\($0)" } }
         return ScreenSnapshot(
             pageText: texts.isEmpty ? nil : texts.joined(separator: "\n\n"),
             screenshotJPEG: pictures.first?.data,
             droppedNames: read.flatMap(\.droppedNames),
-            pictures: pictures
+            pictures: pictures,
+            files: files
         )
+    }
+
+    public var kind: Kind {
+        switch self {
+        case .link:
+            return .link
+        case .picture:
+            return .picture
+        case .file(let url):
+            let type = Self.contentType(for: url)
+            if Self.isVideoType(type, extension: url.pathExtension) { return .video }
+            if type?.conforms(to: .image) == true { return .picture }
+            if url.pathExtension.isEmpty, CGImageSourceCreateWithURL(url as CFURL, nil) != nil { return .picture }
+            return .file
+        case .bytes(let data, let named):
+            let ext = URL(fileURLWithPath: named).pathExtension
+            let type = UTType(filenameExtension: ext)
+            if Self.isVideoType(type, extension: ext) { return .video }
+            if !data.starts(with: Data("%PDF".utf8)), CGImageSourceCreateWithData(data as CFData, nil) != nil {
+                return .picture
+            }
+            return .file
+        }
+    }
+
+    public var isVideo: Bool { kind == .video }
+
+    public var fileExtension: String {
+        switch self {
+        case .file(let url): return url.pathExtension.lowercased()
+        case .bytes(_, let named): return URL(fileURLWithPath: named).pathExtension.lowercased()
+        case .picture: return "jpg"
+        case .link: return ""
+        }
+    }
+
+    public var byteCount: Int? {
+        switch self {
+        case .bytes(let data, _), .picture(let data):
+            return data.count
+        case .file(let url):
+            return try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+        case .link:
+            return nil
+        }
+    }
+
+    public var mimeType: String {
+        switch self {
+        case .picture:
+            return "image/jpeg"
+        case .link:
+            return "text/uri-list"
+        case .file(let url):
+            return Self.mimeType(forExtension: url.pathExtension, contentType: Self.contentType(for: url))
+        case .bytes(let data, let named):
+            if data.starts(with: Data("%PDF".utf8)) { return "application/pdf" }
+            let ext = URL(fileURLWithPath: named).pathExtension
+            return Self.mimeType(forExtension: ext, contentType: UTType(filenameExtension: ext))
+        }
+    }
+
+    public var refusalReason: String? {
+        switch self {
+        case .link:
+            return "Only files, photos, and videos can be attached."
+        case .picture(let data):
+            if data.isEmpty { return "That picture is empty." }
+            if data.count > AgentAttachment.maxFileBytes { return "Images can be up to 10 MB." }
+            return nil
+        case .bytes(let data, _):
+            if data.isEmpty { return "That file is empty." }
+            if data.count > AgentAttachment.maxFileBytes { return "Files can be up to 50 MB." }
+            return nil
+        case .file(let url):
+            guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey]),
+                  FileManager.default.isReadableFile(atPath: url.path)
+            else {
+                return "Couldn't read that file."
+            }
+            if values.isDirectory == true { return "Folders can't be attached." }
+            if let size = values.fileSize {
+                if size == 0 { return "That file is empty." }
+                if size > AgentAttachment.maxFileBytes { return "Files can be up to 50 MB." }
+            }
+            return nil
+        }
     }
 
     public func snapshot() -> ScreenSnapshot? {
@@ -49,24 +169,51 @@ public enum Drop: Sendable, Equatable {
         case .picture(let data):
             return Self.picture(CGImageSourceCreateWithData(data as CFData, nil), named: name)
         case .file(let url):
-            if let pdf = PDFDocument(url: url) {
-                guard let text = pdf.string?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
-                return ScreenSnapshot(url: url, pageText: text, droppedNames: [name])
+            guard refusalReason == nil else { return nil }
+            if let pdf = PDFDocument(url: url),
+               let data = try? Data(contentsOf: url),
+               !data.isEmpty,
+               data.count <= AgentAttachment.maxFileBytes {
+                let text = pdf.string?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let attachment = AgentAttachment(name: name, mimeType: "application/pdf", data: data)
+                return ScreenSnapshot(
+                    url: url,
+                    pageText: text?.isEmpty == false ? text : nil,
+                    droppedNames: [name],
+                    files: [attachment]
+                )
             }
-            var snapshot = Self.picture(CGImageSourceCreateWithURL(url as CFURL, nil), named: name)
-            snapshot?.url = url
-            return snapshot
+            if !isVideo, var snapshot = Self.picture(CGImageSourceCreateWithURL(url as CFURL, nil), named: name) {
+                snapshot.url = url
+                return snapshot
+            }
+            guard let data = try? Data(contentsOf: url),
+                  !data.isEmpty,
+                  data.count <= AgentAttachment.maxFileBytes
+            else { return nil }
+            let attachment = AgentAttachment(name: name, mimeType: mimeType, data: data)
+            return ScreenSnapshot(url: url, droppedNames: [name], files: [attachment])
         case .bytes(let data, _):
+            guard !data.isEmpty, data.count <= AgentAttachment.maxFileBytes else { return nil }
             if data.starts(with: Data("%PDF".utf8)), let pdf = PDFDocument(data: data) {
-                guard let text = pdf.string?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
-                return ScreenSnapshot(pageText: text, droppedNames: [name])
+                let text = pdf.string?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let attachment = AgentAttachment(name: name, mimeType: "application/pdf", data: data)
+                return ScreenSnapshot(
+                    pageText: text?.isEmpty == false ? text : nil,
+                    droppedNames: [name],
+                    files: [attachment]
+                )
             }
-            return Self.picture(CGImageSourceCreateWithData(data as CFData, nil), named: name)
+            if !isVideo, let snapshot = Self.picture(CGImageSourceCreateWithData(data as CFData, nil), named: name) {
+                return snapshot
+            }
+            let attachment = AgentAttachment(name: name, mimeType: mimeType, data: data)
+            return ScreenSnapshot(droppedNames: [name], files: [attachment])
         }
     }
 
     private static func picture(_ source: CGImageSource?, named name: String) -> ScreenSnapshot? {
-        guard let jpeg = jpeg(source) else { return nil }
+        guard let jpeg = jpeg(source), jpeg.count <= AgentAttachment.maxImageBytes else { return nil }
         return ScreenSnapshot(screenshotJPEG: jpeg, droppedNames: [name], pictures: [AgentAttachment(name: name, mimeType: "image/jpeg", data: jpeg)])
     }
 
@@ -92,13 +239,53 @@ public enum Drop: Sendable, Equatable {
     }
 
     public func thumbnail(side: CGFloat = 240) -> Data? {
-        let source: CGImageSource?
         switch self {
-        case .file(let url): source = CGImageSourceCreateWithURL(url as CFURL, nil)
-        case .picture(let data), .bytes(let data, _): source = CGImageSourceCreateWithData(data as CFData, nil)
-        case .link: return nil
+        case .file(let url):
+            if isVideo { return Self.videoThumbnail(of: url, side: side) }
+            return Self.jpeg(CGImageSourceCreateWithURL(url as CFURL, nil), side: side)
+        case .picture(let data), .bytes(let data, _):
+            if isVideo { return nil }
+            return Self.jpeg(CGImageSourceCreateWithData(data as CFData, nil), side: side)
+        case .link:
+            return nil
         }
-        return Self.jpeg(source, side: side)
+    }
+
+    private static func videoThumbnail(of url: URL, side: CGFloat) -> Data? {
+        let asset = AVURLAsset(url: url)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: side, height: side)
+        generator.requestedTimeToleranceBefore = .positiveInfinity
+        generator.requestedTimeToleranceAfter = .positiveInfinity
+        let times = [CMTime(seconds: 0.1, preferredTimescale: 600), .zero]
+        for time in times {
+            if let image = try? generator.copyCGImage(at: time, actualTime: nil),
+               let jpeg = ScreenshotImage.jpeg(image) {
+                return jpeg
+            }
+        }
+        return nil
+    }
+
+    private static func contentType(for url: URL) -> UTType? {
+        if let value = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType {
+            return value
+        }
+        return UTType(filenameExtension: url.pathExtension)
+    }
+
+    private static func isVideoType(_ type: UTType?, extension ext: String) -> Bool {
+        if let type, type.conforms(to: .movie) || type.conforms(to: .video) { return true }
+        return videoExtensions.contains(ext.lowercased())
+    }
+
+    private static func mimeType(forExtension ext: String, contentType: UTType?) -> String {
+        let lower = ext.lowercased()
+        let raw = contentType?.preferredMIMEType
+            ?? fallbackMimeTypes[lower]
+            ?? "application/octet-stream"
+        return String(raw.lowercased().prefix(AgentAttachment.maxMimeTypeLength))
     }
 
     private static func jpeg(_ source: CGImageSource?, side: CGFloat = ScreenshotImage.longSide) -> Data? {

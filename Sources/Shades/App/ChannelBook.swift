@@ -48,6 +48,9 @@ struct ChannelFile: Equatable {
     var thumbnail: Data?
     var source: PictureSource?
     var couldntShow = false
+    var isVideo = false
+    var mimeType: String?
+    var byteCount: Int?
 }
 
 struct ChannelThread: Equatable, Identifiable {
@@ -427,15 +430,19 @@ struct ChannelBook: Equatable {
             if let index = thread.messages.firstIndex(where: { !claimed.contains($0.id) && isEcho(of: message, $0) }) {
                 claimed.insert(thread.messages[index].id)
                 // Outside the repo: Safari on iPhone can give every photo from the camera the same name.
-                var shown: [String: [Data?]] = [:]
-                for file in message.files { shown[file.name, default: []].append(file.thumbnail) }
+                var shown: [String: [ChannelFile]] = [:]
+                for file in message.files { shown[file.name, default: []].append(file) }
                 var seen: [String: Int] = [:]
                 var files = thread.messages[index].files
                 for file in files.indices {
                     let place = seen[files[file].name, default: 0]
                     seen[files[file].name] = place + 1
-                    guard files[file].thumbnail == nil, let same = shown[files[file].name], same.indices.contains(place) else { continue }
-                    files[file].thumbnail = same[place]
+                    guard let same = shown[files[file].name], same.indices.contains(place) else { continue }
+                    let local = same[place]
+                    if files[file].thumbnail == nil { files[file].thumbnail = local.thumbnail }
+                    if !files[file].isVideo { files[file].isVideo = local.isVideo }
+                    if files[file].mimeType == nil { files[file].mimeType = local.mimeType }
+                    if files[file].byteCount == nil { files[file].byteCount = local.byteCount }
                 }
                 if files != thread.messages[index].files {
                     thread.messages[index].files = files
@@ -593,7 +600,14 @@ struct ChannelBook: Equatable {
     }
 
     private static func files(of exchange: Exchange) -> [ChannelFile] {
-        exchange.files.map { ChannelFile(name: $0.name, source: $0.attachmentID.map(PictureSource.sent)) }
+        exchange.files.map { file in
+            ChannelFile(
+                name: file.name,
+                source: file.isImage ? file.attachmentID.map(PictureSource.sent) : nil,
+                isVideo: file.isVideo,
+                mimeType: file.mimeType
+            )
+        }
     }
 
     static func pictures(in reply: String, threadID: String) -> [ChannelFile] {

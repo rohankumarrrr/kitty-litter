@@ -1,7 +1,9 @@
 import AppKit
+import AVFoundation
 import ImageIO
 @testable import Shades
 import ShadesContext
+import ShadesCore
 import UniformTypeIdentifiers
 import XCTest
 
@@ -31,13 +33,53 @@ final class DropTests: XCTestCase {
         return url
     }
 
-    func testAPDFGivesItsTextAndWhereItIs() throws {
+    private func mp4(named name: String) throws -> URL {
+        let url = folder.appendingPathComponent(name)
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        let settings: [String: Any] = [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: 64,
+            AVVideoHeightKey: 64,
+        ]
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+            assetWriterInput: input,
+            sourcePixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB,
+                kCVPixelBufferWidthKey as String: 64,
+                kCVPixelBufferHeightKey as String: 64,
+            ]
+        )
+        writer.add(input)
+        XCTAssertTrue(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+        var buffer: CVPixelBuffer?
+        CVPixelBufferCreate(kCFAllocatorDefault, 64, 64, kCVPixelFormatType_32ARGB, nil, &buffer)
+        let pixelBuffer = try XCTUnwrap(buffer)
+        CVPixelBufferLockBaseAddress(pixelBuffer, [])
+        if let base = CVPixelBufferGetBaseAddress(pixelBuffer) {
+            memset(base, 0x90, CVPixelBufferGetBytesPerRow(pixelBuffer) * 64)
+        }
+        CVPixelBufferUnlockBaseAddress(pixelBuffer, [])
+        XCTAssertTrue(adaptor.append(pixelBuffer, withPresentationTime: .zero))
+        input.markAsFinished()
+        let finished = DispatchSemaphore(value: 0)
+        writer.finishWriting { finished.signal() }
+        XCTAssertEqual(finished.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(writer.status, .completed)
+        return url
+    }
+
+    func testAPDFGivesItsTextFileAttachmentAndWhereItIs() throws {
         let pdf = try XCTUnwrap(Demo.samplePDF())
         let snapshot = try XCTUnwrap(Drop.file(pdf).snapshot())
         XCTAssertEqual(snapshot.droppedNames.first, "syllabus.pdf")
         XCTAssertEqual(snapshot.url, pdf)
         XCTAssertTrue(snapshot.pageText?.contains("Week 2: Probability") == true)
         XCTAssertNil(snapshot.screenshotJPEG)
+        XCTAssertEqual(snapshot.files.count, 1)
+        XCTAssertEqual(snapshot.files.first?.mimeType, "application/pdf")
+        XCTAssertEqual(snapshot.files.first?.name, "syllabus.pdf")
         XCTAssertNil(snapshot.appName)
     }
 
@@ -58,6 +100,22 @@ final class DropTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(Drop.file(picture).snapshot()).droppedNames.first, "Screenshot")
     }
 
+    func testAVideoSnapshotsAsFileAttachmentAndDrawsAPosterThumbnail() throws {
+        let video = try mp4(named: "clip.mp4")
+        let drop = Drop.file(video)
+        XCTAssertTrue(drop.isVideo)
+        XCTAssertEqual(drop.mimeType, "video/mp4")
+        XCTAssertNil(drop.refusalReason)
+        let poster = try XCTUnwrap(drop.thumbnail(side: 120))
+        XCTAssertNotNil(CGImageSourceCreateWithData(poster as CFData, nil))
+        let snapshot = try XCTUnwrap(drop.snapshot())
+        XCTAssertNil(snapshot.screenshotJPEG)
+        XCTAssertEqual(snapshot.files.count, 1)
+        XCTAssertEqual(snapshot.files.first?.mimeType, "video/mp4")
+        XCTAssertEqual(snapshot.files.first?.name, "clip.mp4")
+        XCTAssertEqual(snapshot.attachments.count, 1)
+    }
+
     func testALinkIsOnlyItsAddress() throws {
         let link = try XCTUnwrap(URL(string: "https://jobs.example.com/listing/123"))
         let snapshot = try XCTUnwrap(Drop.link(link).snapshot())
@@ -65,12 +123,15 @@ final class DropTests: XCTestCase {
         XCTAssertEqual(snapshot.droppedNames.first, "jobs.example.com")
         XCTAssertNil(snapshot.pageText)
         XCTAssertNil(snapshot.screenshotJPEG)
+        XCTAssertTrue(snapshot.files.isEmpty)
     }
 
-    func testAnythingElseIsntRead() throws {
-        let notes = folder.appendingPathComponent("notes.zip")
-        try Data("not a picture".utf8).write(to: notes)
-        XCTAssertNil(Drop.file(notes).snapshot())
+    func testGeneralFilesAndBlankPDFsAttachWhileEmptyFoldersAndMissingAreRefused() throws {
+        let archive = folder.appendingPathComponent("notes.zip")
+        try Data("archive-bytes".utf8).write(to: archive)
+        let archiveSnapshot = try XCTUnwrap(Drop.file(archive).snapshot())
+        XCTAssertEqual(archiveSnapshot.files.first?.mimeType, "application/zip")
+        XCTAssertEqual(archiveSnapshot.files.first?.data, Data("archive-bytes".utf8))
 
         let blank = folder.appendingPathComponent("blank.pdf")
         var page = CGRect(x: 0, y: 0, width: 612, height: 792)
@@ -78,9 +139,21 @@ final class DropTests: XCTestCase {
         pdf.beginPDFPage(nil)
         pdf.endPDFPage()
         pdf.closePDF()
-        XCTAssertNil(Drop.file(blank).snapshot(), "a PDF with no text in it")
+        let blankSnapshot = try XCTUnwrap(Drop.file(blank).snapshot())
+        XCTAssertNil(blankSnapshot.pageText)
+        XCTAssertEqual(blankSnapshot.files.first?.mimeType, "application/pdf")
 
+        let empty = folder.appendingPathComponent("empty.txt")
+        try Data().write(to: empty)
+        XCTAssertNotNil(Drop.file(empty).refusalReason)
+        XCTAssertNil(Drop.file(empty).snapshot())
+
+        XCTAssertNotNil(Drop.file(folder).refusalReason)
         XCTAssertNil(Drop.file(folder).snapshot(), "a folder")
+
+        let missing = folder.appendingPathComponent("missing.txt")
+        XCTAssertNotNil(Drop.file(missing).refusalReason)
+        XCTAssertNil(Drop.file(missing).snapshot())
     }
 
     func testAFileComesFirstThenAPictureThenALink() throws {

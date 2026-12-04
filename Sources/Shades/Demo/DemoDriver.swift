@@ -298,9 +298,24 @@ final class DemoDriver {
 
     private func pickRecent(_ words: String) {
         let files = controller.recentFiles()
-        let items = stage.recentFiles.items(files)
+        let entries = stage.recentFiles.entries(files)
+        if words == "open" {
+            let view = stage.channels.view
+            let composer = (view.selection.thread == nil ? view.pane : view.threadPane).composer
+            stage.recentFiles.show(files, under: composer.attachButton) { picked in
+                composer.attach(picked.map(Drop.file))
+            }
+            print("recent menu open=\(stage.recentFiles.openMenu != nil)")
+            return
+        }
         guard let number = Int(words) else {
-            return items.forEach { print($0.isSeparatorItem ? "recent ---" : "recent \($0.title)\($0.isEnabled ? "" : " (a note)")") }
+            return entries.forEach { entry in
+                switch entry {
+                case .separator: print("recent ---")
+                case .label(let title): print("recent [\(title)]")
+                case .action(let action): print("recent \(action.title)\(action.isArmed ? "" : " (a note)")")
+                }
+            }
         }
         guard files.indices.contains(number - 1) else { return print("no recent file \(number)") }
         let view = stage.channels.view

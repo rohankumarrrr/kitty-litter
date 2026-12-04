@@ -5,6 +5,7 @@ final class ImageTileButton: QuietView, FocusUpdating {
 
     let picture: NSImage
     let fileName: String
+    let isVideo: Bool
     var onPress: (() -> Void)?
 
     private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
@@ -17,9 +18,10 @@ final class ImageTileButton: QuietView, FocusUpdating {
     }
     private let focusRing = QuietFocus.Ring()
 
-    init(picture: NSImage, name: String, onPress: @escaping () -> Void) {
+    init(picture: NSImage, name: String, isVideo: Bool = false, onPress: @escaping () -> Void) {
         self.picture = picture
         fileName = name
+        self.isVideo = isVideo
         self.onPress = onPress
         super.init(frame: NSRect(x: 0, y: 0, width: Self.side, height: Self.side))
         wantsLayer = true
@@ -58,6 +60,9 @@ final class ImageTileButton: QuietView, FocusUpdating {
         let from = NSRect(x: (size.width - cut.width) / 2, y: (size.height - cut.height) / 2, width: cut.width, height: cut.height)
         picture.draw(in: bounds, from: from, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         NSGraphicsContext.restoreGraphicsState()
+        if isVideo {
+            FilePresentation.drawPlayBadge(in: bounds)
+        }
         let edge = NSBezierPath(bounds, .card, inset: Opal.line / 2)
         edge.lineWidth = Opal.line
         (hovering ? MessagesInk.fieldEdge : MessagesInk.line).setStroke()
