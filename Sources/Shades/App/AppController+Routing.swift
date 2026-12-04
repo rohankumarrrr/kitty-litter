@@ -126,9 +126,9 @@ extension AppController {
         renderBubble()
     }
 
-    // Outside the repo: only Claude Code reads the router folder's settings, so no other provider can be the router.
-    func routerProjectID(for model: ModelChoice) async throws -> String {
-        guard model.isClaude else { throw FrontDoorProblem.notClaude }
+    // Outside the repo: only Claude Code reads the router folder's settings, so another provider runs there only as Claude's fallback.
+    func routerProjectID(for model: ModelChoice, usual: ModelChoice? = nil, at: Date? = nil) async throws -> String {
+        guard model.isClaude || isFallbackFrontDoor(model, for: usual, at: at) else { throw FrontDoorProblem.notClaude }
         guard let folder = routerFolder() else { throw FrontDoorProblem.noFolder }
         if let id = await backend.projectID(atPath: folder) { return id }
         do {

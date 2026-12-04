@@ -295,7 +295,7 @@ enum HealthCheck {
         return HealthFinding(
             check: claudeFallback,
             ok: false,
-            problem: "Claude hit its usage limit until \(when). Until then kittens' work goes to \(fallbackName), work under way included, and I can't answer or pass things on, since my front door only runs on Claude. A kitten kept off your screen waits too, unless its kitten.json has usesFallback.",
+            problem: "Claude hit its usage limit until \(when). Until then the front door and kittens' work go to \(fallbackName), work under way included, with the front door asking before tools. A kitten kept off your screen waits for Claude unless its kitten.json has usesFallback.",
             fix: "When it resets I'll switch back to \(primaryName) and start whatever waited, on my own.",
             advice: true
         )

@@ -26,7 +26,7 @@ enum CatWords {
     static let approvalFailed = "That answer didn't go through. It's still waiting."
     static let frontDoorNoFolder = "I can't get the folder I answer from ready, so I can't take questions. Choose Check Myself from my menu."
     static func claudeIsOut(until reset: Date) -> String {
-        "Claude's out until \(reset.formatted(date: .abbreviated, time: .shortened)), and I need it to answer or pass things on. You can still message a kitten yourself."
+        "Claude's out until \(reset.formatted(date: .abbreviated, time: .shortened)), and there's no other fallback model to answer with. You can still message a kitten yourself."
     }
     static func waitsForClaude(_ name: String, until reset: Date, startsThen: Bool) -> String {
         "\(name) only works on Claude, and Claude's out until \(reset.formatted(date: .abbreviated, time: .shortened)). \(startsThen ? "\(name) will start on this then." : "Send it again then.")"

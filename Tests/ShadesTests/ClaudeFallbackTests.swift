@@ -83,7 +83,11 @@ final class ClaudeFallbackTests: XCTestCase {
         XCTAssertEqual(ModelNames.friendly(model: "gemini-4-neon"), "Gemini 4 Neon")
     }
 
-    func testWithClaudeOutWorkGoesToTheFallbackWhileTheFrontDoorStaysOnClaudeAndBothAreBackAtReset() async throws {
+    func testWithClaudeOutBothTheFrontDoorAndWorkGoToTheFallbackAndReturnToClaudeAtReset() async throws {
+        var auto = controller.settings
+        auto.quickMode = .auto
+        controller.apply(auto)
+
         let resetAt = clock.addingTimeInterval(3600)
         await claudeGoesOut(until: resetAt)
         XCTAssertEqual(savedLimits.last?.resetAt, resetAt)
@@ -97,8 +101,10 @@ final class ClaudeFallbackTests: XCTestCase {
         stage.submitInput("Fix the build")
         await until { self.started.count == 2 }
 
-        XCTAssertEqual(started[0].model, .quick, "only Claude Code reads the router folder's settings, so the router never leaves Claude")
+        XCTAssertEqual(started[0].model, .fallback)
         XCTAssertEqual(started[0].projectID, backend.projects["/shades/router"])
+        XCTAssertEqual(started[0].runtimeMode, .approvalRequired, "an off-Claude front door never runs in auto")
+        XCTAssertTrue(started[0].text.contains(Prompts.offClaudeFrontDoor))
         XCTAssertEqual(started[1].model, .fallback)
         XCTAssertEqual(controller.frontierName, "Gemini 4 Neon")
 
@@ -109,6 +115,7 @@ final class ClaudeFallbackTests: XCTestCase {
         let advice = try XCTUnwrap(findings.first { $0.check == HealthCheck.claudeFallback })
         XCTAssertTrue(advice.advice)
         XCTAssertTrue(advice.problem?.contains("Gemini 4 Neon") == true)
+        XCTAssertTrue(advice.problem?.contains("front door") == true)
 
         clock = resetAt.addingTimeInterval(1)
         backend.replies = [
@@ -121,6 +128,8 @@ final class ClaudeFallbackTests: XCTestCase {
         await until { self.started.count == 4 }
 
         XCTAssertEqual(started[2].model, .quick)
+        XCTAssertEqual(started[2].runtimeMode, .auto)
+        XCTAssertFalse(started[2].text.contains(Prompts.offClaudeFrontDoor))
         XCTAssertEqual(started[3].model, .frontier)
         XCTAssertEqual(controller.frontierName, "Opus")
         XCTAssertNil(controller.claudeLimit.resetAt)
@@ -129,31 +138,40 @@ final class ClaudeFallbackTests: XCTestCase {
         XCTAssertNil(afterFindings.first { $0.check == HealthCheck.claudeFallback })
     }
 
-    func testTheFrontDoorWaitsForClaudeAndSaysWhenItsBack() async {
+    func testTheFrontDoorRetriesImmediatelyOnTheFallbackWhenClaudeHitsItsLimit() async {
+        var auto = controller.settings
+        auto.quickMode = .auto
+        controller.apply(auto)
+
         let resetAt = clock.addingTimeInterval(7200)
         controller.threadsChanged([])
         await until { self.controller.threadListArrived }
 
-        backend.replies = [[.usageLimited(message: "Claude API rate limit reached.", resetAt: resetAt)]]
+        backend.replies = [
+            [.usageLimited(message: "Claude API rate limit reached.", resetAt: resetAt)],
+            [.finished(fullText: "Four.")]
+        ]
         controller.askPressed()
         await until { self.stage.isInputVisible }
         stage.submitInput("What is 2 + 2?")
-        let when = resetAt.formatted(date: .abbreviated, time: .shortened)
-        await until { self.catSaid.contains { $0.contains("Claude") && $0.contains(when) } }
+        await until { self.catSaid.contains("Four.") }
 
-        XCTAssertTrue(catSaid.contains { $0.contains("Claude") && $0.contains(when) }, "the cat says Claude's out and when it's back, not \(catSaid)")
-        XCTAssertEqual(started.map(\.model), [.quick], "the router waits for Claude and never starts on the fallback")
+        XCTAssertEqual(started.map(\.model), [.quick, .fallback])
+        XCTAssertEqual(started[1].runtimeMode, .approvalRequired)
+        XCTAssertTrue(started[1].text.contains(Prompts.offClaudeFrontDoor))
+        XCTAssertEqual(backend.archived, ["thread-1"], "the empty failed Claude thread is discarded")
         XCTAssertEqual(controller.claudeLimit.resetAt, resetAt)
     }
 
-    func testAFollowUpThatHitsTheLimitKeepsTheConversationItFollowed() async {
+    func testAFollowUpThatHitsTheLimitKeepsTheConversationItFollowedAndAnswersOnTheFallback() async {
         let resetAt = clock.addingTimeInterval(7200)
         controller.threadsChanged([])
         await until { self.controller.threadListArrived }
 
         backend.replies = [
             [.finished(fullText: "Four.")],
-            [.usageLimited(message: "Claude API rate limit reached.", resetAt: resetAt)]
+            [.usageLimited(message: "Claude API rate limit reached.", resetAt: resetAt)],
+            [.finished(fullText: "Six.")]
         ]
         controller.askPressed()
         await until { self.stage.isInputVisible }
@@ -162,26 +180,217 @@ final class ClaudeFallbackTests: XCTestCase {
         controller.askPressed()
         await until { self.stage.isInputVisible }
         stage.submitInput("And 3 + 3?")
-        let when = resetAt.formatted(date: .abbreviated, time: .shortened)
-        await until { self.catSaid.contains { $0.contains(when) } }
+        await until { self.catSaid.contains("Six.") }
 
-        XCTAssertEqual(backend.sent.map(\.mode), [.start, .followUp])
+        XCTAssertEqual(backend.sent.map(\.mode), [.start, .followUp, .start])
+        XCTAssertEqual(backend.sent.map(\.prompt.model), [.quick, .quick, .fallback])
         XCTAssertEqual(backend.archived, [], "the thread it followed already holds an answer")
+
+        clock = resetAt.addingTimeInterval(1)
+        backend.replies = [[.finished(fullText: "Eight.")]]
+        controller.askPressed()
+        await until { self.stage.isInputVisible }
+        stage.submitInput("And 4 + 4?")
+        await until { self.catSaid.contains("Eight.") }
+
+        XCTAssertEqual(backend.sent.map(\.mode), [.start, .followUp, .start, .start])
+        XCTAssertEqual(backend.sent.last?.prompt.model, .quick, "once Claude resets, Ask starts fresh back on Opus")
     }
 
-    func testShadesBoxInTheKittyLitterWaitsForClaudeToo() async {
+    func testShadesBoxInTheKittyLitterFallsBackImmediatelyAndReturnsToClaudeAtReset() async {
+        var auto = controller.settings
+        auto.quickMode = .auto
+        controller.apply(auto)
+
+        let resetAt = clock.addingTimeInterval(7200)
+        controller.threadsChanged([])
+        await until { self.controller.threadListArrived }
+        controller.channelsPressed()
+        let shadesSaid: (String) -> Bool = { [weak self] text in
+            guard let posts = self?.stage.channelsUpdated.last?.channel(.shades)?.posts else { return false }
+            return posts.contains { post in
+                switch post {
+                case .message(let message), .alsoSent(let message, _): message.text == text
+                case .thread: false
+                }
+            }
+        }
+
+        backend.replies = [
+            [.usageLimited(message: "Claude API rate limit reached.", resetAt: resetAt)],
+            [.finished(fullText: "Four.")],
+            [.finished(fullText: "Six.")],
+            [.finished(fullText: "Eight.")]
+        ]
+        controller.messagesAction(.send("What is 2 + 2?", to: .router, shownIn: .shades))
+        let sawFour = await until { shadesSaid("Four.") }
+        XCTAssertTrue(sawFour)
+
+        XCTAssertEqual(started.map(\.model), [.quick, .fallback])
+        XCTAssertEqual(started[1].runtimeMode, .approvalRequired)
+        XCTAssertTrue(started[1].text.contains(Prompts.offClaudeFrontDoor))
+        XCTAssertEqual(backend.archived, ["thread-1"])
+        XCTAssertEqual(controller.claudeLimit.resetAt, resetAt)
+
+        controller.messagesAction(.send("And 3 + 3?", to: .router, shownIn: .shades))
+        let sawSix = await until { shadesSaid("Six.") }
+        XCTAssertTrue(sawSix)
+        XCTAssertEqual(backend.sent.map(\.mode), [.start, .start, .followUp])
+        XCTAssertEqual(backend.sent.last?.prompt.model, .fallback)
+
+        clock = resetAt.addingTimeInterval(1)
+        controller.messagesAction(.send("And 4 + 4?", to: .router, shownIn: .shades))
+        let sawEight = await until { shadesSaid("Eight.") }
+        XCTAssertTrue(sawEight)
+        XCTAssertEqual(backend.sent.map(\.mode), [.start, .start, .followUp, .start])
+        XCTAssertEqual(backend.sent.last?.prompt.model, .quick)
+        XCTAssertEqual(backend.sent.last?.prompt.runtimeMode, .auto)
+        XCTAssertFalse(backend.sent.last?.prompt.text.contains(Prompts.offClaudeFrontDoor) == true)
+
+        let secondReset = clock.addingTimeInterval(3600)
+        backend.replies = [
+            [.usageLimited(message: "Claude API rate limit reached.", resetAt: secondReset)],
+            [.finished(fullText: "Ten.")]
+        ]
+        controller.messagesAction(.send("And 5 + 5?", to: .router, shownIn: .shades))
+        let sawTen = await until { shadesSaid("Ten.") }
+        XCTAssertTrue(sawTen)
+        XCTAssertEqual(backend.sent.map(\.mode), [.start, .start, .followUp, .start, .followUp, .start])
+        XCTAssertEqual(backend.archived, ["thread-1"], "the Shades thread it followed already holds an answer")
+        XCTAssertEqual(backend.sent.last?.prompt.model, .fallback)
+    }
+
+    func testFrontDoorNeverRunsOffClaudeInFullAccessAndRejectsManualNonClaudeQuickModel() async {
+        var settings = controller.settings
+        settings.quickMode = .fullAccess
+        controller.apply(settings)
+
+        let resetAt = clock.addingTimeInterval(3600)
+        await claudeGoesOut(until: resetAt)
+
+        backend.replies = [[.finished(fullText: "Hi.")]]
+        controller.ask("What's on screen?", snapshot: ScreenSnapshot(appName: "Safari", pageText: "secret page"))
+        await until { self.catSaid.contains("Hi.") }
+
+        XCTAssertEqual(started.last?.model, .fallback)
+        XCTAssertEqual(started.last?.runtimeMode, .approvalRequired, "an off-Claude front door never runs in fullAccess")
+        XCTAssertFalse(started.last?.text.contains("secret page") == true)
+
+        var manual = controller.settings
+        manual.quickModel = .fallback
+        manual.quickMode = .auto
+        controller.apply(manual)
+
+        controller.ask("Hello", snapshot: nil)
+        await until { self.catSaid.contains(CatWords.frontDoorNotClaude) }
+        XCTAssertEqual(started.count, 1, "a manually chosen non-Claude front door is rejected even while Claude is out")
+
+        let findings = await controller.runHealthCheck()
+        XCTAssertEqual(findings.first { $0.check == "front door" }?.ok, false)
+    }
+
+    func testFrontDoorReportsClaudeOutOnlyWhenFallbackModelIsAlsoClaude() async {
+        var settings = controller.settings
+        settings.fallbackModel = .quick
+        controller.apply(settings)
+
         let resetAt = clock.addingTimeInterval(7200)
         controller.threadsChanged([])
         await until { self.controller.threadListArrived }
 
         backend.replies = [[.usageLimited(message: "Claude API rate limit reached.", resetAt: resetAt)]]
-        controller.messagesAction(.send("What is 2 + 2?", to: .router, shownIn: .shades))
+        controller.askPressed()
+        await until { self.stage.isInputVisible }
+        stage.submitInput("What is 2 + 2?")
         let when = resetAt.formatted(date: .abbreviated, time: .shortened)
         await until { self.catSaid.contains { $0.contains("Claude") && $0.contains(when) } }
 
-        XCTAssertTrue(catSaid.contains { $0.contains("Claude") && $0.contains(when) }, "the cat says Claude's out and when it's back, not \(catSaid)")
         XCTAssertEqual(started.map(\.model), [.quick])
-        XCTAssertEqual(controller.claudeLimit.resetAt, resetAt)
+    }
+
+    func testRequestReviewsUseTheFallbackWhileClaudeIsOut() async {
+        await claudeGoesOut(until: clock.addingTimeInterval(3600))
+        backend.replyTo = { _ in [.finished(fullText: "I'd allow it.")] }
+        let thread = AgentThread(id: "t", title: "Builder: fix", projectTitle: nil, status: .completed, model: "m", updatedAt: clock, projectPath: builder.folder)
+        let review = await controller.lookInto("Review this request. Don't use any tools.", about: thread)
+        XCTAssertEqual(review, "I'd allow it.")
+        XCTAssertEqual(started.last?.model, .fallback)
+        XCTAssertEqual(started.last?.runtimeMode, .approvalRequired)
+        XCTAssertEqual(started.last?.projectID, backend.projects["/shades/router"])
+    }
+
+    func testRequestReviewRejectsManualNonClaudeModelEvenWhileClaudeIsOut() async {
+        await claudeGoesOut(until: clock.addingTimeInterval(3600))
+        backend.replyTo = { _ in [.finished(fullText: "I'd allow it.")] }
+        let thread = AgentThread(id: "t", title: "Builder: fix", projectTitle: nil, status: .completed, model: "m", updatedAt: clock, projectPath: builder.folder)
+
+        let manual = await controller.lookInto("Review this request.", about: thread, by: .fallback)
+        XCTAssertNil(manual, "a manually passed non-Claude review model is rejected even while Claude is out")
+        XCTAssertEqual(started.count, 0)
+
+        var brokenQuick = controller.settings
+        brokenQuick.quickModel = .fallback
+        controller.apply(brokenQuick)
+        let explicitClaude = await controller.lookInto("Review this request.", about: thread, by: .quick)
+        XCTAssertEqual(explicitClaude, "I'd allow it.")
+        XCTAssertEqual(started.last?.model, .fallback)
+    }
+
+    func testInFlightFallbackTurnLandingAfterResetNeverGetsFollowedUpByClaude() async {
+        let resetAt = clock.addingTimeInterval(3600)
+        await claudeGoesOut(until: resetAt)
+
+        backend.whileFindingAProject = { [weak self] in
+            guard let self else { return }
+            self.backend.whileFindingAProject = nil
+            self.clock = resetAt.addingTimeInterval(1)
+            self.controller.clearExpiredClaudeLimit()
+        }
+        backend.replies = [
+            [.finished(fullText: "From Gemini.")],
+            [.finished(fullText: "Back on Claude.")]
+        ]
+
+        controller.ask("Before reset", snapshot: nil)
+        let sawGemini = await until { self.catSaid.contains("From Gemini.") }
+        XCTAssertTrue(sawGemini)
+        XCTAssertEqual(backend.sent.map(\.mode), [.start])
+        XCTAssertEqual(backend.sent.map(\.prompt.model), [.fallback])
+        XCTAssertFalse(catSaid.contains(CatWords.frontDoorNotClaude))
+
+        controller.ask("After reset", snapshot: nil)
+        let sawClaude = await until { self.catSaid.contains("Back on Claude.") }
+        XCTAssertTrue(sawClaude)
+        XCTAssertEqual(backend.sent.map(\.mode), [.start, .start], "a Claude turn never follows up on a Gemini thread whose start landed after reset")
+        XCTAssertEqual(backend.sent.map(\.prompt.model), [.fallback, .quick])
+    }
+
+    func testInFlightClaudeTurnLandingAfterLimitNeverGetsFollowedUpByFallback() async {
+        let resetAt = clock.addingTimeInterval(3600)
+        controller.threadsChanged([])
+        await until { self.controller.threadListArrived }
+
+        backend.whileFindingAProject = { [weak self] in
+            guard let self else { return }
+            self.backend.whileFindingAProject = nil
+            self.controller.noteClaudeUsageLimit(resetAt: resetAt, message: "Claude API rate limit reached.")
+        }
+        backend.replies = [
+            [.finished(fullText: "From Claude.")],
+            [.finished(fullText: "On Gemini.")]
+        ]
+
+        controller.ask("Before limit", snapshot: nil)
+        let sawClaude = await until { self.catSaid.contains("From Claude.") }
+        XCTAssertTrue(sawClaude)
+        XCTAssertEqual(backend.sent.map(\.mode), [.start])
+        XCTAssertEqual(backend.sent.map(\.prompt.model), [.quick])
+
+        controller.ask("During limit", snapshot: nil)
+        let sawGemini = await until { self.catSaid.contains("On Gemini.") }
+        XCTAssertTrue(sawGemini)
+        XCTAssertEqual(backend.sent.map(\.mode), [.start, .start], "a fallback turn never follows up on a Claude thread whose start landed after limit entry")
+        XCTAssertEqual(backend.sent.map(\.prompt.model), [.quick, .fallback])
     }
 
     func testAKittenKeptOffYourScreenStartsOnClaudeWithClaudeOut() async {

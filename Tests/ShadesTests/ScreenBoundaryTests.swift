@@ -235,6 +235,27 @@ final class ScreenBoundaryTests: XCTestCase {
         XCTAssertEqual(world.backend.carriedOn, [], "only Claude Code reads the router folder's settings")
     }
 
+    func testOffClaudeFrontDoorGetsScreenInApprovalRequiredOnlyAndNeverLeaksToScreenlessKittens() async {
+        for quickMode in RuntimeMode.allCases {
+            let clawde = Kitten(name: "Clawde", role: "The system", covers: "Shades itself", folder: "/k/clawde", seesScreen: false)
+            let world = World(kittens: [clawde], claudeIsOut: true)
+            var settings = world.controller.settings
+            settings.quickMode = quickMode
+            world.controller.apply(settings)
+            await world.ask("Fix the rules", routerSays: "KITTEN: 1")
+            let scene = "off-Claude front door with quickMode \(quickMode)"
+            _ = world.check(scene, threads: [:])
+            let router = world.sends.first { $0.place == .router }
+            XCTAssertEqual(router?.prompt.model, .fallback, scene)
+            XCTAssertEqual(router?.prompt.runtimeMode, .approvalRequired, scene)
+            XCTAssertEqual(router?.prompt.text.contains(Prompts.offClaudeFrontDoor), true, scene)
+            XCTAssertEqual(router.map { Self.carriesScreen($0.prompt) }, quickMode != .fullAccess, scene)
+            let clawdeSend = world.sends.first { $0.place == .project(clawde.folder) }
+            XCTAssertEqual(clawdeSend?.prompt.model, .frontier, scene)
+            XCTAssertEqual(clawdeSend.map { Self.carriesScreen($0.prompt) }, false, scene)
+        }
+    }
+
     func testALaunchedThreadsReportReachesItsLauncherOnlyWhereYourScreenCouldGo() async {
         var reachedAllowed = 0
         var relayed = 0
@@ -834,6 +855,10 @@ private final class World {
         for send in sends {
             if send.prompt.text.hasPrefix("You are Shades,") {
                 XCTAssertEqual(send.place, .router, "\(scene): the router ran in \(send.place)", file: file, line: line)
+                if !send.prompt.model.isClaude {
+                    XCTAssertEqual(send.prompt.runtimeMode, .approvalRequired, "\(scene): the off-Claude router ran in \(send.prompt.runtimeMode.rawValue)", file: file, line: line)
+                    XCTAssertTrue(send.prompt.text.contains(Prompts.offClaudeFrontDoor), "\(scene): the off-Claude router had no tool-limit reminder", file: file, line: line)
+                }
             }
             if case .project(let path) = send.place, waiting.contains(path) {
                 XCTAssertTrue(send.prompt.model.isClaude, "\(scene): a thread in \(path), which is kept off the screen and waits for Claude, started on \(send.prompt.model.provider), which reads none of its folder's screen block", file: file, line: line)

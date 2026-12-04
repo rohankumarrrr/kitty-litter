@@ -9,6 +9,7 @@ struct QuickTurn {
     let sessions: [AgentThread]
     let kittens: [Kitten]
     let following: String?
+    let model: ModelChoice
 
     func kitten(numbered number: Int) -> Kitten? {
         kittens.indices.contains(number - 1) ? kittens[number - 1] : nil
@@ -112,7 +113,7 @@ extension AppController {
     enum TurnEnd {
         case finished
         case failed(message: String?, error: Error?, sawText: Bool)
-        case usageLimited(message: String, resetAt: Date?)
+        case usageLimited(message: String, resetAt: Date?, threadID: String?)
     }
 
     func runQuickTurn(_ question: String, snapshot: ScreenSnapshot?, generation: Int) async {
@@ -127,6 +128,7 @@ extension AppController {
         await waitForThreadList()
         guard !takenBack.contains(generation) else { return }
 
+        clearExpiredClaudeLimit()
         let current = quick.thread(at: now())
         if generation == replyGeneration { quickIsFresh = current == nil }
         let sessions = rosterThreads(excluding: current)
@@ -134,12 +136,12 @@ extension AppController {
         guard !takenBack.contains(generation) else { return }
         let all = loadKittens()
         let kittens = all.filter { !$0.planned }
-        let model = settings.quickModel
+        let model: ModelChoice
         let projectID: String
         do {
-            projectID = try await routerProjectID(for: model)
+            (model, projectID) = try await frontDoor()
         } catch {
-            return quickTurnFailed(.failed(message: nil, error: error, sawText: false), generation: generation)
+            return quickTurnFailed(.failed(message: nil, error: error, sawText: false), usedClaude: settings.quickModel.isClaude, generation: generation)
         }
         guard !takenBack.contains(generation) else { return }
         let shared = settings.quickMode == .fullAccess ? nil : snapshot
@@ -152,7 +154,8 @@ extension AppController {
             say(refused)
             return
         }
-        let following = generation == replyGeneration ? quick.thread(at: now()) : nil
+        let following = generation == replyGeneration ? quick.thread(for: model, at: now()) : nil
+        if generation == replyGeneration, following == nil { quickIsFresh = true }
         let turn = QuickTurn(
             question: question,
             snapshot: snapshot,
@@ -160,21 +163,26 @@ extension AppController {
             generation: generation,
             sessions: sessions,
             kittens: kittens,
-            following: following
+            following: following,
+            model: model
         )
-        let prompt = AgentPrompt(
-            title: String(question.prefix { !$0.isNewline }.prefix(60)),
-            text: Prompts.quick(question: question, snapshot: shared, sessions: briefs, kittens: kittens, notSetUp: all.filter(\.planned)),
-            attachments: attachments(for: shared),
-            model: model,
-            runtimeMode: settings.quickMode,
-            projectID: projectID
-        )
+        func prompt(for model: ModelChoice, projectID: String) -> AgentPrompt {
+            AgentPrompt(
+                title: String(question.prefix { !$0.isNewline }.prefix(60)),
+                text: Prompts.quick(question: question, snapshot: shared, sessions: briefs, kittens: kittens, notSetUp: all.filter(\.planned), offClaude: !model.isClaude),
+                attachments: attachments(for: shared),
+                model: model,
+                runtimeMode: frontDoorMode(for: model),
+                projectID: projectID
+            )
+        }
 
-        let start: () -> AsyncThrowingStream<AgentReplyEvent, Error> = { [backend] in backend.start(prompt) }
+        var usedModel = model
+        let firstPrompt = prompt(for: model, projectID: projectID)
+        let start: () -> AsyncThrowingStream<AgentReplyEvent, Error> = { [backend] in backend.start(firstPrompt) }
         var end: TurnEnd
         if let following {
-            end = await consume(backend.followUp(threadID: following, prompt), turn: turn)
+            end = await consume(backend.followUp(threadID: following, firstPrompt), turn: turn)
             if case .failed(_, _, false) = end, !takenBack.contains(generation) {
                 if generation == replyGeneration {
                     quick.reset()
@@ -186,13 +194,35 @@ extension AppController {
             end = await consume(start(), turn: turn)
         }
 
-        if case let .usageLimited(message, resetAt) = end, model.isClaude {
+        if case let .usageLimited(message, resetAt, failedThread) = end, model.isClaude {
             noteClaudeUsageLimit(resetAt: resetAt, message: message)
+            if !takenBack.contains(generation), let (fallback, fallbackProject) = try? await frontDoor(), fallback != model {
+                if failedThread != following { discardFailedFallbackThread(failedThread) }
+                if generation == replyGeneration {
+                    quick.reset()
+                    quickIsFresh = true
+                    reply?.text = ""
+                    reply?.threadID = nil
+                    renderBubble()
+                }
+                let retryTurn = QuickTurn(
+                    question: question,
+                    snapshot: snapshot,
+                    seen: shared,
+                    generation: generation,
+                    sessions: sessions,
+                    kittens: kittens,
+                    following: nil,
+                    model: fallback
+                )
+                usedModel = fallback
+                end = await consume(backend.start(prompt(for: fallback, projectID: fallbackProject)), turn: retryTurn)
+            }
         }
-        quickTurnFailed(end, generation: generation)
+        quickTurnFailed(end, usedClaude: usedModel.isClaude, generation: generation)
     }
 
-    private func quickTurnFailed(_ end: TurnEnd, generation: Int) {
+    private func quickTurnFailed(_ end: TurnEnd, usedClaude: Bool, generation: Int) {
         let message: String?
         let error: Error?
         switch end {
@@ -201,8 +231,8 @@ extension AppController {
         case .failed(let text, let failure, _):
             message = text
             error = failure
-        case .usageLimited(let text, _):
-            message = claudeLimit.resetAt.map(CatWords.claudeIsOut) ?? text
+        case .usageLimited(let text, _, _):
+            message = usedClaude ? (claudeLimit.resetAt.map(CatWords.claudeIsOut) ?? text) : text
             error = nil
         }
         guard generation == replyGeneration else {
@@ -234,7 +264,7 @@ extension AppController {
                         if threadID != turn.following { hiddenThreads.insert(threadID) }
                         continue
                     }
-                    quick.use(threadID, at: now())
+                    quick.use(threadID, on: turn.model, at: now())
                     reply?.threadID = threadID
                 case .text(let delta):
                     guard let text = holdback.add(delta), turn.generation == replyGeneration else { continue }
@@ -249,7 +279,7 @@ extension AppController {
                     finish(holdback.read(fullText: fullText), turn: turn, thread: thread)
                 case .usageLimited(let message, let resetAt):
                     runEnded(asking: raised)
-                    return .usageLimited(message: message, resetAt: resetAt)
+                    return .usageLimited(message: message, resetAt: resetAt, threadID: thread)
                 case .failed(let message):
                     runEnded(asking: raised)
                     return .failed(message: message, error: nil, sawText: !holdback.text.isEmpty)
@@ -269,7 +299,7 @@ extension AppController {
         let isTakenBack = takenBack.contains(turn.generation)
         var close: (Landing) -> Void = { _ in }
         if let thread, thread == quick.thread(at: now()) {
-            quick.use(thread, at: now())
+            quick.touch(thread, at: now())
             close = wrapUpQuickThread(thread, after: reading, takenBack: isTakenBack)
         } else if let thread, hiddenThreads.contains(thread) {
             Task { [backend] in try? await backend.archive(threadID: thread) }

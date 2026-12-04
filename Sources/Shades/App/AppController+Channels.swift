@@ -256,6 +256,7 @@ extension AppController {
             channels.sent(ChannelMessage(exchangeID: "started-\(echoID)", kind: .ask, speaker: .you, text: words, at: sentAt, threadID: thread, threadTitle: ""), in: home)
         }
         await waitForThreadList()
+        clearExpiredClaudeLimit()
         let current = file == nil ? messagesQuick.thread(at: now()) : nil
         let owners = loadKittens()
         let sessions = rosterThreads(excluding: current) { [messagesThreads] thread in
@@ -263,37 +264,50 @@ extension AppController {
         }
         let briefs = await briefs(for: sessions)
         let kittens = owners.filter { !$0.planned }
-        let model = settings.quickModel
         if file != nil, settings.quickMode == .fullAccess {
-            return channels.failed(echoID, because: CatWords.cantTakeFiles(ModelNames.friendly(model)))
+            return channels.failed(echoID, because: CatWords.cantTakeFiles(ModelNames.friendly(effectiveQuickModel)))
         }
+        let model: ModelChoice
         let projectID: String
         do {
-            projectID = try await routerProjectID(for: model)
+            (model, projectID) = try await frontDoor()
         } catch {
             notSent(CatWords.problem(error, while: .agents))
             return
         }
-        let prompt = AgentPrompt(
-            title: String(words.prefix { !$0.isNewline }.prefix(60)),
-            text: Prompts.quick(question: words, snapshot: file, sessions: briefs, kittens: kittens, notSetUp: owners.filter(\.planned)),
-            attachments: attachments(for: file),
-            model: model,
-            runtimeMode: settings.quickMode,
-            projectID: projectID
-        )
+        let following = file == nil ? messagesQuick.thread(for: model, at: now()) : nil
+        func prompt(for model: ModelChoice, projectID: String) -> AgentPrompt {
+            AgentPrompt(
+                title: String(words.prefix { !$0.isNewline }.prefix(60)),
+                text: Prompts.quick(question: words, snapshot: file, sessions: briefs, kittens: kittens, notSetUp: owners.filter(\.planned), offClaude: !model.isClaude),
+                attachments: attachments(for: file),
+                model: model,
+                runtimeMode: frontDoorMode(for: model),
+                projectID: projectID
+            )
+        }
+        var usedModel = model
+        let firstPrompt = prompt(for: model, projectID: projectID)
         var outcome: RouterTurnOutcome = .failed
-        if let current { outcome = await routerTurn(backend.followUp(threadID: current, prompt), echoID: echoID) }
+        if let following { outcome = await routerTurn(backend.followUp(threadID: following, firstPrompt), model: model, echoID: echoID) }
         var isFresh = false
         if case .failed = outcome {
             isFresh = true
             if file == nil { messagesQuick.reset() }
-            outcome = await routerTurn(backend.start(prompt), joins: file == nil, echoID: echoID)
+            outcome = await routerTurn(backend.start(firstPrompt), model: model, joins: file == nil, echoID: echoID)
         }
-        if case let .usageLimited(message, resetAt) = outcome {
-            guard model.isClaude else { return notSent(message) }
+        if case let .usageLimited(message, resetAt, failedThread) = outcome, model.isClaude {
             noteClaudeUsageLimit(resetAt: resetAt, message: message)
-            return notSent(claudeLimit.resetAt.map(CatWords.claudeIsOut) ?? message)
+            if let (fallback, fallbackProject) = try? await frontDoor(), fallback != model {
+                if failedThread != following { discardFailedFallbackThread(failedThread) }
+                isFresh = true
+                if file == nil { messagesQuick.reset() }
+                usedModel = fallback
+                outcome = await routerTurn(backend.start(prompt(for: fallback, projectID: fallbackProject)), model: fallback, joins: file == nil, echoID: echoID)
+            }
+        }
+        if case let .usageLimited(message, _, _) = outcome {
+            return notSent(usedModel.isClaude ? (claudeLimit.resetAt.map(CatWords.claudeIsOut) ?? message) : message)
         }
         guard case let .finished(reading, threadID) = outcome else {
             notSent(CatWords.noReply)
@@ -388,11 +402,11 @@ extension AppController {
 
     private enum RouterTurnOutcome {
         case finished(ReplyHoldback.Reading, threadID: String)
-        case usageLimited(message: String, resetAt: Date?)
+        case usageLimited(message: String, resetAt: Date?, threadID: String?)
         case failed
     }
 
-    private func routerTurn(_ stream: AsyncThrowingStream<AgentReplyEvent, Error>, joins: Bool = true, echoID: String) async -> RouterTurnOutcome {
+    private func routerTurn(_ stream: AsyncThrowingStream<AgentReplyEvent, Error>, model: ModelChoice, joins: Bool = true, echoID: String) async -> RouterTurnOutcome {
         var holdback = ReplyHoldback()
         var fullText: String?
         var thread: String?
@@ -402,7 +416,7 @@ extension AppController {
                 switch event {
                 case .started(let threadID):
                     thread = threadID
-                    if joins { messagesQuick.use(threadID, at: now()) }
+                    if joins { messagesQuick.use(threadID, on: model, at: now()) }
                     watch.markQuick(threadID)
                     channels.delivered(echoID)
                 case .text(let delta):
@@ -415,7 +429,7 @@ extension AppController {
                     fullText = text
                 case .usageLimited(let message, let resetAt):
                     runEnded(asking: raised)
-                    return .usageLimited(message: message, resetAt: resetAt)
+                    return .usageLimited(message: message, resetAt: resetAt, threadID: thread)
                 case .failed:
                     runEnded(asking: raised)
                     return .failed
