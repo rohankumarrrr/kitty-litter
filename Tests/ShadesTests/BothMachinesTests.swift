@@ -164,30 +164,36 @@ final class BothMachinesTests: XCTestCase {
         var onGrok = thread("grok", at: "/home/someone/kittens/steve", mode: .auto)
         onGrok.provider = "grok"
         onGrok.model = "grok-4"
-        var onGemini = thread("gemini", at: "/home/someone/kittens/steve", mode: .auto)
-        onGemini.provider = "antigravity"
-        onGemini.model = "gemini-4-neon"
+        var onGeminiAuto = thread("gemini-auto", at: "/home/someone/kittens/steve", mode: .auto)
+        onGeminiAuto.provider = "antigravity"
+        onGeminiAuto.model = "gemini-4-neon"
+        var onGeminiFull = thread("gemini-full", at: "/home/someone/kittens/steve", mode: .fullAccess)
+        onGeminiFull.provider = "antigravity"
+        onGeminiFull.model = "gemini-4-neon"
         let onClaude = thread("claude", at: "/home/someone/kittens/steve", mode: .auto)
         var lists = both.watchThreads().makeAsyncIterator()
         let showing = Task { [mac, server] in
             await until { mac!.isWatched && server!.isWatched }
             mac!.show([])
-            server!.show([onGrok, onGemini, onClaude])
+            server!.show([onGrok, onGeminiAuto, onGeminiFull, onClaude])
         }
         var latest: [AgentThread] = []
-        while latest.count < 3, let next = await lists.next() { latest = next }
+        while latest.count < 4, let next = await lists.next() { latest = next }
         await showing.value
         XCTAssertEqual(latest.first { $0.id == "grok" }?.takesScreen, false, "T3 allows everything in Auto there without asking")
-        XCTAssertEqual(latest.first { $0.id == "gemini" }?.takesScreen, true)
+        XCTAssertEqual(latest.first { $0.id == "gemini-auto" }?.takesScreen, false, "Antigravity only takes your screen in full access")
+        XCTAssertEqual(latest.first { $0.id == "gemini-full" }?.takesScreen, true)
 
         let picture = AgentAttachment(name: "screen.jpg", mimeType: "image/jpeg", data: Data("Picture-5ad1".utf8))
         let toGrok = await outcome(of: both.forward(threadID: "grok", text: "this one", attachments: [picture], behavior: .queue))
-        let toGemini = await outcome(of: both.forward(threadID: "gemini", text: "this one", attachments: [picture], behavior: .queue))
+        let toGeminiAuto = await outcome(of: both.forward(threadID: "gemini-auto", text: "this one", attachments: [picture], behavior: .queue))
+        let toGeminiFull = await outcome(of: both.forward(threadID: "gemini-full", text: "this one", attachments: [picture], behavior: .queue))
         let toClaude = await outcome(of: both.forward(threadID: "claude", text: "this one", attachments: [picture], behavior: .queue))
         XCTAssertEqual(toGrok, CatWords.screenStaysOnThisMac)
-        XCTAssertEqual(toGemini, "sent")
+        XCTAssertEqual(toGeminiAuto, CatWords.screenStaysOnThisMac)
+        XCTAssertEqual(toGeminiFull, "sent")
         XCTAssertEqual(toClaude, "sent")
-        XCTAssertEqual(sent(to: server), ["gemini", "claude"])
+        XCTAssertEqual(sent(to: server), ["gemini-full", "claude"])
     }
 
     func testAServerThreadListedBeforeItsRepositoryIsKnownIsPlacedOnceItIs() async {

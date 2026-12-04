@@ -36,9 +36,10 @@ public enum RuntimeMode: String, Codable, Sendable, CaseIterable {
         self
     }
 
-    // Outside the repo: in Auto, T3 itself allows everything a provider asks for, unless the provider has an Auto of its own.
+    // Outside the repo: T3's Antigravity provider has no Auto mode and runs it as approval-required; other providers without Auto allow everything in Auto.
     public func held(on provider: String) -> RuntimeMode {
-        self == .auto && !["claude", "codex", "antigravity"].contains(where: provider.hasPrefix) ? .approvalRequired : self
+        if provider.hasPrefix("antigravity") { return .fullAccess }
+        return self == .auto && !["claude", "codex"].contains(where: provider.hasPrefix) ? .approvalRequired : self
     }
 
     public func takesScreen(on provider: String) -> Bool {
@@ -503,7 +504,7 @@ public struct ServerPrompt: Sendable, Equatable {
         text = Prompts.forKitten(kitten, words: words, snapshot: nil, screenshotPath: nil, screenLeftOut: false, correction: correction)
         attachments = []
         self.model = model
-        self.runtimeMode = runtimeMode
+        self.runtimeMode = runtimeMode.held(on: model.provider)
         self.projectID = projectID
     }
 

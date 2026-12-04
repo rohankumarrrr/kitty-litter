@@ -432,6 +432,9 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
         {
             return false
         }
+        if case .model(let model) = usual, let mode = modes[threadID] {
+            XCTAssertEqual(mode.held(on: model.provider), mode, "\(threadID) must be in \(mode.held(on: model.provider).rawValue) before switching to \(model.provider)")
+        }
         lock.withLock { _switched[threadID] = usual }
         return true
     }

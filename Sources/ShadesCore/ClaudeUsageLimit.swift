@@ -80,6 +80,33 @@ public struct ClaudeUsageLimit: Codable, Sendable, Hashable {
         }
     }
 
+    public struct HeldMode: Codable, Sendable, Hashable {
+        public let original: RuntimeMode
+        public let held: RuntimeMode
+        public let replacing: RuntimeMode?
+
+        public init(original: RuntimeMode, held: RuntimeMode, replacing: RuntimeMode? = nil) {
+            self.original = original
+            self.held = held
+            self.replacing = replacing
+        }
+
+        public func matches(_ mode: RuntimeMode?) -> Bool {
+            guard let mode else { return false }
+            return mode == held || mode == original || mode == replacing
+        }
+    }
+
+    public struct ModeRestore: Sendable, Hashable {
+        public let target: RuntimeMode
+        public let from: RuntimeMode
+
+        public init(target: RuntimeMode, from: RuntimeMode) {
+            self.target = target
+            self.from = from
+        }
+    }
+
     public struct Resumed: Codable, Sendable, Hashable {
         let after: String
         let startedAt: Date?
@@ -93,19 +120,23 @@ public struct ClaudeUsageLimit: Codable, Sendable, Hashable {
 
     public var resetAt: Date?
     public internal(set) var moves: [String: Move] = [:]
-    public internal(set) var heldFromAuto: Set<String> = []
+    public internal(set) var heldModes: [String: HeldMode] = [:]
     public internal(set) var resumed: [String: Resumed] = [:]
     public internal(set) var waiting: [String: String] = [:]
     public internal(set) var serverThreads: Set<String> = []
     var asked: Set<String> = []
     var checkedForSwitch: Set<String> = []
+    var checkedForModeUpgrade: [String: String] = [:]
     var switchingToFallback: Set<String> = []
     var awaitingSwitch: Set<String> = []
+    var upgradingModes: [String: Int] = [:]
     var comingBack: Set<String> = []
-    var gettingAutoBack: Set<String> = []
+    var restoringModes: Set<String> = []
     var resuming: Set<String> = []
 
-    private enum CodingKeys: String, CodingKey { case resetAt, moves, heldFromAuto, resumed, waiting, serverThreads }
+    private enum CodingKeys: String, CodingKey {
+        case resetAt, moves, heldModes, heldFromAuto, resumed, waiting, serverThreads
+    }
 
     public init(resetAt: Date? = nil) {
         self.resetAt = resetAt
@@ -115,23 +146,39 @@ public struct ClaudeUsageLimit: Codable, Sendable, Hashable {
         let saved = try decoder.container(keyedBy: CodingKeys.self)
         resetAt = try saved.decodeIfPresent(Date.self, forKey: .resetAt)
         moves = try saved.decodeIfPresent([String: Move].self, forKey: .moves) ?? [:]
-        heldFromAuto = try saved.decodeIfPresent(Set<String>.self, forKey: .heldFromAuto) ?? []
+        var modes = try saved.decodeIfPresent([String: HeldMode].self, forKey: .heldModes) ?? [:]
+        for id in try saved.decodeIfPresent(Set<String>.self, forKey: .heldFromAuto) ?? [] where modes[id] == nil {
+            modes[id] = HeldMode(original: .auto, held: .approvalRequired)
+        }
+        heldModes = modes
         resumed = try saved.decodeIfPresent([String: Resumed].self, forKey: .resumed) ?? [:]
         waiting = try saved.decodeIfPresent([String: String].self, forKey: .waiting) ?? [:]
         serverThreads = try saved.decodeIfPresent(Set<String>.self, forKey: .serverThreads) ?? []
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var saved = encoder.container(keyedBy: CodingKeys.self)
+        try saved.encodeIfPresent(resetAt, forKey: .resetAt)
+        try saved.encode(moves, forKey: .moves)
+        try saved.encode(heldModes, forKey: .heldModes)
+        try saved.encode(resumed, forKey: .resumed)
+        try saved.encode(waiting, forKey: .waiting)
+        try saved.encode(serverThreads, forKey: .serverThreads)
     }
 
     public var kept: ClaudeUsageLimit {
         var kept = self
         kept.asked = []
         kept.checkedForSwitch = []
+        kept.checkedForModeUpgrade = [:]
         kept.switchingToFallback = []
         kept.awaitingSwitch = []
+        kept.upgradingModes = [:]
         kept.comingBack = []
-        kept.gettingAutoBack = []
+        kept.restoringModes = []
         kept.resuming = []
         kept.serverThreads = serverThreads.filter {
-            moves[$0] != nil || heldFromAuto.contains($0) || waiting[$0] != nil || resumed[$0] != nil
+            moves[$0] != nil || heldModes[$0] != nil || waiting[$0] != nil || resumed[$0] != nil
         }
         return kept
     }
@@ -156,7 +203,10 @@ public struct ClaudeUsageLimit: Codable, Sendable, Hashable {
         let target = believed ?? now.addingTimeInterval(Self.defaultCooldown)
         guard target > now else { return false }
         if let current = resetAt, current >= target { return false }
-        if !isActive(at: now) { checkedForSwitch = [] }
+        if !isActive(at: now) {
+            checkedForSwitch = []
+            checkedForModeUpgrade = [:]
+        }
         resetAt = target
         return true
     }
@@ -175,6 +225,7 @@ public struct ClaudeUsageLimit: Codable, Sendable, Hashable {
         guard let resetAt, resetAt <= now else { return false }
         self.resetAt = nil
         checkedForSwitch = []
+        checkedForModeUpgrade = [:]
         return true
     }
 

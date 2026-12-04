@@ -13,7 +13,13 @@ final class CarryOnModelTests: XCTestCase {
     }
 
     func testAThreadStartedOnTheFallbackGoesToItsUsualModelAfterTheReset() throws {
-        for start in [World.startedOn(.fallback), World.startedOn(.fallback, alreadyHeld: true), World.startedOn(World.heldFallback)] {
+        let starts = [
+            World.startedOn(.fallback),
+            World.startedOn(.fallback, stuckIn: .auto),
+            World.startedOn(.fallback, stuckIn: .approvalRequired, legacyHeld: true),
+            World.startedOn(World.heldFallback),
+        ]
+        for start in starts {
             let exploration = try explore(from: start, steps: World.steps, upTo: 60, checking: \.problem)
             XCTAssertNil(exploration.counterexample, "\n\(exploration.counterexample?.description ?? "")")
             XCTAssertTrue(exploration.reachedEveryState, "every order fits in the bound")
@@ -58,12 +64,13 @@ private struct World: Hashable {
     }
 
     enum Command: Hashable {
-        case hold(after: Int)
-        case holdForSwitch(before: Int)
+        case hold(after: Int, from: RuntimeMode, to: RuntimeMode)
+        case holdForSwitch(before: Int, from: RuntimeMode, to: RuntimeMode)
+        case upgradeMode(from: RuntimeMode, previous: ClaudeUsageLimit.HeldMode?)
         case carryOn(after: Int)
         case switchToFallback(before: Int)
         case resume(after: Int)
-        case giveAutoBack
+        case restoreMode(ClaudeUsageLimit.ModeRestore)
         case bringBack(ClaudeUsageLimit.Move)
 
         var isSwitchingToFallback: Bool {
@@ -71,6 +78,16 @@ private struct World: Hashable {
             case .holdForSwitch, .switchToFallback: return true
             default: return false
             }
+        }
+
+        var isRestoringMode: Bool {
+            if case .restoreMode = self { return true }
+            return false
+        }
+
+        var isUpgradingMode: Bool {
+            if case .upgradeMode = self { return true }
+            return false
         }
     }
 
@@ -90,6 +107,7 @@ private struct World: Hashable {
     var isTiedToItsRun = true
     var waits = false
     var scheduled = false
+    var startedStuck = false
     var fallback = ModelChoice.fallback
     var runs = [Run(on: own)]
     var model = own
@@ -102,14 +120,20 @@ private struct World: Hashable {
     var sending: [Sending] = []
     var tracing: Int?
     var tracingSwitch = false
+    var tracingUpgrade = false
 
-    static func startedOn(_ fallback: ModelChoice, alreadyHeld: Bool = false) -> World {
+    static func startedOn(_ fallback: ModelChoice, stuckIn stuckMode: RuntimeMode? = nil, legacyHeld: Bool = false) -> World {
         var world = World(fallback: fallback)
-        let mode = alreadyHeld ? RuntimeMode.approvalRequired : RuntimeMode.auto.held(on: fallback.provider)
+        let mode = stuckMode ?? RuntimeMode.auto.held(on: fallback.provider)
         (world.runs, world.model, world.mode) = ([Run(on: fallback)], fallback, mode)
+        world.startedStuck = stuckMode != nil
         world.app.noteLimit(resetAt: Date(timeIntervalSince1970: 999), now: world.now)
         world.app.started("thread", on: fallback, insteadOf: own)
-        if mode != .auto { world.app.holdFromAuto("thread") }
+        if legacyHeld, let stuckMode {
+            world.app.holdMode(of: "thread", from: .auto, to: stuckMode)
+        } else if stuckMode == nil, mode != .auto {
+            world.app.holdMode(of: "thread", from: .auto, to: mode)
+        }
         world.save()
         return world
     }
@@ -169,16 +193,49 @@ private struct World: Hashable {
         world.app.noteThreads([thread], now: world.now)
         let scheduled: Set<String> = world.scheduled ? ["thread"] : []
         if !world.app.takeStoppedWork(in: [thread], scheduled: scheduled, at: world.now).isEmpty { world.tracing = world.runs.count }
-        if !world.app.takeScheduledToSwitch(in: [thread], scheduled: scheduled, at: world.now).isEmpty { world.tracingSwitch = true }
+        let busySwitching = world.tracingSwitch || world.sending.contains { $0.command.isSwitchingToFallback }
+        let busyUpgrading = world.tracingUpgrade || world.sending.contains { $0.command.isUpgradingMode }
+        let busyRestoring = world.sending.contains { $0.command.isRestoringMode }
+        if !busySwitching, !busyUpgrading, !world.app.takeScheduledToSwitch(in: [thread], scheduled: scheduled, at: world.now).isEmpty {
+            world.tracingSwitch = true
+        }
+        if !busySwitching, !busyUpgrading, !busyRestoring,
+           !world.app.takeThreadsToUpgradeMode(in: [thread], scheduled: scheduled, at: world.now).isEmpty
+        {
+            world.tracingUpgrade = true
+        }
         for (_, move) in world.app.takeThreadsToBringBack(listed: [thread], at: world.now) {
             world.sending.append(Sending(command: .bringBack(move)))
         }
-        if !world.app.takeThreadsToGiveAutoBack(listed: [thread]).isEmpty { world.sending.append(Sending(command: .giveAutoBack)) }
+        for (_, restore) in world.app.takeThreadsToRestoreMode(listed: [thread]) {
+            world.sending.append(Sending(command: .restoreMode(restore)))
+        }
         if !world.app.takeWorkToResume(in: [thread], at: world.now).isEmpty {
             world.app.willResume(thread)
             world.sending.append(Sending(command: .resume(after: world.runs.count)))
         }
         world.save()
+    }
+
+    static func prepareMode(in world: inout World) -> (from: RuntimeMode, to: RuntimeMode)? {
+        let existing = world.app.heldModes["thread"]
+        let keeps = existing?.matches(world.mode) ?? false
+        if existing != nil, !keeps { world.app.clearHeldMode(of: "thread") }
+        let original = keeps ? existing!.original : world.mode
+        let target = original.held(on: world.fallback.provider)
+        if target != original {
+            world.app.holdMode(of: "thread", from: original, to: target, replacing: world.mode)
+            if world.mode == target {
+                world.app.holdMode(of: "thread", from: original, to: target)
+                return nil
+            }
+            return (world.mode, target)
+        }
+        if keeps, let existing, world.mode != existing.original {
+            return (world.mode, existing.original)
+        }
+        if keeps { world.app.clearHeldMode(of: "thread") }
+        return nil
     }
 
     static func trace(_ world: inout World) {
@@ -189,10 +246,11 @@ private struct World: Hashable {
             world.app.wait(world.stopped(run))
             return world.save()
         }
+        guard world.runs.count == run else { return }
         world.app.willCarryOn(world.stopped(run), on: world.fallback)
-        if RuntimeMode.auto.held(on: world.fallback.provider) != .auto {
-            world.app.holdFromAuto("thread")
-            world.sending.append(Sending(command: .hold(after: run)))
+        if let change = prepareMode(in: &world) {
+            world.app.willUpgradeMode("thread")
+            world.sending.append(Sending(command: .hold(after: run, from: change.from, to: change.to)))
         } else {
             world.sending.append(Sending(command: .carryOn(after: run)))
         }
@@ -206,12 +264,30 @@ private struct World: Hashable {
         guard world.app.canSwitch(world.listed, at: world.now) else { return }
         let run = world.runs.count
         world.app.willSwitch("thread", to: world.fallback, insteadOf: Self.own, before: "run-\(run)")
-        if RuntimeMode.auto.held(on: world.fallback.provider) != .auto {
-            world.app.holdFromAuto("thread")
-            world.sending.append(Sending(command: .holdForSwitch(before: run)))
+        if let change = prepareMode(in: &world) {
+            world.sending.append(Sending(command: .holdForSwitch(before: run, from: change.from, to: change.to)))
         } else {
             world.sending.append(Sending(command: .switchToFallback(before: run)))
         }
+        world.save()
+    }
+
+    static func traceUpgrade(_ world: inout World) {
+        guard world.tracingUpgrade else { return }
+        world.tracingUpgrade = false
+        guard !world.waits else { return }
+        if world.listed.isWorking {
+            world.app.clearModeUpgradeCheck(of: "thread")
+            return
+        }
+        let scheduled: Set<String> = world.scheduled ? ["thread"] : []
+        guard world.app.needsModeUpgrade(world.listed, scheduled: scheduled, at: world.now) else { return }
+        world.app.willUpgradeMode("thread")
+        let previous = world.app.heldModes["thread"]
+        let keeps = previous?.matches(world.mode) ?? false
+        let original = keeps ? previous!.original : world.mode
+        world.app.holdMode(of: "thread", from: original, to: .fullAccess, replacing: world.mode)
+        world.sending.append(Sending(command: .upgradeMode(from: world.mode, previous: keeps ? previous : nil)))
         world.save()
     }
 
@@ -219,12 +295,20 @@ private struct World: Hashable {
         guard let index = world.sending.firstIndex(where: { $0.taken == nil }) else { return }
         let isIdle = world.last.end != .working
         switch world.sending[index].command {
-        case .hold, .holdForSwitch:
-            if isIdle { world.mode = .approvalRequired }
-            world.sending[index].taken = isIdle
-        case .giveAutoBack:
-            let takes = isIdle && RuntimeMode.auto.held(on: world.model.provider) == .auto
-            if takes { world.mode = .auto }
+        case .hold(_, let from, let to), .holdForSwitch(_, let from, let to):
+            let takes = isIdle && to.held(on: world.model.provider) == to
+            if takes, world.mode == from { world.mode = to }
+            world.sending[index].taken = takes
+        case .upgradeMode(let from, _):
+            let takes = isIdle && RuntimeMode.fullAccess.held(on: world.model.provider) == .fullAccess
+            if takes, world.mode == from {
+                world.mode = .fullAccess
+                world.startedStuck = false
+            }
+            world.sending[index].taken = takes
+        case .restoreMode(let restore):
+            let takes = isIdle && restore.target.held(on: world.model.provider) == restore.target
+            if takes, world.mode == restore.from { world.mode = restore.target }
             world.sending[index].taken = takes
         case .carryOn(let run):
             world.sending[index].taken = world.start(after: run, .carryOn(after: run)) { $0.model = $0.fallback }
@@ -253,19 +337,40 @@ private struct World: Hashable {
         guard let index = world.sending.firstIndex(where: { $0.taken != nil }) else { return }
         let heard = world.sending.remove(at: index)
         switch heard.command {
-        case .hold(let run):
+        case .hold(let run, _, let to):
+            world.app.didUpgradeMode("thread")
             if heard.taken == true {
+                if let entry = world.app.heldModes["thread"], entry.held == to {
+                    world.app.holdMode(of: "thread", from: entry.original, to: to)
+                }
                 world.sending.append(Sending(command: .carryOn(after: run)))
             } else if run == world.runs.count {
                 world.app.wontCarryOn(world.stopped(run))
             }
-        case .holdForSwitch(let before):
+        case .holdForSwitch(let before, _, let to):
             if heard.taken == true {
+                if let entry = world.app.heldModes["thread"], entry.held == to {
+                    world.app.holdMode(of: "thread", from: entry.original, to: to)
+                }
                 world.sending.append(Sending(command: .switchToFallback(before: before)))
             } else {
                 world.app.wontSwitch("thread")
             }
-        case .giveAutoBack: world.app.triedToGiveAutoBack(to: "thread", isOver: heard.taken == true)
+        case .upgradeMode(_, let previous):
+            if heard.taken == true {
+                if let entry = world.app.heldModes["thread"] {
+                    world.app.holdMode(of: "thread", from: entry.original, to: .fullAccess)
+                }
+            } else {
+                if let previous {
+                    world.app.holdMode(of: "thread", from: previous.original, to: previous.held, replacing: previous.replacing)
+                } else {
+                    world.app.clearHeldMode(of: "thread")
+                }
+            }
+            world.app.didUpgradeMode("thread")
+        case .restoreMode:
+            world.app.triedToRestoreMode(of: "thread", isOver: heard.taken == true)
         case .carryOn(let run): if heard.taken == false { world.app.wontCarryOn(world.stopped(run)) }
         case .switchToFallback:
             if heard.taken == true {
@@ -290,24 +395,52 @@ private struct World: Hashable {
         var askingAgain: [Sending] = []
         for lost in world.sending {
             switch lost.command {
-            case .giveAutoBack:
-                world.app.triedToGiveAutoBack(to: "thread", isOver: false)
-            case .hold(let run), .carryOn(let run):
+            case .restoreMode:
+                world.app.triedToRestoreMode(of: "thread", isOver: false)
+            case .upgradeMode(_, let previous):
+                let stillEligible = world.app.isActive(at: world.now)
+                    || ((world.scheduled || world.app.heldModes["thread"] != nil) && world.app.moves["thread"] == nil)
+                if stillEligible, !world.listed.isWorking, world.mode.held(on: world.model.provider) == .fullAccess, world.mode != .fullAccess {
+                    askingAgain.append(Sending(command: .upgradeMode(from: world.mode, previous: previous)))
+                } else {
+                    world.app.didUpgradeMode("thread")
+                }
+            case .hold(let run, _, _):
+                world.app.didUpgradeMode("thread")
                 guard run == world.runs.count else { continue }
                 if world.app.isActive(at: world.now) {
-                    let holds = RuntimeMode.auto.held(on: world.fallback.provider) != .auto
-                    askingAgain.append(Sending(command: holds ? .hold(after: run) : .carryOn(after: run)))
+                    if let change = prepareMode(in: &world) {
+                        world.app.willUpgradeMode("thread")
+                        askingAgain.append(Sending(command: .hold(after: run, from: change.from, to: change.to)))
+                    } else {
+                        askingAgain.append(Sending(command: .carryOn(after: run)))
+                    }
                 } else {
                     world.app.wontCarryOn(world.stopped(run))
                 }
-            case .holdForSwitch(let before), .switchToFallback(let before):
+            case .carryOn(let run):
+                guard run == world.runs.count else { continue }
+                if world.app.isActive(at: world.now) {
+                    if let change = prepareMode(in: &world) {
+                        world.app.willUpgradeMode("thread")
+                        askingAgain.append(Sending(command: .hold(after: run, from: change.from, to: change.to)))
+                    } else {
+                        askingAgain.append(Sending(command: .carryOn(after: run)))
+                    }
+                } else {
+                    world.app.wontCarryOn(world.stopped(run))
+                }
+            case .holdForSwitch(let before, _, _), .switchToFallback(let before):
                 if !world.listed.isClaude {
                     world.app.didSwitch("thread")
                 } else if world.listed.isWorking || world.runs.count != before {
                     world.app.wontSwitch("thread")
                 } else if world.app.isActive(at: world.now) {
-                    let holds = RuntimeMode.auto.held(on: world.fallback.provider) != .auto
-                    askingAgain.append(Sending(command: holds ? .holdForSwitch(before: before) : .switchToFallback(before: before)))
+                    if let change = prepareMode(in: &world) {
+                        askingAgain.append(Sending(command: .holdForSwitch(before: before, from: change.from, to: change.to)))
+                    } else {
+                        askingAgain.append(Sending(command: .switchToFallback(before: before)))
+                    }
                 } else if world.model != world.fallback {
                     world.app.wontSwitch("thread")
                 } else {
@@ -342,12 +475,12 @@ private struct World: Hashable {
             world.runs[world.runs.count - 1].end = .finished
         },
         step("you, a schedule or a wake starts a turn", when: { $0.last.end != .working && $0.runs.count < mostRuns && !$0.isComingBack }) { startRun(&$0) },
-        step("you pick another model", when: { $0.last.end != .working && $0.youPicked == nil && $0.sending.isEmpty && $0.tracing == nil && !$0.tracingSwitch }) { world in
+        step("you pick another model", when: { $0.last.end != .working && $0.youPicked == nil && $0.sending.isEmpty && $0.tracing == nil && !$0.tracingSwitch && !$0.tracingUpgrade }) { world in
             world.youPicked = another
             world.model = another
         },
         step("you pick the fallback yourself", when: { world in
-            world.last.end != .working && world.youPicked == nil && world.sending.isEmpty && world.tracing == nil && !world.tracingSwitch && world.model == own && !world.claudeIsOut && world.app.moves.values.allSatisfy(\.isBack)
+            world.last.end != .working && world.youPicked == nil && world.sending.isEmpty && world.tracing == nil && !world.tracingSwitch && !world.tracingUpgrade && world.model == own && !world.claudeIsOut && world.app.moves.values.allSatisfy(\.isBack)
         }) { world in
             world.youPicked = world.fallback
             world.model = world.fallback
@@ -365,11 +498,18 @@ private struct World: Hashable {
         step("the app has traced the thread it stopped", when: { world in
             world.tracing != nil
                 && !world.tracingSwitch
-                && !world.sending.contains { $0.command == .giveAutoBack || $0.command.isSwitchingToFallback }
+                && !world.tracingUpgrade
+                && !world.sending.contains { $0.command.isRestoringMode || $0.command.isSwitchingToFallback || $0.command.isUpgradingMode }
         }) { trace(&$0) },
         step("the app has traced the scheduled thread", when: { world in
-            world.tracingSwitch && !world.sending.contains { $0.command == .giveAutoBack }
+            world.tracingSwitch
+                && !world.tracingUpgrade
+                && !world.sending.contains { $0.command.isRestoringMode || $0.command.isUpgradingMode }
         }) { traceSwitch(&$0) },
+        step("the app has traced the thread to upgrade its mode", when: { world in
+            world.tracingUpgrade
+                && !world.sending.contains { $0.command.isRestoringMode }
+        }) { traceUpgrade(&$0) },
         step("what the app sent reaches T3", when: { $0.sending.contains { $0.taken == nil } }) { arrive(&$0) },
         step("T3's answer reaches the app", when: { $0.sending.contains { $0.taken != nil } }) { hear(&$0) },
         step("the app loses T3 before it hears back", when: { !$0.sending.isEmpty }) { lose(&$0) },
@@ -377,6 +517,7 @@ private struct World: Hashable {
             world.sending = []
             world.tracing = nil
             world.tracingSwitch = false
+            world.tracingUpgrade = false
             world.app = world.saved
         },
     ]
@@ -389,12 +530,12 @@ private struct World: Hashable {
             return "run \(twice) was carried on twice"
         }
         if let youPicked, model != youPicked { return "you picked \(youPicked.model), and the app put the thread on \(model.model)" }
-        if last.end == .working, last.on == fallback, mode == .auto, RuntimeMode.auto.held(on: fallback.provider) != .auto, youPicked == nil {
-            return "it works on the fallback in Auto, where T3 allows everything without asking"
+        if !startedStuck, last.end == .working, last.on == fallback, mode.held(on: fallback.provider) != mode, youPicked == nil {
+            return "it works on \(fallback.provider) in \(mode.rawValue) instead of \(mode.held(on: fallback.provider).rawValue)"
         }
         var read = self
         Self.read(&read)
-        guard sending.isEmpty, tracing == nil, !tracingSwitch, read == self, last.end != .working else { return nil }
+        guard sending.isEmpty, tracing == nil, !tracingSwitch, !tracingUpgrade, read == self, last.end != .working else { return nil }
         if !waits, last.on.isClaude, model.isClaude, last.end == .stopped(phase: phase) {
             return "Claude's limit stopped run \(runs.count), the app read the list, and nothing carries it on"
         }
@@ -409,8 +550,11 @@ private struct World: Hashable {
         if !claudeIsOut, youPicked == nil, model != Self.own {
             return "Claude's back, the app read the list, and the thread's next turn is on \(model.model)"
         }
+        if !waits, youPicked == nil, model == fallback, app.isActive(at: now), mode.held(on: fallback.provider) == .fullAccess, mode != .fullAccess {
+            return "the thread is on \(fallback.provider) in \(mode.rawValue) instead of full-access"
+        }
         if RuntimeMode.auto.held(on: model.provider) == .auto, mode != .auto, youPicked == nil {
-            return "the thread is on \(model.provider) and still asks instead of running in Auto"
+            return "the thread is on \(model.provider) in \(mode.rawValue) instead of Auto"
         }
         if !claudeIsOut, app.isActive(at: now) { return "Claude's back, and the app still takes it for out" }
         return nil

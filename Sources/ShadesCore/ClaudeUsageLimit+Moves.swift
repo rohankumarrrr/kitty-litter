@@ -10,7 +10,12 @@ public extension ClaudeUsageLimit {
     mutating func followMoves(in threads: [AgentThread]) -> [AgentThread] {
         threads.map { thread in
             if let run = waiting[thread.id], run != thread.lastRunID { waiting[thread.id] = nil }
-            if thread.isWorking { checkedForSwitch.remove(thread.id) }
+            if thread.isWorking {
+                checkedForSwitch.remove(thread.id)
+                checkedForModeUpgrade[thread.id] = nil
+            } else if thread.runtimeMode == .fullAccess {
+                checkedForModeUpgrade[thread.id] = nil
+            }
             guard var move = moves[thread.id] else { return followResumed(thread) }
             if move.awaitingFallback {
                 if move.holds(thread) {
@@ -232,7 +237,7 @@ public extension ClaudeUsageLimit {
         guard !isActive(at: now) else { return [:] }
         var taken: [String: Move] = [:]
         for (id, var move) in moves {
-            guard !move.isBack, !switchingToFallback.contains(id) else { continue }
+            guard !move.isBack, !switchingToFallback.contains(id), upgradingModes[id] == nil else { continue }
             if let thread = threads.first(where: { $0.id == id }) {
                 guard move.after == nil || thread.lastRunID != move.after, !thread.isWorking else { continue }
             }
@@ -270,30 +275,99 @@ public extension ClaudeUsageLimit {
         comingBack.remove(move.after ?? id)
     }
 
-    mutating func holdFromAuto(_ id: String) {
-        heldFromAuto.insert(id)
+    mutating func holdMode(
+        of id: String,
+        from original: RuntimeMode,
+        to held: RuntimeMode,
+        replacing: RuntimeMode? = nil,
+        on machine: Machine = .mac
+    ) {
+        let keptReplacing = replacing != held && replacing != original ? replacing : nil
+        heldModes[id] = HeldMode(original: original, held: held, replacing: keptReplacing)
+        if machine == .server { serverThreads.insert(id) }
     }
 
-    mutating func takeThreadsToGiveAutoBack(listed threads: [AgentThread]) -> [String] {
-        let held = heldFromAuto
-        return held.filter { id in
-            if let thread = threads.first(where: { $0.id == id }) {
-                guard thread.runtimeMode == .approvalRequired || thread.runtimeMode == .auto else {
-                    heldFromAuto.remove(id)
-                    return false
-                }
-                let mayStillMove = moves[id]?.awaitingFallback == true || (thread.lastRunID != nil && moves[id]?.after == thread.lastRunID)
-                guard !mayStillMove, !thread.isWorking, RuntimeMode.auto.held(on: thread.provider ?? "") == .auto else { return false }
-            } else if moves[id] != nil {
-                return false
-            }
-            return gettingAutoBack.insert(id).inserted
+    mutating func clearHeldMode(of id: String) {
+        heldModes[id] = nil
+    }
+
+    func needsModeUpgrade(_ thread: AgentThread, scheduled: Set<String> = [], at now: Date) -> Bool {
+        guard !thread.isWorking,
+              let provider = thread.provider,
+              let mode = thread.runtimeMode,
+              mode.held(on: provider) == .fullAccess,
+              mode != .fullAccess
+        else { return false }
+        let move = moves[thread.id]
+        guard move?.awaitingFallback != true,
+              move?.returning != true,
+              !switchingToFallback.contains(thread.id),
+              upgradingModes[thread.id] == nil,
+              !(thread.lastRunID != nil && move?.after == thread.lastRunID)
+        else { return false }
+        return isActive(at: now) || ((scheduled.contains(thread.id) || heldModes[thread.id] != nil) && move == nil)
+    }
+
+    mutating func takeThreadsToUpgradeMode(in threads: [AgentThread], scheduled: Set<String> = [], at now: Date) -> [AgentThread] {
+        threads.filter { thread in
+            guard needsModeUpgrade(thread, scheduled: scheduled, at: now) else { return false }
+            let key = thread.lastRunID ?? ""
+            guard checkedForModeUpgrade[thread.id] != key else { return false }
+            checkedForModeUpgrade[thread.id] = key
+            return true
         }
     }
 
-    mutating func triedToGiveAutoBack(to id: String, isOver: Bool) {
-        gettingAutoBack.remove(id)
-        if isOver { heldFromAuto.remove(id) }
+    mutating func clearModeUpgradeCheck(of id: String) {
+        checkedForModeUpgrade[id] = nil
+    }
+
+    mutating func willUpgradeMode(_ id: String) {
+        upgradingModes[id, default: 0] += 1
+    }
+
+    mutating func didUpgradeMode(_ id: String) {
+        let remaining = (upgradingModes[id] ?? 0) - 1
+        upgradingModes[id] = remaining > 0 ? remaining : nil
+    }
+
+    mutating func takeThreadsToRestoreMode(listed threads: [AgentThread]) -> [String: ModeRestore] {
+        let held = heldModes
+        var taken: [String: ModeRestore] = [:]
+        for (id, entry) in held {
+            let from: RuntimeMode
+            if let thread = threads.first(where: { $0.id == id }) {
+                let mayStillMove = moves[id]?.awaitingFallback == true
+                    || switchingToFallback.contains(id)
+                    || upgradingModes[id] != nil
+                    || (thread.lastRunID != nil && moves[id]?.after == thread.lastRunID)
+                guard !mayStillMove else { continue }
+                guard entry.matches(thread.runtimeMode) else {
+                    heldModes[id] = nil
+                    continue
+                }
+                guard !thread.isWorking,
+                      entry.original.held(on: thread.provider ?? "") == entry.original
+                else { continue }
+                if let replacing = entry.replacing, thread.runtimeMode == replacing {
+                    from = replacing
+                } else {
+                    from = entry.held
+                }
+            } else if moves[id] != nil || switchingToFallback.contains(id) || upgradingModes[id] != nil {
+                continue
+            } else {
+                from = entry.held
+            }
+            guard restoringModes.insert(id).inserted else { continue }
+            taken[id] = ModeRestore(target: entry.original, from: from)
+        }
+        return taken
+    }
+
+    mutating func triedToRestoreMode(of id: String, isOver: Bool) {
+        restoringModes.remove(id)
+        if isOver { heldModes[id] = nil }
     }
 }
 

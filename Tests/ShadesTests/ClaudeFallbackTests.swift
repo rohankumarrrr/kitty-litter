@@ -106,6 +106,7 @@ final class ClaudeFallbackTests: XCTestCase {
         XCTAssertEqual(started[0].runtimeMode, .approvalRequired, "an off-Claude front door never runs in auto")
         XCTAssertTrue(started[0].text.contains(Prompts.offClaudeFrontDoor))
         XCTAssertEqual(started[1].model, .fallback)
+        XCTAssertEqual(started[1].runtimeMode, .fullAccess, "Antigravity work threads always start in full access")
         XCTAssertEqual(controller.frontierName, "Gemini 4 Neon")
 
         let findings = await controller.runHealthCheck()

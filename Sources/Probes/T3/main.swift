@@ -781,7 +781,7 @@ func probeCarryOn() async throws {
     say("carrying it on twice at once, on \(ModelChoice.fallback.model)")
     let carriedMode = RuntimeMode.auto.held(on: ModelChoice.fallback.provider)
     if carriedMode != .auto {
-        say("  held from Auto: \(try await backend.setMode(carriedMode, of: threadID, from: .auto))")
+        say("  mode for fallback (\(carriedMode.rawValue)): \(try await backend.setMode(carriedMode, of: threadID, from: .auto))")
     }
     let began = clock.now
     async let one = backend.carryOn(threadID: threadID, after: run, text: note, on: .fallback)
@@ -792,10 +792,10 @@ func probeCarryOn() async throws {
         say("  asked \(exchange.ask.map { String($0.prefix(40)) } ?? "-") | replied \(exchange.reply.map { String($0.suffix(60)) } ?? "-") | failed \(exchange.failure ?? "no") | opened \(exchange.opensRun?.suffix(9) ?? "-")")
     }
 
-    say("  Auto while it's there, T3 took it: \(try await backend.setMode(.auto, of: threadID, from: .approvalRequired))")
+    say("  Auto while it's there, T3 took it: \(try await backend.setMode(.auto, of: threadID, from: carriedMode))")
     say("back to \(claude.model)")
     say("  T3 took it: \(try await backend.switchModel(of: threadID, to: .theOneOf(run: run)))")
-    say("  Auto again, T3 took it: \(try await backend.setMode(.auto, of: threadID, from: .approvalRequired))")
+    say("  Auto again, T3 took it: \(try await backend.setMode(.auto, of: threadID, from: carriedMode))")
     await show(await listed(threadID))
     let (_, reply) = try await runTurn(backend.forward(threadID: threadID, text: "What did you last reply to me, word for word? Nothing else.", attachments: [], behavior: .queue))
     say("  remembers: \(reply)")
