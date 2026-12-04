@@ -1,0 +1,89 @@
+enum PageArt {
+    static let style = """
+        .card, .lit { --light: var(--shades); position: relative;
+          background: radial-gradient(70% 64.8% at 50% 108.64%, color-mix(in srgb, var(--rim, var(--light)) 30%, transparent), transparent 72%),
+            linear-gradient(var(--card-top), var(--card-bottom));
+          box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .07); }
+        .card::after, .lit::after { content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 1.2px; pointer-events: none;
+          background: linear-gradient(transparent 58%, color-mix(in srgb, var(--rim, var(--light)) 55%, transparent) 82%, var(--rim, var(--light)));
+          -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; }
+        .tile { --light: var(--shades); position: relative; flex: none; width: 40px; height: 40px; border-radius: 22.5%; display: grid; place-items: center;
+          color: var(--white);
+          background: radial-gradient(100% 60% at 50% 100%, color-mix(in srgb, var(--light) 45%, transparent), transparent),
+            linear-gradient(var(--card-top-solid), var(--card-bottom-solid)); }
+        .tile::after { content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 1.5px; pointer-events: none;
+          background: linear-gradient(rgba(255, 255, 255, .22), transparent 40%, transparent 60%, var(--light));
+          -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; }
+        """
+
+    static let facesStyle = """
+        .cat { width: 32px; height: 32px; flex: none; image-rendering: -webkit-optimize-contrast; image-rendering: pixelated; }
+        .cat.small { width: 16px; height: 16px; }
+        .face { width: 16px; height: 16px; flex: none; border-radius: 4px; background: var(--selected); box-shadow: inset 0 0 0 1px var(--dim); }
+        .you { width: 32px; height: 32px; flex: none; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 .5px var(--border); }
+        .you.small { width: 16px; height: 16px; }
+        """
+
+    static let script = #"""
+        function cat(key, small) {
+          const node = el('img', small ? 'cat small' : 'cat');
+          node.alt = '';
+          node.src = '/cat/dark/' + key + '.png';
+          return node;
+        }
+
+        function lit(node, key) {
+          const jacket = (key || '').split('/')[1];
+          if (jacket && jacket !== 'shades') node.style.setProperty('--light', '#' + jacket);
+          else node.style.removeProperty('--light');
+          return node;
+        }
+
+        function drift(index, count) {
+          return 'hsl(' + (172 + 172 * index / Math.max(count - 1, 1)) + ' 100% 68%)';
+        }
+
+        function tile(child) {
+          const node = el('span', 'tile');
+          node.append(child);
+          return node;
+        }
+
+        function you(small) {
+          const node = el('img', small ? 'you small' : 'you');
+          node.alt = '';
+          node.src = view.you;
+          return node;
+        }
+        function face(color) {
+          if (view.you) return you(true);
+          const node = el('span', 'face');
+          if (color) node.style.background = color;
+          return node;
+        }
+
+        const icons = {
+          activity: ['M6 16v-5a6 6 0 0 1 12 0v5l2 2H4z', 'M10 21h4'],
+          threads: ['M4 4h11a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H9l-4 3v-3H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z',
+            'M19 9h1a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-1v3l-4-3h-4a1 1 0 0 1-1-1v-1'],
+        };
+        function icon(name) {
+          const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          svg.setAttribute('viewBox', '0 0 24 24');
+          svg.setAttribute('aria-hidden', 'true');
+          svg.setAttribute('class', 'symbol');
+          for (const d of icons[name] || []) {
+            const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+            path.setAttribute('d', d);
+            svg.append(path);
+          }
+          return svg;
+        }
+
+        function dot(color) {
+          const node = el('span', 'dot');
+          if (color) node.style.background = color;
+          return node;
+        }
+        """#
+}

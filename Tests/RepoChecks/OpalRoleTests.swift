@@ -23,7 +23,9 @@ final class OpalRoleTests: XCTestCase {
         "Sources/Shades/Demo/DemoPicture.swift": 2,
         "Sources/Shades/Demo/DemoRecorder.swift": 16,
         "Sources/Shades/Demo/OpalSheet.swift": 7,
-        "Sources/Shades/Phone/PhonePage.swift": 9,
+        "Sources/Shades/Phone/Page/PageArt.swift": 4,
+        "Sources/Shades/Phone/Page/PageMarkup.swift": 1,
+        "Sources/Shades/Phone/PhonePage.swift": 4,
     ]
 
     func testEverythingDrawnTakesItsColoursAndSizesFromOpal() throws {
