@@ -491,6 +491,7 @@ final class PressWindowsTests: XCTestCase {
             (.agents, "Frontier mode", RuntimeMode.allCases.map { "\($0)" }, { "\($0.frontierMode)" }),
             (.voice, "Hold to talk", HoldKey.allCases.map { "\($0)" }, { "\($0.talkKey)" }),
             (.voice, "Hold to dictate", HoldKey.allCases.map { "\($0)" }, { "\($0.dictateKey)" }),
+            (.notifications, "When a session finishes", FinishedNotifications.allCases.map { "\($0)" }, { "\($0.notifyFinished)" }),
         ]
         let (settings, _) = settingsPanel()
         for (page, id, values, read) in menus {
@@ -533,7 +534,6 @@ final class PressWindowsTests: XCTestCase {
         addTeardownBlock { [controller] in controller!.stopPhone() }
         let switches: [(SettingsPanel.Page, String, (Settings) -> Bool)] = [
             (.notifications, CatWords.doNotDisturb, \.doNotDisturb),
-            (.notifications, "When a session finishes", \.notifyFinished),
             (.messages, "Phone", \.phone),
         ]
         let (settings, _) = settingsPanel()
@@ -551,11 +551,9 @@ final class PressWindowsTests: XCTestCase {
         QuietFocus.fullKeyboardAccess = { true }
         let (settings, panel) = settingsPanel()
         settings.select(.notifications)
-        for (id, read) in [(CatWords.doNotDisturb, \Settings.doNotDisturb), ("When a session finishes", \Settings.notifyFinished)] {
-            try tab(to: id, in: panel)
-            try Press.key(" ", keyCode: 49, on: try XCTUnwrap(panel.firstResponder as? NSView))
-            XCTAssertTrue(controller.settings[keyPath: read], id)
-        }
+        try tab(to: CatWords.doNotDisturb, in: panel)
+        try Press.key(" ", keyCode: 49, on: try XCTUnwrap(panel.firstResponder as? NSView))
+        XCTAssertTrue(controller.settings.doNotDisturb, CatWords.doNotDisturb)
     }
 
     func testEachSegmentInSettingsPicksItsChoiceByClickAndByArrow() throws {

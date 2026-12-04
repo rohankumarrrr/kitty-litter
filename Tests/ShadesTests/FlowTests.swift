@@ -5428,7 +5428,7 @@ final class FlowTests: XCTestCase {
 
     private func notifyingWhenFinished() {
         var settings = controller.settings
-        settings.notifyFinished = true
+        settings.notifyFinished = .on
         controller.apply(settings)
     }
 

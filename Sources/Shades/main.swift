@@ -26,6 +26,7 @@ MainActor.assumeIsolated {
     let stage = AppStage(cat: Launch.putOnScreen(CatController()))
     let controller: AppController
     var driver: DemoDriver?
+    var presence: MacPresence?
 
     if wantsDemo {
         let parts = Demo.make()
@@ -40,6 +41,8 @@ MainActor.assumeIsolated {
         let context = ScreenContextProvider(regionLook: .opal)
         let voice = ParakeetVoiceEngine()
         let keys = KeyHoldMonitor()
+        let macPresence = MacPresence()
+        presence = macPresence
         let inboxFile = Settings.directory.appendingPathComponent("inbox.json")
         let notifications = keepsToItself ? nil : NeedsYouNotifications()
         if !keepsToItself { Settings.moveKittensToFullAccessOnce() }
@@ -99,12 +102,19 @@ MainActor.assumeIsolated {
                 sendPush: { request in
                     (try? await URLSession(configuration: .ephemeral).data(for: request)).flatMap { ($0.1 as? HTTPURLResponse)?.statusCode }
                 },
+                isAtMac: { macPresence.isAtMac() },
+                phonePushHold: keepsToItself ? PhonePushHold() : PhonePushHold.load(),
+                savePhonePushHold: { hold in
+                    if !keepsToItself, !DevFlags.wantsFlow { try? hold.save() }
+                },
                 recentFiles: { RecentFiles.find() },
                 webPicture: { await WebPicture.fetch($0) }
             ),
             stage: stage
         )
         controller = real
+        macPresence.onLeave = { [weak real] in real?.macLeft() }
+        macPresence.onWake = { [weak real] in real?.macWoke() }
         stage.channels.view.readPriorities = { Priorities.read(for: $0) }
         real.readPriorities = { Priorities.read(for: $0) }
         notifications?.onClick = { [weak real] in real?.showInMessages($0) }
@@ -148,7 +158,7 @@ MainActor.assumeIsolated {
         }
     }
 
-    withExtendedLifetime((stage, controller, driver, delegate)) {
+    withExtendedLifetime((stage, controller, driver, delegate, presence)) {
         app.run()
     }
 }

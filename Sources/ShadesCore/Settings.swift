@@ -10,6 +10,23 @@ public enum FollowUpBehavior: String, Codable, Sendable, CaseIterable {
     public var other: FollowUpBehavior { self == .steer ? .queue : .steer }
 }
 
+public enum FinishedNotifications: String, Codable, Sendable, CaseIterable {
+    case off, whenAway, on
+
+    public init(from decoder: Decoder) throws {
+        let single = try decoder.singleValueContainer()
+        if let on = try? single.decode(Bool.self) {
+            self = on ? .on : .off
+            return
+        }
+        let raw = try single.decode(String.self)
+        guard let value = Self(rawValue: raw) else {
+            throw DecodingError.dataCorruptedError(in: single, debugDescription: "Unknown FinishedNotifications value: \(raw)")
+        }
+        self = value
+    }
+}
+
 public struct Lockdown: Codable, Sendable, Equatable {
     public var kitten: String
     public var thread: String?
@@ -58,7 +75,7 @@ public struct Settings: Codable, Sendable, Equatable {
     public var talkKey: HoldKey
     public var dictateKey: HoldKey
     public var phone: Bool
-    public var notifyFinished: Bool
+    public var notifyFinished: FinishedNotifications
     public var doNotDisturb: Bool
     public var channelNotifications: [String: ChannelNotifications]
     public var textSize: TextSize
@@ -86,7 +103,7 @@ public struct Settings: Codable, Sendable, Equatable {
         talkKey: HoldKey = .rightOption,
         dictateKey: HoldKey = .fn,
         phone: Bool = false,
-        notifyFinished: Bool = false,
+        notifyFinished: FinishedNotifications = .off,
         doNotDisturb: Bool = false,
         channelNotifications: [String: ChannelNotifications] = [:],
         textSize: TextSize = .standard,
@@ -140,7 +157,7 @@ public struct Settings: Codable, Sendable, Equatable {
         talkKey = try saved.decodeIfPresent(HoldKey.self, forKey: .talkKey) ?? defaults.talkKey
         dictateKey = try saved.decodeIfPresent(HoldKey.self, forKey: .dictateKey) ?? defaults.dictateKey
         phone = try saved.decodeIfPresent(Bool.self, forKey: .phone) ?? defaults.phone
-        notifyFinished = try saved.decodeIfPresent(Bool.self, forKey: .notifyFinished) ?? defaults.notifyFinished
+        notifyFinished = try saved.decodeIfPresent(FinishedNotifications.self, forKey: .notifyFinished) ?? defaults.notifyFinished
         doNotDisturb = try saved.decodeIfPresent(Bool.self, forKey: .doNotDisturb) ?? defaults.doNotDisturb
         channelNotifications = try saved.decodeIfPresent([String: ChannelNotifications].self, forKey: .channelNotifications) ?? defaults.channelNotifications
         textSize = try saved.decodeIfPresent(TextSize.self, forKey: .textSize) ?? defaults.textSize

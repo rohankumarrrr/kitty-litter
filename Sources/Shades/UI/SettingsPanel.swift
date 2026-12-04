@@ -115,9 +115,7 @@ final class SettingsPanel: NSObject, NSWindowDelegate {
             ])]
         case .notifications:
             let quiet = toggle(CatWords.doNotDisturb, settings.doNotDisturb) { [weak self] _ in self?.onDoNotDisturb?() }
-            let finished = toggle(Self.finishedTitle, settings.notifyFinished) { [weak self] on in
-                self?.edit { $0.notifyFinished = on }
-            }
+            let finished = popup(Self.finishedChoices, settings.notifyFinished) { $0.notifyFinished = $1 }
             let channels = form.channels.map { channel in
                 let current = settings.notifications(for: channel.id.settingsKey)
                 let button = menuButton(Self.summary(current, phone: settings.phone)) { [weak self] anchor in
@@ -130,7 +128,7 @@ final class SettingsPanel: NSObject, NSWindowDelegate {
             return [
                 Group(rows: [
                     row(CatWords.doNotDisturb, note: "Nothing pops up until you turn it off. What came in waits in Activity.", quiet),
-                    row(Self.finishedTitle, note: "Anything that needs you always notifies.", finished),
+                    row(Self.finishedTitle, note: "Anything that needs you always notifies. When I'm away tells your phone about work you asked for.", finished),
                 ]),
                 Group(label: CatWords.kittensHeading, rows: channels),
             ]
@@ -165,6 +163,11 @@ final class SettingsPanel: NSObject, NSWindowDelegate {
     }
 
     private static let finishedTitle = "When a session finishes"
+    private static let finishedChoices: [(String, FinishedNotifications)] = [
+        ("Off", .off),
+        ("When I'm away", .whenAway),
+        ("On", .on),
+    ]
     private static let phoneTitle = "\(CatWords.appName) on my phone"
     private static let modes: [(String, RuntimeMode)] = RuntimeMode.allCases.map { (modeName($0), $0) }
     private static let keys: [(String, HoldKey)] = HoldKey.allCases.map { (CatWords.keyName($0), $0) }

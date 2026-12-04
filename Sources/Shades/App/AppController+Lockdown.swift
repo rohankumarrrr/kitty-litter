@@ -32,6 +32,7 @@ extension AppController {
     func lockdownChanged() {
         if settings.lockdown != nil {
             putAway()
+            dropDisallowedPhonePushes()
             catchingUp = false
         } else {
             catchingUp = !settings.doNotDisturb && !awayNow.isEmpty

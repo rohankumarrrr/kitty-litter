@@ -86,12 +86,17 @@ final class AppStage: CatStage {
         }
 
         channels.onClose = { [weak self] in self?.controller?.channelsClosed() }
+        channels.onBecomeFront = { [weak self] in
+            guard let self, self.isChannelsSeen else { return }
+            self.controller?.macSaw(self.channels.view.selection, keepingUnread: self.channels.view.keptUnread)
+        }
         channels.view.onOpenThread = { [weak self] id in self?.controller?.openThread(id) }
         channels.view.onCopy = { [weak self] text in self?.copyToPasteboard(text) }
         channels.view.onOpenLink = { NSWorkspace.shared.open($0) }
         channels.view.onAction = { [weak self] action in self?.controller?.messagesAction(action) }
         channels.view.onSeen = { [weak self] selection in
-            self?.controller?.messagesAction(.seen(selection, keepingUnread: self?.channels.view.keptUnread ?? []))
+            guard let self, self.isChannelsSeen else { return }
+            self.controller?.macSaw(selection, keepingUnread: self.channels.view.keptUnread)
         }
         channels.view.onShowOnPhone = { [weak self] id in self?.controller?.showOnPhonePressed(id) }
         channels.view.onAttach = { [weak self] composer, anchor in self?.showRecentFiles(for: composer, under: anchor) }
@@ -264,6 +269,9 @@ final class AppStage: CatStage {
 
     var isChannelsOpen: Bool { channels.isOpen }
     var isChannelsInFront: Bool { channels.isInFront }
+    var isChannelsSeen: Bool {
+        NeverInFront.isKept ? channels.isOpen : (isFrontmost && channels.window.isKeyWindow && channels.isInFront)
+    }
 
     func showChannels(_ book: ChannelBook, selecting selection: ChannelSelection?) {
         channels.show(book, centeredIn: cat.visibleFrame)
