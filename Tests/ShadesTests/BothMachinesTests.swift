@@ -313,4 +313,80 @@ final class BothMachinesTests: XCTestCase {
         let origin = await both.origin(of: "there")
         XCTAssertEqual(origin?.projectPath, steve.folder)
     }
+
+    func testCarryOnAndSwitchModelGoToTheThreadsOwnMachineAndNeverSendYourScreenToTheServer() async throws {
+        _ = await listed()
+        let carriedThere = try await both.carryOn(threadID: "there", after: "r1", text: "---\nCarry on.", on: .fallback)
+        let carriedHere = try await both.carryOn(threadID: "here", after: "r2", text: "---\nCarry on.", on: .fallback)
+        XCTAssertTrue(carriedThere)
+        XCTAssertTrue(carriedHere)
+        XCTAssertEqual(server.carriedOn, [.init(threadID: "there", run: "r1", model: .fallback)])
+        XCTAssertEqual(mac.carriedOn, [.init(threadID: "here", run: "r2", model: .fallback)])
+
+        let screen = "---\n" + Prompts.forwarded(words: "carry on", snapshot: ScreenBoundaryTests.screen, screenshotPath: nil, screenLeftOut: false)
+        do {
+            _ = try await both.carryOn(threadID: "there", after: "r3", text: screen, on: .fallback)
+            XCTFail("screen text reached server carryOn")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, CatWords.screenStaysOnThisMac)
+        }
+        XCTAssertEqual(server.carriedOn.count, 1)
+
+        let switchedThere = try await both.switchModel(of: "there", to: .model(.fallback))
+        let switchedHere = try await both.switchModel(of: "here", to: .model(.frontier))
+        XCTAssertTrue(switchedThere)
+        XCTAssertTrue(switchedHere)
+        XCTAssertEqual(server.switched, ["there": .model(.fallback)])
+        XCTAssertEqual(mac.switched, ["here": .model(.frontier)])
+
+        server.carryOnError = URLError(.cannotConnectToHost)
+        do {
+            _ = try await both.carryOn(threadID: "there", after: "r4", text: "---\nCarry on.", on: .fallback)
+            XCTFail("unreachable server did not throw")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, CatWords.serverOutOfReach)
+        }
+        XCTAssertEqual(mac.carriedOn.count, 1)
+    }
+
+    func testListedThreadsReadsTheThreadsOwnMachineAndScheduledTasksCombinesBothMachines() async {
+        _ = await listed()
+        mac.listed = [thread("here", at: steve.folder)]
+        server.listed = [thread("there", at: "/home/someone/kittens/steve")]
+        let serverList = await both.listedThreads(for: "there")
+        let macList = await both.listedThreads(for: "here")
+        XCTAssertEqual(serverList?.map(\.id), ["there"])
+        XCTAssertEqual(macList?.map(\.id), ["here"])
+
+        let macTask = ScheduledTask(title: "Mac routine", projectID: "mac-steve", runsAtSetTime: false, threadID: "here")
+        let serverTask = ScheduledTask(title: "Server routine", projectID: "server-steve", runsAtSetTime: false, threadID: "there")
+        mac.scheduled = [macTask]
+        server.neverGivesItsSchedules = true
+        let withoutWaiting = await both.scheduledTasks()
+        XCTAssertEqual(withoutWaiting, [macTask])
+        XCTAssertFalse(both.hasServerScheduledTasks)
+
+        let answering = FakeBackend()
+        answering.scheduled = [serverTask]
+        let together = BothMachines(mac: mac, server: answering)
+        _ = await together.scheduledTasks()
+        await until { together.hasServerScheduledTasks }
+        let combined = await together.scheduledTasks()
+        var taggedServerTask = serverTask
+        taggedServerTask.machine = .server
+        XCTAssertEqual(combined, [macTask, taggedServerTask])
+
+        answering.scheduled = nil
+        _ = await together.scheduledTasks()
+        let keptCached = await together.scheduledTasks()
+        XCTAssertEqual(keptCached, [macTask, taggedServerTask])
+    }
+
+    func testRememberOnServerRoutesCommandsBeforeAnyThreadListArrives() async throws {
+        both.rememberOnServer(["settled-on-server"])
+        let switched = try await both.switchModel(of: "settled-on-server", to: .model(.frontier))
+        XCTAssertTrue(switched)
+        XCTAssertEqual(server.switched["settled-on-server"], .model(.frontier))
+        XCTAssertNil(mac.switched["settled-on-server"])
+    }
 }

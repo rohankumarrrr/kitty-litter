@@ -526,6 +526,9 @@ final class PressPhoneTests: XCTestCase {
         try await open(at: threadKey)
         phone.picks = [try picture()]
         try await phone.tap("#attach")
+        try await sheetReady("attachsheet")
+        try await phone.tap("#attachmedia")
+        try await sheetClosed("attachsheet")
         try await phone.until("the photo is attached") { try await phone.read("document.querySelectorAll('.attachment:not(.going)').length") as? Int == 1 }
         XCTAssertEqual(phone.panels, 1)
         XCTAssertEqual(phone.uploads.map(\.type), ["image/jpeg"], "made smaller here first")
@@ -534,11 +537,17 @@ final class PressPhoneTests: XCTestCase {
         try await phone.until("✕ takes it off") { try await phone.read("document.querySelectorAll('.attachment').length") as? Int == 0 }
 
         try await phone.press(.returnKey, on: "#attach")
+        try await sheetReady("attachsheet")
+        try await phone.press(.returnKey, on: "#attachmedia")
+        try await sheetClosed("attachsheet")
         try await phone.until("Return attaches one too") { try await phone.read("document.querySelectorAll('.attachment:not(.going)').length") as? Int == 1 }
         XCTAssertEqual(phone.panels, 2)
         try await phone.press(.returnKey, on: ".attachment button")
         try await phone.until("Return on ✕ takes it off") { try await phone.read("document.querySelectorAll('.attachment').length") as? Int == 0 }
         try await phone.tap("#attach")
+        try await sheetReady("attachsheet")
+        try await phone.tap("#attachmedia")
+        try await sheetClosed("attachsheet")
         try await phone.until("and on again") { try await phone.read("document.querySelectorAll('.attachment:not(.going)').length") as? Int == 1 }
         try await phone.tap("#send")
         guard case .send(_, _, _, _, let files, _)? = try await did("send") else { return XCTFail("not a reply") }
@@ -550,6 +559,9 @@ final class PressPhoneTests: XCTestCase {
         phone.holdingUploads = true
         phone.picks = [try picture()]
         try await phone.tap("#attach")
+        try await sheetReady("attachsheet")
+        try await phone.tap("#attachmedia")
+        try await sheetClosed("attachsheet")
         try await phone.until("its chip shows while it's still going up") { try await phone.read("document.querySelectorAll('.attachment.going img').length") as? Int == 1 }
         try await expect("/^(\\d+%|Sending…)$/.test(document.querySelector('.attachment.going .state').textContent)", true, "saying how far it's got")
         try await expect("$('send').disabled", true, "with nothing to send until it's up")
@@ -565,6 +577,9 @@ final class PressPhoneTests: XCTestCase {
         phone.holdingUploads = true
         phone.picks = [try picture(named: "A photo with a very long name from a camera roll somewhere.png")]
         try await phone.tap("#attach")
+        try await sheetReady("attachsheet")
+        try await phone.tap("#attachmedia")
+        try await sheetClosed("attachsheet")
         try await phone.until("its chip shows while it's going up") { try await phone.read("document.querySelectorAll('.attachment.going .state').length") as? Int == 1 }
         try await expect("(() => { const state = document.querySelector('.attachment .state'); return state.scrollWidth <= state.clientWidth })()", true, "how far it's got reads whole")
         try await expect("(() => { const name = document.querySelector('.attachment .name'); return name.scrollWidth > name.clientWidth })()", true, "and the name is what's cut")
@@ -597,6 +612,9 @@ final class PressPhoneTests: XCTestCase {
         phone.holdingUploads = true
         phone.picks = [try picture()]
         try await phone.tap("#attach")
+        try await sheetReady("attachsheet")
+        try await phone.tap("#attachmedia")
+        try await sheetClosed("attachsheet")
         try await phone.until("its chip shows") { try await phone.read("document.querySelectorAll('.attachment.going').length") as? Int == 1 }
         try await phone.until("it's going up") { phone.uploads.count == 1 }
         try await phone.tap(".attachment.going button")
@@ -1486,6 +1504,9 @@ final class PressPhoneTests: XCTestCase {
 
         phone.picks = [try picture(named: "A very wide screenshot file name that should clip cleanly inside the chip.png")]
         try await phone.tap("#attach")
+        try await sheetReady("attachsheet")
+        try await phone.tap("#attachmedia")
+        try await sheetClosed("attachsheet")
         try await phone.until("attachment chip shown") { try await phone.read("document.querySelectorAll('.attachment:not(.going)').length") as? Int == 1 }
         let chipW = try await phone.read("Math.round(document.querySelector('.attachment').getBoundingClientRect().width)") as? Int ?? 999
         XCTAssertLessThanOrEqual(chipW, 208, "attachment chips cap at 208px")
@@ -1900,6 +1921,185 @@ final class PressPhoneTests: XCTestCase {
             try await phone.read("$('banner').textContent") as? String == "Allow microphone access in Safari Settings to speak here."
         }
         try await expect("$('voicerow').hidden && !$('tools').hidden", true)
+    }
+
+    func testAttachSheetPicksPhotosVideosAndFilesWithLimitsAndDistinctChips() async throws {
+        try await open(at: threadKey)
+        try await expect("$('attach').getAttribute('aria-label')", "Attach photos, videos, or files")
+
+        let inputs = try await phone.read("""
+            (() => ({
+              media: { accept: $('pickmedia').getAttribute('accept'), multiple: $('pickmedia').multiple, capture: $('pickmedia').hasAttribute('capture') },
+              camera: { accept: $('pickcamera').getAttribute('accept'), multiple: $('pickcamera').multiple, capture: $('pickcamera').hasAttribute('capture') },
+              files: { hasAccept: $('pickfiles').hasAttribute('accept'), multiple: $('pickfiles').multiple, capture: $('pickfiles').hasAttribute('capture') },
+            }))()
+            """) as? [String: [String: Any]]
+        XCTAssertEqual(inputs?["media"]?["accept"] as? String, "image/*,video/*")
+        XCTAssertEqual(inputs?["media"]?["multiple"] as? Bool, true)
+        XCTAssertEqual(inputs?["media"]?["capture"] as? Bool, false)
+        XCTAssertEqual(inputs?["camera"]?["accept"] as? String, "image/*,video/*")
+        XCTAssertEqual(inputs?["camera"]?["capture"] as? Bool, true)
+        XCTAssertEqual(inputs?["files"]?["hasAccept"] as? Bool, false)
+        XCTAssertEqual(inputs?["files"]?["multiple"] as? Bool, true)
+
+        try await phone.tap("#attach")
+        try await sheetReady("attachsheet")
+        let sheet = try await phone.read("""
+            (() => {
+              const s = $('attachsheet');
+              const cs = getComputedStyle(s);
+              const titles = [...s.querySelectorAll('.attach-title')].map((n) => n.textContent);
+              const heights = [...s.querySelectorAll('.attach-row')].map((n) => Math.round(n.getBoundingClientRect().height));
+              return {
+                radius: cs.borderRadius,
+                hasGrab: Boolean(s.querySelector('.grab')),
+                htmlOverflow: getComputedStyle(document.documentElement).overflow,
+                titles,
+                heights,
+              };
+            })()
+            """) as? [String: Any]
+        XCTAssertEqual(sheet?["radius"] as? String, "24px 24px 0px 0px")
+        XCTAssertEqual(sheet?["hasGrab"] as? Bool, true)
+        XCTAssertEqual(sheet?["htmlOverflow"] as? String, "hidden")
+        XCTAssertEqual(sheet?["titles"] as? [String], ["Photos & Videos", "Take Photo or Video", "Choose Files"])
+        for height in (sheet?["heights"] as? [Int] ?? []) {
+            XCTAssertGreaterThanOrEqual(height, 48, "each attach sheet row is at least 48px tall")
+        }
+
+        try await phone.tap("#attachsheet", at: CGPoint(x: Phone.size.width / 2, y: 40))
+        try await sheetClosed("attachsheet")
+
+        try await phone.tap("#attach")
+        try await sheetReady("attachsheet")
+        try await phone.run("""
+            const s = $('attachsheet');
+            const grab = s.querySelector('.grab');
+            const h = s.getBoundingClientRect().height;
+            grab.dispatchEvent(new PointerEvent('pointerdown', { clientY: 200, pointerId: 1, bubbles: true }));
+            grab.dispatchEvent(new PointerEvent('pointermove', { clientY: 200 + h * 0.6, pointerId: 1, bubbles: true }));
+            grab.dispatchEvent(new PointerEvent('pointerup', { clientY: 200 + h * 0.6, pointerId: 1, bubbles: true }));
+            """)
+        try await sheetClosed("attachsheet")
+
+        try await phone.run("""
+            window.__clickedInputs = [];
+            for (const id of ['pickmedia', 'pickcamera', 'pickfiles']) {
+              const orig = $(id).click.bind($(id));
+              $(id).click = () => {
+                window.__clickedInputs.push({ id, openAtClick: $('attachsheet').open });
+                return orig();
+              };
+            }
+            """)
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("PressPhoneAttach-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let photoURL = try picture(named: "shot.png")
+        let videoURL = folder.appendingPathComponent("demo.mp4")
+        try Data("fake-mp4-video-payload".utf8).write(to: videoURL)
+        let pdfURL = folder.appendingPathComponent("spec.pdf")
+        try Data("%PDF-1.4\nhello".utf8).write(to: pdfURL)
+        let textURL = folder.appendingPathComponent("notes.txt")
+        try Data("plain text note".utf8).write(to: textURL)
+
+        phone.picks = [photoURL]
+        try await phone.tap("#attach")
+        try await sheetReady("attachsheet")
+        try await phone.tap("#attachmedia")
+        try await sheetClosed("attachsheet")
+        try await phone.until("photo uploaded") { try await phone.read("document.querySelectorAll('.attachment:not(.going)').length") as? Int == 1 }
+
+        phone.picks = [videoURL]
+        try await phone.tap("#attach")
+        try await sheetReady("attachsheet")
+        try await phone.tap("#attachcamera")
+        try await sheetClosed("attachsheet")
+        try await phone.until("video uploaded") { try await phone.read("document.querySelectorAll('.attachment:not(.going)').length") as? Int == 2 }
+
+        phone.picks = [pdfURL, textURL]
+        try await phone.tap("#attach")
+        try await sheetReady("attachsheet")
+        try await phone.tap("#attachfiles")
+        try await sheetClosed("attachsheet")
+        try await phone.until("pdf and text uploaded") { try await phone.read("document.querySelectorAll('.attachment:not(.going)').length") as? Int == 4 }
+
+        let clicked = try await phone.read("window.__clickedInputs") as? [[String: Any]]
+        XCTAssertEqual(clicked?.compactMap { $0["id"] as? String }, ["pickmedia", "pickcamera", "pickfiles"])
+        XCTAssertEqual(clicked?.compactMap { $0["openAtClick"] as? Bool }, [true, true, true], "input.click() fires synchronously before the sheet closes")
+
+        let chips = try await phone.read("""
+            [...document.querySelectorAll('.attachment')].map((chip) => ({
+              kind: chip.dataset.kind,
+              name: chip.querySelector('.name').textContent,
+              meta: chip.querySelector('.attachment-meta') ? chip.querySelector('.attachment-meta').textContent : '',
+              hasImg: Boolean(chip.querySelector('img')),
+              hasVideoTile: Boolean(chip.querySelector('.attachment-tile.video, .attachment-play')),
+              hasFileTile: Boolean(chip.querySelector('.attachment-tile:not(.video)')),
+            }))
+            """) as? [[String: Any]]
+        XCTAssertEqual(chips?.count, 4)
+        XCTAssertEqual(chips?[0]["kind"] as? String, "image")
+        XCTAssertEqual(chips?[0]["name"] as? String, "shot.jpg")
+        XCTAssertEqual(chips?[0]["hasImg"] as? Bool, true)
+        XCTAssertEqual(chips?[1]["kind"] as? String, "video")
+        XCTAssertEqual(chips?[1]["name"] as? String, "demo.mp4")
+        XCTAssertEqual(chips?[1]["hasVideoTile"] as? Bool, true)
+        XCTAssertTrue((chips?[1]["meta"] as? String)?.hasPrefix("MP4") == true)
+        XCTAssertEqual(chips?[2]["kind"] as? String, "pdf")
+        XCTAssertEqual(chips?[2]["name"] as? String, "spec.pdf")
+        XCTAssertEqual(chips?[2]["hasFileTile"] as? Bool, true)
+        XCTAssertEqual(chips?[3]["kind"] as? String, "doc")
+        XCTAssertEqual(chips?[3]["name"] as? String, "notes.txt")
+        XCTAssertEqual(chips?[3]["hasFileTile"] as? Bool, true)
+        XCTAssertEqual(phone.uploads.map(\.name), ["shot.jpg", "demo.mp4", "spec.pdf", "notes.txt"])
+        XCTAssertEqual(phone.uploads[1].body, Data("fake-mp4-video-payload".utf8), "videos upload without shrinking")
+
+        try await phone.run("""
+            const empty = new File([], 'empty.txt', { type: 'text/plain' });
+            await attach([empty]);
+            """)
+        try await expect("$('banner').textContent", "That file is empty.")
+        XCTAssertEqual(phone.uploads.count, 4)
+
+        try await phone.run("""
+            const huge = new File(['x'], 'huge.mp4', { type: 'video/mp4' });
+            Object.defineProperty(huge, 'size', { value: 50 * 1024 * 1024 + 1 });
+            await attach([huge]);
+            """)
+        try await expect("$('banner').textContent", "Files can be up to 50 MB.")
+        XCTAssertEqual(phone.uploads.count, 4)
+
+        try await phone.run("""
+            const hugeImg = new File(['not-a-bitmap'], 'huge.custom', { type: 'image/x-custom' });
+            Object.defineProperty(hugeImg, 'size', { value: 10 * 1024 * 1024 + 1 });
+            await attach([hugeImg]);
+            """)
+        try await expect("$('banner').textContent", "Images can be up to 10 MB.")
+        XCTAssertEqual(phone.uploads.count, 4)
+
+        try await phone.run("""
+            const fallbackImg = new File(['raw-image-bytes'], 'diagram.custom', { type: 'image/x-custom' });
+            await attach([fallbackImg]);
+            """)
+        try await phone.until("uncommon image falls back to original file") { self.phone.uploads.count == 5 }
+        XCTAssertEqual(phone.uploads.last?.name, "diagram.custom")
+
+        try await phone.run("""
+            const pasted = new File(['let x = 1'], 'snippet.swift', { type: 'text/plain' });
+            const event = new Event('paste', { bubbles: true, cancelable: true });
+            Object.defineProperty(event, 'clipboardData', { value: { files: [pasted] } });
+            $('words').dispatchEvent(event);
+            """)
+        try await phone.until("pasted code file uploads") { self.phone.uploads.count == 6 }
+        XCTAssertEqual(phone.uploads.last?.name, "snippet.swift")
+        try await expect("document.querySelectorAll('.attachment[data-kind=code]').length", 1)
+
+        try await phone.tap("#send")
+        guard case .send(_, _, _, _, let sentFiles, _)? = try await did("send") else { return XCTFail("not a reply") }
+        XCTAssertEqual(sentFiles.count, 6)
+        try await phone.until("attachments clear on send") { try await phone.read("document.querySelectorAll('.attachment').length") as? Int == 0 }
     }
 }
 

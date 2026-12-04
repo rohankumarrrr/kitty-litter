@@ -14,6 +14,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
     private let lock = NSLock()
     private var scratchProjectID: String?
     private var catalog = T3ThreadList()
+    private var learnedEffortOptionIDs: [String: String] = [:]
 
     public static var defaultHome: URL { T3Auth.defaultHome }
     public static let openInT3: @Sendable (URL) async throws -> Void = { _ = try await NSWorkspace.shared.open($0, configuration: NSWorkspace.OpenConfiguration()) }
@@ -95,20 +96,36 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
             let threadID = Self.newID()
             let messageID = Self.newID()
             let title = Self.title(for: prompt)
-            let launch = T3Wire.LaunchThread(
-                commandId: Self.newID(),
-                threadId: threadID,
-                projectId: try await projectID(for: prompt),
-                title: title,
-                generateTitle: prompt.title == nil,
-                modelSelection: T3Wire.ModelSelection(prompt.model),
-                runtimeMode: prompt.runtimeMode.rawValue,
-                initialMessage: .init(messageId: messageID, text: prompt.text, attachments: attachments)
-            )
+            let projectID = try await projectID(for: prompt)
+            let chosen = await selection(for: prompt.model)
+            func makeLaunch(commandID: String, selection: T3Wire.ModelSelection) -> T3Wire.LaunchThread {
+                T3Wire.LaunchThread(
+                    commandId: commandID,
+                    threadId: threadID,
+                    projectId: projectID,
+                    title: title,
+                    generateTitle: prompt.title == nil,
+                    modelSelection: selection,
+                    runtimeMode: prompt.runtimeMode.rawValue,
+                    initialMessage: .init(messageId: messageID, text: prompt.text, attachments: attachments)
+                )
+            }
 
             let result: T3Wire.LaunchResult
             do {
-                result = try await socket.call(T3Wire.Method.launchThread, launch)
+                result = try await socket.call(T3Wire.Method.launchThread, makeLaunch(commandID: Self.newID(), selection: chosen))
+            } catch T3Error.rejected(let reason) {
+                if let retry = retrySelection(after: reason, for: prompt.model, sent: chosen) {
+                    do {
+                        result = try await socket.call(T3Wire.Method.launchThread, makeLaunch(commandID: Self.newID(), selection: retry))
+                    } catch {
+                        if prompt.projectID == nil { lock.withLock { scratchProjectID = nil } }
+                        throw error
+                    }
+                } else {
+                    if prompt.projectID == nil { lock.withLock { scratchProjectID = nil } }
+                    throw T3Error.rejected(reason)
+                }
             } catch {
                 if prompt.projectID == nil { lock.withLock { scratchProjectID = nil } }
                 throw error
@@ -130,7 +147,8 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
             await send(
                 prompt.text,
                 attachments: attachments,
-                model: T3Wire.ModelSelection(prompt.model),
+                choice: prompt.model,
+                model: await selection(for: prompt.model),
                 title: prompt.title ?? "",
                 to: threadID,
                 continuation: continuation
@@ -143,7 +161,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
             try await connect()
             let uploaded = try await upload(attachments)
             continuation.yield(.started(threadID: threadID))
-            await send(text, attachments: uploaded, model: nil, title: "", to: threadID, steers: behavior == .steer, continuation: continuation)
+            await send(text, attachments: uploaded, choice: nil, model: nil, title: "", to: threadID, steers: behavior == .steer, continuation: continuation)
         }
     }
 
@@ -163,17 +181,33 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
     // Outside the repo: T3 takes a message that carries on a run only while that run is the thread's last, and one command ID only once.
     public func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice?) async throws -> Bool {
         try await connect()
-        let message = T3Wire.DispatchMessage(
-            commandId: model == nil ? T3Wire.resumeID(after: run) : T3Wire.carryOnID(after: run),
-            threadId: threadID,
-            messageId: T3Wire.carryOnID(after: run),
-            text: text,
-            attachments: model == nil ? [] : (try? await upload(await pictures(sentIn: run, of: threadID))) ?? [],
-            modelSelection: model.map(T3Wire.ModelSelection.init),
-            manualContinuationOfRunId: run,
-            createdBy: "agent"
-        )
-        return try await isTaken(message)
+        let uploaded = model == nil ? [] : (try? await upload(await pictures(sentIn: run, of: threadID))) ?? []
+        let chosen: T3Wire.ModelSelection?
+        if let model { chosen = await selection(for: model) } else { chosen = nil }
+        let baseCommandID = model == nil ? T3Wire.resumeID(after: run) : T3Wire.carryOnID(after: run)
+        let learned = model.flatMap { provider in lock.withLock { learnedEffortOptionIDs[provider.provider] } }
+        let initialCommandID = learned.map { "\(baseCommandID):\($0)" } ?? baseCommandID
+        func makeMessage(commandID: String, selection: T3Wire.ModelSelection?) -> T3Wire.DispatchMessage {
+            T3Wire.DispatchMessage(
+                commandId: commandID,
+                threadId: threadID,
+                messageId: T3Wire.carryOnID(after: run),
+                text: text,
+                attachments: uploaded,
+                modelSelection: selection,
+                manualContinuationOfRunId: run,
+                createdBy: "agent"
+            )
+        }
+        do {
+            let _: T3Wire.DispatchResult = try await socket.call(T3Wire.Method.dispatchCommand, makeMessage(commandID: initialCommandID, selection: chosen))
+            return true
+        } catch T3Error.rejected(let reason) {
+            guard let retry = retrySelection(after: reason, for: model, sent: chosen),
+                  let supported = retry.options?.first?.id
+            else { return false }
+            return try await isTaken(makeMessage(commandID: "\(baseCommandID):\(supported)", selection: retry))
+        }
     }
 
     // Outside the repo: T3 hands a thread's words to the next provider, but never the pictures that came with them.
@@ -187,14 +221,52 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         return pictures
     }
 
-    public func switchModel(of threadID: String, to usual: UsualModel) async throws -> Bool {
+    public func switchModel(of threadID: String, to usual: UsualModel, whileStillAt expected: ExpectedRun = .any) async throws -> Bool {
         let thread = try await idleThread(threadID)
-        let selection: T3Wire.ModelSelection? = switch usual {
-        case .theOneOf(let run): thread?.runs.compactMap(\.value).first { $0.id == run }?.modelSelection?.value
-        case .model(let model): thread.map { _ in T3Wire.ModelSelection(model) }
+        if case .run(let expectedRun) = expected, thread?.latestRunID != expectedRun {
+            return false
+        }
+        let selection: T3Wire.ModelSelection?
+        switch usual {
+        case .theOneOf(let run):
+            selection = thread?.runs.compactMap(\.value).first { $0.id == run }?.modelSelection?.value
+        case .model(let model):
+            selection = thread == nil ? nil : await self.selection(for: model)
         }
         guard let selection else { return false }
-        return try await isTaken(T3Wire.SwitchModel(commandId: Self.newID(), threadId: threadID, modelSelection: selection))
+        do {
+            let _: T3Wire.DispatchResult = try await socket.call(
+                T3Wire.Method.dispatchCommand,
+                T3Wire.SwitchModel(commandId: Self.newID(), threadId: threadID, modelSelection: selection)
+            )
+            return true
+        } catch T3Error.rejected(let reason) {
+            guard case .model(let model) = usual,
+                  let retry = retrySelection(after: reason, for: model, sent: selection)
+            else { return false }
+            return try await isTaken(T3Wire.SwitchModel(commandId: Self.newID(), threadId: threadID, modelSelection: retry))
+        }
+    }
+
+    private func retrySelection(after rejection: String, for choice: ModelChoice?, sent: T3Wire.ModelSelection?) -> T3Wire.ModelSelection? {
+        guard let choice,
+              let supported = T3Wire.ModelSelection.supportedEffortOptionID(in: rejection),
+              sent?.options?.first?.id != supported
+        else { return nil }
+        lock.withLock { learnedEffortOptionIDs[choice.provider] = supported }
+        return T3Wire.ModelSelection(choice, effortOptionID: supported)
+    }
+
+    private func selection(for choice: ModelChoice) async -> T3Wire.ModelSelection {
+        T3Wire.ModelSelection(choice, effortOptionID: await effortOptionID(for: choice.provider))
+    }
+
+    private func effortOptionID(for provider: String) async -> String {
+        if let learned = lock.withLock({ learnedEffortOptionIDs[provider] }) { return learned }
+        if provider == "antigravity", let id = await auth.antigravityEffortOptionID { return id }
+        if let observed = await hub.effortOptionID(for: provider) { return observed }
+        if let listed = lock.withLock({ catalog.effortOptionID(for: provider) }) { return listed }
+        return T3Wire.ModelSelection.defaultEffortOptionID(for: provider)
     }
 
     public func setMode(_ mode: RuntimeMode, of threadID: String, from expected: RuntimeMode) async throws -> Bool {
@@ -224,6 +296,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
     private func send(
         _ text: String,
         attachments: [T3Wire.ChatAttachment],
+        choice: ModelChoice?,
         model: T3Wire.ModelSelection?,
         title: String,
         to threadID: String,
@@ -245,12 +318,21 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         queued.deliveryIntent = nil
         let tracker = TurnProgress(T3TurnTracker(threadID: threadID, messageID: messageID, threadTitle: title))
 
-        await follow(threadID: threadID, afterSequence: nil, tracker: tracker, continuation: continuation) { [socket, queued] in
+        await follow(threadID: threadID, afterSequence: nil, tracker: tracker, continuation: continuation) { [self, socket, queued] in
             do {
                 let _: T3Wire.DispatchResult = try await socket.call(T3Wire.Method.dispatchCommand, message)
-            } catch T3Error.rejected where steers {
-                // Outside the repo: T3 won't steer a run that's still starting or already stopping.
-                let _: T3Wire.DispatchResult = try await socket.call(T3Wire.Method.dispatchCommand, queued)
+            } catch T3Error.rejected(let reason) {
+                if let retry = retrySelection(after: reason, for: choice, sent: model) {
+                    var updated = message
+                    updated.commandId = Self.newID()
+                    updated.modelSelection = retry
+                    let _: T3Wire.DispatchResult = try await socket.call(T3Wire.Method.dispatchCommand, updated)
+                } else if steers {
+                    // Outside the repo: T3 won't steer a run that's still starting or already stopping.
+                    let _: T3Wire.DispatchResult = try await socket.call(T3Wire.Method.dispatchCommand, queued)
+                } else {
+                    throw T3Error.rejected(reason)
+                }
             }
         }
     }

@@ -25,6 +25,8 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
     private var onServer: Set<String> = []
     private var everyThreadThere: [AgentThread] = []
     private var isAskingTheServer = false
+    private var scheduledTasksThere: [ScheduledTask]?
+    private var isAskingTheServerForSchedules = false
     private var pathsHere: [String: String] = [:]
     private var repositoriesThere: [String: String] = [:]
 
@@ -156,6 +158,18 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
 
     func connect() async throws { try await mac.connect() }
 
+    func connect(for threadID: String) async throws {
+        try await onTheServer(threadID) { try await $0.connect() }
+    }
+
+    func rememberOnServer(_ threadIDs: Set<String>) {
+        lock.withLock { onServer.formUnion(threadIDs) }
+    }
+
+    var hasServerScheduledTasks: Bool {
+        lock.withLock { scheduledTasksThere != nil }
+    }
+
     func start(_ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> { mac.start(prompt) }
 
     func start(_ prompt: ServerPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> {
@@ -196,13 +210,12 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
     }
 
     func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice?) async throws -> Bool {
-        guard !isOnServer(threadID) else { return false }
-        return try await mac.carryOn(threadID: threadID, after: run, text: text, on: model)
+        guard !isOnServer(threadID) || mayGo(to: threadID, text: text, attachments: []) else { throw ScreenStaysOnThisMac() }
+        return try await onTheServer(threadID) { try await $0.carryOn(threadID: threadID, after: run, text: text, on: model) }
     }
 
-    func switchModel(of threadID: String, to usual: UsualModel) async throws -> Bool {
-        guard !isOnServer(threadID) else { return false }
-        return try await mac.switchModel(of: threadID, to: usual)
+    func switchModel(of threadID: String, to usual: UsualModel, whileStillAt expected: ExpectedRun) async throws -> Bool {
+        try await onTheServer(threadID) { try await $0.switchModel(of: threadID, to: usual, whileStillAt: expected) }
     }
 
     func setMode(_ mode: RuntimeMode, of threadID: String, from expected: RuntimeMode) async throws -> Bool {
@@ -237,6 +250,10 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
         askTheServerForEveryThread()
         guard let here = await mac.allThreads() else { return nil }
         return here + lock.withLock { everyThreadThere }
+    }
+
+    func listedThreads(for threadID: String) async -> [AgentThread]? {
+        await home(of: threadID).allThreads()
     }
 
     private func askTheServerForEveryThread() {
@@ -325,7 +342,35 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
 
     func addProject(atPath path: String, title: String) async throws -> String { try await mac.addProject(atPath: path, title: title) }
 
-    func scheduledTasks() async -> [ScheduledTask]? { await mac.scheduledTasks() }
+    func scheduledTasks() async -> [ScheduledTask]? {
+        askTheServerForScheduledTasks()
+        let here = await mac.scheduledTasks()
+        let there = lock.withLock { scheduledTasksThere }
+        guard here != nil || there != nil else { return nil }
+        return (here ?? []) + (there ?? [])
+    }
+
+    private func askTheServerForScheduledTasks() {
+        let isFirst = lock.withLock { () -> Bool in
+            defer { isAskingTheServerForSchedules = true }
+            return !isAskingTheServerForSchedules
+        }
+        guard isFirst else { return }
+        Task { [weak self, server] in
+            let asked = await server.scheduledTasks()
+            guard let self else { return }
+            self.lock.withLock {
+                if let asked {
+                    self.scheduledTasksThere = asked.map {
+                        var task = $0
+                        task.machine = .server
+                        return task
+                    }
+                }
+                self.isAskingTheServerForSchedules = false
+            }
+        }
+    }
 }
 
 private final class Lists: @unchecked Sendable {

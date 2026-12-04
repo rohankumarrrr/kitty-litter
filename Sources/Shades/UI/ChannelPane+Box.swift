@@ -302,7 +302,6 @@ extension ChannelPane {
             }
         }
         var target: MessageTarget?
-        var also: String?
         if let book {
             switch role {
             case .place:
@@ -343,15 +342,12 @@ extension ChannelPane {
         var replyToName = ""
         if case .thread(let id, _, _)? = target, let home = book?.home(ofThread: id) {
             replyToName = book?.name(of: home) ?? ""
-            if home != .shades {
-                also = book.map { CatWords.alsoSendTo($0.name(of: home)) }
-            }
         }
         var label: String?
         if case .question(let question)? = target, let part = part(of: question) { label = CatWords.answering(part.part.text) }
         if held != nil { label = CatWords.heldDraft }
         composer.isHeld = held != nil
-        composer.show(target, label: label, alsoSendTo: also, mentionable: book?.mentionable ?? [], replyToName: replyToName)
+        composer.show(target, label: label, alsoSendTo: nil, mentionable: book?.mentionable ?? [], replyToName: replyToName)
         if wasStarting, let newTarget = composer.target, let book, let currentBox = box(of: selection, in: book) {
             if case .starting = newTarget {} else if composer.textView.string.contains(where: { !$0.isWhitespace }) {
                 persistDraft(text: composer.textView.string, target: newTarget, for: currentBox, flush: true)

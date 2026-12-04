@@ -295,7 +295,7 @@ final class MessagesShortcutsTests: XCTestCase {
         let view = window.view
         view.select(.channel(.of(steve)))
         XCTAssertTrue(view.perform(.compose))
-        XCTAssertTrue(window.window.firstResponder === view.pane.composer.textView)
+        XCTAssertTrue(window.window.firstResponder === view.kittenPage.composer.textView)
         view.select(.thread("s1", in: .threads))
         XCTAssertTrue(view.perform(.compose))
         XCTAssertTrue(window.window.firstResponder === view.threadPane.composer.textView, "Threads has no box, so the thread's")
@@ -412,7 +412,7 @@ extension MessagesShortcutsTests {
         var sent: [MessagesAction] = []
         view.onAction = { sent.append($0) }
         view.select(.channel(.shades))
-        let composer = view.pane.composer
+        let composer = view.kittenPage.composer
         composer.textView.string = "What's on my calendar?"
         view.perform(.place(4))
         XCTAssertEqual(view.selection, .channel(.of(steve)))
@@ -454,17 +454,14 @@ extension MessagesShortcutsTests {
         view.onAction = { sent.append($0) }
         view.select(.thread("s3", in: .channel(.of(steve))))
         let composer = view.threadPane.composer
-        composer.alsoSend.toggle()
-        XCTAssertTrue(composer.alsoSends)
-        view.perform(.previousThread)
-        XCTAssertFalse(composer.alsoSends, "the thread above is another thread")
+        XCTAssertTrue(composer.alsoSend.isHidden)
+        XCTAssertFalse(composer.alsoSends)
 
-        view.perform(.nextThread)
-        composer.alsoSend.toggle()
         view.perform(.place(5))
         view.perform(.nextThread)
         XCTAssertEqual(view.selection, .thread("p1", in: .channel(.of(pepper))))
-        XCTAssertFalse(composer.alsoSends, "and so is one in another channel")
+        XCTAssertTrue(composer.alsoSend.isHidden)
+        XCTAssertFalse(composer.alsoSends)
         composer.send("Pay the rent")
         XCTAssertEqual(sent, [.send("Pay the rent", to: .thread(id: "p1", title: "Budget"), shownIn: .of(pepper), alsoSent: false)])
     }

@@ -301,6 +301,7 @@ final class PhoneLink {
 
     private func keep(_ request: PhoneServer.Request) -> PhoneServer.Response {
         guard request.headers["x-shades"] == "1", !request.body.isEmpty else { return .status(400) }
+        guard request.body.count <= AgentAttachment.maxFileBytes else { return .status(413) }
         let named = request.headers["x-name"]?.removingPercentEncoding?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let name = named.isEmpty ? CatWords.aFile : String(named.prefix(120))
         files = files.filter { now().timeIntervalSince($0.value.at) < Self.fileMinutes * 60 }

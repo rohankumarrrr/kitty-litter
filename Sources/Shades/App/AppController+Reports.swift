@@ -87,18 +87,20 @@ extension AppController {
         if !firstRead, heardBy != .you { return .dealtWith }
         inbox.passUp(current.id, nil)
 
-        let link = report.flatMap(ReportDigest.linkedThreadID(in:)).flatMap { $0 == current.id || inbox.sentToServer.cameHere(current.id, from: $0) ? nil : $0 }
+        let links = report.map(ReportDigest.linkedThreadIDs(in:))?.filter { $0 != current.id && !inbox.sentToServer.cameHere(current.id, from: $0) } ?? []
+        let link = links.count == 1 ? links[0] : nil
         if toInbox {
             await file(report, of: current, failed: failed, startedAnother: link)
             return .dealtWith
         }
-        if !failed, firstRead, dispatchers.contains(current.id), !inbox.wasCorrected(current.id), let link {
-            passedOn(current, to: link)
-            return .dealtWith
-        }
+        let hasCards = !failed && !ChangeRequests.cards(in: report ?? "").isEmpty
         let readable = readable(report)
         let sorts = !failed && firstRead && (kitten != nil || isYours && reportsTo == .you) && mayRead(current, by: kitten) && readable?.contains { !$0.isWhitespace } == true
         let sorted = sorts ? await sort(readable, of: current, failed: false) : nil
+        if !failed, firstRead, !hasCards, dispatchers.contains(current.id), let link, onlyPassedOn(sorted, report: readable, of: current) {
+            passedOn(current, to: link)
+            return .dealtWith
+        }
         if let decision = sorted?.decision {
             flag(decision, of: current, report: report)
         } else if answered, sorted != nil {

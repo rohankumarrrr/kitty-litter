@@ -126,7 +126,7 @@ A new thread needs a project, so a thread with no project uses the one from `pro
 
 The router doesn't start in scratch. A scratch folder is made new for each thread, so there's nowhere to put settings for it in advance, and the router needs some (see [kittens.md](kittens.md#whats-enforced)). Its folder is registered once with `projects.mutate` and `{"type": "project.create", "commandId", "projectId", "title", "workspaceRoot"}`, which answers with the project. T3 turns away a second project at the same folder.
 
-The effort option is `reasoningEffort` for Codex, `thinking_level` for Antigravity, and `effort` for Claude and the rest. `generateTitle: true` has T3 write a title in the background.
+The effort option is `reasoningEffort` for Codex, `thought_level` for Antigravity on T3 0.1.13+ (`thinking_level` on earlier servers, with rejection-driven retry and learning if a server names another supported option), and `effort` for Claude and the rest. `generateTitle: true` has T3 write a title in the background.
 
 A follow-up is a `message.dispatch` command with `dispatchMode {"type":"start_immediately"}` and no `deliveryIntent`. Leaving out `modelSelection` keeps the thread's own model, which is how the router forwards a message into a session. That always gives the message its own run: it starts now on an idle thread and queues behind an active one, which is the same as T3's `queue_after_active`. The cat's own turns and the words the router passes on are sent this way.
 
@@ -134,13 +134,15 @@ What you send into a thread yourself, from The Kitty Litter or your phone, adds 
 
 #### Carrying on when Claude runs out
 
-A run stopped by Claude's limit is `failed`, with `lastErrorClass: "usage_limit"` in the shell. T3 resumes it at the reset only if its own auto-resume setting is on, which it isn't by default, and until then every wake, schedule and message on that thread runs on Claude and fails too. So when the thread list shows one that's a kitten's work, or what you handed the cat, The Kitty Litter sends:
+A run stopped by Claude's limit is `failed`, with `lastErrorClass: "usage_limit"` in the shell. T3 resumes it at the reset only if its own auto-resume setting is on, which it isn't by default, and until then every wake, schedule and message on that thread runs on Claude and fails too. So when the thread list on this Mac or your server shows an eligible Claude thread — kitten work, hand-offs, non-kitten project threads, or scheduled-routine threads (including settled ones), excluding the router, delegated subagents (`thread:delegated-task:`), and anything that waits for Claude — The Kitty Litter sends:
 
 ```json
 {"type": "message.dispatch", "commandId": "shades-carry-on:<run>", "messageId": "shades-carry-on:<run>", "manualContinuationOfRunId": "<run>",
- "modelSelection": {"instanceId": "antigravity", "model": "gemini-4-neon", "options": [{"id": "thinking_level", "value": "high"}]},
+ "modelSelection": {"instanceId": "antigravity", "model": "gemini-4-neon", "options": [{"id": "thought_level", "value": "high"}]},
  "dispatchMode": {"type": "start_immediately"}, "createdBy": "agent", "text": "---\nThe Kitty Litter wrote this, …", …}
 ```
+
+Idle Claude threads bound to an enabled scheduled task are also switched proactively to the fallback via `provider.switch` (only while still idle at the run inspected) so their next scheduled run executes on the fallback instead of failing on Claude first; their original model and effort are restored via `provider.switch` after reset.
 
 - **Once only.** `manualContinuationOfRunId` is what T3's own Resume button sends. T3 turns it away unless that run was stopped by a limit or interrupted and is still the last one the thread ran, so it can't run beside T3's auto-resume, your own reply or another copy of the app. The command ID is the same each time, and T3 runs one command ID once, so asking again after a lost connection is safe. The app asks until T3 answers. If the limit ends first, it looks at T3's own list to see whether the last ask was taken, since its copy may be old. Only then does it report the run as stopped.
 - **What goes along.** T3 gives the next provider a handoff of up to 16,000 bytes: the thread's last words first, then as much of the rest as fits, and how to read what's left out with `t3_thread_read`. It gives it nothing from the folder, so the app's note says what to [read there first](kittens.md#what-a-kittens-told-off-claude). It leaves out pictures, so the stopped message's are read back from the whole thread and sent again. The thread keeps its runtime mode on Antigravity, Auto included (T3 answers Antigravity's prompts itself in Auto, without asking). On any other provider without an Auto of its own, the app first sets an Auto thread to `approval-required` with `thread.runtime-mode.set`, and back to Auto once it's idle on a provider that takes Auto. `probe-t3 asks` shows what each mode asks on each.
@@ -284,11 +286,11 @@ The Kitty Litter reads a thread's turn items and folds them into exchanges: some
 
 ### Attachments
 
-1. `attachments.createUploadUrl` with `{"type":"image","name":…,"mimeType":…,"sizeBytes":…}` gives `attachmentId` and `relativeUrl`. The URL is signed, lasts 10 minutes and needs no sign-in.
+1. `attachments.createUploadUrl` with `{"type":"image"|"file","name":…,"mimeType":…,"sizeBytes":…}` gives `attachmentId` and `relativeUrl`. The URL is signed, lasts 10 minutes and needs no sign-in.
 2. `POST` the exact bytes to it. The server answers 204, and checks the size.
-3. Send `{"type":"image","id":<attachmentId>,"name":…,"mimeType":…,"sizeBytes":…}` in the message.
+3. Send `{"type":"image"|"file","id":<attachmentId>,"name":…,"mimeType":…,"sizeBytes":…}` in the message.
 
-Images can be GIF, JPEG, PNG or WebP, up to 10 MB each and 80 MB per message. Nothing here checks that the bytes really are an image, so a corrupt one reaches the model.
+Images can be GIF, JPEG, PNG or WebP, up to 10 MB each, and videos, PDFs and general files go as `type: "file"` up to 50 MB each (with the phone's `POST /file` endpoint accepting up to 50 MB as well). Nothing here checks that the bytes really are an image, so a corrupt one reaches the model.
 
 T3 saves each one as `userdata/attachments/<threadId>-<id>.<ext>`, readable by anything running as you, and doesn't remove it later, even when the thread goes. It sends Claude the image inside the message, as base64, so denying the folder doesn't stop an attached image arriving. It also adds that folder to every Claude thread's additional directories. The base64 ends up in T3's provider log and Claude's transcript too.
 

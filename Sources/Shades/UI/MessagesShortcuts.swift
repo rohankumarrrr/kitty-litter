@@ -480,16 +480,31 @@ extension ChannelsView {
             toggleSidebar()
             return true
         case .compose:
-            guard let pane = [pane, threadPane].first(where: { !$0.isHidden && $0.composer.target != nil }) else { return false }
-            pane.focusComposer()
-            return true
+            if !threadPane.isHidden, threadPane.composer.target != nil {
+                threadPane.focusComposer()
+                return true
+            }
+            if !kittenPage.isHidden, kittenPage.composer.target != nil {
+                kittenPage.focusComposer()
+                return true
+            }
+            if !pane.isHidden, pane.composer.target != nil {
+                pane.focusComposer()
+                return true
+            }
+            return false
         case .close:
             onCloseWindow?()
             return true
         case .cheatsheet:
             closeJump()
             backlogSheet.isHidden = true
-            cheatsheet.isHidden ? Motion.show(cheatsheet, .appearing) : Motion.hide(cheatsheet, .appearing)
+            if cheatsheet.isHidden {
+                cheatsheet.frame = bounds
+                Motion.show(cheatsheet, .appearing)
+            } else {
+                Motion.hide(cheatsheet, .appearing)
+            }
             return true
         case .settings:
             onSettings?()
@@ -567,6 +582,7 @@ extension ChannelsView {
     private func openJump(_ book: ChannelBook, mode: JumpBoxView.Mode) {
         cheatsheet.isHidden = true
         backlogSheet.isHidden = true
+        jumpBox.frame = bounds
         jumpBox.field.stringValue = ""
         jumpBox.show(book, mode: mode)
         jumpBox.isHidden = false

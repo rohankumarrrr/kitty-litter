@@ -13,41 +13,78 @@ final class WindowBanners: QuietView {
     var onDoNotDisturb: (() -> Void)?
     var onLockdownOff: (() -> Void)?
 
+    private var usageEntry: Entry?
+    private var usageAction: (() -> Void)?
+    private var lastBook: ChannelBook?
+    private var lastFocus: String?
+
     private(set) var entries: [Entry] = []
     private(set) var banners: [OpalBanner] = []
+
+    override var wantsUpdateLayer: Bool { true }
 
     var naturalHeight: CGFloat {
         CGFloat(banners.count) * OpalBanner.height
     }
 
+    func setUsageLine(
+        _ message: String?,
+        symbol: String = "gauge.with.needle",
+        tone: OpalBanner.Tone = .neutral,
+        action: (title: String, run: () -> Void)? = nil
+    ) {
+        if let message, !message.isEmpty {
+            usageEntry = Entry(
+                id: "usage",
+                message: message,
+                symbol: symbol,
+                tone: tone,
+                actionTitle: action?.title
+            )
+            usageAction = action?.run
+        } else {
+            usageEntry = nil
+            usageAction = nil
+        }
+        apply(book: lastBook, focus: lastFocus)
+    }
+
     func show(book: ChannelBook, focus: String?) {
+        lastBook = book
+        lastFocus = focus
+        apply(book: book, focus: focus)
+    }
+
+    private func apply(book: ChannelBook?, focus: String?) {
         var next: [Entry] = []
-        if book.cantReachT3 {
-            next.append(Entry(
-                id: "offline",
-                message: "\(CatWords.cantReachT3). \(CatWords.appName) will reconnect on its own.",
-                symbol: "wifi.slash",
-                tone: .warning
-            ))
-        }
-        if let lockdown = book.waiting.lockdown {
-            let name = book.name(of: ChannelID.kitten(lockdown.kitten))
-            next.append(Entry(
-                id: "lockdown",
-                message: "Lockdown: \(name)",
-                symbol: "lock.fill",
-                tone: .warning,
-                actionTitle: "Turn off"
-            ))
-        }
-        if book.waiting.doNotDisturb {
-            next.append(Entry(
-                id: "dnd",
-                message: CatWords.doNotDisturbOn,
-                symbol: "moon.fill",
-                tone: .neutral,
-                actionTitle: "Turn off"
-            ))
+        if let book {
+            if book.cantReachT3 {
+                next.append(Entry(
+                    id: "offline",
+                    message: "\(CatWords.cantReachT3). \(CatWords.appName) will reconnect on its own.",
+                    symbol: "wifi.slash",
+                    tone: .warning
+                ))
+            }
+            if let lockdown = book.waiting.lockdown {
+                let name = book.name(of: ChannelID.kitten(lockdown.kitten))
+                next.append(Entry(
+                    id: "lockdown",
+                    message: "Lockdown: \(name)",
+                    symbol: "lock.fill",
+                    tone: .warning,
+                    actionTitle: "Turn off"
+                ))
+            }
+            if book.waiting.doNotDisturb {
+                next.append(Entry(
+                    id: "dnd",
+                    message: CatWords.doNotDisturbOn,
+                    symbol: "moon.fill",
+                    tone: .neutral,
+                    actionTitle: "Turn off"
+                ))
+            }
         }
         if let focus, !focus.isEmpty {
             next.append(Entry(
@@ -56,6 +93,9 @@ final class WindowBanners: QuietView {
                 symbol: "target",
                 tone: .neutral
             ))
+        }
+        if let usageEntry {
+            next.append(usageEntry)
         }
         guard next != entries else { return }
         entries = next
@@ -74,6 +114,7 @@ final class WindowBanners: QuietView {
                     switch entry.id {
                     case "dnd": self?.onDoNotDisturb?()
                     case "lockdown": self?.onLockdownOff?()
+                    case "usage": self?.usageAction?()
                     default: break
                     }
                 })

@@ -17,16 +17,67 @@ public struct ClaudeUsageLimit: Codable, Sendable, Hashable {
         public let to: ModelChoice
         public let after: String?
         let insteadOf: ModelChoice?
+        let before: String?
         let startedAt: Date?
         let lastMessageAt: Date?
         var carriedOnBy: String?
         var notedAt: Date?
         var lastRunThere: String?
         var isBack = false
+        public internal(set) var awaitingFallback = false
+        var returning = false
+
+        private enum CodingKeys: String, CodingKey {
+            case to, after, insteadOf, before, startedAt, lastMessageAt, carriedOnBy, notedAt, lastRunThere, isBack, awaitingFallback, returning
+        }
 
         public var usual: UsualModel { insteadOf.map(UsualModel.model) ?? .theOneOf(run: after ?? "") }
 
         func holds(_ thread: AgentThread) -> Bool { thread.provider == to.provider && thread.model == to.model }
+
+        init(
+            to: ModelChoice,
+            after: String?,
+            insteadOf: ModelChoice?,
+            before: String? = nil,
+            startedAt: Date?,
+            lastMessageAt: Date?,
+            carriedOnBy: String? = nil,
+            notedAt: Date? = nil,
+            lastRunThere: String? = nil,
+            isBack: Bool = false,
+            awaitingFallback: Bool = false,
+            returning: Bool = false
+        ) {
+            self.to = to
+            self.after = after
+            self.insteadOf = insteadOf
+            self.before = before
+            self.startedAt = startedAt
+            self.lastMessageAt = lastMessageAt
+            self.carriedOnBy = carriedOnBy
+            self.notedAt = notedAt
+            self.lastRunThere = lastRunThere
+            self.isBack = isBack
+            self.awaitingFallback = awaitingFallback
+            self.returning = returning
+        }
+
+        public init(from decoder: Decoder) throws {
+            let saved = try decoder.container(keyedBy: CodingKeys.self)
+            to = try saved.decode(ModelChoice.self, forKey: .to)
+            after = try saved.decodeIfPresent(String.self, forKey: .after)
+            insteadOf = try saved.decodeIfPresent(ModelChoice.self, forKey: .insteadOf)
+            before = try saved.decodeIfPresent(String.self, forKey: .before)
+            startedAt = try saved.decodeIfPresent(Date.self, forKey: .startedAt)
+            lastMessageAt = try saved.decodeIfPresent(Date.self, forKey: .lastMessageAt)
+            carriedOnBy = try saved.decodeIfPresent(String.self, forKey: .carriedOnBy)
+            notedAt = try saved.decodeIfPresent(Date.self, forKey: .notedAt)
+            lastRunThere = try saved.decodeIfPresent(String.self, forKey: .lastRunThere)
+            isBack = try saved.decodeIfPresent(Bool.self, forKey: .isBack) ?? false
+            awaitingFallback = try saved.decodeIfPresent(Bool.self, forKey: .awaitingFallback) ?? false
+            returning = try saved.decodeIfPresent(Bool.self, forKey: .returning) ?? false
+        }
     }
 
     public struct Resumed: Codable, Sendable, Hashable {
@@ -45,12 +96,16 @@ public struct ClaudeUsageLimit: Codable, Sendable, Hashable {
     public internal(set) var heldFromAuto: Set<String> = []
     public internal(set) var resumed: [String: Resumed] = [:]
     public internal(set) var waiting: [String: String] = [:]
+    public internal(set) var serverThreads: Set<String> = []
     var asked: Set<String> = []
+    var checkedForSwitch: Set<String> = []
+    var switchingToFallback: Set<String> = []
+    var awaitingSwitch: Set<String> = []
     var comingBack: Set<String> = []
     var gettingAutoBack: Set<String> = []
     var resuming: Set<String> = []
 
-    private enum CodingKeys: String, CodingKey { case resetAt, moves, heldFromAuto, resumed, waiting }
+    private enum CodingKeys: String, CodingKey { case resetAt, moves, heldFromAuto, resumed, waiting, serverThreads }
 
     public init(resetAt: Date? = nil) {
         self.resetAt = resetAt
@@ -63,11 +118,21 @@ public struct ClaudeUsageLimit: Codable, Sendable, Hashable {
         heldFromAuto = try saved.decodeIfPresent(Set<String>.self, forKey: .heldFromAuto) ?? []
         resumed = try saved.decodeIfPresent([String: Resumed].self, forKey: .resumed) ?? [:]
         waiting = try saved.decodeIfPresent([String: String].self, forKey: .waiting) ?? [:]
+        serverThreads = try saved.decodeIfPresent(Set<String>.self, forKey: .serverThreads) ?? []
     }
 
     public var kept: ClaudeUsageLimit {
         var kept = self
-        (kept.asked, kept.comingBack, kept.gettingAutoBack, kept.resuming) = ([], [], [], [])
+        kept.asked = []
+        kept.checkedForSwitch = []
+        kept.switchingToFallback = []
+        kept.awaitingSwitch = []
+        kept.comingBack = []
+        kept.gettingAutoBack = []
+        kept.resuming = []
+        kept.serverThreads = serverThreads.filter {
+            moves[$0] != nil || heldFromAuto.contains($0) || waiting[$0] != nil || resumed[$0] != nil
+        }
         return kept
     }
 
@@ -91,6 +156,7 @@ public struct ClaudeUsageLimit: Codable, Sendable, Hashable {
         let target = believed ?? now.addingTimeInterval(Self.defaultCooldown)
         guard target > now else { return false }
         if let current = resetAt, current >= target { return false }
+        if !isActive(at: now) { checkedForSwitch = [] }
         resetAt = target
         return true
     }
@@ -108,6 +174,7 @@ public struct ClaudeUsageLimit: Codable, Sendable, Hashable {
     public mutating func clearIfReset(at now: Date) -> Bool {
         guard let resetAt, resetAt <= now else { return false }
         self.resetAt = nil
+        checkedForSwitch = []
         return true
     }
 

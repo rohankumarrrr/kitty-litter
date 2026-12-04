@@ -27,6 +27,21 @@ final class CarryOnModelTests: XCTestCase {
         XCTAssertGreaterThan(exploration.statesSeen, 1_000, "it explored too little to mean anything")
     }
 
+    func testAScheduledThreadSwitchesToTheFallbackWhileClaudesOutAndReturnsAtReset() throws {
+        for fallback in [ModelChoice.fallback, World.heldFallback] {
+            let exploration = try explore(from: World.scheduledThread(fallback: fallback), steps: World.steps, upTo: 60, checking: \.problem)
+            XCTAssertNil(exploration.counterexample, "\(fallback.provider)\n\(exploration.counterexample?.description ?? "")")
+            XCTAssertTrue(exploration.reachedEveryState, "every order fits in the bound on \(fallback.provider)")
+            XCTAssertGreaterThan(exploration.statesSeen, 1_000, "it explored too little to mean anything on \(fallback.provider)")
+        }
+    }
+
+    func testAScheduledThreadThatWaitsForClaudeNeverLeavesIt() throws {
+        let exploration = try explore(from: World.scheduledThread(waits: true), steps: World.steps, upTo: 60, checking: \.problem)
+        XCTAssertNil(exploration.counterexample, "\n\(exploration.counterexample?.description ?? "")")
+        XCTAssertTrue(exploration.reachedEveryState, "every order fits in the bound")
+    }
+
     func testAPlainMessageInsteadOfOneT3TiesToTheStoppedRunCarriesWorkOnTwice() throws {
         let exploration = try explore(from: World(isTiedToItsRun: false), steps: World.steps, upTo: 60, checking: \.problem)
         XCTAssertEqual(exploration.counterexample?.problem, "run 1 was carried on twice", "the model can't tell when work runs twice")
@@ -44,10 +59,19 @@ private struct World: Hashable {
 
     enum Command: Hashable {
         case hold(after: Int)
+        case holdForSwitch(before: Int)
         case carryOn(after: Int)
+        case switchToFallback(before: Int)
         case resume(after: Int)
         case giveAutoBack
         case bringBack(ClaudeUsageLimit.Move)
+
+        var isSwitchingToFallback: Bool {
+            switch self {
+            case .holdForSwitch, .switchToFallback: return true
+            default: return false
+            }
+        }
     }
 
     struct Sending: Hashable {
@@ -65,6 +89,7 @@ private struct World: Hashable {
 
     var isTiedToItsRun = true
     var waits = false
+    var scheduled = false
     var fallback = ModelChoice.fallback
     var runs = [Run(on: own)]
     var model = own
@@ -76,6 +101,7 @@ private struct World: Hashable {
     var saved = ClaudeUsageLimit()
     var sending: [Sending] = []
     var tracing: Int?
+    var tracingSwitch = false
 
     static func startedOn(_ fallback: ModelChoice, alreadyHeld: Bool = false) -> World {
         var world = World(fallback: fallback)
@@ -84,6 +110,14 @@ private struct World: Hashable {
         world.app.noteLimit(resetAt: Date(timeIntervalSince1970: 999), now: world.now)
         world.app.started("thread", on: fallback, insteadOf: own)
         if mode != .auto { world.app.holdFromAuto("thread") }
+        world.save()
+        return world
+    }
+
+    static func scheduledThread(fallback: ModelChoice = .fallback, waits: Bool = false) -> World {
+        var world = World(waits: waits, scheduled: true, fallback: fallback)
+        world.runs = [Run(on: own, end: .finished)]
+        world.app.noteLimit(resetAt: Date(timeIntervalSince1970: 999), now: world.now)
         world.save()
         return world
     }
@@ -103,6 +137,7 @@ private struct World: Hashable {
             projectTitle: nil,
             status: last.end == .working ? .running : reset == nil ? .completed : .failed,
             model: model.model,
+            effort: model.effort,
             updatedAt: .distantPast,
             runtimeMode: mode,
             lastRunID: "run-\(runs.count)",
@@ -132,7 +167,9 @@ private struct World: Hashable {
         let thread = world.app.followMoves(in: [world.listed])[0]
         world.app.clearIfReset(at: world.now)
         world.app.noteThreads([thread], now: world.now)
-        if !world.app.takeStoppedWork(in: [thread], at: world.now).isEmpty { world.tracing = world.runs.count }
+        let scheduled: Set<String> = world.scheduled ? ["thread"] : []
+        if !world.app.takeStoppedWork(in: [thread], scheduled: scheduled, at: world.now).isEmpty { world.tracing = world.runs.count }
+        if !world.app.takeScheduledToSwitch(in: [thread], scheduled: scheduled, at: world.now).isEmpty { world.tracingSwitch = true }
         for (_, move) in world.app.takeThreadsToBringBack(listed: [thread], at: world.now) {
             world.sending.append(Sending(command: .bringBack(move)))
         }
@@ -162,11 +199,27 @@ private struct World: Hashable {
         world.save()
     }
 
+    static func traceSwitch(_ world: inout World) {
+        guard world.tracingSwitch else { return }
+        world.tracingSwitch = false
+        guard world.app.isActive(at: world.now), !world.waits else { return }
+        guard world.app.canSwitch(world.listed, at: world.now) else { return }
+        let run = world.runs.count
+        world.app.willSwitch("thread", to: world.fallback, insteadOf: Self.own, before: "run-\(run)")
+        if RuntimeMode.auto.held(on: world.fallback.provider) != .auto {
+            world.app.holdFromAuto("thread")
+            world.sending.append(Sending(command: .holdForSwitch(before: run)))
+        } else {
+            world.sending.append(Sending(command: .switchToFallback(before: run)))
+        }
+        world.save()
+    }
+
     static func arrive(_ world: inout World) {
         guard let index = world.sending.firstIndex(where: { $0.taken == nil }) else { return }
         let isIdle = world.last.end != .working
         switch world.sending[index].command {
-        case .hold:
+        case .hold, .holdForSwitch:
             if isIdle { world.mode = .approvalRequired }
             world.sending[index].taken = isIdle
         case .giveAutoBack:
@@ -175,6 +228,10 @@ private struct World: Hashable {
             world.sending[index].taken = takes
         case .carryOn(let run):
             world.sending[index].taken = world.start(after: run, .carryOn(after: run)) { $0.model = $0.fallback }
+        case .switchToFallback(let before):
+            let takes = isIdle && world.runs.count == before
+            if takes { world.model = world.fallback }
+            world.sending[index].taken = takes
         case .resume(let run):
             world.sending[index].taken = world.start(after: run, .resume(after: run)) { _ in }
         case .bringBack:
@@ -202,12 +259,29 @@ private struct World: Hashable {
             } else if run == world.runs.count {
                 world.app.wontCarryOn(world.stopped(run))
             }
+        case .holdForSwitch(let before):
+            if heard.taken == true {
+                world.sending.append(Sending(command: .switchToFallback(before: before)))
+            } else {
+                world.app.wontSwitch("thread")
+            }
         case .giveAutoBack: world.app.triedToGiveAutoBack(to: "thread", isOver: heard.taken == true)
         case .carryOn(let run): if heard.taken == false { world.app.wontCarryOn(world.stopped(run)) }
+        case .switchToFallback:
+            if heard.taken == true {
+                world.app.didSwitch("thread")
+            } else {
+                world.app.wontSwitch("thread")
+            }
         case .resume(let run):
             if heard.taken == false { world.app.wontResume(world.stopped(run)) }
             world.app.stopWaiting(world.stopped(run))
-        case .bringBack(let move): if heard.taken == false { world.app.isNotBack(move, of: "thread") }
+        case .bringBack(let move):
+            if heard.taken == true {
+                world.app.didBringBack(move, of: "thread")
+            } else {
+                world.app.isNotBack(move, of: "thread")
+            }
         }
         world.save()
     }
@@ -225,6 +299,19 @@ private struct World: Hashable {
                     askingAgain.append(Sending(command: holds ? .hold(after: run) : .carryOn(after: run)))
                 } else {
                     world.app.wontCarryOn(world.stopped(run))
+                }
+            case .holdForSwitch(let before), .switchToFallback(let before):
+                if !world.listed.isClaude {
+                    world.app.didSwitch("thread")
+                } else if world.listed.isWorking || world.runs.count != before {
+                    world.app.wontSwitch("thread")
+                } else if world.app.isActive(at: world.now) {
+                    let holds = RuntimeMode.auto.held(on: world.fallback.provider) != .auto
+                    askingAgain.append(Sending(command: holds ? .holdForSwitch(before: before) : .switchToFallback(before: before)))
+                } else if world.model != world.fallback {
+                    world.app.wontSwitch("thread")
+                } else {
+                    world.app.didSwitch("thread")
                 }
             case .resume(let run):
                 askingAgain.append(Sending(command: .resume(after: run)))
@@ -244,6 +331,10 @@ private struct World: Hashable {
         step("Claude's limit stops the turn", when: { $0.last.end == .working && $0.last.on.isClaude && $0.claudeIsOut }) { world in
             world.runs[world.runs.count - 1].end = .stopped(phase: world.phase)
         },
+        step("another thread hits Claude's limit", when: { $0.scheduled && $0.claudeIsOut && !$0.app.isActive(at: $0.now) }) { world in
+            world.app.noteLimit(resetAt: Date(timeIntervalSince1970: Double(world.phase) * 1_000 + 999), now: world.now)
+            world.save()
+        },
         step("the fallback's own limit stops the turn", when: { $0.last.end == .working && $0.last.on == $0.fallback }) { world in
             world.runs[world.runs.count - 1].end = .stopped(phase: world.phase)
         },
@@ -251,12 +342,12 @@ private struct World: Hashable {
             world.runs[world.runs.count - 1].end = .finished
         },
         step("you, a schedule or a wake starts a turn", when: { $0.last.end != .working && $0.runs.count < mostRuns && !$0.isComingBack }) { startRun(&$0) },
-        step("you pick another model", when: { $0.last.end != .working && $0.youPicked == nil && $0.sending.isEmpty && $0.tracing == nil }) { world in
+        step("you pick another model", when: { $0.last.end != .working && $0.youPicked == nil && $0.sending.isEmpty && $0.tracing == nil && !$0.tracingSwitch }) { world in
             world.youPicked = another
             world.model = another
         },
         step("you pick the fallback yourself", when: { world in
-            world.last.end != .working && world.youPicked == nil && world.sending.isEmpty && world.tracing == nil && world.model == own && !world.claudeIsOut && world.app.moves.values.allSatisfy(\.isBack)
+            world.last.end != .working && world.youPicked == nil && world.sending.isEmpty && world.tracing == nil && !world.tracingSwitch && world.model == own && !world.claudeIsOut && world.app.moves.values.allSatisfy(\.isBack)
         }) { world in
             world.youPicked = world.fallback
             world.model = world.fallback
@@ -272,14 +363,20 @@ private struct World: Hashable {
         }) { startRun(&$0, carryingOn: $0.runs.count) },
         step("the app reads the thread list", when: { _ in true }) { read(&$0) },
         step("the app has traced the thread it stopped", when: { world in
-            world.tracing != nil && !world.sending.contains { $0.command == .giveAutoBack }
+            world.tracing != nil
+                && !world.tracingSwitch
+                && !world.sending.contains { $0.command == .giveAutoBack || $0.command.isSwitchingToFallback }
         }) { trace(&$0) },
+        step("the app has traced the scheduled thread", when: { world in
+            world.tracingSwitch && !world.sending.contains { $0.command == .giveAutoBack }
+        }) { traceSwitch(&$0) },
         step("what the app sent reaches T3", when: { $0.sending.contains { $0.taken == nil } }) { arrive(&$0) },
         step("T3's answer reaches the app", when: { $0.sending.contains { $0.taken != nil } }) { hear(&$0) },
         step("the app loses T3 before it hears back", when: { !$0.sending.isEmpty }) { lose(&$0) },
         step("the app restarts", when: { _ in true }) { world in
             world.sending = []
             world.tracing = nil
+            world.tracingSwitch = false
             world.app = world.saved
         },
     ]
@@ -297,14 +394,18 @@ private struct World: Hashable {
         }
         var read = self
         Self.read(&read)
-        guard sending.isEmpty, tracing == nil, read == self, last.end != .working else { return nil }
+        guard sending.isEmpty, tracing == nil, !tracingSwitch, read == self, last.end != .working else { return nil }
         if !waits, last.on.isClaude, model.isClaude, last.end == .stopped(phase: phase) {
             return "Claude's limit stopped run \(runs.count), the app read the list, and nothing carries it on"
+        }
+        if scheduled, !waits, claudeIsOut, app.isActive(at: now), youPicked == nil, model.isClaude {
+            return "Claude's out, the app read the list, and the scheduled thread is still on \(model.model)"
         }
         if !claudeIsOut, last.on.isClaude, model.isClaude, case .stopped = last.end {
             return "Claude's back, the app read the list, and run \(runs.count) is still stopped"
         }
         if waits, runs.contains(where: { !$0.on.isClaude }), youPicked == nil { return "it waits for Claude, and ran on another model" }
+        if scheduled, waits, youPicked == nil, model != Self.own { return "it waits for Claude, and left Claude for \(model.model)" }
         if !claudeIsOut, youPicked == nil, model != Self.own {
             return "Claude's back, the app read the list, and the thread's next turn is on \(model.model)"
         }

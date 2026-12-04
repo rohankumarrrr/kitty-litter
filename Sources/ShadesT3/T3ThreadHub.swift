@@ -60,6 +60,10 @@ actor T3ThreadHub {
         list.workspaceRoot(of: threadID)
     }
 
+    func effortOptionID(for provider: String) -> String? {
+        list.effortOptionID(for: provider)
+    }
+
     func cachedProjects() -> [T3Project] {
         list.projects
     }
