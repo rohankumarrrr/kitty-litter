@@ -203,7 +203,7 @@ enum PhonePage {
         .bubble code { font: .9em ui-monospace, Menlo, monospace; }
         .bubble a, .bubble .link { color: var(--lilac); }
         .bubble .link { text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--lilac) 50%, transparent); cursor: pointer; }
-        .bubble p, .bubble h4, .bubble blockquote { margin: 0; }
+        .bubble > * { margin: 0; }
         .bubble > * + * { margin-top: .5em; }
         .bubble > .item + .item { margin-top: .15em; }
         .bubble h4 { font-size: 1em; color: var(--white); }
