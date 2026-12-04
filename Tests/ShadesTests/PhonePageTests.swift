@@ -894,4 +894,32 @@ final class PhonePageTests: XCTestCase {
         XCTAssertEqual(phone.read("view && view.key") as? String, threadKey, "aborted stream's late chunk never yanks the page back")
         XCTAssertEqual(phone.errors, [])
     }
+
+    func testLiveUpdatesPreserveDomNodesAndKeyboardFocus() {
+        let mac = Mac(book())
+
+        let channel = open(steveKey, mac)
+        channel.run("window.__bar = document.querySelector('.replybar'); window.__bar.focus();")
+        XCTAssertEqual(channel.read("document.activeElement === window.__bar") as? Bool, true)
+        channel.send(text(json(view(steveKey, in: mac.book))), on: channel.streams[0])
+        channel.settle()
+        XCTAssertEqual(channel.read("document.querySelector('.replybar') === window.__bar") as? Bool, true, "replybar node stays in place")
+        XCTAssertEqual(channel.read("document.activeElement === window.__bar") as? Bool, true, "keyboard focus on replybar survives a live update")
+
+        let activity = open("activity", mac)
+        activity.run("window.__issue = document.querySelector('.issue'); window.__issue.focus();")
+        XCTAssertEqual(activity.read("document.activeElement === window.__issue") as? Bool, true)
+        activity.send(text(json(view("activity", in: mac.book))), on: activity.streams[0])
+        activity.settle()
+        XCTAssertEqual(activity.read("document.querySelector('.issue') === window.__issue") as? Bool, true, "issue node stays in place")
+        XCTAssertEqual(activity.read("document.activeElement === window.__issue") as? Bool, true, "keyboard focus on issue survives a live update")
+
+        let home = open(PhonePlace.home, mac)
+        home.run("window.__place = document.querySelector('.place'); window.__place.focus();")
+        XCTAssertEqual(home.read("document.activeElement === window.__place") as? Bool, true)
+        home.send(text(json(view(PhonePlace.home, in: mac.book))), on: home.streams[0])
+        home.settle()
+        XCTAssertEqual(home.read("document.querySelector('.place') === window.__place") as? Bool, true, "home place node stays in place")
+        XCTAssertEqual(home.read("document.activeElement === window.__place") as? Bool, true, "keyboard focus on home place survives a live update")
+    }
 }

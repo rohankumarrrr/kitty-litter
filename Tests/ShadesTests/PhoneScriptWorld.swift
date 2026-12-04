@@ -90,6 +90,7 @@ enum PhoneScriptWorld {
             get parentElement() { return this.parentNode instanceof Element ? this.parentNode : null; }
             remove() {
               if (!this.parentNode) return;
+              if (document.activeElement && this.contains(document.activeElement)) document.activeElement = document.body;
               const siblings = this.parentNode.childNodes;
               siblings.splice(siblings.indexOf(this), 1);
               this.parentNode = null;

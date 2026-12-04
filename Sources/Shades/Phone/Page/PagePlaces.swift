@@ -183,25 +183,52 @@ enum PagePlaces {
           return seen ? { id: seen.dataset.id, top: seen.getBoundingClientRect().top } : null;
         }
 
+        function reuseList(oldList, newList) {
+          if (!oldList || !newList) return newList;
+          const keyed = new Map();
+          const plain = new Map();
+          for (const item of oldList) {
+            const raw = JSON.stringify(item);
+            if (item && item.id) keyed.set(item.id, [raw, item]);
+            else {
+              const bucket = plain.get(raw) || [];
+              bucket.push(item);
+              plain.set(raw, bucket);
+            }
+          }
+          return newList.map((item) => {
+            const raw = JSON.stringify(item);
+            if (item && item.id) {
+              const old = keyed.get(item.id);
+              if (old && old[0] === raw) {
+                keyed.delete(item.id);
+                return old[1];
+              }
+              return item;
+            }
+            const bucket = plain.get(raw);
+            return bucket && bucket.length ? bucket.shift() : item;
+          });
+        }
+
         function reuseRows(before, next) {
           if (!before || before.key !== next.key || before.you !== next.you) return;
-          const same = new Map();
-          for (const item of before.rows) if (item.id) same.set(item.id, [JSON.stringify(item), item]);
-          next.rows = next.rows.map((item) => {
-            const old = item.id && same.get(item.id);
-            return old && old[0] === JSON.stringify(item) ? old[1] : item;
-          });
+          next.rows = reuseList(before.rows, next.rows);
+          next.places = reuseList(before.places, next.places);
         }
 
         let drawn = new WeakMap();
         function place(nodes) {
           const rows = $('rows');
+          const keep = new Set(nodes);
+          for (const child of [...rows.children]) {
+            if (!keep.has(child)) child.remove();
+          }
           let at = rows.firstChild;
           for (const node of nodes) {
             if (node === at) { at = at.nextSibling; continue; }
             rows.insertBefore(node, at);
           }
-          while (at) { const next = at.nextSibling; at.remove(); at = next; }
         }
 
         function show(next, cached = false) {

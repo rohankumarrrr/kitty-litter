@@ -59,21 +59,25 @@ enum PageHome {
           for (const place of items) {
             if (place.group && place.group !== group && place.group !== words.tabTitles.home) nodes.push(el('h2', 'group', place.group));
             group = place.group;
-            const button = el('button', 'row place' + (place.unread || place.count ? ' unread' : ''));
-            button.type = 'button';
-            const art = place.icon ? icon(place.icon) : cat(place.cat);
-            const lights = place.icon ? tile(art) : lit(tile(art), place.cat);
-            if (place.icon) lights.style.setProperty('--light', drift(glyphs.indexOf(place), glyphs.length));
-            const stack = el('span', 'stack');
-            stack.append(el('span', 'name', place.title));
-            if (place.state) stack.append(el('span', 'state', place.state));
-            button.append(lights, stack);
-            if (place.count) button.append(el('span', 'count', place.count > 99 ? '99+' : String(place.count)));
-            else if (place.unread) button.append(el('span', 'unreadcount', String(place.unread)));
-            if (place.dot) button.append(dot(place.dot));
-            button.append(chevron());
-            button.setAttribute('aria-label', [place.title, place.state, place.count && words.waiting(place.count), place.unread && words.unread(place.unread)].filter(Boolean).join(', '));
-            button.onclick = () => go(place.key, 'push');
+            let button = drawn.get(place);
+            if (!button) {
+              button = el('button', 'row place' + (place.unread || place.count ? ' unread' : ''));
+              button.type = 'button';
+              const art = place.icon ? icon(place.icon) : cat(place.cat);
+              const lights = place.icon ? tile(art) : lit(tile(art), place.cat);
+              if (place.icon) lights.style.setProperty('--light', drift(glyphs.indexOf(place), glyphs.length));
+              const stack = el('span', 'stack');
+              stack.append(el('span', 'name', place.title));
+              if (place.state) stack.append(el('span', 'state', place.state));
+              button.append(lights, stack);
+              if (place.count) button.append(el('span', 'count', place.count > 99 ? '99+' : String(place.count)));
+              else if (place.unread) button.append(el('span', 'unreadcount', String(place.unread)));
+              if (place.dot) button.append(dot(place.dot));
+              button.append(chevron());
+              button.setAttribute('aria-label', [place.title, place.state, place.count && words.waiting(place.count), place.unread && words.unread(place.unread)].filter(Boolean).join(', '));
+              button.onclick = () => go(place.key, 'push');
+              drawn.set(place, button);
+            }
             nodes.push(button);
           }
           return nodes;
