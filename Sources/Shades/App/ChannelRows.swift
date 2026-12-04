@@ -195,12 +195,20 @@ enum ChannelRows {
         var seen: Set<String> = []
         return activity(in: book).compactMap { row -> String? in
             switch row {
+            case .approval(let request):
+                let id = book.thread(holding: request.id, else: request.threadID)
+                return book.knows(thread: id) ? id : nil
             case .question(let question):
-                return MessageTarget.takesWords(question, answered: answered) ? book.thread(holding: question.id, else: question.threadID) : nil
-            case .report(let entry): return entry.threadID
-            case .issue(let thread, _): return book.threads[thread.id] == nil ? nil : thread.id
-            case .digest(let digest): return digest.threadID
-            default: return nil
+                let id = book.thread(holding: question.id, else: question.threadID)
+                return book.knows(thread: id) ? id : nil
+            case .report(let entry):
+                return book.knows(thread: entry.threadID) ? entry.threadID : nil
+            case .issue(let thread, _):
+                return book.knows(thread: thread.id) ? thread.id : nil
+            case .digest(let digest):
+                return digest.threadID
+            default:
+                return nil
             }
         }.filter { seen.insert($0).inserted }
     }
@@ -345,7 +353,7 @@ enum ChannelRows {
 
     private static func emptyThreadNote(_ id: String, in book: ChannelBook) -> String {
         if book.cantReachT3 { return CatWords.cantReachT3Yet }
-        if book.isReading { return CatWords.readingMessages }
+        if book.isReading || book.readingThreads.contains(id) { return CatWords.readingMessages }
         if book.unreadable > 0 { return CatWords.couldntRead(book.unreadable) }
         if book.listed[id] == nil { return CatWords.threadNotListed }
         return CatWords.quietThread

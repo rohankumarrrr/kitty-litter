@@ -34,6 +34,7 @@ final class PhoneLink {
     let door: PhoneDoor
     let pushes: PhonePushes
     var onPaired: (() -> Void)?
+    var onWatching: ((Set<String>) -> Void)?
     var textSize = TextSize.standard
     var t3: String?
     var readPriorities: ([Kitten]) -> Priorities = { _ in Priorities() }
@@ -86,6 +87,8 @@ final class PhoneLink {
         files = [:]
         server.stop()
         watchers.forEach { $0.stream.close() }
+        watchers.removeAll()
+        onWatching?([])
         clock?.cancel()
         clock = nil
         letting?.cancel()
@@ -202,6 +205,7 @@ final class PhoneLink {
         stream.onClose = { [weak self, weak watcher] in
             guard let self else { return }
             self.watchers.removeAll { $0 === watcher }
+            self.notifyWatching()
             guard self.watchers.isEmpty else { return }
             self.clock?.cancel()
             self.clock = nil
@@ -211,8 +215,19 @@ final class PhoneLink {
                 self.forget()
             }
         }
+        notifyWatching()
         if let book { show(book, to: watcher) }
         return .stream(stream)
+    }
+
+    private func notifyWatching() {
+        guard let onWatching else { return }
+        guard let book else {
+            onWatching([])
+            return
+        }
+        let threads = Set(watchers.compactMap { PhonePlace($0.key, in: book).selection?.thread })
+        onWatching(threads)
     }
 
     private func startClock() {

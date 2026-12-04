@@ -35,6 +35,9 @@ extension AppController {
             self?.stage.showPairing(nil)
             self?.say(CatWords.phonePaired, fades: true)
         }
+        link.onWatching = { [weak self] threads in
+            self?.channels.phoneLookingAt(threads)
+        }
         link.textSize = settings.textSize
         link.readPriorities = { [weak self] in self?.readPriorities($0) ?? Priorities() }
         link.takesFiles = { [weak self] in self?.takesFiles($0) ?? false }

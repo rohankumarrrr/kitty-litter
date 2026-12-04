@@ -350,7 +350,8 @@ final class ChannelPane: QuietView {
         let pullsChanged = book.pulls != pulls
         pulls = book.pulls
         let nextItems = paneRows(from: rows, in: book)
-        let isReadingPlaceholder = followsLatest && book.isReading && (nextItems.isEmpty || (nextItems.count == 1 && nextItems[0] == .channel(.note(CatWords.readingMessages))))
+        let isReadingHere = book.isReading || selection.thread.map { book.readingThreads.contains($0) } == true
+        let isReadingPlaceholder = followsLatest && isReadingHere && (nextItems.isEmpty || (nextItems.count == 1 && nextItems[0] == .channel(.note(CatWords.readingMessages))))
         let showSkeleton = isReadingPlaceholder && !wasCached
         if showSkeleton { awaitingFirstLoad = true }
         updateOpeningSkeleton(shown: showSkeleton)

@@ -902,10 +902,11 @@ extension ChannelFeedTests {
         RunWork(id: "run", startedAt: start, movedAt: moved, latest: RunWork.Latest(kind: kind, since: moved))
     }
 
-    func testAWorkingRowWhoseWordsArentShownHasItsStepReadAndNoneOfItsWordsKept() async throws {
+    func testAnActivityThreadHasItsWordsAndStepReadWithoutJoiningAChannel() async throws {
         var working = thread("worker", project: nil, status: .running)
         feed.waiting = { Waiting(shadesWork: [working]) }
         backend.threads = [thread("a"), working, thread("idle", project: nil)]
+        backend.say("Steve ask", in: "a")
         backend.say("A brief for a worker", in: "worker")
         backend.set([work(.edit, at: Date())], workOf: "worker")
         await openAndRead()
@@ -915,9 +916,12 @@ extension ChannelFeedTests {
         }
         await eventually { shows(.edit) }
         XCTAssertFalse(backend.reads.contains("idle"), "a thread with no row in Activity is left alone")
-        XCTAssertEqual(feed.threadsHeld, 1, "only the kitten's own")
-        XCTAssertNil(latest?.threads["worker"])
-        XCTAssertFalse(String(describing: latest).contains("A brief for a worker"))
+        XCTAssertEqual(feed.threadsHeld, 2, "the kitten's thread and the Activity thread")
+        let worker = try XCTUnwrap(latest?.threads["worker"])
+        XCTAssertFalse(worker.isPosted, "an Activity thread doesn't join any channel's post stream")
+        XCTAssertEqual(worker.parent.text, "A brief for a worker")
+        XCTAssertEqual(latest?.channel(.shades)?.posts, [])
+        XCTAssertEqual(latest?.channel(.of(steve))?.posts, [.thread("a")])
 
         let reads = backend.reads.count
         feed.threadsChanged([])
@@ -928,7 +932,8 @@ extension ChannelFeedTests {
         working.projectPath = folder
         backend.threads = [thread("a"), working]
         feed.threadsChanged([])
-        await eventually("a thread that becomes a kitten's is read for its words, though nothing in it moved") { self.latest?.threads["worker"] != nil }
+        await eventually("a thread that becomes a kitten's joins its channel") { self.latest?.threads["worker"]?.isPosted == true }
+        XCTAssertTrue(latest?.channel(.of(steve))?.posts.contains(.thread("worker")) == true)
     }
 
     func testALineStaysTenSecondsThenTheNewestStepShowsThoughNothingElseMoves() async throws {
@@ -1110,5 +1115,75 @@ extension ChannelFeedTests {
         await eventually("a kitten's new words waited for a worker's read") { self.words(in: self.latest) == ["After"] }
         XCTAssertEqual(backend.heldReads, 1, "with the worker's still going")
         backend.releaseReads()
+    }
+
+    func testActivityThreadsInOtherReposCardsAndOlderKittenWorkLoadTranscriptsWithoutPollutingChannels() async throws {
+        var doingWorker = thread("doing-worker", project: "/code/shades", status: .running)
+        doingWorker.title = "Fix nav"
+        var launchedWorker = thread("launched-worker", project: "/code/other", status: .running)
+        launchedWorker.title = "Launched task"
+        let approvalThread = thread("approval-t", project: "/code/billing", status: .waitingForApproval)
+        let questionThread = thread("question-t", project: "/code/billing", status: .waitingForAnswer)
+        let reportThread = thread("report-t", project: "/code/billing", status: .completed)
+        let awayThread = thread("away-t", project: "/code/billing", status: .completed)
+        let idleOther = thread("idle-other", project: "/code/billing", status: .completed)
+        let newest = (0..<31).map { index -> AgentThread in
+            var item = thread("k-\(index)", status: .completed)
+            item.updatedAt = start.addingTimeInterval(TimeInterval(index + 10))
+            return item
+        }
+        var oldOpen = thread("old-open", status: .running)
+        oldOpen.updatedAt = start
+        let approval = ApprovalRequest(id: "ap", threadID: "approval-t", threadTitle: "Deploy", kind: .command, summary: "Run: deploy", createdAt: start)
+        let question = AgentQuestion(id: "q", threadID: "question-t", threadTitle: "Pick", text: "Which?")
+        let report = InboxEntry(id: "r", kind: .decision, text: "Ship?", threadID: "report-t", threadTitle: "Report", at: start)
+        feed.waiting = { Waiting(approvals: [approval], questions: [question], reports: [report], away: [.thread("away-t")]) }
+        feed.readRecord = { _ in WorkRecord(doing: ["doing-worker": self.steve.id], launchers: ["launched-worker": "k-30"]) }
+        let all = newest + [oldOpen, doingWorker, launchedWorker, approvalThread, questionThread, reportThread, awayThread, idleOther]
+        backend.threads = all
+        for item in all { backend.say("Words of \(item.id)", in: item.id) }
+
+        await openAndRead()
+        let expected = ["doing-worker", "launched-worker", "approval-t", "question-t", "report-t", "away-t", "old-open"]
+        await eventually("every Activity thread gets its transcript") {
+            expected.allSatisfy { self.latest?.threads[$0] != nil }
+        }
+        for id in expected {
+            XCTAssertEqual(latest?.threads[id]?.parent.text, "Words of \(id)", id)
+        }
+        for id in ["doing-worker", "launched-worker", "approval-t", "question-t", "report-t", "away-t"] {
+            XCTAssertEqual(latest?.threads[id]?.isPosted, false, "\(id) stays out of channels")
+            XCTAssertFalse(latest?.channel(.of(steve))?.posts.contains(.thread(id)) == true, id)
+            XCTAssertFalse(latest?.channel(.shades)?.posts.contains(.thread(id)) == true, id)
+            XCTAssertFalse(latest?.yours.contains { $0.id == id } == true, id)
+        }
+        XCTAssertTrue(latest?.threads["old-open"]?.isPosted == true, "an older open kitten thread still belongs to its kitten")
+        XCTAssertFalse(backend.reads.contains("idle-other"), "an unowned thread not in Activity isn't read")
+        XCTAssertNil(latest?.threads["idle-other"])
+    }
+
+    func testOpeningAnUnreadActivityThreadTriggersAnOnDemandReadOnMacAndPhone() async throws {
+        let macWorker = thread("mac-worker", project: "/code/shades", status: .running)
+        let phoneWorker = thread("phone-worker", project: "/code/shades", status: .running)
+        backend.threads = [thread("a"), macWorker, phoneWorker]
+        backend.say("Mac worker brief", in: "mac-worker")
+        backend.say("Phone worker brief", in: "phone-worker")
+        await openAndRead()
+        XCTAssertNil(latest?.threads["mac-worker"])
+        XCTAssertNil(latest?.threads["phone-worker"])
+
+        backend.holdsReads = true
+        feed.lookingAt = .thread("mac-worker", in: .activity)
+        await eventually { self.backend.heldReads == 1 }
+        XCTAssertEqual(latest?.readingThreads.contains("mac-worker"), true)
+        XCTAssertEqual(ChannelRows.thread("mac-worker", in: try XCTUnwrap(latest)), [.note(CatWords.readingMessages)])
+        backend.holdsReads = false
+        backend.releaseReads()
+        await eventually { self.latest?.threads["mac-worker"]?.parent.text == "Mac worker brief" }
+        XCTAssertEqual(latest?.readingThreads.contains("mac-worker"), false)
+
+        feed.phoneLookingAt(["phone-worker"])
+        await eventually { self.latest?.threads["phone-worker"]?.parent.text == "Phone worker brief" }
+        feed.phoneLookingAt([])
     }
 }

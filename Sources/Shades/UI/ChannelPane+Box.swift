@@ -56,7 +56,8 @@ extension ChannelPane {
     }
 
     func reply(to entry: InboxEntry) {
-        onOpen?(entry.threadID, .channel(book?.home(of: book?.kitten(of: entry.id)) ?? .shades), true, entry)
+        let place: ChannelPlace = (book?.home(ofThread: entry.threadID) ?? book?.kitten(of: entry.id).map(ChannelID.of)).map(ChannelPlace.channel) ?? .activity
+        onOpen?(entry.threadID, place, true, entry)
     }
 
     private final class DraftState {
