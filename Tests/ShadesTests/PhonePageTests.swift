@@ -845,4 +845,53 @@ final class PhonePageTests: XCTestCase {
         XCTAssertEqual(phone.read("window.__interrupted") as? Int, 1)
         XCTAssertEqual(phone.errors, [])
     }
+
+    func testAnAbortedStreamsLateChunkNeverYanksThePageBack() {
+        let mac = Mac(book())
+        let phone = open(steveKey, mac)
+        let staleSteve = text(json(view(steveKey, in: mac.book)))
+        let stalePayload = String(decoding: (try? JSONEncoder().encode("data: \(staleSteve)\n\n")) ?? Data(), as: UTF8.self)
+
+        phone.tap(".msg .bubble", "How's it going?")
+        phone.settle()
+        XCTAssertEqual(phone.read("view && view.key") as? String, threadKey)
+
+        phone.run("""
+            window.__deliverLateChunk = null;
+            const realFetch = globalThis.fetch;
+            globalThis.fetch = (address, options) => {
+              if (String(address).includes(encodeURIComponent(\(String(decoding: (try? JSONEncoder().encode(steveKey)) ?? Data(), as: UTF8.self)))) && !window.__deliverLateChunk) {
+                return Promise.resolve({
+                  status: 200,
+                  ok: true,
+                  headers: { get: () => null },
+                  body: {
+                    pipeThrough: () => ({
+                      getReader: () => ({
+                        read: () => new Promise((resolve) => {
+                          window.__deliverLateChunk = () => resolve({ value: \(stalePayload), done: false });
+                        })
+                      })
+                    })
+                  }
+                });
+              }
+              return realFetch(address, options);
+            };
+            """)
+
+        phone.tap("#back")
+        phone.settle()
+        XCTAssertEqual(phone.read("view && view.key") as? String, steveKey, "cached channel draws immediately")
+
+        phone.tap(".replybar")
+        phone.settle()
+        XCTAssertEqual(phone.read("view && view.key") as? String, threadKey, "navigated forward to thread")
+
+        phone.run("window.__deliverLateChunk && window.__deliverLateChunk()")
+        phone.settle()
+        XCTAssertEqual(phone.read("key") as? String, threadKey, "aborted stream's late chunk never overwrites key")
+        XCTAssertEqual(phone.read("view && view.key") as? String, threadKey, "aborted stream's late chunk never yanks the page back")
+        XCTAssertEqual(phone.errors, [])
+    }
 }
