@@ -1,0 +1,27 @@
+front
+size 1680 1000
+channels
+wait 2
+channel steve
+thread pricing copy
+wait 1
+draw .verify/shades/sizes/0-1680x1000
+size 1280 800
+wait 1
+draw .verify/shades/sizes/1-1280x800
+size 1040 620
+wait 1
+draw .verify/shades/sizes/2-1040x620
+size 908 440
+wait 1
+draw .verify/shades/sizes/3-908x440
+back
+channel activity
+wait 1
+draw .verify/shades/sizes/4-activity
+channel steve
+header 3 in backlog
+wait 1
+draw .verify/shades/sizes/5-backlog
+front
+windows

@@ -243,7 +243,7 @@ A 3-point capsule track in white at 16%. Its fill runs cyan to violet while it's
 - **Checkboxes and switches:** the system's, which follow the dark appearance, with the accent in violet. A drawn one is ticked in violet with a white tick, and its empty box has a 1.2-point `dim` edge. A drawn switch is a 32 by 18 capsule, violet with a white knob when it's on, and `control` with a 1.2-point `dim` edge and a body-coloured knob when it's off. A switch is for a whole row in Settings, a checkbox for an option beside other things, such as Also send to under a kitten's thread.
 - **Lists and tables:** hairline rows in `border` under small-capital headers. A hovered row is `raised`, a selected one `selected`, each with corners 9 inset from the edges.
 - **Menus:** the system's menus, dark. A custom popover is floating glass.
-- **Scrollers:** the system's overlay scrollers.
+- **Scrollers:** the system's overlay scrollers, on every Mac and with a mouse plugged in too. They float over what they scroll, so its right edge is the same with the bar and without it. `OverlayScrollView` and `OverlayScroller`.
 
 ## Motion
 
