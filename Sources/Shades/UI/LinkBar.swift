@@ -1,10 +1,10 @@
 import AppKit
 
 final class LinkBar: QuietView {
-    private static let pad: CGFloat = 14
-    private static let inset = NSSize(width: ChannelRowView.margin, height: 4)
-    private static var titleHeight: CGFloat { MessagesInk.meta + 7 }
-    private static let buttonGap: CGFloat = 8
+    private static let pad = Opal.Space.medium
+    private static let inset = NSSize(width: ChannelRowView.margin, height: Opal.Space.tight)
+    private static var titleHeight: CGFloat { TypeRole.label.line + Opal.Space.hair }
+    private static let buttonGap = Opal.Space.small
 
     var onOpen: ((URL) -> Void)?
     var onShowPicture: ((URL) -> Void)?
@@ -44,15 +44,7 @@ final class LinkBar: QuietView {
 
     var title: String { isPicture ? CatWords.showPicture(from: link?.host ?? "") : CatWords.openLink(to: link?.host ?? "") }
 
-    private var address: NSAttributedString {
-        let wrapping = NSMutableParagraphStyle()
-        wrapping.lineBreakMode = .byCharWrapping
-        return NSAttributedString(string: link?.absoluteString ?? "", attributes: [
-            .font: NSFont.monospacedSystemFont(ofSize: MessagesInk.body - 1, weight: .regular),
-            .foregroundColor: MessagesInk.text,
-            .paragraphStyle: wrapping,
-        ])
-    }
+    private var address: NSAttributedString { TypeRole.smallCode.words(link?.absoluteString ?? "", MessagesInk.text, cut: .byCharWrapping) }
 
     private func addressHeight(width: CGFloat) -> CGFloat {
         ceil(address.boundingRect(with: NSSize(width: max(width - (Self.pad + Self.inset.width) * 2, 60), height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin]).height)
@@ -71,22 +63,16 @@ final class LinkBar: QuietView {
     override func layout() {
         super.layout()
         let glass = glass
-        let top = glass.maxY - Self.pad - open.frame.height + 4
-        open.frame.origin = NSPoint(x: glass.maxX - Self.pad - open.frame.width + 4, y: top)
-        cancel.frame.origin = NSPoint(x: open.frame.minX - 6 - cancel.frame.width, y: top)
+        let top = glass.maxY - Self.pad - open.frame.height
+        open.frame.origin = NSPoint(x: glass.maxX - Self.pad - open.frame.width, y: top)
+        cancel.frame.origin = NSPoint(x: open.frame.minX - Opal.Space.snug - cancel.frame.width, y: top)
     }
 
     override func draw(_ dirtyRect: NSRect) {
         let glass = glass
-        Opal.glass(NSBezierPath(roundedRect: glass.insetBy(dx: 0.5, dy: 0.5), xRadius: Opal.Corner.popover, yRadius: Opal.Corner.popover))
+        Opal.floating(glass)
         let words = glass.insetBy(dx: Self.pad, dy: Self.pad)
-        let truncating = NSMutableParagraphStyle()
-        truncating.lineBreakMode = .byTruncatingMiddle
-        NSAttributedString(string: title, attributes: [
-            .font: MessagesInk.font(ofSize: MessagesInk.meta, weight: .semibold),
-            .foregroundColor: MessagesInk.soft,
-            .paragraphStyle: truncating,
-        ]).draw(in: NSRect(x: words.minX, y: words.minY, width: words.width, height: Self.titleHeight))
+        TypeRole.label.words(title, MessagesInk.soft, cut: .byTruncatingMiddle).draw(in: NSRect(x: words.minX, y: words.minY, width: words.width, height: Self.titleHeight))
         let top = words.minY + Self.titleHeight
         let room = max(open.frame.minY - Self.buttonGap - top, 0)
         address.draw(with: NSRect(x: words.minX, y: top, width: words.width, height: min(addressHeight(width: bounds.width), room)), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])

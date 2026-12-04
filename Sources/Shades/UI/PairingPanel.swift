@@ -11,7 +11,7 @@ struct PhonePairingCard: Equatable {
 @MainActor
 final class PairingPanel {
     private static let width: CGFloat = 320
-    private static let padding: CGFloat = 24
+    private static let padding = Opal.Space.row
     private static let pictureSide: CGFloat = 200
 
     let panel: QuietPanel
@@ -30,13 +30,11 @@ final class PairingPanel {
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .centerX
-        stack.spacing = 14
+        stack.spacing = Opal.Space.large
         stack.edgeInsets = NSEdgeInsets(top: Self.padding, left: Self.padding, bottom: Self.padding, right: Self.padding)
         stack.translatesAutoresizingMaskIntoConstraints = false
 
-        let title = NSTextField(labelWithString: CatWords.pairTitle)
-        title.font = MessagesInk.font(ofSize: MessagesInk.toolbarTitle, weight: .semibold)
-        title.textColor = MessagesInk.strong
+        let title = NSTextField(labelWithAttributedString: TypeRole.title.words(CatWords.pairTitle, MessagesInk.strong))
         stack.addArrangedSubview(title)
 
         if let link = card.link, let picture = Self.picture(of: link) {
@@ -45,24 +43,19 @@ final class PairingPanel {
             image.setAccessibilityLabel(CatWords.pairPicture)
             image.wantsLayer = true
             image.layer?.backgroundColor = Ink.hex(Opal.white).cgColor
-            image.layer?.cornerRadius = Opal.Corner.control
-            image.widthAnchor.constraint(equalToConstant: Self.pictureSide + 16).isActive = true
-            image.heightAnchor.constraint(equalToConstant: Self.pictureSide + 16).isActive = true
+            image.layer?.cornerRadius = Opal.Corner.control.rawValue
+            image.widthAnchor.constraint(equalToConstant: Self.pictureSide + Opal.Space.large).isActive = true
+            image.heightAnchor.constraint(equalToConstant: Self.pictureSide + Opal.Space.large).isActive = true
             stack.addArrangedSubview(image)
         }
 
-        let figure = MessagesInk.font(ofSize: 32 + MessagesInk.title - 14, weight: .light, tabular: true)
-        let code = NSTextField(labelWithAttributedString: NSAttributedString(string: card.code, attributes: [
-            .font: figure, .foregroundColor: MessagesInk.strong, .kern: 2,
-        ]))
+        let code = NSTextField(labelWithAttributedString: TypeRole.figure.words(card.code, MessagesInk.strong))
         code.setAccessibilityLabel(card.code.map(String.init).joined(separator: " "))
         stack.addArrangedSubview(code)
-        stack.setCustomSpacing(8, after: code)
+        stack.setCustomSpacing(Opal.Space.small, after: code)
 
-        let words = NSTextField(wrappingLabelWithString: CatWords.pairHow(card.address))
-        words.font = MessagesInk.font(ofSize: MessagesInk.body)
-        words.textColor = MessagesInk.soft
-        words.alignment = .center
+        let words = NSTextField(wrappingLabelWithString: "")
+        words.attributedStringValue = TypeRole.body.words(CatWords.pairHow(card.address), MessagesInk.soft, align: .center)
         words.preferredMaxLayoutWidth = Self.width - Self.padding * 2
         stack.addArrangedSubview(words)
         stack.setCustomSpacing(Self.padding, after: words)
@@ -124,6 +117,6 @@ private final class PairingRootView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
-        Opal.glass(NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: BalloonView.radius, yRadius: BalloonView.radius))
+        Opal.floating(bounds)
     }
 }

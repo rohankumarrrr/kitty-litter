@@ -1,29 +1,37 @@
-# Opal Horizon
+# The Kitty Litter's design
 
-Opal Horizon is The Kitty Litter's design system, and its only look. It's black opal: a near-black body, with colour entering only as light along an edge. It's dark only, and it's meant to feel like one system with an Opal Mac and iPhone: the same black glass, the same rim of cyan, violet and pink, the same plain SF Pro type in white.
+The Kitty Litter is laid out, built and animated the way [OpenBot](https://github.com/CopilotKit/OpenBot) is, in Opal Horizon's colours. From OpenBot come the layout, the components, the type steps, the spacing, the corners and the motion. From Opal come every colour, SF Pro, and light in the few places it means something. It's dark only, on the Mac and on the phone.
 
-This page is the spec. Every surface is built from it, and `DesignTests` checks the parts a test can: no orange anywhere, words that read at 4.5:1 on what they sit on, and tokens that stay Opal's.
+OpenBot is MIT licensed, copyright 2026 CopilotKit. Everything here is rebuilt in AppKit and CSS from its measurements, at commit `887e6d9`, and none of its code or drawings is copied. If that changes, its notice goes in a third-party notices file that ships with the app.
+
+This page is the spec. Every surface is built from it, and nobody picks a size, a corner, a shadow, a time or a curve by hand. `DesignTests` and `OpalRoleTests` hold the parts a test can.
 
 - [Principles](#principles)
 - [Colour](#colour)
 - [Kittens](#kittens)
 - [Type](#type)
-- [Shape and space](#shape-and-space)
-- [Light](#light): the rimlit card, floating glass, the Rimlight tile, the rim gradient, the meter
+- [Space, corners, shadows and icons](#space-corners-shadows-and-icons)
+- [Light](#light)
+- [Layout](#layout)
 - [Controls](#controls)
 - [Motion](#motion)
-- [Which surface gets which](#which-surface-gets-which)
+- [The phone](#the-phone)
 - [Conventions](#conventions)
 - [Don't](#dont)
+- [Not there yet](#not-there-yet)
 - [In code](#in-code)
 
 ## Principles
 
-- **Colour enters only as light.** Surfaces are violet-black. Colour comes in along an edge: a card lit from below, a tab underlined in the rim's light, the line over what's new. Nothing's body is tinted or washed in a gradient.
-- **The glow stays faint.** If it's the first thing you notice, it's too loud.
-- **High contrast.** Titles and figures are white, and everything you read holds 4.5:1. Low-contrast grey on grey reads as unfinished.
-- **Glass is only for what floats.** Menus, popovers, the Ask box and anything over other windows. Never content.
-- **One primary per view.** One violet button at most, for the thing you most likely want.
+- **One calm column.** The conversation is the page. Nothing sits beside it until you ask for it.
+- **Two sizes of words, 14 and 12,** with 15 for the conversation. Weight does the ranking, and size hardly ever does.
+- **A flat page and opaque surfaces,** with one strength of hairline. A shadow only says how far something floats. Nothing in the page has one.
+- **Colour enters only as light, and light means something.** The box glows while you type. A bar marks the open section. A line marks what's new. Nothing else in the window glows.
+- **One filled button in a view,** for the thing you most likely want.
+- **High contrast.** Names and titles are white, and everything you read holds 4.5:1.
+- **Highlights are instant.** In a menu or a list the fill is under the pointer the moment the pointer is. Only buttons and cards ease.
+- **The keyboard never waits.** What a key opens is open, with no animation.
+- **Room is kept before something shows,** so nothing jumps when it does.
 - **Do what the apps you use do.** Where Slack, Discord, iMessage or macOS has a settled way, that's the way here. See [Conventions](#conventions).
 
 ## Colour
@@ -35,26 +43,28 @@ Every value here is a token in `Opal.swift`. Use the role, never a raw hex.
 | Role | Token | Colour | For |
 |---|---|---|---|
 | Chrome | `chrome` | `#0A080D` | A main window's frame and sidebar, which sit flush on it |
-| Page | `page` | `#0C0A10` | The inset content panel, and a floating panel's body |
-| Raised | `raised` | `#15121B` | Fields, a hovered row, a menu's glass |
-| Control | `control` | `#1B1723` | A quiet button, a segmented track, a chip |
-| Control hover | `controlHover` | `#262030` | A hovered control, the chosen segment |
+| Page | `page` | `#0C0A10` | The page, and an outlined button or a tile on it |
+| Raised | `raised` | `#15121B` | The message box, fields, a hovered row, cards, menus and dialogs |
+| Control | `control` | `#1B1723` | A quiet button, a segmented track, a badge, code in a line of words |
+| Control hover | `controlHover` | `#262030` | A hovered control, the chosen segment, the picked row of a menu |
 | Selected | `selected` | `#1E1830` | A selected row, your own message |
 | Border | `border` | `#241F2E` | Hairlines between things in content |
 | Chrome border | `chromeBorder` | `#1F1B27` | Hairlines on the chrome |
-| Field edge | `fieldEdge` | `#2B2536` | A field's edge, a quiet button's hairline |
+| Field edge | `fieldEdge` | `#2B2536` | A control's edge, and the edge of what floats |
+
+What OpenBot calls `background` is `page` here, `card` and `popover` are `raised`, `secondary` and `muted` are `control`, `accent` is `controlHover`, `sidebar` is `chrome`, `border` is `border`, `input` is `fieldEdge`, `muted-foreground` is `secondary`, `ring` is `violet`, `primary` is `primary`, `destructive` is `error`, and the sidebar's one tinted row is `selected`.
 
 ### Words
 
 | Role | Token | Colour | Sits on |
 |---|---|---|---|
 | Title, figure | `white` | `#FFFFFF` | Anything, including the primary button |
-| On a kitten's own colour | `black` | `#000000` | A kitten's colour where black reads better than white. Also what a fade cuts away, and a view's own shadow at 40% (`shadowAlpha`) |
+| On a kitten's own colour | `black` | `#000000` | A kitten's colour where black reads better than white. Also what a fade cuts away, and a shadow |
 | Body | `body` | `#E7E4EC` | Any surface |
 | Secondary: times, names, captions | `secondary` | `#A09AAD` | Any surface, hover and selected included |
-| Dim | `dim` | `#837D90` | Opaque chrome, page, raised and cards only. On a control, a hovered or selected row, or glass over a bright desktop it's under 4.5:1, so use secondary there. A control's edge, such as an unticked box, can be dim, since it needs 3:1 |
+| Dim | `dim` | `#837D90` | Opaque chrome, page, raised and cards only. On a control, a hovered or selected row, it's under 4.5:1, so use secondary there. A control's edge, such as an unticked box, can be dim, since it needs 3:1 |
 | Faint | `faint` | `#5E586B` | Words on a disarmed control only, which don't need to read |
-| Label | white at 55% | | Small capitals on any surface (5.7:1 or better) |
+| Label | white at 55% | | A group's label, on any surface (5.7:1 or better) |
 
 ### Light
 
@@ -87,11 +97,11 @@ Selected words in a message are drawn the other way round, so they read whatever
 
 ### The rim
 
-`rimCyan` `#45CFFF` → `rimViolet` `#805CFF` → `rimPink` `#FF4FB8`, left to right or top to bottom. It's the only gradient, and only ever a line or a glow: a tab's underline, a meter's fill, the unread line.
+`rimCyan` `#45CFFF` → `rimViolet` `#805CFF` → `rimPink` `#FF4FB8`, left to right or top to bottom. It's the only gradient, and only ever a line or a glow: along the foot of the box while you type, beside the open section, under an open tab, in the New line and in a meter.
 
 ## Kittens
 
-Each kitten has one soft identity colour from this palette, in its `kitten.json` as `color`. It's the kitten's jacket on the pixel cat, its Rimlight tile's light, its card's light, and anywhere else it's picked out. Shades wears the black jacket, and its light is the [card's](#the-rimlit-card) hue 245.
+Each kitten has one soft identity colour from this palette, in its `kitten.json` as `color`. It's the kitten's jacket on the pixel cat, its tile's light, the cat's bubble when that kitten speaks, and anywhere else it's picked out. Shades wears the black jacket, and its light is the [card's](#the-rimlit-card) hue 245.
 
 | Name | Colour | OKLCH |
 |---|---|---|
@@ -115,56 +125,127 @@ Why these:
 
 ## Type
 
-The face is the system's, SF Pro, unless you pick another in Settings, which every role then uses. Text size in Settings (Small, Default, Large or Larger) adds a step to every role: Small −1, Default 0, Large +2, Larger +4 points. Meta and labels grow half as fast, so they stay quieter than what they're about.
+The face is SF Pro unless you pick another in Settings, which every role then uses, except code. Each role in `TypeRole.swift` carries its size, its line height, its weight and its tracking together, so nobody can set one without the others. Words are centred in their line, as CSS does it.
 
-| Role | Small | Default | Large | Larger | Weight | Colour |
-|---|---|---|---|---|---|---|
-| Toolbar title | 14 | 15 | 17 | 19 | Semibold | White |
-| Title: a card's, a heading, a name | 13 | 14 | 16 | 18 | Semibold | White |
-| Body: what's said | 12 | 13 | 15 | 17 | Regular | Body |
-| Meta: times, counts, captions | 10.5 | 11 | 12 | 13 | Regular | Secondary |
-| Label: small capitals | 10.5 | 11 | 12 | 13 | Medium, tracked 0.09 em, uppercase | White at 55% |
-| Figure | 31 | 32 | 34 | 36 | Light (300), tabular | White |
-| Control: a button's words | 12 | 12 | 12 | 12 | Medium | Per style |
+| Role | Size/line | Weight | Tracking | For |
+|---|---|---|---|---|
+| `caption` | 12/16 | Regular | | The line under a name, captions |
+| `time` | 12/16 | Regular, tabular | | Times, ages |
+| `label` | 12/16 | Medium | | A group's label, a field's name, a badge |
+| `count` | 12/16 | Medium, tabular | | Counts |
+| `section` | 12/16 | Medium | −0.025 em | A section's name in the strip |
+| `keys` | 12/16 | Regular | +0.1 em | Shortcuts |
+| `body` | 14/20 | Regular | | Descriptions, menu rows, everything without a role of its own |
+| `name` | 14/20 | Medium | | A row's name, a button, a tab, a section's title |
+| `thread` | 14/20 | Regular | −0.01 em | A thread in a list |
+| `unread` | 14/20 | Semibold | −0.01 em | The same, unread |
+| `said` | 15/22.5 | Regular | | What you say, and the box |
+| `reply` | 15/25.5 | Regular | | What a kitten says |
+| `heading1`, `heading2`, `heading3` | 20/26, 18/25, 16/23.5 | Semibold | | Headings in a reply |
+| `title` | 16/24 | Medium | | A dialog's title, the header's |
+| `panel` | 16/24 | Semibold | −0.025 em | The sidebar panel's title |
+| `page` | 24/32 | Semibold | −0.025 em | A page's title |
+| `intro` | 30/36 | Bold | −0.025 em | A kitten's name at the top of its page |
+| `figure` | 30/36 | Semibold, tabular | +0.05 em | A code to type, such as your phone's |
+| `code`, `smallCode` | 14/20, 12/16 | Regular, SF Mono | | A command, a path |
 
-- **Labels** head a section or a card ("KITTENS", "NEXT UP"), never a sentence.
-- **Figures** are light with tabular digits, so a changing number holds still. A big clock goes to 200. A figure in a row is the body size, still tabular.
-- **The phone** has a 32-point bold large title, white, at the top of each page, and its body follows the phone's own text size.
-- One short line under a name and under a figure, in meta or secondary.
+- **It's a 14 and 12 product.** 15 is for the conversation, 16 and up for titles, one a page, and for headings inside a reply.
+- **Weight ranks, colour doesn't.** A name is `name` in white, what's under it `body` or `caption` in secondary. Unread is semibold and a violet dot, never another colour.
+- **Nothing is in capitals,** and nothing is a light figure. A label is 12 medium in secondary.
+- Counts, times and amounts use tabular figures, so a changing number holds still.
+- **Text size in Settings** scales every role together, line and tracking with it: Small 93%, Default, Large 114% and Larger 129%, to the nearest half point. So 14 becomes 13, 14, 16 and 18. A control or a row that holds words grows with them.
+- A face whose own lines are taller than a role's keeps its own, so nothing is cut.
+- Strong words in a reply are the role's own at semibold, and code in a line of words is SF Mono at 14 on the line's own spacing.
 
-## Shape and space
+## Space, corners, shadows and icons
 
-| | Corner |
-|---|---|
-| Main window's inset panel | 15 |
-| Card | 18 |
-| Card floating on the desktop, like the cat's bubble | 20 |
-| Field, menu row, list row highlight | 9 |
-| Popover, menu, the Ask box | 16 |
-| Sheet | 24 |
-| Button, chip, segmented control, count | Capsule |
+### Space
 
-- **A main window:** the sidebar sits flush on the chrome. The content is one panel in `page`, inset 8 from the window on its three free sides, with 15 corners and a `chromeBorder` hairline at its edge. With the sidebar hidden it's inset 8 on all four, and its toolbar starts after the window's own buttons, which sit over its corner, as a Mac toolbar does. Its toolbar is pinned to the panel's top: the title in the toolbar role, one line under it, and its actions on the right, as icons with their names as tooltips where Slack's are icons.
-- **Spacing:** 24 between containers and 24 inside a card on the Mac, 16 and 18 on a phone. Inside a list, 8 between rows' contents and 12 at the sides.
-- **Hit targets:** 26 tall for a Mac control, 44 on the phone.
-- **Hairlines** are 1 point, in `border` on content and `chromeBorder` on the chrome.
+One scale, in `Opal.Space`:
+
+| | Points | For |
+|---|---|---|
+| `hair` | 2 | Between a name and the line under it |
+| `tight` | 4 | Round a menu's rows, between a trigger and what it opens, icon to words in a small button |
+| `snug` | 6 | Icon to words in a button, a menu row's sides, between a card's buttons |
+| `small` | 8 | Icon to words in a row, the window's inset, a row above and below |
+| `cozy` | 10 | A button's sides, a field's, a panel row's |
+| `medium` | 12 | Between a row's picture, words and controls, inside the box |
+| `large` | 16 | A page's sides, a card's inside |
+| `roomy` | 20 | Inside a dialog |
+| `row` | 24 | Between any two things in a conversation |
+| `block` | 32 | A page's title to what's under it |
+| `section` | 48 | Between a page's sections |
+
+### Corners
+
+`Opal.Corner`, through `NSBezierPath(_:_:inset:)`, which also keeps a small shape from being rounder than a capsule:
+
+| | Points | For |
+|---|---|---|
+| `code` | 4 | Code in a line of words |
+| `tick` | 6 | A checkbox |
+| `control` | 8 | Buttons, fields, rows in a menu, tiles of 28 and 32 |
+| `group` | 10 | Cards and boxes on a page, rows in the sidebar, tiles of 36, a segmented control |
+| `card` | 14 | The message box, a bubble, menus, popovers, dialogs, a card in a conversation |
+| `panel` | 15 | The window's inset panel, which keeps macOS's own window corner |
+
+Counts, dots, switches and the send button are fully round: `NSBezierPath(capsule:inset:)`. Where one shape sits inside another, the outside corner is the inside one and the space between them.
+
+### Lines
+
+Every line is 1 point, `border` on the page and `chromeBorder` on the chrome. A control's own edge is `fieldEdge`, and one that's nothing but its edge, such as an empty checkbox, is `dim`, so it reads at 3:1.
+
+### Shadows
+
+`Opal.Lift` says how far something floats, and that's all a shadow is for: `Opal.Lift.menu.raise(view)`. They're black, so on these surfaces they barely show and the edge does the separating.
+
+| | Shadow | On |
+|---|---|---|
+| `control` | 0 1 2, black 5% | An outlined button, a checkbox, a switch's knob, the chosen segment |
+| `menu` | 0 10 15, black 10% | Menus, popovers, tooltips, a toolbar over a row |
+| `dialog` | 0 25 50, black 25% | Dialogs, the command box |
+
+Nothing in the page has one. What floats on your desktop has macOS's window shadow.
+
+### Icons
+
+SF Symbols, always at regular weight, in the colour of the words they're beside, through `Icon`. Beside secondary words an icon is secondary, and it takes its row's colour when the row is picked.
+
+| | Points | For |
+|---|---|---|
+| `tiny` | 12 | Badges, the smallest buttons, Stop |
+| `small` | 14 | A fold's chevron, Send's arrow |
+| `standard` | 16 | Buttons, menus, fields, rows, tiles |
+| `bar` | 18 | Buttons in a page's header |
+| `strip` | 20 | The strip, the box's attach |
+
+Filled only for what's on: a pinned pin, a mic that's listening, Stop.
 
 ## Light
 
-The recipes below are exact. `OpalLight.swift` draws each one, so a view calls the helper rather than drawing its own.
+Colour enters as light in these places, and nowhere else:
+
+- **The message box** while you type in it: its violet glow, with the rim's light along its foot.
+- **The bar beside the open section** in the strip, and the rim line under an open tab.
+- **The New line** over what came in while you were away.
+- **The cat's bubble,** a rimlit card, since it sits on your desktop like an Opal widget.
+- **A kitten's tile,** from 32 points up. Smaller, the cat stands on no tile.
+
+The recipes are exact. `OpalLight.swift` draws each one, so a view calls the helper rather than drawing its own.
 
 ### The rimlit card
 
 True black glass, lit only along its bottom edge. It's Opal's desktop widget card, the one the cat's bubble copies, since both float on the desktop. As CSS:
 
 ```css
-.card { border-radius: 20px; background: linear-gradient(#141318e8, #060508f0);
-        box-shadow: inset 0 0 0 1px rgba(255,255,255,.07); padding: 15px 18px 16px; }
+.card { border-radius: 14px; background: linear-gradient(#141318e8, #060508f0);
+        box-shadow: inset 0 0 0 1px rgba(255,255,255,.07); padding: 16px; }
 .card::before { /* the glow rising from the bottom edge */
   inset: auto 0 0 0; height: 72%;
   background: radial-gradient(70% 90% at 50% 112%, hsla(var(--h),100%,60%,.3), transparent 72%); }
 .card::after { /* the rim, brightening up the lower sides into the bottom edge */
-  border-radius: 20px; padding: 1.2px;
+  border-radius: 14px; padding: 1.2px;
   background: linear-gradient(transparent 58%, hsla(var(--h),100%,68%,.55) 82%, hsl(var(--h),100%,68%)); }
 ```
 
@@ -172,15 +253,7 @@ True black glass, lit only along its bottom edge. It's Opal's desktop widget car
 - **Glow:** over the bottom 72% of the card, an ellipse centred 12% below the bottom edge, 70% of the card wide and 90% of the glow's height tall in radius, from the light at 30% to clear at 72% of the way out.
 - **Rim:** a 1.2-point line around the edge, clear down to 58% of the height, the light at 55% by 82%, and full at the bottom.
 - **Its light:** a hue as `hsl(h, 100%, 68%)` for the rim and `hsl(h, 100%, 60%)` for the glow. Shades' is hue 245. A kitten's card uses its own colour for both.
-- `Opal.card(in:radius:light:)`. It keeps what it draws by size, place between pixels and light, since every message in sight draws its card again on each step of a scroll: drawn afresh, a card costs about forty plain fills, and kept, about one. A card with a shape of its own, such as the bubble's with its tail, is drawn afresh. While the window is resized, or the sidebar's or a thread's edge is dragged, a message's card is drawn as its plain glass and hairline (`Opal.quickCard`), and only the messages in sight are measured again. Letting go draws everything in full, once, and the message at the top of what you were reading stays where it was. What's kept is drawn in the screen's colours, or in a picture's while `PictureDrawing` draws one, so it looks the same as drawing afresh, and it never asks the window's context, which isn't a bitmap and would log an error on every draw. What's kept stays under 16 MB and goes when The Kitty Litter closes.
-
-### Floating glass
-
-What floats over other windows: menus, popovers, the Ask box, the kittens view, Settings and the pairing code. It's the dark glass of a macOS menu. Like the card, it doesn't blur what's under it: it's dense enough to stand on its own.
-
-- `raised` `#15121B` at 94%, a 1-point white-8% hairline just inside the edge, popover corners (16), and the system's window shadow.
-- Words on it follow the [Words](#words) table for `raised`.
-- `Opal.glass(_:)` fills and edges any path, a balloon's tail included.
+- `Opal.card(in:corner:light:)`. It keeps what it draws by size, place between pixels and light, since every message in sight draws its card again on each step of a scroll: drawn afresh, a card costs about forty plain fills, and kept, about one. A card with a shape of its own, such as the bubble's with its tail, is drawn afresh. While the window is resized, or the sidebar's or a thread's edge is dragged, a message's card is drawn as its plain glass and hairline (`Opal.quickCard`), and only the messages in sight are measured again. Letting go draws everything in full, once, and the message at the top of what you were reading stays where it was. What's kept is drawn in the screen's colours, or in a picture's while `PictureDrawing` draws one, so it looks the same as drawing afresh, and it never asks the window's context, which isn't a bitmap and would log an error on every draw. What's kept stays under 16 MB and goes when The Kitty Litter closes.
 
 ### The Rimlight tile
 
@@ -211,108 +284,237 @@ The rim's three stops as a line: under the open tab (2 points, under the label's
 
 A 3-point capsule track in white at 16%. Its fill runs cyan to violet while it's on plan, and violet to pink once it's past. A 1.5-point white tick, 9 points tall, marks where it should be. `Opal.meter(in:fraction:over:tick:)`.
 
+## Layout
+
+### The window
+
+Three things on one ground of chrome:
+
+- **The strip,** 56 wide, 8 in from the window's left: Activity, Kittens, Threads and Backlog, each an icon with its name under it, and your picture at the foot, which opens Do Not Disturb, Lockdown, the shortcuts and Settings. It never moves.
+- **The panel** beside it, for a section that's a list: its title, a search field, then each kitten with its threads hanging under it. It can be dragged wider, dragged or clicked shut, and opened again from the page's header or with ⌘B.
+- **The page,** one panel in `page` with a `panel` corner and a `chromeBorder` line, inset 8 from the window on its free sides. It's the only surface with an edge.
+
+The window never scrolls. What's in the page scrolls inside it.
+
+**One section** of the strip is 56 wide and 60 tall: a 36 tile in a `group` corner with a `strip` icon, then its name in `section`. At rest both are body at 75%. Hovered they're body, and the tile fills with body at 5%. Open, they're white on body at 7%, with the bar at the strip's left edge: 3 wide, 20 tall, in the rim's light, level with the tile. There's one bar, and it slides to the next section. A count of what needs you sits on the tile's top right corner, 16 tall.
+
+**The panel's rows:** a kitten is 36 tall, with its cat at 24 and its name in `body`, and a thread under it 32, in `thread`, with its age or what it's doing at the right in `caption`. The open one is `selected`. A kitten with something waiting on you has a `warning` dot of 8. The order is fixed, so nothing moves under your pointer.
+
+### A conversation
+
+- The open thread is the page. Its header is 48 tall: the kitten's cat at 24, its name in `name`, the thread's title after it in secondary, and its buttons at the right with `bar` icons.
+- One column, centred, with words at most **736** wide and 16 at each side. The box is at most **768**, so it stands 16 wider than the words.
+- `row`, 24, between any two things: your message, an answer, a step's line, a card.
+- **Yours** is a quiet bubble on the right: `selected`, a `card` corner, 12 at the sides and 8 above and below, at most 80% of the column, in `said`.
+- **A kitten's answer is plain words,** the column's full width, in `reply`, with no bubble, no card and no fill. 15 between its blocks.
+- What it did on the way is one line, "Worked for 12m", that opens.
+- There are no faces, names or times in the column. The header says who, and the side says which of you. A day change is one centred `caption`.
+
+### A page
+
+- One column of 736, centred, 48 above and 64 below, with the scroll bar at the page's own edge.
+- Its title in `page` with its one action at the right, a sentence in secondary 8 under it, then 32 to what's under that.
+- A section is its label in `name`, its count after it in secondary, and its action at the right, with 48 between sections.
+- What's under it is flat rows split by lines, with no card round them. A row's words line up with its section's label. The row itself reaches 8 further on both sides, so its fill has room round the words.
+- **Activity** groups what waits on you by who's asking: a board per kitten in a `group` corner, its header on `raised`.
+
+### Widths
+
+The window opens at 1040 by 620 and is never under 908 by 440. With the panel shut the page takes its room. Words stop growing at 736, so a wide window has more room round them and not longer lines.
+
 ## Controls
+
+Every control is one view, drawn in every state by the design sheet, and nobody draws one of their own. A control with a name says it to VoiceOver, and everything you can press you can press with the keyboard.
+
+### States
+
+- **Hover** changes a fill, never a size. On a button or a card it eases over 150 ms. In a menu or a list it's there at once.
+- **Pressed,** a button gives to 97% while you hold it, and no colour changes. One that opens a menu doesn't give.
+- **Keyboard focus** turns the control's edge violet and puts a 3-point band of violet at 50% outside it. It shows only when the keyboard moved there, except on a field, where typing is the point. On a row it's a 2-point violet line just inside.
+- **Selected** is `selected` in a list, `controlHover` in a menu or a segmented control, and violet in a checkbox or a switch.
+- **Disarmed** is the whole control at 50%. It takes no presses, and the pointer does nothing to it.
 
 ### Buttons
 
-`QuietButton` is every button. All are capsules, 26 points tall, with the control role's words.
+`QuietButton` is every button: a `control` corner, its words in `name` on one line, and an icon 6 before them. `large` is 40 tall, `standard` 36, `small` 28 and `tiny` 24. The smaller two have their words in `label`. On its own an icon's button is square: 36, 32, 28 and 24.
 
-| Style | At rest | Hovered | Pressed | Words |
-|---|---|---|---|---|
-| `filled`, the primary | `primary` | `primaryHover` | `primaryPressed` | White |
-| `plain`, quiet | `control` with a `fieldEdge` hairline | `controlHover` | `fieldEdge` | Body |
-| `text` | Nothing | `control` | `controlHover` | Secondary, body when hovered |
+| Style | At rest | Hovered | Words |
+|---|---|---|---|
+| `filled`, the primary | `primary` | `primaryHover` | White |
+| `outlined` | `page` with a `fieldEdge` line and a `control` shadow | `control` | Body |
+| `quiet` | `control` | `controlHover` | Body |
+| `text` | Nothing | `control` | Secondary, body when hovered |
+| `danger` | `errorSurface` | `errorSurface`, a quarter of the way to `error` | `errorText` |
 
-- One primary per view. Most buttons are quiet or text.
-- **Danger** is a quiet button whose words are `errorText`. It never fills in rose.
-- **Disarmed:** the fill at 40% and words in `faint`.
-- **A symbol** in place of words is 13-point medium, in the style's words, and lilac while what it started is going (a mic that's listening).
-- **A pop-up**, a quiet button that picks one value from a menu, says what's picked with macOS's up and down chevrons after it (`showsChevrons`), never a ▾ typed into its words.
-- **The focus ring** is 2 points of violet just inside the capsule, shown only when the keyboard moved there. On the primary it sits 2 points inside, in white, since its fill is violet already.
-- Space presses a button that has the keyboard, and Return never does.
+- One `filled` in a view, and one `danger` at most, only for what can't be undone.
+- A button that picks one value from a menu says what's picked, with up and down chevrons after it. That's a select.
+- Space presses a button that has the keyboard, and Return never does. A card's buttons start disarmed for a moment, so a click on its way somewhere else can't press one.
 
 ### Fields
 
-`raised`, a 1-point `fieldEdge` edge, corners 9, body words, a placeholder in secondary, since it's often the box's only label, and a 2-point violet ring when it has the keyboard. The insertion point is lilac. `Opal.field(in:focused:)`.
+36 tall, a `control` corner, `raised`, a `fieldEdge` line, 10 at the sides, words in `body` and a placeholder in secondary, since it's often the field's only label. While you type in it the edge is violet with the band outside it. What's wrong with a field is said under it in `errorText`, with the edge in `error`. The insertion point is lilac. A **search field** has a magnifier 8 in, the words 6 after it, and its shortcut at the right in `keys`.
 
-### And the rest
+### Switch, checkbox, segmented control
 
-- **Segmented control:** a `raised` capsule track with the chosen segment raised on it in `controlHover`, words body, the chosen one white.
-- **Tabs:** underlined text, never pills. The open tab is white with a 2-point rim-gradient underline. Others are secondary.
-- **Chips:** capsules on `control`, 22 tall, meta-size words in body. A pull request's chip has a `fieldEdge` hairline and says its state in its words' colour: `good` when open, `lilac` when merged, `errorText` when closed, on the Mac and the phone alike.
-- **Checkboxes and switches:** the system's, which follow the dark appearance, with the accent in violet. A drawn one is ticked in violet with a white tick, and its empty box has a 1.2-point `dim` edge. A drawn switch is a 32 by 18 capsule, violet with a white knob when it's on, and `control` with a 1.2-point `dim` edge and a body-coloured knob when it's off. A switch is for a whole row in Settings, a checkbox for an option beside other things, such as Also send to under a kitten's thread.
-- **Lists and tables:** hairline rows in `border` under small-capital headers. A hovered row is `raised`, a selected one `selected`, each with corners 9 inset from the edges.
-- **Menus:** the system's menus, dark. A custom popover is floating glass.
-- **Scrollers:** the system's overlay scrollers, on every Mac and with a mouse plugged in too. They float over what they scroll, so its right edge is the same with the bar and without it. `OverlayScrollView` and `OverlayScroller`.
+- **A switch** is 32 by 18, for a setting that acts at once. Off it's `control` with a `dim` edge and a secondary knob, and on it's `primary` with a white one. The knob slides over 150 ms.
+- **A checkbox** is 16 square in a `tick` corner, for one of several choices or an option beside other things. Empty it has a `dim` edge, and ticked it's `primary` with a white tick of 12.
+- **A segmented control** is a 32-tall `control` track in a `group` corner, 3 inside, its words in `name`. The chosen one is raised in `controlHover` with a line. Nothing slides between them.
+
+### Badge and count
+
+- **A badge** is 20 tall, 8 at the sides, in `label`, for a state in words. Neutral ones are secondary on `control`. A state that's yours to act on is `warning` on `warningSurface`, a failure `errorText` on `errorSurface`, and an outlined one is for a link such as a pull request.
+- **A count** of what needs you is a rose capsule with page-coloured figures: 20 tall in a list, 16 on a tile. Unread is a violet dot of 8 and never a count of its own.
+
+### Tooltip
+
+An icon's name, above it, after half a second of hovering: body for its fill and page for its words, in `caption`, 28 tall, in a `control` corner. Once one is up, the next one along shows at once. It's never for a name that's already on screen.
+
+### Menu and popover
+
+- `raised` with a `fieldEdge` line, a `card` corner, 4 inside and the `menu` shadow, 4 from what opened it.
+- A row is 28 tall in `body` in a `control` corner, 6 at its sides, a `standard` icon and 6. The picked one is `controlHover` at once. What deletes is `errorText` on `errorSurface`. A tick sits at the right, and a shortcut is there in `keys`.
+- Groups have a `label` and a line between them. A menu under a row opens beside it, its first row level.
+- The arrow keys move, a letter goes to the next row that starts with it, Return and Space pick, Escape closes, and Home and End go to the ends.
+- **A popover** is the same surface, 288 wide and 10 inside, for a little more than a list.
+- The menu bar's and the cat's own menus are the system's, since they open outside any window.
+
+### Dialog
+
+For what can't be undone, and for a new name. Anything else is a page. At most 512 wide and 85% of the window tall, `raised` in a `card` corner with the `dialog` shadow, over the window dimmed by the chrome at 55%: 20 inside, its title in `title`, a sentence in secondary, and its buttons at the bottom right, Cancel first and then the act by its name. It says what goes and what stays. Escape and a press outside close it, and Return never does the act.
+
+### Banner
+
+One line across the top of the page for what's true of the whole app, such as T3 Code not answering: 40 tall, `raised`, a line under it, an icon, the words in `body`, and its action as a `text` button. It keeps its height whatever it says.
+
+### Empty state
+
+Where the rows would be: a 1-point dashed line in a `group` corner, 24 inside, centred, a 32 tile with a `standard` icon, what's missing in `name`, one sentence on how the first one arrives in secondary, and an `outlined` button if there's something to press.
+
+### Rows and cards
+
+- **The section's label:** `name` in white, its count in secondary 8 after it, its action at the right end.
+- **The flat row:** at least 48 tall, 8 above and below. A 32 tile in a `control` corner, `page` with a line and a `standard` icon in secondary, a dot of 8 on its corner for a state. Then 12, its name in `name` over one or two lines in secondary, and its age at the right in `time`. A hovered row is `raised`.
+- **The board row,** for something that waits on you: a 28 tile, 12 and 14 inside, its name, a line of detail, and its buttons at the right, 28 tall and 6 apart. The tile is `warning` on `warningSurface` where a kitten has stopped for you. In a narrow page its buttons go under the words.
+- **The board** it sits on: a `group` corner and a line, its header on `raised` with the kitten's cat at 24, its name and how long it's waited.
+- **The card,** for something in a conversation: `raised`, a line, a `card` corner, 16 inside, with lines between its parts. It has no shadow.
+
+### Scrollers
+
+The system's overlay scrollers, on every Mac and with a mouse plugged in too. They float over what they scroll, so its right edge is the same with the bar and without it. `OverlayScrollView` and `OverlayScroller`.
 
 ## Motion
 
-- Short, easing out: Opal's curve is `cubic-bezier(.2, .8, .2, 1)`, `Motion.ease`.
-- 120 ms for hover and press, 200 ms for something appearing, 280 ms for something moving.
-- Nothing jumps on load, and nothing moves content when it appears on hover. A hover toolbar floats over the row instead.
-- The cat's bubble and pill fade in over 200 ms and out over 120 ms, and take no clicks on their way out. The Ask box fades in, and goes at once when you press Return or Escape, as Spotlight does.
-- A kitten that's working or needs you runs in The Kitty Litter's sidebar, four frames over 0.8 seconds. Core Animation plays them in the window server (`SidebarCat`), so the app itself sleeps while they run, and a picture of the window has each cat draw the frame it's on.
-- Reduce Motion stills all of it, and the cats hold still. `Motion.isReduced` says when.
+`Motion` is the only way anything moves. It's a few names over Core Animation, so the app itself sleeps while things move.
 
-## Which surface gets which
+| Name | Time | Curve | For |
+|---|---|---|---|
+| `open` | 150 ms | House | What opens from something you pressed: menus, popovers, tooltips |
+| `change` | 150 ms | House | A button's fill, its edge and its give |
+| `arrive` | 200 ms | House | Something new: a message, a row, a file, a card |
+| `sidebar` | 200 ms | In and out, `(.77, 0, .175, 1)` | The panel |
+| `sheet` | 250 ms | Sheet, `(.32, .72, 0, 1)` | A sheet, 40 in from its edge |
+| `pane` | 300 ms | House | A pane beside the page |
+| `settle` | 150 ms | Plain ease-out, `(0, 0, .2, 1)` | A dialog, a switch, the box's glow |
+| `slide` | A spring with no bounce, 250 ms to the eye | | The bar beside the open section |
 
-| Surface | Gets |
-|---|---|
-| The Kitty Litter (the Messages window) | Chrome with the sidebar flush on it; the inset page panel with its toolbar; kittens on Rimlight tiles in their colours; message rows on the page, your own on `selected`; the box as a field |
-| Settings | Floating glass, laid out as macOS's own Settings is: each setting's name on the left in body, a line on what it does under it in meta and secondary, and its control on the right, with hairlines between rows and small capitals over a group. Underlined tabs for its pages, switches, segmented controls, fields and pop-ups. Done is the one primary, at the bottom right |
-| The cat's bubble | A rimlit card in Shades' hue 245, at 20 corners and the widget card's padding, like an Opal desktop widget, since both float on the desktop. A kitten asking or reporting is lit in that kitten's colour. Its stepped tail carries the rim's light down to the cat. A command sits in a code block |
-| The Ask box | Floating glass, a field inside it, its mic a text button in the field, and a dropped file as a chip over what you type |
-| The pill over the cat | A capsule of floating glass with body words |
-| The region picker for Fix | The screen dimmed with `page` at 42%, what you drag outlined in `error` over a white halo, and its hint and size on `raised` glass with a white-8% hairline, in body and meta words. `ShadesContext` draws it with the `RegionLook` the app hands it, so it has no colours of its own |
-| Approvals and questions | In the bubble's card. Allow is the primary, the rest quiet |
-| The kittens view and the pairing code | Floating glass. Kittens on Rimlight tiles, with labels in small capitals and status in lilac, rose or mint |
-| Menus and popovers | The system's dark menus, or floating glass |
-| The phone page | The phone's pure black (`#000000`) with SF Pro, white text at 100, 80 and 62% as on its widgets, a 32-point bold large title on each page, rimlit cards, kittens on Rimlight tiles, its bar and box on floating glass, 24-point sheets |
+The house curve is `cubic-bezier(.23, 1, .32, 1)`: 68% done at a fifth of the time, so it answers at once and settles softly.
+
+- **What floats** comes in over `open` from 95% with a slide of 8 out of what opened it, and goes the same time back with no slide. A dialog grows from 98% over `settle` and slides nowhere.
+- **What's new** fades in and rises 8 over `arrive`, once. Rows on a list's first build rise 6, 40 ms apart, twelve at most. A conversation you open brings in its newest eight rows, 30 ms apart.
+- **Working is one look:** a soft band of light crosses the words in 2.4 s, never under 55%, for every kind of waiting. A working cat runs. Never both dots and a running cat.
+- **The box's glow:** with the keyboard and words in it, the box's edge goes to violet at 60%, a 4-point band of violet at 15% goes round it, violet at 20% falls under it, and the rim's light lies along its foot.
+- **Everything carries on from where it is.** Reverse something halfway and it turns round there, in proportion to how far it had got. Nothing jumps and nothing restarts.
+- **What a key opened is just there.** ⌘K, ⌘B, ⌘[ and the rest don't animate. What arrives does, whatever you pressed.
+- **Words you're reading never move.** An answer isn't faded in word by word, following it never scrolls smoothly, and search results never animate.
+- **Loops are for work under way,** and they stop when the window is covered.
+- **Reduce Motion** drops every move, stagger and loop, and keeps a fade where one helps.
+
+## The phone
+
+The page in your phone's browser is the same design at a phone's sizes, on the phone's own black. Its stylesheet takes these as variables, and its type in `em`, so everything grows with the phone's own text size.
+
+| Variable | Value | For |
+|---|---|---|
+| `--type-tab` | 28/34, 700, −0.02 em | A tab's title |
+| `--type-page` | 24/32, 600, −0.025 em | A kitten's name on its page |
+| `--type-bar` | 17/22, 600 | A pushed page's name |
+| `--type-body` | 16/24 | What you say, and the box |
+| `--type-reply` | 16/25 | What a kitten says |
+| `--type-name` | 16/22, 500, 600 unread | A row's name |
+| `--type-line` | 14/20 | The line under it |
+| `--type-caption` | 12/16, 500 over a group | Times, labels |
+| `--space-tight`, `-small`, `-medium`, `-large`, `-row`, `-block` | 4, 8, 12, 16, 24, 32 | The Mac's scale, with 16 at the page's sides |
+| `--corner-control`, `-group`, `-card`, `-box` | 8, 10, 14, 22 | The Mac's, and the box's own, which is rounder at a phone's size |
+| `--ease` | `cubic-bezier(.23, 1, .32, 1)` | The house curve |
+| `--ease-page` | `cubic-bezier(.32, .72, 0, 1)` | Pages and sheets |
+| `--time-open`, `--time-arrive`, `--time-page` | 150, 200, 280 ms | What opens, what arrives, going between pages |
+
+- Everything you can press is 44 tall or has 44 to press. A row fills `raised` across the whole width the moment a finger lands.
+- Nothing has a hover look, and what waits for hover on the Mac is always shown.
+- Its tab bar and its header are the only glass, since they float over what scrolls.
+- `prefers-reduced-motion` keeps the fades and drops the rest.
 
 ## Conventions
 
 Where an app you use every day has a settled way of doing something, do it that way.
 
-- **A message's actions never sit above it.** They float as a small icon toolbar of floating glass at the row's top right, over the row, on hover, the way Slack and Discord do. Reactions and the thread's reply bar sit under the message.
-- **Your own messages** sit on the right, on `selected`, like iMessage. Everyone else's are on the left, a kitten's dark and lit at its edge by its colour as a card is (`Opal.card`), never filled with it.
-- **A hovered message** is tinted `raised`, as Slack and Discord tint one.
+- **A message's actions never sit above it.** They're icons under it or at its edge, shown on hover in room that's already there. Reactions sit under the message.
 - **A list of messages is one stop for Tab.** The arrow keys move between them, with the ring round the one you're on, and Tab goes on into its buttons, as in Slack.
-- **A count** of what needs you is a rose capsule after the name, like a badge in the Dock or Slack.
-- **The open place in a sidebar** is a `selected` row, not a coloured bar.
 - **Return sends** in a box, and Shift-Return is a new line, as in Slack.
-- **Escape closes** what floats: the Ask box, a popover, the kittens view, the pairing code. ⌘W closes Settings too, as it does any window.
+- **Escape closes** what floats: the Ask box, a menu, the kittens view, the pairing code. ⌘W closes Settings too, as it does any window.
 - **A menu** ends with Settings… and Quit in a group of their own, as every Mac app's does. Its items are in Title Case, with … only where more is asked before it happens.
 - **A notification** names who in its title and says what in its body, as Messages and Slack do, and Notification Center groups it with the rest of its thread.
-- **Times** go after the name in meta, never on their own line.
-- **Destructive actions** say what they do ("Delete", not "OK") and are never the primary.
-- **A card's buttons** sit at its bottom right with the primary last, as in a macOS alert. An option that does more, such as Allow for this session, sits apart at the left.
+- **Destructive actions** say what they do ("Delete", not "OK") and are never the filled button.
+- **A card's buttons** sit at its right with the filled one last, as in a macOS alert. An option that does more, such as Allow for this session, sits apart.
+- **Nothing is allowed for you.** An approval has nothing picked to start with, and Return never allows anything.
 - **An error that needs a setting changed** says which, and **Open System Settings** goes to that page.
-- **A long answer** opens at its start, its last line fading to say there's more.
-- **Empty places** say what will appear there and how, in one secondary line, never a big illustration.
-- **On the phone**, an iPhone's ways: a large title the bar takes as you scroll, Search in the bar with Cancel beside its field, a message's reactions in a sheet from the foot, + and an arrow in the box, and Return making a new line.
+- **A link says where it goes** before it opens.
+- **A long answer** in the cat's bubble opens at its start, its last line fading to say there's more.
+- **Words you select** are drawn the other way round, so they read whatever they sit on, and look the same with or without the keyboard.
+- **On the phone**, an iPhone's ways: a large title the bar takes as you scroll, a message's reactions in a sheet from the foot, + and an arrow in the box, and Return making a new line.
 
 ## Don't
 
 - Don't use orange, or any warm warning colour but pale yellow.
-- Don't tint a card's body or wash it in a gradient. Its light comes from its bottom edge.
-- Don't put glass on content.
+- Don't tint a surface or wash it in a gradient. Colour is light, and only in the places [Light](#light) names.
 - Don't let the glow get loud.
-- Don't use pill tabs.
+- Don't put a shadow on anything in the page.
+- Don't draw a control of your own, or give one a look the sheet doesn't have.
 - Don't mix kitten colours with status colours.
 - Don't use violet for words. Use lilac.
 - Don't put dim words on a control, a hovered row or a selected one.
-- Don't add a colour or a text size outside this page. Add it here first, and to `DesignTests`. `OpalRoleTests` fails on a hex, an `NSColor` of its own or a literal `ofSize:` anywhere else.
-- Don't follow the system's light appearance. Opal is dark only, and `NSApp.appearance` stays dark.
+- Don't make a size, a corner, a space, a shadow, a time or a curve by hand. If none fits, add one here, then to the code, then to the sheet. `OpalRoleTests` says which one to use instead.
+- Don't animate anything a key did, anything you're reading, or a list because it was read.
+- Don't follow the system's light appearance. This is dark only, and `NSApp.appearance` stays dark.
+
+## Not there yet
+
+The window is being rebuilt to this page a piece at a time, and each piece looks right on its own. Until its piece lands, a place keeps its own layout on these scales:
+
+- Buttons, switches, segmented controls and fields still have their capsule shapes, and a menu, a tooltip and a dialog are still the system's or a plain sheet.
+- Nothing in the window moves yet but the cats.
+- A kitten's message is still a lit bubble, beside its cat, with a time over it.
+- The sidebar is one list, a kitten's threads are in its channel, and a thread opens beside it.
+- The cat's windows and Settings have their old layouts, and the phone has its old stylesheet.
+
+A change that finishes one of these takes its line out.
 
 ## In code
 
-- `Sources/Shades/UI/Opal.swift`: every colour token, the kitten palette, the rim's stops, the corners and spacing, and the colour arithmetic (mixing, luminance, contrast).
-- `Sources/Shades/UI/OpalLight.swift`: the drawing helpers: `card`, `glass`, `tile`, `rim` and `rimLine`, `meter`, `field`.
-- `Sources/Shades/UI/MessagesInk.swift`: the roles views draw with, such as `paper`, `text`, `soft` and `link`, mapped onto Opal's tokens, and the type roles at your text size and font.
+- `Sources/Shades/UI/Opal.swift`: every colour token, the kitten palette, the rim's stops, and the colour arithmetic (mixing, luminance, contrast).
+- `Sources/Shades/UI/OpalScale.swift`: `Opal.Space`, `Opal.Corner`, `Opal.Lift` and `Opal.line`, and the two ways to make a rounded shape.
+- `Sources/Shades/UI/TypeRole.swift`: every type role. `TypeRole.body.words(text, color)` makes words, `.line([…])` puts several roles on one line, and `textView.set(.said, color)` sets a box.
+- `Sources/Shades/UI/Icon.swift`: the icon sizes, and drawing an SF Symbol in one.
+- `Sources/Shades/UI/OpalLight.swift`: the drawing helpers: `surface`, `floating`, `card`, `tile`, `rim` and `rimLine`, `meter`, `field`.
+- `Sources/Shades/UI/MessagesInk.swift`: the colour roles views draw with, such as `paper`, `text`, `soft` and `link`, mapped onto Opal's tokens.
 - `Sources/Shades/UI/QuietButton.swift` and `QuietPanel.swift`: the buttons, the focus ring, and the floating panels.
 - `Sources/Shades/UI/SettingsControls.swift`: Settings' underlined tab, segmented control, switch and field.
 - `Sources/Shades/UI/Motion.swift`: the curve, the durations, and Reduce Motion.
+- `Sources/Shades/Demo/OpalSections.swift`: the design sheet. A new section is one more `OpalSheet.Section` in `all(jackets:)`.
+- `Tests/RepoChecks/OpalRoleTests.swift`: fails on a colour or text size drawn outside Opal's own files: a hex, an `NSColor` of its own, a literal `ofSize:`, or a hex on the phone page outside its roles. What's left is counted file by file, and can only go down.
+- `Tests/RepoChecks/OpalScaleTests.swift`: the same for a text style, a corner, a shadow, an icon and a space picked by hand, and says which token to use instead.
+- `Tests/ShadesTests/TypeRoleTests.swift`: fails if a role's words don't fill its line or sit off its middle, at any text size or in any face.
 - `Tests/ShadesTests/SelectionTests.swift`: fails on selected words under 4.5:1 or hard to see on any surface, and on a selection drawn differently without the keyboard.
-- `Tests/RepoChecks/OpalRoleTests.swift`: fails on a colour or text size drawn outside `Opal.swift`, `OpalLight.swift` and `MessagesInk.swift`: a hex, an `NSColor` of its own, a literal `ofSize:`, or a hex on the phone page outside its roles. What's left is counted file by file, and can only go down.
 - `Tests/ShadesTests/DesignTests.swift`: fails on any orange in `Sources/`, on any word role under 4.5:1 on a surface it sits on, on a kitten colour that's too loud, too pale, too close to another or to a status, and on a token that drifts from Opal's value.
-- `swift run shades --demo --no-script --commands .agents/skills/verify-shades/journeys/opal.txt` draws a sheet of every primitive to `.verify/shades/opal/`.
+
+`swift run shades --demo --no-script --commands .agents/skills/verify-shades/journeys/opal.txt` draws the design sheet to `.verify/shades/opal/`.

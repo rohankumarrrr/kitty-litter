@@ -408,7 +408,7 @@ final class SettingsTests: XCTestCase {
         panel.select(.voice)
         func size(of words: String) throws -> CGFloat {
             let label = controls(in: panel).compactMap { $0 as? NSTextField }.first { $0.stringValue == words }
-            return try XCTUnwrap(label?.font?.pointSize)
+            return try XCTUnwrap(label?.attributedStringValue.attribute(.font, at: 0, effectiveRange: nil) as? NSFont).pointSize
         }
         let usual = try size(of: "Hold to talk")
         MessagesInk.textSize = .larger
@@ -503,17 +503,17 @@ final class SettingsTests: XCTestCase {
     }
 
     func testMessagesDrawsInThePickedFontAndTheSystemsWhenItsNotHere() {
-        let system = MessagesInk.font(ofSize: 13)
+        let system = TypeRole.body.font
         MessagesInk.fontFamily = "Georgia"
-        XCTAssertEqual(MessagesInk.font(ofSize: 13).familyName, "Georgia")
-        XCTAssertEqual(MessagesInk.font(ofSize: 13, weight: .semibold).fontDescriptor.symbolicTraits.contains(.bold), true, "bold in Georgia too")
+        XCTAssertEqual(TypeRole.body.font.familyName, "Georgia")
+        XCTAssertEqual(TypeRole.body.strong.font.fontDescriptor.symbolicTraits.contains(.bold), true, "bold in Georgia too")
         let words = ChannelMarkdown.attributed("Plain words")
         XCTAssertEqual((words.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.familyName, "Georgia")
 
         MessagesInk.fontFamily = "New York"
-        XCTAssertNotEqual(MessagesInk.font(ofSize: 13).fontName, system.fontName, "the system's serif")
+        XCTAssertNotEqual(TypeRole.body.font.fontName, system.fontName, "the system's serif")
         MessagesInk.fontFamily = "A Font Nobody Has"
-        XCTAssertEqual(MessagesInk.font(ofSize: 13).fontName, system.fontName)
+        XCTAssertEqual(TypeRole.body.font.fontName, system.fontName)
     }
 
     func testWordsAlreadyLaidOutFollowANewFont() throws {

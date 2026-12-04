@@ -281,7 +281,7 @@ final class PressRowsTests: XCTestCase {
             let (_, view, _) = showing(book(sent: [also]), width: width)
             let row = try row("s1:ask", in: view.pane)
             XCTAssertEqual(row.context, CatWords.repliedToThread("Picked a heading font."))
-            let context = NSPoint(x: row.bounds.width - ChannelRowView.margin - 40, y: 5 + MessagesInk.meta / 2 + 2)
+            let context = NSPoint(x: row.bounds.width - ChannelRowView.margin - 40, y: MessageRowView.pad + TypeRole.caption.line / 2)
             XCTAssertTrue(try click(at: context, in: row) === row, "\(Int(width)) wide: a click on \"replied to a thread\" lands on the message")
             XCTAssertEqual(view.selection, .thread("k", in: .channel(.of(steve))), "\(Int(width)) wide")
         }
@@ -337,7 +337,7 @@ final class PressRowsTests: XCTestCase {
         row.cacheDisplay(in: row.bounds, to: rep)
         let scale = CGFloat(rep.pixelsWide) / row.bounds.width
         let link = try XCTUnwrap(MessagesInk.link.usingColorSpace(.sRGB))
-        let line = (5 + 1) * scale..<(5 + 1 + MessagesInk.meta + 4) * scale
+        let line = MessageRowView.pad * scale..<(MessageRowView.pad + TypeRole.label.line) * scale
         let columns = (0..<rep.pixelsWide).filter { x in
             stride(from: Int(line.lowerBound), to: Int(line.upperBound), by: 1).contains { y in
                 guard let pixel = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), pixel.alphaComponent > 0.6 else { return false }

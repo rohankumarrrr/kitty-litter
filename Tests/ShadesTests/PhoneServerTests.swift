@@ -182,7 +182,7 @@ final class PhoneServerTests: XCTestCase {
         settings.textSize = .larger
         controller.settingsEdited(settings)
         let larger = try await style()
-        XCTAssertTrue(larger.contains("--size: calc(100% * 17 / 13)"))
+        XCTAssertTrue(larger.contains("--size: calc(100% * 18 / 14)"))
         turnOff()
         settings = controller.settings
         settings.phone = true
@@ -190,7 +190,7 @@ final class PhoneServerTests: XCTestCase {
         await controller.phoneTask?.value
         port = try XCTUnwrap(controller.phoneListening)
         let again = try await style()
-        XCTAssertTrue(again.contains("--size: calc(100% * 17 / 13)"))
+        XCTAssertTrue(again.contains("--size: calc(100% * 18 / 14)"))
     }
 
     func testOnlyAPairedPhoneGetsPastThePage() async throws {

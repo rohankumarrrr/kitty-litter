@@ -21,15 +21,15 @@ extension Opal {
 
     static let rim = NSGradient(colors: [rimCyan, rimViolet, rimPink].map(Ink.hex))!
 
-    static func card(in rect: NSRect, radius: CGFloat = Corner.card, light: Light, shape: NSBezierPath? = nil) {
+    static func card(in rect: NSRect, corner: Corner = .card, light: Light, shape: NSBezierPath? = nil) {
         guard let shape else {
-            return kept("card \(radius)", in: rect, light: light) { drawCard(in: $0, light: light, shape: NSBezierPath(roundedRect: $0, xRadius: radius, yRadius: radius)) }
+            return kept("card \(corner)", in: rect, light: light) { drawCard(in: $0, light: light, shape: NSBezierPath($0, corner)) }
         }
         drawCard(in: rect, light: light, shape: shape)
     }
 
-    static func quickCard(in rect: NSRect, radius: CGFloat = Corner.card) {
-        let shape = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+    static func quickCard(in rect: NSRect, corner: Corner = .card) {
+        let shape = NSBezierPath(rect, corner)
         NSGraphicsContext.saveGraphicsState()
         shape.addClip()
         vertical(cardGlass, in: rect)
@@ -135,11 +135,23 @@ extension Opal {
         return gradient
     }
 
-    static func glass(_ path: NSBezierPath) {
-        Ink.hex(raised).withAlphaComponent(0.94).setFill()
+    static func surface(_ rect: NSRect, _ corner: Corner, fill: NSColor, edge: NSColor? = nil) {
+        fill.setFill()
+        NSBezierPath(rect, corner).fill()
+        guard let edge else { return }
+        edge.setStroke()
+        NSBezierPath(rect, corner, inset: line / 2).stroke()
+    }
+
+    static func floating(_ rect: NSRect, _ corner: Corner = .card) {
+        floating(NSBezierPath(rect, corner, inset: line / 2))
+    }
+
+    static func floating(_ path: NSBezierPath) {
+        Ink.hex(raised).setFill()
         path.fill()
-        NSColor(white: 1, alpha: 0.08).setStroke()
-        path.lineWidth = 1
+        Ink.hex(fieldEdge).setStroke()
+        path.lineWidth = line
         path.stroke()
     }
 
@@ -168,12 +180,12 @@ extension Opal {
     static func meter(in rect: NSRect, fraction: CGFloat, over: Bool = false, tick: CGFloat? = nil) {
         let track = NSRect(x: rect.minX, y: rect.midY - 1.5, width: rect.width, height: 3)
         NSColor(white: 1, alpha: 0.16).setFill()
-        NSBezierPath(roundedRect: track, xRadius: 1.5, yRadius: 1.5).fill()
+        NSBezierPath(capsule: track).fill()
         var filled = track
         filled.size.width = track.width * min(max(fraction, 0), 1)
         if filled.width > 0 {
             let fill = NSGradient(colors: (over ? [rimViolet, rimPink] : [rimCyan, rimViolet]).map(Ink.hex))!
-            fill.draw(in: NSBezierPath(roundedRect: filled, xRadius: 1.5, yRadius: 1.5), angle: 0)
+            fill.draw(in: NSBezierPath(capsule: filled), angle: 0)
         }
         if let tick {
             NSColor.white.setFill()
@@ -182,12 +194,8 @@ extension Opal {
     }
 
     static func field(in rect: NSRect, focused: Bool) {
-        let radius = Corner.control
-        Ink.hex(raised).setFill()
-        NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
-        Ink.hex(fieldEdge).setStroke()
-        NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: radius - 0.5, yRadius: radius - 0.5).stroke()
-        if focused { QuietFocus.ring(rect, radius: radius) }
+        surface(rect, .control, fill: Ink.hex(raised), edge: Ink.hex(fieldEdge))
+        if focused { QuietFocus.ring(rect, .control) }
     }
 
     private static var isFlipped: Bool { NSGraphicsContext.current?.isFlipped ?? false }

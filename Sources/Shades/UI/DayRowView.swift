@@ -16,18 +16,17 @@ final class DayRowView: ChannelRowView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    override func fit(width: CGFloat) -> CGFloat { 36 }
+    private static var pillHeight: CGFloat { TypeRole.label.line + Opal.Space.snug }
+
+    override func fit(width: CGFloat) -> CGFloat { Self.pillHeight + Opal.Space.medium }
 
     override func draw(_ dirtyRect: NSRect) {
-        let label = NSAttributedString(string: CatWords.day(date, now: now()), attributes: [
-            .font: MessagesInk.font(ofSize: MessagesInk.meta, weight: .medium),
-            .foregroundColor: MessagesInk.soft,
-        ])
+        let label = TypeRole.label.words(CatWords.day(date, now: now()), MessagesInk.soft)
         let size = label.size()
         MessagesInk.line.setFill()
-        NSRect(x: Self.margin, y: bounds.midY.rounded(), width: max(bounds.width - Self.margin * 2, 0), height: 1).fill()
-        let pill = NSRect(x: (bounds.midX - size.width / 2 - 10).rounded(), y: (bounds.midY - 11).rounded(), width: ceil(size.width) + 20, height: 22)
-        let shape = NSBezierPath(roundedRect: pill.insetBy(dx: 0.5, dy: 0.5), xRadius: 10.5, yRadius: 10.5)
+        NSRect(x: Self.margin, y: bounds.midY.rounded(), width: max(bounds.width - Self.margin * 2, 0), height: Opal.line).fill()
+        let pill = NSRect(x: (bounds.midX - size.width / 2 - Opal.Space.cozy).rounded(), y: (bounds.midY - Self.pillHeight / 2).rounded(), width: ceil(size.width) + Opal.Space.cozy * 2, height: Self.pillHeight)
+        let shape = NSBezierPath(capsule: pill, inset: Opal.line / 2)
         MessagesInk.paper.setFill()
         shape.fill()
         MessagesInk.line.setStroke()

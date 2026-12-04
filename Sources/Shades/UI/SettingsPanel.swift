@@ -18,7 +18,7 @@ final class SettingsPanel: NSObject, NSWindowDelegate {
     }
 
     static let width: CGFloat = 480
-    private static let padding: CGFloat = 24
+    private static let padding = Opal.Space.row
     private static var contentWidth: CGFloat { width - padding * 2 }
     private static let fieldWidth: CGFloat = 230
 
@@ -188,17 +188,17 @@ final class SettingsPanel: NSObject, NSWindowDelegate {
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 0
-        stack.edgeInsets = NSEdgeInsets(top: 14, left: Self.padding, bottom: 20, right: Self.padding)
+        stack.edgeInsets = NSEdgeInsets(top: Opal.Space.medium, left: Self.padding, bottom: Opal.Space.roomy, right: Self.padding)
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         stack.addArrangedSubview(tabs())
         stack.addArrangedSubview(hairline())
         for (index, group) in groups(for: page, form).enumerated() {
-            let top: CGFloat = index == 0 ? 6 : 14
+            let top = index == 0 ? Opal.Space.snug : Opal.Space.large
             if let label = group.label {
-                let words = NSTextField(labelWithAttributedString: MessagesInk.label(label))
+                let words = NSTextField(labelWithAttributedString: TypeRole.label.words(label, MessagesInk.labelColor))
                 stack.addArrangedSubview(words)
-                stack.setCustomSpacing(top + 8, after: stack.arrangedSubviews[stack.arrangedSubviews.count - 2])
+                stack.setCustomSpacing(top + Opal.Space.small, after: stack.arrangedSubviews[stack.arrangedSubviews.count - 2])
                 stack.setCustomSpacing(0, after: words)
             } else if let last = stack.arrangedSubviews.last {
                 stack.setCustomSpacing(top, after: last)
@@ -216,7 +216,7 @@ final class SettingsPanel: NSObject, NSWindowDelegate {
         let buttons = NSStackView(views: [reveal, gap, done])
         buttons.widthAnchor.constraint(equalToConstant: Self.contentWidth).isActive = true
         stack.addArrangedSubview(buttons)
-        stack.setCustomSpacing(20, after: stack.arrangedSubviews[stack.arrangedSubviews.count - 2])
+        stack.setCustomSpacing(Opal.Space.roomy, after: stack.arrangedSubviews[stack.arrangedSubviews.count - 2])
 
         root.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -248,7 +248,7 @@ final class SettingsPanel: NSObject, NSWindowDelegate {
             return tab
         }
         let row = NSStackView(views: tabs)
-        row.spacing = 20
+        row.spacing = Opal.Space.roomy
         row.setAccessibilityElement(true)
         row.setAccessibilityRole(.tabGroup)
         row.setAccessibilityLabel("Settings")
@@ -266,8 +266,8 @@ final class SettingsPanel: NSObject, NSWindowDelegate {
         let size = panel.frame.size
         var origin = NSPoint(x: corner.x - size.width, y: corner.y - size.height)
         if let visible = (NSScreen.screens.first { $0.frame.contains(corner) } ?? NSScreen.main)?.visibleFrame {
-            origin.x = max(origin.x, visible.minX + 8)
-            origin.y = max(origin.y, visible.minY + 8)
+            origin.x = max(origin.x, visible.minX + Opal.Space.small)
+            origin.y = max(origin.y, visible.minY + Opal.Space.small)
         }
         panel.setFrameOrigin(origin)
     }
@@ -275,12 +275,12 @@ final class SettingsPanel: NSObject, NSWindowDelegate {
     private func row(_ title: String, note: String? = nil, _ control: NSView, id: String? = nil) -> NSView {
         name(control, id ?? title)
         let controlWidth = control.constraints.first { $0.firstAttribute == .width }?.constant ?? control.frame.width
-        let words = self.words(title, note, width: Self.contentWidth - controlWidth - 16)
+        let words = self.words(title, note, width: Self.contentWidth - controlWidth - Opal.Space.large)
         let line = NSStackView(views: [words, control])
         line.alignment = .centerY
-        line.spacing = 16
+        line.spacing = Opal.Space.large
         line.distribution = .fill
-        line.edgeInsets = NSEdgeInsets(top: 9, left: 0, bottom: 9, right: 0)
+        line.edgeInsets = NSEdgeInsets(top: Opal.Space.small, left: 0, bottom: Opal.Space.small, right: 0)
         words.setContentHuggingPriority(.init(1), for: .horizontal)
         line.widthAnchor.constraint(equalToConstant: Self.contentWidth).isActive = true
         line.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
@@ -292,8 +292,8 @@ final class SettingsPanel: NSObject, NSWindowDelegate {
         let line = NSStackView(views: [words(title, note, width: Self.contentWidth), control])
         line.orientation = .vertical
         line.alignment = .leading
-        line.spacing = 10
-        line.edgeInsets = NSEdgeInsets(top: 9, left: 0, bottom: 9, right: 0)
+        line.spacing = Opal.Space.cozy
+        line.edgeInsets = NSEdgeInsets(top: Opal.Space.small, left: 0, bottom: Opal.Space.small, right: 0)
         return line
     }
 
@@ -303,19 +303,15 @@ final class SettingsPanel: NSObject, NSWindowDelegate {
     }
 
     private func words(_ title: String, _ note: String?, width: CGFloat) -> NSView {
-        let name = NSTextField(labelWithString: title)
-        name.font = MessagesInk.font(ofSize: MessagesInk.body)
-        name.textColor = MessagesInk.text
-        name.lineBreakMode = .byTruncatingTail
+        let name = NSTextField(labelWithAttributedString: TypeRole.body.words(title, MessagesInk.text, cut: .byTruncatingTail))
         guard let note else { return name }
-        let line = NSTextField(wrappingLabelWithString: note)
-        line.font = MessagesInk.font(ofSize: MessagesInk.meta)
-        line.textColor = MessagesInk.soft
+        let line = NSTextField(wrappingLabelWithString: "")
+        line.attributedStringValue = TypeRole.caption.words(note, MessagesInk.soft)
         line.preferredMaxLayoutWidth = width
         let words = NSStackView(views: [name, line])
         words.orientation = .vertical
         words.alignment = .leading
-        words.spacing = 2
+        words.spacing = Opal.Space.hair
         return words
     }
 
@@ -326,7 +322,7 @@ final class SettingsPanel: NSObject, NSWindowDelegate {
     private func field(_ value: String, _ placeholder: String, lines: Int = 1, wide: Bool = false, onEnd: @escaping (inout Settings, String) -> Void) -> NSTextField {
         let field = OpalField(value, placeholder: placeholder)
         let width = lines > 1 || wide ? Self.contentWidth : Self.fieldWidth
-        let font = field.font ?? MessagesInk.font(ofSize: MessagesInk.body)
+        let font = field.font ?? TypeRole.body.font
         field.widthAnchor.constraint(equalToConstant: width).isActive = true
         if lines > 1 {
             field.usesSingleLineMode = false
@@ -349,7 +345,7 @@ final class SettingsPanel: NSObject, NSWindowDelegate {
             field.usesSingleLineMode = true
             field.lineBreakMode = .byTruncatingTail
             field.cell?.isScrollable = true
-            field.heightAnchor.constraint(equalToConstant: ceil(font.ascender - font.descender + font.leading) + 12).isActive = true
+            field.heightAnchor.constraint(equalToConstant: TypeRole.body.line + Opal.Space.medium).isActive = true
         }
         field.cell?.sendsActionOnEndEditing = true
         bind(field) { [weak self, weak field] in
@@ -403,7 +399,7 @@ final class SettingsPanel: NSObject, NSWindowDelegate {
     private func menuButton(_ title: String, onPress: @escaping (NSView) -> Void) -> QuietButton {
         let button = QuietButton(title, style: .plain)
         button.showsChevrons = true
-        button.widthAnchor.constraint(equalToConstant: min(button.frame.width, Self.contentWidth - 150)).isActive = true
+        button.widthAnchor.constraint(equalToConstant: min(button.frame.width, Self.contentWidth * 0.65)).isActive = true
         button.heightAnchor.constraint(equalToConstant: button.frame.height).isActive = true
         button.setAccessibilityRole(.popUpButton)
         button.setAccessibilityValue(title)
@@ -497,7 +493,7 @@ private final class SettingsRootView: NSView {
     override func insertBacktab(_ sender: Any?) { window?.selectPreviousKeyView(sender) }
 
     override func draw(_ dirtyRect: NSRect) {
-        Opal.glass(NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: BalloonView.radius, yRadius: BalloonView.radius))
+        Opal.floating(bounds)
     }
 }
 

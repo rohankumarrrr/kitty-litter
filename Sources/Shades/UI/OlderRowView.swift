@@ -17,11 +17,11 @@ final class OlderRowView: ChannelRowView {
     required init?(coder: NSCoder) { fatalError() }
 
     override func fit(width: CGFloat) -> CGFloat {
-        button.frame.origin = NSPoint(x: ((width - button.frame.width) / 2).rounded(), y: 6)
-        return button.frame.height + 12
+        button.frame.origin = NSPoint(x: ((width - button.frame.width) / 2).rounded(), y: Opal.Space.snug)
+        return button.frame.height + Opal.Space.snug * 2
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        if showsRing { QuietFocus.ring(button.frame, radius: button.frame.height / 2) }
+        if showsRing { QuietFocus.ring(capsule: button.frame) }
     }
 }

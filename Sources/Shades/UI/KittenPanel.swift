@@ -4,7 +4,7 @@ import ShadesCore
 @MainActor
 final class KittenPanel {
     private static let width: CGFloat = 300
-    private static let padding: CGFloat = 8
+    private static let padding = Opal.Space.small
     private static let tickSeconds: TimeInterval = 0.2
 
     let panel: QuietPanel
@@ -111,7 +111,7 @@ final class KittenPanel {
 }
 
 private final class KittenGroupLabel: NSView {
-    static var height: CGFloat { ceil(MessagesInk.label * 1.3) + 16 }
+    static var height: CGFloat { TypeRole.label.line + Opal.Space.large }
     private let title: String
 
     init(_ title: String) {
@@ -128,16 +128,14 @@ private final class KittenGroupLabel: NSView {
     override var isFlipped: Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
-        let words = MessagesInk.label(title)
-        words.draw(at: NSPoint(x: 10, y: bounds.height - words.size().height - 5))
+        TypeRole.label.words(title, MessagesInk.labelColor).draw(at: NSPoint(x: Opal.Space.small, y: bounds.height - TypeRole.label.line - Opal.Space.snug))
     }
 }
 
 final class KittenRow: NSView {
     static let tile: CGFloat = 40
-    static var height: CGFloat { max(56, ceil(nameFont.lineHeight + metaFont.lineHeight) + 22) }
-    private static var nameFont: NSFont { MessagesInk.font(ofSize: MessagesInk.title, weight: .semibold) }
-    private static var metaFont: NSFont { MessagesInk.font(ofSize: MessagesInk.meta) }
+    static var height: CGFloat { max(tile + Opal.Space.large, ceil(wordsHeight) + Opal.Space.medium * 2) }
+    private static var wordsHeight: CGFloat { TypeRole.name.line + Opal.Space.hair + TypeRole.caption.line }
 
     var onPress: (() -> Void)?
     let status: KittenStatus
@@ -194,36 +192,27 @@ final class KittenRow: NSView {
     override func draw(_ dirtyRect: NSRect) {
         if hovering {
             Ink.hex(Opal.controlHover).setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: Opal.Corner.control, yRadius: Opal.Corner.control).fill()
+            NSBezierPath(bounds, .control).fill()
         }
-        drawKitten(in: NSRect(x: 8, y: ((bounds.height - Self.tile) / 2).rounded(), width: Self.tile, height: Self.tile))
+        drawKitten(in: NSRect(x: Opal.Space.small, y: ((bounds.height - Self.tile) / 2).rounded(), width: Self.tile, height: Self.tile))
 
-        let left: CGFloat = 8 + Self.tile + 12
-        let width = bounds.width - left - 10
-        let (nameFont, metaFont) = (Self.nameFont, Self.metaFont)
-        let top = ((bounds.height - nameFont.lineHeight - metaFont.lineHeight - 2) / 2).rounded()
-        let truncating = NSMutableParagraphStyle()
-        truncating.lineBreakMode = .byTruncatingTail
-        let notSetUp = status.state == .notSetUp
-        NSAttributedString(string: status.kitten.name, attributes: [
-            .font: nameFont,
-            .foregroundColor: notSetUp ? MessagesInk.soft : MessagesInk.strong,
-            .paragraphStyle: truncating,
-        ]).draw(in: NSRect(x: left, y: top, width: width, height: nameFont.lineHeight))
+        let left = Opal.Space.small + Self.tile + Opal.Space.medium
+        let width = bounds.width - left - Opal.Space.small
+        let top = ((bounds.height - Self.wordsHeight) / 2).rounded()
+        TypeRole.name.words(status.kitten.name, status.state == .notSetUp ? MessagesInk.soft : MessagesInk.strong, cut: .byTruncatingTail)
+            .draw(in: NSRect(x: left, y: top, width: width, height: TypeRole.name.line))
 
-        let line = NSMutableAttributedString()
+        var words: [(text: String, role: TypeRole, color: NSColor)] = [(status.kitten.role, .caption, MessagesInk.soft)]
         var lineLeft = left
-        let lineTop = top + nameFont.lineHeight + 2
+        let lineTop = top + TypeRole.name.line + Opal.Space.hair
         if let color = Self.color(for: status.state) {
             let dot: CGFloat = 6
             Ink.hex(color).setFill()
-            NSBezierPath(ovalIn: NSRect(x: left, y: lineTop + (metaFont.lineHeight - dot) / 2, width: dot, height: dot)).fill()
-            lineLeft += dot + 5
-            line.append(NSAttributedString(string: "\(CatWords.kittenState(status.state)) · ", attributes: [.font: metaFont, .foregroundColor: Ink.hex(color)]))
+            NSBezierPath(ovalIn: NSRect(x: left, y: lineTop + (TypeRole.caption.line - dot) / 2, width: dot, height: dot)).fill()
+            lineLeft += dot + Opal.Space.snug
+            words.insert(("\(CatWords.kittenState(status.state)) · ", .caption, Ink.hex(color)), at: 0)
         }
-        line.append(NSAttributedString(string: status.kitten.role, attributes: [.font: metaFont, .foregroundColor: MessagesInk.soft]))
-        line.addAttribute(.paragraphStyle, value: truncating, range: NSRange(location: 0, length: line.length))
-        line.draw(in: NSRect(x: lineLeft, y: lineTop, width: left + width - lineLeft, height: metaFont.lineHeight))
+        TypeRole.caption.line(words).draw(in: NSRect(x: lineLeft, y: lineTop, width: left + width - lineLeft, height: TypeRole.caption.line))
     }
 
     private func drawKitten(in tile: NSRect) {
@@ -235,14 +224,10 @@ final class KittenRow: NSView {
             context?.beginTransparencyLayer(auxiliaryInfo: nil)
         }
         Opal.tile(in: tile, light: jacket.map(Opal.Light.of) ?? .shades)
-        CatStamp.draw(status.pose(tick: tick), jacket: jacket, in: tile.insetBy(dx: 4, dy: 4), on: self)
+        CatStamp.draw(status.pose(tick: tick), jacket: jacket, in: tile.insetBy(dx: Opal.Space.tight, dy: Opal.Space.tight), on: self)
         if faded {
             context?.endTransparencyLayer()
             context?.setAlpha(1)
         }
     }
-}
-
-private extension NSFont {
-    var lineHeight: CGFloat { ceil(ascender - descender + leading) }
 }

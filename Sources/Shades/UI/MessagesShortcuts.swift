@@ -137,8 +137,11 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
     }
 
     private static let width: CGFloat = 520
-    private static var fieldHeight: CGFloat { MessagesInk.title + 32 }
-    private static let footerHeight: CGFloat = 26
+    static let top: CGFloat = 70
+    static var fieldHeight: CGFloat { TypeRole.said.line + Opal.Space.row }
+    private static var footerHeight: CGFloat { TypeRole.caption.line + Opal.Space.cozy }
+    private static let inset = Opal.Space.snug
+    private static let side = Opal.Space.large
     private static let askAfter: TimeInterval = 0.35
 
     var onOpen: ((JumpItem) -> Void)?
@@ -153,14 +156,14 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
     private var asking: Timer?
     private let plainWords = PlainWords()
 
-    private var rowHeight: CGFloat { mode == .search ? MessagesInk.title + MessagesInk.body + 27 : MessagesInk.title + 26 }
+    var rowHeight: CGFloat { TypeRole.name.line + (mode == .search ? Opal.Space.hair + TypeRole.body.line : 0) + Opal.Space.small * 2 }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.font = MessagesInk.font(ofSize: MessagesInk.title + 2)
+        field.font = TypeRole.said.font
         field.delegate = self
         addSubview(field)
         setAccessibilityElement(true)
@@ -183,10 +186,10 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
     func show(_ book: ChannelBook, mode: Mode = .jump) {
         self.book = book
         self.mode = mode
-        field.font = MessagesInk.font(ofSize: MessagesInk.title + 2)
+        field.font = TypeRole.said.font
         field.textColor = MessagesInk.text
         let placeholder = mode == .search ? CatWords.searchPlaceholder : CatWords.jumpPlaceholder
-        field.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [.foregroundColor: MessagesInk.soft, .font: MessagesInk.font(ofSize: MessagesInk.title + 2)])
+        field.placeholderAttributedString = TypeRole.said.placeholder(placeholder)
         setAccessibilityLabel(mode == .search ? CatWords.searchTitle : CatWords.jumpTitle)
         refilter()
         askSoon()
@@ -265,17 +268,18 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
     }
 
     private var card: NSRect {
-        let width = min(Self.width, bounds.width - 40)
-        let height = Self.fieldHeight + CGFloat(max(items.count, 1)) * rowHeight + 12 + (footer == nil ? 0 : Self.footerHeight)
-        return NSRect(x: (bounds.width - width) / 2, y: 70, width: width, height: height)
+        let width = min(Self.width, bounds.width - Opal.Space.roomy * 2)
+        let height = Self.fieldHeight + CGFloat(max(items.count, 1)) * rowHeight + Self.inset * 2 + (footer == nil ? 0 : Self.footerHeight)
+        return NSRect(x: (bounds.width - width) / 2, y: Self.top, width: width, height: height)
     }
 
-    private static let glassRoom: CGFloat = 26
+    private static let glassRoom = Icon.standard.rawValue + Opal.Space.small
 
     override func layout() {
         super.layout()
         let card = card
-        field.frame = NSRect(x: card.minX + 16 + Self.glassRoom, y: card.minY + 12, width: card.width - 32 - Self.glassRoom, height: MessagesInk.title + 10)
+        let line = ceil(TypeRole.said.line)
+        field.frame = NSRect(x: card.minX + Self.side + Self.glassRoom - NSTextField.sidePad, y: card.minY + ((Self.fieldHeight - line) / 2).rounded(), width: card.width - Self.side * 2 - Self.glassRoom + NSTextField.sidePad * 2, height: line)
     }
 
     func controlTextDidChange(_ notification: Notification) {
@@ -298,8 +302,8 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
         let point = convert(event.locationInWindow, from: nil)
         let card = card
         guard card.contains(point) else { return onClose?() ?? () }
-        let row = Int((point.y - card.minY - Self.fieldHeight) / rowHeight)
-        guard point.y > card.minY + Self.fieldHeight, items.indices.contains(row) else { return }
+        let row = Int((point.y - card.minY - Self.fieldHeight - Self.inset) / rowHeight)
+        guard point.y > card.minY + Self.fieldHeight + Self.inset, items.indices.contains(row) else { return }
         highlighted = row
         open()
     }
@@ -308,60 +312,45 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
         MessagesInk.sidebar.withAlphaComponent(0.55).setFill()
         bounds.fill(using: .sourceOver)
         let card = card
-        Opal.glass(NSBezierPath(roundedRect: card, xRadius: Opal.Corner.popover, yRadius: Opal.Corner.popover))
+        Opal.floating(card)
         MessagesInk.line.setFill()
-        NSRect(x: card.minX, y: card.minY + Self.fieldHeight, width: card.width, height: 1).fill()
-        if let glass = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: MessagesInk.title, weight: .medium)) {
-            let tinted = NSImage(size: glass.size, flipped: false) { rect in
-                glass.draw(in: rect)
-                MessagesInk.soft.set()
-                rect.fill(using: .sourceAtop)
-                return true
-            }
-            tinted.draw(in: NSRect(x: card.minX + 18, y: field.frame.midY - glass.size.height / 2, width: glass.size.width, height: glass.size.height), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-        }
+        NSRect(x: card.minX, y: card.minY + Self.fieldHeight, width: card.width, height: Opal.line).fill()
+        Icon.standard.draw("magnifyingglass", MessagesInk.soft, in: NSRect(x: card.minX + Self.side, y: card.minY, width: Icon.standard.rawValue, height: Self.fieldHeight))
 
-        let truncating = NSMutableParagraphStyle()
-        truncating.lineBreakMode = .byTruncatingTail
+        let top = card.minY + Self.fieldHeight + Self.inset
         guard !items.isEmpty else {
-            NSAttributedString(string: nothing, attributes: [.font: MessagesInk.font(ofSize: MessagesInk.body), .foregroundColor: MessagesInk.soft])
-                .draw(at: NSPoint(x: card.minX + 16, y: card.minY + Self.fieldHeight + 11))
+            TypeRole.body.words(nothing, MessagesInk.soft).draw(at: NSPoint(x: card.minX + Self.side, y: top + Opal.Space.small))
             return
         }
         for (index, item) in items.enumerated() {
-            let row = NSRect(x: card.minX + 6, y: card.minY + Self.fieldHeight + 6 + CGFloat(index) * rowHeight, width: card.width - 12, height: rowHeight - 4)
+            let row = NSRect(x: card.minX + Self.inset, y: top + CGFloat(index) * rowHeight, width: card.width - Self.inset * 2, height: rowHeight)
             if index == highlighted {
                 MessagesInk.press.setFill()
-                NSBezierPath(roundedRect: row, xRadius: Opal.Corner.control, yRadius: Opal.Corner.control).fill()
+                NSBezierPath(row, .control).fill()
             }
-            let line = NSMutableAttributedString(string: item.title, attributes: [.font: MessagesInk.font(ofSize: MessagesInk.title, weight: .medium), .foregroundColor: MessagesInk.text])
-            if let detail = item.detail {
-                line.append(NSAttributedString(string: "   \(detail)", attributes: [.font: MessagesInk.font(ofSize: MessagesInk.meta + 1), .foregroundColor: MessagesInk.soft]))
+            let detail = item.detail.map { "   \($0)" } ?? ""
+            let line = TypeRole.name.line([(item.title, .name, MessagesInk.text), (detail, .caption, MessagesInk.soft)])
+            let words = NSRect(x: card.minX + Self.side, y: row.minY + Opal.Space.small, width: card.width - Self.side * 2, height: TypeRole.name.line)
+            line.draw(in: words)
+            guard let found = item.found else { continue }
+            let snippet = NSMutableAttributedString(attributedString: TypeRole.body.words(found.snippet, MessagesInk.soft, cut: .byTruncatingTail))
+            for mark in found.marks where NSMaxRange(mark) <= snippet.length {
+                snippet.addAttributes([.font: TypeRole.body.strong.font, .foregroundColor: MessagesInk.text], range: mark)
             }
-            line.addAttribute(.paragraphStyle, value: truncating, range: NSRange(location: 0, length: line.length))
-            let lineHeight = MessagesInk.title + 4
-            guard let found = item.found else {
-                line.draw(in: NSRect(x: row.minX + 10, y: row.midY - lineHeight / 2, width: row.width - 20, height: lineHeight))
-                continue
-            }
-            line.draw(in: NSRect(x: row.minX + 10, y: row.minY + 7, width: row.width - 20, height: lineHeight))
-            let words = NSMutableAttributedString(string: found.snippet, attributes: [.font: MessagesInk.font(ofSize: MessagesInk.body), .foregroundColor: MessagesInk.soft, .paragraphStyle: truncating])
-            for mark in found.marks where NSMaxRange(mark) <= words.length {
-                words.addAttributes([.font: MessagesInk.font(ofSize: MessagesInk.body, weight: .semibold), .foregroundColor: MessagesInk.text], range: mark)
-            }
-            words.draw(in: NSRect(x: row.minX + 10, y: row.minY + 7 + lineHeight + 2, width: row.width - 20, height: MessagesInk.body + 5))
+            snippet.draw(in: NSRect(x: words.minX, y: words.maxY + Opal.Space.hair, width: words.width, height: TypeRole.body.line))
         }
         if let footer {
-            NSAttributedString(string: footer, attributes: [.font: MessagesInk.font(ofSize: MessagesInk.meta + 1, tabular: true), .foregroundColor: MessagesInk.soft])
-                .draw(at: NSPoint(x: card.minX + 16, y: card.maxY - Self.footerHeight))
+            TypeRole.time.words(footer, MessagesInk.soft).draw(at: NSPoint(x: card.minX + Self.side, y: card.maxY - Self.footerHeight))
         }
     }
 }
 
 final class CheatsheetView: QuietView {
     private static let width: CGFloat = 460
-    private static let rowHeight: CGFloat = 26
-    private static let headingHeight: CGFloat = 34
+    private static let side = Opal.Space.roomy
+    private static var top: CGFloat { Opal.Space.large + TypeRole.title.line + Opal.Space.small }
+    private static var rowHeight: CGFloat { TypeRole.body.line + Opal.Space.snug }
+    private static var headingHeight: CGFloat { TypeRole.label.line + Opal.Space.large }
 
     var onClose: (() -> Void)?
     private let close = MessageToolbar.button(CatWords.closeThread, symbol: "xmark")
@@ -381,24 +370,24 @@ final class CheatsheetView: QuietView {
     private typealias Groups = ArraySlice<(title: String, rows: [(keys: String, does: String)])>
 
     private static func height(of groups: Groups) -> CGFloat {
-        56 + CGFloat(groups.count) * headingHeight + CGFloat(groups.reduce(0) { $0 + $1.rows.count }) * rowHeight + 16
+        top + CGFloat(groups.count) * headingHeight + CGFloat(groups.reduce(0) { $0 + $1.rows.count }) * rowHeight + Opal.Space.large
     }
 
     private var columns: [Groups] {
         let groups = CatWords.shortcutGroups[...]
-        return Self.height(of: groups) + 30 <= bounds.height ? [groups] : [groups.prefix(1), groups.dropFirst()]
+        return Self.height(of: groups) + Opal.Space.row <= bounds.height ? [groups] : [groups.prefix(1), groups.dropFirst()]
     }
 
     var card: NSRect {
         let columns = columns
         let height = columns.map(Self.height).max() ?? 0
-        let width = min(Self.width * CGFloat(columns.count), bounds.width - 40)
-        return NSRect(x: (bounds.width - width) / 2, y: max((bounds.height - height) / 2, 20), width: width, height: height)
+        let width = min(Self.width * CGFloat(columns.count), bounds.width - Opal.Space.roomy * 2)
+        return NSRect(x: (bounds.width - width) / 2, y: max((bounds.height - height) / 2, Opal.Space.roomy), width: width, height: height)
     }
 
     override func layout() {
         super.layout()
-        close.frame.origin = NSPoint(x: card.maxX - close.frame.width - 10, y: card.minY + 14)
+        close.frame.origin = NSPoint(x: card.maxX - close.frame.width - Opal.Space.medium, y: card.minY + Opal.Space.medium)
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -409,30 +398,21 @@ final class CheatsheetView: QuietView {
         MessagesInk.sidebar.withAlphaComponent(0.55).setFill()
         bounds.fill(using: .sourceOver)
         let card = card
-        Opal.glass(NSBezierPath(roundedRect: card, xRadius: Opal.Corner.popover, yRadius: Opal.Corner.popover))
+        Opal.floating(card)
 
-        NSAttributedString(string: CatWords.shortcutsTitle, attributes: [.font: MessagesInk.font(ofSize: MessagesInk.toolbarTitle, weight: .semibold), .foregroundColor: MessagesInk.strong])
-            .draw(at: NSPoint(x: card.minX + 22, y: card.minY + 18))
+        TypeRole.title.words(CatWords.shortcutsTitle, MessagesInk.strong).draw(at: NSPoint(x: card.minX + Self.side, y: card.minY + Opal.Space.large))
         let columns = columns
         let columnWidth = card.width / CGFloat(columns.count)
         for (index, column) in columns.enumerated() {
             let left = card.minX + CGFloat(index) * columnWidth
-            var y = card.minY + 56
+            var y = card.minY + Self.top
             for group in column {
-                MessagesInk.label(group.title, size: 11).draw(at: NSPoint(x: left + 22, y: y + 13))
+                TypeRole.label.words(group.title, MessagesInk.labelColor).draw(at: NSPoint(x: left + Self.side, y: y + Self.headingHeight - TypeRole.label.line - Opal.Space.snug))
                 y += Self.headingHeight
                 for row in group.rows {
-                    NSAttributedString(string: row.does, attributes: [.font: MessagesInk.font(ofSize: MessagesInk.body), .foregroundColor: MessagesInk.text])
-                        .draw(at: NSPoint(x: left + 22, y: y + 4))
-                    let keys = NSAttributedString(string: row.keys, attributes: [.font: NSFont.monospacedSystemFont(ofSize: MessagesInk.meta + 1, weight: .medium), .foregroundColor: MessagesInk.text])
-                    let size = keys.size()
-                    let chip = NSRect(x: left + columnWidth - 22 - ceil(size.width) - 16, y: y + 2, width: ceil(size.width) + 16, height: 22)
-                    let shape = NSBezierPath(roundedRect: chip.insetBy(dx: 0.5, dy: 0.5), xRadius: 10.5, yRadius: 10.5)
-                    Ink.hex(Opal.control).setFill()
-                    shape.fill()
-                    Ink.hex(Opal.fieldEdge).setStroke()
-                    shape.stroke()
-                    keys.draw(at: NSPoint(x: chip.midX - size.width / 2, y: chip.midY - size.height / 2))
+                    TypeRole.body.words(row.does, MessagesInk.text).draw(at: NSPoint(x: left + Self.side, y: y + (Self.rowHeight - TypeRole.body.line) / 2))
+                    let keys = TypeRole.keys.words(row.keys, MessagesInk.soft)
+                    keys.draw(at: NSPoint(x: left + columnWidth - Self.side - ceil(keys.size().width), y: y + (Self.rowHeight - TypeRole.keys.line) / 2))
                     y += Self.rowHeight
                 }
             }

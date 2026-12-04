@@ -880,8 +880,8 @@ extension PhoneTests {
         XCTAssertTrue(style.contains("font: -apple-system-body"), "which on an iPhone is its Text Size")
         XCTAssertTrue(style.contains("font-size: var(--size, 100%)"))
         XCTAssertEqual(PhonePage.size(.standard), "")
-        XCTAssertTrue(PhonePage.size(.small).contains("--size: calc(100% * 12 / 13)"))
-        XCTAssertTrue(PhonePage.size(.larger).contains("--size: calc(100% * 17 / 13)"))
+        XCTAssertTrue(PhonePage.size(.small).contains("--size: calc(100% * 13 / 14)"))
+        XCTAssertTrue(PhonePage.size(.larger).contains("--size: calc(100% * 18 / 14)"))
     }
 
     func testEveryButtonIsBigEnoughToTap() throws {

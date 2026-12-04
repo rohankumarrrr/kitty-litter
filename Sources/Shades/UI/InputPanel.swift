@@ -3,9 +3,11 @@ import AppKit
 @MainActor
 final class InputPanel: NSObject, NSTextViewDelegate, NSWindowDelegate {
     private static let width: CGFloat = 320
-    private static let padding: CGFloat = 8
-    private static let inside = NSSize(width: 10, height: 7)
+    private static let padding = Opal.Space.small
+    private static let inside = NSSize(width: Opal.Space.cozy, height: Opal.Space.small)
+    private static let gap = Opal.Space.snug
     private static let maxLines: CGFloat = 5
+    private static let role = TypeRole.said
 
     let panel: QuietPanel
     private let balloon = AskBoxView()
@@ -51,8 +53,6 @@ final class InputPanel: NSObject, NSTextViewDelegate, NSWindowDelegate {
 
         mic.onPress = { [weak self] in self?.onMic?() }
         balloon.addSubview(mic)
-        textView.textColor = MessagesInk.text
-        caption.textColor = MessagesInk.soft
     }
 
     var isVisible: Bool { panel.isVisible }
@@ -61,11 +61,10 @@ final class InputPanel: NSObject, NSTextViewDelegate, NSWindowDelegate {
 
     func show(_ request: InputRequest) {
         self.request = request
-        textView.font = MessagesInk.font(ofSize: MessagesInk.body + 1)
-        caption.font = MessagesInk.font(ofSize: MessagesInk.meta)
         textView.string = ""
+        textView.set(Self.role, MessagesInk.text)
         textView.placeholder = request.placeholder
-        caption.stringValue = request.caption ?? ""
+        caption.attributedStringValue = TypeRole.caption.words(request.caption ?? "", MessagesInk.soft)
         caption.isHidden = request.caption == nil
         attachment.name = request.attachment
         relayout()
@@ -99,19 +98,19 @@ final class InputPanel: NSObject, NSTextViewDelegate, NSWindowDelegate {
         let inside = Self.inside
         let fieldWidth = Self.width - padding * 2
         let side = QuietButton.micSide
-        let textWidth = fieldWidth - inside.width - side - 4
-        let lineHeight = ceil(textView.layoutManager!.defaultLineHeight(for: textView.font!))
+        let textWidth = fieldWidth - inside.width - side - Opal.Space.tight
+        let lineHeight = ceil(Self.role.line)
         textView.layoutManager?.ensureLayout(for: textView.textContainer!)
         let used = textView.layoutManager?.usedRect(for: textView.textContainer!).height ?? 0
         let lines = max(lineHeight, ceil(used))
-        let visibleText = min(lines, lineHeight * Self.maxLines)
-        let chipRow = attachment.isHidden ? 0 : DropChip.height + 6
+        let visibleText = min(lines, ceil(Self.role.line * Self.maxLines))
+        let chipRow = attachment.isHidden ? 0 : DropChip.height + Self.gap
         let fieldHeight = visibleText + inside.height * 2 + chipRow
         // Outside the repo: other measures of an NSTextField's wrapped words come up short, so its cell measures them.
         let captionHeight = caption.isHidden ? 0 : ceil(caption.cell!.cellSize(
-            forBounds: NSRect(x: 0, y: 0, width: fieldWidth - inside.width * 2 + 4, height: .greatestFiniteMagnitude)
+            forBounds: NSRect(x: 0, y: 0, width: fieldWidth - inside.width * 2 + NSTextField.sidePad * 2, height: .greatestFiniteMagnitude)
         ).height)
-        let height = padding * 2 + fieldHeight + (caption.isHidden ? 0 : captionHeight + 6) + BubbleLayout.tailHeight
+        let height = padding * 2 + fieldHeight + (caption.isHidden ? 0 : captionHeight + Self.gap) + BubbleLayout.tailHeight
 
         let (frame, visible) = anchor()
         let placement = BubbleLayout.place(size: NSSize(width: Self.width, height: height), over: frame, in: visible)
@@ -123,16 +122,15 @@ final class InputPanel: NSObject, NSTextViewDelegate, NSWindowDelegate {
         var top = field.maxY - inside.height
         if !attachment.isHidden {
             top -= DropChip.height
-            attachment.frame = NSRect(x: field.minX + inside.width - 4, y: top, width: min(attachment.fittingSize.width, textWidth), height: DropChip.height)
-            top -= 6
+            attachment.frame = NSRect(x: field.minX + inside.width - Opal.Space.tight, y: top, width: min(attachment.fittingSize.width, textWidth), height: DropChip.height)
+            top -= Self.gap
         }
         scroll.frame = NSRect(x: field.minX + inside.width, y: top - visibleText, width: textWidth, height: visibleText)
         textView.minSize = NSSize(width: textWidth, height: 0)
         textView.maxSize = NSSize(width: textWidth, height: .greatestFiniteMagnitude)
         textView.frame = NSRect(x: 0, y: 0, width: textWidth, height: lines)
-        mic.frame = NSRect(x: field.maxX - 4 - side, y: top - (lineHeight + side) / 2, width: side, height: side)
-        // Outside the repo: an NSTextField label pads its words by 2 points on each side.
-        caption.frame = NSRect(x: field.minX + inside.width - 2, y: field.minY - 6 - captionHeight, width: fieldWidth - inside.width * 2 + 4, height: captionHeight)
+        mic.frame = NSRect(x: field.maxX - Opal.Space.tight - side, y: top - (lineHeight + side) / 2, width: side, height: side)
+        caption.frame = NSRect(x: field.minX + inside.width - NSTextField.sidePad, y: field.minY - Self.gap - captionHeight, width: fieldWidth - inside.width * 2 + NSTextField.sidePad * 2, height: captionHeight)
         balloon.needsDisplay = true
         panel.invalidateShadow()
     }
@@ -214,10 +212,9 @@ class PlaceholderTextView: NSTextView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         guard string.isEmpty else { return }
-        NSAttributedString(string: placeholder, attributes: [
-            .font: font ?? MessagesInk.font(ofSize: MessagesInk.title),
-            .foregroundColor: MessagesInk.soft,
-        ]).draw(at: .zero)
+        var attributes = typingAttributes
+        attributes[.foregroundColor] = MessagesInk.soft
+        NSAttributedString(string: placeholder, attributes: attributes).draw(at: .zero)
     }
 
     override func didChangeText() {
@@ -236,9 +233,8 @@ private final class AskBoxView: BalloonView {
 }
 
 private final class DropChip: NSView {
-    static let height: CGFloat = 22
-    private static let clip = NSImage(systemSymbolName: "paperclip", accessibilityDescription: nil)?
-        .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .medium))
+    static var height: CGFloat { TypeRole.caption.line + Opal.Space.snug }
+    private static let clipRoom = Opal.Space.small + Icon.tiny.rawValue + Opal.Space.tight
 
     var name: String? {
         didSet {
@@ -258,35 +254,17 @@ private final class DropChip: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    private var label: NSAttributedString {
-        let style = NSMutableParagraphStyle()
-        style.lineBreakMode = .byTruncatingMiddle
-        return NSAttributedString(string: name ?? "", attributes: [
-            .font: MessagesInk.font(ofSize: MessagesInk.meta),
-            .foregroundColor: MessagesInk.text,
-            .paragraphStyle: style,
-        ])
-    }
+    private var label: NSAttributedString { TypeRole.caption.words(name ?? "", MessagesInk.text, cut: .byTruncatingMiddle) }
 
     override var fittingSize: NSSize {
-        NSSize(width: ceil(label.size().width) + 32, height: Self.height)
+        NSSize(width: ceil(label.size().width) + Self.clipRoom + Opal.Space.cozy, height: Self.height)
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let radius = bounds.height / 2
         Ink.hex(Opal.control).setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
-        if let clip = Self.clip {
-            let tinted = NSImage(size: clip.size, flipped: false) { rect in
-                clip.draw(in: rect)
-                MessagesInk.soft.set()
-                rect.fill(using: .sourceAtop)
-                return true
-            }
-            tinted.draw(in: NSRect(x: 9, y: (bounds.height - clip.size.height) / 2, width: clip.size.width, height: clip.size.height))
-        }
-        let words = label
-        let height = ceil(words.size().height)
-        words.draw(with: NSRect(x: 22, y: (bounds.height - height) / 2, width: bounds.width - 32, height: height), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        NSBezierPath(capsule: bounds).fill()
+        Icon.tiny.draw("paperclip", MessagesInk.soft, in: NSRect(x: Opal.Space.small, y: 0, width: Icon.tiny.rawValue, height: bounds.height))
+        let height = TypeRole.caption.line
+        label.draw(with: NSRect(x: Self.clipRoom, y: (bounds.height - height) / 2, width: bounds.width - Self.clipRoom - Opal.Space.cozy, height: height), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }
 }

@@ -11,16 +11,13 @@ final class NewRowView: ChannelRowView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    override func fit(width: CGFloat) -> CGFloat { 24 }
+    override func fit(width: CGFloat) -> CGFloat { TypeRole.label.line + Opal.Space.small }
 
     override func draw(_ dirtyRect: NSRect) {
-        let label = NSAttributedString(string: CatWords.new, attributes: [
-            .font: MessagesInk.font(ofSize: MessagesInk.meta, weight: .semibold),
-            .foregroundColor: MessagesInk.strong,
-        ])
+        let label = TypeRole.label.words(CatWords.new, MessagesInk.strong)
         let size = label.size()
         let right = bounds.width - Self.margin
-        Opal.rimLine(in: NSRect(x: Self.margin, y: bounds.midY.rounded(), width: max(right - size.width - 8 - Self.margin, 0), height: 1))
+        Opal.rimLine(in: NSRect(x: Self.margin, y: bounds.midY.rounded(), width: max(right - size.width - Opal.Space.small - Self.margin, 0), height: Opal.line))
         label.draw(at: NSPoint(x: right - size.width, y: bounds.midY - size.height / 2))
     }
 }

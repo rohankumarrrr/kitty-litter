@@ -45,7 +45,7 @@ final class CatWindowsTests: XCTestCase {
         let row = buttons(view)
         XCTAssertEqual(row.map { $0.accessibilityLabel() }, ["Allow for this session", "Deny", "Allow"])
         XCTAssertEqual(row.filter { $0.style == .filled }.map { $0.accessibilityLabel() }, ["Allow"], "one primary")
-        XCTAssertEqual(try XCTUnwrap(row.last).frame.maxX, view.body.maxX - 18, accuracy: 1, "at the right edge")
+        XCTAssertEqual(try XCTUnwrap(row.last).frame.maxX, view.body.maxX - Opal.Space.large, accuracy: 1, "at the right edge")
         XCTAssertGreaterThan(row[1].frame.minX - row[0].frame.maxX, 2 * (row[2].frame.minX - row[1].frame.maxX), "allowing more sits apart")
     }
 
@@ -54,12 +54,12 @@ final class CatWindowsTests: XCTestCase {
         _ = view.update(.reply(text: "Shorter.", done: true, threadID: "t", note: nil, canReplace: true), keepingWidth: false, limitHeight: 600)
         XCTAssertEqual(buttons(view).map { $0.accessibilityLabel() }, ["Copy", "Open in T3", "Replace"])
         XCTAssertEqual(buttons(view).map(\.style), [.text, .plain, .filled], "Replace is what you most likely want")
-        XCTAssertEqual(try XCTUnwrap(buttons(view).last).frame.maxX, view.body.maxX - 18, accuracy: 1)
+        XCTAssertEqual(try XCTUnwrap(buttons(view).last).frame.maxX, view.body.maxX - Opal.Space.large, accuracy: 1)
 
         _ = view.update(.reply(text: "The answer.", done: true, threadID: "t", note: nil), keepingWidth: false, limitHeight: 600)
         XCTAssertEqual(buttons(view).map { $0.accessibilityLabel() }, ["Copy", "Open in T3"])
         XCTAssertFalse(buttons(view).contains { $0.style == .filled }, "an answer leans you toward nothing")
-        XCTAssertEqual(try XCTUnwrap(buttons(view).last).frame.maxX, view.body.maxX - 18, accuracy: 1)
+        XCTAssertEqual(try XCTUnwrap(buttons(view).last).frame.maxX, view.body.maxX - Opal.Space.large, accuracy: 1)
     }
 
     func testABubbleKeepsToItsWordsWidthWhenItsDrawnAgain() {

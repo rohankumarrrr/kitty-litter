@@ -3,19 +3,19 @@ import ShadesCore
 
 final class MessageRowView: ChannelRowView {
     private static let clampedLines = 30
-    private static let catSide: CGFloat = 32
-    private static let pad: CGFloat = 5
-    private static var headHeight: CGFloat { MessagesInk.meta + 7 }
-    private static var contextHeight: CGFloat { MessagesInk.meta + 5 }
-    private static let insetX: CGFloat = 12
-    private static let insetY: CGFloat = 7
+    static let pad = Opal.Space.tight
+    private static var headHeight: CGFloat { TypeRole.caption.line + Opal.Space.hair }
+    private static var contextHeight: CGFloat { TypeRole.caption.line }
+    private static let insetX = Opal.Space.medium
+    private static let insetY = Opal.Space.small
+    private static let gap = Opal.Space.tight
     private static let widest: CGFloat = 0.7
     static let stillGoingAlpha = 0.55
     private static let pictureSide: CGFloat = 180
     private static let tileSide: CGFloat = 110
     private static let fileHeight: CGFloat = 36
-    private static let fileGap: CGFloat = 4
-    private static let toolbarGap: CGFloat = 8
+    private static let fileGap = Opal.Space.tight
+    private static let toolbarGap = Opal.Space.small
     private static let chipHeight: CGFloat = 22
 
     var onOpen: (() -> Void)?
@@ -119,7 +119,7 @@ final class MessageRowView: ChannelRowView {
 
     private func frame(of replyBar: ReplyBar, top: CGFloat, width: CGFloat) -> NSRect {
         let barWidth = min(replyBar.width(now: Date()), width - Self.textLeft - Self.margin)
-        return NSRect(x: look.isYou ? end(in: width) - barWidth : Self.textLeft - 4, y: top, width: barWidth, height: ReplyBar.height)
+        return NSRect(x: look.isYou ? end(in: width) - barWidth : Self.textLeft - Opal.Space.tight, y: top, width: barWidth, height: ReplyBar.height)
     }
 
     private func copyPressed() {
@@ -238,7 +238,7 @@ final class MessageRowView: ChannelRowView {
         let head = head(width: width).frame
         let (left, right) = look.isYou ? (Self.textLeft, head.minX - Self.toolbarGap) : (head.maxX + Self.toolbarGap, width - Self.margin)
         toolbar.fit(room: right - left)
-        toolbar.frame.origin = NSPoint(x: right - toolbar.frame.width, y: max(headTop + Self.headHeight + Self.insetY - MessageToolbar.height, 0))
+        toolbar.frame.origin = NSPoint(x: right - toolbar.frame.width, y: max(headTop + Self.headHeight + Self.insetY - MessageToolbar.height, context == nil ? 0 : headTop))
     }
 
     override func fit(width: CGFloat) -> CGFloat {
@@ -256,11 +256,11 @@ final class MessageRowView: ChannelRowView {
         } else {
             bubble = NSRect(x: look.isYou ? right : Self.textLeft, y: bottom, width: 0, height: 0)
         }
-        layOutFiles(top: bottom + (words == nil ? 0 : 4), room: room + Self.insetX * 2, right: right)
+        layOutFiles(top: bottom + (words == nil ? 0 : Self.gap), room: room + Self.insetX * 2, right: right)
         if let lowest = fileFrames.map(\.maxY).max() { bottom = lowest }
         if let failure {
             failure.fit(width: room + Self.insetX * 2)
-            failureTop = bottom + (words == nil ? 0 : 4)
+            failureTop = bottom + (words == nil ? 0 : Self.gap)
             failure.place(at: NSPoint(x: look.isYou ? bubble.maxX - failure.width : bubble.minX, y: failureTop), in: self)
             bottom = failureTop + failure.height
         }
@@ -268,20 +268,20 @@ final class MessageRowView: ChannelRowView {
             let tryAgain = tryAgain ?? QuietButton("Try again", style: .text) { [weak self] in self?.onTryAgain?() }
             if tryAgain.superview == nil { addSubview(tryAgain) }
             self.tryAgain = tryAgain
-            tryAgain.frame.origin = NSPoint(x: look.isYou ? bubble.maxX - tryAgain.frame.width + 6 : bubble.minX - 6, y: bottom + 1)
-            bottom += tryAgain.frame.height + 2
+            tryAgain.frame.origin = NSPoint(x: look.isYou ? bubble.maxX - tryAgain.frame.width + Opal.Space.small : bubble.minX - Opal.Space.small, y: bottom + Opal.Space.hair)
+            bottom += tryAgain.frame.height + Opal.Space.hair
         }
         showMore?.isHidden = !isCut
         if isCut {
             let showMore = showMore ?? QuietButton("Show more", style: .text) { [weak self] in self?.onShowMore?() }
             if showMore.superview == nil { addSubview(showMore) }
             self.showMore = showMore
-            showMore.frame.origin = NSPoint(x: look.isYou ? bubble.maxX - showMore.frame.width + 6 : bubble.minX - 6, y: bottom + 1)
-            bottom += showMore.frame.height + 2
+            showMore.frame.origin = NSPoint(x: look.isYou ? bubble.maxX - showMore.frame.width + Opal.Space.small : bubble.minX - Opal.Space.small, y: bottom + Opal.Space.hair)
+            bottom += showMore.frame.height + Opal.Space.hair
         }
         bottom = placeReactions(below: bottom, right: right)
         if let replyBar, !replyBar.isEmpty {
-            replyBarFrame = frame(of: replyBar, top: bottom + 3, width: width)
+            replyBarFrame = frame(of: replyBar, top: bottom + Opal.Space.hair, width: width)
             bottom = replyBarFrame.maxY
         } else {
             replyBarFrame = .zero
@@ -301,7 +301,7 @@ final class MessageRowView: ChannelRowView {
             reactionChips = reactions.map { reaction in
                 let chip = QuietButton(reaction.emoji, style: .plain) { [weak self] in self?.onReact?(reaction) }
                 chip.isArmed = onReact != nil
-                chip.setFrameSize(NSSize(width: chip.frame.width - 4, height: Self.chipHeight))
+                chip.setFrameSize(NSSize(width: chip.frame.width - Opal.Space.tight, height: Self.chipHeight))
                 addSubview(chip)
                 return chip
             }
@@ -314,12 +314,12 @@ final class MessageRowView: ChannelRowView {
             }
         }
         let chips = reactionChips + [addReaction].compactMap { $0 }
-        var x = look.isYou ? right - chips.reduce(0) { $0 + $1.frame.width + 4 } + 4 : bubble.minX
+        var x = look.isYou ? right - chips.reduce(0) { $0 + $1.frame.width + Self.gap } + Self.gap : bubble.minX
         for chip in chips {
-            chip.frame.origin = NSPoint(x: x, y: top + 4)
-            x += chip.frame.width + 4
+            chip.frame.origin = NSPoint(x: x, y: top + Self.gap)
+            x += chip.frame.width + Self.gap
         }
-        return top + 4 + (chips.first?.frame.height ?? 0)
+        return top + Self.gap + (chips.first?.frame.height ?? 0)
     }
 
     func flash() {
@@ -334,17 +334,11 @@ final class MessageRowView: ChannelRowView {
         let ground = isFound ? MessagesInk.accent.withAlphaComponent(0.16) : highlight
         if let ground {
             ground.setFill()
-            NSBezierPath(roundedRect: bounds.insetBy(dx: 8, dy: 1), xRadius: Opal.Corner.control, yRadius: Opal.Corner.control).fill()
+            NSBezierPath(bounds.insetBy(dx: Self.edge.width, dy: Self.edge.height), .control).fill()
         }
         if let context {
-            let paragraph = NSMutableParagraphStyle()
-            paragraph.lineBreakMode = .byTruncatingTail
-            paragraph.alignment = look.isYou ? .right : .left
-            NSAttributedString(string: context, attributes: [
-                .font: MessagesInk.font(ofSize: MessagesInk.meta),
-                .foregroundColor: hovering && onPress != nil ? MessagesInk.text : MessagesInk.soft,
-                .paragraphStyle: paragraph,
-            ]).draw(in: NSRect(x: Self.textLeft + 2, y: Self.pad, width: max((look.isYou ? end(in: bounds.width) : bounds.width - Self.margin) - Self.textLeft - 2, 60), height: MessagesInk.meta + 4))
+            TypeRole.caption.words(context, hovering && onPress != nil ? MessagesInk.text : MessagesInk.soft, align: look.isYou ? .right : .left, cut: .byTruncatingTail)
+                .draw(in: NSRect(x: Self.textLeft, y: Self.pad, width: max((look.isYou ? end(in: bounds.width) : bounds.width - Self.margin) - Self.textLeft, 60), height: TypeRole.caption.line))
         }
         if let replyBar, replyBarFrame.width > 0 {
             let place = replyBar.isGoing ? frame(of: replyBar, top: replyBarFrame.minY, width: bounds.width) : replyBarFrame
@@ -355,7 +349,7 @@ final class MessageRowView: ChannelRowView {
             let cat = NSRect(x: Self.catLeft, y: top, width: Self.catSide, height: Self.catSide)
             if let light = look.light {
                 Opal.tile(in: cat, light: light)
-                CatStamp.draw(CatPose(frame: .sit), jacket: look.jacket, in: cat.insetBy(dx: 4, dy: 4), on: self)
+                CatStamp.draw(CatPose(frame: .sit), jacket: look.jacket, in: cat.insetBy(dx: Opal.Space.tight, dy: Opal.Space.tight), on: self)
             } else {
                 CatStamp.draw(CatPose(frame: .sit), jacket: look.jacket, in: cat, on: self)
             }
@@ -369,7 +363,6 @@ final class MessageRowView: ChannelRowView {
     }
 
     private func drawBubble() {
-        let radius = min(16, bubble.height / 2)
         let context = NSGraphicsContext.current?.cgContext
         let isFaded = message.isStillGoing || message.isSending
         if isFaded {
@@ -378,12 +371,12 @@ final class MessageRowView: ChannelRowView {
             context?.beginTransparencyLayer(auxiliaryInfo: nil)
         }
         if drawsQuickly, look.light != nil {
-            Opal.quickCard(in: bubble, radius: radius)
+            Opal.quickCard(in: bubble)
         } else if let light = look.light {
-            Opal.card(in: bubble, radius: radius, light: light)
+            Opal.card(in: bubble, light: light)
         } else {
             fill.setFill()
-            NSBezierPath(roundedRect: bubble, xRadius: radius, yRadius: radius).fill()
+            NSBezierPath(bubble, .card).fill()
         }
         if isFaded {
             context?.endTransparencyLayer()
@@ -391,10 +384,10 @@ final class MessageRowView: ChannelRowView {
         }
     }
 
-    private static var fileFont: NSFont { MessagesInk.font(ofSize: MessagesInk.body) }
+    private static let fileMark = NSRect(x: Opal.Space.cozy, y: 0, width: Icon.standard.rawValue, height: fileHeight)
 
     private static func fileWidth(_ name: String) -> CGFloat {
-        ceil(NSAttributedString(string: name, attributes: [.font: fileFont]).size().width) + 46
+        fileMark.maxX + Opal.Space.small + ceil(TypeRole.body.words(name, MessagesInk.text).size().width) + Opal.Space.medium
     }
 
     private func layOutFiles(top: CGFloat, room: CGFloat, right: CGFloat) {
@@ -436,10 +429,9 @@ final class MessageRowView: ChannelRowView {
     }
 
     private func drawFile(_ file: ChannelFile, picture: NSImage?, in fileFrame: NSRect) {
-        let shape = NSBezierPath(roundedRect: fileFrame, xRadius: 10, yRadius: 10)
         if let picture {
             NSGraphicsContext.saveGraphicsState()
-            shape.addClip()
+            NSBezierPath(fileFrame, .group).addClip()
             let size = picture.size
             let fill = max(fileFrame.width / max(size.width, 1), fileFrame.height / max(size.height, 1))
             let cut = NSSize(width: fileFrame.width / fill, height: fileFrame.height / fill)
@@ -448,59 +440,44 @@ final class MessageRowView: ChannelRowView {
             NSGraphicsContext.restoreGraphicsState()
             return
         }
-        MessagesInk.hover.setFill()
-        shape.fill()
-        MessagesInk.line.setStroke()
-        shape.stroke()
-        let mark = NSImage(systemSymbolName: file.source == nil ? "doc.fill" : "photo", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 15, weight: .regular))
-        mark?.isTemplate = true
-        if let mark {
-            let tinted = NSImage(size: mark.size, flipped: false) { rect in
-                mark.draw(in: rect)
-                MessagesInk.soft.set()
-                rect.fill(using: .sourceAtop)
-                return true
-            }
-            tinted.draw(in: NSRect(x: fileFrame.minX + 11, y: fileFrame.midY - mark.size.height / 2, width: mark.size.width, height: mark.size.height), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-        }
-        let truncating = NSMutableParagraphStyle()
-        truncating.lineBreakMode = .byTruncatingMiddle
-        NSAttributedString(string: file.name, attributes: [.font: Self.fileFont, .foregroundColor: MessagesInk.text, .paragraphStyle: truncating])
-            .draw(in: NSRect(x: fileFrame.minX + 34, y: fileFrame.midY - 9, width: fileFrame.width - 42, height: 18))
+        Opal.surface(fileFrame, .group, fill: MessagesInk.hover, edge: MessagesInk.line)
+        Icon.standard.draw(file.source == nil ? "doc" : "photo", MessagesInk.soft, in: Self.fileMark.offsetBy(dx: fileFrame.minX, dy: fileFrame.minY))
+        let left = Self.fileMark.maxX + Opal.Space.small
+        TypeRole.body.words(file.name, MessagesInk.text, cut: .byTruncatingMiddle)
+            .draw(in: NSRect(x: fileFrame.minX + left, y: fileFrame.midY - TypeRole.body.line / 2, width: fileFrame.width - left - Opal.Space.small, height: TypeRole.body.line))
     }
 
     private func head(width: CGFloat) -> (label: NSAttributedString, frame: NSRect) {
-        let top = headTop + 1
-        let height = MessagesInk.meta + 4
+        let top = headTop
+        let height = TypeRole.caption.line
         guard !look.isYou else {
-            let label = NSAttributedString(string: time, attributes: [.font: MessagesInk.font(ofSize: MessagesInk.meta), .foregroundColor: MessagesInk.soft])
+            let label = TypeRole.caption.words(time, MessagesInk.soft)
             let wide = ceil(label.size().width)
             return (label, NSRect(x: end(in: width) - wide, y: top, width: wide, height: height))
         }
-        let truncating = NSMutableParagraphStyle()
-        truncating.lineBreakMode = .byTruncatingTail
-        let font = MessagesInk.font(ofSize: MessagesInk.meta, weight: .medium)
+        let words = { (text: String, color: NSColor) in TypeRole.label.words(text, color, cut: .byTruncatingTail) }
         let after = NSMutableAttributedString()
         if message.earlierNotes > 0 {
-            after.append(NSAttributedString(string: "  ·  ", attributes: [.font: font, .foregroundColor: MessagesInk.soft]))
-            after.append(NSAttributedString(string: CatWords.earlierNotes(message.earlierNotes), attributes: [.font: font, .foregroundColor: onOpen == nil ? MessagesInk.soft : MessagesInk.link, .earlierNotes: true]))
+            after.append(words("  ·  ", MessagesInk.soft))
+            let notes = NSMutableAttributedString(attributedString: words(CatWords.earlierNotes(message.earlierNotes), onOpen == nil ? MessagesInk.soft : MessagesInk.link))
+            notes.addAttribute(.earlierNotes, value: true, range: NSRange(location: 0, length: notes.length))
+            after.append(notes)
         }
-        after.append(NSAttributedString(string: "  ·  \(time)", attributes: [.font: font, .foregroundColor: MessagesInk.soft]))
-        let room = width - Self.margin - MessageToolbar.width(of: 1) - Self.toolbarGap - Self.textLeft - 2
-        let label = NSMutableAttributedString(string: look.name, attributes: [.font: font, .foregroundColor: MessagesInk.soft])
+        after.append(words("  ·  \(time)", MessagesInk.soft))
+        let room = width - Self.margin - MessageToolbar.width(of: 1) - Self.toolbarGap - Self.textLeft
+        let label = NSMutableAttributedString(attributedString: words(look.name, MessagesInk.soft))
         label.append(after)
         var wide = ceil(label.size().width)
         if wide > room {
-            let name = Self.shortened(look.name, to: room - ceil(after.size().width), font: font)
+            let name = Self.shortened(look.name, to: room - ceil(after.size().width))
             label.replaceCharacters(in: NSRange(location: 0, length: (look.name as NSString).length), with: name)
             wide = ceil(label.size().width)
         }
-        label.addAttribute(.paragraphStyle, value: truncating, range: NSRange(location: 0, length: label.length))
-        return (label, NSRect(x: Self.textLeft + 2, y: top, width: max(min(wide, room), 0), height: height))
+        return (label, NSRect(x: Self.textLeft, y: top, width: max(min(wide, room), 0), height: height))
     }
 
-    private static func shortened(_ name: String, to width: CGFloat, font: NSFont) -> String {
-        let fits = { (words: String) in ceil(NSAttributedString(string: words, attributes: [.font: font]).size().width) <= width }
+    private static func shortened(_ name: String, to width: CGFloat) -> String {
+        let fits = { (words: String) in ceil(TypeRole.label.words(words, MessagesInk.soft).size().width) <= width }
         var kept = name
         while kept.count > 1, !fits(kept + "…") { kept.removeLast() }
         return kept.trimmingCharacters(in: .whitespaces) + "…"

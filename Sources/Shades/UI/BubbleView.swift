@@ -3,14 +3,15 @@ import ShadesContext
 import ShadesCore
 
 final class BubbleView: BalloonView {
-    private static let inset = NSEdgeInsets(top: 15, left: 18, bottom: 16, right: 18)
+    private static let inset = NSEdgeInsets(top: Opal.Space.large, left: Opal.Space.large, bottom: Opal.Space.large, right: Opal.Space.large)
     private static let maxWidth: CGFloat = 340
     private static let minWidth: CGFloat = 96
     private static let maxTextHeight: CGFloat = 280
     private static let maxCodeHeight: CGFloat = 120
-    private static let rowGap: CGFloat = 12
-    private static let buttonGap: CGFloat = 8
-    private static let codePadding: CGFloat = 8
+    private static let rowGap = Opal.Space.medium
+    private static let buttonGap = Opal.Space.small
+    private static let codePadding = Opal.Space.small
+    private static let lineGap = Opal.Space.snug
 
     var onAction: ((BubbleAction) -> Void)?
     var opensInMessages: (String) -> Bool = { _ in false }
@@ -59,13 +60,10 @@ final class BubbleView: BalloonView {
         textView.layoutManager?.delegate = self
 
         for label in [caption, counter] {
-            label.lineBreakMode = .byTruncatingTail
             label.isHidden = true
-            label.textColor = MessagesInk.soft
             addSubview(label)
         }
         heading.isHidden = true
-        heading.textColor = MessagesInk.strong
         addSubview(heading)
     }
 
@@ -78,7 +76,7 @@ final class BubbleView: BalloonView {
         super.draw(dirtyRect)
         guard let codeBlock else { return }
         MessagesInk.text.withAlphaComponent(0.08).setFill()
-        NSBezierPath(roundedRect: codeBlock, xRadius: Opal.Corner.control, yRadius: Opal.Corner.control).fill()
+        NSBezierPath(codeBlock, .control).fill()
     }
 
     func update(_ content: BubbleContent, keepingWidth: Bool, limitHeight: CGFloat) -> NSSize {
@@ -94,27 +92,17 @@ final class BubbleView: BalloonView {
         let body = words.body
         let code = words.isCode
 
-        caption.font = MessagesInk.font(ofSize: MessagesInk.meta, tabular: true)
-        counter.font = caption.font
-        heading.font = MessagesInk.font(ofSize: MessagesInk.title, weight: .semibold)
-        setLabel(caption, words.caption)
-        setLabel(counter, words.counter)
-        setLabel(heading, words.heading)
+        setLabel(caption, words.caption.map { TypeRole.time.words($0, MessagesInk.soft, cut: .byTruncatingTail) })
+        setLabel(counter, words.counter.map { TypeRole.time.words($0, MessagesInk.soft, cut: .byTruncatingTail) })
+        setLabel(heading, words.heading.map { TypeRole.name.words($0, MessagesInk.strong) })
         if rebuild {
             look = .card(content.speaker.flatMap(kittenColor).map(Opal.Light.of) ?? .shades)
             buildButtons(for: content)
         }
 
-        let font = code ? NSFont.monospacedSystemFont(ofSize: MessagesInk.body - 1, weight: .regular) : MessagesInk.font(ofSize: MessagesInk.body)
-        let style = NSMutableParagraphStyle()
-        style.lineSpacing = 2
-        let attributed = NSAttributedString(string: body, attributes: [
-            .font: font,
-            .foregroundColor: words.isSoft ? MessagesInk.soft : MessagesInk.text,
-            .paragraphStyle: style,
-        ])
-        if textView.string != body || textView.font != font {
-            textView.textStorage?.setAttributedString(attributed)
+        let role: TypeRole = code ? .smallCode : .body
+        if textView.string != body || textView.font != role.font {
+            textView.textStorage?.setAttributedString(role.words(body, words.isSoft ? MessagesInk.soft : MessagesInk.text))
         }
         textView.isSelectable = content.hasSelectableText
         return layout(limitHeight: limitHeight, code: code)
@@ -128,9 +116,9 @@ final class BubbleView: BalloonView {
         buttons.filter(match).forEach { $0.isArmed = armed }
     }
 
-    private func setLabel(_ label: NSTextField, _ text: String?) {
-        label.stringValue = text ?? ""
-        label.isHidden = text == nil
+    private func setLabel(_ label: NSTextField, _ words: NSAttributedString?) {
+        label.attributedStringValue = words ?? NSAttributedString()
+        label.isHidden = words == nil
     }
 
     private func layout(limitHeight: CGFloat, code: Bool) -> NSSize {
@@ -166,7 +154,7 @@ final class BubbleView: BalloonView {
         var captionHeight: CGFloat = 0
         if !caption.isHidden || !counter.isHidden {
             captionHeight = ceil(caption.intrinsicContentSize.height)
-            chrome += captionHeight + 6
+            chrome += captionHeight + Self.lineGap
         }
         var headingHeight: CGFloat = 0
         if !heading.isHidden {
@@ -174,14 +162,14 @@ final class BubbleView: BalloonView {
                 with: NSSize(width: innerWidth, height: .greatestFiniteMagnitude),
                 options: [.usesLineFragmentOrigin, .usesFontLeading]
             ).height)
-            chrome += headingHeight + 6
+            chrome += headingHeight + Self.lineGap
         }
         let buttonsHeight: CGFloat = buttons.isEmpty ? 0 : 26
         if !buttons.isEmpty { chrome += buttonsHeight + Self.rowGap }
 
         let room = limitHeight - chrome - BubbleLayout.tailHeight
         let cap = min(room, code ? Self.maxCodeHeight : Self.maxTextHeight)
-        let visibleText = max(18, min(textHeight, cap))
+        let visibleText = max(TypeRole.body.line, min(textHeight, cap))
 
         let height = chrome + visibleText + BubbleLayout.tailHeight
         let size = NSSize(width: width, height: height)
@@ -190,22 +178,21 @@ final class BubbleView: BalloonView {
         var y = body.maxY - inset.top
         if !caption.isHidden || !counter.isHidden {
             y -= captionHeight
-            // Outside the repo: an NSTextField label pads its words by 2 points on each side.
-            let counterWidth = counter.isHidden ? 0 : ceil(counter.intrinsicContentSize.width) + 4
-            let captionWidth = counter.isHidden ? innerWidth + 4 : innerWidth - counterWidth - 2
-            caption.frame = NSRect(x: inset.left - 2, y: y, width: captionWidth, height: captionHeight)
-            counter.frame = NSRect(x: inset.left + innerWidth - counterWidth, y: y, width: counterWidth + 2, height: captionHeight)
-            y -= 6
+            let counterWidth = counter.isHidden ? 0 : ceil(counter.intrinsicContentSize.width) + NSTextField.sidePad * 2
+            let captionWidth = counter.isHidden ? innerWidth + NSTextField.sidePad * 2 : innerWidth - counterWidth - NSTextField.sidePad
+            caption.frame = NSRect(x: inset.left - NSTextField.sidePad, y: y, width: captionWidth, height: captionHeight)
+            counter.frame = NSRect(x: inset.left + innerWidth - counterWidth, y: y, width: counterWidth + NSTextField.sidePad, height: captionHeight)
+            y -= Self.lineGap
         }
         if !heading.isHidden {
             y -= headingHeight
-            heading.frame = NSRect(x: inset.left - 2, y: y, width: innerWidth + 4, height: headingHeight)
-            y -= 6
+            heading.frame = NSRect(x: inset.left - NSTextField.sidePad, y: y, width: innerWidth + NSTextField.sidePad * 2, height: headingHeight)
+            y -= Self.lineGap
         }
         y -= visibleText + codeRoom
         codeBlock = code ? NSRect(x: inset.left, y: y, width: innerWidth, height: visibleText + codeRoom) : nil
         let textX = inset.left + codeRoom / 2
-        scroll.frame = NSRect(x: textX, y: y + codeRoom / 2, width: width - 4 - textX, height: visibleText)
+        scroll.frame = NSRect(x: textX, y: y + codeRoom / 2, width: width - Opal.Space.hair - textX, height: visibleText)
         let scrolls = !content.isStreaming && textHeight > visibleText
         if scrolls && !scroll.hasVerticalScroller {
             scroll.hasVerticalScroller = true
@@ -218,12 +205,12 @@ final class BubbleView: BalloonView {
         if followEnd { textView.scrollToEndOfDocument(nil) }
         textScrolled()
 
-        var x = inset.left - (buttons.first?.style == .text ? 7 : 0)
+        var x = inset.left - (buttons.first?.style == .text ? Opal.Space.small : 0)
         for button in buttons.prefix(leadingButtons) {
             button.setFrameOrigin(NSPoint(x: x, y: body.minY + inset.bottom))
             x += button.frame.width + Self.buttonGap
         }
-        x = width - inset.right + (buttons.last?.style == .text ? 7 : 0)
+        x = width - inset.right + (buttons.last?.style == .text ? Opal.Space.small : 0)
         for button in buttons.dropFirst(leadingButtons).reversed() {
             x -= button.frame.width
             button.setFrameOrigin(NSPoint(x: x, y: body.minY + inset.bottom))

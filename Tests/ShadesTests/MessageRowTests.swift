@@ -174,9 +174,8 @@ final class MessageRowTests: XCTestCase {
         window.contentView?.addSubview(row)
         XCTAssertTrue(row.accessibilityLabel()?.contains(CatWords.earlierNotes(2)) == true, "VoiceOver hears them")
 
-        let font = MessagesInk.font(ofSize: MessagesInk.meta, weight: .medium)
-        let before = NSAttributedString(string: "\(steve.name)  ·  ", attributes: [.font: font]).size().width
-        let point = row.convert(NSPoint(x: ChannelRowView.textLeft + 2 + before + 6, y: 13), to: nil)
+        let before = TypeRole.label.words("\(steve.name)  ·  ", MessagesInk.soft).size().width
+        let point = row.convert(NSPoint(x: ChannelRowView.textLeft + before + 6, y: MessageRowView.pad + TypeRole.label.line / 2), to: nil)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
             type == .leftMouseDown ? row.mouseDown(with: event) : row.mouseUp(with: event)

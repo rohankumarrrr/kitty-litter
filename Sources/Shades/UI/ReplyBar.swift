@@ -8,8 +8,10 @@ struct ReplyBar {
         case you
     }
 
-    static let height: CGFloat = 26
+    static var height: CGFloat { max(TypeRole.label.line + Opal.Space.cozy, 26) }
     private static let face: CGFloat = 16
+    private static let faceGap = Opal.Space.hair
+    private static let gap = Opal.Space.small
 
     var count: Int
     var faces: [Face]
@@ -19,6 +21,7 @@ struct ReplyBar {
     var needsYou: Bool
     var isUnread: Bool
     private static let unreadDot: CGFloat = 8
+    private static let side = Opal.Space.tight
 
     init(_ post: ThreadPost, in book: ChannelBook) {
         count = post.replies
@@ -48,20 +51,22 @@ struct ReplyBar {
 
     func width(now: Date) -> CGFloat {
         let (strong, soft) = words(now: now)
-        var width = CGFloat(faces.count) * (Self.face + 3) + 8
-        if isUnread { width += Self.unreadDot + 6 }
-        if needsYou { width += ceil(Self.attributed(CatWords.needsYouLabel, color: MessagesInk.badge, bold: true).size().width) + 10 }
-        if !strong.isEmpty { width += ceil(Self.attributed(strong, color: MessagesInk.link, bold: true).size().width) + 8 }
-        if !soft.isEmpty { width += ceil(Self.attributed(soft, color: MessagesInk.soft, bold: false).size().width) }
-        return width + 8
+        var width = Self.side * 2
+        if !faces.isEmpty { width += CGFloat(faces.count) * (Self.face + Self.faceGap) + Opal.Space.snug }
+        if isUnread { width += Self.unreadDot + Self.gap }
+        for text in [needsYou ? CatWords.needsYouLabel : "", strong] where !text.isEmpty {
+            width += ceil(TypeRole.count.words(text, MessagesInk.link).size().width) + Self.gap
+        }
+        if !soft.isEmpty { width += ceil(TypeRole.time.words(soft, MessagesInk.soft).size().width) }
+        return width
     }
 
     func draw(in rect: NSRect, on view: NSView, hovering: Bool, now: Date) {
         if hovering {
             Ink.hex(Opal.controlHover).setFill()
-            NSBezierPath(roundedRect: rect, xRadius: Opal.Corner.control, yRadius: Opal.Corner.control).fill()
+            NSBezierPath(rect, .control).fill()
         }
-        var x = rect.minX + 4
+        var x = rect.minX + Self.side
         let faceTop = rect.midY - Self.face / 2
         for face in faces {
             let frame = NSRect(x: x, y: faceTop, width: Self.face, height: Self.face)
@@ -70,42 +75,31 @@ struct ReplyBar {
                 CatStamp.draw(CatPose(frame: .sit), jacket: jacket, in: frame, on: view)
             case .you:
                 if let picture = MessagesInk.pictureImage { PictureStamp.draw(picture, in: frame); break }
-                ChannelSpeakerLook.drawYourSquare(in: frame.insetBy(dx: 1, dy: 1), radius: 4)
+                ChannelSpeakerLook.drawYourSquare(in: frame.insetBy(dx: 1, dy: 1))
             }
-            x += Self.face + 3
+            x += Self.face + Self.faceGap
         }
-        if !faces.isEmpty { x += 5 }
+        if !faces.isEmpty { x += Opal.Space.snug }
         if isUnread {
             MessagesInk.accent.setFill()
             NSBezierPath(ovalIn: NSRect(x: x, y: (rect.midY - Self.unreadDot / 2).rounded(), width: Self.unreadDot, height: Self.unreadDot)).fill()
-            x += Self.unreadDot + 6
+            x += Self.unreadDot + Self.gap
         }
         let (strong, soft) = words(now: now)
-        for (text, color, bold) in [
-            (needsYou ? CatWords.needsYouLabel : "", MessagesInk.badge, true),
-            (strong, MessagesInk.link, true),
-            (soft, MessagesInk.soft, false),
+        for (text, color, role) in [
+            (needsYou ? CatWords.needsYouLabel : "", MessagesInk.badge, TypeRole.count),
+            (strong, MessagesInk.link, .count),
+            (soft, MessagesInk.soft, .time),
         ] where !text.isEmpty {
-            let label = Self.attributed(text, color: color, bold: bold)
+            let label = role.words(text, color)
             let size = label.size()
             let place = NSPoint(x: x, y: rect.midY - size.height / 2)
             if x + size.width <= rect.maxX {
                 label.draw(at: place)
             } else {
-                label.addAttribute(.paragraphStyle, value: Self.truncating, range: NSRange(location: 0, length: label.length))
-                label.draw(in: NSRect(origin: place, size: NSSize(width: max(rect.maxX - x, 0), height: size.height)))
+                role.words(text, color, cut: .byTruncatingTail).draw(in: NSRect(origin: place, size: NSSize(width: max(rect.maxX - x, 0), height: size.height)))
             }
-            x += ceil(size.width) + 8
+            x += ceil(size.width) + Self.gap
         }
-    }
-
-    private static let truncating: NSParagraphStyle = {
-        let style = NSMutableParagraphStyle()
-        style.lineBreakMode = .byTruncatingTail
-        return style
-    }()
-
-    private static func attributed(_ text: String, color: NSColor, bold: Bool) -> NSMutableAttributedString {
-        NSMutableAttributedString(string: text, attributes: [.font: MessagesInk.font(ofSize: MessagesInk.meta + 1, weight: bold ? .semibold : .regular, tabular: true), .foregroundColor: color])
     }
 }
