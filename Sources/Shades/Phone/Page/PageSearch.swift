@@ -7,6 +7,7 @@ enum PageSearch {
           border: 1px solid var(--field-edge); border-radius: var(--corner-control); padding: 8px 12px 8px 36px; min-height: 44px; }
         #query::placeholder, #words::placeholder, #code::placeholder, .card input::placeholder { color: var(--secondary); }
         #searchcancel { color: var(--lilac); padding: 0 8px; }
+        #searchcancel:active { opacity: .6; }
         """
 
     static let hitsStyle = """
@@ -29,7 +30,7 @@ enum PageSearch {
             for (const id of ['intro', 'notify', 'tabs']) $(id).hidden = true;
           } else {
             if (view) renderHeader(view);
-            $('notify').hidden = key !== 'home' || !$('notifytext').textContent;
+            $('notify').hidden = key !== 'activity' || !$('notifytext').textContent;
             updateTabs(key);
           }
           showBox();

@@ -48,12 +48,13 @@ enum PageHeader {
           color: var(--lilac); background: var(--glass); box-shadow: inset 0 0 0 1px var(--glass-edge), 0 4px 16px rgba(0, 0, 0, .5);
           border-radius: 999px; font-size: calc(15em / 17); font-weight: 600; }
         #jumpnew:not([hidden]) { animation: jump-in var(--time-bar) var(--ease) both; }
+        #jumpnew:active { opacity: .6; }
         #banner { position: fixed; left: calc(env(safe-area-inset-left, 0px) + var(--gutter)); right: calc(env(safe-area-inset-right, 0px) + var(--gutter));
           top: calc(var(--above, 0px) + env(safe-area-inset-top, 0px) + var(--bar) + 8px); z-index: 35; border-radius: var(--corner-card);
           color: var(--error-text); background: var(--error-surface); box-shadow: inset 0 0 0 1px var(--error-edge), 0 8px 24px rgba(0, 0, 0, .45);
           font-size: calc(15em / 17); padding: 10px 14px; }
-        body:has(#box:not([hidden])) #banner { top: auto; bottom: calc(var(--below, 0px) + var(--foot) + 84px); }
-        body:has(#notify:not([hidden])) #banner { top: auto; bottom: calc(var(--below, 0px) + var(--tabs) + var(--foot) + 12px); }
+        body:has(#box:not([hidden])) #banner { top: auto; bottom: calc(var(--below, 0px) + var(--foot) + 106px); }
+        body:has(#tabs:not([hidden])) #banner { top: auto; bottom: calc(var(--below, 0px) + var(--tabs) + var(--foot) + 12px); }
         #banner:empty { padding: 0; box-shadow: none; pointer-events: none; }
 
         #intro { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1);

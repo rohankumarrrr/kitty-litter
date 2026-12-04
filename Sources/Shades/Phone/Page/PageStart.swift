@@ -30,8 +30,9 @@ enum PageStart {
           #top { max-width: 640px; margin-inline: auto; }
         }
         @media (prefers-reduced-motion: reduce) {
-          :root { --time-bar: 0ms; --time-page: 0ms; }
+          :root { --time-press: 0ms; --time-bar: 0ms; --time-page: 0ms; }
           ::view-transition-old(root), ::view-transition-new(root), .new-here, .opening, #jumpnew:not([hidden]) { animation: none !important; }
+          .swipe > .front, .swipe .act, .sheet[open], dialog::backdrop { transition: none !important; }
         }
         """
 
@@ -53,6 +54,16 @@ enum PageStart {
           pairHomeScreen: "Turn on The Kitty Litter on my phone in Settings on your Mac, and it shows a code. Type it here, since scanning it opens Safari rather than this app.",
           stillPaired: "That code didn't work, but this phone is still paired.",
           answer: 'Send answer', openInT3: 'Open in T3', more: 'Show more', less: 'Show less', done: 'Done', clear: 'Clear', copy: 'Copy', copied: 'Copied', react: 'React', openThread: 'Open thread',
+          waitingOnYou: 'Waiting on you', chooseAnswer: 'Choose an answer',
+          markDone: 'Mark done', ignoreItem: 'Ignore',
+          markRead: (name) => 'Mark ' + name + ' as read',
+          choiceWhy: {
+            decline: "The kitten doesn't do it, and is told you said no.",
+            accept: "The kitten does it this time. You're asked again next time.",
+            acceptForSession: 'Allowed for this session without asking again.',
+            ignore: 'Leaves it waiting in Activity without answering.',
+            reply: 'Open the thread to write a reply.',
+          },
           tabTitles: { home: 'Kittens', threads: 'Threads', activity: 'Activity' },
           backTo: (name) => name ? 'Back to ' + name : 'Back',
           waiting: (count) => count + ' waiting', unread: (count) => count + ' unread',

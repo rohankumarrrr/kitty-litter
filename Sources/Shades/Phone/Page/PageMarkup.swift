@@ -46,9 +46,12 @@ enum PageMarkup {
             <button id="t3" type="button" hidden>Open in T3</button>
           </div>
         </div>
-        <div id="notify" class="lit" hidden>
-          <p id="notifytext"></p>
-          <button id="notifybutton" class="go" type="button" hidden>Turn on</button>
+        <div id="notify" hidden>
+          <label class="notify-copy" for="notifybutton">
+            <span id="notifytitle">Allow notifications</span>
+            <p id="notifytext"></p>
+          </label>
+          <input id="notifybutton" type="checkbox" switch aria-labelledby="notifytitle" aria-describedby="notifytext" hidden>
         </div>
         <main id="rows" class="list"></main>
         <main id="found" class="list" hidden></main>
@@ -58,28 +61,34 @@ enum PageMarkup {
           <button type="button" data-tab="activity" aria-label="Activity"><svg class="symbol outline" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/></svg><svg class="symbol solid" viewBox="0 0 24 24" aria-hidden="true"><path class="fill" d="M12 4a7 7 0 0 0-7 7v4.6l-1.7 1.7a1 1 0 0 0 .7 1.7h16a1 1 0 0 0 .7-1.7L19 15.6V11a7 7 0 0 0-7-7zm-2.5 16a2.5 2.5 0 0 0 5 0h-5z"/></svg><span id="tabbadge" class="badge" hidden></span></button>
         </nav>
         <form id="box" hidden>
-          <label id="label" for="words"></label>
-          <div id="attached" hidden></div>
-          <div class="field">
-            <button id="attach" class="symbolic" type="button" aria-label="Add a photo or file"><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
-            <div class="entry">
-              <textarea id="words" rows="1"></textarea>
-              <button id="send" type="submit"><span class="disc"><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></span><span class="unseen">Send</span></button>
+          <label id="label" class="unseen" for="words"></label>
+          <div class="composer">
+            <div id="attached" hidden></div>
+            <textarea id="words" rows="1"></textarea>
+            <div class="tools">
+              <div class="tools-left">
+                <button id="attach" class="round" type="button" aria-label="Add a photo or file"><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+                <label id="alsolabel" hidden><input type="checkbox" id="also"><span id="alsotext"></span></label>
+              </div>
+              <button id="send" class="round" type="submit"><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg><span class="unseen">Send</span></button>
             </div>
           </div>
           <input id="pick" type="file" accept="image/*,application/pdf" multiple hidden>
-          <label id="alsolabel" hidden><input type="checkbox" id="also"> <span id="alsotext"></span></label>
         </form>
         <dialog id="linksheet" class="sheet" aria-labelledby="linktitle">
-          <p id="linktitle"></p>
-          <p id="linkaddress"></p>
-          <div class="buttons">
-            <button id="linkcancel" type="button" autofocus>Cancel</button>
-            <a id="linkopen" class="go" target="_blank" rel="noopener noreferrer">Open</a>
-            <button id="linkshow" class="go" type="button" hidden>Show</button>
+          <div class="grab" aria-hidden="true"></div>
+          <div class="sheet-body">
+            <p id="linktitle"></p>
+            <p id="linkaddress"></p>
+            <div class="buttons">
+              <button id="linkcancel" type="button" autofocus>Cancel</button>
+              <a id="linkopen" class="go" target="_blank" rel="noopener noreferrer">Open</a>
+              <button id="linkshow" class="go" type="button" hidden>Show</button>
+            </div>
           </div>
         </dialog>
         <dialog id="reactsheet" class="sheet" aria-label="React">
+          <div class="grab" aria-hidden="true"></div>
           <div id="marks"></div>
         </dialog>
         <section id="pair" hidden>

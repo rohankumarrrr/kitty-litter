@@ -96,6 +96,7 @@ enum PagePlaces {
         }
 
         function blank(next, from, stillTyping) {
+          closeSwiped();
           const place = lastPlaces.find((item) => item.key === next);
           const parent = lastPlaces.find((item) => item.key === from);
           const mode = pageMode(next);
@@ -113,7 +114,7 @@ enum PagePlaces {
             places: lastPlaces,
           });
           $('box').hidden = !stillTyping;
-          $('notify').hidden = next !== 'home' || !$('notifytext').textContent;
+          $('notify').hidden = next !== 'activity' || !$('notifytext').textContent;
           $('rows').className = mode === 'chat' ? 'chat' : isTab(next) ? 'list with-tabs' : 'list';
           $('rows').replaceChildren();
           updateTabs(next);
@@ -126,6 +127,7 @@ enum PagePlaces {
           if (how === true) how = 'push';
           if (how === false) how = 'cut';
           if (!next || next === key) return;
+          closeSwiped();
           const fromY = $('search').hidden ? window.scrollY : searchY;
           if (!$('search').hidden) searching(false);
           if (view) kept.set(key, { view, y: fromY });
@@ -323,6 +325,7 @@ enum PagePlaces {
             dividers = new Map();
           }
           const isChat = conversation(key) || key === 'shades';
+          const isBacklog = key.startsWith('b:');
           const multi = hasMultipleSpeakers(next);
           const knownBefore = !fresh && isChat ? (seenIds.get(key) || new Set()) : null;
           let lastSeenIndex = -1;
@@ -333,6 +336,7 @@ enum PagePlaces {
           }
           let prevAt = null;
           let prevSpeaker = null;
+          let backlogCard = null;
           const freshNodes = [];
           const nodes = key === 'home' ? places(next.places) : [];
           if (key !== 'home') {
@@ -368,7 +372,16 @@ enum PagePlaces {
               if (knownBefore && item.id && !knownBefore.has(item.id) && index > lastSeenIndex && ARRIVE_KINDS.has(item.kind)) {
                 freshNodes.push(node);
               }
-              nodes.push(node);
+              if (isBacklog && (item.kind === 'backlog' || (item.kind === 'note' && nodes.length && nodes[nodes.length - 1].classList.contains('backlog-head')))) {
+                if (!backlogCard) {
+                  backlogCard = el('div', 'settings-card');
+                  nodes.push(backlogCard);
+                }
+                backlogCard.append(node);
+              } else {
+                backlogCard = null;
+                nodes.push(node);
+              }
             });
           }
           place(nodes);
@@ -394,7 +407,7 @@ enum PagePlaces {
             }
           }
           cutLong();
-          $('notify').hidden = key !== 'home' || !$('notifytext').textContent;
+          $('notify').hidden = key !== 'activity' || !$('notifytext').textContent;
           if (!cached) {
             if (conversation(key) && (fresh || nearBottom)) window.scrollTo(0, document.body.scrollHeight);
             else if (fresh) window.scrollTo(0, 0);

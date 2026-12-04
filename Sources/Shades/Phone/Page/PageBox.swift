@@ -1,29 +1,46 @@
 enum PageBox {
     static let alsoStyle = """
-        #alsolabel { display: flex; align-items: center; gap: 8px; min-height: 44px; color: var(--secondary); font-size: calc(14em / 17); margin: 0 4px -8px; }
-        #also { accent-color: var(--violet); width: 18px; height: 18px; margin: 0; }
+        #alsolabel { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; max-width: 100%; min-width: 0;
+          padding: 0 10px; border-radius: var(--corner-pill); background: var(--control); color: var(--secondary);
+          font-size: calc(13em / 17); line-height: calc(18 / 13); font-weight: 500; cursor: pointer; }
+        #alsolabel::after { content: ''; position: absolute; inset: -6px 0; }
+        #alsolabel:has(#also:checked) { color: var(--white); background: var(--selected); box-shadow: inset 0 0 0 1px var(--violet); }
+        #alsolabel:active { opacity: .6; }
+        #alsotext { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        #also { accent-color: var(--violet); width: 14px; height: 14px; margin: 0; flex: none; }
         """
 
     static let style = """
-        #box { position: sticky; bottom: var(--below, 0px); background: var(--glass); box-shadow: 0 -1px var(--glass-edge); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px);
-          padding: 8px calc(env(safe-area-inset-right, 0px) + 12px) calc(var(--foot) + 8px) calc(env(safe-area-inset-left, 0px) + 8px); }
-        #label { display: block; color: var(--secondary); font-size: calc(13em / 17); margin: 0 4px 6px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .field { display: flex; align-items: flex-end; gap: 4px; }
-        #attach { color: var(--body); }
-        .entry { flex: 1; min-width: 0; display: flex; align-items: flex-end; background: var(--raised); box-shadow: inset 0 0 0 1px var(--field-edge); border-radius: 22px; }
-        #words { flex: 1; min-width: 0; resize: none; font: inherit; font-size: max(16px, 1em); color: var(--white); caret-color: var(--lilac); background: none; border: 0;
-          outline: none; padding: 11px 4px 11px 15px; min-height: 44px; max-height: 40vh; }
+        #box { position: sticky; bottom: var(--below, 0px); background: var(--page);
+          padding: 4px calc(env(safe-area-inset-right, 0px) + 12px) calc(max(var(--foot) - var(--below, 0px), 0px) + 8px) calc(env(safe-area-inset-left, 0px) + 12px); }
+        .composer { display: grid; gap: 4px; padding: 8px; border-radius: 24px; background: var(--raised); border: 1px solid var(--border);
+          transition: border-color var(--time-press) var(--ease); }
+        .composer:focus-within { border-color: var(--violet); }
+        #words { width: 100%; min-width: 0; min-height: 40px; max-height: 144px; padding: 6px 8px 4px; border: 0; outline: none; background: none; resize: none;
+          font: inherit; font-size: max(16px, 1em); line-height: calc(24 / 17); color: var(--white); caret-color: var(--lilac); field-sizing: content; }
         #words::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        #send { display: grid; place-items: center; }
-        #send .disc { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; color: var(--white); background: var(--primary); }
-        #send .symbol { width: 18px; height: 18px; stroke-width: 2.4; }
-        #attached { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px 8px; }
-        .attachment { display: flex; align-items: center; gap: 8px; padding: 2px 0 2px 8px; border-radius: 12px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--field-edge); max-width: 100%; min-width: 0; }
-        .attachment img { width: 36px; height: 36px; border-radius: 8px; object-fit: cover; flex: none; }
-        .attachment span { font-size: calc(14em / 17); white-space: nowrap; }
-        .attachment .name { overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 40vw; }
-        .attachment .state { flex: none; }
-        .attachment button { color: var(--secondary); }
+        .composer .tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+        .tools-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+        .round { position: relative; display: grid; place-items: center; width: 32px; height: 32px; min-width: 0; min-height: 0; border-radius: 50%; flex: none; }
+        .round::after { content: ''; position: absolute; inset: -8px; }
+        #attach { color: var(--body); background: var(--control); }
+        #attach:active { background: var(--control-hover); }
+        #attach .symbol { width: 20px; height: 20px; }
+        #send { color: var(--white); background: var(--primary); }
+        #send:active { opacity: .8; }
+        #send:disabled { opacity: .4; }
+        #send .symbol { width: 18px; height: 18px; stroke-width: 2.2; }
+        #attached { display: flex; flex-wrap: nowrap; gap: 8px; overflow-x: auto; padding: 2px 2px 4px; overscroll-behavior-x: contain; }
+        .attachment { display: flex; align-items: center; gap: 6px; flex: none; max-width: 208px; min-width: 0; padding: 4px 4px 4px 6px;
+          border-radius: var(--corner-tight); background: var(--control); }
+        .attachment img { width: 28px; height: 28px; border-radius: 6px; object-fit: cover; flex: none; }
+        .attachment span { font-size: calc(14em / 17); line-height: calc(20 / 14); white-space: nowrap; color: var(--body); }
+        .attachment .name { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
+        .attachment .state { flex: none; color: var(--secondary); }
+        .attachment button { position: relative; display: grid; place-items: center; flex: none; width: 24px; height: 24px; min-width: 0; min-height: 0;
+          border-radius: 50%; background: var(--control-hover); color: var(--body); font-size: calc(12em / 17); }
+        .attachment button::after { content: ''; position: absolute; inset: -10px; }
+        .attachment button:active { opacity: .6; }
         .attachment.going img { filter: brightness(.55); }
         .attachment.going span { color: var(--secondary); }
         """
@@ -70,6 +87,8 @@ enum PageBox {
           const box = boxOf(key);
           if (going.has(box) && !isStillInFront(going.get(box))) going.set(box, '');
         }
+        $('send').addEventListener('pointerdown', (event) => { event.preventDefault(); });
+        $('send').addEventListener('mousedown', (event) => { event.preventDefault(); });
         $('box').onsubmit = async (event) => {
           event.preventDefault();
           const from = key;
@@ -241,18 +260,27 @@ enum PageBox {
           return new Promise((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('no picture')), 'image/jpeg', 0.8));
         }
 
+        const nativeFit = typeof CSS !== 'undefined' && CSS.supports && CSS.supports('field-sizing', 'content');
         function fit() {
+          if (nativeFit) return;
           const words = $('words');
           words.style.height = 'auto';
-          if (words.value) words.style.height = words.scrollHeight + 'px';
+          if (words.value) words.style.height = Math.min(words.scrollHeight, 144) + 'px';
         }
+        $('words').addEventListener('keydown', (event) => {
+          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+            event.preventDefault();
+            $('box').requestSubmit();
+          }
+        });
         $('words').addEventListener('beforeinput', () => checkGoing((sent) => $('words').selectionStart >= sent.length));
         $('words').addEventListener('input', () => {
           checkGoing((sent) => $('words').value.startsWith(sent));
           keepDraft(boxOf(key), $('words').value);
+          fit();
+          sendable();
+          settle();
         });
-        $('words').addEventListener('input', fit);
-        $('words').addEventListener('input', sendable);
 
         window.addEventListener('storage', (event) => { if (event.key === 'shades.drafts') fill(); });
         """#

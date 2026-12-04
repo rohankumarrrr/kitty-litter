@@ -1,10 +1,10 @@
 enum PageArt {
     static let style = """
-        .card, .lit { --light: var(--shades); position: relative;
+        .lit { --light: var(--shades); position: relative;
           background: radial-gradient(70% 64.8% at 50% 108.64%, color-mix(in srgb, var(--rim, var(--light)) 30%, transparent), transparent 72%),
             linear-gradient(var(--card-top), var(--card-bottom));
           box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .07); }
-        .card::after, .lit::after { content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 1.2px; pointer-events: none;
+        .lit::after { content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 1.2px; pointer-events: none;
           background: linear-gradient(transparent 58%, color-mix(in srgb, var(--rim, var(--light)) 55%, transparent) 82%, var(--rim, var(--light)));
           -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; }
         .tile { --light: var(--shades); position: relative; flex: none; width: 40px; height: 40px; border-radius: 22.5%; display: grid; place-items: center;
@@ -82,6 +82,9 @@ enum PageArt {
           activity: ['M6 16v-5a6 6 0 0 1 12 0v5l2 2H4z', 'M10 21h4'],
           threads: ['M4 4h11a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H9l-4 3v-3H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z',
             'M19 9h1a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-1v3l-4-3h-4a1 1 0 0 1-1-1v-1'],
+          read: ['M3 10l9-6 9 6v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z', 'M3 10l9 6 9-6'],
+          done: ['M5 12.5l4.5 4.5L19 7.5'],
+          ignore: ['M6 6l12 12', 'M18 6L6 18'],
         };
         function icon(name) {
           const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');

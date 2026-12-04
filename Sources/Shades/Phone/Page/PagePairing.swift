@@ -1,9 +1,13 @@
 enum PagePairing {
     static let notifyStyle = """
-        #notify { display: flex; align-items: center; gap: var(--space-3); padding: 14px 16px; border-radius: var(--corner-card);
-          margin: 8px calc(env(safe-area-inset-right, 0px) + var(--gutter)) 12px calc(env(safe-area-inset-left, 0px) + var(--gutter)); }
-        #intro[hidden] + #notify { margin-top: calc(env(safe-area-inset-top, 0px) + var(--bar) + 16px); }
-        #notifytext { flex: 1; margin: 0; color: var(--body); font-size: calc(15em / 17); }
+        #notify { display: flex; align-items: center; gap: var(--space-3);
+          padding: 14px calc(env(safe-area-inset-right, 0px) + var(--gutter)) 14px calc(env(safe-area-inset-left, 0px) + var(--gutter));
+          background: var(--page); border-bottom: 1px solid var(--border); }
+        #intro[hidden] + #notify { padding-top: calc(env(safe-area-inset-top, 0px) + var(--bar) + 20px); }
+        .notify-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; cursor: pointer; }
+        #notifytitle { color: var(--white); font-size: calc(16em / 17); line-height: calc(24 / 16); font-weight: 500; }
+        #notifytext { margin: 0; color: var(--secondary); font-size: calc(13em / 17); line-height: calc(18 / 13); }
+        #notifybutton { flex: none; margin: 0; accent-color: var(--violet); cursor: pointer; }
         """
 
     static let style = """
@@ -71,19 +75,25 @@ enum PagePairing {
         function offer(text, asks) {
           $('notifytext').textContent = text || '';
           $('notifybutton').hidden = !asks;
-          $('notify').hidden = !text || key !== 'home' || !$('search').hidden || !$('pair').hidden;
+          $('notifybutton').checked = false;
+          $('notify').hidden = !text || key !== 'activity' || !$('search').hidden || !$('pair').hidden;
         }
 
-        $('notifybutton').onclick = async () => {
+        $('notifybutton').onchange = async () => {
+          if (!$('notifybutton').checked) return;
           $('notifybutton').disabled = true;
           try {
             if (await Notification.requestPermission() !== 'granted') return offer(null);
             const registration = await navigator.serviceWorker.ready;
             const subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: decode(pushKey) });
             const kept = await keep(subscription);
-            if (!kept || !kept.ok) return banner(kept ? words.notifyRefused : words.unreachable);
+            if (!kept || !kept.ok) {
+              $('notifybutton').checked = false;
+              return banner(kept ? words.notifyRefused : words.unreachable);
+            }
             offer(null);
           } catch (error) {
+            $('notifybutton').checked = false;
             banner(words.unreachable);
           } finally {
             $('notifybutton').disabled = false;
@@ -122,6 +132,7 @@ enum PagePairing {
           held = null;
           view = null;
           cancelTurn();
+          closeSwiped();
           kept.clear();
           seenIds.clear();
           openSteps.clear();
@@ -132,7 +143,12 @@ enum PagePairing {
           $('words').value = '';
           attached = [];
           chips();
-          for (const sheet of document.querySelectorAll('dialog')) if (sheet.open) sheet.close();
+          for (const sheet of document.querySelectorAll('dialog')) {
+            sheet.classList.remove('going');
+            sheet.style.translate = '';
+            sheet.style.transition = '';
+            if (sheet.open) sheet.close();
+          }
           $('found').replaceChildren();
           $('bar').hidden = false;
           $('top').classList.remove('away', 'searching');

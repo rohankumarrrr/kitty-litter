@@ -3,6 +3,7 @@ enum PageRows {
         .steps { position: relative; display: inline-flex; align-items: center; gap: 8px; min-width: 0; min-height: 24px; max-width: 100%;
           color: var(--secondary); font-size: calc(14em / 17); line-height: calc(20 / 14); text-align: left; }
         .steps::after { content: ''; position: absolute; inset: -10px 0; }
+        .steps:active { opacity: .6; }
         .steps .phrase { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
         .steps .chevron { width: 12px; height: 12px; color: var(--secondary); flex: none; transition: transform var(--time-bar) var(--ease); }
         .steps[aria-expanded="true"] .chevron { transform: rotate(90deg); }
@@ -28,9 +29,12 @@ enum PageRows {
         """
 
     static let listsStyle = """
-        .section { display: flex; justify-content: space-between; align-items: baseline; margin: 20px 0 4px;
+        .section { display: flex; justify-content: space-between; align-items: baseline; margin: 24px 0 4px;
           padding: 0 calc(env(safe-area-inset-right, 0px) + var(--gutter)) 0 calc(env(safe-area-inset-left, 0px) + var(--gutter)); }
+        .section.backlog-head { margin: 24px 0 8px;
+          padding: 0 calc(env(safe-area-inset-right, 0px) + var(--gutter) + 4px) 0 calc(env(safe-area-inset-left, 0px) + var(--gutter) + 4px); }
         .section button { color: var(--lilac); font-size: calc(14em / 17); font-weight: 500; margin: -12px 0; }
+        .section button:active { opacity: .6; }
         .heading { display: flex; align-items: center; gap: var(--space-3); margin: 16px 0 4px;
           padding: 0 calc(env(safe-area-inset-right, 0px) + var(--gutter)) 0 calc(env(safe-area-inset-left, 0px) + var(--gutter)); }
         .heading b { color: var(--white); font-weight: 600; }
@@ -43,15 +47,116 @@ enum PageRows {
           white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
         .issue small.stalled { color: var(--warning); }
         .note { color: var(--secondary); text-align: center; font-size: calc(15em / 17); margin: 28px 16px; }
-        .backlog { padding: 12px calc(env(safe-area-inset-right, 0px) + var(--gutter)) 12px calc(env(safe-area-inset-left, 0px) + var(--gutter)); border-bottom: 1px solid var(--border); }
-        .backlog p { margin: 0; color: var(--white); font-size: calc(16em / 17); line-height: calc(24 / 16); overflow-wrap: anywhere; }
-        .backlog small { display: block; margin-top: 3px; color: var(--secondary); font-size: calc(14em / 17); line-height: calc(20 / 14); overflow-wrap: anywhere; }
+        .settings-card { margin: 0 calc(env(safe-area-inset-right, 0px) + var(--gutter)) 24px calc(env(safe-area-inset-left, 0px) + var(--gutter));
+          background: var(--raised); border: 1px solid var(--border); border-radius: var(--corner-tight); overflow: hidden; }
+        .backlog { position: relative; min-height: 56px; padding: 10px 12px; display: flex; flex-direction: column; justify-content: center; gap: 2px; }
+        .backlog + .backlog::before { content: ''; position: absolute; left: 12px; right: 0; top: 0; border-top: 1px solid var(--border); }
+        .backlog p { margin: 0; color: var(--white); font-size: calc(16em / 17); line-height: calc(24 / 16); font-weight: 500; overflow-wrap: anywhere; }
+        .backlog small { display: block; color: var(--secondary); font-size: calc(12em / 17); line-height: calc(16 / 12); overflow-wrap: anywhere; }
+        .settings-card .note { min-height: 56px; margin: 0; padding: 10px 12px; display: flex; align-items: center; text-align: left; font-size: calc(14em / 17); }
         .older { display: block; width: calc(100% - 32px); color: var(--lilac); background: none; border: 0; font: inherit; margin: 12px auto; }
+        .older:active { opacity: .6; }
         .older:disabled { color: var(--secondary); }
+        .swipe { position: relative; overflow: hidden; touch-action: pan-y; }
+        .swipe > .front { position: relative; background: var(--page);
+          transition: transform 355ms linear(0, .083, .245, .416, .566, .685, .777, .844, .892, .926, .95, .966, .977, .985, 1); }
+        .swipe .act { --along: 0; position: absolute; inset: 6px 16px 6px auto; width: 52px; border-radius: 16px;
+          display: grid; place-items: center; background: var(--control); color: var(--white);
+          opacity: var(--along); visibility: hidden;
+          transform: scale(calc(.85 + .15 * var(--along))); transition: opacity 355ms ease-out, transform 355ms ease-out; }
+        .swipe .act:active { opacity: .8; }
+        .swipe.dragging .act, .swipe.swiped .act { visibility: visible; }
         """
 
     static let script = #"""
         const time = (at) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+        const SWIPE_OPEN = 76;
+        const SWIPE_HALF = 26;
+        const SWIPE_START = 10;
+        const SWIPE_TOSS = 0.05;
+        let shownRow = null;
+
+        function closeSwiped() {
+          if (shownRow) shownRow.close();
+        }
+
+        function swipe(front, action) {
+          const wrap = el('div', 'swipe');
+          const actBtn = el('button', 'act');
+          actBtn.type = 'button';
+          actBtn.setAttribute('aria-label', action.label);
+          actBtn.append(icon(action.icon));
+          actBtn.onclick = () => {
+            close();
+            action.run();
+          };
+          front.classList.add('front');
+          wrap.append(actBtn, front);
+          let from = null;
+          let x = 0;
+          let dragging = false;
+          let eat = false;
+          let moves = [];
+          const put = (to, glide) => {
+            front.style.transition = actBtn.style.transition = glide ? '' : 'none';
+            front.style.transform = to ? 'translateX(' + to + 'px)' : '';
+            actBtn.style.setProperty('--along', Math.min(1, -to / SWIPE_OPEN));
+          };
+          const close = () => {
+            put(0, true);
+            x = 0;
+            wrap.classList.remove('swiped', 'dragging');
+            if (shownRow === api) shownRow = null;
+          };
+          const api = { close };
+          wrap.addEventListener('pointerdown', (event) => {
+            eat = false;
+            if (event.button > 0 || event.target.closest('.act') || event.clientX > window.innerWidth - 24) return;
+            from = event.clientX;
+            moves = [[event.timeStamp, from]];
+            dragging = false;
+          });
+          wrap.addEventListener('pointermove', (event) => {
+            if (from === null) return;
+            if (!dragging && Math.abs(event.clientX - from) < SWIPE_START) return;
+            if (!dragging) {
+              dragging = true;
+              wrap.classList.add('dragging');
+              if (front.setPointerCapture) try { front.setPointerCapture(event.pointerId); } catch (_) {}
+            }
+            moves = moves.concat([[event.timeStamp, event.clientX]]).slice(-5);
+            put(Math.max(-SWIPE_OPEN, Math.min(0, x + event.clientX - from)), false);
+          });
+          wrap.addEventListener('pointerup', (event) => {
+            if (from === null) return;
+            const [t0, x0] = moves[0];
+            const dt = event.timeStamp - t0;
+            const speed = dt > 0 ? (event.clientX - x0) / dt * 1000 : 0;
+            const thrown = event.clientX - from + SWIPE_TOSS * speed;
+            const opens = x ? thrown < SWIPE_HALF : thrown < -SWIPE_HALF;
+            from = null;
+            eat = dragging || x !== 0;
+            wrap.classList.remove('dragging');
+            if (!dragging) { if (x) close(); return; }
+            if (!opens) return close();
+            if (shownRow && shownRow !== api) shownRow.close();
+            shownRow = api;
+            x = -SWIPE_OPEN;
+            put(-SWIPE_OPEN, true);
+            wrap.classList.add('swiped');
+          });
+          wrap.addEventListener('pointercancel', () => {
+            from = null;
+            wrap.classList.remove('dragging');
+            if (dragging) close();
+          });
+          wrap.addEventListener('click', (event) => {
+            if (eat) { eat = false; event.preventDefault(); event.stopPropagation(); }
+            else if (event.target.closest('.act')) close();
+          }, true);
+          return wrap;
+        }
 
         function when(at) {
           if (!at) return '';
@@ -169,7 +274,7 @@ enum PageRows {
               return node;
             }
             case 'section': {
-              const node = el('div', 'section');
+              const node = el('div', 'section' + (key.startsWith('b:') ? ' backlog-head' : ''));
               node.append(el('span', null, item.title));
               if (item.clear) {
                 const clear = el('button', null, words.clear);
