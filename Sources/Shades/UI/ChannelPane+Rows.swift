@@ -1,7 +1,153 @@
 import AppKit
 import ShadesCore
 
+enum PaneRow: Equatable {
+    case channel(ChannelRow)
+    case work(RunWork, speaker: Speaker, isGoing: Bool)
+    case thinking(id: String, speaker: Speaker, since: Date)
+    case stopped(id: String, text: String, canTryAgain: Bool, exchangeID: String)
+
+    var messageID: String? {
+        switch self {
+        case .channel(let row): return row.messageID
+        case .thinking(let id, _, _), .stopped(let id, _, _, _): return id
+        case .work: return nil
+        }
+    }
+
+    var channelRow: ChannelRow? {
+        if case .channel(let row) = self { return row }
+        return nil
+    }
+}
+
 extension ChannelPane {
+    func paneRows(from rows: [ChannelRow], in book: ChannelBook) -> [PaneRow] {
+        var result: [PaneRow] = []
+        guard role == .thread, let threadID = selection.thread else {
+            for row in rows {
+                if case .message(let message) = row {
+                    if let failure = message.failure, message.text == nil, message.files.isEmpty {
+                        if !dismissedFailures.contains(message.id) {
+                            result.append(.stopped(id: message.id, text: failure, canTryAgain: message.canTryAgain, exchangeID: message.exchangeID))
+                        }
+                    } else if message.isStillGoing, message.text == nil, message.files.isEmpty, message.failure == nil {
+                        result.append(.thinking(id: message.id, speaker: message.speaker, since: message.at))
+                    } else {
+                        result.append(.channel(row))
+                    }
+                } else {
+                    result.append(.channel(row))
+                }
+            }
+            return result
+        }
+
+        let runs = book.runs[threadID] ?? []
+        let isThreadGoing = book.threads[threadID]?.isGoing == true
+        let defaultSpeaker = primarySpeaker(in: book) ?? .cat
+        let replyExchanges = Set(rows.compactMap { row -> String? in
+            if case .message(let message) = row, message.kind == .reply { return message.exchangeID }
+            return nil
+        })
+        let currentNow = now()
+        var placedRuns: Set<String> = []
+
+        func flushUnplacedRuns() {
+            for run in runs where !placedRuns.contains(run.id) {
+                let runIsGoing = run.endedAt == nil && isThreadGoing
+                guard WorkStepRow.isWorthShowing(run, isGoing: runIsGoing, now: currentNow) else { continue }
+                placedRuns.insert(run.id)
+                result.append(.work(run, speaker: defaultSpeaker, isGoing: runIsGoing))
+            }
+        }
+
+        for row in rows {
+            switch row {
+            case .message(let message):
+                if message.kind == .reply {
+                    var placedGoingRun = false
+                    if let run = runs.first(where: { $0.exchangeID == message.exchangeID && !placedRuns.contains($0.id) }) {
+                        let runIsGoing = run.endedAt == nil && (isThreadGoing || message.isStillGoing)
+                        if WorkStepRow.isWorthShowing(run, isGoing: runIsGoing, now: currentNow) {
+                            placedRuns.insert(run.id)
+                            result.append(.work(run, speaker: message.speaker, isGoing: runIsGoing))
+                            placedGoingRun = runIsGoing
+                        }
+                    }
+                    if let failure = message.failure, message.text == nil, message.files.isEmpty {
+                        if !dismissedFailures.contains(message.id) {
+                            result.append(.stopped(id: message.id, text: failure, canTryAgain: message.canTryAgain, exchangeID: message.exchangeID))
+                        }
+                    } else if message.isStillGoing, message.text == nil, message.files.isEmpty, message.failure == nil {
+                        if !placedGoingRun {
+                            result.append(.thinking(id: message.id, speaker: message.speaker, since: message.at))
+                        }
+                    } else {
+                        result.append(.channel(row))
+                    }
+                } else {
+                    if let failure = message.failure, message.text == nil, message.files.isEmpty {
+                        if !dismissedFailures.contains(message.id) {
+                            result.append(.stopped(id: message.id, text: failure, canTryAgain: message.canTryAgain, exchangeID: message.exchangeID))
+                        }
+                    } else {
+                        result.append(.channel(row))
+                    }
+                    if !replyExchanges.contains(message.exchangeID),
+                       let run = runs.first(where: { $0.exchangeID == message.exchangeID && !placedRuns.contains($0.id) }) {
+                        let runIsGoing = run.endedAt == nil && isThreadGoing
+                        if WorkStepRow.isWorthShowing(run, isGoing: runIsGoing, now: currentNow) {
+                            placedRuns.insert(run.id)
+                            result.append(.work(run, speaker: defaultSpeaker, isGoing: runIsGoing))
+                        }
+                    }
+                }
+            case .approval, .question:
+                flushUnplacedRuns()
+                result.append(.channel(row))
+            default:
+                result.append(.channel(row))
+            }
+        }
+        flushUnplacedRuns()
+        return result
+    }
+
+    func view(for item: PaneRow, in book: ChannelBook, among rows: [PaneRow]) -> ChannelRowView {
+        switch item {
+        case .channel(let row):
+            return view(for: row, in: book, among: rows.compactMap(\.channelRow))
+        case .work(let run, let speaker, let isGoing):
+            let look = ChannelSpeakerLook(speaker, in: book)
+            let row = WorkStepRow(run: run, look: look, isGoing: isGoing, isExpanded: expandedRuns.contains(run.id), now: now())
+            row.onToggle = { [weak self, weak row] in
+                guard let self, let row else { return }
+                if row.isExpanded {
+                    self.expandedRuns.insert(run.id)
+                } else {
+                    self.expandedRuns.remove(run.id)
+                }
+                let anchors = self.inSight
+                self.stack()
+                if !anchors.isEmpty { self.keep(anchors) }
+                self.attach()
+            }
+            return row
+        case .thinking(let id, let speaker, let since):
+            let look = ChannelSpeakerLook(speaker, in: book)
+            let placeholder = RunWork(id: id, startedAt: since, movedAt: since)
+            return WorkStepRow(run: placeholder, look: look, isGoing: true, now: now())
+        case .stopped(let id, let text, let canTryAgain, let exchangeID):
+            let row = StoppedNoticeRow(id: id, text: text, canTryAgain: canTryAgain)
+            if canTryAgain {
+                row.onTryAgain = { [weak self] in self?.onAction?(.tryAgain(exchangeID)) }
+            }
+            row.onDismiss = { [weak self] in self?.dismissFailure(id) }
+            return row
+        }
+    }
+
     func view(for row: ChannelRow, in book: ChannelBook, among rows: [ChannelRow]) -> ChannelRowView {
         switch row {
         case .day(let date):
@@ -77,9 +223,13 @@ extension ChannelPane {
         words[message.id] = laidOut
         let view = MessageRowView(message: message, look: look, words: laidOut)
         view.isExpanded = expanded.contains(message.id)
+        view.isFailureDismissed = dismissedFailures.contains(message.id)
         view.showsSpeaker = showsSpeaker(for: message, in: book)
         view.onCopy = { [weak self] in self?.onCopy?($0) }
         if message.canTryAgain { view.onTryAgain = { [weak self] in self?.onAction?(.tryAgain(message.exchangeID)) } }
+        if message.failure != nil {
+            view.onDismissFailure = { [weak self] in self?.dismissFailure(message.id) }
+        }
         if message.reactions != nil { view.onReact = { [weak self] in self?.onAction?(.react(message.id, $0)) } }
         view.onShowPicture = { [weak self] in self?.ask(toShowPicture: $0) }
         view.onInspectPicture = { [weak self] picture, name in self?.showLightbox(picture: picture, name: name) }

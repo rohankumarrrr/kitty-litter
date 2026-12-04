@@ -5,9 +5,9 @@ extension ChannelPane {
     private static let bottomPad = Opal.Space.large
     private static let overscan: CGFloat = 600
 
-    func refreshedStart(in rows: [ChannelRow]) -> Int {
-        guard shown.indices.contains(first) else { return max(rows.count - Self.page, 0) }
-        return shown[first...].prefix(Self.reuseReach).lazy.compactMap { rows.firstIndex(of: $0) }.first ?? max(rows.count - (shown.count - first), 0)
+    func refreshedStart(in rows: [PaneRow]) -> Int {
+        guard items.indices.contains(first) else { return max(rows.count - Self.page, 0) }
+        return items[first...].prefix(Self.reuseReach).lazy.compactMap { rows.firstIndex(of: $0) }.first ?? max(rows.count - (items.count - first), 0)
     }
 
     func stack() {
@@ -80,14 +80,14 @@ extension ChannelPane {
     }
 
     func loadOlder() {
-        guard case .older(isLoading: false)? = shown.first, let channel = selection.channelID else { return }
+        guard case .channel(.older(isLoading: false))? = items.first, let channel = selection.channelID else { return }
         onAction?(.older(channel))
     }
 
     func layOutPageAbove(_ rows: Int = page) {
         guard let book else { return }
         let start = max(first - rows, 0)
-        views = shown[start..<first].map { view(for: $0, in: book, among: shown) } + views
+        views = items[start..<first].map { view(for: $0, in: book, among: items) } + views
         first = start
         updateConversationRows(in: book)
         updateIntro(in: book)

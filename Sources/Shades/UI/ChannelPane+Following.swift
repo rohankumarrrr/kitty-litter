@@ -5,7 +5,7 @@ extension ChannelPane {
 
     @discardableResult
     func reveal(_ messageID: String) -> Bool {
-        guard let index = shown.firstIndex(where: { $0.messageID == messageID }) else { return false }
+        guard let index = items.firstIndex(where: { $0.messageID == messageID }) else { return false }
         while first > index { layOutPageAbove() }
         let frame = frames[index - first]
         scrollOffset = min(max(frame.midY - scroll.contentSize.height / 2, 0), bottomOffset)

@@ -363,6 +363,11 @@ final class ChannelTextBlock {
         view.onWindow = { [weak shimmer] in shimmer?.fit() }
     }
 
+    @MainActor
+    func hide() {
+        textView?.removeFromSuperview()
+    }
+
     func restyle(_ text: NSAttributedString) {
         storage.setAttributedString(text)
         fitted = nil

@@ -55,8 +55,9 @@ final class ChannelPane: QuietView {
     var spokenTo: (selection: ChannelSelection, target: MessageTarget, answered: Int)?
     var drafts: [Box: Draft] = [:]
     var held: MessageTarget?
-    private(set) var shown: [ChannelRow] = [] {
-        didSet { newLine = shown.indices.lazy.compactMap { index in if case .new(let count) = self.shown[index] { (index, count) } else { nil } }.first }
+    private(set) var shown: [ChannelRow] = []
+    private(set) var items: [PaneRow] = [] {
+        didSet { newLine = items.indices.lazy.compactMap { index in if case .channel(.new(let count)) = self.items[index] { (index, count) } else { nil } }.first }
     }
     private(set) var newLine: (index: Int, count: Int)?
     var views: [ChannelRowView] = []
@@ -68,6 +69,8 @@ final class ChannelPane: QuietView {
     var words: [String: MessageWords] = [:]
     private(set) var pulls: [String: String] = [:]
     var expanded: Set<String> = []
+    var expandedRuns: Set<String> = []
+    var dismissedFailures: Set<String> = []
     private var newFrom: [String: String] = [:]
     var jump: QuietButton?
     var stackedSize = NSSize.zero
@@ -163,8 +166,41 @@ final class ChannelPane: QuietView {
     override func cancelOperation(_ sender: Any?) {
         if lightbox != nil {
             dismissLightbox()
-        } else {
-            super.cancelOperation(sender)
+            return
+        }
+        if !(window?.firstResponder is NSTextView), dismissNewestFailure() {
+            return
+        }
+        nextResponder?.tryToPerform(#selector(cancelOperation(_:)), with: sender)
+    }
+
+    @discardableResult
+    func dismissNewestFailure() -> Bool {
+        for view in views.reversed() {
+            if let stopped = view as? StoppedNoticeRow {
+                dismissFailure(stopped.noticeID)
+                return true
+            }
+            if let row = view as? MessageRowView, row.hasVisibleFailure {
+                dismissFailure(row.message.id)
+                return true
+            }
+        }
+        return false
+    }
+
+    func dismissFailure(_ id: String) {
+        guard dismissedFailures.insert(id).inserted else { return }
+        if let row = shownMessageRows.first(where: { $0.message.id == id }) {
+            row.isFailureDismissed = true
+            let anchors = inSight
+            stack()
+            if !anchors.isEmpty { keep(anchors) }
+            attach()
+            return
+        }
+        if let book {
+            show(selection, in: book, isNewSelection: false)
         }
     }
 
@@ -249,26 +285,31 @@ final class ChannelPane: QuietView {
         }
         let pullsChanged = book.pulls != pulls
         pulls = book.pulls
-        if pullsChanged, !isNewSelection, rows == shown { return restyle() }
-        guard isNewSelection || rows != shown else {
+        let nextItems = paneRows(from: rows, in: book)
+        if pullsChanged, !isNewSelection, nextItems == items {
+            shown = rows
+            return restyle()
+        }
+        guard isNewSelection || nextItems != items else {
+            shown = rows
             fadeSeenNewLine(in: book)
             return
         }
 
         let wasAtBottom = isNearBottom
-        let had = isNewSelection ? nil : Set(shown.compactMap(\.messageID))
+        let had = isNewSelection ? nil : Set(items.compactMap(\.messageID))
         let anchors = isNewSelection ? [] : inSight
-        let start = followsLatest ? (isNewSelection || wasAtBottom ? max(rows.count - firstPage, 0) : refreshedStart(in: rows)) : 0
-        var old: [(row: ChannelRow, view: ChannelRowView?)] = isNewSelection ? [] : zip(shown[first...], views).map { ($0, $1) }
-        var cursor = rows.indices.contains(start) ? old.firstIndex { $0.row == rows[start] } ?? 0 : 0
+        let start = followsLatest ? (isNewSelection || wasAtBottom ? max(nextItems.count - firstPage, 0) : refreshedStart(in: nextItems)) : 0
+        var old: [(row: PaneRow, view: ChannelRowView?)] = isNewSelection ? [] : zip(items[first...], views).map { ($0, $1) }
+        var cursor = nextItems.indices.contains(start) ? old.firstIndex { $0.row == nextItems[start] } ?? 0 : 0
         let previous = views
-        views = rows[start...].map { row in
+        views = nextItems[start...].map { row in
             if let match = old[cursor..<min(cursor + Self.reuseReach, old.count)].firstIndex(where: { $0.row == row }), let kept = old[match].view {
                 old[match].view = nil
                 cursor = match + 1
                 return kept
             }
-            return view(for: row, in: book, among: rows)
+            return view(for: row, in: book, among: nextItems)
         }
         let kept = Set(views.map(ObjectIdentifier.init))
         let replaced = previous.filter { !kept.contains(ObjectIdentifier($0)) }
@@ -276,10 +317,11 @@ final class ChannelPane: QuietView {
         replaced.forEach { $0.removeFromSuperview() }
         first = start
         shown = rows
+        items = nextItems
         updateConversationRows(in: book)
         updateIntro(in: book)
         if words.count > Self.wordsKept {
-            let showing = Set(rows.compactMap(\.messageID))
+            let showing = Set(nextItems.compactMap(\.messageID))
             words = words.filter { showing.contains($0.key) }
         }
         stack()
@@ -325,9 +367,9 @@ final class ChannelPane: QuietView {
     }
 
     private func arrive(after had: Set<String>) {
-        let messages = zip(shown[first...], views).filter { $0.0.messageID != nil }
+        let messages = zip(items[first...], views).filter { $0.0.messageID != nil }
         let new = messages.filter { !had.contains($0.0.messageID ?? "") }.count
-        let gone = had.subtracting(shown.compactMap(\.messageID)).count
+        let gone = had.subtracting(items.compactMap(\.messageID)).count
         for (row, view) in messages.suffix(max(new - gone, 0)) where !had.contains(row.messageID ?? "") && view.superview != nil {
             Motion.show(view, .arriving)
         }
@@ -361,6 +403,7 @@ final class ChannelPane: QuietView {
             views = []
             frames = []
             shown = []
+            items = []
             first = 0
             showJump()
             return
@@ -368,7 +411,7 @@ final class ChannelPane: QuietView {
         guard let book else { return }
         let offset = scrollOffset
         views.forEach { $0.removeFromSuperview() }
-        views = shown[first...].map { view(for: $0, in: book, among: shown) }
+        views = items[first...].map { view(for: $0, in: book, among: items) }
         updateConversationRows(in: book)
         updateIntro(in: book)
         stack()
@@ -388,5 +431,13 @@ final class ChannelPane: QuietView {
 
     var shownMessageRows: [MessageRowView] {
         views.compactMap { $0 as? MessageRowView }
+    }
+
+    var shownWorkRows: [WorkStepRow] {
+        views.compactMap { $0 as? WorkStepRow }
+    }
+
+    var shownStoppedRows: [StoppedNoticeRow] {
+        views.compactMap { $0 as? StoppedNoticeRow }
     }
 }
