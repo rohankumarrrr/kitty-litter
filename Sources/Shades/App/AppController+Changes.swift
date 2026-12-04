@@ -127,13 +127,12 @@ extension AppController {
 
     func lookInto(_ prompt: String, about thread: AgentThread, named subject: String? = nil, by model: ModelChoice? = nil) async -> String? {
         guard mayRead(thread, by: kitten(of: thread)) else { return nil }
-        let model = model ?? settings.quickModel
         let said = await firstOf(seconds: reviewTimeout) { [self] () -> String? in
-            guard let projectID = try? await routerProjectID(for: model) else { return nil }
+            guard let (chosen, projectID) = try? await frontDoor(for: model) else { return nil }
             return await summarize(AgentPrompt(
                 title: String("\(Self.reviewTitle) \(subject ?? thread.title)".prefix(80)),
                 text: prompt,
-                model: model,
+                model: chosen,
                 runtimeMode: .approvalRequired,
                 projectID: projectID
             ))

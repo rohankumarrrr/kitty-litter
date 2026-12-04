@@ -34,6 +34,16 @@ final class PromptsTests: XCTestCase {
         XCTAssertFalse(prompt.lowercased().contains("</ screen"))
     }
 
+    func testOffClaudeQuickPromptCarriesTheToolLimitReminderAndKeepsQuestionReadable() {
+        let snapshot = ScreenSnapshot(appName: "Safari", pageText: "a page")
+        let onClaude = Prompts.quick(question: "what's this?", snapshot: snapshot)
+        let offClaude = Prompts.quick(question: "what's this?", snapshot: snapshot, offClaude: true)
+        XCTAssertFalse(onClaude.contains(Prompts.offClaudeFrontDoor))
+        XCTAssertTrue(offClaude.contains(Prompts.offClaudeFrontDoor))
+        XCTAssertTrue(offClaude.contains("a page"))
+        XCTAssertEqual(Prompts.question(in: offClaude), "what's this?")
+    }
+
     func testReadsARoute() {
         XCTAssertEqual(Prompts.routeTarget(in: "SEND TO: 2"), 2)
         XCTAssertEqual(Prompts.routeTarget(in: " SEND TO:12\n"), 12)

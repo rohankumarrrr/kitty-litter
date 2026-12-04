@@ -10,23 +10,25 @@ final class QuickSessionTests: XCTestCase {
         var session = QuickSession()
         let start = Date(timeIntervalSince1970: 1000)
         XCTAssertNil(session.thread(at: start))
-        session.use("a", at: start)
+        session.use("a", on: .quick, at: start)
         XCTAssertEqual(session.thread(at: start.addingTimeInterval(9 * 60)), "a")
+        XCTAssertEqual(session.thread(for: .quick, at: start.addingTimeInterval(9 * 60)), "a")
+        XCTAssertNil(session.thread(for: .fallback, at: start.addingTimeInterval(9 * 60)))
         XCTAssertNil(session.thread(at: start.addingTimeInterval(10 * 60 + 1)))
     }
 
     func testTheTimeRunsFromTheLastUse() {
         var session = QuickSession()
         let start = Date(timeIntervalSince1970: 1000)
-        session.use("a", at: start)
-        session.use("a", at: start.addingTimeInterval(9 * 60))
-        XCTAssertEqual(session.thread(at: start.addingTimeInterval(18 * 60)), "a")
+        session.use("a", on: .quick, at: start)
+        session.touch("a", at: start.addingTimeInterval(9 * 60))
+        XCTAssertEqual(session.thread(for: .quick, at: start.addingTimeInterval(18 * 60)), "a")
     }
 
     func testResetStartsFresh() {
         var session = QuickSession()
         let start = Date(timeIntervalSince1970: 1000)
-        session.use("a", at: start)
+        session.use("a", on: .quick, at: start)
         session.reset()
         XCTAssertNil(session.thread(at: start))
     }

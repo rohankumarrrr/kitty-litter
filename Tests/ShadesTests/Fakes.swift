@@ -228,7 +228,10 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
     func start(_ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> {
         if prompt.text.hasPrefix("You are Shades,") {
             XCTAssertEqual(prompt.projectID, "project-router")
-            XCTAssertTrue(prompt.model.isClaude, "the router started on \(prompt.model.provider), which reads none of the router folder's settings, so nothing holds it to replying")
+            if !prompt.model.isClaude {
+                XCTAssertEqual(prompt.runtimeMode, .approvalRequired, "an off-Claude router must run in approval-required mode, not \(prompt.runtimeMode.rawValue)")
+                XCTAssertTrue(prompt.text.contains(Prompts.offClaudeFrontDoor), "an off-Claude router must carry the tool-limit reminder")
+            }
         }
         let id = lock.withLock { () -> Int in
             count += 1
