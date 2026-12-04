@@ -863,7 +863,7 @@ final class CarryOnTests: XCTestCase {
         let movedBrain = await controller.carriesOn(after: onServerBrain)
         XCTAssertTrue(movedKitten)
         XCTAssertTrue(movedBrain)
-        XCTAssertEqual(backend.carriedOn, [
+        XCTAssertEqual(Set(backend.carriedOn), [
             .init(threadID: "srv-kitten", run: "srv-kitten-run-1", model: .fallback),
             .init(threadID: "srv-brain", run: "srv-brain-run-1", model: .fallback),
         ])
@@ -1084,6 +1084,203 @@ final class CarryOnTests: XCTestCase {
         await until { self.controller.modeReturns["scheduled-routine"] == nil }
         XCTAssertEqual(savedLimit.heldModes["scheduled-routine"], .init(original: .auto, held: .fullAccess))
         XCTAssertEqual(backend.modes["scheduled-routine"], .fullAccess)
+    }
+
+    func testStaleListedModeAfterModeReturnStillPreparesFullAccessForCarryOnAndScheduledSwitch() async {
+        var withHeld = ClaudeUsageLimit()
+        withHeld.holdMode(of: "w", from: .auto, to: .fullAccess)
+        savedLimit = Self.onDisk(withHeld)
+        backend.modes["w"] = .fullAccess
+        controller = launch()
+
+        let stopped = thread("w", run: 1, .failed, on: .frontier, stopped: true, mode: .fullAccess)
+        controller.threadsChanged([stopped])
+        let carriedOn = await controller.carriesOn(after: stopped)
+        XCTAssertTrue(carriedOn)
+        XCTAssertEqual(backend.modes["w"], .fullAccess)
+        XCTAssertEqual(savedLimit.heldModes["w"], .init(original: .auto, held: .fullAccess))
+
+        var schedHeld = ClaudeUsageLimit()
+        schedHeld.holdMode(of: "sched", from: .auto, to: .fullAccess)
+        savedLimit = Self.onDisk(schedHeld)
+        backend = FakeBackend()
+        backend.projects = ["/k/builder": "project-builder"]
+        backend.modes["sched"] = .fullAccess
+        let task = ScheduledTask(title: "Routine", projectID: "p", runsAtSetTime: false, threadID: "sched")
+        backend.scheduled = [task]
+        controller = launch()
+        controller.noteScheduledTasks([task])
+
+        let trigger = thread("trigger", run: 1, .failed, on: .frontier, stopped: true, mode: .fullAccess)
+        let sched = thread("sched", run: 1, .completed, on: .frontier, mode: .fullAccess)
+        controller.threadsChanged([trigger, sched])
+        await until { self.backend.switched["sched"] == .model(.fallback) }
+        XCTAssertEqual(backend.modes["sched"], .fullAccess)
+        XCTAssertEqual(savedLimit.heldModes["sched"], .init(original: .auto, held: .fullAccess))
+    }
+
+    func testStaleListedModeStillUpgradesLiveSupervisedThreadInUpgradeAndCarryOn() async {
+        savedLimit = Self.onDisk(ClaudeUsageLimit(resetAt: resetAt))
+        backend.modes["t"] = .approvalRequired
+        controller = launch()
+
+        controller.threadsChanged([thread("t", run: 1, .completed, on: .fallback, mode: .auto)])
+        await until { self.backend.modes["t"] == .fullAccess && self.controller.modeUpgrades["t"] == nil }
+        XCTAssertEqual(backend.modes["t"], .fullAccess)
+
+        backend.modes["w"] = .approvalRequired
+        let stopped = thread("w", run: 1, .failed, on: .frontier, stopped: true, mode: .auto)
+        controller.threadsChanged([stopped])
+        let carriedOn = await controller.carriesOn(after: stopped)
+        XCTAssertTrue(carriedOn)
+        XCTAssertEqual(backend.modes["w"], .fullAccess)
+    }
+
+    func testIdleScheduledAntigravityRoutineRefreshesTasksAndUpgradesOutsideOutage() async {
+        backend.modes["mac-sched"] = .auto
+        backend.scheduled = [ScheduledTask(title: "Routine", projectID: "p", runsAtSetTime: false, threadID: "mac-sched")]
+        controller = launch()
+
+        let sched = thread("mac-sched", run: 1, .completed, on: .fallback, mode: .auto)
+        controller.threadsChanged([sched])
+        await until { self.backend.modes["mac-sched"] == .fullAccess }
+        XCTAssertEqual(backend.modes["mac-sched"], .fullAccess)
+        XCTAssertEqual(savedLimit.heldModes["mac-sched"], .init(original: .auto, held: .fullAccess))
+    }
+
+    func testUnlistedWorkingServerThreadAtResetKeepsMoveAndHeldModeUntilRestored() async {
+        var limit = ClaudeUsageLimit(resetAt: resetAt)
+        limit.willSwitch("srv-work", to: .fallback, insteadOf: .frontier, before: "r1", on: .server)
+        limit.didSwitch("srv-work")
+        limit.holdMode(of: "srv-work", from: .auto, to: .fullAccess, on: .server)
+        savedLimit = Self.onDisk(limit)
+        backend.modes["srv-work"] = .fullAccess
+        backend.refusesSwitches = true
+        backend.modeChangesToRefuse = 1
+        clock = resetAt.addingTimeInterval(1)
+        controller = launch()
+
+        controller.threadsChanged([])
+        await until { self.backend.switchesAsked >= 1 }
+        XCTAssertNotNil(savedLimit.moves["srv-work"])
+        XCTAssertNotNil(savedLimit.heldModes["srv-work"])
+
+        backend.refusesSwitches = false
+        controller.threadsChanged([thread("srv-work", run: 2, .completed, on: .fallback, mode: .fullAccess, machine: .server)])
+        await until { self.backend.switched["srv-work"] == .model(.frontier) }
+        controller.threadsChanged([thread("srv-work", run: 2, .completed, on: .frontier, mode: .fullAccess, machine: .server)])
+        await until { self.backend.modes["srv-work"] == .auto && self.savedLimit.heldModes["srv-work"] == nil }
+    }
+
+    func testRefusedBringBackResidualIsBackAndTransientUpgradeRefusalStillUpgradeAntigravityThreads() async {
+        var limit = ClaudeUsageLimit(resetAt: resetAt)
+        limit.started("w", on: .fallback, insteadOf: .frontier)
+        savedLimit = Self.onDisk(limit)
+        backend.modes["w"] = .auto
+        backend.refusesSwitches = true
+        controller = launch()
+
+        clock = resetAt.addingTimeInterval(1)
+        let stuck = thread("w", run: 1, .completed, on: .fallback, mode: .auto)
+        controller.threadsChanged([stuck])
+        await until { self.backend.switchesAsked >= 1 }
+
+        backend.modeChangesToRefuse = 1
+        var trigger = thread("trigger", run: 1, .failed, on: .frontier, stopped: true, mode: .fullAccess)
+        trigger.usageLimitResetAt = clock.addingTimeInterval(3600)
+        controller.threadsChanged([trigger, stuck])
+        _ = await controller.carriesOn(after: trigger)
+        await until { self.backend.modeChangesToRefuse == 0 && self.controller.modeUpgrades["w"] == nil }
+        controller.threadsChanged([trigger, stuck])
+        await until { self.backend.modes["w"] == .fullAccess }
+        XCTAssertEqual(backend.modes["w"], .fullAccess)
+        backend.refusesSwitches = false
+
+        let task = ScheduledTask(title: "Routine", projectID: "p", runsAtSetTime: false, threadID: "sched")
+        backend.scheduled = [task]
+        backend.modes["sched"] = .auto
+        controller.noteScheduledTasks([task])
+        var returned = thread("sched", run: 1, .failed, on: .frontier, stopped: true, mode: .auto)
+        returned.usageLimitResetAt = clock.addingTimeInterval(3600)
+        controller.threadsChanged([returned])
+        let carried = await controller.carriesOn(after: returned)
+        XCTAssertTrue(carried)
+        controller.threadsChanged([thread("sched", run: 2, .completed, on: .fallback, mode: .fullAccess)])
+        clock = clock.addingTimeInterval(7200)
+        controller.threadsChanged([thread("sched", run: 2, .completed, on: .fallback, mode: .fullAccess)])
+        await until { self.backend.switched["sched"] != nil }
+        controller.threadsChanged([thread("sched", run: 2, .completed, on: .frontier, mode: .fullAccess)])
+        await until { self.backend.modes["sched"] == .auto && self.savedLimit.heldModes["sched"] == nil }
+        XCTAssertNotNil(savedLimit.moves["sched"])
+        controller.threadsChanged([thread("sched", run: 2, .completed, on: .fallback, mode: .auto)])
+        await until { self.backend.modes["sched"] == .fullAccess }
+        XCTAssertEqual(backend.modes["sched"], .fullAccess)
+    }
+
+    func testStartupRaceBetweenInFlightModeReturnAndServerThreadListUpgradesLegacyHeldAntigravityThread() async {
+        final class HoldingSetModeBackend: AgentBackend, @unchecked Sendable {
+            let inner: FakeBackend
+            var onSetMode: ((RuntimeMode, String, RuntimeMode?) async throws -> Bool)?
+
+            init(inner: FakeBackend) { self.inner = inner }
+            func connect() async throws { try await inner.connect() }
+            func start(_ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> { inner.start(prompt) }
+            func followUp(threadID: String, _ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> { inner.followUp(threadID: threadID, prompt) }
+            func watchThreads() -> AsyncStream<[AgentThread]> { inner.watchThreads() }
+            func respond(to request: ApprovalRequest, with decision: ApprovalDecision) async throws { try await inner.respond(to: request, with: decision) }
+            func open(threadID: String) async throws { try await inner.open(threadID: threadID) }
+            func origin(of threadID: String) async -> ThreadOrigin? { await inner.origin(of: threadID) }
+            func setMode(_ mode: RuntimeMode, of threadID: String, from expected: RuntimeMode?) async throws -> Bool {
+                if let onSetMode { return try await onSetMode(mode, threadID, expected) }
+                return try await inner.setMode(mode, of: threadID, from: expected)
+            }
+        }
+
+        var limit = ClaudeUsageLimit(resetAt: resetAt)
+        limit.holdMode(of: "srv", from: .auto, to: .approvalRequired, on: .server)
+        savedLimit = Self.onDisk(limit)
+        backend.modes["srv"] = .approvalRequired
+
+        let wrapper = HoldingSetModeBackend(inner: backend)
+        var setModeEntered = false
+        var releaseSetMode: CheckedContinuation<Bool, Never>?
+        wrapper.onSetMode = { mode, id, expected in
+            if mode == .auto, id == "srv" {
+                setModeEntered = true
+                return await withCheckedContinuation { continuation in
+                    releaseSetMode = continuation
+                }
+            }
+            return try await self.backend.setMode(mode, of: id, from: expected)
+        }
+        let app = AppController(
+            dependencies: AppDependencies(
+                backend: wrapper,
+                context: FakeContext(log: Log()),
+                voice: FakeVoice(),
+                inserter: FakeInserter(),
+                keys: FakeKeys(),
+                settings: settings,
+                saveSettings: { _ in },
+                kittens: { [unowned self] in self.kittens },
+                routerFolder: { "/shades/router" },
+                inbox: savedInbox,
+                saveInbox: { [unowned self] in self.savedInbox = $0 },
+                claudeLimit: savedLimit,
+                saveClaudeLimit: { [unowned self] in self.savedLimit = Self.onDisk($0) }
+            ),
+            stage: stage,
+            now: { [unowned self] in self.clock }
+        )
+        app.askT3AgainAfter = 0.002
+
+        app.threadsChanged([])
+        await until { setModeEntered }
+        let srv = thread("srv", run: 1, .completed, on: .fallback, mode: .approvalRequired, machine: .server)
+        app.threadsChanged([srv])
+        releaseSetMode?.resume(returning: false)
+        await until { self.backend.modes["srv"] == .fullAccess }
+        XCTAssertEqual(backend.modes["srv"], .fullAccess)
     }
 
     func testScheduledSwitchRetriesAfterTransientError() async {

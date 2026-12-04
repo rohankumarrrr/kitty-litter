@@ -367,6 +367,7 @@ private struct World: Hashable {
                 } else {
                     world.app.clearHeldMode(of: "thread")
                 }
+                world.app.clearModeUpgradeCheck(of: "thread")
             }
             world.app.didUpgradeMode("thread")
         case .restoreMode:
@@ -398,8 +399,10 @@ private struct World: Hashable {
             case .restoreMode:
                 world.app.triedToRestoreMode(of: "thread", isOver: false)
             case .upgradeMode(_, let previous):
+                let move = world.app.moves["thread"]
+                let isUnreturnedMove = move != nil && move?.isBack != true
                 let stillEligible = world.app.isActive(at: world.now)
-                    || ((world.scheduled || world.app.heldModes["thread"] != nil) && world.app.moves["thread"] == nil)
+                    || ((world.scheduled || world.app.heldModes["thread"] != nil) && !isUnreturnedMove)
                 if stillEligible, !world.listed.isWorking, world.mode.held(on: world.model.provider) == .fullAccess, world.mode != .fullAccess {
                     askingAgain.append(Sending(command: .upgradeMode(from: world.mode, previous: previous)))
                 } else {

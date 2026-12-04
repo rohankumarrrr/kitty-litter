@@ -23,7 +23,7 @@ public struct ClaudeUsageLimit: Codable, Sendable, Hashable {
         var carriedOnBy: String?
         var notedAt: Date?
         var lastRunThere: String?
-        var isBack = false
+        public internal(set) var isBack = false
         public internal(set) var awaitingFallback = false
         var returning = false
 

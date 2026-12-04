@@ -84,6 +84,14 @@ final class T3ModeTests: XCTestCase {
         let refusedOnGrok = try await heldGrok.setMode(.auto, of: "held", from: .approvalRequired)
         XCTAssertFalse(refusedOnGrok)
         XCTAssertEqual(heldGrokSent.dispatched, [])
+
+        let (staleClaude, staleClaudeSent) = try await standIn(provider: "claudeAgent", runtimeMode: "approval-required")
+        let refusedStaleFullAccess = try await staleClaude.setMode(.fullAccess, of: "held", from: .auto)
+        XCTAssertFalse(refusedStaleFullAccess)
+        XCTAssertEqual(staleClaudeSent.dispatched, [])
+        let unconditionalUpgrade = try await staleClaude.setMode(.fullAccess, of: "held", from: nil)
+        XCTAssertTrue(unconditionalUpgrade)
+        XCTAssertEqual(staleClaudeSent.dispatched, ["full-access"])
     }
 
     func testAntigravityUsesThoughtLevelOnNewerServerAndRetriesRejectedOptionID() async throws {

@@ -483,7 +483,7 @@ public protocol AgentBackend: AnyObject, Sendable {
     func deliver(threadID: String, text: String) async throws
     func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice?) async throws -> Bool
     func switchModel(of threadID: String, to usual: UsualModel, whileStillAt expected: ExpectedRun) async throws -> Bool
-    func setMode(_ mode: RuntimeMode, of threadID: String, from expected: RuntimeMode) async throws -> Bool
+    func setMode(_ mode: RuntimeMode, of threadID: String, from expected: RuntimeMode?) async throws -> Bool
     func threads(matching words: String) async -> [String]?
     func picture(attachmentID: String) async -> Data?
     func picture(threadID: String, path: String) async -> Data?
@@ -555,7 +555,7 @@ public extension AgentBackend {
     func switchModel(of threadID: String, to usual: UsualModel) async throws -> Bool {
         try await switchModel(of: threadID, to: usual, whileStillAt: .any)
     }
-    func setMode(_ mode: RuntimeMode, of threadID: String, from expected: RuntimeMode) async throws -> Bool { false }
+    func setMode(_ mode: RuntimeMode, of threadID: String, from expected: RuntimeMode?) async throws -> Bool { false }
     func threads(matching words: String) async -> [String]? { nil }
     func picture(attachmentID: String) async -> Data? { nil }
     func picture(threadID: String, path: String) async -> Data? { nil }

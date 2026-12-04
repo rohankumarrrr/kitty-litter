@@ -120,6 +120,12 @@ extension AppController {
             refreshScheduledTasksIfNeeded(threads: threads)
             actOnClaudeLimit(in: threads)
         } else {
+            if threads.contains(where: { thread in
+                !thread.isWorking
+                    && (thread.runtimeMode.map { $0.held(on: thread.provider ?? "") == .fullAccess && $0 != .fullAccess } ?? false)
+            }) {
+                refreshScheduledTasksIfNeeded(threads: threads)
+            }
             upgradeModes(in: threads)
         }
         bringThreadsBack()
@@ -202,8 +208,10 @@ extension AppController {
             if startedUpgrade { claudeLimit.didUpgradeMode(thread.id) }
         }
         let stillEligible = {
-            self.claudeLimit.isActive(at: self.now())
-                || ((self.scheduledThreadIDs.contains(thread.id) || self.claudeLimit.heldModes[thread.id] != nil) && self.claudeLimit.moves[thread.id] == nil)
+            let move = self.claudeLimit.moves[thread.id]
+            let isUnreturnedMove = move != nil && move?.isBack != true
+            return self.claudeLimit.isActive(at: self.now())
+                || ((self.scheduledThreadIDs.contains(thread.id) || self.claudeLimit.heldModes[thread.id] != nil) && !isUnreturnedMove)
         }
         while true {
             guard stillEligible() else { return }
@@ -230,8 +238,9 @@ extension AppController {
                 let keepsPrevious = previous?.matches(currentMode) ?? false
                 let original = keepsPrevious ? previous!.original : currentMode
                 claudeLimit.holdMode(of: thread.id, from: original, to: .fullAccess, replacing: currentMode, on: current.machine)
-                if try await backend.setMode(.fullAccess, of: thread.id, from: currentMode) {
+                if try await backend.setMode(.fullAccess, of: thread.id, from: nil) {
                     claudeLimit.holdMode(of: thread.id, from: original, to: .fullAccess, on: current.machine)
+                    updateListedMode(of: thread.id, to: .fullAccess)
                     return
                 }
                 if let previous, keepsPrevious {
@@ -239,6 +248,7 @@ extension AppController {
                 } else {
                     claudeLimit.clearHeldMode(of: thread.id)
                 }
+                claudeLimit.clearModeUpgradeCheck(of: thread.id)
                 return
             } catch {
                 try? await Task.sleep(for: .seconds(askT3AgainAfter))
@@ -271,19 +281,28 @@ extension AppController {
                 claudeLimit.holdMode(of: thread.id, from: original, to: target, on: thread.machine)
                 return true
             }
-            let taken = try await backend.setMode(target, of: thread.id, from: currentMode)
+            let expected: RuntimeMode? = target == .fullAccess ? nil : currentMode
+            let taken = try await backend.setMode(target, of: thread.id, from: expected)
             if taken {
                 claudeLimit.holdMode(of: thread.id, from: original, to: target, on: thread.machine)
+                updateListedMode(of: thread.id, to: target)
             }
             return taken
         }
         if keepsExisting, let existing {
             if currentMode != existing.original {
                 guard try await backend.setMode(existing.original, of: thread.id, from: currentMode) else { return false }
+                updateListedMode(of: thread.id, to: existing.original)
             }
             claudeLimit.clearHeldMode(of: thread.id)
         }
         return true
+    }
+
+    private func updateListedMode(of id: String, to mode: RuntimeMode, onlyIf expected: RuntimeMode? = nil) {
+        guard let index = latestThreads.firstIndex(where: { $0.id == id }) else { return }
+        if let expected, latestThreads[index].runtimeMode != expected { return }
+        latestThreads[index].runtimeMode = mode
     }
 
     func carriesOn(after thread: AgentThread) async -> Bool {
@@ -462,7 +481,7 @@ extension AppController {
             let isListed = latestThreads.contains { $0.id == id }
             Task {
                 let taken = try? await backend.switchModel(of: id, to: move.usual)
-                if !isListed, taken != nil {
+                if !isListed, taken == true {
                     claudeLimit.isDone(with: move, of: id)
                     return restoreHeldModes()
                 }
@@ -481,6 +500,7 @@ extension AppController {
                 }
                 try? await Task.sleep(for: .seconds(askT3AgainAfter))
                 claudeLimit.isNotBack(move, of: id)
+                if claudeLimit.isActive(at: now()) { upgradeModes(in: latestThreads) }
                 bringThreadsBack()
             }
         }
@@ -492,11 +512,12 @@ extension AppController {
             let isListed = latestThreads.contains { $0.id == id }
             modeReturns[id] = Task {
                 let taken = try? await backend.setMode(restore.target, of: id, from: restore.from)
-                let unlistedDone = taken != nil && !isListed && !claudeLimit.isActive(at: now())
-                let unlistedWaiting = taken == false && !isListed && claudeLimit.isActive(at: now())
-                let isOver = taken == true || unlistedDone
+                let isOver = taken == true
+                if isOver { updateListedMode(of: id, to: restore.target, onlyIf: restore.from) }
+                let unlistedWaiting = taken == false && !isListed
                 claudeLimit.triedToRestoreMode(of: id, isOver: isOver)
                 modeReturns[id] = nil
+                if !isOver { upgradeModes(in: latestThreads) }
                 guard !isOver, !unlistedWaiting else { return }
                 Task {
                     try? await Task.sleep(for: .seconds(askT3AgainAfter))

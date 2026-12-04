@@ -299,13 +299,15 @@ public extension ClaudeUsageLimit {
               mode != .fullAccess
         else { return false }
         let move = moves[thread.id]
+        let isUnreturnedMove = move != nil && move?.isBack != true
+        let isComingBack = move.map { comingBack.contains($0.after ?? thread.id) } ?? false
         guard move?.awaitingFallback != true,
-              move?.returning != true,
+              !isComingBack,
               !switchingToFallback.contains(thread.id),
               upgradingModes[thread.id] == nil,
               !(thread.lastRunID != nil && move?.after == thread.lastRunID)
         else { return false }
-        return isActive(at: now) || ((scheduled.contains(thread.id) || heldModes[thread.id] != nil) && move == nil)
+        return isActive(at: now) || ((scheduled.contains(thread.id) || heldModes[thread.id] != nil) && !isUnreturnedMove)
     }
 
     mutating func takeThreadsToUpgradeMode(in threads: [AgentThread], scheduled: Set<String> = [], at now: Date) -> [AgentThread] {

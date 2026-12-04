@@ -269,10 +269,12 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         return T3Wire.ModelSelection.defaultEffortOptionID(for: provider)
     }
 
-    public func setMode(_ mode: RuntimeMode, of threadID: String, from expected: RuntimeMode) async throws -> Bool {
+    public func setMode(_ mode: RuntimeMode, of threadID: String, from expected: RuntimeMode?) async throws -> Bool {
         guard let thread = try await idleThread(threadID)?.thread else { return false }
         if thread.runtimeMode == mode.rawValue { return true }
-        guard thread.runtimeMode == expected.rawValue else { return true }
+        if let expected, thread.runtimeMode != expected.rawValue {
+            return mode != .fullAccess
+        }
         guard mode.held(on: thread.modelSelection?.instanceId ?? "") == mode else { return false }
         return try await isTaken(T3Wire.SetRuntimeMode(commandId: Self.newID(), threadId: threadID, runtimeMode: mode.rawValue))
     }
