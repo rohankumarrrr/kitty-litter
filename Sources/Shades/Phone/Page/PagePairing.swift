@@ -121,8 +121,7 @@ enum PagePairing {
           stream = null;
           held = null;
           view = null;
-          turnPending = false;
-          turnNext = null;
+          cancelTurn();
           kept.clear();
           lastPlaces = [];
           const stored = localStorage.getItem('shades.key');

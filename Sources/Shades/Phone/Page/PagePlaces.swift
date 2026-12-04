@@ -17,17 +17,38 @@ enum PagePlaces {
         let turnToken = 0;
         let turnPending = false;
         let turnNext = null;
+        let activeTurn = null;
+        let turnGuard = null;
+        function cancelTurn() {
+          turnToken += 1;
+          turnPending = false;
+          turnNext = null;
+          clearTimeout(turnGuard);
+          turnGuard = null;
+          const prev = activeTurn;
+          activeTurn = null;
+          if (prev && prev.skipTransition) {
+            try { prev.skipTransition(); } catch (_) {}
+          }
+          delete document.documentElement.dataset.turn;
+          return turnToken;
+        }
         function slide(how, draw) {
+          const mine = cancelTurn();
           if (how === 'cut' || how === 'tab' || still() || !document.startViewTransition) {
-            turnPending = false;
-            turnNext = null;
             return draw();
           }
-          const mine = ++turnToken;
           turnPending = true;
-          turnNext = null;
           document.documentElement.dataset.turn = how;
-          const turn = document.startViewTransition(() => {
+          const finish = () => {
+            if (turnToken !== mine) return;
+            clearTimeout(turnGuard);
+            turnGuard = null;
+            activeTurn = null;
+            delete document.documentElement.dataset.turn;
+          };
+          const apply = () => {
+            if (!turnPending || turnToken !== mine) return;
             turnPending = false;
             draw();
             if (turnNext) {
@@ -35,10 +56,26 @@ enum PagePlaces {
               turnNext = null;
               show(fresh);
             }
-          });
-          turn.finished.catch(() => {}).finally(() => {
-            if (turnToken === mine) delete document.documentElement.dataset.turn;
-          });
+          };
+          let turn;
+          try {
+            turn = document.startViewTransition(apply);
+          } catch (_) {
+            apply();
+            finish();
+            return;
+          }
+          activeTurn = turn;
+          turnGuard = setTimeout(() => {
+            if (turnToken !== mine) return;
+            apply();
+            if (turn.skipTransition) {
+              try { turn.skipTransition(); } catch (_) {}
+            }
+            finish();
+          }, 600);
+          if (turn.updateCallbackDone) turn.updateCallbackDone.catch(() => { apply(); });
+          turn.finished.catch(() => {}).finally(finish);
         }
 
         function updateTabs(activeKey, placeList) {
