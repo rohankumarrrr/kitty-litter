@@ -125,7 +125,6 @@ final class AppStage: CatStage {
             self?.updateEscape()
         }
 
-        channels.view.sidebar.onSettings = { [weak self] in self?.controller?.settingsPressed(overMessages: true) }
         channels.view.onSettings = { [weak self] in self?.controller?.settingsPressed(overMessages: true) }
         settingsPanel.onChange = { [weak self] in self?.controller?.settingsEdited($0) }
         settingsPanel.onDoNotDisturb = { [weak self] in self?.controller?.doNotDisturbPressed() }

@@ -228,9 +228,10 @@ enum DemoBench {
         report("resize-end", [resized], budget: .instant)
 
         var drags: [Double] = []
+        if !view.isPanelShown { view.selectSection(.kittens) }
         view.sidebarEdge.onResizing?(true)
         for step in 1...10 {
-            drags.append(time(window) { view.dragSidebarEdge(to: ChannelSidebar.width - CGFloat(step * 4)) })
+            drags.append(time(window) { view.dragSidebarEdge(to: ChannelsView.defaultSidebarWidth - CGFloat(step * 6)) })
         }
         let dragged = time(window) { view.sidebarEdge.onResizing?(false) }
         view.chosenSidebarWidth = nil

@@ -21,6 +21,7 @@ final class ChannelFeed {
     var isCatsWork: (AgentThread) -> Bool = { _ in false }
     var onPhone: () -> Set<String> = { [] }
     var hasPhone: () -> Bool = { false }
+    var pinnedThreads: () -> Set<String> = { [] }
     var alsoSent: () -> Set<String> = { [] }
     var reactions: () -> [String: [Reaction]] = { [:] }
     var keepAlsoSent: ([String: ChannelBook.HeardAlsoSent]) -> Void = { _ in }
@@ -448,6 +449,7 @@ final class ChannelFeed {
             firstNew: firstNew,
             onPhone: onPhone(),
             hasPhone: hasPhone(),
+            pinnedThreads: pinnedThreads(),
             alsoSent: alsoSent(),
             olderPages: olderPages,
             loadingOlder: loadingOlder,

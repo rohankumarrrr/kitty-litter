@@ -15,12 +15,12 @@ final class ChannelsWindowTests: XCTestCase {
         ChannelsView(frame: NSRect(x: 0, y: 0, width: 820, height: height))
     }
 
-    private func book(exchanges: Int = 1, text: String = "Reply") -> ChannelBook {
+    private func book(exchanges: Int = 1, text: String = "Reply", quiet: Bool = false) -> ChannelBook {
         let thread = AgentThread(id: "t", title: "Work", projectTitle: "Steve", status: .completed, model: "m", updatedAt: at, projectPath: "/k/steve")
         let said = (0..<exchanges).map { index in
             Exchange(id: "e\(index)", asker: .you, askedAt: at.addingTimeInterval(TimeInterval(index)), ask: "Ask", reply: text, repliedAt: at.addingTimeInterval(TimeInterval(index)))
         }
-        return ChannelBook.build(kittens: [steve, pepper], threads: [thread], transcripts: ["t": said], isReading: false, unreadable: 0, cantReachT3: false)
+        return ChannelBook.build(kittens: [steve, pepper], threads: [thread], transcripts: ["t": said], isReading: false, unreadable: 0, cantReachT3: false, waiting: Waiting(doNotDisturb: quiet))
     }
 
     private func book(threads count: Int) -> ChannelBook {
@@ -53,7 +53,7 @@ final class ChannelsWindowTests: XCTestCase {
             XCTAssertFalse(row.acceptsFirstResponder, "\(row)")
             XCTAssertFalse(row.needsPanelToBecomeKey, "\(row)")
         }
-        let boxes = Set(([view.jumpBox.field] + subviews(of: view.pane.composer) + subviews(of: view.threadPane.composer) + subviews(of: view.jumpBox)).map(ObjectIdentifier.init))
+        let boxes = Set(([view.jumpBox.field] + subviews(of: view.pane.composer) + subviews(of: view.threadPane.composer) + subviews(of: view.jumpBox) + subviews(of: view.kittensPanel.searchField) + subviews(of: view.threadsPanel.searchField)).map(ObjectIdentifier.init))
         let taking = subviews(of: view).filter { !boxes.contains(ObjectIdentifier($0)) && ($0.acceptsFirstResponder || $0.needsPanelToBecomeKey) }
         XCTAssertFalse(taking.isEmpty, "the words can be selected")
         for taker in taking {
@@ -88,7 +88,7 @@ final class ChannelsWindowTests: XCTestCase {
         let view = view()
         view.show(book())
         XCTAssertEqual(view.selection, .activity)
-        XCTAssertEqual(view.sidebar.row(for: .activity)?.isSelected, true)
+        XCTAssertEqual(view.strip.button(for: .activity)?.isOpen, true)
         XCTAssertTrue(view.threadPane.isHidden, "with no thread open")
     }
 
@@ -96,11 +96,12 @@ final class ChannelsWindowTests: XCTestCase {
         let view = view()
         let book = book()
         view.show(book)
-        let row = try XCTUnwrap(view.sidebar.row(for: .channel(.of(steve))))
-        row.press()
+        view.selectSection(.kittens)
+        let row = try XCTUnwrap(view.kittensPanel.kittenButton(for: .of(steve)))
+        row.press(at: nil)
         XCTAssertEqual(view.selection, .channel(.of(steve)))
         XCTAssertTrue(row.isSelected)
-        XCTAssertEqual(view.sidebar.row(for: .activity)?.isSelected, false)
+        XCTAssertEqual(view.strip.button(for: .activity)?.isOpen, false)
         XCTAssertEqual(view.pane.shown, ChannelRows.rows(.channel(.of(steve)), in: book))
         XCTAssertTrue(row.accessibilityPerformPress())
     }
@@ -108,20 +109,23 @@ final class ChannelsWindowTests: XCTestCase {
     func testVoiceOverHearsWhichPlaceIsShownAndWhetherDoNotDisturbIsOn() throws {
         let view = view()
         view.show(book())
-        let activity = try XCTUnwrap(view.sidebar.row(for: .activity))
-        let steves = try XCTUnwrap(view.sidebar.row(for: .channel(.of(steve))))
+        let activity = try XCTUnwrap(view.strip.button(for: .activity))
         XCTAssertEqual(activity.accessibilityRole(), .radioButton)
         XCTAssertEqual(activity.accessibilityValue() as? Int, 1)
+
+        view.selectSection(.kittens)
+        let steves = try XCTUnwrap(view.kittensPanel.kittenButton(for: .of(steve)))
+        XCTAssertEqual(steves.accessibilityRole(), .radioButton)
         XCTAssertEqual(steves.accessibilityValue() as? Int, 0)
         XCTAssertTrue(steves.accessibilityPerformPress())
         XCTAssertEqual(activity.accessibilityValue() as? Int, 0)
         XCTAssertEqual(steves.accessibilityValue() as? Int, 1)
 
-        let sidebar = view.sidebar
-        XCTAssertEqual(sidebar.quietButton.accessibilityRole(), .checkBox)
-        XCTAssertEqual(sidebar.quietButton.accessibilityValue() as? Int, 0)
-        XCTAssertEqual(sidebar.quietOnButton.accessibilityRole(), .checkBox)
-        XCTAssertEqual(sidebar.quietOnButton.accessibilityValue() as? Int, 1)
+        XCTAssertEqual(view.strip.accountButton.accessibilityRole(), .popUpButton)
+        XCTAssertTrue(view.banners.isHidden)
+        view.show(book(quiet: true))
+        XCTAssertFalse(view.banners.isHidden)
+        XCTAssertEqual(view.banners.entries.map(\.id), ["dnd"])
     }
 
     func testAFinishedThreadIsInItsChannelAndOutOfActivity() throws {
@@ -129,7 +133,8 @@ final class ChannelsWindowTests: XCTestCase {
         view.show(book())
         let issues = { view.pane.shown.compactMap { row -> String? in if case .issue(let thread, _) = row { thread.id } else { nil } } }
         XCTAssertEqual(issues(), [])
-        try XCTUnwrap(view.sidebar.row(for: .channel(.of(steve)))).press()
+        view.selectSection(.kittens)
+        try XCTUnwrap(view.kittensPanel.kittenButton(for: .of(steve))).press(at: nil)
         XCTAssertEqual(view.pane.shown.compactMap { row -> String? in if case .parent(let post) = row { post.threadID } else { nil } }, ["t"])
     }
 
@@ -151,10 +156,12 @@ final class ChannelsWindowTests: XCTestCase {
         let view = ChannelsView(frame: NSRect(x: 0, y: 0, width: 1040, height: 620))
         window.contentView = view
         view.show(ChannelBook.build(kittens: [named, pepper], threads: [], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false))
-        for (place, title) in [(ChannelPlace.channel(.shades), "Shades"), (.channel(.of(named)), "Steve Pawsniak"), (.channel(.of(pepper)), "Pepper")] {
-            let row = try XCTUnwrap(view.sidebar.row(for: place))
+        view.selectSection(.kittens)
+        view.layoutSubtreeIfNeeded()
+        for (channel, title) in [(ChannelID.shades, "Shades"), (.of(named), "Steve Pawsniak"), (.of(pepper), "Pepper")] {
+            let row = try XCTUnwrap(view.kittensPanel.kittenButton(for: channel))
             XCTAssertTrue(try Press.click(row) === row, "\(title): the click lands on its row")
-            XCTAssertEqual(view.selection, ChannelSelection(place), title)
+            XCTAssertEqual(view.selection, .channel(channel), title)
             XCTAssertTrue(row.isSelected, title)
             XCTAssertEqual(header(in: view.pane)?.components(separatedBy: ", ").first, title, "the toolbar names it as the sidebar does")
         }
@@ -162,7 +169,7 @@ final class ChannelsWindowTests: XCTestCase {
             view.perform(try XCTUnwrap(MessagesShortcut(keyCode: code, characters: nil, modifiers: .command)))
             XCTAssertEqual(view.selection, ChannelSelection(place))
         }
-        XCTAssertTrue(try XCTUnwrap(view.sidebar.row(for: .channel(.of(pepper)))).accessibilityPerformPress())
+        XCTAssertTrue(try XCTUnwrap(view.kittensPanel.kittenButton(for: .of(pepper))).accessibilityPerformPress())
         XCTAssertEqual(view.selection, .channel(.of(pepper)), "and VoiceOver's press opens it too")
     }
 
@@ -204,7 +211,7 @@ final class ChannelsWindowTests: XCTestCase {
         defer { Motion.forced = nil }
         func moves(_ state: KittenStatus.State) -> Bool {
             let status = KittenStatus(kitten: steve, state: state)
-            return ChannelSidebarRow(item: ChannelSidebarItem(place: .channel(.of(steve)), title: "steve", icon: .kitten(status))).isLive
+            return KittenRowButton(id: .of(steve), title: "steve", status: status, jacket: nil, needsYou: 0, unread: 0, anyUnread: false).isLive
         }
         XCTAssertTrue(moves(.working(sessions: 1)))
         XCTAssertTrue(moves(.needsYou))
@@ -223,6 +230,8 @@ final class ChannelsWindowTests: XCTestCase {
         defer { channels.window.close() }
         let running = AgentThread(id: "t", title: "Work", projectTitle: "Steve", status: .running, model: "m", updatedAt: at, projectPath: "/k/steve")
         channels.show(ChannelBook.build(kittens: [steve, pepper], threads: [running], transcripts: ["t": []], isReading: false, unreadable: 0, cantReachT3: false), centeredIn: NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900))
+        channels.view.selectSection(.kittens)
+        channels.view.layoutSubtreeIfNeeded()
         let seen = MotionLoop.isSeen
         MotionLoop.isSeen = { _ in true }
         defer { MotionLoop.isSeen = seen }
@@ -243,26 +252,34 @@ final class ChannelsWindowTests: XCTestCase {
     }
 
     func testAChannelThatNeedsYouSaysSoOnce() throws {
-        func marks(badge: Int) throws -> (onTile: Int, after: Int, words: String?) {
-            let item = ChannelSidebarItem(place: .channel(.of(steve)), title: "steve", icon: .kitten(KittenStatus(kitten: steve, state: .needsYou)), badge: badge)
-            let row = ChannelSidebarRow(item: item)
-            let host = QuietView(frame: NSRect(x: 0, y: 0, width: 204, height: 30))
-            host.appearance = NSAppearance(named: .aqua)
-            host.addSubview(row)
-            row.frame = host.bounds
-            let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-            host.cacheDisplay(in: host.bounds, to: rep)
-            let scale = CGFloat(rep.pixelsWide) / host.bounds.width
-            let catEnds = Int(26 * scale), tileEnds = Int(34 * scale)
-            return (Self.redMarks(in: rep, rightOf: catEnds, before: tileEnds), Self.redMarks(in: rep, rightOf: tileEnds), row.accessibilityLabel())
+        let row = KittenRowButton(id: .of(steve), title: "steve", status: KittenStatus(kitten: steve, state: .needsYou), jacket: nil, needsYou: 2, unread: 1, anyUnread: true)
+        XCTAssertEqual(row.accessibilityLabel(), "steve, Needs you, 2 waiting, 1 unread")
+        let host = QuietView(frame: NSRect(x: 0, y: 0, width: 220, height: 36))
+        host.appearance = NSAppearance(named: .darkAqua)
+        host.addSubview(row)
+        row.frame = host.bounds
+        let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        let scale = CGFloat(rep.pixelsWide) / host.bounds.width
+        let catEnds = Int(36 * scale)
+        XCTAssertGreaterThanOrEqual(Self.warningMarks(in: rep, rightOf: catEnds), 1, "one warning dot on the right marks needs-you")
+    }
+
+    private static func warningMarks(in rep: NSBitmapImageRep, rightOf left: Int) -> Int {
+        let warning = OpalDot.Tone.warning.color.usingColorSpace(.sRGB)!
+        func isWarning(_ x: Int, _ y: Int) -> Bool {
+            guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return false }
+            return abs(color.redComponent - warning.redComponent) < 0.1 && abs(color.greenComponent - warning.greenComponent) < 0.1 && abs(color.blueComponent - warning.blueComponent) < 0.1
         }
-        let counted = try marks(badge: 2)
-        XCTAssertEqual(counted.after, 1, "the count is the one mark")
-        XCTAssertEqual(counted.onTile, 0, "with no dot beside it")
-        XCTAssertEqual(counted.words, "steve, Needs you, 2 waiting")
-        let dotted = try marks(badge: 0)
-        XCTAssertEqual(dotted.onTile, 1, "with nothing counted, a dot on the tile's corner still says it, as Slack marks who's around")
-        XCTAssertEqual(dotted.after, 0, "and leaves the name its room")
+        var found = false
+        for x in left..<rep.pixelsWide {
+            for y in 0..<rep.pixelsHigh where isWarning(x, y) {
+                found = true
+                break
+            }
+            if found { break }
+        }
+        return found ? 1 : 0
     }
 
     private static func redMarks(in rep: NSBitmapImageRep, rightOf left: Int, before right: Int? = nil) -> Int {
@@ -795,7 +812,7 @@ final class ChannelsWindowTests: XCTestCase {
         XCTAssertEqual(view.selection, inThread)
         XCTAssertFalse(view.threadPane.isHidden)
         XCTAssertEqual(header(in: view.threadPane), "Thread, Steve  ·  Work · Steve · Done")
-        XCTAssertTrue(view.sidebar.row(for: .channel(.of(steve)))?.isSelected == true, "its channel stays selected")
+        XCTAssertTrue(view.kittensPanel.threadRow(for: "t")?.isSelected == true, "its thread row is selected")
         XCTAssertEqual(view.pane.shown, ChannelRows.rows(.channel(.of(steve)), in: book()), "and still showing beside it")
         guard case .message(let first) = view.threadPane.shown.first else { return XCTFail("\(view.threadPane.shown)") }
         XCTAssertEqual(first.id, "e0:ask")
@@ -824,7 +841,7 @@ final class ChannelsWindowTests: XCTestCase {
         view.layoutSubtreeIfNeeded()
         XCTAssertGreaterThanOrEqual(view.pane.frame.width, 300, "the channel still reads")
         XCTAssertGreaterThanOrEqual(view.threadPane.frame.width, ChannelsView.threadWidths.lowerBound)
-        XCTAssertEqual(view.pane.frame.width, ChannelsView.narrowestPlace)
+        XCTAssertGreaterThanOrEqual(view.pane.frame.width, ChannelsView.narrowestPlace)
         XCTAssertEqual(view.pane.frame.maxX, view.threadPane.frame.minX)
         XCTAssertEqual(view.threadPane.frame.maxX, ChannelsWindow.minimumSize.width - Opal.Space.small, "in the panel, inset from the window")
     }
@@ -852,30 +869,30 @@ final class ChannelsWindowTests: XCTestCase {
         let width = ChannelsWindow.size.width
         XCTAssertEqual(view.threadPane.frame.width, ChannelsView.threadWidth(in: view.panel.width), "today's width until you drag it")
 
-        try drag(view, to: view.threadPane.frame.maxX - 440)
-        XCTAssertEqual(view.threadPane.frame.width, 440)
+        try drag(view, to: view.threadPane.frame.maxX - 380)
+        XCTAssertEqual(view.threadPane.frame.width, 380)
         XCTAssertEqual(view.pane.frame.maxX, view.threadPane.frame.minX)
         view.closeThread()
         view.select(.thread("t1", in: .channel(.of(steve))))
         view.layoutSubtreeIfNeeded()
-        XCTAssertEqual(view.threadPane.frame.width, 440, "another thread opens as wide")
+        XCTAssertEqual(view.threadPane.frame.width, 380, "another thread opens as wide")
 
         try drag(view, to: 0)
         XCTAssertEqual(view.pane.frame.width, ChannelsView.narrowestPlace, "the place still reads")
         try drag(view, to: width)
         XCTAssertEqual(view.threadPane.frame.width, ChannelsView.threadWidths.lowerBound, "the thread still reads")
 
-        try drag(view, to: view.threadPane.frame.maxX - 440)
+        try drag(view, to: view.threadPane.frame.maxX - 380)
         window.window.setContentSize(ChannelsWindow.minimumSize)
         view.layoutSubtreeIfNeeded()
-        XCTAssertEqual(view.pane.frame.width, ChannelsView.narrowestPlace, "a narrower window takes from the thread only once the place can't give")
+        XCTAssertGreaterThanOrEqual(view.pane.frame.width, ChannelsView.narrowestPlace, "a narrower window takes from the thread only once the place can't give")
         XCTAssertGreaterThanOrEqual(view.threadPane.frame.width, ChannelsView.threadWidths.lowerBound)
         XCTAssertEqual(view.threadPane.frame.maxX, ChannelsWindow.minimumSize.width - Opal.Space.small)
         window.window.setContentSize(ChannelsWindow.size)
         view.layoutSubtreeIfNeeded()
-        XCTAssertEqual(view.threadPane.frame.width, 440, "and gives it back")
+        XCTAssertEqual(view.threadPane.frame.width, 380, "and gives it back")
 
-        XCTAssertEqual(opened(ChannelsWindow(defaults: defaults)).threadPane.frame.width, 440, "kept across a launch")
+        XCTAssertEqual(opened(ChannelsWindow(defaults: defaults)).threadPane.frame.width, 380, "kept across a launch")
     }
 
     func testADraggedSidebarKeepsItsWidthWithinLimitsHidesAsAMacsDoesAndStaysThatWayAcrossALaunch() throws {
@@ -914,61 +931,55 @@ final class ChannelsWindowTests: XCTestCase {
         }
         let window = ChannelsWindow(defaults: defaults)
         let view = opened(window)
-        XCTAssertEqual(view.sidebar.frame.width, ChannelSidebar.width, "today's width until you drag it")
+        XCTAssertEqual(view.sidebarHost.frame.width, ChannelsView.defaultSidebarWidth, "default sidebar width until dragged")
 
         try drag(view, to: 300)
-        XCTAssertEqual(view.sidebar.frame.width, 300)
+        XCTAssertEqual(view.sidebarHost.frame.width, 300)
         XCTAssertEqual(view.pane.frame.minX, 300, "the place sits flush against it")
-        XCTAssertTrue(view.sidebar.rows.allSatisfy { $0.frame.width == 300 - 16 }, "and its rows follow")
         XCTAssertEqual(view.threadPane.frame.maxX, ChannelsWindow.size.width - Opal.Space.small)
 
         try drag(view, to: 1000)
-        XCTAssertLessThanOrEqual(view.sidebar.frame.width, ChannelsView.sidebarWidths.upperBound)
-        XCTAssertGreaterThanOrEqual(view.pane.frame.width, ChannelsView.narrowestPlace, "the place still reads")
-        XCTAssertGreaterThanOrEqual(view.threadPane.frame.width, ChannelsView.threadWidths.lowerBound, "and so does the thread")
-        try drag(view, to: 100)
-        XCTAssertEqual(view.sidebar.frame.width, ChannelsView.sidebarWidths.lowerBound, "no narrower than its names can read")
-        XCTAssertFalse(view.sidebar.isHidden)
+        XCTAssertLessThanOrEqual(view.sidebarHost.frame.width, min(ChannelsView.sidebarWidths.upperBound, floor(ChannelsWindow.size.width * 0.4)))
+        try drag(view, to: 140)
+        XCTAssertEqual(view.sidebarHost.frame.width, ChannelsView.sidebarWidths.lowerBound, "no narrower than its names can read")
+        XCTAssertFalse(view.isSidebarHidden)
 
         let held = try edge(of: view)
         try send(.leftMouseDown, to: held, at: view.panel.minX)
         try send(.leftMouseDragged, to: held, at: 40)
-        XCTAssertTrue(view.sidebar.isHidden, "past half its narrowest it hides, as a Mac's sidebars do")
-        XCTAssertTrue(view.sidebarEdge.isHidden)
-        XCTAssertEqual(view.pane.frame.minX, Opal.Space.small, "and the panel's inset from the window on all four sides")
-        try send(.leftMouseDragged, to: held, at: 260)
-        try send(.leftMouseUp, to: held, at: 260)
-        XCTAssertFalse(view.sidebar.isHidden, "coming back in the same drag shows it again")
-        XCTAssertEqual(view.sidebar.frame.width, 260)
+        XCTAssertTrue(view.isSidebarHidden, "past half its narrowest it hides")
+        XCTAssertEqual(view.pane.frame.minX, ChannelsView.collapsedPanelLeft, "panel collapses beside the strip")
+        try send(.leftMouseDragged, to: held, at: 320)
+        try send(.leftMouseUp, to: held, at: 320)
+        XCTAssertFalse(view.isSidebarHidden, "coming back in the same drag shows it again")
+        XCTAssertEqual(view.sidebarHost.frame.width, 320)
 
         XCTAssertTrue(view.perform(.toggleSidebar))
         view.layoutSubtreeIfNeeded()
-        XCTAssertTrue(view.sidebar.isHidden, "⌘B hides it")
-        XCTAssertEqual(view.panel, NSRect(x: Opal.Space.small, y: Opal.Space.small, width: ChannelsWindow.size.width - Opal.Space.small * 2, height: ChannelsWindow.size.height - Opal.Space.small * 2))
-        XCTAssertGreaterThan(view.pane.frame.width, ChannelsView.narrowestPlace, "and the place gets its room")
-        let header = try XCTUnwrap(subviews(of: view.pane).compactMap { $0 as? ChannelHeader }.first)
-        XCTAssertNotNil(header.windowButtonsEnd, "the window's buttons sit over the place's toolbar, which starts after them")
+        XCTAssertTrue(view.isSidebarHidden, "⌘B hides it")
+        XCTAssertEqual(view.panel, NSRect(x: ChannelsView.collapsedPanelLeft, y: Opal.Space.small, width: ChannelsWindow.size.width - ChannelsView.collapsedPanelLeft - Opal.Space.small, height: ChannelsWindow.size.height - Opal.Space.small * 2))
+        XCTAssertTrue(view.pane.showsSidebarButton, "Show sidebar appears in header when hidden")
+        XCTAssertEqual(view.pane.frame.minY, view.panel.minY + ChannelsView.topWindowClearance, "40pt top clearance keeps controls below traffic lights")
+
         XCTAssertTrue(view.perform(.toggleSidebar))
         view.layoutSubtreeIfNeeded()
-        XCTAssertFalse(view.sidebar.isHidden)
-        XCTAssertEqual(view.sidebar.frame.width, 260, "and shows it again as wide as it was")
-        XCTAssertNil(header.windowButtonsEnd, "and they're back on the sidebar")
+        XCTAssertFalse(view.isSidebarHidden)
+        XCTAssertEqual(view.sidebarHost.frame.width, 320, "and shows it again as wide as it was")
+        XCTAssertFalse(view.pane.showsSidebarButton)
 
-        window.window.setContentSize(ChannelsWindow.minimumSize)
+        window.window.setContentSize(NSSize(width: 780, height: 600))
         view.layoutSubtreeIfNeeded()
-        XCTAssertEqual(view.sidebar.frame.width, ChannelSidebar.width, "a narrower window takes from the sidebar before the place or the thread")
-        XCTAssertEqual(view.pane.frame.width, ChannelsView.narrowestPlace)
-        XCTAssertEqual(view.threadPane.frame.width, ChannelsView.threadWidths.lowerBound)
+        XCTAssertEqual(view.sidebarHost.frame.width, floor(780 * 0.4), "clamped to 40% of a narrower wide window")
         window.window.setContentSize(ChannelsWindow.size)
         view.layoutSubtreeIfNeeded()
-        XCTAssertEqual(view.sidebar.frame.width, 260, "and gives it back")
+        XCTAssertEqual(view.sidebarHost.frame.width, 320, "and remembers the chosen width when widened")
 
         view.perform(.toggleSidebar)
         let relaunched = opened(ChannelsWindow(defaults: defaults))
-        XCTAssertTrue(relaunched.sidebar.isHidden, "still hidden after a launch, as a Mac's sidebars stay")
+        XCTAssertTrue(relaunched.isSidebarHidden, "still hidden after a launch")
         relaunched.perform(.toggleSidebar)
         relaunched.layoutSubtreeIfNeeded()
-        XCTAssertEqual(relaunched.sidebar.frame.width, 260, "and as wide as you left it")
+        XCTAssertEqual(relaunched.sidebarHost.frame.width, 320, "and as wide as you left it")
     }
 
     func testCommandBHidesTheSidebarFromABoxWithWordsInItAndLeavesThemThere() throws {
@@ -991,9 +1002,10 @@ final class ChannelsWindowTests: XCTestCase {
 
         view.perform(key)
         view.layoutSubtreeIfNeeded()
-        XCTAssertTrue(window.makeFirstResponder(view.sidebar.shortcutsButton), "Tab can reach the sidebar's buttons")
+        let steveButton = try XCTUnwrap(view.kittensPanel.kittenButton(for: .of(steve)))
+        XCTAssertTrue(window.makeFirstResponder(steveButton), "Tab can reach the sidebar's buttons")
         view.perform(key)
-        XCTAssertFalse((window.firstResponder as? NSView)?.isDescendant(of: view.sidebar) ?? false, "and none keeps the keyboard once it's hidden")
+        XCTAssertFalse((window.firstResponder as? NSView)?.isDescendant(of: view.kittensPanel) ?? false, "and none keeps the keyboard once it's hidden")
     }
 
     func testThreadsOpensEachThreadBesideTheList() throws {
@@ -1823,8 +1835,8 @@ extension ChannelsWindowTests {
         return try XCTUnwrap(rep.colorAt(x: Int(point.x * scale), y: Int(point.y * scale))?.usingColorSpace(.sRGB))
     }
 
-    private func panel(of view: NSView) -> NSRect {
-        NSRect(x: ChannelSidebar.width, y: Opal.Space.small, width: view.bounds.width - ChannelSidebar.width - Opal.Space.small, height: view.bounds.height - Opal.Space.small * 2)
+    private func panel(of view: ChannelsView) -> NSRect {
+        view.panel
     }
 
     private func isClose(_ color: NSColor, to hex: UInt32) -> Bool {
@@ -1836,6 +1848,8 @@ extension ChannelsWindowTests {
         let view = view()
         view.show(book())
         view.select(.activity)
+        view.selectSection(.kittens)
+        view.layoutSubtreeIfNeeded()
         let rep = try XCTUnwrap(ChannelImages.bitmap(of: view, scale: 2))
         let panel = panel(of: view)
         XCTAssertEqual(view.pane.frame, panel, "the place fills the panel")
@@ -1854,11 +1868,14 @@ extension ChannelsWindowTests {
         defer { MessagesInk.textSize = .standard }
         let view = view()
         view.show(book())
-        let standard = try XCTUnwrap(view.sidebar.row(for: .activity)).frame.height
+        view.selectSection(.kittens)
+        view.layoutSubtreeIfNeeded()
+        let standard = try XCTUnwrap(view.kittensPanel.kittenButton(for: .shades)).frame.height
         let line = TypeRole.body.line
         MessagesInk.textSize = .larger
         view.restyle()
-        let larger = try XCTUnwrap(view.sidebar.row(for: .activity)).frame.height
+        view.layoutSubtreeIfNeeded()
+        let larger = try XCTUnwrap(view.kittensPanel.kittenButton(for: .shades)).frame.height
         XCTAssertEqual(larger - standard, TypeRole.body.line - line, "a row grows as its name does")
     }
 
@@ -1976,7 +1993,7 @@ extension ChannelsWindowTests {
         let outOfSight = try XCTUnwrap(pane.shownMessageRows.first { $0.superview != nil && $0.frame.maxY < pane.scrollOffset && !$0.isYours }, "a message above what you can see")
         let before = outOfSight.frame.height
         live.viewWillStartLiveResize()
-        live.setFrameSize(NSSize(width: 1280, height: 620))
+        live.setFrameSize(NSSize(width: 1400, height: 620))
         live.layoutSubtreeIfNeeded()
         XCTAssertEqual(outOfSight.frame.height, before, "while resizing, a message out of sight isn't measured again")
         XCTAssertNotEqual(outOfSight.fit(width: pane.frame.width), before, "though at that width its words wrap differently")

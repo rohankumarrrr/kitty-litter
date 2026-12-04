@@ -26,6 +26,13 @@ final class ChannelPane: QuietView {
     var onShowOnPhone: ((String) -> Void)?
     var onAttach: ((ChannelComposer, NSView) -> Void)?
     var onBacklog: ((String) -> Void)?
+    var onShowSidebar: (() -> Void)? {
+        didSet { header.onShowSidebar = onShowSidebar }
+    }
+    var showsSidebarButton: Bool {
+        get { header.showsSidebarButton }
+        set { header.showsSidebarButton = newValue }
+    }
     var backlogs: [String: Backlog] = [:] {
         didSet {
             guard backlogs != oldValue, role == .place, let book else { return }
@@ -35,7 +42,7 @@ final class ChannelPane: QuietView {
     var parts = PartAnswers()
 
     let now: () -> Date = Date.init
-    private let header = ChannelHeader()
+    let header = ChannelHeader()
     let scroll = QuietScrollView()
     let list = MessageList()
     weak var current: ChannelRowView? {

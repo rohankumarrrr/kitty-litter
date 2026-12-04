@@ -396,7 +396,7 @@ final class DemoDriver {
             ("cat", stage.cat.view),
             ("bubble", stage.bubble.view),
             ("kittens", stage.kittens.panel.contentView),
-            ("sidebar", stage.channels.view.sidebar),
+            ("sidebar", stage.channels.view.sidebarHost),
             ("input", stage.input.panel.contentView),
             ("box", stage.channels.view.pane.composer),
             ("threadbox", stage.channels.view.threadPane.composer),
@@ -554,16 +554,21 @@ final class DemoDriver {
             row?.onMarkUnread?()
         case "read":
             let view = stage.channels.view
-            let sidebar = view.sidebar.rows.filter { $0.item.title.localizedCaseInsensitiveCompare(rest) == .orderedSame }
+            if let book = view.book, let item = ChannelSidebarItem.groups(in: book).flatMap(\.items).first(where: { $0.title.localizedCaseInsensitiveCompare(rest) == .orderedSame }), item.unread > 0 {
+                view.markRead(book.unreadThreads(in: item.place))
+                print("marked read [\(rest)]")
+                break
+            }
             let pane = view.threadPane.isHidden ? view.pane : view.threadPane
             let threads: [ChannelRowView] = pane.shownMessageRows + Self.subviews(of: pane).compactMap { $0 as? ThreadDigestRowView }
-            let row = sidebar.first ?? threads.last { ($0.accessibilityLabel() ?? "").localizedCaseInsensitiveContains(rest) && $0.actions.contains { $0.name == CatWords.markRead } }
+            let row = threads.last { ($0.accessibilityLabel() ?? "").localizedCaseInsensitiveContains(rest) && $0.actions.contains { $0.name == CatWords.markRead } }
             guard let action = row?.actions.first(where: { $0.name == CatWords.markRead }) else { return print("nothing to mark read [\(rest)]") }
             action.run()
             print("marked read [\(rest)]")
         case "places":
-            for row in stage.channels.view.sidebar.rows {
-                print("place \(row.item.title) bold=\(row.item.isUnread || row.item.badge > 0) badge=\(row.item.badge) unread=\(row.item.unread) menu=\(row.actions.map(\.name).joined(separator: "/"))")
+            guard let book = stage.channels.view.book else { break }
+            for item in ChannelSidebarItem.groups(in: book).flatMap(\.items) {
+                print("place \(item.title) bold=\(item.isUnread || item.badge > 0) badge=\(item.badge) unread=\(item.unread)")
             }
         case "new":
             let view = stage.channels.view
@@ -858,9 +863,28 @@ final class DemoDriver {
             print(button == nil ? "no header button [\(rest)]" : "pressed \(rest)")
             button?.onPress?()
         case "sidebar":
-            let button = stage.channels.view.sidebar.subviews.compactMap { $0 as? QuietButton }.first { !$0.isHidden && $0.accessibilityLabel() == rest }
-            print(button == nil ? "no sidebar button [\(rest)]" : "pressed \(rest)")
-            button?.onPress?()
+            let view = stage.channels.view
+            if let section = AppSection.allCases.first(where: { $0.title.localizedCaseInsensitiveCompare(rest) == .orderedSame }) {
+                view.selectSection(section)
+                print("pressed \(rest)")
+            } else if rest.localizedCaseInsensitiveCompare("Account") == .orderedSame {
+                view.strip.toggleAccountMenu()
+                print("pressed \(rest)")
+            } else if rest == CatWords.doNotDisturb || rest == CatWords.doNotDisturbOn {
+                view.strip.onDoNotDisturb?()
+                print("pressed \(rest)")
+            } else if rest == CatWords.shortcutsButton || rest == "Shortcuts" {
+                view.strip.onShortcuts?()
+                print("pressed \(rest)")
+            } else if rest == CatWords.settingsButton {
+                view.strip.onSettings?()
+                print("pressed \(rest)")
+            } else if let button = Self.subviews(of: view.sidebarHost).compactMap({ $0 as? QuietButton }).first(where: { !$0.isHidden && $0.accessibilityLabel() == rest }) {
+                print("pressed \(rest)")
+                button.onPress?()
+            } else {
+                print("no sidebar button [\(rest)]")
+            }
         case "dnd":
             print("dnd \(controller.settings.doNotDisturb ? "on" : "off") cat=\(stage.cat.brain.state) away=\(controller.away.count)")
         case "cover":

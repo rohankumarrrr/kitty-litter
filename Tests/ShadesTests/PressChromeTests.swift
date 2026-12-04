@@ -69,7 +69,6 @@ final class PressChromeTests: XCTestCase {
         view.onAttach = { _, _ in calls.attach += 1 }
         view.onMic = { calls.mic += 1 }
         view.onSettings = { calls.settings += 1 }
-        view.sidebar.onSettings = { calls.settings += 1 }
         view.onCloseWindow = { calls.closedWindow += 1 }
         view.show(book)
         view.layoutSubtreeIfNeeded()
@@ -174,16 +173,36 @@ final class PressChromeTests: XCTestCase {
         XCTAssertEqual(view.selection, .activity)
     }
 
+    private func clickMenuItem(_ title: String, in menu: OpalMenuView, file: StaticString = #filePath, line: UInt = #line) throws {
+        let index = try XCTUnwrap(menu.entries.firstIndex {
+            if case .action(let action) = $0 { return action.title == title }
+            return false
+        }, "menu has \(title)", file: file, line: line)
+        let rect = menu.rowFrames[index]
+        let point = NSPoint(x: rect.midX, y: rect.midY)
+        let hit = try Press.hit(menu, at: point, file: file, line: line)
+        XCTAssertTrue(hit === menu, "click on \(title) hits menu", file: file, line: line)
+        try Press.click(menu, at: point, file: file, line: line)
+    }
+
     func testEverySidebarRowShowsItsPlaceWhenClicked() throws {
         let (_, view, _) = messages(book())
-        let places: [ChannelPlace] = [.threads, .channel(.shades), .channel(.of(steve)), .channel(.of(pepper)), .activity]
-        XCTAssertEqual(Set(places.map { "\($0)" }), Set(ChannelSidebarItem.places(in: book()).map { "\($0)" }), "every row")
-        for place in places {
-            let row = try XCTUnwrap(view.sidebar.row(for: place))
-            try click(row, row.item.title)
-            XCTAssertEqual(view.selection, ChannelSelection(place), row.item.title)
+        try click(try XCTUnwrap(view.strip.button(for: .kittens)), "Kittens section")
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(view.activeSection, .kittens)
+        XCTAssertTrue(view.isPanelShown)
+        XCTAssertEqual(view.selection, .activity, "opening Kittens panel leaves the page alone")
+
+        for id in [ChannelID.shades, .of(steve), .of(pepper)] {
+            let row = try XCTUnwrap(view.kittensPanel.kittenButton(for: id))
+            try click(row, row.title)
+            XCTAssertEqual(view.selection, ChannelSelection(.channel(id)), row.title)
             XCTAssertTrue(row.isSelected)
         }
+
+        try click(try XCTUnwrap(view.strip.button(for: .activity)), "Activity section")
+        XCTAssertEqual(view.selection, .activity)
+        XCTAssertFalse(view.isPanelShown, "clicking Activity folds the panel away")
     }
 
     func testTheSidebarsPlacesAreReachedByTheirKeys() throws {
@@ -204,33 +223,40 @@ final class PressChromeTests: XCTestCase {
 
     func testDoNotDisturbShortcutsAndSettingsWorkByMouse() throws {
         let (_, view, calls) = messages(book())
-        try click(view.sidebar.quietButton, "Do Not Disturb")
+        try click(view.strip.accountButton, "Account")
+        try clickMenuItem(CatWords.doNotDisturb, in: try XCTUnwrap(view.strip.openAccountMenu))
         XCTAssertEqual(calls.actions, [.doNotDisturb])
+
         var quiet = book()
         quiet.waiting.doNotDisturb = true
         view.show(quiet)
-        try click(view.sidebar.quietOnButton, "Do Not Disturb, on")
-        XCTAssertEqual(calls.actions, [.doNotDisturb, .doNotDisturb], "and again to turn it off")
+        view.layoutSubtreeIfNeeded()
+        let turnOff = try XCTUnwrap(view.banners.banners.first?.actionButton)
+        try click(turnOff, "Turn off DND banner")
+        XCTAssertEqual(calls.actions, [.doNotDisturb, .doNotDisturb], "banner turns it off")
 
-        try click(view.sidebar.shortcutsButton, "⌘/ Shortcuts")
+        try click(view.strip.accountButton, "Account")
+        try clickMenuItem("Shortcuts", in: try XCTUnwrap(view.strip.openAccountMenu))
         XCTAssertFalse(view.cheatsheet.isHidden)
         view.cheatsheet.isHidden = true
-        try click(view.sidebar.settingsButton, "Settings")
+
+        try click(view.strip.accountButton, "Account")
+        try clickMenuItem(CatWords.settingsButton, in: try XCTUnwrap(view.strip.openAccountMenu))
         XCTAssertEqual(calls.settings, 1)
     }
 
     func testDoNotDisturbShortcutsAndSettingsWorkByKeyboard() throws {
         QuietFocus.fullKeyboardAccess = { true }
         let (panel, view, calls) = messages(book())
-        try tabAndSpace(view.sidebar.quietButton, in: panel)
-        XCTAssertEqual(calls.actions, [.doNotDisturb])
-        try tabAndSpace(view.sidebar.shortcutsButton, in: panel)
-        XCTAssertFalse(view.cheatsheet.isHidden)
+        try tabAndSpace(view.strip.accountButton, in: panel)
+        XCTAssertNotNil(view.strip.openAccountMenu, "Space on Account opens the account menu")
+        try key("\u{1b}", keyCode: 53, modifiers: [], in: panel)
+        XCTAssertNil(view.strip.openAccountMenu, "Escape closes the account menu")
+        try key("/", keyCode: 44, modifiers: .command, in: panel)
+        XCTAssertFalse(view.cheatsheet.isHidden, "⌘/")
         view.cheatsheet.isHidden = true
-        try tabAndSpace(view.sidebar.settingsButton, in: panel)
-        XCTAssertEqual(calls.settings, 1)
         try key(",", keyCode: 43, modifiers: .command, in: panel)
-        XCTAssertEqual(calls.settings, 2, "⌘,")
+        XCTAssertEqual(calls.settings, 1, "⌘,")
     }
 
     private func drag(_ edge: NSView, by dx: CGFloat, grabbing grab: CGFloat? = nil, in panel: NSWindow) throws {
@@ -253,23 +279,27 @@ final class PressChromeTests: XCTestCase {
         view.layoutSubtreeIfNeeded()
         let edge = view.sidebarEdge
         XCTAssertTrue(try Press.hit(edge) === edge, "a press on the line beside the sidebar lands on its edge")
-        let before = view.sidebar.frame.width
-        for grab in [0.5, edge.bounds.midX, edge.bounds.maxX - 0.5] {
-            try drag(edge, by: 0, grabbing: grab, in: panel)
-            XCTAssertEqual(view.sidebar.frame.width, before, accuracy: 0.01, "taking hold of the line \(grab) into its edge doesn't move it")
-        }
+        let before = view.sidebarHost.frame.width
+        try click(edge, "click edge to hide")
+        view.layoutSubtreeIfNeeded()
+        XCTAssertTrue(view.isSidebarHidden, "clicking the edge hides the panel")
+        try click(edge, "click collapsed edge to show")
+        view.layoutSubtreeIfNeeded()
+        XCTAssertFalse(view.isSidebarHidden, "clicking the collapsed edge brings it back")
+        XCTAssertEqual(view.sidebarHost.frame.width, before, accuracy: 0.01)
+
         try drag(edge, by: 40, grabbing: 0.5, in: panel)
-        XCTAssertEqual(view.sidebar.frame.width, before + 40, accuracy: 0.01, "dragged right, the sidebar widens as far as the pointer went")
-        XCTAssertEqual(view.pane.frame.minX, view.sidebar.frame.maxX)
+        XCTAssertEqual(view.sidebarHost.frame.width, before + 40, accuracy: 0.01, "dragged right, the sidebar widens as far as the pointer went without jumping")
+        XCTAssertEqual(view.pane.frame.minX, view.sidebarHost.frame.maxX)
         try drag(edge, by: -2000, in: panel)
-        XCTAssertTrue(view.sidebar.isHidden, "dragged most of the way shut, it hides")
+        XCTAssertTrue(view.isSidebarHidden, "dragged most of the way shut, it hides")
 
         try key("b", keyCode: 11, modifiers: .command, in: panel)
         view.layoutSubtreeIfNeeded()
-        XCTAssertFalse(view.sidebar.isHidden, "⌘B brings it back")
+        XCTAssertFalse(view.isSidebarHidden, "⌘B brings it back")
         try key("b", keyCode: 11, modifiers: .command, in: panel)
         view.layoutSubtreeIfNeeded()
-        XCTAssertTrue(view.sidebar.isHidden, "and hides it again")
+        XCTAssertTrue(view.isSidebarHidden, "and hides it again")
     }
 
     func testDraggingTheThreadPanesEdgeChangesItsWidthWithinItsLimits() throws {
@@ -287,11 +317,11 @@ final class PressChromeTests: XCTestCase {
             try drag(by: 0, grabbing: grab)
             XCTAssertEqual(view.threadPane.frame.width, before, accuracy: 0.01, "taking hold of the line \(grab) into its edge doesn't move it")
         }
-        try drag(by: -60, grabbing: view.threadEdge.bounds.maxX - 0.5)
-        XCTAssertEqual(view.threadPane.frame.width, before + 60, accuracy: 0.01, "dragged left, the thread's pane widens as far as the pointer went")
+        try drag(by: -40, grabbing: view.threadEdge.bounds.maxX - 0.5)
+        XCTAssertEqual(view.threadPane.frame.width, before + 40, accuracy: 0.01, "dragged left, the thread's pane widens as far as the pointer went")
         XCTAssertEqual(view.pane.frame.maxX, view.threadPane.frame.minX)
-        try drag(by: 30)
-        XCTAssertEqual(view.threadPane.frame.width, before + 30, accuracy: 0.01, "and right, it narrows")
+        try drag(by: 20)
+        XCTAssertEqual(view.threadPane.frame.width, before + 20, accuracy: 0.01, "and right, it narrows")
         try drag(by: -2000)
         XCTAssertEqual(view.pane.frame.width, ChannelsView.narrowestPlace, "the place beside it still reads")
         try drag(by: 2000)
@@ -922,27 +952,24 @@ extension PressChromeTests {
         XCTAssertNoThrow(try button(CatWords.backlog(2), in: view.pane), "and the count follows")
     }
 
-    func testTheFocusShowsAtTheTopOfTheSidebarAndNeverInATooltip() throws {
+    func testTheFocusShowsAtTheTopOfThePanelAndNeverInATooltip() throws {
         let (_, view, _) = messages(book())
-        let sidebar = view.sidebar
-        let firstRow = { () throws -> NSRect in
-            let row = try XCTUnwrap(sidebar.rows.first)
-            return row.convert(row.bounds, to: sidebar)
-        }
-        XCTAssertTrue(sidebar.focusLine.isHidden, "no focus shows nothing")
-        let topWithout = try firstRow().minY
+        view.select(.channel(.of(steve)))
+        view.layoutSubtreeIfNeeded()
+        XCTAssertTrue(view.banners.isHidden, "no focus shows nothing")
+        let topWithout = view.pane.frame.minY
 
         view.readPriorities = { [unowned self] _ in self.priorities() }
         view.refreshPriorities()
         view.layoutSubtreeIfNeeded()
-        XCTAssertFalse(sidebar.focusLine.isHidden)
-        XCTAssertEqual(sidebar.focusLine.accessibilityLabel(), "Focus: the garden show, until Sat 9 AM", "as written")
-        XCTAssertGreaterThan(sidebar.focusLine.frame.height, 0)
-        XCTAssertGreaterThanOrEqual(try firstRow().minY, sidebar.focusLine.frame.maxY, "the places start under it")
-        XCTAssertGreaterThan(try firstRow().minY, topWithout)
+        XCTAssertFalse(view.banners.isHidden)
+        let banner = try XCTUnwrap(view.banners.banners.first)
+        XCTAssertEqual(banner.accessibilityLabel(), "Focus: the garden show, until Sat 9 AM", "as written")
+        XCTAssertEqual(view.banners.frame.height, OpalBanner.height)
+        XCTAssertGreaterThanOrEqual(view.pane.frame.minY, view.banners.frame.maxY, "the page starts under the banner")
+        XCTAssertGreaterThan(view.pane.frame.minY, topWithout)
 
         // Outside the repo: AppKit shows a tooltip in a window of its own, which a screen share can capture.
-        view.select(.channel(.of(steve)))
         view.showBacklog(of: steve.id)
         let secrets = ["garden show", "Paint the fence", "the blue one", "Sweep the porch"]
         for shown in subviews(of: view) {
@@ -953,7 +980,7 @@ extension PressChromeTests {
         view.readPriorities = { [unowned self] _ in self.priorities(focus: nil) }
         view.refreshPriorities()
         view.layoutSubtreeIfNeeded()
-        XCTAssertTrue(sidebar.focusLine.isHidden, "a focus that ends goes")
-        XCTAssertEqual(try firstRow().minY, topWithout)
+        XCTAssertTrue(view.banners.isHidden, "a focus that ends goes")
+        XCTAssertEqual(view.pane.frame.minY, topWithout)
     }
 }

@@ -97,6 +97,7 @@ struct Waiting: Equatable {
     var shadesWork: [AgentThread] = []
     var away: [Missed] = []
     var doNotDisturb = false
+    var lockdown: Lockdown?
     var notifications: [String: ChannelNotifications] = [:]
     var phone = false
 
@@ -119,6 +120,7 @@ struct ChannelBook: Equatable {
     var waitingOn: [String: WaitingOn] = [:]
     var waiting: Waiting
     var unreadThreads: Set<String>
+    var pinnedThreads: Set<String> = []
     var newFrom: [String: String] = [:]
     var listed: [String: AgentThread]
     var listedHomes: [String: ChannelID] = [:]
@@ -236,6 +238,7 @@ struct ChannelBook: Equatable {
         catsWork: Set<String> = [],
         onPhone: Set<String> = [],
         hasPhone: Bool = false,
+        pinnedThreads: Set<String> = [],
         alsoSent: Set<String> = [],
         olderPages: [ChannelID: Int] = [:],
         loadingOlder: Set<ChannelID> = [],
@@ -259,6 +262,7 @@ struct ChannelBook: Equatable {
             firstNew: firstNew,
             onPhone: onPhone,
             hasPhone: hasPhone,
+            pinnedThreads: pinnedThreads,
             alsoSent: alsoSent,
             olderPages: olderPages,
             loadingOlder: loadingOlder,
@@ -369,6 +373,7 @@ struct ChannelBook: Equatable {
         firstNew: (AgentThread, [ChannelMessage]) -> String? = { _, _ in nil },
         onPhone: Set<String> = [],
         hasPhone: Bool = false,
+        pinnedThreads: Set<String> = [],
         alsoSent: Set<String> = [],
         olderPages: [ChannelID: Int] = [:],
         loadingOlder: Set<ChannelID> = [],
@@ -500,6 +505,7 @@ struct ChannelBook: Equatable {
             waitingOn: waitingOn,
             waiting: waiting,
             unreadThreads: unreadShown,
+            pinnedThreads: pinnedThreads,
             newFrom: newFrom,
             listed: gathering.named,
             listedHomes: gathering.homes,

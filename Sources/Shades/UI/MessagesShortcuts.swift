@@ -452,7 +452,11 @@ extension ChannelsView {
             toggleBox(.search, book)
             return true
         case .escape:
-            if !jumpBox.isHidden {
+            if isAccountMenuOpen {
+                dismissAccountMenu()
+            } else if isSheetOpen {
+                setSheetOpen(false)
+            } else if !jumpBox.isHidden {
                 closeJump()
             } else if !cheatsheet.isHidden {
                 cheatsheet.isHidden = true
@@ -471,7 +475,7 @@ extension ChannelsView {
             select(.activity)
             return true
         case .toggleSidebar:
-            isSidebarHidden.toggle()
+            toggleSidebar()
             return true
         case .compose:
             guard let pane = [pane, threadPane].first(where: { !$0.isHidden && $0.composer.target != nil }) else { return false }

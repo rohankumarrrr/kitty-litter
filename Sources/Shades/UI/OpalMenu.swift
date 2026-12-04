@@ -70,7 +70,7 @@ final class OpalMenuView: QuietView {
     var onDismiss: (() -> Void)?
     var onCloseSubmenu: (() -> Void)?
 
-    private var rowFrames: [NSRect] = []
+    private(set) var rowFrames: [NSRect] = []
     private(set) var openSubmenu: OpalMenuView?
     private weak var scrim: OpalOverlayScrim?
     private weak var previousResponder: NSResponder?
@@ -183,6 +183,47 @@ final class OpalMenuView: QuietView {
         } else {
             Motion.show(self, .menu(from: pivot, opensUp: opensUp))
         }
+        window?.makeFirstResponder(self)
+    }
+
+    func presentBeside(_ anchor: NSView, in host: NSView? = nil) {
+        guard let container = host ?? anchor.window?.contentView else { return }
+        let overlay = OpalOverlayScrim(frame: container.bounds)
+        overlay.autoresizingMask = [.width, .height]
+        overlay.onDismiss = { [weak self] in self?.dismiss() }
+        container.addSubview(overlay)
+        scrim = overlay
+
+        let target = container.convert(anchor.bounds, from: anchor)
+        let x = min(target.maxX + Opal.Space.small, max(Opal.Space.small, container.bounds.width - frame.width - Opal.Space.small))
+        let y = min(max(target.maxY - frame.height, Opal.Space.small), max(Opal.Space.small, container.bounds.height - frame.height - Opal.Space.small))
+        opensUp = true
+        setFrameOrigin(NSPoint(x: x.rounded(), y: y.rounded()))
+        overlay.addSubview(self)
+        pivot = NSPoint(x: 0, y: bounds.maxY)
+        previousResponder = window?.firstResponder
+        Motion.show(self, .menu(from: pivot, opensUp: true))
+        window?.makeFirstResponder(self)
+    }
+
+    func present(at point: NSPoint, in container: NSView) {
+        let overlay = OpalOverlayScrim(frame: container.bounds)
+        overlay.autoresizingMask = [.width, .height]
+        overlay.onDismiss = { [weak self] in self?.dismiss() }
+        container.addSubview(overlay)
+        scrim = overlay
+
+        let x = min(max(point.x, Opal.Space.small), max(Opal.Space.small, container.bounds.width - frame.width - Opal.Space.small))
+        let fitsBelow = point.y + frame.height <= container.bounds.height - Opal.Space.small
+        opensUp = !fitsBelow
+        let y = fitsBelow
+            ? max(point.y, Opal.Space.small)
+            : max(Opal.Space.small, point.y - frame.height)
+        setFrameOrigin(NSPoint(x: x.rounded(), y: y.rounded()))
+        overlay.addSubview(self)
+        pivot = NSPoint(x: 0, y: opensUp ? bounds.maxY : 0)
+        previousResponder = window?.firstResponder
+        Motion.show(self, .menu(from: pivot, opensUp: opensUp))
         window?.makeFirstResponder(self)
     }
 
