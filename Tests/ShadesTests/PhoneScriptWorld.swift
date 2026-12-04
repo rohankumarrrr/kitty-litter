@@ -61,6 +61,7 @@ enum PhoneScriptWorld {
           globalThis.Event = Event;
           globalThis.KeyboardEvent = class extends Event {};
           globalThis.MouseEvent = class extends Event {};
+          globalThis.PointerEvent = class extends MouseEvent {};
 
           class Target {
             constructor() { this.listeners = {}; }

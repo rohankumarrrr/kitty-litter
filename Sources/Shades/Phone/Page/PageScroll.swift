@@ -2,6 +2,7 @@ enum PageScroll {
     static let script = #"""
         const TURN = 10;
         const NEAR_TOP = 48;
+        const NEAR_BOTTOM = 80;
         let dragY = null;
         let dragging = false;
         let dragEnd = 0;
@@ -18,9 +19,21 @@ enum PageScroll {
         }
 
         function foot() {
-          const bottom = window.innerHeight + window.scrollY >= document.body.scrollHeight - 60;
-          if (bottom || window.scrollY < footY) atFoot = bottom && conversation(key);
+          const bottom = window.innerHeight + window.scrollY >= document.body.scrollHeight - NEAR_BOTTOM;
+          if (selecting()) atFoot = false;
+          else if (bottom || window.scrollY < footY) atFoot = bottom && conversation(key);
           footY = window.scrollY;
+        }
+
+        function maybeOlder(prevY) {
+          if (!conversation(key) || !$('search').hidden) return;
+          if (window.scrollY >= prevY || document.body.scrollHeight <= window.innerHeight) return;
+          if (window.scrollY > window.innerHeight / 2) return;
+          const older = $('rows').querySelector('.older');
+          if (!older || older.disabled || olderAsked === view) return;
+          olderAsked = view;
+          older.disabled = true;
+          act({ act: 'older', key }, true);
         }
 
         function settle() {
@@ -67,8 +80,10 @@ enum PageScroll {
         window.addEventListener('wheel', () => { wheelAt = Date.now(); if (dragY === null) dragY = Math.max(0, window.scrollY); }, { passive: true });
         $('top').addEventListener('focusin', () => away(false));
         window.addEventListener('scroll', () => {
+          const prevY = footY;
           if (window.innerHeight + window.scrollY >= document.body.scrollHeight - 2) jumped = false;
           foot();
+          maybeOlder(prevY);
           showJump();
           trackHeader();
         }, { passive: true });

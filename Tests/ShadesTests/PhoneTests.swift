@@ -923,8 +923,9 @@ extension PhoneTests {
         let rules = try Self.rules()
         XCTAssertTrue(rules.contains { $0.selector == "button" && $0.body.contains("min-width: 44px; min-height: 44px") })
         let drawnSmaller = rules.filter { $0.body.range(of: "min-height: ([1-9]|[1-3][0-9]|4[0-3])px", options: .regularExpression) != nil }
-        XCTAssertEqual(drawnSmaller.map(\.selector), [".reactions button"])
+        XCTAssertEqual(drawnSmaller.map(\.selector), [".reactions button", ".steps"])
         XCTAssertTrue(rules.contains { $0.selector == ".reactions button::after" && $0.body.contains("inset: -6px 0") })
+        XCTAssertTrue(rules.contains { $0.selector == ".steps::after" && $0.body.contains("inset: -10px 0") })
     }
 
     func testNothingThePageSaysIsSeeThrough() throws {
@@ -945,11 +946,58 @@ extension PhoneTests {
         XCTAssertEqual(rows.map(\.faded), [true, true, true, nil], "only what's still on its way")
         let rules = Dictionary(try Self.rules().map { ($0.selector, $0.body) }, uniquingKeysWith: { first, _ in first })
         XCTAssertEqual(rules[".mine .bubble.faded"]?.contains("var(--selected)) 55%, var(--page))"), true, "yours at 55%")
-        XCTAssertEqual(rules[".bubble.lit.faded"]?.contains("var(--light) 55%, transparent)"), true, "and anyone else's light at 55%")
+        XCTAssertEqual(rules[".bubble.faded"]?.contains("color: var(--secondary)"), true, "a kitten's in-flight prose uses secondary ink on black")
         let secondary = try XCTUnwrap(Self.colors()["secondary"])
         let yours = Opal.mix(0, Opal.selected, 0.55)
         XCTAssertGreaterThanOrEqual(Opal.contrast(secondary.on(yours), yours), 4.5, "secondary words on yours at 55%")
-        XCTAssertGreaterThanOrEqual(Opal.contrast(secondary.on(Opal.cardTop), Opal.cardTop), 4.5, "and on a lit bubble's black glass")
+        XCTAssertGreaterThanOrEqual(Opal.contrast(secondary.on(0), 0), 4.5, "and on pure black")
+    }
+
+    func testLiveWorkingThreadMessageCarriesWorkCatAndSafeSteps() throws {
+        var running = thread("a", of: steve)
+        running.status = .running
+        running.activeRunID = "r1"
+        running.lastRunID = "r1"
+        let secret = "secret-command --token=abc"
+        let run = RunWork(
+            id: "r1",
+            exchangeID: "r1",
+            startedAt: noon.addingTimeInterval(-120),
+            endedAt: nil,
+            movedAt: noon,
+            taken: [.read: 3, .search: 1, .edit: 2, .command: 1],
+            latest: RunWork.Latest(kind: .command, inARow: 1, since: noon.addingTimeInterval(-30), endedAt: nil),
+            checklist: [RunWork.ListedStep(secret, state: .underWay, since: noon.addingTimeInterval(-60))]
+        )
+        let activeBook = ChannelBook.build(
+            kittens: [steve], threads: [running],
+            transcripts: ["a": [Exchange(id: "r1", asker: .you, askedAt: noon.addingTimeInterval(-120), ask: "Fix it")]],
+            runs: ["a": [run]],
+            isReading: false, unreadable: 0, cantReachT3: false, now: noon
+        )
+        let threadView = PhoneView(PhonePlace(PhonePlace.key(.thread("a", in: .channel(.of(steve)))), in: activeBook), in: activeBook, now: noon)
+        let workingRow = try XCTUnwrap(threadView.rows.last { $0.kind == "message" })
+        XCTAssertNil(workingRow.text)
+        XCTAssertEqual(workingRow.cat, cat(.work, steve))
+        XCTAssertNotNil(workingRow.working)
+        XCTAssertEqual(workingRow.steps, ["1 command", "2 edits", "1 search", "Read 3 files"])
+        XCTAssertFalse((workingRow.steps ?? []).joined().contains(secret))
+
+        var done = running
+        done.status = .completed
+        done.activeRunID = nil
+        var finishedRun = run
+        finishedRun.endedAt = noon
+        let doneBook = ChannelBook.build(
+            kittens: [steve], threads: [done],
+            transcripts: ["a": [Exchange(id: "r1", asker: .you, askedAt: noon.addingTimeInterval(-120), ask: "Fix it", reply: "All fixed.", repliedAt: noon)]],
+            runs: ["a": [finishedRun]],
+            isReading: false, unreadable: 0, cantReachT3: false, now: noon
+        )
+        let doneView = PhoneView(PhonePlace(PhonePlace.key(.thread("a", in: .channel(.of(steve)))), in: doneBook), in: doneBook, now: noon)
+        let replyRow = try XCTUnwrap(doneView.rows.last { $0.kind == "message" })
+        XCTAssertEqual(replyRow.text, "All fixed.")
+        XCTAssertEqual(replyRow.steps, ["1 command", "2 edits", "1 search", "Read 3 files"])
     }
 
     func testEachPlaceSaysWhatItsKittenIsDoingAndACountTakesTheDotsPlace() throws {
@@ -990,11 +1038,12 @@ extension PhoneTests {
         XCTAssertEqual(rules[".group, .section span"]?.contains("uppercase"), false)
     }
 
-    func testAKittensMessageIsBlackGlassLitAlongItsEdgeWithBodyWords() throws {
+    func testAKittensMessageIsBareFullWidthProseAndYoursIsAQuietBubble() throws {
         let rules = try Self.ruleBodies()
-        XCTAssertEqual(rules[".card, .lit"]?.contains("linear-gradient(var(--card-top), var(--card-bottom))"), true, "black glass")
-        XCTAssertEqual(rules[".card::after, .lit::after"]?.contains("linear-gradient(transparent 58%"), true, "its rim brightening into its bottom edge")
-        XCTAssertEqual(rules[".bubble"]?.contains("color: var(--body)"), true, "with body words")
+        XCTAssertEqual(rules[".bubble"]?.contains("width: 100%; max-width: none; padding: 0; border-radius: 0; color: var(--body)"), true)
+        XCTAssertEqual(rules[".bubble"]?.contains("font-size: calc(16em / 17); line-height: calc(24 / 16)"), true)
+        XCTAssertEqual(rules[".mine .bubble"]?.contains("max-width: 85%; padding: 10px 14px; border-radius: 12px"), true)
+        XCTAssertEqual(rules["main.chat"]?.contains("gap: 20px"), true)
     }
 
     func testYourSquareHasAnEdgeOnThePhonesBlack() throws {

@@ -1,6 +1,14 @@
 enum PageRows {
     static let style = """
-        .replybar { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 2px; max-width: calc(100% - 12px); margin: 0 6px -4px; padding: 4px 8px; border-radius: 10px;
+        .steps { position: relative; display: inline-flex; align-items: center; gap: 8px; min-width: 0; min-height: 24px; max-width: 100%;
+          color: var(--secondary); font-size: calc(14em / 17); line-height: calc(20 / 14); text-align: left; }
+        .steps::after { content: ''; position: absolute; inset: -10px 0; }
+        .steps .phrase { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+        .steps .chevron { width: 12px; height: 12px; color: var(--secondary); flex: none; transition: transform var(--time-bar) var(--ease); }
+        .steps[aria-expanded="true"] .chevron { transform: rotate(90deg); }
+        .branch { margin: 2px 0 4px 9px; padding: 2px 0 2px 16px; border-left: 1px solid var(--border); display: flex; flex-direction: column; gap: 4px;
+          color: var(--secondary); font-size: calc(13em / 17); line-height: calc(18 / 13); font-variant-numeric: tabular-nums; }
+        .replybar { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 2px; max-width: 100%; margin: 2px 0 -4px; padding: 4px 0; border-radius: 10px;
           font-size: calc(13em / 17); white-space: nowrap; text-align: left; }
         .mine .replybar { align-items: flex-end; text-align: right; }
         .replybar .summary { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
@@ -9,10 +17,11 @@ enum PageRows {
         .replybar .waiting { color: var(--error-text); font-weight: 600; }
         .replybar .unread { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--violet); }
         .replybar span { color: var(--secondary); }
+        .replybar .workline { display: flex; align-items: center; gap: 6px; max-width: 100%; }
         .replybar .working { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
-        .replies { display: flex; align-items: center; gap: 10px; color: var(--secondary); font-size: calc(13em / 17); margin: 14px 4px 4px; }
+        .replies { display: flex; align-items: center; gap: 10px; color: var(--secondary); font-size: calc(13em / 17); margin: 4px 0; }
         .replies::after { content: ''; flex: 1; border-top: 1px solid var(--border); }
-        .new { display: flex; align-items: center; gap: 10px; color: var(--error-text); font-size: calc(13em / 17); font-weight: 600; margin: 14px 4px 4px; }
+        .new { display: flex; align-items: center; gap: 10px; color: var(--error-text); font-size: calc(13em / 17); font-weight: 600; margin: 4px 0; }
         .new::before { content: ''; flex: 1; height: 1px; background: var(--rim-line); }
         .digest.unread .over::before { content: ''; display: inline-block; width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--violet); }
         .digest .more { color: var(--lilac); font-size: calc(13em / 17); font-weight: 600; margin: 2px 0 0; }
@@ -56,6 +65,38 @@ enum PageRows {
           return new Date(at).toLocaleDateString([], { month: 'short', day: 'numeric' });
         }
 
+        function workCatKey(item) {
+          const base = item.cat || (view && view.cat) || 'sit/shades';
+          return base.replace(/^[^/]+/, 'work');
+        }
+
+        function stepsLine(item) {
+          const list = item.steps || [];
+          const phrase = item.working || words.workedSteps(list.length);
+          const art = item.working ? cat(workCatKey(item), 'step') : cat(item.cat || (view && view.cat) || 'sit/shades', 'step');
+          if (!list.length) {
+            const line = el('div', 'steps');
+            line.append(art, el('span', 'phrase', phrase));
+            return [line];
+          }
+          const id = item.id || phrase;
+          const open = openSteps.has(id);
+          const toggle = el('button', 'steps');
+          toggle.type = 'button';
+          toggle.setAttribute('aria-expanded', String(open));
+          toggle.append(art, el('span', 'phrase', phrase), chevron());
+          const branch = el('div', 'branch');
+          branch.hidden = !open;
+          for (const step of list) branch.append(el('span', null, step));
+          toggle.onclick = () => {
+            const next = branch.hidden;
+            branch.hidden = !next;
+            toggle.setAttribute('aria-expanded', String(next));
+            if (next) openSteps.add(id); else openSteps.delete(id);
+          };
+          return [toggle, branch];
+        }
+
         function replybar(item) {
           if (!item.replies && !item.working && !item.waiting) return null;
           const bar = el('button', 'replybar');
@@ -69,12 +110,16 @@ enum PageRows {
             if (item.lastReply) line.append(el('span', null, item.lastReply));
             bar.append(line);
           }
-          if (item.working) bar.append(el('span', 'working', item.working));
+          if (item.working) {
+            const line = el('span', 'workline');
+            line.append(cat(workCatKey(item), 'step'), el('span', 'working', item.working));
+            bar.append(line);
+          }
           bar.onclick = () => go(item.open, 'push');
           return bar;
         }
 
-        function row(item) {
+        function row(item, showSpeaker) {
           switch (item.kind) {
             case 'day': return el('div', 'day', item.text);
             case 'note': return el('p', 'note', item.text);
@@ -91,9 +136,9 @@ enum PageRows {
               node.onclick = () => act({ act: 'older', key }, true);
               return node;
             }
-            case 'message': return message(item);
+            case 'message': return message(item, showSpeaker);
             case 'parent': {
-              const node = message(item);
+              const node = message(item, showSpeaker);
               const bar = replybar(item);
               if (bar) node.append(bar);
               else node.append(button(words.openThread, () => go(item.open, 'push'), 'open'));

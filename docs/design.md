@@ -465,6 +465,7 @@ The page in your phone's browser is the same design at a phone's sizes, on the p
 - Everything you can press is 44 tall or has 44 to press. A row fills `raised` across the whole width the moment a finger lands.
 - Nothing has a hover look, and what waits for hover on the Mac is always shown.
 - Its tab bar and its header are the only glass, since they float over what scrolls.
+- A kitten's reply is bare full-width prose (16/24) with no bubble or card, 16 between blocks, 8-radius code blocks whose sideways scroll survives live updates, and an expandable steps line beside the running `work` cat when working or after tool use. Your messages sit right-aligned in a quiet bubble (at most 85%, 12 corner, 10×14 padding) with no avatar or time; centred time dividers show only on gaps of 30 minutes or more, speaker headers show only when multiple kittens speak, reactions open on long press (or via the keyboard `.react` control), new rows rise 8 px over 200 ms, and upward scroll pauses following or loads older posts near the top.
 - `prefers-reduced-motion` keeps the fades and drops the rest.
 
 ## Conventions
@@ -514,7 +515,7 @@ The window is being rebuilt to this page a piece at a time, and each piece looks
 
 - A menu and a pane don't move yet, a list's rows don't come in one by one, and a conversation's newest rows are there when you open it.
 - The sidebar is one list, a kitten's threads are in its channel, and a thread opens beside it.
-- Settings has its old layout, and the phone's messages, cards, sheets and box still have theirs.
+- Settings has its old layout, and the phone's cards, sheets and box still have theirs.
 
 A change that finishes one of these takes its line out.
 

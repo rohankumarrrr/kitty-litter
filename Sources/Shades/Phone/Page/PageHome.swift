@@ -4,7 +4,7 @@ enum PageHome {
         #intro[hidden] + #notify[hidden] + #rows { padding-top: calc(env(safe-area-inset-top, 0px) + var(--bar) + 20px); }
         #found { padding-top: calc(env(safe-area-inset-top, 0px) + 52px + 8px); }
         main.list.with-tabs { padding-bottom: calc(var(--tabs) + var(--foot) + 28px); }
-        main.chat { padding-left: calc(env(safe-area-inset-left, 0px) + var(--gutter)); padding-right: calc(env(safe-area-inset-right, 0px) + var(--gutter)); }
+        main.chat { display: flex; flex-direction: column; gap: 20px; padding-left: calc(env(safe-area-inset-left, 0px) + var(--gutter)); padding-right: calc(env(safe-area-inset-right, 0px) + var(--gutter)); }
         main.list .card { margin: 10px calc(env(safe-area-inset-right, 0px) + var(--gutter)) 10px calc(env(safe-area-inset-left, 0px) + var(--gutter)); }
         .group, .section span { color: var(--secondary); font-size: calc(12em / 17); line-height: calc(16 / 12); font-weight: 500; }
         .group { margin: 20px 0 4px; padding: 0 calc(env(safe-area-inset-right, 0px) + var(--gutter)) 0 calc(env(safe-area-inset-left, 0px) + var(--gutter)); }
