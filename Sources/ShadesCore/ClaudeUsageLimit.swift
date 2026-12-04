@@ -96,6 +96,7 @@ public struct ClaudeUsageLimit: Codable, Sendable, Hashable {
     public internal(set) var heldFromAuto: Set<String> = []
     public internal(set) var resumed: [String: Resumed] = [:]
     public internal(set) var waiting: [String: String] = [:]
+    public internal(set) var serverThreads: Set<String> = []
     var asked: Set<String> = []
     var checkedForSwitch: Set<String> = []
     var switchingToFallback: Set<String> = []
@@ -104,7 +105,7 @@ public struct ClaudeUsageLimit: Codable, Sendable, Hashable {
     var gettingAutoBack: Set<String> = []
     var resuming: Set<String> = []
 
-    private enum CodingKeys: String, CodingKey { case resetAt, moves, heldFromAuto, resumed, waiting }
+    private enum CodingKeys: String, CodingKey { case resetAt, moves, heldFromAuto, resumed, waiting, serverThreads }
 
     public init(resetAt: Date? = nil) {
         self.resetAt = resetAt
@@ -117,6 +118,7 @@ public struct ClaudeUsageLimit: Codable, Sendable, Hashable {
         heldFromAuto = try saved.decodeIfPresent(Set<String>.self, forKey: .heldFromAuto) ?? []
         resumed = try saved.decodeIfPresent([String: Resumed].self, forKey: .resumed) ?? [:]
         waiting = try saved.decodeIfPresent([String: String].self, forKey: .waiting) ?? [:]
+        serverThreads = try saved.decodeIfPresent(Set<String>.self, forKey: .serverThreads) ?? []
     }
 
     public var kept: ClaudeUsageLimit {
@@ -128,6 +130,9 @@ public struct ClaudeUsageLimit: Codable, Sendable, Hashable {
         kept.comingBack = []
         kept.gettingAutoBack = []
         kept.resuming = []
+        kept.serverThreads = serverThreads.filter {
+            moves[$0] != nil || heldFromAuto.contains($0) || waiting[$0] != nil || resumed[$0] != nil
+        }
         return kept
     }
 

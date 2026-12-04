@@ -289,12 +289,17 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
     private(set) var listsAsked = 0
     var neverGivesItsList = false
     private let neverListed = AsyncStream<Void>.makeStream()
+    var neverGivesItsSchedules = false
+    private let neverScheduled = AsyncStream<Void>.makeStream()
     @MainActor func allThreads() async -> [AgentThread]? {
         listsAsked += 1
         if neverGivesItsList { for await _ in neverListed.stream {} }
         return listed
     }
-    @MainActor func scheduledTasks() async -> [ScheduledTask]? { scheduled }
+    @MainActor func scheduledTasks() async -> [ScheduledTask]? {
+        if neverGivesItsSchedules { for await _ in neverScheduled.stream {} }
+        return scheduled
+    }
     @MainActor func exchanges(threadID: String) async -> [Exchange]? { unreadableTranscripts.contains(threadID) ? nil : said[threadID] ?? [] }
     var work: [String: [RunWork]] = [:]
     @MainActor func transcript(threadID: String) async -> ThreadTranscript? {
@@ -379,6 +384,7 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
     var refusesCarryOns = false
     var carryOnError: Error?
     var refusesSwitches = false
+    var switchErrorsToThrow = 0
     var modes: [String: RuntimeMode] = [:]
     private var _carriedOn: [CarryOn] = []
     private var _carryOnNotes: [String] = []
@@ -404,6 +410,10 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
 
     @MainActor func switchModel(of threadID: String, to usual: UsualModel, whileStillAt expected: ExpectedRun = .any) async throws -> Bool {
         lock.withLock { _switchesAsked += 1 }
+        if switchErrorsToThrow > 0 {
+            switchErrorsToThrow -= 1
+            throw URLError(.networkConnectionLost)
+        }
         if refusesSwitches { return false }
         if case .run(let expectedRun) = expected,
            let current = listed?.first(where: { $0.id == threadID }),

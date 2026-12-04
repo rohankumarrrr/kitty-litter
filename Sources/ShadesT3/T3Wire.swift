@@ -98,12 +98,21 @@ enum T3Wire {
         var isCompatible: Bool { orchestrationProtocolVersion == protocolVersion }
 
         // Outside the repo: T3 0.1.13 renamed Antigravity's effort option from thinking_level to thought_level.
-        var antigravityEffortOptionID: String {
-            Self.versionNumbers(serverVersion).lexicographicallyPrecedes([0, 1, 13]) ? "thinking_level" : "thought_level"
+        var antigravityEffortOptionID: String? {
+            guard let numbers = Self.versionNumbers(serverVersion) else { return nil }
+            return numbers.lexicographicallyPrecedes([0, 1, 13]) ? "thinking_level" : "thought_level"
         }
 
-        private static func versionNumbers(_ version: String) -> [Int] {
-            version.split(separator: ".").map { Int($0.prefix(while: \.isNumber)) ?? 0 }
+        private static func versionNumbers(_ version: String) -> [Int]? {
+            let parts = version.split(separator: ".")
+            guard !parts.isEmpty else { return nil }
+            var numbers: [Int] = []
+            for part in parts {
+                let digits = part.prefix(while: \.isNumber)
+                guard let number = Int(digits) else { return nil }
+                numbers.append(number)
+            }
+            return numbers
         }
     }
 
@@ -425,7 +434,7 @@ enum T3Wire {
         let messageId: String
         let text: String
         let attachments: [ImageAttachment]
-        let modelSelection: ModelSelection?
+        var modelSelection: ModelSelection?
         var deliveryIntent: String?
         var manualContinuationOfRunId: String?
         var dispatchMode = Mode()

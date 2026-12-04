@@ -229,7 +229,8 @@ final class AppController {
     var carryOns: [String: Task<Bool, Never>] = [:]
     var switches: [String: Task<Bool, Never>] = [:]
     var scheduledThreadIDs: Set<String> = []
-    var scheduledTasksLoadedAt: Date?
+    var scheduledTasksNextRefreshAt: Date?
+    var scheduledTasksHadServer = false
     var scheduledTasksSawServer = false
     var scheduledTasksTask: Task<Void, Never>?
     var autoReturns: [String: Task<Void, Never>] = [:]
@@ -283,6 +284,7 @@ final class AppController {
         self.stage = stage
         self.now = now
         launchedAt = now()
+        if !claudeLimit.serverThreads.isEmpty { backend.rememberOnServer(claudeLimit.serverThreads) }
         inbox.readYourThreads(settings.privateFolders != nil, from: launchedAt)
         channels = ChannelFeed(backend: dependencies.backend, kittens: dependencies.kittens, web: dependencies.webPicture)
         channels.onChange = { [weak self] in self?.channelsChanged($0) }

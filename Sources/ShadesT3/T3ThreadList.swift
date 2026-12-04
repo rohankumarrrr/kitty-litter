@@ -83,10 +83,10 @@ struct T3ThreadList {
     }
 
     func effortOptionID(for provider: String) -> String? {
-        for thread in threads.values where (thread.providerInstanceId ?? thread.modelSelection.instanceId) == provider {
-            if let id = thread.modelSelection.effortOption?.id { return id }
-        }
-        return nil
+        threads.values
+            .filter { ($0.providerInstanceId ?? $0.modelSelection.instanceId) == provider && $0.modelSelection.effortOption != nil }
+            .max { ($0.updatedAt, $0.id) < ($1.updatedAt, $1.id) }?
+            .modelSelection.effortOption?.id
     }
 
     var projects: [T3Project] {

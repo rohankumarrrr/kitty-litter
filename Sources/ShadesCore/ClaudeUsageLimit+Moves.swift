@@ -91,6 +91,7 @@ public extension ClaudeUsageLimit {
 
     mutating func wait(_ thread: AgentThread) {
         waiting[thread.id] = thread.lastRunID
+        if thread.machine == .server { serverThreads.insert(thread.id) }
     }
 
     mutating func stopWaiting(_ thread: AgentThread) {
@@ -116,6 +117,7 @@ public extension ClaudeUsageLimit {
         guard let run = thread.lastRunID else { return }
         moves[thread.id] = nil
         resumed[thread.id] = Resumed(after: run, startedAt: thread.lastRunStartedAt, lastMessageAt: thread.lastMessageAt)
+        if thread.machine == .server { serverThreads.insert(thread.id) }
     }
 
     mutating func wontResume(_ thread: AgentThread) {
@@ -150,6 +152,7 @@ public extension ClaudeUsageLimit {
         guard let run = thread.lastRunID else { return }
         waiting[thread.id] = nil
         resumed[thread.id] = nil
+        if thread.machine == .server { serverThreads.insert(thread.id) }
         let prior = moves[thread.id].flatMap { $0.after == nil && !$0.isBack ? $0 : nil }
         moves[thread.id] = Move(
             to: model,
@@ -162,10 +165,11 @@ public extension ClaudeUsageLimit {
         )
     }
 
-    mutating func willSwitch(_ id: String, to model: ModelChoice, insteadOf usual: ModelChoice, before run: String? = nil) {
+    mutating func willSwitch(_ id: String, to model: ModelChoice, insteadOf usual: ModelChoice, before run: String? = nil, on machine: Machine = .mac) {
         waiting[id] = nil
         resumed[id] = nil
         comingBack.remove(id)
+        if machine == .server { serverThreads.insert(id) }
         let lastRunThere = moves[id]?.lastRunThere
         moves[id] = Move(to: model, after: nil, insteadOf: usual, before: run, startedAt: nil, lastMessageAt: nil, lastRunThere: lastRunThere, awaitingFallback: true)
         switchingToFallback.insert(id)
@@ -240,13 +244,14 @@ public extension ClaudeUsageLimit {
         return taken
     }
 
-    mutating func didBringBack(_ move: Move, of id: String) {
+    mutating func didBringBack(_ move: Move, of id: String, lastRun: String? = nil) {
         guard moves[id]?.returning == true, moves[id]?.after == move.after, moves[id]?.awaitingFallback == true else { return }
         comingBack.remove(move.after ?? id)
-        if let lastRunThere = moves[id]?.lastRunThere {
+        let runThere = (lastRun != nil && lastRun != move.before ? lastRun : nil) ?? moves[id]?.lastRunThere
+        if let runThere {
             moves[id]?.awaitingFallback = false
             moves[id]?.isBack = true
-            moves[id]?.lastRunThere = lastRunThere
+            moves[id]?.lastRunThere = runThere
         } else {
             moves[id] = nil
         }

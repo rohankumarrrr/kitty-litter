@@ -354,12 +354,32 @@ final class BothMachinesTests: XCTestCase {
         let macTask = ScheduledTask(title: "Mac routine", projectID: "mac-steve", runsAtSetTime: false, threadID: "here")
         let serverTask = ScheduledTask(title: "Server routine", projectID: "server-steve", runsAtSetTime: false, threadID: "there")
         mac.scheduled = [macTask]
-        server.scheduled = [serverTask]
-        let combined = await both.scheduledTasks()
-        XCTAssertEqual(combined, [macTask, serverTask])
+        server.neverGivesItsSchedules = true
+        let withoutWaiting = await both.scheduledTasks()
+        XCTAssertEqual(withoutWaiting, [macTask])
+        XCTAssertFalse(both.hasServerScheduledTasks)
 
-        server.scheduled = nil
-        let onlyMac = await both.scheduledTasks()
-        XCTAssertEqual(onlyMac, [macTask])
+        let answering = FakeBackend()
+        answering.scheduled = [serverTask]
+        let together = BothMachines(mac: mac, server: answering)
+        _ = await together.scheduledTasks()
+        await until { together.hasServerScheduledTasks }
+        let combined = await together.scheduledTasks()
+        var taggedServerTask = serverTask
+        taggedServerTask.machine = .server
+        XCTAssertEqual(combined, [macTask, taggedServerTask])
+
+        answering.scheduled = nil
+        _ = await together.scheduledTasks()
+        let keptCached = await together.scheduledTasks()
+        XCTAssertEqual(keptCached, [macTask, taggedServerTask])
+    }
+
+    func testRememberOnServerRoutesCommandsBeforeAnyThreadListArrives() async throws {
+        both.rememberOnServer(["settled-on-server"])
+        let switched = try await both.switchModel(of: "settled-on-server", to: .model(.frontier))
+        XCTAssertTrue(switched)
+        XCTAssertEqual(server.switched["settled-on-server"], .model(.frontier))
+        XCTAssertNil(mac.switched["settled-on-server"])
     }
 }

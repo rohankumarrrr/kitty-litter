@@ -25,6 +25,8 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
     private var onServer: Set<String> = []
     private var everyThreadThere: [AgentThread] = []
     private var isAskingTheServer = false
+    private var scheduledTasksThere: [ScheduledTask]?
+    private var isAskingTheServerForSchedules = false
     private var pathsHere: [String: String] = [:]
     private var repositoriesThere: [String: String] = [:]
 
@@ -155,6 +157,18 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
     }
 
     func connect() async throws { try await mac.connect() }
+
+    func connect(for threadID: String) async throws {
+        try await onTheServer(threadID) { try await $0.connect() }
+    }
+
+    func rememberOnServer(_ threadIDs: Set<String>) {
+        lock.withLock { onServer.formUnion(threadIDs) }
+    }
+
+    var hasServerScheduledTasks: Bool {
+        lock.withLock { scheduledTasksThere != nil }
+    }
 
     func start(_ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> { mac.start(prompt) }
 
@@ -329,11 +343,33 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
     func addProject(atPath path: String, title: String) async throws -> String { try await mac.addProject(atPath: path, title: title) }
 
     func scheduledTasks() async -> [ScheduledTask]? {
-        let server = server
+        askTheServerForScheduledTasks()
         let here = await mac.scheduledTasks()
-        let there = await firstOf(seconds: Self.longestWaitForTheServersList) { await server.scheduledTasks() } ?? nil
+        let there = lock.withLock { scheduledTasksThere }
         guard here != nil || there != nil else { return nil }
         return (here ?? []) + (there ?? [])
+    }
+
+    private func askTheServerForScheduledTasks() {
+        let isFirst = lock.withLock { () -> Bool in
+            defer { isAskingTheServerForSchedules = true }
+            return !isAskingTheServerForSchedules
+        }
+        guard isFirst else { return }
+        Task { [weak self, server] in
+            let asked = await server.scheduledTasks()
+            guard let self else { return }
+            self.lock.withLock {
+                if let asked {
+                    self.scheduledTasksThere = asked.map {
+                        var task = $0
+                        task.machine = .server
+                        return task
+                    }
+                }
+                self.isAskingTheServerForSchedules = false
+            }
+        }
     }
 }
 

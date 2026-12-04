@@ -45,7 +45,7 @@ final class T3WireTests: XCTestCase {
         XCTAssertEqual(try optionID("0.1.13-beta.1"), "thought_level")
         XCTAssertEqual(try optionID("0.2.0"), "thought_level")
         XCTAssertEqual(try optionID("1.0.0"), "thought_level")
-        XCTAssertEqual(try optionID("dev"), "thinking_level")
+        XCTAssertNil(try optionID("dev"))
     }
 
     func testSelectedModelReadsEffortAndOptionID() throws {

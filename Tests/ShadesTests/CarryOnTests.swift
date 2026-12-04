@@ -821,10 +821,10 @@ final class CarryOnTests: XCTestCase {
         XCTAssertEqual(backend.carryOnNotes, [Prompts.carryOn(for: []), Prompts.carryOn(for: [])])
     }
 
-    func testAnUntraceableThreadLeavesClaudeWhenNoKittenOnItsMachineWaitsForClaudeAndClearsStaleWaiting() async {
+    func testAnUntraceableThreadLeavesClaudeOnlyWhenNoKittenWaitsForClaudeAndClearsStaleWaiting() async {
         let fallbackRules = Kitten(name: "Rules", role: "The system", covers: "the rules", folder: "/k/rules", seesScreen: false, usesInbox: true, usesFallback: true)
         kittens = [builder, fallbackRules]
-        backend.untraceable = ["lost"]
+        backend.untraceable = ["lost", "srv-lost"]
         let stopped = thread("lost", run: 1, .failed, stopped: true, in: "/k/builder")
         savedLimit.wait(stopped)
         controller = launch()
@@ -834,16 +834,13 @@ final class CarryOnTests: XCTestCase {
         XCTAssertEqual(backend.carriedOn.map(\.threadID), ["lost"])
         XCTAssertNil(savedLimit.waiting["lost"])
 
-        kittens = [builder, rules]
-        backend.untraceable = ["srv-lost"]
         let serverStopped = thread("srv-lost", run: 1, .failed, stopped: true, in: "/home/someone/brain", machine: .server)
         controller.threadsChanged([serverStopped])
         let serverCarried = await controller.carriesOn(after: serverStopped)
         XCTAssertTrue(serverCarried)
         XCTAssertEqual(backend.carriedOn.map(\.threadID), ["lost", "srv-lost"])
 
-        let serverRules = Kitten(name: "ServerRules", role: "The system", covers: "server rules", folder: "/k/srv-rules", seesScreen: false, runsOn: .server)
-        kittens = [builder, rules, serverRules]
+        kittens = [builder, rules]
         backend.untraceable = ["srv-waits"]
         let serverWaits = thread("srv-waits", run: 1, .failed, stopped: true, in: "/home/someone/brain", machine: .server)
         controller.threadsChanged([serverWaits])
@@ -952,5 +949,68 @@ final class CarryOnTests: XCTestCase {
         let decoded = try JSONDecoder().decode(ClaudeUsageLimit.self, from: Data(json.utf8))
         XCTAssertEqual(decoded.moves["t"]?.after, "run-1")
         XCTAssertEqual(decoded.moves["t"]?.awaitingFallback, false)
+        XCTAssertTrue(decoded.serverThreads.isEmpty)
+    }
+
+    func testScheduledSwitchRetriesAfterTransientError() async {
+        backend.scheduled = [ScheduledTask(title: "Routine", projectID: "p", runsAtSetTime: false, threadID: "sched")]
+        backend.switchErrorsToThrow = 1
+        let trigger = thread("trigger", run: 1, .failed, stopped: true, in: "/k/builder")
+        let sched = thread("sched", run: 1, .completed, on: .frontier, in: "/code/mine", mode: .auto)
+        controller.threadsChanged([trigger, sched])
+        await until { self.backend.switched["sched"] == .model(.fallback) }
+        XCTAssertEqual(backend.switchesAsked, 2)
+    }
+
+    func testRestartRemembersServerThreadsForBringBackBeforeServerListsThem() async {
+        let mac = FakeBackend()
+        let server = FakeBackend()
+        let both = BothMachines(mac: mac, server: server)
+        var limit = ClaudeUsageLimit(resetAt: resetAt)
+        limit.willSwitch("srv-settled", to: .fallback, insteadOf: .frontier, before: "r1", on: .server)
+        limit.didSwitch("srv-settled")
+        let restarted = AppController(
+            dependencies: AppDependencies(
+                backend: both,
+                context: FakeContext(log: Log()),
+                voice: FakeVoice(),
+                inserter: FakeInserter(),
+                keys: FakeKeys(),
+                settings: settings,
+                saveSettings: { _ in },
+                kittens: { self.kittens },
+                inbox: Inbox(since: .distantPast),
+                claudeLimit: limit.kept,
+                saveClaudeLimit: { self.savedLimit = $0 }
+            ),
+            stage: FakeStage(log: Log()),
+            now: { self.clock }
+        )
+        restarted.askT3AgainAfter = 0.01
+        clock = resetAt.addingTimeInterval(1)
+        restarted.threadsChanged([])
+        await until { server.switched["srv-settled"] == .model(.frontier) }
+        XCTAssertNil(mac.switched["srv-settled"])
+    }
+
+    func testDidBringBackPreservesFallbackRunLimitWhenWatchThreadsLagged() async {
+        backend.scheduled = [ScheduledTask(title: "Routine", projectID: "p", runsAtSetTime: false, threadID: "sched")]
+        let trigger = thread("trigger", run: 1, .failed, stopped: true, in: "/k/builder")
+        let sched = thread("sched", run: 1, .completed, on: .frontier, in: "/code/mine", mode: .auto)
+        controller.threadsChanged([trigger, sched])
+        await until { self.backend.switched["sched"] == .model(.fallback) }
+
+        var fallbackLimited = thread("sched", run: 2, .failed, on: .frontier, in: "/code/mine", mode: .auto)
+        fallbackLimited.stoppedByUsageLimit = true
+        fallbackLimited.usageLimitResetAt = resetAt.addingTimeInterval(7200)
+        backend.listed = [fallbackLimited]
+
+        clock = resetAt.addingTimeInterval(1)
+        controller.clearExpiredClaudeLimit()
+        await until { self.backend.switched["sched"] == .model(.frontier) }
+        await until { self.savedLimit.moves["sched"]?.awaitingFallback == false }
+
+        controller.threadsChanged([fallbackLimited])
+        XCTAssertFalse(savedLimit.isActive(at: clock), "Gemini's limit on run-2 must not re-trip Claude fallback")
     }
 }

@@ -424,8 +424,8 @@ extension AppController {
               thread.isLiveTest != hidesTestThreads, !thread.isDelegated
         else { return .leftAlone }
         var traced = await Self.trace(from: thread.id, backend: backend)
-        if traced == nil, thread.machine == .mac {
-            try await backend.connect()
+        if traced == nil {
+            try await backend.connect(for: thread.id)
             traced = await Self.trace(from: thread.id, backend: backend)
         }
         let origins = (traced ?? []) + [ThreadOrigin(title: thread.title, projectPath: thread.projectPath, startedBy: .unknown)]
@@ -433,7 +433,7 @@ extension AppController {
         let kittens = allKittens.filter { !Self.areClear(origins, of: [$0]) }
         guard !origins.contains(where: { inRouterFolder($0.projectPath) }) else { return .leftAlone }
         if kittens.contains(where: \.waitsForClaude) { return .waits }
-        if traced == nil, allKittens.contains(where: { $0.waitsForClaude && (thread.machine == .mac || $0.runsOn == thread.machine) }) {
+        if traced == nil, allKittens.contains(where: \.waitsForClaude) {
             return .waits
         }
         return .leaves(kittens)

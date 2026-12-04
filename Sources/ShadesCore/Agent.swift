@@ -433,6 +433,9 @@ public enum ExpectedRun: Sendable, Equatable {
 
 public protocol AgentBackend: AnyObject, Sendable {
     func connect() async throws
+    func connect(for threadID: String) async throws
+    func rememberOnServer(_ threadIDs: Set<String>)
+    var hasServerScheduledTasks: Bool { get }
     func start(_ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error>
     func followUp(threadID: String, _ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error>
     func forward(threadID: String, text: String, attachments: [AgentAttachment], behavior: FollowUpBehavior) -> AsyncThrowingStream<AgentReplyEvent, Error>
@@ -501,6 +504,9 @@ public protocol ServerBackend: AnyObject, Sendable {
 }
 
 public extension AgentBackend {
+    func connect(for threadID: String) async throws { try await connect() }
+    func rememberOnServer(_ threadIDs: Set<String>) {}
+    var hasServerScheduledTasks: Bool { true }
     func forward(threadID: String, text: String, attachments: [AgentAttachment], behavior: FollowUpBehavior) -> AsyncThrowingStream<AgentReplyEvent, Error> {
         AsyncThrowingStream { $0.finish() }
     }
