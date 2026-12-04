@@ -18,10 +18,12 @@ enum Motion {
         static let settle = Time(seconds: 0.15, curve: CAMediaTimingFunction(controlPoints: 0, 0, 0.2, 1), isThereForKeys: true)
         static let glow = Time(seconds: 0.15, curve: CAMediaTimingFunction(controlPoints: 0, 0, 0.2, 1), isThereForKeys: false)
         static let arrive = Time(seconds: 0.2, curve: house, isThereForKeys: false)
+        static let opening = Time(seconds: 0.24, curve: house, isThereForKeys: false)
         static let sidebar = Time(seconds: 0.2, curve: CAMediaTimingFunction(controlPoints: 0.77, 0, 0.175, 1), isThereForKeys: true)
         static let sheet = Time(seconds: 0.25, curve: CAMediaTimingFunction(controlPoints: 0.32, 0.72, 0, 1), isThereForKeys: true)
         static let pane = Time(seconds: 0.3, curve: house, isThereForKeys: true)
         static let slide = Time(seconds: 0.5, curve: nil, isThereForKeys: true)
+        static let glide = Time(seconds: 0.55, curve: house, isThereForKeys: false)
     }
 
     struct Change {
@@ -80,6 +82,19 @@ enum Motion {
             context.duration = time.seconds
             context.timingFunction = time.curve
             window.animator().alphaValue = alpha
+        }, completionHandler: { MainActor.assumeIsolated(done) })
+    }
+
+    static func scroll(_ clip: NSClipView, to y: CGFloat, _ time: Time, then done: @escaping () -> Void = {}) {
+        let target = NSPoint(x: 0, y: y)
+        guard !isReduced, !isThere(time), clip.window?.isVisible == true else {
+            clip.scroll(to: target)
+            return done()
+        }
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = time.seconds
+            context.timingFunction = time.curve
+            clip.animator().setBoundsOrigin(target)
         }, completionHandler: { MainActor.assumeIsolated(done) })
     }
 

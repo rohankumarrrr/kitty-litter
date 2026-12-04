@@ -60,6 +60,8 @@ final class ChannelPane: QuietView {
         didSet { newLine = items.indices.lazy.compactMap { index in if case .channel(.new(let count)) = self.items[index] { (index, count) } else { nil } }.first }
     }
     private(set) var newLine: (index: Int, count: Int)?
+    static let cachedConversationsLimit = 20
+
     var views: [ChannelRowView] = []
     var frames: [NSRect] = []
     var intro: ConversationIntroRow?
@@ -73,6 +75,23 @@ final class ChannelPane: QuietView {
     var dismissedFailures: Set<String> = []
     private var newFrom: [String: String] = [:]
     var jump: QuietButton?
+    var bottomFade: BottomFadeView?
+    var scrollBottomButton: ScrollToBottomButton?
+    var transcriptRail: TranscriptRail?
+    var railPreview: TranscriptRailPreview?
+    var cachedUserTurns: [(index: Int, turn: TranscriptRail.Turn)] = []
+    var skeletonView: OpeningSkeletonView?
+    var isFollowing = true
+    var isProgrammaticScroll = false
+    var lastScrollOffset: CGFloat = 0
+    var rawContentHeight: CGFloat = 0
+    var tailRoom: CGFloat = 0
+    var pendingSendSelection: Box?
+    var sentAnchorMessageID: String?
+    private(set) var visitedConversations: [Box] = []
+    private var awaitingFirstLoad = false
+    var reveals: [String: StreamingReveal] = [:]
+    private var revealTimer: Timer?
     var stackedSize = NSSize.zero
     var stackedFrames: [ObjectIdentifier: NSRect] = [:]
     var isPaging = false
@@ -84,6 +103,8 @@ final class ChannelPane: QuietView {
         self.role = role
         super.init(frame: .zero)
         scroll.documentView = document
+        scroll.onScrollWheel = { [weak self] in self?.handleScrollWheel($0) }
+        scroll.onScrollerDrag = { [weak self] in self?.handleScrollerDrag() }
         list.onFocus = { [weak self] in self?.listFocused($0) }
         list.onStep = { [weak self] in self?.step($0) }
         list.onSpace = { [weak self] in
@@ -131,15 +152,18 @@ final class ChannelPane: QuietView {
             case .newThread(let kitten):
                 let topic = "sent-\(UUID().uuidString)"
                 let typing = self.window?.firstResponder === self.composer.textView
+                self.noteUserSend()
                 self.onAction?(.startTopic(words, with: kitten, id: topic, files: files))
                 self.onOpen?(topic, nil, typing, nil)
             case .thread(let id, _, _):
                 let alsoSent = self.composer.alsoSends
                 self.composer.alsoSends = false
+                self.noteUserSend()
                 self.onAction?(.send(words, to: target, shownIn: self.book?.home(ofThread: id) ?? .shades, alsoSent: alsoSent, files: files, alternate: alternate))
                 self.updateComposer()
                 self.arrange(force: true)
             default:
+                self.noteUserSend()
                 self.onAction?(.send(words, to: target, shownIn: self.selection.channelID, files: files))
                 self.updateComposer()
                 self.arrange(force: true)
@@ -152,6 +176,19 @@ final class ChannelPane: QuietView {
         }
         scroll.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleSelectionChange), name: NSTextView.didChangeSelectionNotification, object: nil)
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil {
+            revealTimer?.invalidate()
+            revealTimer = nil
+        }
     }
 
     @available(*, unavailable)
@@ -161,6 +198,11 @@ final class ChannelPane: QuietView {
         super.layout()
         arrange()
         showJump()
+    }
+
+    func noteUserSend() {
+        pendingSendSelection = shows(selection)
+        isFollowing = true
     }
 
     override func cancelOperation(_ sender: Any?) {
@@ -242,20 +284,29 @@ final class ChannelPane: QuietView {
         scroll.frame = NSRect(x: 0, y: ChannelHeader.height, width: bounds.width, height: max(bounds.height - ChannelHeader.height - box - bar, 0))
         linkBar.frame = NSRect(x: 0, y: bounds.height - box - bar, width: bounds.width, height: bar)
         composer.frame = NSRect(x: 0, y: bounds.height - box, width: bounds.width, height: box)
+        skeletonView?.frame = scroll.frame
         lightbox?.frame = bounds
         if force { composer.needsLayout = true }
-        guard stackedSize != scroll.contentSize else { return }
-        let wasAtBottom = isNearBottom
+        guard stackedSize != scroll.contentSize else {
+            updateScrollToBottom()
+            updateTranscriptRail()
+            return
+        }
+        let shouldFollow = followsLatest && isFollowing && (isNearBottom || sentAnchorMessageID != nil)
         let anchors = inSight.filter { $0.above <= 0 }.reversed() + inSight
         stack()
-        if wasAtBottom, followsLatest { scrollToBottom() } else { keep(anchors) }
+        if shouldFollow { scrollToBottom() } else { keep(anchors) }
         attach()
+        updateScrollToBottom()
+        updateTranscriptRail()
     }
 
     func show(_ selection: ChannelSelection, in book: ChannelBook, isNewSelection: Bool) {
         isShowing = true
         defer { isShowing = false }
         let isNewSelection = isNewSelection || shows(selection) != shows(self.selection)
+        let selectionKey = shows(selection)
+        let wasCached = isConversationCached(selectionKey)
         if let thread = selection.thread, thread == replyingTo?.threadID {} else { replyingTo = nil }
         parts.answers = parts.answers.filter { id, _ in book.waiting.questions.contains { $0.id == id } }
         parts.picked = parts.picked.filter { id, _ in book.waiting.questions.contains { $0.id == id } }
@@ -269,6 +320,12 @@ final class ChannelPane: QuietView {
         if isNewSelection {
             linkBar.show(nil)
             dismissLightbox()
+            isFollowing = true
+            sentAnchorMessageID = nil
+            tailRoom = 0
+            if pendingSendSelection != selectionKey { pendingSendSelection = nil }
+            clearStreamingReveals()
+            awaitingFirstLoad = false
         }
         updateComposer(keepingDraft: !isNewBox, typedFor: restored)
         arrange()
@@ -286,6 +343,10 @@ final class ChannelPane: QuietView {
         let pullsChanged = book.pulls != pulls
         pulls = book.pulls
         let nextItems = paneRows(from: rows, in: book)
+        let isReadingPlaceholder = followsLatest && book.isReading && (nextItems.isEmpty || (nextItems.count == 1 && nextItems[0] == .channel(.note(CatWords.readingMessages))))
+        let showSkeleton = isReadingPlaceholder && !wasCached
+        if showSkeleton { awaitingFirstLoad = true }
+        updateOpeningSkeleton(shown: showSkeleton)
         if pullsChanged, !isNewSelection, nextItems == items {
             shown = rows
             return restyle()
@@ -293,13 +354,16 @@ final class ChannelPane: QuietView {
         guard isNewSelection || nextItems != items else {
             shown = rows
             fadeSeenNewLine(in: book)
+            updateScrollToBottom()
+            updateTranscriptRail()
             return
         }
 
-        let wasAtBottom = isNearBottom
+        let shouldFollow = followsLatest && isFollowing && (isNearBottom || sentAnchorMessageID != nil)
+        let wasReadingPlaceholder = items.isEmpty || (items.count == 1 && items[0] == .channel(.note(CatWords.readingMessages)))
         let had = isNewSelection ? nil : Set(items.compactMap(\.messageID))
         let anchors = isNewSelection ? [] : inSight
-        let start = followsLatest ? (isNewSelection || wasAtBottom ? max(nextItems.count - firstPage, 0) : refreshedStart(in: nextItems)) : 0
+        let start = followsLatest ? (isNewSelection || shouldFollow ? max(nextItems.count - firstPage, 0) : refreshedStart(in: nextItems)) : 0
         var old: [(row: PaneRow, view: ChannelRowView?)] = isNewSelection ? [] : zip(items[first...], views).map { ($0, $1) }
         var cursor = nextItems.indices.contains(start) ? old.firstIndex { $0.row == nextItems[start] } ?? 0 : 0
         let previous = views
@@ -318,17 +382,42 @@ final class ChannelPane: QuietView {
         first = start
         shown = rows
         items = nextItems
+        rebuildUserTurns()
         updateConversationRows(in: book)
         updateIntro(in: book)
+        syncStreamingReveals(isNewSelection: isNewSelection)
         if words.count > Self.wordsKept {
             let showing = Set(nextItems.compactMap(\.messageID))
             words = words.filter { showing.contains($0.key) }
         }
+        if let anchorID = sentAnchorMessageID,
+           !views.contains(where: { ($0 as? MessageRowView)?.message.id == anchorID }),
+           let oldAnchor = replaced.compactMap({ $0 as? MessageRowView }).first(where: { $0.message.id == anchorID }),
+           let heir = views.last(where: { ($0 as? MessageRowView).map { $0.message.speaker == oldAnchor.message.speaker && $0.message.text == oldAnchor.message.text } == true }) as? MessageRowView {
+            sentAnchorMessageID = heir.message.id
+        }
         stack()
 
+        var sentGlideID: String?
+        if !isNewSelection, followsLatest, pendingSendSelection == selectionKey, let had {
+            if let newUserRow = views.reversed().compactMap({ $0 as? MessageRowView }).first(where: { $0.isYours && !had.contains($0.message.id) }) {
+                pendingSendSelection = nil
+                if rawContentHeight > visibleHeight {
+                    sentAnchorMessageID = newUserRow.message.id
+                    sentGlideID = newUserRow.message.id
+                    stack()
+                }
+            }
+        }
+
         if isNewSelection {
+            isProgrammaticScroll = true
             scrollOffset = followsLatest ? bottomOffset : 0
-        } else if wasAtBottom, followsLatest {
+            isProgrammaticScroll = false
+            lastScrollOffset = scrollOffset
+        } else if let sentGlideID {
+            glideToSentAnchor(sentGlideID)
+        } else if shouldFollow, followsLatest {
             scrollToBottom()
         } else if followsLatest, !anchors.isEmpty {
             keep(anchors)
@@ -336,7 +425,20 @@ final class ChannelPane: QuietView {
         attach()
         pageIfNeeded()
         if pullsChanged, !isNewSelection { restyle() }
-        if wasAtBottom, followsLatest, let had { arrive(after: had) }
+
+        let arrivedFirstContent = !isReadingPlaceholder && !nextItems.isEmpty && awaitingFirstLoad
+        if !isReadingPlaceholder && !nextItems.isEmpty {
+            awaitingFirstLoad = false
+            recordVisited(selectionKey)
+        }
+
+        if arrivedFirstContent && followsLatest && !wasCached && !Motion.isReduced {
+            let seen = scroll.contentView.bounds
+            let visible = zip(views, frames).filter { $0.0.superview === document && $0.1.intersects(seen) }.map(\.0)
+            Motion.openList(visible)
+        } else if !wasReadingPlaceholder, shouldFollow, followsLatest, let had, sentGlideID == nil {
+            arrive(after: had)
+        }
         for (message, flight) in arriving {
             let heir = views.last { view in (view as? MessageRowView).map { $0.message.speaker == message.speaker && $0.message.text == message.text } == true }
             if let heir { Motion.carry(flight, on: heir) }
@@ -344,6 +446,109 @@ final class ChannelPane: QuietView {
         fadeSeenNewLine(in: book)
         keepCurrent()
         showJump()
+        updateScrollToBottom()
+        updateTranscriptRail()
+    }
+
+    func isConversationCached(_ key: Box?) -> Bool {
+        guard let key else { return false }
+        return visitedConversations.contains(key)
+    }
+
+    private func recordVisited(_ key: Box?) {
+        guard let key else { return }
+        visitedConversations.removeAll { $0 == key }
+        visitedConversations.append(key)
+        if visitedConversations.count > Self.cachedConversationsLimit {
+            visitedConversations.removeFirst(visitedConversations.count - Self.cachedConversationsLimit)
+        }
+    }
+
+    private func updateOpeningSkeleton(shown: Bool) {
+        guard shown else {
+            skeletonView?.removeFromSuperview()
+            skeletonView = nil
+            return
+        }
+        if let skeletonView {
+            skeletonView.frame = scroll.frame
+            return
+        }
+        let view = OpeningSkeletonView(frame: scroll.frame)
+        addSubview(view, positioned: .above, relativeTo: scroll)
+        skeletonView = view
+    }
+
+    private func syncStreamingReveals(isNewSelection: Bool) {
+        let currentNow = now()
+        var activeIDs: Set<String> = []
+        for row in shownMessageRows where !row.isYours {
+            guard let fullText = row.message.text else { continue }
+            let id = row.message.id
+            if row.message.isStillGoing {
+                activeIDs.insert(id)
+                if let reveal = reveals[id] {
+                    reveal.append(fullText: fullText, finished: false, now: currentNow)
+                } else {
+                    reveals[id] = StreamingReveal(initialText: fullText, isHistory: isNewSelection, now: currentNow)
+                }
+                if let reveal = reveals[id], !reveal.isCaughtUp {
+                    row.updateStreamedText(reveal.shownText, pulls: pulls)
+                }
+            } else if let reveal = reveals[id] {
+                reveal.append(fullText: fullText, finished: true, now: currentNow)
+                if reveal.isCaughtUp {
+                    reveals.removeValue(forKey: id)
+                } else {
+                    activeIDs.insert(id)
+                    row.updateStreamedText(reveal.shownText, pulls: pulls)
+                }
+            }
+        }
+        reveals = reveals.filter { activeIDs.contains($0.key) }
+        updateRevealTimer()
+    }
+
+    func tickStreamingReveals() {
+        let currentNow = now()
+        var changed = false
+        for (id, reveal) in reveals {
+            guard reveal.tick(now: currentNow) else { continue }
+            changed = true
+            if let row = shownMessageRows.first(where: { $0.message.id == id }) {
+                row.updateStreamedText(reveal.shownText, pulls: pulls)
+            }
+        }
+        reveals = reveals.filter { !$0.value.isFinished || !$0.value.isCaughtUp }
+        if changed {
+            let shouldFollow = followsLatest && isFollowing && (isNearBottom || sentAnchorMessageID != nil)
+            let anchors = inSight
+            stack()
+            if shouldFollow { scrollToBottom() } else if !anchors.isEmpty { keep(anchors) }
+            attach()
+            updateScrollToBottom()
+            updateTranscriptRail()
+        }
+        updateRevealTimer()
+    }
+
+    private func updateRevealTimer() {
+        let needsTimer = !Motion.isReduced && reveals.values.contains { !$0.isCaughtUp }
+        guard needsTimer else {
+            revealTimer?.invalidate()
+            revealTimer = nil
+            return
+        }
+        guard revealTimer == nil else { return }
+        revealTimer = Timer.scheduledTimer(withTimeInterval: StreamingReveal.fallbackInterval / 3, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tickStreamingReveals() }
+        }
+    }
+
+    private func clearStreamingReveals() {
+        reveals.removeAll()
+        revealTimer?.invalidate()
+        revealTimer = nil
     }
 
     func fadeSeenNewLine(in book: ChannelBook) {
@@ -395,6 +600,14 @@ final class ChannelPane: QuietView {
         header.needsDisplay = true
         jump?.removeFromSuperview()
         jump = nil
+        bottomFade?.removeFromSuperview()
+        bottomFade = nil
+        scrollBottomButton?.removeFromSuperview()
+        scrollBottomButton = nil
+        transcriptRail?.removeFromSuperview()
+        transcriptRail = nil
+        railPreview?.removeFromSuperview()
+        railPreview = nil
         intro?.removeFromSuperview()
         intro = nil
         introFrame = .zero
@@ -404,8 +617,11 @@ final class ChannelPane: QuietView {
             frames = []
             shown = []
             items = []
+            cachedUserTurns = []
             first = 0
             showJump()
+            updateScrollToBottom()
+            updateTranscriptRail()
             return
         }
         guard let book else { return }
@@ -419,6 +635,8 @@ final class ChannelPane: QuietView {
         attach()
         keepCurrent()
         showJump()
+        updateScrollToBottom()
+        updateTranscriptRail()
     }
 
     func refreshTimes() {

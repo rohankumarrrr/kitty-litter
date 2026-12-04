@@ -140,6 +140,13 @@ final class MessageRowView: ChannelRowView {
 
     func pressShowMore() { onShowMore?() }
 
+    func updateStreamedText(_ text: String, pulls: [String: String]) {
+        guard let words else { return }
+        words.restyle(ChannelMarkdown.attributed(text, as: look.isYou ? .said : .reply, color: MessagesInk.text, pulls: pulls))
+        fitted = nil
+        needsDisplay = true
+    }
+
     private var time: String { message.isSending ? CatWords.sending : message.at.formatted(date: .omitted, time: .shortened) }
 
     private var keepsToolbarVisible: Bool {

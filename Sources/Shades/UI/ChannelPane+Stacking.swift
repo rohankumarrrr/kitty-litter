@@ -23,8 +23,8 @@ extension ChannelPane {
             kept[ObjectIdentifier(view)].flatMap { $0.intersects(seen) ? nil : $0.height } ?? view.fit(width: width)
         }
         let introRoom = introHeight > 0 ? introHeight + Opal.Space.small : 0
-        let total = introRoom + heights.reduce(0, +) + topPad + bottomPad
-        var y = isLoneNote && intro == nil ? max((clipHeight - total) / 2, 0) : topPad
+        let rawTotal = introRoom + heights.reduce(0, +) + topPad + bottomPad
+        var y = isLoneNote && intro == nil ? max((clipHeight - rawTotal) / 2, 0) : topPad
         if let intro, introHeight > 0 {
             introFrame = NSRect(x: 0, y: y, width: width, height: introHeight)
             if intro.superview === document, intro.frame != introFrame { intro.frame = introFrame }
@@ -40,7 +40,21 @@ extension ChannelPane {
         for (view, frame) in zip(views, frames) where view.superview === document && view.frame != frame {
             view.frame = frame
         }
-        document.frame = NSRect(x: 0, y: 0, width: width, height: max(total, clipHeight))
+        if let anchorID = sentAnchorMessageID,
+           followsLatest,
+           rawTotal > clipHeight,
+           let index = views.firstIndex(where: { ($0 as? MessageRowView)?.message.id == anchorID }),
+           frames.indices.contains(index) {
+            let belowAnchor = rawTotal - frames[index].minY
+            let needed = max(clipHeight - belowAnchor - Self.peekAboveSend, 0)
+            tailRoom = needed
+            if needed <= 0 { sentAnchorMessageID = nil }
+        } else {
+            tailRoom = 0
+            if rawTotal <= clipHeight { sentAnchorMessageID = nil }
+        }
+        rawContentHeight = rawTotal
+        document.frame = NSRect(x: 0, y: 0, width: width, height: max(rawTotal + tailRoom, clipHeight))
     }
 
     func attach() {

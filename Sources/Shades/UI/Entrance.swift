@@ -13,6 +13,7 @@ extension Motion {
         static let dialog = Entrance(time: .settle, scale: 0.98)
         static let arriving = Entrance(time: .arrive, below: 8)
         static let listed = Entrance(time: .arrive, below: 6)
+        static let opening = Entrance(time: .opening, below: 6)
         static let popping = Entrance(time: .arrive, scale: 0.95, below: 8, slidesAway: true)
         static let sheet = Entrance(time: .sheet, beside: 40, slidesAway: true)
         static func menu(from pivot: NSPoint, opensUp: Bool = false) -> Entrance {
@@ -76,6 +77,13 @@ extension Motion {
     static func list(_ views: [NSView], apart: TimeInterval = 0.04, atMost most: Int = 12) {
         for (index, view) in views.enumerated() {
             show(view, .listed, after: isReduced ? 0 : apart * Double(min(index, most)))
+        }
+    }
+
+    static func openList(_ views: [NSView], apart: TimeInterval = 0.03, atMost most: Int = 8) {
+        guard !isReduced else { return }
+        for (index, view) in views.suffix(most).enumerated() {
+            show(view, .opening, after: apart * Double(index))
         }
     }
 
