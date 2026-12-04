@@ -3,7 +3,7 @@ import ShadesCore
 
 final class ChannelHeader: QuietView {
     static let height: CGFloat = 56
-    private static let tileSide: CGFloat = 30
+    private static let tileSide: CGFloat = 32
 
     var onIssues: (() -> Void)?
     var onClose: (() -> Void)?
@@ -105,7 +105,7 @@ final class ChannelHeader: QuietView {
 
     private func setButtons(_ right: [Action]) {
         buttons.forEach { $0.removeFromSuperview() }
-        var edge = bounds.width - ChannelRowView.margin + 6
+        var edge = bounds.width - ChannelRowView.margin + Opal.Space.snug
         buttons = right.reversed().map { action in
             let button = action.symbol.map { MessageToolbar.button(action.title, symbol: $0, onPress: action.run) } ?? QuietButton(action.title, style: .text, onPress: action.run)
             edge -= button.frame.width
@@ -130,32 +130,23 @@ final class ChannelHeader: QuietView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        var left = windowButtonsEnd.map { max($0 + 14, ChannelRowView.margin) } ?? ChannelRowView.margin
+        var left = windowButtonsEnd.map { max($0 + Opal.Space.medium, ChannelRowView.margin) } ?? ChannelRowView.margin
         if let cat {
             let tile = NSRect(x: left, y: ((Self.height - Self.tileSide) / 2).rounded(), width: Self.tileSide, height: Self.tileSide)
             Opal.tile(in: tile, light: cat.jacket.map(Opal.Light.of) ?? .shades)
-            CatStamp.draw(CatPose(frame: .sit), jacket: cat.jacket, in: tile.insetBy(dx: 3, dy: 3), on: self)
-            left = tile.maxX + 10
+            CatStamp.draw(CatPose(frame: .sit), jacket: cat.jacket, in: tile.insetBy(dx: Opal.Space.tight, dy: Opal.Space.tight), on: self)
+            left = tile.maxX + Opal.Space.cozy
         }
 
-        let truncating = NSMutableParagraphStyle()
-        truncating.lineBreakMode = .byTruncatingTail
-        let room = max((buttons.first?.frame.minX ?? bounds.width - ChannelRowView.margin) - left - 8, 0)
-        let name = NSAttributedString(string: title, attributes: [
-            .font: MessagesInk.font(ofSize: MessagesInk.toolbarTitle, weight: .semibold),
-            .foregroundColor: MessagesInk.strong,
-            .paragraphStyle: truncating,
-        ])
-        let line = subtitle.flatMap { $0.isEmpty ? nil : NSAttributedString(string: $0, attributes: [
-            .font: MessagesInk.font(ofSize: MessagesInk.meta),
-            .foregroundColor: MessagesInk.soft,
-            .paragraphStyle: truncating,
-        ]) }
-        let nameHeight = ceil(name.size().height)
-        let lineHeight = line.map { ceil($0.size().height) + 1 } ?? 0
-        let top = ((bounds.height - nameHeight - lineHeight) / 2).rounded()
-        name.draw(in: NSRect(x: left, y: top, width: room, height: nameHeight))
-        line?.draw(in: NSRect(x: left, y: top + nameHeight + 1, width: room, height: lineHeight))
+        let room = max((buttons.first?.frame.minX ?? bounds.width - ChannelRowView.margin) - left - Opal.Space.small, 0)
+        let line = subtitle.flatMap { $0.isEmpty ? nil : $0 }
+        let top = ((bounds.height - TypeRole.title.line - (line == nil ? 0 : TypeRole.caption.line)) / 2).rounded()
+        TypeRole.title.words(title, MessagesInk.strong, cut: .byTruncatingTail)
+            .draw(in: NSRect(x: left, y: top, width: room, height: TypeRole.title.line))
+        if let line {
+            TypeRole.caption.words(line, MessagesInk.soft, cut: .byTruncatingTail)
+                .draw(in: NSRect(x: left, y: top + TypeRole.title.line, width: room, height: TypeRole.caption.line))
+        }
 
         MessagesInk.line.setFill()
         NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1).fill()

@@ -10,8 +10,8 @@ extension RegionLook {
             pillFill: Ink.hex(Opal.raised).withAlphaComponent(0.94),
             pillEdge: Ink.hex(Opal.white).withAlphaComponent(0.08),
             pillWords: MessagesInk.strong,
-            hintFont: MessagesInk.font(ofSize: MessagesInk.body, weight: .medium),
-            sizeFont: MessagesInk.font(ofSize: MessagesInk.meta, weight: .medium, tabular: true)
+            hintFont: TypeRole.name.font,
+            sizeFont: TypeRole.count.font
         )
     }
 }

@@ -2,35 +2,33 @@ import AppKit
 
 class BalloonView: NSView {
     enum Look: Equatable {
-        case glass
+        case floating
         case card(Opal.Light)
     }
 
-    var look = Look.glass { didSet { if look != oldValue { needsDisplay = true } } }
+    var look = Look.floating { didSet { if look != oldValue { needsDisplay = true } } }
     var tailX: CGFloat? { didSet { needsDisplay = true } }
     var tailOnTop = false { didSet { needsDisplay = true } }
 
-    static let radius = Opal.Corner.popover
     private static let step: CGFloat = 4
-    private var radius: CGFloat { look == .glass ? Self.radius : Opal.Corner.floatingCard }
 
     var body: NSRect {
         var rect = bounds
         rect.size.height -= BubbleLayout.tailHeight
         if !tailOnTop { rect.origin.y += BubbleLayout.tailHeight }
-        return rect.insetBy(dx: 0.5, dy: 0.5)
+        return rect.insetBy(dx: Opal.line / 2, dy: Opal.line / 2)
     }
 
     override func draw(_ dirtyRect: NSRect) {
         switch look {
-        case .glass: Opal.glass(outline())
-        case .card(let light): Opal.card(in: body, radius: radius, light: light, shape: outline())
+        case .floating: Opal.floating(outline())
+        case .card(let light): Opal.card(in: body, light: light, shape: outline())
         }
     }
 
     private func outline() -> NSBezierPath {
         let rect = body
-        let r = radius
+        let r = Opal.Corner.card.rawValue
         let step = Self.step
         let path = NSBezierPath()
         let tail = tailX.map { min(max($0, rect.minX + r + step), rect.maxX - r - step) }

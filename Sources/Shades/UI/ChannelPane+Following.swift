@@ -46,16 +46,11 @@ extension ChannelPane {
         if jump?.accessibilityLabel() != title {
             jump?.removeFromSuperview()
             let button = QuietButton(title, style: .filled) { [weak self] in self?.jumpToNew() }
-            let shadow = NSShadow()
-            shadow.shadowColor = Ink.hex(Opal.black).withAlphaComponent(Opal.shadowAlpha)
-            shadow.shadowBlurRadius = 6
-            shadow.shadowOffset = NSSize(width: 0, height: -1)
-            button.wantsLayer = true
-            button.shadow = shadow
+            Opal.Lift.menu.raise(button)
             addSubview(button, positioned: .above, relativeTo: scroll)
             jump = button
         }
-        jump?.frame.origin = NSPoint(x: ((bounds.width - (jump?.frame.width ?? 0)) / 2).rounded(), y: ChannelHeader.height + 8)
+        jump?.frame.origin = NSPoint(x: ((bounds.width - (jump?.frame.width ?? 0)) / 2).rounded(), y: ChannelHeader.height + Opal.Space.small)
     }
 
     func jumpToNew() {

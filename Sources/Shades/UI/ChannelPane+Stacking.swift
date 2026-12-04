@@ -1,8 +1,8 @@
 import AppKit
 
 extension ChannelPane {
-    static let topPad: CGFloat = 6
-    private static let bottomPad: CGFloat = 14
+    static let topPad = Opal.Space.small
+    private static let bottomPad = Opal.Space.large
     private static let overscan: CGFloat = 600
 
     func refreshedStart(in rows: [ChannelRow]) -> Int {

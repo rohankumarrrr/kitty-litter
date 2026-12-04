@@ -3,14 +3,16 @@ import ShadesContext
 import ShadesCore
 
 final class ChannelComposer: QuietView, NSTextViewDelegate {
-    private static let pad: CGFloat = 12
+    private static let pad = Opal.Space.medium
     private static let maxLines: CGFloat = 5
-    private static let labelHeight: CGFloat = 22
-    private static let fieldPad: CGFloat = 8
+    private static var labelHeight: CGFloat { TypeRole.caption.line + Opal.Space.snug }
+    private static let fieldPad = Opal.Space.small
+    private static let chipGap = Opal.Space.small
     private static let checkboxHeight: CGFloat = 24
     private static let fileHeight: CGFloat = 52
     private static let chipWidth: CGFloat = 220
     private static let narrowestChip: CGFloat = 130
+    private static let role = TypeRole.said
 
     var onSend: ((String, MessageTarget, [Drop], Bool) -> Void)?
     var onAttach: ((NSView) -> Void)?
@@ -34,8 +36,6 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        label.font = MessagesInk.font(ofSize: MessagesInk.meta)
-        label.lineBreakMode = .byTruncatingTail
         label.isSelectable = false
         addSubview(label)
 
@@ -43,7 +43,6 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
         textView.isRichText = false
         textView.allowsUndo = true
         textView.drawsBackground = false
-        textView.font = MessagesInk.font(ofSize: MessagesInk.title)
         textView.insertionPointColor = MessagesInk.link
         textView.textContainerInset = .zero
         textView.textContainer?.lineFragmentPadding = 0
@@ -121,10 +120,8 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
     }
 
     func restyle() {
-        label.textColor = MessagesInk.soft
-        label.font = MessagesInk.font(ofSize: MessagesInk.meta)
-        textView.textColor = MessagesInk.text
-        textView.font = MessagesInk.font(ofSize: MessagesInk.title)
+        showWhereWordsGo()
+        textView.set(Self.role, MessagesInk.text)
         alsoSend.needsDisplay = true
         mic.needsDisplay = true
         needsDisplay = true
@@ -156,7 +153,8 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
     }
 
     private func showWhereWordsGo() {
-        label.stringValue = MessageTarget.mentioned(in: textView.string, among: mentionable).map(CatWords.mentioning) ?? standardLabel
+        let words = MessageTarget.mentioned(in: textView.string, among: mentionable).map(CatWords.mentioning) ?? standardLabel
+        label.attributedStringValue = TypeRole.caption.words(words, MessagesInk.soft, cut: .byTruncatingTail)
     }
 
     var height: CGFloat {
@@ -165,28 +163,26 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
     }
 
     private var chipsPerRow: Int {
-        max(Int((bounds.width - ChannelRowView.margin * 2 + 8) / (Self.narrowestChip + 8)), 1)
+        max(Int((bounds.width - ChannelRowView.margin * 2 + Self.chipGap) / (Self.narrowestChip + Self.chipGap)), 1)
     }
 
     private var chipSize: CGFloat {
         let columns = CGFloat(min(chipsPerRow, max(chips.count, 1)))
-        return min(Self.chipWidth, (bounds.width - ChannelRowView.margin * 2 - 8 * (columns - 1)) / columns)
+        return min(Self.chipWidth, (bounds.width - ChannelRowView.margin * 2 - Self.chipGap * (columns - 1)) / columns)
     }
 
     private var filesHeight: CGFloat {
         chips.isEmpty ? 0 : CGFloat((chips.count + chipsPerRow - 1) / chipsPerRow) * Self.fileHeight
     }
 
-    private var textLine: CGFloat {
-        ceil(NSLayoutManager().defaultLineHeight(for: textView.font ?? MessagesInk.font(ofSize: MessagesInk.title)))
-    }
+    private var textLine: CGFloat { ceil(Self.role.line) }
 
     private var textHeight: CGFloat {
         let line = textLine
         guard let manager = textView.layoutManager, let container = textView.textContainer else { return line }
         manager.ensureLayout(for: container)
         let used = ceil(manager.usedRect(for: container).height)
-        return min(max(line, used), line * Self.maxLines)
+        return min(max(line, used), ceil(Self.role.line * Self.maxLines))
     }
 
     private var field: NSRect {
@@ -196,22 +192,22 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
     override func layout() {
         super.layout()
         let inner = bounds.width - ChannelRowView.margin * 2
-        label.frame = NSRect(x: ChannelRowView.margin - 2, y: Self.pad + 2, width: inner, height: 16)
+        label.frame = NSRect(x: ChannelRowView.margin - NSTextField.sidePad, y: Self.pad, width: inner, height: TypeRole.caption.line)
         for (index, chip) in chips.enumerated() {
             let column = index % chipsPerRow, row = index / chipsPerRow
-            chip.frame = NSRect(x: ChannelRowView.margin + CGFloat(column) * (chipSize + 8), y: Self.pad + Self.labelHeight + CGFloat(row) * Self.fileHeight, width: chipSize, height: Self.fileHeight - 8)
+            chip.frame = NSRect(x: ChannelRowView.margin + CGFloat(column) * (chipSize + Self.chipGap), y: Self.pad + Self.labelHeight + CGFloat(row) * Self.fileHeight, width: chipSize, height: Self.fileHeight - Self.chipGap)
         }
         let field = field
         let side = QuietButton.micSide
         let middle = field.maxY - Self.fieldPad - (textLine + side) / 2
-        mic.frame = NSRect(x: field.maxX - side - 4, y: middle, width: side, height: side)
+        mic.frame = NSRect(x: field.maxX - side - Opal.Space.tight, y: middle, width: side, height: side)
         attachButton.frame.origin = NSPoint(x: mic.frame.minX - side, y: middle)
-        scroll.frame = field.insetBy(dx: 10, dy: Self.fieldPad)
+        scroll.frame = field.insetBy(dx: Opal.Space.cozy, dy: Self.fieldPad)
         scroll.frame.size.width = (attachButton.isHidden ? mic.frame.minX : attachButton.frame.minX) - scroll.frame.minX - 2
         textView.minSize = NSSize(width: scroll.frame.width, height: 0)
         textView.maxSize = NSSize(width: scroll.frame.width, height: .greatestFiniteMagnitude)
         alsoSend.sizeToFit()
-        alsoSend.frame.origin = NSPoint(x: ChannelRowView.margin - 1 - QuietCheckbox.inset, y: field.maxY + 4)
+        alsoSend.frame.origin = NSPoint(x: ChannelRowView.margin - 1 - QuietCheckbox.inset, y: field.maxY + Opal.Space.tight)
         needsDisplay = true
     }
 
@@ -336,10 +332,8 @@ final class AttachmentChip: NSView {
         wantsLayer = true
         picture.imageScaling = .scaleProportionallyUpOrDown
         picture.wantsLayer = true
-        picture.layer?.cornerRadius = 6
+        picture.layer?.cornerRadius = Opal.Corner.tick.rawValue
         picture.layer?.masksToBounds = true
-        name.font = MessagesInk.font(ofSize: MessagesInk.body)
-        name.lineBreakMode = .byTruncatingMiddle
         remove.onPress = { [weak self] in self?.onRemove?() }
         [picture, name, remove].forEach(addSubview)
     }
@@ -350,8 +344,7 @@ final class AttachmentChip: NSView {
     override var isFlipped: Bool { true }
 
     func show(name: String, thumbnail: NSImage?) {
-        self.name.stringValue = name
-        self.name.textColor = MessagesInk.text
+        self.name.attributedStringValue = TypeRole.body.words(name, MessagesInk.text, cut: .byTruncatingMiddle)
         picture.image = thumbnail ?? NSImage(systemSymbolName: "doc.fill", accessibilityDescription: nil)
         picture.contentTintColor = MessagesInk.soft
         setAccessibilityLabel(CatWords.attached(name))
@@ -363,10 +356,12 @@ final class AttachmentChip: NSView {
 
     override func layout() {
         super.layout()
-        let side = bounds.height - 8
-        picture.frame = NSRect(x: 4, y: 4, width: side, height: side)
-        remove.setFrameOrigin(NSPoint(x: bounds.width - remove.frame.width - 2, y: (bounds.height - remove.frame.height) / 2))
-        name.frame = NSRect(x: picture.frame.maxX + 8, y: (bounds.height - 18) / 2, width: remove.frame.minX - picture.frame.maxX - 12, height: 18)
+        let inset = Opal.Space.tight
+        let side = bounds.height - inset * 2
+        picture.frame = NSRect(x: inset, y: inset, width: side, height: side)
+        remove.setFrameOrigin(NSPoint(x: bounds.width - remove.frame.width - Opal.Space.hair, y: (bounds.height - remove.frame.height) / 2))
+        let line = TypeRole.body.line
+        name.frame = NSRect(x: picture.frame.maxX + Opal.Space.small, y: (bounds.height - line) / 2, width: remove.frame.minX - picture.frame.maxX - Opal.Space.medium, height: line)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -380,7 +375,6 @@ final class QuietCheckbox: NSView {
     var title = "" { didSet { needsDisplay = true; setAccessibilityLabel(title) } }
     var isOn = false { didSet { if isOn != oldValue { needsDisplay = true; setAccessibilityValue(isOn) } } }
     var onChange: ((Bool) -> Void)?
-    var words: (font: NSFont, color: NSColor)? { didSet { needsDisplay = true } }
 
     init() {
         super.init(frame: NSRect(x: 0, y: 0, width: 160, height: 20))
@@ -397,19 +391,17 @@ final class QuietCheckbox: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var needsPanelToBecomeKey: Bool { false }
 
-    private var label: NSAttributedString {
-        NSAttributedString(string: title, attributes: [.font: words?.font ?? MessagesInk.font(ofSize: MessagesInk.meta + 1), .foregroundColor: words?.color ?? MessagesInk.soft])
-    }
+    private var label: NSAttributedString { TypeRole.caption.words(title, MessagesInk.soft) }
 
-    static let inset: CGFloat = 4
+    static let inset = Opal.Space.tight
 
     func sizeToFit() {
-        setFrameSize(NSSize(width: Self.inset + Self.box + 8 + ceil(label.size().width) + 6, height: 20))
+        setFrameSize(NSSize(width: Self.inset + Self.box + Opal.Space.small + ceil(label.size().width) + Opal.Space.tight, height: TypeRole.caption.line + Opal.Space.tight))
     }
 
     override func draw(_ dirtyRect: NSRect) {
         let box = NSRect(x: Self.inset, y: (bounds.height - Self.box) / 2, width: Self.box, height: Self.box)
-        let shape = NSBezierPath(roundedRect: box, xRadius: 3.5, yRadius: 3.5)
+        let shape = NSBezierPath(box, .code)
         if isOn {
             MessagesInk.accent.setFill()
             shape.fill()
@@ -426,8 +418,8 @@ final class QuietCheckbox: NSView {
             shape.stroke()
         }
         let text = label
-        text.draw(at: NSPoint(x: box.maxX + 7, y: (bounds.height - text.size().height) / 2))
-        if QuietFocus.shows(self) { QuietFocus.ring(bounds, radius: 6) }
+        text.draw(at: NSPoint(x: box.maxX + Opal.Space.small, y: (bounds.height - text.size().height) / 2))
+        if QuietFocus.shows(self) { QuietFocus.ring(bounds, .tick) }
     }
 
     override func mouseDown(with event: NSEvent) {}

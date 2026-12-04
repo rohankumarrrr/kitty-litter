@@ -520,6 +520,8 @@ extension PressChromeTests {
             QuietFocus.fullKeyboardAccess = { byKeyboard }
             let (panel, view, calls) = messages(activityBook())
             func section() throws -> SectionRowView {
+                let list = view.pane.list
+                list.scrollToVisible(NSRect(x: 0, y: list.bounds.maxY - 1, width: 1, height: 1))
                 let row = try XCTUnwrap(rows(in: view.pane).compactMap { $0 as? SectionRowView }.first { $0.clear != nil })
                 row.scrollToVisible(row.bounds)
                 return row
@@ -648,8 +650,7 @@ extension PressChromeTests {
 
 extension PressChromeTests {
     private func jumpRow(_ index: Int, in box: JumpBoxView) -> NSPoint {
-        let rowHeight = MessagesInk.title + 26
-        return NSPoint(x: box.bounds.midX, y: 70 + MessagesInk.title + 32 + (CGFloat(index) + 0.5) * rowHeight)
+        NSPoint(x: box.bounds.midX, y: JumpBoxView.top + JumpBoxView.fieldHeight + (CGFloat(index) + 0.7) * box.rowHeight)
     }
 
     func testCommandKOpensTheJumpBoxWhoseRowsArrowsAndReturnWork() throws {

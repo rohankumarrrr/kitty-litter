@@ -7,8 +7,8 @@ enum BubbleLayout {
         var below: Bool
     }
 
-    static let gap: CGFloat = 2
-    static let margin: CGFloat = 8
+    static let gap = Opal.Space.hair
+    static let margin = Opal.Space.small
     static let tailHeight: CGFloat = 8
     private static let tailInset: CGFloat = 30
 

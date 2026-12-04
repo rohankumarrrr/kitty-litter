@@ -200,9 +200,10 @@ final class ChannelRowsTests: XCTestCase {
     }
 
     func testNumbersThatChangeHoldStillInEveryFace() {
+        defer { MessagesInk.fontFamily = nil }
         for family in [nil] + MessagesInk.systemFaces.map(\.name) {
-            let font = MessagesInk.font(ofSize: MessagesInk.meta, tabular: true, family: family)
-            let widths = Set((0...9).map { NSAttributedString(string: "\($0)", attributes: [.font: font]).size().width })
+            MessagesInk.fontFamily = family
+            let widths = Set((0...9).map { TypeRole.time.words("\($0)", MessagesInk.soft).size().width })
             XCTAssertEqual(widths.count, 1, "every digit one width in \(family ?? "the system's")")
         }
     }

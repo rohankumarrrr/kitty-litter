@@ -29,9 +29,18 @@ enum QuietFocus {
         }
     }()
 
-    static func ring(_ rect: NSRect, radius: CGFloat, color: NSColor = MessagesInk.accent) {
-        let ring = NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: radius - 1, yRadius: radius - 1)
-        ring.lineWidth = 2
+    private static let ringWidth: CGFloat = 2
+
+    static func ring(_ rect: NSRect, _ corner: Opal.Corner) {
+        stroke(NSBezierPath(rect, corner, inset: ringWidth / 2), MessagesInk.accent)
+    }
+
+    static func ring(capsule rect: NSRect, color: NSColor = MessagesInk.accent) {
+        stroke(NSBezierPath(capsule: rect, inset: ringWidth / 2), color)
+    }
+
+    private static func stroke(_ ring: NSBezierPath, _ color: NSColor) {
+        ring.lineWidth = ringWidth
         color.setStroke()
         ring.stroke()
     }
@@ -76,7 +85,7 @@ final class QuietButton: NSView {
     private static let height: CGFloat = 26
     private static let chevronsWidth: CGFloat = 13
     private var naturalWidth: CGFloat {
-        ceil(label.size().width) + (style == .text ? 14 : 24) + (showsChevrons ? Self.chevronsWidth : 0)
+        ceil(label.size().width) + (style == .text ? Opal.Space.small : Opal.Space.medium) * 2 + (showsChevrons ? Self.chevronsWidth : 0)
     }
 
     init(_ title: String, style: Style = .plain, onPress: (() -> Void)? = nil) {
@@ -127,71 +136,36 @@ final class QuietButton: NSView {
         }
     }
 
-    private var label: NSAttributedString {
-        NSAttributedString(string: flashed ?? title, attributes: [
-            .font: MessagesInk.font(ofSize: MessagesInk.meta + 1, weight: style == .text ? .regular : .medium),
-            .foregroundColor: ink,
-        ])
-    }
+    private var label: NSAttributedString { TypeRole.label.words(flashed ?? title, ink) }
 
     override func draw(_ dirtyRect: NSRect) {
-        let radius = bounds.height / 2
-        let shape = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
         if let fill {
             Ink.hex(fill).withAlphaComponent(isArmed ? 1 : 0.4).setFill()
-            shape.fill()
+            NSBezierPath(capsule: bounds).fill()
         }
         if style == .plain {
-            let edge = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius - 0.5, yRadius: radius - 0.5)
             Ink.hex(Opal.fieldEdge).setStroke()
-            edge.stroke()
+            NSBezierPath(capsule: bounds, inset: Opal.line / 2).stroke()
         }
         if let symbol {
-            drawSymbol(symbol)
+            Icon.standard.draw(symbol, isLit ? MessagesInk.link : ink, in: bounds)
         } else {
             let text = label
             let size = text.size()
             let room = bounds.width - (showsChevrons ? Self.chevronsWidth : 0)
             text.draw(at: NSPoint(x: (room - size.width) / 2, y: (bounds.height - size.height) / 2))
-            if showsChevrons { drawChevrons(rightOf: (room + size.width) / 2) }
+            if showsChevrons {
+                let chevrons = NSRect(x: (room + size.width) / 2, y: 0, width: Self.chevronsWidth + Opal.Space.snug, height: bounds.height)
+                Icon.tiny.draw("chevron.up.chevron.down", ink, in: chevrons)
+            }
         }
         if QuietFocus.shows(self) {
             if style == .filled {
-                QuietFocus.ring(bounds.insetBy(dx: 2, dy: 2), radius: radius - 2, color: MessagesInk.strong)
+                QuietFocus.ring(capsule: bounds.insetBy(dx: Opal.Space.hair, dy: Opal.Space.hair), color: MessagesInk.strong)
             } else {
-                QuietFocus.ring(bounds, radius: radius)
+                QuietFocus.ring(capsule: bounds)
             }
         }
-    }
-
-    private func drawChevrons(rightOf x: CGFloat) {
-        guard let image = Self.symbol("chevron.up.chevron.down", size: 8, weight: .semibold, color: ink) else { return }
-        let size = image.size
-        image.draw(in: NSRect(x: x + 5, y: (bounds.height - size.height) / 2, width: size.width, height: size.height))
-    }
-
-    private func drawSymbol(_ name: String) {
-        guard let image = Self.symbol(name, size: 13, weight: .medium, color: isLit ? MessagesInk.link : ink) else { return }
-        let size = image.size
-        image.draw(in: NSRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height))
-    }
-
-    private static var symbols: [String: NSImage] = [:]
-
-    private static func symbol(_ name: String, size: CGFloat, weight: NSFont.Weight, color: NSColor) -> NSImage? {
-        let key = "\(name) \(size) \(weight.rawValue) \(color)"
-        if let tinted = symbols[key] { return tinted }
-        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: size, weight: weight))
-        else { return nil }
-        let tinted = NSImage(size: image.size, flipped: false) { rect in
-            image.draw(in: rect)
-            color.set()
-            rect.fill(using: .sourceAtop)
-            return true
-        }
-        symbols[key] = tinted
-        return tinted
     }
 
     override var acceptsFirstResponder: Bool { QuietFocus.allows(self) }

@@ -72,6 +72,6 @@ final class SidebarDot: QuietView {
         ground.setFill()
         NSBezierPath(ovalIn: bounds).fill()
         color.setFill()
-        NSBezierPath(ovalIn: bounds.insetBy(dx: 2, dy: 2)).fill()
+        NSBezierPath(ovalIn: bounds.insetBy(dx: Opal.Space.hair, dy: Opal.Space.hair)).fill()
     }
 }

@@ -50,7 +50,7 @@ enum PhonePage {
 
     static func size(_ size: TextSize) -> String {
         guard size != .standard else { return "" }
-        return "\n:root { --size: calc(100% * \(Int(MessagesInk.body(at: size))) / \(Int(MessagesInk.body(at: .standard)))); }\n"
+        return "\n:root { --size: calc(100% * \(TypeRole.bodySize(at: size)) / \(TypeRole.bodySize(at: .standard))); }\n"
     }
 
     private static let scriptParts = [

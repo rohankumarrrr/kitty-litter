@@ -1,9 +1,11 @@
 import AppKit
 
 class ChannelRowView: QuietView, TabGate {
-    static let textLeft: CGFloat = 64
-    static let catLeft: CGFloat = 20
-    static let margin: CGFloat = 20
+    static let margin = Opal.Space.roomy
+    static let catLeft = margin
+    static let catSide: CGFloat = 32
+    static let textLeft = catLeft + catSide + Opal.Space.medium
+    static let edge = NSSize(width: Opal.Space.small, height: 1)
 
     var hovering = false { didSet { if hovering != oldValue { hoverChanged() } } }
     var isCurrent = false { didSet { if isCurrent != oldValue { focusChanged() } } }
@@ -13,7 +15,7 @@ class ChannelRowView: QuietView, TabGate {
     func focusChanged() { needsDisplay = true }
 
     func drawFocus() {
-        if showsRing { QuietFocus.ring(bounds.insetBy(dx: 8, dy: 1), radius: Opal.Corner.control) }
+        if showsRing { QuietFocus.ring(bounds.insetBy(dx: Self.edge.width, dy: Self.edge.height), .control) }
     }
 
     var showsRing: Bool { isFocused && window?.isKeyWindow == true }

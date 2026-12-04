@@ -39,12 +39,8 @@ struct ChannelSpeakerLook {
     var bubbleFill: NSColor { Ink.hex(body) }
     private var body: UInt32 { isYou ? Self.yours : light != nil ? Opal.cardTop : Opal.controlHover }
 
-    static func drawYourSquare(in rect: NSRect, radius: CGFloat) {
-        Ink.hex(yours).setFill()
-        NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
-        guard Opal.contrast(yours, Opal.page) < 3 else { return }
-        MessagesInk.link.setStroke()
-        NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: radius - 0.5, yRadius: radius - 0.5).stroke()
+    @MainActor static func drawYourSquare(in rect: NSRect) {
+        Opal.surface(rect, .code, fill: Ink.hex(yours), edge: MessagesInk.link)
     }
 
     var bubbleText: NSColor { MessagesInk.text }

@@ -2,7 +2,8 @@ import AppKit
 import ShadesCore
 
 final class IssueRowView: ChannelRowView {
-    private static let gap: CGFloat = 14
+    private static let gap = Opal.Space.medium
+    private static let dot: CGFloat = 8
 
     var onPress: (() -> Void)?
     private let thread: AgentThread
@@ -30,45 +31,39 @@ final class IssueRowView: ChannelRowView {
 
     override var isPressable: Bool { true }
     override func press() { onPress?() }
-    override func fit(width: CGFloat) -> CGFloat { titleHeight + (waitingOn == nil ? 0 : MessagesInk.meta + 7) }
+    override func fit(width: CGFloat) -> CGFloat { titleHeight + (waitingOn == nil ? 0 : TypeRole.caption.line) }
 
-    private var titleHeight: CGFloat { MessagesInk.body + 17 }
+    private var titleHeight: CGFloat { TypeRole.body.line + Opal.Space.small * 2 }
+    private var highlightFrame: NSRect {
+        NSRect(x: Self.textLeft - Opal.Space.small, y: Self.edge.height, width: bounds.width - Self.textLeft - Self.margin + Opal.Space.small * 2, height: bounds.height - Self.edge.height * 2)
+    }
     private var line: String? { waitingOn.map { CatWords.waitingOn($0, sayingItsWords: true, now: now()) } }
 
     override func draw(_ dirtyRect: NSRect) {
         let left = Self.textLeft
         if let highlight {
             highlight.setFill()
-            NSBezierPath(roundedRect: NSRect(x: left - 8, y: 1, width: bounds.width - left - Self.margin + 16, height: bounds.height - 2), xRadius: Opal.Corner.control, yRadius: Opal.Corner.control).fill()
+            NSBezierPath(highlightFrame, .control).fill()
         }
         (thread.dot(waitingOn).map(Ink.hex) ?? MessagesInk.soft).setFill()
-        NSBezierPath(ovalIn: NSRect(x: left, y: (titleHeight / 2 - 4).rounded(), width: 8, height: 8)).fill()
+        NSBezierPath(ovalIn: NSRect(x: left, y: ((titleHeight - Self.dot) / 2).rounded(), width: Self.dot, height: Self.dot)).fill()
 
         var edge = bounds.width - Self.margin
         for text in CatWords.details(thread, waitingOn, now: now()) {
-            let label = NSAttributedString(string: text, attributes: [.font: MessagesInk.font(ofSize: MessagesInk.meta, tabular: true), .foregroundColor: MessagesInk.soft])
+            let label = TypeRole.time.words(text, MessagesInk.soft)
             let size = label.size()
             edge -= ceil(size.width)
             label.draw(at: NSPoint(x: edge, y: titleHeight / 2 - size.height / 2))
             edge -= Self.gap
         }
 
-        let truncating = NSMutableParagraphStyle()
-        truncating.lineBreakMode = .byTruncatingTail
-        NSAttributedString(string: thread.title, attributes: [
-            .font: MessagesInk.font(ofSize: MessagesInk.body),
-            .foregroundColor: MessagesInk.text,
-            .paragraphStyle: truncating,
-        ]).draw(in: NSRect(x: left + 16, y: 6, width: max(edge - left - 16, 40), height: MessagesInk.body + 4))
+        let words = left + Self.dot + Opal.Space.small
+        TypeRole.body.words(thread.title, MessagesInk.text, cut: .byTruncatingTail)
+            .draw(in: NSRect(x: words, y: Opal.Space.small, width: max(edge - words, 40), height: TypeRole.body.line))
         if let line {
-            NSAttributedString(string: line, attributes: [
-                .font: MessagesInk.font(ofSize: MessagesInk.meta, tabular: true),
-                .foregroundColor: waitingOn == .nothing ? MessagesInk.warning : MessagesInk.soft,
-                .paragraphStyle: truncating,
-            ]).draw(in: NSRect(x: left + 16, y: titleHeight - 3, width: bounds.width - left - 16 - Self.margin, height: MessagesInk.meta + 4))
+            TypeRole.time.words(line, waitingOn == .nothing ? MessagesInk.warning : MessagesInk.soft, cut: .byTruncatingTail)
+                .draw(in: NSRect(x: words, y: Opal.Space.small + TypeRole.body.line, width: bounds.width - words - Self.margin, height: TypeRole.time.line))
         }
-        if showsRing {
-            QuietFocus.ring(NSRect(x: left - 8, y: 1, width: bounds.width - left - Self.margin + 16, height: bounds.height - 2), radius: Opal.Corner.control)
-        }
+        if showsRing { QuietFocus.ring(highlightFrame, .control) }
     }
 }

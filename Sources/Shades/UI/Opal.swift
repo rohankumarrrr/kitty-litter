@@ -19,7 +19,6 @@ enum Opal {
     static let faint: UInt32 = 0x5e586b
     static let labelAlpha: CGFloat = 0.55
     static let hairlineAlpha: CGFloat = 0.07
-    static let shadowAlpha: CGFloat = 0.4
 
     static let violet: UInt32 = 0x8a6cff
     static let primary: UInt32 = 0x7458e8
@@ -47,21 +46,6 @@ enum Opal {
 
     static let kittens: [UInt32] = [0x56afb3, 0x7fbde4, 0x6a8bcf, 0x706cbb, 0xb777bb, 0x9e5b82, 0xd799b1, 0x94b68c]
     static let shadesHue: CGFloat = 245
-
-    enum Corner {
-        static let panel: CGFloat = 15
-        static let card: CGFloat = 18
-        static let floatingCard: CGFloat = 20
-        static let control: CGFloat = 9
-        static let popover: CGFloat = 16
-        static let sheet: CGFloat = 24
-    }
-
-    enum Space {
-        static let between: CGFloat = 24
-        static let inside: CGFloat = 24
-        static let inset: CGFloat = 8
-    }
 
     static func hue(_ degrees: CGFloat, lightness: CGFloat) -> UInt32 {
         let chroma = 1 - abs(2 * lightness - 1)

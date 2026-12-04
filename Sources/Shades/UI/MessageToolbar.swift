@@ -19,12 +19,7 @@ final class MessageToolbar: QuietView {
         self.more = Self.button("More", symbol: "ellipsis", onPress: more)
         super.init(frame: .zero)
         (buttons + [self.more]).forEach(addSubview)
-        let lift = NSShadow()
-        lift.shadowColor = Ink.hex(Opal.black).withAlphaComponent(Opal.shadowAlpha)
-        lift.shadowBlurRadius = 8
-        lift.shadowOffset = NSSize(width: 0, height: -2)
-        wantsLayer = true
-        shadow = lift
+        Opal.Lift.menu.raise(self)
         showOrHide()
     }
 
@@ -78,6 +73,6 @@ final class MessageToolbar: QuietView {
     override func mouseUp(with event: NSEvent) {}
 
     override func draw(_ dirtyRect: NSRect) {
-        Opal.glass(NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: Opal.Corner.control, yRadius: Opal.Corner.control))
+        Opal.floating(bounds, .control)
     }
 }

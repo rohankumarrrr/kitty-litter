@@ -1,15 +1,12 @@
 import AppKit
 
 enum ChannelMarkdown {
-    static var font: NSFont { MessagesInk.font(ofSize: MessagesInk.body) }
-    private static var codeFont: NSFont { .monospacedSystemFont(ofSize: MessagesInk.body - 1, weight: .regular) }
     static let copyRoom: CGFloat = 22
     static let largestTable = 400
     private static let deepestIndent = 3
 
     static let chipFill = Ink.hex(Opal.control)
     static let chipEdge = Ink.hex(Opal.fieldEdge)
-    private static let ruleHeight: CGFloat = 4
 
     static func chipWords(_ state: String?) -> NSColor {
         switch state {
@@ -20,90 +17,95 @@ enum ChannelMarkdown {
         }
     }
 
-    static func attributed(_ text: String, color: NSColor = MessagesInk.text, pulls: [String: String] = [:]) -> NSAttributedString {
-        attributed(Markup(text, pulls: pulls), color: color)
+    static func attributed(_ text: String, as role: TypeRole = .reply, color: NSColor = MessagesInk.text, pulls: [String: String] = [:]) -> NSAttributedString {
+        attributed(Markup(text, pulls: pulls), as: role, color: color)
     }
 
-    static func attributed(_ markup: Markup, color: NSColor = MessagesInk.text) -> NSAttributedString {
+    static func attributed(_ markup: Markup, as role: TypeRole = .reply, color: NSColor = MessagesInk.text) -> NSAttributedString {
         let result = NSMutableAttributedString()
+        let em = role.font.pointSize
         for (index, block) in markup.blocks.enumerated() {
-            let style = NSMutableParagraphStyle()
-            style.lineSpacing = 2
-            style.paragraphSpacing = 6
-            if index > 0, markup.blocks[index - 1].kind == .table { style.paragraphSpacingBefore = 8 }
+            let style = role.paragraph()
+            style.paragraphSpacing = em
+            if index > 0, markup.blocks[index - 1].kind == .table { style.paragraphSpacingBefore = em }
             switch block.kind {
             case .paragraph:
-                result.append(line(block.spans ?? [], color: color, style: style))
+                result.append(line(block.spans ?? [], as: role, color: color, style: style))
             case .heading:
-                result.append(line(block.spans ?? [], color: color, style: style, font: MessagesInk.font(ofSize: MessagesInk.title, weight: .semibold)))
+                let heading = TypeRole.heading3.paragraph()
+                heading.paragraphSpacing = em / 2
+                if index > 0 { heading.paragraphSpacingBefore = em / 2 }
+                result.append(line(block.spans ?? [], as: .heading3, color: color, style: heading))
             case .item:
-                let indent = CGFloat(min((block.depth ?? 1) - 1, deepestIndent)) * 14
                 let marker = block.marker ?? ""
-                let markerWidth: CGFloat = marker.hasSuffix(".") ? 20 : 14
+                let markerWidth = marker.hasSuffix(".") ? em * 1.5 : em
+                let indent = CGFloat(min((block.depth ?? 1) - 1, deepestIndent)) * em
                 style.firstLineHeadIndent = indent
                 style.headIndent = indent + markerWidth
                 style.tabStops = [NSTextTab(textAlignment: .left, location: indent + markerWidth)]
-                style.paragraphSpacing = 3
-                let item = NSMutableAttributedString(string: marker.isEmpty ? "\t" : "\(marker)\t", attributes: [.font: font, .foregroundColor: color, .paragraphStyle: style])
-                item.append(line(block.spans ?? [], color: color, style: style))
+                let goesOn = index + 1 < markup.blocks.count && markup.blocks[index + 1].kind == .item
+                if goesOn { style.paragraphSpacing = em / 2 }
+                let item = NSMutableAttributedString(string: marker.isEmpty ? "\t" : "\(marker)\t", attributes: role.attributes(color, paragraph: style))
+                item.append(line(block.spans ?? [], as: role, color: color, style: style))
                 result.append(item)
             case .quote:
-                let quote = NSTextBlock(fill: nil, padding: 8, color: color)
+                let quote = NSTextBlock(fill: nil, padding: Opal.Space.medium)
                 quote.setWidth(0, type: .absoluteValueType, for: .padding, edge: .minY)
                 quote.setWidth(0, type: .absoluteValueType, for: .padding, edge: .maxY)
-                quote.setWidth(3, type: .absoluteValueType, for: .border, edge: .minX)
+                quote.setWidth(Opal.Space.hair, type: .absoluteValueType, for: .border, edge: .minX)
                 quote.setBorderColor(color.withAlphaComponent(0.35), for: .minX)
                 style.textBlocks = [quote]
-                result.append(line(block.spans ?? [], color: color, style: style))
+                result.append(line(block.spans ?? [], as: role, color: color, style: style))
             case .code:
-                result.append(code(block.code ?? "", color: color, style: style))
+                result.append(code(block.code ?? "", color: color))
             case .table:
                 let rows = block.rows ?? []
                 if rows.map(\.count).reduce(0, +) > largestTable {
                     let text = rows.map { $0.map { $0.map(\.text).joined() }.joined(separator: " | ") }.joined(separator: "\n")
-                    result.append(code(text, color: color, style: style))
+                    result.append(code(text, color: color))
                 } else {
                     result.append(table(rows, color: color))
                 }
             case .rule:
-                let rule = NSTextBlock(fill: nil, padding: 0, color: color)
-                rule.setWidth(1, type: .absoluteValueType, for: .border, edge: .minY)
+                let rule = NSTextBlock(fill: nil, padding: 0)
+                rule.setWidth(Opal.line, type: .absoluteValueType, for: .border, edge: .minY)
                 rule.setBorderColor(color.withAlphaComponent(0.25), for: .minY)
-                rule.setWidth(4, type: .absoluteValueType, for: .margin, edge: .minY)
-                style.textBlocks = [rule]
-                result.append(NSAttributedString(string: "\u{200B}\n", attributes: [.font: MessagesInk.font(ofSize: ruleHeight), .paragraphStyle: style]))
+                rule.setWidth(Opal.Space.tight, type: .absoluteValueType, for: .margin, edge: .minY)
+                let thin = NSMutableParagraphStyle()
+                thin.maximumLineHeight = Opal.Space.tight
+                thin.paragraphSpacing = em
+                thin.textBlocks = [rule]
+                result.append(NSAttributedString(string: "\u{200B}\n", attributes: [.font: role.font, .paragraphStyle: thin]))
             }
         }
         if result.string.hasSuffix("\n") { result.deleteCharacters(in: NSRange(location: result.length - 1, length: 1)) }
         return result
     }
 
-    private static func code(_ code: String, color: NSColor, style: NSMutableParagraphStyle) -> NSAttributedString {
-        let block = NSTextBlock(fill: color.withAlphaComponent(0.08), padding: 8, color: color)
+    private static func code(_ code: String, color: NSColor) -> NSAttributedString {
+        let block = NSTextBlock(fill: color.withAlphaComponent(0.08), padding: Opal.Space.small)
         block.setWidth(copyRoom, type: .absoluteValueType, for: .padding, edge: .minY)
+        let style = TypeRole.code.paragraph()
         style.textBlocks = [block]
-        style.paragraphSpacing = 0
-        style.lineSpacing = 1
-        return NSAttributedString(string: code + "\n", attributes: [
-            .font: codeFont, .foregroundColor: color, .paragraphStyle: style, .channelCode: ChannelCode(code),
-        ])
+        var attributes = TypeRole.code.attributes(color, paragraph: style)
+        attributes[.channelCode] = ChannelCode(code)
+        return NSAttributedString(string: code + "\n", attributes: attributes)
     }
 
-    private static func line(_ spans: [Markup.Span], color: NSColor, style: NSParagraphStyle, font: NSFont = font) -> NSAttributedString {
+    private static func line(_ spans: [Markup.Span], as role: TypeRole, color: NSColor, style: NSParagraphStyle) -> NSAttributedString {
         let result = NSMutableAttributedString()
-        for span in spans { result.append(attributed(span, color: color, style: style, font: font)) }
-        result.append(NSAttributedString(string: "\n", attributes: [.font: font, .foregroundColor: color, .paragraphStyle: style]))
+        for span in spans { result.append(attributed(span, as: role, color: color, style: style)) }
+        result.append(NSAttributedString(string: "\n", attributes: role.attributes(color, paragraph: style)))
         return result
     }
 
-    private static func attributed(_ span: Markup.Span, color: NSColor, style: NSParagraphStyle, font: NSFont) -> NSAttributedString {
-        var attributes: [NSAttributedString.Key: Any] = [.foregroundColor: color, .paragraphStyle: style]
-        var runFont = span.bold == true ? MessagesInk.font(ofSize: font.pointSize, weight: .semibold) : font
-        if span.italic == true { runFont = NSFontManager.shared.convert(runFont, toHaveTrait: .italicFontMask) }
-        if span.code == true {
-            runFont = .monospacedSystemFont(ofSize: font.pointSize - 1, weight: .regular)
-            attributes[.backgroundColor] = MessagesInk.hover
-        }
+    private static func attributed(_ span: Markup.Span, as role: TypeRole, color: NSColor, style: NSParagraphStyle) -> NSAttributedString {
+        var run = span.bold == true ? role.strong : role
+        if span.italic == true { run = run.italic }
+        if span.code == true { run = role == .body ? .smallCode : .code }
+        if span.pull != nil { run = role == .body ? .label : .name }
+        var attributes = role.attributes(color, paragraph: style, as: run)
+        if span.code == true { attributes[.channelChip] = ChannelChip(fill: Ink.hex(Opal.control), edge: nil, corner: .code) }
         if span.strike == true { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
         var text = span.text
         if let link = span.link {
@@ -112,14 +114,12 @@ enum ChannelMarkdown {
             attributes[.cursor] = NSCursor.pointingHand
             if let pull = span.pull {
                 text = "\u{00A0}" + ([text] + [pull.state].compactMap { $0 }).joined(separator: " · ").replacingOccurrences(of: " ", with: "\u{00A0}") + "\u{00A0}"
-                runFont = MessagesInk.font(ofSize: font.pointSize - 1, weight: .semibold)
                 attributes[.foregroundColor] = chipWords(pull.state)
-                attributes[.channelChip] = chipFill
+                attributes[.channelChip] = ChannelChip(fill: chipFill, edge: chipEdge, corner: nil)
             } else {
                 attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
             }
         }
-        attributes[.font] = runFont
         return NSAttributedString(string: text, attributes: attributes)
     }
 
@@ -133,13 +133,13 @@ enum ChannelMarkdown {
         for (rowIndex, row) in rows.enumerated() {
             for (column, cell) in row.enumerated() {
                 let block = NSTextTableBlock(table: table, startingRow: rowIndex, rowSpan: 1, startingColumn: column, columnSpan: 1)
-                block.setWidth(5, type: .absoluteValueType, for: .padding)
-                block.setWidth(1, type: .absoluteValueType, for: .border)
+                block.setWidth(Opal.Space.snug, type: .absoluteValueType, for: .padding)
+                block.setWidth(Opal.line, type: .absoluteValueType, for: .border)
                 block.setBorderColor(color.withAlphaComponent(0.25))
                 if rowIndex == 0 { block.backgroundColor = color.withAlphaComponent(0.06) }
-                let style = NSMutableParagraphStyle()
+                let style = TypeRole.body.paragraph()
                 style.textBlocks = [block]
-                result.append(line(cell, color: color, style: style, font: rowIndex == 0 ? MessagesInk.font(ofSize: font.pointSize, weight: .semibold) : font))
+                result.append(line(cell, as: rowIndex == 0 ? TypeRole.body.strong : .body, color: color, style: style))
             }
         }
         return result
@@ -151,17 +151,40 @@ extension NSAttributedString.Key {
     static let channelChip = NSAttributedString.Key("ShadesChannelChip")
 }
 
+final class ChannelChip: NSObject {
+    let fill: NSColor
+    let edge: NSColor?
+    let corner: Opal.Corner?
+
+    init(fill: NSColor, edge: NSColor?, corner: Opal.Corner?) {
+        self.fill = fill
+        self.edge = edge
+        self.corner = corner
+    }
+
+    func draw(in rect: NSRect) {
+        fill.setFill()
+        shape(rect).fill()
+        edge?.setStroke()
+        if edge != nil { shape(rect, inset: Opal.line / 2).stroke() }
+    }
+
+    private func shape(_ rect: NSRect, inset: CGFloat = 0) -> NSBezierPath {
+        corner.map { NSBezierPath(rect, $0, inset: inset) } ?? NSBezierPath(capsule: rect, inset: inset)
+    }
+}
+
 final class ChannelCode: NSObject {
     let text: String
     init(_ text: String) { self.text = text }
 }
 
 private extension NSTextBlock {
-    convenience init(fill: NSColor?, padding: CGFloat, color: NSColor) {
+    convenience init(fill: NSColor?, padding: CGFloat) {
         self.init()
         setValue(100, type: .percentageValueType, for: .width)
         setWidth(padding, type: .absoluteValueType, for: .padding)
-        setWidth(3, type: .absoluteValueType, for: .margin, edge: .maxY)
+        setWidth(Opal.Space.small, type: .absoluteValueType, for: .margin, edge: .maxY)
         backgroundColor = fill
     }
 }
@@ -184,15 +207,12 @@ private final class ChipLayoutManager: NSLayoutManager {
         guard let storage = textStorage, let container = textContainers.first else { return }
         let characters = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
         storage.enumerateAttribute(.channelChip, in: characters) { value, range, _ in
-            guard let fill = value as? NSColor else { return }
-            enumerateEnclosingRects(forGlyphRange: glyphRange(forCharacterRange: range, actualCharacterRange: nil), withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: container) { rect, _ in
-                let pill = rect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: 0.5, dy: 1.5)
-                let shape = NSBezierPath(roundedRect: pill, xRadius: pill.height / 2, yRadius: pill.height / 2)
-                fill.setFill()
-                shape.fill()
-                ChannelMarkdown.chipEdge.setStroke()
-                shape.lineWidth = 1
-                shape.stroke()
+            guard let chip = value as? ChannelChip, let font = storage.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont else { return }
+            let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            let words = ceil(font.ascender - font.descender) + Opal.Space.hair
+            let above = location(forGlyphAt: glyphs.location).y - font.ascender - Opal.Space.hair / 2
+            enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: container) { rect, _ in
+                chip.draw(in: NSRect(x: origin.x + rect.minX - Opal.Space.hair, y: origin.y + rect.minY + above, width: rect.width + Opal.Space.hair * 2, height: words))
             }
         }
     }

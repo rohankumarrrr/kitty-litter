@@ -157,7 +157,7 @@ final class DesignTests: XCTestCase {
         let card = NSRect(x: 64.25, y: 23, width: 201.37, height: 58.6)
         let tile = NSRect(x: 20, y: 101.3, width: 32, height: 32)
         let cases: [(name: String, afresh: () -> Void, kept: () -> Void)] = [
-            ("card", { Opal.drawCard(in: card, light: light, shape: NSBezierPath(roundedRect: card, xRadius: 16, yRadius: 16)) }, { Opal.card(in: card, radius: 16, light: light) }),
+            ("card", { Opal.drawCard(in: card, light: light, shape: NSBezierPath(roundedRect: card, xRadius: 14, yRadius: 14)) }, { Opal.card(in: card, light: light) }),
             ("tile", { Opal.drawTile(in: tile, light: light) }, { Opal.tile(in: tile, light: light) }),
         ]
         for (name, afresh, kept) in cases {
@@ -187,6 +187,17 @@ final class DesignTests: XCTestCase {
         }
     }
 
+    func testAShadowFallsDownwardsWhicheverWayItsViewsCoordinatesRun() throws {
+        for lift in Opal.Lift.allCases {
+            for flipped in [true, false] {
+                let view = Canvas(flipped: flipped) {}
+                lift.raise(view)
+                let offset = try XCTUnwrap(view.shadow).shadowOffset.height
+                XCTAssertGreaterThan(flipped ? offset : -offset, 0, "\(lift), flipped \(flipped)")
+            }
+        }
+    }
+
     func testDrawingTheLightAgainCostsAboutWhatAPlainFillDoes() {
         let light = Opal.Light.of(Opal.kittens[2])
         let card = NSRect(x: 8, y: 8, width: 300, height: 300)
@@ -195,7 +206,7 @@ final class DesignTests: XCTestCase {
         icon.symbol = "doc.on.doc"
         icon.setFrameSize(NSSize(width: 26, height: 26))
         let cases: [(name: String, work: () -> Void, fill: NSRect, fills: Double)] = [
-            ("card", { Opal.card(in: card, radius: 16, light: light) }, card, 10),
+            ("card", { Opal.card(in: card, light: light) }, card, 10),
             ("tile", { Opal.tile(in: tile, light: light) }, tile, 9),
             ("icon", { icon.draw(icon.bounds) }, icon.bounds, 20),
         ]
@@ -209,12 +220,12 @@ final class DesignTests: XCTestCase {
     func testWhatsKeptStaysUnderItsLimitAndGoesWhenTheKittyLitterCloses() {
         Opal.forgetKept()
         _ = Self.picture(flipped: true) {
-            Opal.card(in: NSRect(x: 8, y: 8, width: 300, height: 60), radius: 16, light: .shades)
+            Opal.card(in: NSRect(x: 8, y: 8, width: 300, height: 60), light: .shades)
             let one = Opal.keptBytes
-            Opal.card(in: NSRect(x: 8, y: 8, width: 300, height: 60), radius: 16, light: .shades)
+            Opal.card(in: NSRect(x: 8, y: 8, width: 300, height: 60), light: .shades)
             XCTAssertEqual(Opal.keptBytes, one, "the same card again is the one kept")
             for height in stride(from: 100, to: 300, by: 4) {
-                Opal.card(in: NSRect(x: 8, y: 8, width: 300, height: CGFloat(height)), radius: 16, light: .shades)
+                Opal.card(in: NSRect(x: 8, y: 8, width: 300, height: CGFloat(height)), light: .shades)
             }
         }
         XCTAssertGreaterThan(Opal.keptBytes, 0)

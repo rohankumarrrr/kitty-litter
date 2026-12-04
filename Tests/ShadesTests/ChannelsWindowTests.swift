@@ -142,7 +142,6 @@ final class ChannelsWindowTests: XCTestCase {
         XCTAssertEqual(groups.map { $0.items.map(\.title) }, [["Activity", "Threads"], ["Shades", "Steve Pawsniak", "Pepper"]], "no #general, no slug, and no kitten that's only planned")
         XCTAssertEqual(ChannelSidebarItem.places(in: built), [.activity, .threads, .channel(.shades), .channel(.of(named)), .channel(.of(pepper))])
         XCTAssertFalse(groups.contains { $0.items.contains { ["Done", "Needs you", "Everyone", "general"].contains($0.title) } })
-        XCTAssertEqual(CatWords.kittensHeading.uppercased(), "KITTENS", "drawn in small capitals")
     }
 
     func testClickingTheCatOrAKittenInTheSidebarOpensIt() throws {
@@ -824,7 +823,7 @@ final class ChannelsWindowTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(view.threadPane.frame.width, ChannelsView.threadWidths.lowerBound)
         XCTAssertEqual(view.pane.frame.width, ChannelsView.narrowestPlace)
         XCTAssertEqual(view.pane.frame.maxX, view.threadPane.frame.minX)
-        XCTAssertEqual(view.threadPane.frame.maxX, ChannelsWindow.minimumSize.width - Opal.Space.inset, "in the panel, inset from the window")
+        XCTAssertEqual(view.threadPane.frame.maxX, ChannelsWindow.minimumSize.width - Opal.Space.small, "in the panel, inset from the window")
     }
 
     func testADraggedThreadPaneKeepsItsWidthWithinLimitsAndAcrossALaunch() throws {
@@ -868,7 +867,7 @@ final class ChannelsWindowTests: XCTestCase {
         view.layoutSubtreeIfNeeded()
         XCTAssertEqual(view.pane.frame.width, ChannelsView.narrowestPlace, "a narrower window takes from the thread only once the place can't give")
         XCTAssertGreaterThanOrEqual(view.threadPane.frame.width, ChannelsView.threadWidths.lowerBound)
-        XCTAssertEqual(view.threadPane.frame.maxX, ChannelsWindow.minimumSize.width - Opal.Space.inset)
+        XCTAssertEqual(view.threadPane.frame.maxX, ChannelsWindow.minimumSize.width - Opal.Space.small)
         window.window.setContentSize(ChannelsWindow.size)
         view.layoutSubtreeIfNeeded()
         XCTAssertEqual(view.threadPane.frame.width, 440, "and gives it back")
@@ -918,7 +917,7 @@ final class ChannelsWindowTests: XCTestCase {
         XCTAssertEqual(view.sidebar.frame.width, 300)
         XCTAssertEqual(view.pane.frame.minX, 300, "the place sits flush against it")
         XCTAssertTrue(view.sidebar.rows.allSatisfy { $0.frame.width == 300 - 16 }, "and its rows follow")
-        XCTAssertEqual(view.threadPane.frame.maxX, ChannelsWindow.size.width - Opal.Space.inset)
+        XCTAssertEqual(view.threadPane.frame.maxX, ChannelsWindow.size.width - Opal.Space.small)
 
         try drag(view, to: 1000)
         XCTAssertLessThanOrEqual(view.sidebar.frame.width, ChannelsView.sidebarWidths.upperBound)
@@ -933,7 +932,7 @@ final class ChannelsWindowTests: XCTestCase {
         try send(.leftMouseDragged, to: held, at: 40)
         XCTAssertTrue(view.sidebar.isHidden, "past half its narrowest it hides, as a Mac's sidebars do")
         XCTAssertTrue(view.sidebarEdge.isHidden)
-        XCTAssertEqual(view.pane.frame.minX, Opal.Space.inset, "and the panel's inset from the window on all four sides")
+        XCTAssertEqual(view.pane.frame.minX, Opal.Space.small, "and the panel's inset from the window on all four sides")
         try send(.leftMouseDragged, to: held, at: 260)
         try send(.leftMouseUp, to: held, at: 260)
         XCTAssertFalse(view.sidebar.isHidden, "coming back in the same drag shows it again")
@@ -942,7 +941,7 @@ final class ChannelsWindowTests: XCTestCase {
         XCTAssertTrue(view.perform(.toggleSidebar))
         view.layoutSubtreeIfNeeded()
         XCTAssertTrue(view.sidebar.isHidden, "⌘B hides it")
-        XCTAssertEqual(view.panel, NSRect(x: Opal.Space.inset, y: Opal.Space.inset, width: ChannelsWindow.size.width - Opal.Space.inset * 2, height: ChannelsWindow.size.height - Opal.Space.inset * 2))
+        XCTAssertEqual(view.panel, NSRect(x: Opal.Space.small, y: Opal.Space.small, width: ChannelsWindow.size.width - Opal.Space.small * 2, height: ChannelsWindow.size.height - Opal.Space.small * 2))
         XCTAssertGreaterThan(view.pane.frame.width, ChannelsView.narrowestPlace, "and the place gets its room")
         let header = try XCTUnwrap(subviews(of: view.pane).compactMap { $0 as? ChannelHeader }.first)
         XCTAssertNotNil(header.windowButtonsEnd, "the window's buttons sit over the place's toolbar, which starts after them")
@@ -1719,8 +1718,8 @@ extension ChannelsWindowTests {
         let row = MessageRowView(message: mine, look: ChannelSpeakerLook(.you, in: book))
         let (rep, scale) = try drawn(row)
         XCTAssertEqual(row.bubble.maxX, 640 - ChannelRowView.textLeft, accuracy: 1, "short of the picture, as a kitten's start after its cat")
-        let x = 640 - ChannelRowView.catLeft - 14
-        let y = max(row.bubble.maxY - 28, 0) + 4
+        let x = 640 - ChannelRowView.catLeft - ChannelRowView.catSide + 5
+        let y = row.bubble.maxY - ChannelRowView.catSide / 2
         let pixel = try XCTUnwrap(rep.colorAt(x: Int(x * scale), y: Int(y * scale))?.usingColorSpace(.sRGB))
         XCTAssertTrue(Self.isVioletStandIn(pixel), "the picture, not the window or your bubble, was \(pixel)")
 
@@ -1818,7 +1817,7 @@ extension ChannelsWindowTests {
     }
 
     private func panel(of view: NSView) -> NSRect {
-        NSRect(x: ChannelSidebar.width, y: Opal.Space.inset, width: view.bounds.width - ChannelSidebar.width - Opal.Space.inset, height: view.bounds.height - Opal.Space.inset * 2)
+        NSRect(x: ChannelSidebar.width, y: Opal.Space.small, width: view.bounds.width - ChannelSidebar.width - Opal.Space.small, height: view.bounds.height - Opal.Space.small * 2)
     }
 
     private func isClose(_ color: NSColor, to hex: UInt32) -> Bool {
@@ -1849,10 +1848,11 @@ extension ChannelsWindowTests {
         let view = view()
         view.show(book())
         let standard = try XCTUnwrap(view.sidebar.row(for: .activity)).frame.height
+        let line = TypeRole.body.line
         MessagesInk.textSize = .larger
         view.restyle()
         let larger = try XCTUnwrap(view.sidebar.row(for: .activity)).frame.height
-        XCTAssertEqual(larger - standard, 4, "a row grows as its name does")
+        XCTAssertEqual(larger - standard, TypeRole.body.line - line, "a row grows as its name does")
     }
 
     func testTheToolbarsActionsAreIconsThatSayWhatTheyDo() throws {

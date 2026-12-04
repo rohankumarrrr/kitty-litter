@@ -52,8 +52,6 @@ class SettingsControl: NSView {
 
 final class SettingsTab: SettingsControl {
     static let height: CGFloat = 30
-    private static var font: NSFont { MessagesInk.font(ofSize: MessagesInk.body, weight: .medium) }
-
     let title: String
     var isOpen = false { didSet { needsDisplay = true; setAccessibilityValue(isOpen) } }
     var onPress: (() -> Void)?
@@ -72,26 +70,21 @@ final class SettingsTab: SettingsControl {
     required init?(coder: NSCoder) { fatalError() }
 
     private var words: NSAttributedString {
-        NSAttributedString(string: title, attributes: [
-            .font: Self.font,
-            .foregroundColor: isOpen ? MessagesInk.strong : hovering ? MessagesInk.text : MessagesInk.soft,
-        ])
+        TypeRole.name.words(title, isOpen ? MessagesInk.strong : hovering ? MessagesInk.text : MessagesInk.soft)
     }
 
     override func press(at point: NSPoint?) { onPress?() }
 
     override func draw(_ dirtyRect: NSRect) {
         let text = words
-        text.draw(at: NSPoint(x: 0, y: 4))
+        text.draw(at: NSPoint(x: 0, y: Opal.Space.tight))
         if isOpen { Opal.rimLine(in: NSRect(x: 0, y: bounds.height - 2, width: bounds.width, height: 2)) }
-        if showsFocus { QuietFocus.ring(NSRect(x: -5, y: 1, width: bounds.width + 10, height: text.size().height + 6), radius: 6) }
+        if showsFocus { QuietFocus.ring(NSRect(x: 0, y: Opal.Space.tight, width: bounds.width, height: text.size().height).insetBy(dx: -Opal.Space.snug, dy: -Opal.Space.hair), .control) }
     }
 }
 
 final class QuietSegments: SettingsControl {
     static let height: CGFloat = 26
-    private static var font: NSFont { MessagesInk.font(ofSize: MessagesInk.meta + 1, weight: .medium) }
-
     let titles: [String]
     private(set) var selected: Int { didSet { needsDisplay = true; setAccessibilityValue(titles[selected]) } }
     var onPick: ((Int) -> Void)?
@@ -100,7 +93,7 @@ final class QuietSegments: SettingsControl {
         self.titles = titles
         self.selected = selected
         super.init(frame: .zero)
-        let widest = titles.map { ceil(NSAttributedString(string: $0, attributes: [.font: Self.font]).size().width) }.max() ?? 0
+        let widest = titles.map { ceil(TypeRole.label.words($0, MessagesInk.text).size().width) }.max() ?? 0
         setFrameSize(NSSize(width: (widest + 24) * CGFloat(titles.count) + 4, height: Self.height))
         setAccessibilityElement(true)
         setAccessibilityRole(.radioGroup)
@@ -147,28 +140,24 @@ final class QuietSegments: SettingsControl {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let radius = bounds.height / 2
         Ink.hex(Opal.control).setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+        NSBezierPath(capsule: bounds).fill()
         Ink.hex(Opal.fieldEdge).setStroke()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius - 0.5, yRadius: radius - 0.5).stroke()
+        NSBezierPath(capsule: bounds, inset: Opal.line / 2).stroke()
         for (index, title) in titles.enumerated() {
             let rect = segment(index)
             if index == selected {
-                let chosen = NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2)
+                let chosen = NSBezierPath(capsule: rect)
                 Ink.hex(Opal.controlHover).setFill()
                 chosen.fill()
                 Ink.hex(Opal.white).withAlphaComponent(Opal.hairlineAlpha).setStroke()
                 chosen.stroke()
             }
-            let words = NSAttributedString(string: title, attributes: [
-                .font: Self.font,
-                .foregroundColor: index == selected ? MessagesInk.strong : MessagesInk.text,
-            ])
+            let words = TypeRole.label.words(title, index == selected ? MessagesInk.strong : MessagesInk.text)
             let size = words.size()
             words.draw(at: NSPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2))
         }
-        if showsFocus { QuietFocus.ring(bounds, radius: radius) }
+        if showsFocus { QuietFocus.ring(capsule: bounds) }
     }
 }
 
@@ -218,15 +207,14 @@ final class QuietSwitch: SettingsControl {
 
     override func draw(_ dirtyRect: NSRect) {
         let track = NSRect(origin: NSPoint(x: 2, y: 2), size: Self.track)
-        let radius = track.height / 2
-        let shape = NSBezierPath(roundedRect: track, xRadius: radius, yRadius: radius)
+        let shape = NSBezierPath(capsule: track)
         if isOn {
             MessagesInk.accent.setFill()
             shape.fill()
         } else {
             Ink.hex(Opal.control).setFill()
             shape.fill()
-            let edge = NSBezierPath(roundedRect: track.insetBy(dx: 0.6, dy: 0.6), xRadius: radius - 0.6, yRadius: radius - 0.6)
+            let edge = NSBezierPath(capsule: track, inset: 0.6)
             edge.lineWidth = 1.2
             MessagesInk.dim.setStroke()
             edge.stroke()
@@ -235,7 +223,7 @@ final class QuietSwitch: SettingsControl {
         let x = isOn ? track.maxX - knob - 2 : track.minX + 2
         (isOn ? MessagesInk.onAccent : MessagesInk.text).setFill()
         NSBezierPath(ovalIn: NSRect(x: x, y: track.minY + 2, width: knob, height: knob)).fill()
-        if showsFocus { QuietFocus.ring(bounds, radius: bounds.height / 2) }
+        if showsFocus { QuietFocus.ring(capsule: bounds) }
     }
 }
 
@@ -254,9 +242,9 @@ final class OpalField: NSTextField {
         focusRingType = .none
         isEditable = true
         isSelectable = true
-        font = MessagesInk.font(ofSize: MessagesInk.body)
+        font = TypeRole.body.font
         textColor = MessagesInk.text
-        placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [.font: font!, .foregroundColor: MessagesInk.soft])
+        placeholderAttributedString = TypeRole.body.placeholder(placeholder)
     }
 
     private var isEditing: Bool { currentEditor() != nil && window?.isKeyWindow == true }
@@ -292,6 +280,8 @@ final class OpalField: NSTextField {
 
 private final class OpalFieldCell: NSTextFieldCell {
     override func drawingRect(forBounds rect: NSRect) -> NSRect {
-        super.drawingRect(forBounds: rect.insetBy(dx: 8, dy: 5))
+        let natural = font.map { NSLayoutManager().defaultLineHeight(for: $0) } ?? rect.height
+        let above = usesSingleLineMode ? ((rect.height - natural) / 2).rounded(.down) : Opal.Space.snug
+        return super.drawingRect(forBounds: rect.insetBy(dx: Opal.Space.small, dy: above))
     }
 }

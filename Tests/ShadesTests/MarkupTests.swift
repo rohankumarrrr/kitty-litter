@@ -179,7 +179,7 @@ final class MarkupTests: XCTestCase {
         XCTAssertTrue(text.string.hasPrefix("Merged: \u{00A0}example/kittens\u{00A0}#31\u{00A0}·\u{00A0}merged\u{00A0}\n•\tone\n•\ttwo with code\n1.\tnested"), text.string)
         let chip = (text.string as NSString).range(of: "kittens")
         XCTAssertEqual((text.attribute(.link, at: chip.location, effectiveRange: nil) as? URL)?.absoluteString, pullURL)
-        XCTAssertEqual(text.attribute(.channelChip, at: chip.location, effectiveRange: nil) as? NSColor, Ink.hex(Opal.control), "a chip sits on Opal's control, as on the phone")
+        XCTAssertEqual((text.attribute(.channelChip, at: chip.location, effectiveRange: nil) as? ChannelChip)?.fill, Ink.hex(Opal.control), "a chip sits on Opal's control, as on the phone")
         XCTAssertEqual(text.attribute(.foregroundColor, at: chip.location, effectiveRange: nil) as? NSColor, Ink.hex(Opal.lilac), "a merged one's words are lilac, as on the phone")
         let code = (text.string as NSString).range(of: "print(x)")
         XCTAssertEqual((text.attribute(.channelCode, at: code.location, effectiveRange: nil) as? ChannelCode)?.text, "let x = 1\n\nprint(x)")

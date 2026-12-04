@@ -213,7 +213,7 @@ final class ChannelsView: QuietView {
 
     static func sidebarWidth(in width: CGFloat, chosen: CGFloat? = nil) -> CGFloat {
         let wanted = min(max(chosen ?? ChannelSidebar.width, sidebarWidths.lowerBound), sidebarWidths.upperBound)
-        let room = width - Opal.Space.inset - narrowestPlace - threadWidths.lowerBound
+        let room = width - Opal.Space.small - narrowestPlace - threadWidths.lowerBound
         return min(wanted, max(room, ChannelSidebar.width))
     }
 
@@ -244,7 +244,7 @@ final class ChannelsView: QuietView {
     }
 
     var panel: NSRect {
-        let inset = Opal.Space.inset
+        let inset = Opal.Space.small
         let left = isSidebarHidden ? inset : Self.sidebarWidth(in: bounds.width, chosen: chosenSidebarWidth)
         return NSRect(x: left, y: inset, width: max(bounds.width - left - inset, 0), height: max(bounds.height - inset * 2, 0))
     }
@@ -395,7 +395,7 @@ final class ChannelsView: QuietView {
         dirtyRect.fill()
         let panel = panel
         MessagesInk.paper.setFill()
-        NSBezierPath(roundedRect: panel, xRadius: Opal.Corner.panel, yRadius: Opal.Corner.panel).fill()
+        NSBezierPath(panel, .panel).fill()
         guard selection.thread != nil else { return }
         MessagesInk.line.setFill()
         NSRect(x: threadPane.frame.minX, y: panel.minY, width: 1, height: panel.height).fill()
@@ -406,14 +406,13 @@ final class PanelEdge: QuietView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func draw(_ dirtyRect: NSRect) {
-        let radius = Opal.Corner.panel
         let outside = NSBezierPath(rect: bounds)
-        outside.append(NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius))
+        outside.append(NSBezierPath(bounds, .panel))
         outside.windingRule = .evenOdd
         MessagesInk.sidebar.setFill()
         outside.fill()
         Ink.hex(Opal.chromeBorder).setStroke()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius - 0.5, yRadius: radius - 0.5).stroke()
+        NSBezierPath(bounds, .panel, inset: Opal.line / 2).stroke()
     }
 }
 

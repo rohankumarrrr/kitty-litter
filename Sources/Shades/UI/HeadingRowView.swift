@@ -15,27 +15,19 @@ final class HeadingRowView: ChannelRowView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    private static var subTop: CGFloat { 14 + MessagesInk.body + 5 }
+    private static let top = Opal.Space.large
 
-    override func fit(width: CGFloat) -> CGFloat { Self.subTop + MessagesInk.meta + 9 }
+    override func fit(width: CGFloat) -> CGFloat { Self.top + TypeRole.name.line + TypeRole.caption.line + Opal.Space.small }
 
     override func draw(_ dirtyRect: NSRect) {
         let color = ChannelSpeakerLook.color(of: status.kitten)
-        let tile = NSRect(x: Self.catLeft, y: 14, width: 32, height: 32)
+        let tile = NSRect(x: Self.catLeft, y: Self.top + ((TypeRole.name.line + TypeRole.caption.line - Self.catSide) / 2).rounded(), width: Self.catSide, height: Self.catSide)
         Opal.tile(in: tile, light: color.map(Opal.Light.of) ?? .shades)
-        CatStamp.draw(status.pose(tick: 0), jacket: color, in: tile.insetBy(dx: 4, dy: 4), on: self)
-        let truncating = NSMutableParagraphStyle()
-        truncating.lineBreakMode = .byTruncatingTail
+        CatStamp.draw(status.pose(tick: 0), jacket: color, in: tile.insetBy(dx: Opal.Space.tight, dy: Opal.Space.tight), on: self)
         let width = bounds.width - Self.textLeft - Self.margin
-        NSAttributedString(string: status.kitten.name, attributes: [
-            .font: MessagesInk.font(ofSize: MessagesInk.body, weight: .semibold),
-            .foregroundColor: MessagesInk.text,
-            .paragraphStyle: truncating,
-        ]).draw(in: NSRect(x: Self.textLeft, y: 14, width: width, height: MessagesInk.body + 4))
-        NSAttributedString(string: "\(status.kitten.role) · \(CatWords.kittenState(status.state))", attributes: [
-            .font: MessagesInk.font(ofSize: MessagesInk.meta),
-            .foregroundColor: MessagesInk.soft,
-            .paragraphStyle: truncating,
-        ]).draw(in: NSRect(x: Self.textLeft, y: Self.subTop, width: width, height: MessagesInk.meta + 3))
+        TypeRole.name.words(status.kitten.name, MessagesInk.strong, cut: .byTruncatingTail)
+            .draw(in: NSRect(x: Self.textLeft, y: Self.top, width: width, height: TypeRole.name.line))
+        TypeRole.caption.words("\(status.kitten.role) · \(CatWords.kittenState(status.state))", MessagesInk.soft, cut: .byTruncatingTail)
+            .draw(in: NSRect(x: Self.textLeft, y: Self.top + TypeRole.name.line, width: width, height: TypeRole.caption.line))
     }
 }

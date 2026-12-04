@@ -6,13 +6,7 @@ final class NoteRowView: ChannelRowView {
 
     init(text: String, isCentered: Bool) {
         self.isCentered = isCentered
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = isCentered ? .center : .left
-        block = ChannelTextBlock(NSAttributedString(string: text, attributes: [
-            .font: MessagesInk.font(ofSize: MessagesInk.body),
-            .foregroundColor: MessagesInk.soft,
-            .paragraphStyle: paragraph,
-        ]))
+        block = ChannelTextBlock(TypeRole.body.words(text, MessagesInk.soft, align: isCentered ? .center : .left))
         super.init(frame: .zero)
         setAccessibilityElement(true)
         setAccessibilityRole(.staticText)
@@ -27,7 +21,7 @@ final class NoteRowView: ChannelRowView {
 
     override func fit(width: CGFloat) -> CGFloat {
         let height = block.fit(width: max(width - left - Self.margin, 60))
-        block.place(at: NSPoint(x: left, y: 6), in: self)
-        return height + 12
+        block.place(at: NSPoint(x: left, y: Opal.Space.snug), in: self)
+        return height + Opal.Space.snug * 2
     }
 }

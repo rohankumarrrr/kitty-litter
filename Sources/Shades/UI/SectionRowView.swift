@@ -18,14 +18,16 @@ final class SectionRowView: ChannelRowView {
     required init?(coder: NSCoder) { fatalError() }
 
     override func fit(width: CGFloat) -> CGFloat {
-        clear?.frame.origin = NSPoint(x: width - Self.margin - (clear?.frame.width ?? 0) + 6, y: 10)
-        return 36
+        let height = TypeRole.label.line + Opal.Space.roomy
+        let size = clear?.frame.size ?? .zero
+        clear?.frame.origin = NSPoint(x: width - Self.margin - size.width + Opal.Space.small, y: ((height - size.height) / 2).rounded())
+        return height
     }
 
     override var takesFocus: Bool { clear != nil }
 
     override func draw(_ dirtyRect: NSRect) {
-        MessagesInk.label(title).draw(at: NSPoint(x: Self.catLeft, y: 16))
+        TypeRole.label.words(title, MessagesInk.labelColor).draw(at: NSPoint(x: Self.catLeft, y: (bounds.height - TypeRole.label.line) / 2))
         drawFocus()
     }
 }

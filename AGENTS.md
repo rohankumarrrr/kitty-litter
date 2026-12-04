@@ -9,7 +9,7 @@ A desktop app for macOS whose cat, Shades, sees your screen when you ask, answer
 - `Sources/ShadesContext`: screen capture, selected text and browser pages, behind `ScreenContextProviding`.
 - `Sources/ShadesVoice`: hold-to-talk and dictation, behind `VoiceEngine` and `TextInserting`.
 - `Sources/Shades`: the cat, its windows and the app that wires it all together.
-- `docs/design.md`: Opal Horizon, the design system and the app's only look. Everything drawn builds on it.
+- `docs/design.md`: the app's only look, OpenBot's layout, components and motion in Opal Horizon's colours. Everything drawn builds on it.
 - `docs/kittens.md`: how specialist agents are set up. Real kittens are personal and live outside this repo.
 - `docs/ROADMAP.md`: ideas saved for later. Version one stays small, so new ideas go there first.
 - `Tests/RepoChecks`: checks over the repo's own files, each enforcing a rule in the table below.
@@ -47,6 +47,7 @@ Each rule says what enforces it. A check is the rule: when one fails, its messag
 | No comments. Say it in a name, a type, a test or the commit message. | `CommentTests` |
 | Everything drawn takes its colours and text sizes from Opal: a role in `MessagesInk` or a token in `Opal.swift`, and a `var(--role)` on the phone page. A new colour goes in `docs/design.md` first. | `OpalRoleTests`, which counts what's left in each file and lets it only go down, and `DesignTests` |
 | A scroll bar floats over what it scrolls and never takes room from it. Every scroll view is an `OverlayScrollView`, and a scroller of our own is built on `OverlayScroller`. | `OverlayScrollTests`, which fails any other, and `ScrollBarTests`, which sets each one the way AppKit does when a mouse is plugged in |
+| Nobody picks a text style, a corner, a space, a shadow or an icon's size by hand. Words come from a `TypeRole`, which carries their size, line, weight and tracking together, and the rest from `Opal.Corner`, `Opal.Space`, `Opal.Lift` and `Icon`. If none fits, add one to `docs/design.md`, then the code, then the design sheet. | `OpalScaleTests`, which says which token to use instead, counts what's left in each file and lets it only go down, and `TypeRoleTests` |
 | The app's icon is one drawing, `AppIcon`'s, in the Dock, on the phone and in `assets/AppIcon.icns`. Redraw the file with `swift run shades --draw-icon assets`. | `AppIconTests` |
 | The Dock image is set only in `AppDelegate`'s `applicationDidFinishLaunching`, after AppKit has finished launching, and a test goes through that hook rather than setting it itself. | `DockImageTests` |
 | Only The Kitty Litter's main window brings the app forward, as any Mac app's does. The cat and everything that floats with it never activate, never hide, and stay on every Space and stage, out of ⌘\`, Mission Control and Stage Manager's strip, by being a `QuietPanel` or `RegionPanel` with `.floatsOverEverything`. With The Kitty Litter in front, the cat looks at the app behind it, and dictation types into its own box or nowhere. A panel that needs typing takes the keyboard without activating, and only when you're about to type. Capture before showing any UI that accepts input. `docs/kittens.md` says how. | `DesktopAppTests`, and `verify-shades`, which says what's in front after each step |
