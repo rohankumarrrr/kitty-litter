@@ -32,7 +32,7 @@ The second is drafts, between one kitten's thread and another's channel, six dee
 
 | Event | What it stands for in the code |
 |---|---|
-| you send | Typing that place's words in `#words`, if you haven't yet, and pressing the arrow. At most twice, so the second can come while the first is on its way |
+| you send, and send again | Typing that place's words in `#words`, if you haven't yet, and pressing the arrow. The second can come while the first is on its way. The stream's walk sends once |
 | you type and don't send | Typing other words in the box that's showing, which can be empty, half written or holding words on their way. Once in each place |
 | you go to the other place | `go`, by the phone's own back. It can come before the last page has. The box goes with the page, so nothing's typed until the next one is there. At most twice |
 | the Mac answers the page's first or second waiting request | As above |
@@ -58,11 +58,11 @@ Run `swift` on its own, with no pipe and no `cd`. It takes about 30 seconds and 
 | Broken on purpose | What failed |
 |---|---|
 | `PhonePage.swift` from before #108 (`git show 1afe65e4^:Sources/Shades/Phone/PhonePage.swift`), with no quiet check | "1. the connection under the page's stream goes dead … Then, with the network fine from here on: the page isn't listening on a live stream" |
-| `PhonePage.swift` from before #109 (`git show 1afe65e4:…`), which gives up on a 503 | "1. the connection … goes dead 2. the Mac notices … 3. 20 seconds pass … and the Mac lets go 4. you send … Then: the Mac has [] of what you sent, though the network was fine from when you pressed send" |
+| `PhonePage.swift` from before #109 (`git show 1afe65e4:…`), which gives up on a 503 | "1. the connection … goes dead 2. the Mac notices … 3. 20 seconds pass … and the Mac lets go 4. you send … Then …: the Mac never got "Ship it.", though the network was fine from when you pressed send" |
 | The same page, with the stand-in Mac saying 409 for nobody looking, as `PhoneLink.perform` did before #109 | "1. you send … 2–4. the connection dies, the Mac notices and lets go. Then: the page says it changed, though nothing had" |
 | `go` and `show` without `fill()`, which is the one box for every place from before drafts | "1. you send "Ship it." from Steve's thread 2. you go to Pepper's channel. Then: Pepper's channel's box has "Ship it.", which you typed in Steve's thread", and `testWordsHalfTypedForOneKittenNeverGoToTheNext` says they went to `c:%2Fk%2Fpepper` |
 | `go` alone without `fill()`, so the words change only once the next page is here | The same two steps, since Send would take them to the next place until then |
-| `onsubmit` and `sendable` without `going` | "1. you send "Ship it." 2. you send "Ship it." Then, with the network fine from here on: the Mac got "Ship it." 2 times" |
+| `onsubmit` and `sendable` without `going` | "1. you send "Ship it." 2. you send "Ship it." Then, with the network fine from here on: the Mac got "Ship it." 2 times". A page from before drafts did that too, once a letter typed or an update from the Mac had lit Send again |
 | A send that worked emptying the box, whatever's in it by then | "1. you send "Ship it." 2. you type "Not the last page." … and don't send it. Then …: "Not the last page." is neither with the kitten nor in Steve's thread's box" |
 | `show` without `moveStarted`, so words for a new thread the Mac never hears about stay in its box | "1. you go to Pepper's channel 2. the Mac answers … 3. you send "How much is left?" 4. you type "And the rent?" … 5. the Mac answers the page's send 6. you go to Pepper's channel. Then …: "And the rent?" is neither with the kitten nor in Pepper's channel's box" |
 | The draft dropped as you press send, rather than once the Mac has it | "1. you send "Ship it." 2. the phone throws the page away and loads it again. Then …: "Ship it." is neither with the kitten nor in Steve's thread's box" |

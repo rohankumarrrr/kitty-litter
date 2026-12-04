@@ -56,11 +56,11 @@ final class PhoneStreamModelTests: XCTestCase {
 @MainActor
 struct StreamWorld: PhoneModel {
     enum Event: Hashable {
-        case send, answer(Int), die, notice, letGo, update, wait, away, type, go, drop, reload
+        case send, answer(Int), die, notice, letGo, update, wait, away, sendAgain, type, go, drop, reload
     }
 
     static let events: [Event] = [.send, .answer(0), .answer(1), .answer(2), .die, .notice, .letGo, .update, .wait, .away]
-    static let drafting: [Event] = [.send, .answer(0), .answer(1), .type, .go, .drop, .reload]
+    static let drafting: [Event] = [.send, .sendAgain, .answer(0), .answer(1), .type, .go, .drop, .reload]
     private static let steve = Kitten(name: "Steve Pawsniak", role: "Professional", covers: "", folder: "/k/steve")
     private static let pepper = Kitten(name: "Pepper", role: "Finance", covers: "", folder: "/k/pepper")
     private static let noon = Date(timeIntervalSince1970: 1_000_000)
@@ -115,8 +115,8 @@ struct StreamWorld: PhoneModel {
 
     func enabled(_ event: Event) -> Bool {
         switch event {
-        case .send:
-            return sent < 2 && canType && phone.read("Boolean(view && view.box && view.box.ready)") as? Bool == true && (canPress || !hasTyped(Self.toSend[key]))
+        case .send, .sendAgain:
+            return sent == (event == .send ? 0 : 1) && canType && phone.read("Boolean(view && view.box && view.box.ready)") as? Bool == true && (canPress || !hasTyped(Self.toSend[key]))
         case .type:
             return canType && !hasTyped(Self.toKeep[key])
         case .go:
@@ -146,7 +146,7 @@ struct StreamWorld: PhoneModel {
         defer { heardCloses() }
         if sent > 0, [.die, .notice, .letGo, .drop, .reload].contains(event) { troubleSinceSend = true }
         switch event {
-        case .send:
+        case .send, .sendAgain:
             sent += 1
             if !hasTyped(Self.toSend[key]) { type(Self.toSend[key] ?? "") }
             guard canPress else { return "you type \"\(Self.toSend[key] ?? "")\" in \(Self.name(key)), where Send can't be pressed" }
