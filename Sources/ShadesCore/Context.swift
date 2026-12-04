@@ -53,6 +53,12 @@ public struct ScreenSnapshot: Sendable {
     }
 
     public var isDropped: Bool { !droppedNames.isEmpty }
+    public var hasAttachedFiles: Bool { isDropped && !attachments.isEmpty }
+
+    public var attachedOnly: ScreenSnapshot {
+        if isPrivate { return ScreenSnapshot(capturedAt: capturedAt, isPrivate: true) }
+        return ScreenSnapshot(capturedAt: capturedAt, droppedNames: droppedNames, pictures: pictures, files: files)
+    }
 
     public var withoutPathsOnThisMac: ScreenSnapshot {
         var elsewhere = self

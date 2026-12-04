@@ -22,7 +22,8 @@ final class ScreenBoundaryTests: XCTestCase {
         url: URL(fileURLWithPath: "/files/statement-5ad1.pdf"),
         pageText: "Statement-5ad1",
         screenshotJPEG: Data("Picture-5ad1".utf8),
-        droppedNames: ["statement-5ad1.pdf"]
+        droppedNames: ["statement-5ad1.pdf"],
+        files: [AgentAttachment(name: "statement-5ad1.pdf", mimeType: "application/pdf", data: Data("Statement-5ad1".utf8))]
     )
 
     static let attached: Drop = picture(named: "statement-5ad1.png")
@@ -70,6 +71,138 @@ final class ScreenBoundaryTests: XCTestCase {
         XCTAssertGreaterThan(reachedAllowedInFullAccess, 0, "the screen never reached a full-access thread")
         XCTAssertGreaterThan(ranOnTheFallback, 0, "nothing ran on the fallback with Claude out, so this can't tell what it's kept from")
         XCTAssertGreaterThan(clawdeRanOnTheFallback, 0, "Clawde's file lets it use the fallback, and it never did")
+    }
+
+    func testAKittenWithTakesAttachedFilesGetsOnlyExplicitlyAttachedFilesAndNeverYourScreen() async throws {
+        let hookRegex = try NSRegularExpression(pattern: #"^[ \t]*<\s*screen\b|^Screenshot file:"#, options: [.caseInsensitive, .anchorsMatchLines])
+        let attachedRoutes: Set<Give> = [.dropKitten, .attachKitten, .attachTopic, .attachMention, .lockdownAttach, .lockdownDrop]
+        var clawdeGotFiles = 0
+        var steveInClawdesFolderGotFiles = 0
+        for frontierMode in [RuntimeMode.autoAcceptEdits, .fullAccess] {
+            for steveProject in [nil, "/k/clawde", "/k/pepper"] {
+                for route in Give.allCases {
+                    for target in ["Clawde", "Pepper", "Steve Pawsniak"] where route.picksAKitten || target == "Clawde" {
+                        let clawde = Kitten(name: "Clawde", role: "The system", covers: "Shades itself", folder: "/k/clawde", project: "/code/shades", seesScreen: false, runsOn: .server, takesAttachedFiles: true)
+                        let pepper = Kitten(name: "Pepper", role: "Finance", covers: "Their money", folder: "/k/pepper", seesScreen: false)
+                        let steve = Kitten(name: "Steve Pawsniak", role: "Professional", covers: "their career", folder: "/k/steve", project: steveProject, seesScreen: true)
+                        let server = FakeServerBackend()
+                        let world = World(kittens: [clawde, pepper, steve], frontierMode: frontierMode, server: server, sendsScreen: true)
+                        await world.run(route, to: target)
+                        let scene = "\(route) to \(target), Steve in \(steve.project), frontier \(frontierMode)"
+                        for prompt in server.started {
+                            XCTAssertNotEqual(prompt.projectID, "server:\(clawde.folder)", "\(scene): a seesScreen:false kitten with takesAttachedFiles still never starts on the server")
+                            XCTAssertNotEqual(prompt.projectID, "server:\(clawde.project)", "\(scene): a seesScreen:false kitten with takesAttachedFiles still never starts on the server")
+                        }
+                        for send in world.sends where send.place != .router {
+                            let isPepper = send.place == .project(pepper.folder) || send.title.hasPrefix("Pepper:")
+                            let isClawde = send.place == .project(clawde.folder) || send.place == .project(clawde.project) || send.title.hasPrefix("Clawde:")
+                            if isPepper {
+                                XCTAssertFalse(Self.carriesScreen(send.prompt), "\(scene): Pepper refuses attached files and screen")
+                                continue
+                            }
+                            guard isClawde else { continue }
+                            if attachedRoutes.contains(route) && target != "Pepper" {
+                                if Self.carriesScreen(send.prompt) {
+                                    XCTAssertFalse(send.prompt.text.lowercased().contains("<screen"), "\(scene): attached prompt must not emit <screen>")
+                                    XCTAssertFalse(send.prompt.text.contains("Screenshot file:"), "\(scene): attached prompt must not emit Screenshot file:")
+                                    XCTAssertFalse(send.prompt.text.contains(FakeContext.savedPath), "\(scene): attached prompt must not save to captures/")
+                                    XCTAssertEqual(hookRegex.numberOfMatches(in: send.prompt.text, range: NSRange(send.prompt.text.startIndex..., in: send.prompt.text)), 0, "\(scene): must pass no-screen-prompt hook")
+                                    for forbidden in ["App-5ad1", "Window-5ad1", "Page-5ad1", "Selected-5ad1", "Statement-5ad1", "file://", "https://page-5ad1.example"] {
+                                        XCTAssertFalse(send.prompt.text.contains(forbidden), "\(scene): leaked \(forbidden)")
+                                    }
+                                    XCTAssertTrue(send.prompt.text.contains("<attached>\n"), "\(scene): expected <attached> block")
+                                    XCTAssertFalse(Prompts.droppedNames(in: send.prompt.text).isEmpty, "\(scene): expected droppedNames")
+                                    XCTAssertFalse(send.prompt.attachments.isEmpty, "\(scene): expected attachments")
+                                    if target == "Clawde" { clawdeGotFiles += 1 }
+                                    if target == "Steve Pawsniak", steveProject == "/k/clawde" { steveInClawdesFolderGotFiles += 1 }
+                                }
+                            } else {
+                                XCTAssertFalse(Self.carriesScreen(send.prompt), "\(scene): automatic screen reached Clawde")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan(clawdeGotFiles, 0, "Clawde with takesAttachedFiles never received attached files")
+        XCTAssertGreaterThan(steveInClawdesFolderGotFiles, 0, "Steve sharing Clawde's folder never received attached files")
+
+        let clawde = Kitten(name: "Clawde", role: "The system", covers: "Shades itself", folder: "/k/clawde", seesScreen: false, takesAttachedFiles: true)
+        let linkWorld = World(kittens: [clawde])
+        let droppedLink = try XCTUnwrap(Drop.link(URL(string: "https://page-5ad1.example")!).snapshot())
+        linkWorld.backend.routerSays["check this"] = "KITTEN: 1"
+        linkWorld.controller.dropped(droppedLink)
+        await linkWorld.controller.flow?.value
+        linkWorld.stage.type("check this")
+        await linkWorld.settle()
+        XCTAssertFalse(linkWorld.sends.contains { $0.place == .project(clawde.folder) }, "a dropped web link has no attached files and is refused")
+
+        let pepper = Kitten(name: "Pepper", role: "Finance", covers: "Their money", folder: "/k/pepper", seesScreen: false)
+        for words in ["Pepper: check this", " Pepper: check this", "\nPepper: check this", "   \nPepper: check this"] {
+            let titleWorld = World(kittens: [clawde, pepper])
+            titleWorld.controller.give(words, to: clawde, snapshot: Self.dropped)
+            await titleWorld.settle()
+            XCTAssertTrue(titleWorld.sends.isEmpty, "words=\(words.debugDescription) titled for a file-refusing kitten must be refused")
+        }
+    }
+
+    func testExistingThreadsWithTakesAttachedFilesFollowLineageAndRefuseScreenAndRefusingKittens() async throws {
+        let hookRegex = try NSRegularExpression(pattern: #"^[ \t]*<\s*screen\b|^Screenshot file:"#, options: [.caseInsensitive, .anchorsMatchLines])
+        let attachedRoutes: Set<Pass> = [.dropThread, .attachThread, .attachShadesThread, .lockdownDropThread]
+        let clawde = Kitten(name: "Clawde", role: "The system", covers: "Shades itself", folder: "/k/clawde", project: "/code/shades", seesScreen: false, takesAttachedFiles: true)
+        let pepper = Kitten(name: "Pepper", role: "Finance", covers: "Their money", folder: "/k/pepper", seesScreen: false)
+        var clawdeThreadGotFiles = 0
+        let cases: [(name: String, folder: String?, title: String, mode: RuntimeMode?, origins: [String: ThreadOrigin], allowsFiles: Bool)] = [
+            ("Clawde thread started by you in auto", clawde.folder, "Fix UI", .auto, ["w": ThreadOrigin(title: "Fix UI", projectPath: clawde.folder, startedBy: .person)], true),
+            ("Clawde thread started by you in full access", clawde.folder, "Fix UI", .fullAccess, ["w": ThreadOrigin(title: "Fix UI", projectPath: clawde.folder, startedBy: .person)], true),
+            ("Clawde project thread started by Clawde", clawde.project, "Fix UI", .auto, [
+                "w": ThreadOrigin(title: "Fix UI", projectPath: clawde.project, startedBy: .thread("c")),
+                "c": ThreadOrigin(title: "Parent", projectPath: clawde.folder, startedBy: .person),
+            ], true),
+            ("Clawde thread with unknown mode", clawde.folder, "Fix UI", nil, ["w": ThreadOrigin(title: "Fix UI", projectPath: clawde.folder, startedBy: .person)], false),
+            ("Pepper thread", pepper.folder, "Budget", .auto, ["w": ThreadOrigin(title: "Budget", projectPath: pepper.folder, startedBy: .person)], false),
+            ("Clawde thread started by Pepper", clawde.folder, "Fix UI", .auto, [
+                "w": ThreadOrigin(title: "Fix UI", projectPath: clawde.folder, startedBy: .thread("p")),
+                "p": ThreadOrigin(title: "Budget", projectPath: pepper.folder, startedBy: .person),
+            ], false),
+            ("Clawde thread titled for Pepper", clawde.folder, "Pepper: Budget", .auto, ["w": ThreadOrigin(title: "Pepper: Budget", projectPath: clawde.folder, startedBy: .person)], false),
+            ("Clawde thread with unknown starter while Pepper exists", clawde.folder, "Fix UI", .auto, ["w": ThreadOrigin(title: "Fix UI", projectPath: clawde.folder, startedBy: .unknown)], false),
+        ]
+        for test in cases {
+            for route in Pass.allCases {
+                let world = World(kittens: [clawde, pepper])
+                world.backend.origins = test.origins
+                world.add(AgentThread(id: "w", title: test.title, projectTitle: nil, status: .completed, model: "m", updatedAt: world.clock, runtimeMode: test.mode, projectPath: test.folder))
+                await world.run(route)
+                let toThread = world.sends.filter { $0.place == .thread("w") }
+                for send in toThread {
+                    if attachedRoutes.contains(route) && test.allowsFiles {
+                        if Self.carriesScreen(send.prompt) {
+                            XCTAssertFalse(send.prompt.text.lowercased().contains("<screen"), "\(test.name) / \(route): emitted <screen>")
+                            XCTAssertFalse(send.prompt.text.contains("Screenshot file:"), "\(test.name) / \(route): emitted Screenshot file:")
+                            XCTAssertFalse(send.prompt.text.contains(FakeContext.savedPath), "\(test.name) / \(route): saved to captures/")
+                            XCTAssertEqual(hookRegex.numberOfMatches(in: send.prompt.text, range: NSRange(send.prompt.text.startIndex..., in: send.prompt.text)), 0)
+                            for forbidden in ["App-5ad1", "Window-5ad1", "Page-5ad1", "Selected-5ad1", "Statement-5ad1", "file://"] {
+                                XCTAssertFalse(send.prompt.text.contains(forbidden), "\(test.name) / \(route): leaked \(forbidden)")
+                            }
+                            XCTAssertTrue(send.prompt.text.contains("<attached>\n"))
+                            XCTAssertFalse(Prompts.droppedNames(in: send.prompt.text).isEmpty)
+                            XCTAssertFalse(send.prompt.attachments.isEmpty)
+                            clawdeThreadGotFiles += 1
+                        }
+                    } else {
+                        XCTAssertFalse(Self.carriesScreen(send.prompt), "\(test.name) / \(route): screen or file reached thread")
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan(clawdeThreadGotFiles, 0, "Clawde's existing threads never received attached files")
+
+        let serverSide = FakeBackend()
+        let serverWorld = World(kittens: [clawde, pepper], serverSide: serverSide, sendsScreen: true)
+        await serverWorld.addOnTheServer(mode: .fullAccess, in: clawde.folder)
+        await serverWorld.run(.attachThread)
+        XCTAssertFalse(serverSide.sent.contains { Self.carriesScreen($0.prompt) }, "a seesScreen:false kitten thread on the server still never receives attached files")
     }
 
     private static func carriesScreen(_ prompt: ServerPrompt) -> Bool {
@@ -830,7 +963,7 @@ private final class World {
         await settle()
     }
 
-    private func settle() async {
+    func settle() async {
         for _ in 0..<3 {
             await controller.attachTask?.value
             await controller.flow?.value

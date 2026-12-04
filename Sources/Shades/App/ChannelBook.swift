@@ -692,7 +692,7 @@ struct ChannelBook: Equatable {
     }
 
     private static func withoutPromptBlocks(_ reply: String) -> String {
-        Prompts.withoutBlocks(named: "screen|sessions|kittens", in: reply)
+        Prompts.withoutBlocks(named: "screen|attached|sessions|kittens", in: reply)
     }
 
     static func said(_ reply: String) -> String? {

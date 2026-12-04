@@ -348,6 +348,25 @@ final class T3TranscriptTests: XCTestCase {
         XCTAssertEqual(fold([try user(dropped, at: 0, extra: ["attachments": picture])]).first?.files, [], "nor can it rename what you did drop")
     }
 
+    func testAttachedOnlyPromptsRenderFilesInTranscriptAndStripEchoedAttachedBlocks() throws {
+        let attachment = AgentAttachment(name: "ui-bug.png", mimeType: "image/jpeg", data: Data("img".utf8))
+        let snapshot = ScreenSnapshot(droppedNames: ["ui-bug.png", "notes.pdf"], pictures: [attachment])
+        let sent = Prompts.forwarded(words: "Fix this spacing", snapshot: snapshot, screenshotPath: nil, screenLeftOut: false, attachedOnly: true)
+        let pictures: [[String: Any]] = [
+            ["type": "image", "id": "att-ui", "name": "ui-bug.png", "mimeType": "image/jpeg", "sizeBytes": 10],
+        ]
+        let exchanges = fold([
+            try user(sent, at: 0, extra: ["attachments": pictures]),
+            try spoken("Fixed. <attached>\nAttached file: ui-bug.png\n</attached> Ready.", at: 1),
+        ])
+        XCTAssertEqual(exchanges.first?.ask, "Fix this spacing")
+        XCTAssertEqual(exchanges.first?.files, [
+            ExchangeFile(name: "ui-bug.png", attachmentID: "att-ui", mimeType: "image/jpeg"),
+            ExchangeFile(name: "notes.pdf"),
+        ])
+        XCTAssertEqual(exchanges.first?.reply, "Fixed.  Ready.")
+    }
+
     func testUltrathinkComesOffTheFront() throws {
         XCTAssertEqual(fold([try user("Ultrathink: is this right?", at: 0)]).first?.ask, "is this right?")
         XCTAssertNil(fold([try user("Ultrathink:", at: 0)]).first?.ask)

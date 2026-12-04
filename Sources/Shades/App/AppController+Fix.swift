@@ -51,7 +51,12 @@ extension AppController {
     }
 
     var lockdownLeavesScreenOut: Bool {
-        settings.lockdown != nil && !takesFiles(.router)
+        guard settings.lockdown != nil else { return false }
+        guard let kitten = lockedDownKitten else { return true }
+        if let id = settings.lockdown?.thread {
+            return latestThreads.first { $0.id == id }.map { !mayHaveScreen($0) } ?? true
+        }
+        return !mayHaveScreen(kitten)
     }
 
     func sendFix(_ description: String, snapshot: ScreenSnapshot, onOwnWindow: Bool = false) {
