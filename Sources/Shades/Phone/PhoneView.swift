@@ -261,6 +261,8 @@ struct PhoneView: Encodable, Equatable {
         var ready = true
         var also: String?
         var files = true
+        var stoppable: Bool?
+        var threadID: String?
     }
 
     struct Reply: Encodable, Equatable {
@@ -323,6 +325,11 @@ struct PhoneView: Encodable, Equatable {
         var reactions: [Choice]?
         var t3: String?
         var stalled: Bool?
+        var stop: String?
+        var carryOn: String?
+        var carryOnAll: Int?
+        var stopChildren: [String]?
+        var quiet: Bool?
     }
 
     var key: String
@@ -355,10 +362,19 @@ struct PhoneView: Encodable, Equatable {
         let also = place.alsoSendTo(in: book).map { CatWords.alsoSendTo(book.name(of: $0)) }
         box = place.target.map { target in
             var label = CatWords.target(target)
-            if case .thread(let id, _, let report) = target, book.home(ofThread: id) == .shades {
-                label = CatWords.target(.thread(id: id, title: "", report: report))
+            var stoppable: Bool?
+            var threadID: String?
+            if case .thread(let id, _, let report) = target {
+                if book.home(ofThread: id) == .shades {
+                    label = CatWords.target(.thread(id: id, title: "", report: report))
+                }
+                if book.canStop(thread: id),
+                   !PhonePlace.staysOnMac(.thread(id, in: place.selection?.place ?? .activity), in: book) {
+                    stoppable = true
+                    threadID = id
+                }
             }
-            return Box(label: label, placeholder: CatWords.placeholder(target), ready: target.isReady, also: also, files: takesFiles(target))
+            return Box(label: label, placeholder: CatWords.placeholder(target), ready: target.isReady, also: also, files: takesFiles(target), stoppable: stoppable, threadID: threadID)
         }
         if place.isRoutines {
             if let kitten = place.routines {
@@ -497,7 +513,7 @@ struct PhoneView: Encodable, Equatable {
     }
 
     private static func rows(_ selection: ChannelSelection, in book: ChannelBook, now: Date, newFrom: [String: String], t3 environment: String?) -> [Row] {
-        shown(selection, in: book, newFrom: newFrom).map { shown in
+        var built = shown(selection, in: book, newFrom: newFrom).map { shown in
             var row = Self.row(shown, at: selection.place, in: book, now: now)
             let thread: String?
             var isCard = false
@@ -522,6 +538,47 @@ struct PhoneView: Encodable, Equatable {
             row.t3 = environment.flatMap { environment in thread.flatMap { t3(environment, thread: $0, in: book) } }
             return row
         }
+        if let threadID = selection.thread, !PhonePlace.staysOnMac(selection, in: book) {
+            let isUserStopped = book.isUserStopped(thread: threadID)
+            let canCarryOn = book.canCarryOn(thread: threadID, at: now)
+            var lastFailure: String?
+            if isUserStopped,
+               let lastIndex = built.lastIndex(where: { $0.kind == "message" && $0.failure != nil && $0.text == nil && ($0.files?.isEmpty ?? true) }) {
+                built.remove(at: lastIndex)
+            } else if canCarryOn,
+                      let lastIndex = built.lastIndex(where: { $0.kind == "message" && $0.failure != nil && $0.text == nil && ($0.files?.isEmpty ?? true) && $0.retry != true }) {
+                lastFailure = built[lastIndex].failure
+                built.remove(at: lastIndex)
+            }
+            if canCarryOn {
+                let text = isUserStopped ? CatWords.stopped : (lastFailure ?? CatWords.failedWithoutReport)
+                built.append(Row(
+                    kind: "stopped",
+                    id: "stopped:\(threadID):\(book.listed[threadID]?.lastRunID ?? "")",
+                    text: text,
+                    carryOn: threadID,
+                    quiet: isUserStopped ? true : nil
+                ))
+            }
+            if let children = book.stoppedChildren[threadID]?.filter({ !PhonePlace.staysOnMac(.thread($0, in: .activity), in: book) }), !children.isEmpty {
+                let names = children.prefix(2).map { book.title(ofThread: $0) }.filter { !$0.isEmpty }
+                let lead = CatWords.stoppedChildrenNotice(children.count)
+                let suffix = names.isEmpty ? "" : " " + names.joined(separator: ", ") + (children.count > 2 ? "…" : "")
+                let firstChild = children[0]
+                let openKey = Self.canOpen(firstChild, at: .activity, in: book) ? PhonePlace.key(.thread(firstChild, in: .activity)) : nil
+                built.append(Row(
+                    kind: "stopped",
+                    id: "stopped-children:\(threadID):\(children.joined(separator: ","))",
+                    detail: CatWords.stopChildren(children.count),
+                    text: lead + suffix,
+                    open: openKey,
+                    thread: threadID,
+                    stopChildren: children,
+                    quiet: true
+                ))
+            }
+        }
+        return built
     }
 
     private static func t3(_ environment: String, thread: String, in book: ChannelBook) -> String? {
@@ -832,7 +889,17 @@ struct PhoneView: Encodable, Equatable {
         case .new(let count):
             return Row(kind: "new", detail: CatWords.jumpToNew(count), text: CatWords.new)
         case .section(let title, let kind):
-            return Row(kind: "section", title: title, clear: kind?.rawValue)
+            let carryOnAll: Int? = if place == .activity, title == CatWords.inProgress {
+                {
+                    let count = book.carryOnAllEligible(at: now)
+                        .filter { !PhonePlace.staysOnMac(.thread($0.id, in: .activity), in: book) }
+                        .count
+                    return count >= 2 ? count : nil
+                }()
+            } else {
+                nil
+            }
+            return Row(kind: "section", title: title, clear: kind?.rawValue, carryOnAll: carryOnAll)
         case .heading(let status):
             return Row(
                 kind: "heading",
@@ -843,14 +910,20 @@ struct PhoneView: Encodable, Equatable {
         case .issue(let thread, let waiting):
             let canOpen = Self.canOpen(thread.id, at: .activity, in: book)
             let showsWords = Self.showsWords(thread.id, at: .activity, in: book)
+            let isUserStopped = book.isUserStopped(thread)
+            let hidden = PhonePlace.staysOnMac(.thread(thread.id, in: .activity), in: book)
+            let stopID = !hidden && book.canStop(thread: thread.id) ? thread.id : nil
+            let carryOnID = !hidden && stopID == nil && book.canCarryOn(thread, at: now) ? thread.id : nil
             return Row(
                 kind: "issue",
                 title: Self.title(ofThread: thread.id, thread.title, in: book),
                 detail: CatWords.details(thread, waiting, now: now).joined(separator: " · "),
-                text: waiting.map { CatWords.waitingOn($0, sayingItsWords: showsWords, now: now) },
-                dot: thread.dot(waiting).map(hex),
+                text: isUserStopped ? CatWords.stopped : waiting.map { CatWords.waitingOn($0, sayingItsWords: showsWords, now: now) },
+                dot: isUserStopped ? nil : thread.dot(waiting).map(hex),
                 open: canOpen ? PhonePlace.key(.thread(thread.id, in: .activity)) : nil,
-                stalled: waiting == .nothing ? true : nil
+                stalled: (!isUserStopped && waiting == .nothing) ? true : nil,
+                stop: stopID,
+                carryOn: carryOnID
             )
         case .approval(let request):
             let kitten = book.kitten(of: request.id)

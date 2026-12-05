@@ -481,6 +481,8 @@ public protocol AgentBackend: AnyObject, Sendable {
     func transcript(threadID: String) async -> ThreadTranscript?
     func origin(of threadID: String) async -> ThreadOrigin?
     func deliver(threadID: String, text: String) async throws
+    func stopRun(threadID: String, runID: String) async throws -> Bool
+    func continueRun(threadID: String, after run: String?, text: String) async throws -> Bool
     func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice?) async throws -> Bool
     func switchModel(of threadID: String, to usual: UsualModel, whileStillAt expected: ExpectedRun) async throws -> Bool
     func setMode(_ mode: RuntimeMode, of threadID: String, from expected: RuntimeMode?) async throws -> Bool
@@ -552,6 +554,8 @@ public extension AgentBackend {
     func finalReport(threadID: String) async -> String? { (try? await report(threadID: threadID, run: nil)) ?? nil }
     func origin(of threadID: String) async -> ThreadOrigin? { nil }
     func deliver(threadID: String, text: String) async throws { throw CocoaError(.featureUnsupported) }
+    func stopRun(threadID: String, runID: String) async throws -> Bool { false }
+    func continueRun(threadID: String, after run: String?, text: String) async throws -> Bool { false }
     func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice?) async throws -> Bool { false }
     func switchModel(of threadID: String, to usual: UsualModel, whileStillAt expected: ExpectedRun) async throws -> Bool { false }
     func switchModel(of threadID: String, to usual: UsualModel) async throws -> Bool {

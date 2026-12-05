@@ -29,8 +29,9 @@ enum T3Transcript {
 
         func carryOn(_ stopped: String, in item: T3Wire.TurnItem) {
             let opened = askedInRun[stopped].flatMap { byMessage[$0] }
-            if let answered = steered[stopped] ?? opened ?? exchanges.indices.last { exchanges[answered].failure = nil }
-            if let message = item.messageId { byMessage[message] = opened }
+            let answered = steered[stopped] ?? opened ?? exchanges.indices.last
+            if let answered { exchanges[answered].failure = nil }
+            if let message = item.messageId { byMessage[message] = opened ?? answered }
             guard let run = item.runId else { return }
             steered[run] = steered[stopped]
             if let opened { exchanges[opened].opensRun = run }

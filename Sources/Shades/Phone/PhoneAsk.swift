@@ -7,13 +7,14 @@ struct PhoneAsk: Decodable {
     var key: String?
     var text: String?
     var id: String?
+    var ids: [String]?
     var value: String?
     var answers: [[String]]?
     var kind: String?
     var also: Bool?
     var files: [String]?
 
-    func action(in book: ChannelBook, newTopic: () -> String, file uploaded: (String) -> Drop? = { _ in nil }) -> (action: MessagesAction, opens: String?)? {
+    func action(in book: ChannelBook, newTopic: () -> String, file uploaded: (String) -> Drop? = { _ in nil }, now: () -> Date = Date.init) -> (action: MessagesAction, opens: String?)? {
         switch act {
         case "send":
             let words = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -102,6 +103,37 @@ struct PhoneAsk: Decodable {
                   let url = message.files.lazy.compactMap(\.source?.webAddress).first(where: { $0.absoluteString == value })
             else { return nil }
             return (.showPicture(url), nil)
+        case "stop":
+            let threadID = id ?? key.flatMap { PhonePlace($0, in: book).selection?.thread }
+            guard let threadID,
+                  !PhonePlace.staysOnMac(.thread(threadID, in: .activity), in: book),
+                  book.canStop(thread: threadID)
+            else { return nil }
+            return (.stopThread(threadID), nil)
+        case "stopChildren":
+            let valid = (ids ?? []).filter { child in
+                !PhonePlace.staysOnMac(.thread(child, in: .activity), in: book) && book.canStop(thread: child)
+            }
+            guard !valid.isEmpty else { return nil }
+            return (.stopThreads(valid), nil)
+        case "dismissStoppedChildren":
+            guard let threadID = id,
+                  !PhonePlace.staysOnMac(.thread(threadID, in: .activity), in: book),
+                  book.stoppedChildren[threadID] != nil
+            else { return nil }
+            return (.dismissStoppedChildren(threadID), nil)
+        case "carryOn":
+            let threadID = id ?? key.flatMap { PhonePlace($0, in: book).selection?.thread }
+            guard let threadID,
+                  !PhonePlace.staysOnMac(.thread(threadID, in: .activity), in: book),
+                  book.canCarryOn(thread: threadID, at: now())
+            else { return nil }
+            return (.carryOn(threadID), nil)
+        case "carryOnAll":
+            let eligible = book.carryOnAllEligible(at: now())
+                .filter { !PhonePlace.staysOnMac(.thread($0.id, in: .activity), in: book) }
+            guard eligible.count >= 2 else { return nil }
+            return (.carryOnAll(eligible.map(\.id)), nil)
         default:
             return nil
         }

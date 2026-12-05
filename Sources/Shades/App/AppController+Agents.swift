@@ -36,6 +36,8 @@ extension AppController {
             }
         }
         threadListArrived = true
+        if inbox.clearMovedStopped(in: threads) { keepInbox() }
+        pruneStoppedChildrenNotices(with: threads)
         updateClaudeLimit(from: threads)
         refreshClaudeUsageIfNeeded()
         for thread in threads where isWithShades(thread) { watch.markQuick(thread.id) }
@@ -56,11 +58,14 @@ extension AppController {
         for event in events {
             switch event {
             case .finished(let thread):
+                if inbox.wasStoppedByYou(thread) { continue }
                 stage.catCelebrate()
                 if !goesToInbox(thread) { reportOn(thread) }
             case .turnEnded(let thread):
+                if inbox.wasStoppedByYou(thread) { continue }
                 if !goesToInbox(thread) { reportOn(thread) }
             case .failed(let thread):
+                if inbox.wasStoppedByYou(thread) { continue }
                 dropScreenWarning(for: thread.id, run: thread.lastRunID)
                 if !goesToInbox(thread) { reportOn(thread) }
             case .hasQuestion(let question):

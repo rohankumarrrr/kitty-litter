@@ -486,6 +486,7 @@ final class ActivityProgressRow: SettingsControl {
     let thread: AgentThread
     let waitingOn: WaitingOn?
     let kittenName: String?
+    let isUserStopped: Bool
     let actions: [QuietButton]
     var showsDivider = true { didSet { if showsDivider != oldValue { needsDisplay = true } } }
     var onPress: (() -> Void)?
@@ -498,39 +499,46 @@ final class ActivityProgressRow: SettingsControl {
         thread: AgentThread,
         waitingOn: WaitingOn?,
         kittenName: String? = nil,
+        isUserStopped: Bool = false,
         actions: [ActivityRowAction] = [],
         now: @escaping () -> Date
     ) {
         self.thread = thread
         self.waitingOn = waitingOn
         self.kittenName = kittenName
+        self.isUserStopped = isUserStopped
         self.now = now
         self.actions = actions.map { QuietButton($0.title, style: $0.style, size: .small, onPress: $0.run) }
 
         let isActivelyWorking: Bool
         let dotColor: NSColor?
-        switch waitingOn {
-        case .working:
-            isActivelyWorking = true
-            dotColor = MessagesInk.good
-        case .nothing:
-            isActivelyWorking = false
-            dotColor = MessagesInk.warning
-        case .you:
-            isActivelyWorking = false
-            dotColor = MessagesInk.badge
-        case .pullRequest, .worker, .backgroundTask, .claude, .schedule:
+        if isUserStopped {
             isActivelyWorking = false
             dotColor = MessagesInk.soft
-        case nil:
-            isActivelyWorking = thread.status == .running
-            dotColor = thread.dot(waitingOn).map(Ink.hex)
+        } else {
+            switch waitingOn {
+            case .working:
+                isActivelyWorking = true
+                dotColor = MessagesInk.good
+            case .nothing:
+                isActivelyWorking = false
+                dotColor = MessagesInk.warning
+            case .you:
+                isActivelyWorking = false
+                dotColor = MessagesInk.badge
+            case .pullRequest, .worker, .backgroundTask, .claude, .schedule:
+                isActivelyWorking = false
+                dotColor = MessagesInk.soft
+            case nil:
+                isActivelyWorking = thread.status == .running
+                dotColor = thread.dot(waitingOn).map(Ink.hex)
+            }
         }
         dotView = dotColor.map { PulsingStatusDot(color: $0, isPulsing: isActivelyWorking) }
 
-        let statusText = Self.statusLine(thread: thread, waitingOn: waitingOn, now: now())
+        let statusText = isUserStopped ? CatWords.stopped : Self.statusLine(thread: thread, waitingOn: waitingOn, now: now())
         if let statusText {
-            let color = waitingOn == .nothing ? MessagesInk.warning : MessagesInk.soft
+            let color = (!isUserStopped && waitingOn == .nothing) ? MessagesInk.warning : MessagesInk.soft
             let words = TypeRole.body.words(statusText, color, cut: .byTruncatingTail)
             statusView = ActivityShimmerLabel(words, isShimmering: isActivelyWorking)
         } else {
@@ -558,8 +566,12 @@ final class ActivityProgressRow: SettingsControl {
     override func accessibilityLabel() -> String? {
         var words = [thread.title]
         if let kittenName, !kittenName.isEmpty { words.append(kittenName) }
-        words.append(contentsOf: CatWords.details(thread, waitingOn, now: now()).dropFirst())
-        if let waitingOn { words.append(CatWords.waitingOn(waitingOn, sayingItsWords: true, now: now())) }
+        if isUserStopped {
+            words.append(CatWords.stopped)
+        } else {
+            words.append(contentsOf: CatWords.details(thread, waitingOn, now: now()).dropFirst())
+            if let waitingOn { words.append(CatWords.waitingOn(waitingOn, sayingItsWords: true, now: now())) }
+        }
         return words.joined(separator: ", ")
     }
 
@@ -774,6 +786,7 @@ final class ActivityPageView: QuietView {
     private(set) var boardViews: [ActivityKittenBoard] = []
     private(set) var progressRows: [ActivityProgressRow] = []
     private(set) var clearButtons: [InboxEntry.Kind: QuietButton] = [:]
+    private(set) var inProgressHeaderButton: QuietButton?
     private(set) var ideasCount = 0
 
     private var book: ChannelBook?
@@ -1131,6 +1144,7 @@ final class ActivityPageView: QuietView {
         boardViews = []
         progressRows = []
         clearButtons = [:]
+        inProgressHeaderButton = nil
 
         let ideas = ideasProvider?(book) ?? []
         ideasCount = ideas.reduce(0) { $0 + $1.items.count }
@@ -1251,6 +1265,7 @@ final class ActivityPageView: QuietView {
             let headerAction = inProgressHeaderAction?(book).map { spec in
                 QuietButton(spec.title, style: .outlined, size: .small, onPress: spec.run)
             }
+            inProgressHeaderButton = headerAction
             let header = PageSectionHeader(title: CatWords.inProgress, count: totalInProgress > 0 ? totalInProgress : nil, action: headerAction)
             columnView.addSubview(header)
             entries.append(.sectionHeader(header))
@@ -1273,6 +1288,7 @@ final class ActivityPageView: QuietView {
                             thread: thread,
                             waitingOn: waitingOn,
                             kittenName: group.name,
+                            isUserStopped: book.isUserStopped(thread),
                             actions: rowActions,
                             now: now
                         )

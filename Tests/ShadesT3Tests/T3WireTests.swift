@@ -631,4 +631,43 @@ extension T3WireTests {
         XCTAssertEqual(ended.map(\.report), ["Done with one.", nil, nil, nil])
         XCTAssertEqual(ended.first?.endedAt, T3Wire.parseDate("2026-11-05T05:01:00.000Z"))
     }
+
+    func testInterruptRunPayloadSetsHoldQueueTrue() throws {
+        let command = T3Wire.InterruptRun(commandId: "cmd-1", threadId: "t-1", runId: "run-1")
+        let json = try decoded(T3Wire.encode(command))
+        XCTAssertEqual(json["type"] as? String, "run.interrupt")
+        XCTAssertEqual(json["commandId"] as? String, "cmd-1")
+        XCTAssertEqual(json["threadId"] as? String, "t-1")
+        XCTAssertEqual(json["runId"] as? String, "run-1")
+        XCTAssertEqual(json["holdQueue"] as? Bool, true)
+    }
+
+    func testContinueMessageIDExtractsRunAndTranscriptHidesAppContinuationNote() throws {
+        let withRun = T3Wire.continueID(after: "run:42")
+        XCTAssertEqual(T3Wire.runCarriedOn(by: withRun), "run:42")
+        let withoutRun = T3Wire.continueID(after: nil)
+        XCTAssertEqual(T3Wire.runCarriedOn(by: withoutRun), "latest")
+
+        let runs = [
+            #"{"id":"run-1","userMessageId":"m-1","status":"failed","ordinal":1,"startedAt":"2026-11-05T04:00:00.000Z","completedAt":"2026-11-05T04:01:00.000Z"}"#,
+            #"{"id":"run-2","userMessageId":"\#(withRun)","status":"completed","ordinal":2,"startedAt":"2026-11-05T04:02:00.000Z","completedAt":"2026-11-05T04:03:00.000Z"}"#,
+        ]
+        let items = [
+            #"{"id":"i1","type":"user_message","status":"completed","runId":"run-1","messageId":"m-1","createdBy":"user","text":"Fix the bug","startedAt":"2026-11-05T04:00:00.000Z"}"#,
+            #"{"id":"i2","type":"error","status":"failed","runId":"run-1","failure":{"message":"Timed out"},"startedAt":"2026-11-05T04:01:00.000Z"}"#,
+            #"{"id":"i3","type":"user_message","status":"completed","runId":"run-2","messageId":"\#(withRun)","createdBy":"agent","text":"---\nThe Kitty Litter wrote this","startedAt":"2026-11-05T04:02:00.000Z"}"#,
+            #"{"id":"i4","type":"assistant_message","status":"completed","runId":"run-2","text":"Fixed now.","startedAt":"2026-11-05T04:03:00.000Z"}"#,
+        ]
+        let json = #"{"thread":{"title":"T"},"runs":[\#(runs.joined(separator: ","))],"turnItems":[\#(items.joined(separator: ","))]}"#
+        let projection = try T3Wire.decoder().decode(T3Wire.Projection.self, from: Data(json.utf8))
+        let exchanges = T3Transcript.exchanges(
+            in: projection.turnItems.compactMap(\.value),
+            runs: projection.runs.compactMap(\.value),
+            sender: { _ in nil }
+        )
+        XCTAssertEqual(exchanges.count, 1)
+        XCTAssertEqual(exchanges[0].ask, "Fix the bug")
+        XCTAssertEqual(exchanges[0].reply, "Fixed now.")
+        XCTAssertNil(exchanges[0].failure)
+    }
 }

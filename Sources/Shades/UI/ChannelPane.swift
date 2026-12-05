@@ -348,10 +348,16 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
         let rows: [ChannelRow]
         switch role {
         case .place:
+            header.extraTrailingActions = []
             header.show(selection.place, in: book, backlogs: backlogs)
             rows = ChannelRows.rows(selection.place, in: book, newFrom: newFrom)
         case .thread:
             guard let thread = selection.thread else { return }
+            header.extraTrailingActions = book.canStop(thread: thread) ? [
+                ChannelHeader.ExtraAction(CatWords.stop, symbol: "stop.fill") { [weak self] in
+                    self?.onAction?(.stopThread(thread))
+                },
+            ] : []
             header.show(thread: thread, in: book)
             rows = ChannelRows.thread(thread, in: book, newFrom: newFrom)
         }

@@ -395,4 +395,31 @@ final class BothMachinesTests: XCTestCase {
         XCTAssertEqual(server.switched["settled-on-server"], .model(.frontier))
         XCTAssertNil(mac.switched["settled-on-server"])
     }
+
+    func testStopRunAndContinueRunRouteToTheThreadsOwnMachineAndKeepScreenOffTheServer() async throws {
+        _ = await listed()
+        let stoppedHere = try await both.stopRun(threadID: "here", runID: "r-mac")
+        let stoppedThere = try await both.stopRun(threadID: "there", runID: "r-srv")
+        XCTAssertTrue(stoppedHere)
+        XCTAssertTrue(stoppedThere)
+        XCTAssertEqual(mac.stoppedRuns, [.init(threadID: "here", runID: "r-mac")])
+        XCTAssertEqual(server.stoppedRuns, [.init(threadID: "there", runID: "r-srv")])
+
+        let note = Prompts.manualCarryOn()
+        let continuedHere = try await both.continueRun(threadID: "here", after: "r-mac", text: note)
+        let continuedThere = try await both.continueRun(threadID: "there", after: "r-srv", text: note)
+        XCTAssertTrue(continuedHere)
+        XCTAssertTrue(continuedThere)
+        XCTAssertEqual(mac.continuedRuns, [.init(threadID: "here", after: "r-mac", text: note)])
+        XCTAssertEqual(server.continuedRuns, [.init(threadID: "there", after: "r-srv", text: note)])
+
+        let withScreen = "<screen>Private</screen>"
+        do {
+            _ = try await both.continueRun(threadID: "there", after: "r-srv", text: withScreen)
+            XCTFail("screen text was sent to the server")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, CatWords.screenStaysOnThisMac)
+        }
+        XCTAssertEqual(server.continuedRuns.count, 1)
+    }
 }

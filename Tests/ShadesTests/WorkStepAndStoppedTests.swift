@@ -158,13 +158,18 @@ final class WorkStepAndStoppedTests: XCTestCase {
         let exchange = Exchange(id: "e1", asker: .you, askedAt: ago(60), ask: "Tidy it.", reply: nil, repliedAt: ago(50), failure: "Ran out of time.")
         let book = ChannelBook.build(kittens: [steve], threads: [thread], transcripts: ["t1": [exchange]], isReading: false, unreadable: 0, cantReachT3: false, now: now)
         let pane = ChannelPane(role: .thread)
+        var paneActions: [MessagesAction] = []
+        pane.onAction = { paneActions.append($0) }
         let window = host(pane)
         pane.show(.thread("t1", in: .channel(.of(steve))), in: book, isNewSelection: true)
         pane.layoutSubtreeIfNeeded()
 
         let stopped = try XCTUnwrap(pane.views.compactMap { $0 as? StoppedNoticeRow }.first)
         XCTAssertEqual(stopped.message, "Ran out of time.")
-        XCTAssertNil(stopped.actionControl)
+        let threadCarryOn = try XCTUnwrap(stopped.actionControl)
+        XCTAssertEqual(threadCarryOn.accessibilityLabel(), CatWords.carryOn)
+        try click(at: NSPoint(x: threadCarryOn.bounds.midX, y: threadCarryOn.bounds.midY), in: threadCarryOn)
+        XCTAssertEqual(paneActions, [.carryOn("t1")])
         let color = stopped.textBlocks.first?.view.textStorage?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
         XCTAssertEqual(color, MessagesInk.text)
 

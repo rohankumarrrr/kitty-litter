@@ -34,6 +34,7 @@ extension AppController {
     }
 
     private func read(_ current: AgentThread, aloud: Bool) async -> Reading {
+        if inbox.wasStoppedByYou(current) { return .dealtWith }
         let toInbox = filing.contains(current.id)
         let kitten = kitten(of: current)
         let failed = current.status == .failed

@@ -94,13 +94,14 @@ public struct Inbox: Codable, Equatable, Sendable {
     private var toServer: SentToServer?
     private var pinned: [String: Date]?
     private var routes: [ShadesRoute]?
+    private var stoppedByYou: [String: String]?
     public private(set) var yourThreadsSince: Date?
     public var record = WaitingRecord()
     private var appWrites: [String: [Date]] = [:]
 
     private enum CodingKeys: String, CodingKey {
         case entries, since, handled, read, readTo, markedUnread, corrections, general, withShades, answeredInGeneral
-        case alsoShownInGeneral, missed, alsoShown, shownOnPhone, reacted, forYou, requests, upward, readingsAreChecked, toServer, pinned, routes, yourThreadsSince
+        case alsoShownInGeneral, missed, alsoShown, shownOnPhone, reacted, forYou, requests, upward, readingsAreChecked, toServer, pinned, routes, stoppedByYou, yourThreadsSince
     }
 
     public static let placesKept = 300
@@ -644,6 +645,45 @@ public struct Inbox: Codable, Equatable, Sendable {
 
     public mutating func skip(_ thread: AgentThread) {
         if let run = thread.lastRunID { handled[thread.id] = run }
+    }
+
+    public var userStoppedRuns: [String: String] { stoppedByYou ?? [:] }
+
+    public mutating func noteStopped(_ threadID: String, run: String) {
+        var current = stoppedByYou ?? [:]
+        current[threadID] = run
+        stoppedByYou = current
+        handled[threadID] = run
+    }
+
+    public mutating func clearStopped(_ threadID: String, run: String? = nil) {
+        guard var current = stoppedByYou, let stored = current[threadID], run == nil || stored == run else { return }
+        current[threadID] = nil
+        stoppedByYou = current.isEmpty ? nil : current
+        if let run, handled[threadID] == run { handled[threadID] = nil }
+    }
+
+    public func wasStoppedByYou(_ thread: AgentThread) -> Bool {
+        guard let run = stoppedByYou?[thread.id] else { return false }
+        if let lastRun = thread.lastRunID { return lastRun == run }
+        return thread.activeRunID == nil && thread.status == .interrupted
+    }
+
+    @discardableResult
+    public mutating func clearMovedStopped(in threads: [AgentThread]) -> Bool {
+        guard var current = stoppedByYou, !current.isEmpty else { return false }
+        var changed = false
+        for thread in threads {
+            guard let run = current[thread.id] else { continue }
+            let startedNew = thread.activeRunID.map { $0 != run } ?? false
+            let finishedNew = thread.lastRunID.map { $0 != run } ?? false
+            if startedNew || finishedNew {
+                current[thread.id] = nil
+                changed = true
+            }
+        }
+        if changed { stoppedByYou = current.isEmpty ? nil : current }
+        return changed
     }
 
     public mutating func markReplied(_ id: String, at date: Date?) {

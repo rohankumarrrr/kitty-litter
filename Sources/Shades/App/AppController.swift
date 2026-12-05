@@ -248,6 +248,9 @@ final class AppController {
     var scheduledTasksTask: Task<Void, Never>?
     var modeReturns: [String: Task<Void, Never>] = [:]
     var modeUpgrades: [String: Task<Void, Never>] = [:]
+    var stoppingThreads: Set<String> = []
+    var continuingThreads: Set<String> = []
+    var stoppedChildrenNotices: [String: [String]] = [:]
     var health: [HealthFinding]?
     var forwardTask: Task<Void, Never>?
     var changeFiling: [String: Task<Void, Never>] = [:]
@@ -318,6 +321,8 @@ final class AppController {
         channels.shadesRoutes = { [weak self] in self?.inbox.shadesRoutes ?? [] }
         channels.hasPhone = { [weak self] in self?.settings.phone == true }
         channels.pinnedThreads = { [weak self] in self?.inbox.pinnedThreads ?? [] }
+        channels.userStoppedRuns = { [weak self] in self?.inbox.userStoppedRuns ?? [:] }
+        channels.stoppedChildren = { [weak self] in self?.stoppedChildrenNotices ?? [:] }
         channels.alsoSent = { [weak self] in Set(self?.inbox.alsoSent.keys ?? [:].keys) }
         channels.keepAlsoSent = { [weak self] in self?.keepAlsoSent($0) }
         channels.readRecord = { [weak self] in await self?.workRecord(of: $0) ?? WorkRecord() }

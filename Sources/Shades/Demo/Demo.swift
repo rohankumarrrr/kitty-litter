@@ -27,8 +27,8 @@ final class DemoBackend: AgentBackend, @unchecked Sendable {
 
     init() {
         threads = [
-            AgentThread(id: "demo-tidy", title: "Steve Pawsniak: Tidy up the pricing page", projectTitle: "site", status: .running, model: "claude-opus-5-5", updatedAt: Date(), runtimeMode: .auto),
-            AgentThread(id: "demo-research", title: "Compare pixel fonts", projectTitle: nil, status: .running, model: "gpt-6.1-sol", updatedAt: Date(), runtimeMode: .auto),
+            AgentThread(id: "demo-tidy", title: "Steve Pawsniak: Tidy up the pricing page", projectTitle: "site", status: .running, model: "claude-opus-5-5", updatedAt: Date(), runtimeMode: .auto, lastRunID: "demo-tidy-run", activeRunID: "demo-tidy-run"),
+            AgentThread(id: "demo-research", title: "Compare pixel fonts", projectTitle: nil, status: .running, model: "gpt-6.1-sol", updatedAt: Date(), runtimeMode: .auto, lastRunID: "demo-research-run", activeRunID: "demo-research-run"),
             AgentThread(id: "demo-login", title: "Clawde: Fix login", projectTitle: nil, status: .idle, model: "claude-opus-5-5", updatedAt: Date(), runtimeMode: .auto),
             AgentThread(id: "demo-icon", title: "Clawde: New icon", projectTitle: nil, status: .idle, model: "claude-opus-5-5", updatedAt: Date(), runtimeMode: .auto),
         ]
@@ -152,6 +152,50 @@ final class DemoBackend: AgentBackend, @unchecked Sendable {
 
     func settle(threadID: String) async throws {
         print("[demo] settled \(threadID)")
+    }
+
+    func stopRun(threadID: String, runID: String) async throws -> Bool {
+        if connectFails { throw DemoError(errorDescription: CatWords.cantReachT3Yet) }
+        print("[demo] stopped \(threadID) (\(runID))")
+        let now = Date()
+        var found = false
+        update { threads in
+            guard let index = threads.firstIndex(where: { $0.id == threadID }) else { return }
+            found = true
+            threads[index].status = .interrupted
+            threads[index].turnEnded = false
+            threads[index].activeRunID = nil
+            threads[index].lastRunID = runID
+            threads[index].lastRunEndedAt = now
+            threads[index].updatedAt = now
+        }
+        return found
+    }
+
+    func continueRun(threadID: String, after run: String?, text: String) async throws -> Bool {
+        if connectFails { throw DemoError(errorDescription: CatWords.cantReachT3Yet) }
+        print("[demo] carried on \(threadID) after \(run ?? "latest"): \(Self.oneLine(text))")
+        let now = Date()
+        let nextRun = "demo-run-\(UUID().uuidString.prefix(8))"
+        var found = false
+        lock.withLock {
+            if var exchanges = said[threadID], let last = exchanges.indices.last {
+                exchanges[last].failure = nil
+                said[threadID] = exchanges
+            }
+            moved[threadID] = now
+        }
+        update { threads in
+            guard let index = threads.firstIndex(where: { $0.id == threadID }) else { return }
+            found = true
+            threads[index].status = .running
+            threads[index].turnEnded = false
+            threads[index].activeRunID = nextRun
+            threads[index].lastRunID = nextRun
+            threads[index].lastRunStartedAt = now
+            threads[index].updatedAt = now
+        }
+        return found
     }
 
     func report(threadID: String, run: String?) async throws -> String? {

@@ -28,6 +28,11 @@ enum MessagesAction: Equatable {
     case setRoutineEnabled(id: String, enabled: Bool, machine: Machine)
     case runRoutineNow(id: String, machine: Machine)
     case refreshRoutines
+    case stopThread(String)
+    case stopThreads([String])
+    case dismissStoppedChildren(String)
+    case carryOn(String)
+    case carryOnAll([String])
 }
 
 extension AppController {
@@ -210,6 +215,16 @@ extension AppController {
             runRoutineNow(id: id, machine: machine)
         case .refreshRoutines:
             channels.refreshSchedules()
+        case .stopThread(let id):
+            stopThread(id)
+        case .stopThreads(let ids):
+            stopThreads(ids)
+        case .dismissStoppedChildren(let parentID):
+            dismissStoppedChildren(for: parentID)
+        case .carryOn(let id):
+            carryOnThread(id)
+        case .carryOnAll(let ids):
+            carryOnAllThreads(ids)
         }
     }
 

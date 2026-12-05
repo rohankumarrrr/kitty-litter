@@ -39,6 +39,26 @@ enum PageRows {
           padding: 0 calc(env(safe-area-inset-right, 0px) + var(--gutter)) 0 calc(env(safe-area-inset-left, 0px) + var(--gutter)); }
         .heading b { color: var(--white); font-weight: 600; }
         .heading p { margin: 0; color: var(--secondary); font-size: calc(13em / 17); }
+        .issue-wrap { display: flex; align-items: center; gap: 8px; padding-right: calc(env(safe-area-inset-right, 0px) + var(--gutter)); }
+        .issue-wrap .issue { flex: 1; min-width: 0; padding-right: 0; }
+        .issue-act { flex: none; padding: 0 14px; border-radius: var(--corner-pill);
+          color: var(--body); background: var(--control); box-shadow: inset 0 0 0 1px var(--field-edge);
+          font-size: calc(13em / 17); font-weight: 500; white-space: nowrap; }
+        .issue-act:active { background: var(--control-hover); }
+        .issue-act:disabled { opacity: .5; }
+        .stopped { display: flex; align-items: center; gap: 10px; margin: 12px 0; padding: 12px 14px; border-radius: var(--corner-card);
+          background: var(--raised); box-shadow: inset 0 0 0 1px var(--border); color: var(--body); font-size: calc(14em / 17); line-height: calc(20 / 14); }
+        .stopped.quiet { color: var(--secondary); }
+        .stopped .stopped-copy { flex: 1; min-width: 0; text-align: left; }
+        .stopped .stopped-open { flex: 1; min-width: 0; text-align: left; color: inherit; }
+        .stopped .stopped-act { flex: none; padding: 0 14px; border-radius: var(--corner-pill);
+          color: var(--body); background: var(--control); box-shadow: inset 0 0 0 1px var(--field-edge);
+          font-size: calc(13em / 17); font-weight: 500; white-space: nowrap; }
+        .stopped .stopped-act:active { background: var(--control-hover); }
+        .stopped .stopped-act:disabled { opacity: .5; }
+        .stopped .stopped-close { flex: none; width: 44px; height: 44px; border-radius: 50%;
+          display: grid; place-items: center; color: var(--secondary); }
+        .stopped .stopped-close:active { background: var(--control); }
         .issue { flex-direction: column; align-items: stretch; justify-content: center; gap: 2px;
           padding-left: calc(env(safe-area-inset-left, 0px) + var(--gutter) + 52px); }
         .issue .line { display: flex; align-items: center; gap: 8px; color: var(--white); font-size: calc(15em / 17); font-weight: 500; min-width: 0; }
@@ -315,6 +335,14 @@ enum PageRows {
                 clear.type = 'button';
                 clear.onclick = () => act({ act: 'clear', kind: item.clear });
                 node.append(clear);
+              } else if (item.carryOnAll) {
+                const all = el('button', 'section-act', words.carryOnAll(item.carryOnAll));
+                all.type = 'button';
+                all.onclick = () => {
+                  all.disabled = true;
+                  act({ act: 'carryOnAll' }).then((done) => { if (!done) all.disabled = false; });
+                };
+                node.append(all);
               }
               return node;
             }
@@ -334,6 +362,53 @@ enum PageRows {
               if (item.text) node.append(el('small', item.stalled ? 'stalled' : null, item.text));
               node.append(el('small', null, item.detail));
               node.onclick = () => { if (item.open) go(item.open, 'push'); else if (item.t3) openInT3(item.t3); };
+              if (!item.stop && !item.carryOn) return node;
+              const wrap = el('div', 'issue-wrap');
+              const action = el('button', 'issue-act', item.stop ? words.stop : words.carryOn);
+              action.type = 'button';
+              action.onclick = (event) => {
+                event.stopPropagation();
+                action.disabled = true;
+                const payload = item.stop ? { act: 'stop', id: item.stop } : { act: 'carryOn', id: item.carryOn };
+                act(payload).then((done) => { if (!done) action.disabled = false; });
+              };
+              wrap.append(node, action);
+              return wrap;
+            }
+            case 'stopped': {
+              const node = el('div', 'stopped' + (item.quiet ? ' quiet' : ''));
+              if (item.open) {
+                const link = el('button', 'stopped-open', item.text);
+                link.type = 'button';
+                link.onclick = () => go(item.open, 'push');
+                node.append(link);
+              } else {
+                node.append(el('span', 'stopped-copy', item.text));
+              }
+              if (item.carryOn) {
+                const goBtn = el('button', 'stopped-act', words.carryOn);
+                goBtn.type = 'button';
+                goBtn.onclick = () => {
+                  goBtn.disabled = true;
+                  act({ act: 'carryOn', id: item.carryOn }).then((done) => { if (!done) goBtn.disabled = false; });
+                };
+                node.append(goBtn);
+              } else if (item.stopChildren && item.stopChildren.length) {
+                const stopBtn = el('button', 'stopped-act', item.detail || words.stop);
+                stopBtn.type = 'button';
+                stopBtn.onclick = () => {
+                  stopBtn.disabled = true;
+                  act({ act: 'stopChildren', ids: item.stopChildren }).then((done) => { if (!done) stopBtn.disabled = false; });
+                };
+                node.append(stopBtn);
+                if (item.thread) {
+                  const closeBtn = el('button', 'stopped-close', '✕');
+                  closeBtn.type = 'button';
+                  closeBtn.setAttribute('aria-label', words.dismiss);
+                  closeBtn.onclick = () => act({ act: 'dismissStoppedChildren', id: item.thread });
+                  node.append(closeBtn);
+                }
+              }
               return node;
             }
             default: return card(item);

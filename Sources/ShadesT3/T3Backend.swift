@@ -178,6 +178,40 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         let _: T3Wire.DispatchResult = try await socket.call(T3Wire.Method.dispatchCommand, message)
     }
 
+    public func stopRun(threadID: String, runID: String) async throws -> Bool {
+        try await connect()
+        return try await isTaken(T3Wire.InterruptRun(commandId: Self.newID(), threadId: threadID, runId: runID))
+    }
+
+    // Outside the repo: T3 accepts manualContinuationOfRunId only for interrupted or usage-limited runs, so plain failures fall back to an agent-authored message without it.
+    public func continueRun(threadID: String, after run: String?, text: String) async throws -> Bool {
+        try await connect()
+        if let run {
+            let continuation = T3Wire.DispatchMessage(
+                commandId: Self.newID(),
+                threadId: threadID,
+                messageId: T3Wire.continueID(after: run),
+                text: text,
+                attachments: [],
+                modelSelection: nil,
+                manualContinuationOfRunId: run,
+                createdBy: "agent"
+            )
+            if try await isTaken(continuation) { return true }
+        }
+        let fallback = T3Wire.DispatchMessage(
+            commandId: Self.newID(),
+            threadId: threadID,
+            messageId: T3Wire.continueID(after: run),
+            text: text,
+            attachments: [],
+            modelSelection: nil,
+            manualContinuationOfRunId: nil,
+            createdBy: "agent"
+        )
+        return try await isTaken(fallback)
+    }
+
     // Outside the repo: T3 takes a message that carries on a run only while that run is the thread's last, and one command ID only once.
     public func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice?) async throws -> Bool {
         try await connect()

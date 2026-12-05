@@ -59,31 +59,47 @@ enum StoppedNoticeLayout {
     }
 
     @MainActor
-    static func draw(_ geometry: Geometry) {
+    static func draw(_ geometry: Geometry, tone: StoppedNoticeRow.Tone = .error) {
         Opal.surface(geometry.card, .group, fill: MessagesInk.raised, edge: MessagesInk.line)
-        Opal.surface(geometry.tile, .control, fill: MessagesInk.dangerSurface)
-        Icon.standard.draw("exclamationmark.triangle", MessagesInk.danger, in: geometry.tile)
+        switch tone {
+        case .error:
+            Opal.surface(geometry.tile, .control, fill: MessagesInk.dangerSurface)
+            Icon.standard.draw("exclamationmark.triangle", MessagesInk.danger, in: geometry.tile)
+        case .quiet:
+            Opal.surface(geometry.tile, .control, fill: MessagesInk.paper, edge: MessagesInk.line)
+            Icon.standard.draw("stop.circle", MessagesInk.soft, in: geometry.tile)
+        }
     }
 }
 
 final class StoppedNoticeRow: ChannelRowView {
+    enum Tone: Equatable {
+        case error
+        case quiet
+    }
+
     let noticeID: String
     let message: String
     let canTryAgain: Bool
+    let tone: Tone
+    let actionTitle: String
 
     var onTryAgain: (() -> Void)? { didSet { syncAction() } }
     var onDismiss: (() -> Void)?
+    var onOpen: (() -> Void)?
 
     private let block: ChannelTextBlock
     private var actionButton: QuietButton?
     private let dismissButton: QuietButton
     private var geometry: StoppedNoticeLayout.Geometry?
 
-    init(id: String, text: String, canTryAgain: Bool) {
+    init(id: String, text: String, canTryAgain: Bool, tone: Tone = .error, actionTitle: String = CatWords.carryOn) {
         noticeID = id
         message = text
         self.canTryAgain = canTryAgain
-        block = ChannelTextBlock(ChannelMarkdown.attributed(text, as: .body, color: MessagesInk.text))
+        self.tone = tone
+        self.actionTitle = actionTitle
+        block = ChannelTextBlock(ChannelMarkdown.attributed(text, as: .body, color: tone == .quiet ? MessagesInk.soft : MessagesInk.text))
         dismissButton = QuietButton("Dismiss", style: .quiet, size: .iconSmall)
         dismissButton.symbol = "xmark"
         super.init(frame: .zero)
@@ -108,9 +124,17 @@ final class StoppedNoticeRow: ChannelRowView {
         actionButton?.removeFromSuperview()
         actionButton = nil
         guard canTryAgain, onTryAgain != nil else { return }
-        let button = QuietButton("Carry on", style: .outlined, size: .small) { [weak self] in self?.onTryAgain?() }
+        let button = QuietButton(actionTitle, style: .outlined, size: .small) { [weak self] in self?.onTryAgain?() }
         addSubview(button)
         actionButton = button
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let onOpen, let geometry else { return super.mouseUp(with: event) }
+        let point = convert(event.locationInWindow, from: nil)
+        guard geometry.card.contains(point) else { return super.mouseUp(with: event) }
+        if actionButton?.frame.contains(point) == true || dismissButton.frame.contains(point) { return super.mouseUp(with: event) }
+        onOpen()
     }
 
     override func fit(width: CGFloat) -> CGFloat {
@@ -125,7 +149,7 @@ final class StoppedNoticeRow: ChannelRowView {
 
     override func draw(_ dirtyRect: NSRect) {
         if let geometry {
-            StoppedNoticeLayout.draw(geometry)
+            StoppedNoticeLayout.draw(geometry, tone: tone)
             if isFocused { QuietFocus.rowRing(geometry.card, .group) }
         }
     }

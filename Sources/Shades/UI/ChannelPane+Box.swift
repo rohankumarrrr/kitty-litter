@@ -355,7 +355,12 @@ extension ChannelPane {
         }
 
         let wasWorking = composer.isWorking
-        let threadWorking = (role == .thread ? selection.thread.flatMap { book?.threads[$0]?.isGoing } : nil) ?? false
+        let threadStoppable = (role == .thread ? selection.thread.flatMap { book?.canStop(thread: $0) } : nil) ?? false
+        let threadWorking = threadStoppable || ((role == .thread ? selection.thread.flatMap { book?.threads[$0]?.isGoing } : nil) ?? false)
+        composer.onStopWorking = threadStoppable ? { [weak self] in
+            guard let self, self.role == .thread, let id = self.selection.thread else { return }
+            self.onAction?(.stopThread(id))
+        } : nil
         composer.isWorking = threadWorking
         if wasWorking && !threadWorking && !composer.queuedMessages.isEmpty {
             composer.flushQueuedMessages()

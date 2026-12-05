@@ -76,8 +76,10 @@ enum PageSheets {
         function closeSheet(sheet) {
           if (!sheet.open || sheet.classList.contains('going')) return;
           let late = 0;
+          const onEnd = (event) => { if (event.target === sheet) done(); };
           const done = () => {
             clearTimeout(late);
+            sheet.removeEventListener('transitionend', onEnd);
             sheet.classList.remove('going');
             sheet.style.translate = '';
             sheet.style.transition = '';
@@ -87,7 +89,7 @@ enum PageSheets {
           sheet.style.translate = '';
           sheet.style.transition = '';
           sheet.classList.add('going');
-          sheet.addEventListener('transitionend', (event) => { if (event.target === sheet) done(); }, { once: true });
+          sheet.addEventListener('transitionend', onEnd);
           late = setTimeout(done, 400);
         }
 

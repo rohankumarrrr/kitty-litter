@@ -23,6 +23,8 @@ final class ChannelFeed {
     var shadesRoutes: () -> [ShadesRoute] = { [] }
     var hasPhone: () -> Bool = { false }
     var pinnedThreads: () -> Set<String> = { [] }
+    var userStoppedRuns: () -> [String: String] = { [:] }
+    var stoppedChildren: () -> [String: [String]] = { [:] }
     var alsoSent: () -> Set<String> = { [] }
     var reactions: () -> [String: [Reaction]] = { [:] }
     var keepAlsoSent: ([String: ChannelBook.HeardAlsoSent]) -> Void = { _ in }
@@ -85,6 +87,7 @@ final class ChannelFeed {
     }
 
     var threadsHeld: Int { transcripts.count }
+    var knownLaunchers: [String: String] { record.launchers }
 
     func listed(_ id: String) -> AgentThread? {
         threads.first { $0.id == id }
@@ -560,6 +563,8 @@ final class ChannelFeed {
             shadesRoutes: shadesRoutes(),
             hasPhone: hasPhone(),
             pinnedThreads: pinnedThreads(),
+            userStoppedRuns: userStoppedRuns(),
+            stoppedChildren: stoppedChildren(),
             alsoSent: alsoSent(),
             olderPages: olderPages,
             loadingOlder: loadingOlder,
