@@ -182,14 +182,19 @@ extension AppController {
         case .deny(let id):
             dropPhonePush(alertID: id)
             deny(id)
+        case .choose(let id, let option):
+            dropPhonePush(alertID: id)
+            answerChoice(id, option: option)
         }
     }
 
     func reply(_ words: String, toThread threadID: String, marking report: String? = nil, echoID: String, behavior: FollowUpBehavior) {
         dropPhonePush(threadID: threadID)
         let text = Prompts.forwarded(words: words, snapshot: nil, screenshotPath: nil, screenLeftOut: false)
+        let choiceEntry = report.flatMap { id in inbox.entries.first { $0.id == id && $0.threadID == threadID && $0.choice != nil } }
         let own = inbox.entries.filter { $0.threadID == threadID && !$0.isStanding }
-        let entryID = (own.first { $0.id == report } ?? own.last(where: \.needsYou) ?? own.last)?.id
+        let entryID = choiceEntry?.id ?? (own.first { $0.id == report } ?? own.last(where: \.needsYou) ?? own.last)?.id
+        let isChoiceReply = choiceEntry != nil
         if let entryID {
             inbox.markReplied(entryID, at: now())
             keepInbox()
@@ -197,18 +202,29 @@ extension AppController {
         }
         forwardTask = Task {
             var heardBack = false
+            var choiceCleared = false
             var noted: String?
+            @MainActor
+            func clearChoiceIfNeeded() {
+                guard isChoiceReply, !choiceCleared, let entryID else { return }
+                choiceCleared = true
+                inbox.remove(entryID, because: .replied, at: now())
+                keepInbox()
+                inboxChanged()
+            }
             do {
                 for try await event in backend.forward(threadID: threadID, text: text, attachments: [], behavior: behavior) {
                     if case .started = event {
                         noted = noteSentToServer(words, in: threadID, withScreen: false)
+                        clearChoiceIfNeeded()
                         if messagesHome(ofThread: threadID) == nil { channels.delivered(echoID) }
                         continue
                     }
+                    clearChoiceIfNeeded()
                     heardBack = true
                 }
             } catch {
-                if heardBack { return }
+                if heardBack || choiceCleared { return }
                 didntSendToServer(noted)
                 if let entryID {
                     inbox.markReplied(entryID, at: nil)

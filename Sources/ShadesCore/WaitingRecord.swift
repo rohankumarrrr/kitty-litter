@@ -10,7 +10,7 @@ public struct WaitingVisit: Codable, Equatable, Sendable {
     }
 
     public enum Exit: String, Codable, Sendable, CaseIterable {
-        case replied, done, ignored, allowed, denied
+        case replied, done, ignored, allowed, denied, chosen
         case superseded, withdrawn, alreadyMade, reportDidntAsk, turnWithoutYou, settled, archived, pullRequestMerged, pullRequestClosed
 
         public enum Verdict: Sendable {
@@ -19,7 +19,7 @@ public struct WaitingVisit: Codable, Equatable, Sendable {
 
         public var verdict: Verdict {
             switch self {
-            case .replied, .done, .ignored, .allowed, .denied: .answeredByYou
+            case .replied, .done, .ignored, .allowed, .denied, .chosen: .answeredByYou
             case .superseded, .reportDidntAsk, .settled, .pullRequestMerged, .pullRequestClosed: .unanswered
             case .withdrawn, .alreadyMade, .turnWithoutYou, .archived: .neither
             }

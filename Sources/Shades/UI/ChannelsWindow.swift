@@ -448,6 +448,7 @@ final class ChannelsView: QuietView {
         activityPage.onAction = { [weak self] action in self?.onAction?(action) }
         activityPage.onShowSidebar = { [weak self] in self?.showSidebarFromHeader() }
         activityPage.onAnswerQuestion = { [weak self] question in self?.presentAnswerDialog(for: question) }
+        activityPage.onAnswerChoice = { [weak self] entry in self?.presentChoiceDialog(for: entry) }
         activityPage.inProgressRowActions = { [weak self] thread, _ in
             guard let self, let book = self.book else { return [] }
             if book.canStop(thread: thread.id) {
@@ -532,6 +533,40 @@ final class ChannelsView: QuietView {
         dialog.onViewThread = { [weak self] in
             let place: ChannelPlace = book.home(ofThread: threadID).map(ChannelPlace.channel) ?? .activity
             self?.open(thread: threadID, from: place, typing: true)
+        }
+        dialog.onClose = { [weak self] in
+            self?.answerDialog = nil
+        }
+        answerDialog = dialog
+        dialog.present(in: self)
+    }
+
+    func presentChoiceDialog(for entry: InboxEntry) {
+        guard let choice = entry.choice, let book else { return }
+        dismissAnswerDialog()
+        let kitten = book.kitten(of: entry.id)
+        let name = kitten?.name ?? CatWords.shades
+        let canView = book.knows(thread: entry.threadID)
+        let dialog = AnswerDialogView(
+            choice: choice,
+            kittenName: name,
+            jacket: kitten.flatMap(ChannelSpeakerLook.color(of:)),
+            askedAge: CatWords.age(of: entry.at, now: activityPage.now()),
+            canViewThread: canView
+        )
+        dialog.onChooseOption = { [weak self] option in
+            self?.onAction?(.inbox(.choose(id: entry.id, option: option)))
+        }
+        dialog.onReplyOwnWords = { [weak self] in
+            let place: ChannelPlace = (book.home(ofThread: entry.threadID) ?? kitten.map(ChannelID.of)).map(ChannelPlace.channel) ?? .activity
+            self?.open(thread: entry.threadID, from: place, typing: true, replyingTo: entry)
+        }
+        dialog.onIgnoreChoice = { [weak self] in
+            self?.onAction?(.inbox(.ignore(id: entry.id)))
+        }
+        dialog.onViewThread = { [weak self] in
+            let place: ChannelPlace = book.home(ofThread: entry.threadID).map(ChannelPlace.channel) ?? .activity
+            self?.open(thread: entry.threadID, from: place, typing: false)
         }
         dialog.onClose = { [weak self] in
             self?.answerDialog = nil

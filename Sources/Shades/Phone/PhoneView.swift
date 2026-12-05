@@ -276,6 +276,7 @@ struct PhoneView: Encodable, Equatable {
     struct Choice: Encodable, Equatable {
         var label: String
         var value: String
+        var does: String? = nil
     }
 
     struct Part: Encodable, Equatable {
@@ -949,7 +950,21 @@ struct PhoneView: Encodable, Equatable {
                 $0.footer = question.form == nil ? CatWords.answerInT3 : nil
             }
         case .report(let entry) where PhonePlace.staysOnMac(.thread(entry.threadID, in: .activity), in: book):
-            return card("report", id: entry.id, kitten: nil, title: CatWords.shades, text: CatWords.decisionIsOnMac, at: entry.at, in: book) { $0.done = true }
+            return card("report", id: entry.id, kitten: nil, title: CatWords.shades, text: CatWords.decisionIsOnMac, at: entry.at, in: book) {
+                if entry.change == nil, entry.ask == nil, entry.choice == nil { $0.done = true }
+            }
+        case .report(let entry) where entry.choice != nil:
+            let kitten = book.kitten(of: entry.id)
+            let choice = entry.choice!
+            let text = CatWords.choiceRow(choice, by: kitten?.name ?? "it")
+            return card("choose", id: entry.id, kitten: kitten, title: choice.choose, text: text, at: entry.at, in: book) {
+                $0.answer = choice.review
+                $0.footer = entry.repliedAt == nil ? nil : CatWords.inboxSent
+                $0.open = PhonePlace.reply(to: entry)
+                $0.choices = choice.options.enumerated().map { index, option in
+                    Choice(label: option.label, value: String(index), does: option.does)
+                }
+            }
         case .report(let entry) where entry.change == nil && entry.ask != nil:
             let kitten = book.kitten(of: entry.id)
             let ask = entry.ask!

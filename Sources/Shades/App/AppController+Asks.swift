@@ -73,6 +73,36 @@ extension AppController {
         forwardTask = Task { await tell(entry.threadID, ask, outcome) }
     }
 
+    func answerChoice(_ id: String, option index: Int) {
+        guard let entry = inbox.entries.first(where: { $0.id == id }),
+              let choice = entry.choice,
+              choice.options.indices.contains(index)
+        else { return }
+        forwardTask = Task { await tellChoice(entry, choice, option: index) }
+    }
+
+    private func tellChoice(_ entry: InboxEntry, _ choice: ChoiceRequest, option index: Int) async {
+        var accepted = false
+        @MainActor
+        func finishAccepted() {
+            guard !accepted else { return }
+            accepted = true
+            inbox.remove(entry.id, because: .chosen, at: now())
+            keepInbox()
+            inboxChanged()
+        }
+        do {
+            inbox.appWillWrite(to: entry.threadID, at: now())
+            for try await _ in backend.forward(threadID: entry.threadID, text: Prompts.choiceAnswered(choice, option: index), attachments: [], behavior: .queue) {
+                finishAccepted()
+            }
+            finishAccepted()
+        } catch {
+            if accepted { return }
+            say(CatWords.problem(error, while: .agents))
+        }
+    }
+
     private func takeAnswered(_ entry: InboxEntry, _ outcome: Prompts.AskOutcome) {
         inbox.remove(entry.id, because: outcome == .denied ? .denied : .allowed, at: now())
         keepInbox()

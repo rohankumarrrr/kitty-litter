@@ -98,26 +98,29 @@ extension AppController {
         let files = settingsFiles
         var entries: [InboxEntry] = []
         for found in asked {
-            let entry = { (text: String, change: ChangeRequest?, ask: AskRequest?) in
-                InboxEntry(id: "change-\(UUID().uuidString)", kind: .decision, text: text, threadID: thread.id, threadTitle: thread.title, at: self.now(), change: change, ask: ask)
+            let entry = { (idPrefix: String, text: String, change: ChangeRequest?, ask: AskRequest?, choice: ChoiceRequest?) in
+                InboxEntry(id: "\(idPrefix)-\(UUID().uuidString)", kind: .decision, text: text, threadID: thread.id, threadTitle: thread.title, at: self.now(), change: change, ask: ask, choice: choice)
             }
             switch found {
             case .success(.change(var request)) where thread.machine == .server:
                 request.problem = CatWords.changeIsOnTheServer
-                entries.append(entry(CatWords.changeRow(request), request, nil))
+                entries.append(entry("change", CatWords.changeRow(request), request, nil, nil))
             case .success(.change(let request)):
                 var change = files.check(request)
                 if change.problem == nil {
                     change.review = await lookInto(Prompts.reviewChange(change, by: kitten.name, now: files.current(change)), about: thread, named: change.file)
                 }
-                entries.append(entry(CatWords.changeRow(change), change, nil))
+                entries.append(entry("change", CatWords.changeRow(change), change, nil, nil))
             case .success(.ask(var ask)):
                 ask.review = await lookInto(Prompts.reviewAsk(ask, by: kitten.name, task: thread.title), about: thread)
-                entries.append(entry(CatWords.askRow(ask, by: kitten.name), nil, ask))
+                entries.append(entry("change", CatWords.askRow(ask, by: kitten.name), nil, ask, nil))
+            case .success(.choose(var choice)):
+                choice.review = await lookInto(Prompts.reviewChoice(choice, by: kitten.name, task: thread.title), about: thread)
+                entries.append(entry("choice", CatWords.choiceRow(choice, by: kitten.name), nil, nil, choice))
             case .failure(let problem):
                 var change = ChangeRequest(file: "", replace: nil, with: "", why: nil)
                 change.problem = problem.reason
-                entries.append(entry(CatWords.changeRow(change), change, nil))
+                entries.append(entry("change", CatWords.changeRow(change), change, nil, nil))
             case .success(.withdraw), .success(.needsMac):
                 break
             }

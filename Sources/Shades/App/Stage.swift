@@ -30,6 +30,7 @@ enum InboxAction: Equatable {
     case clear(InboxEntry.Kind)
     case allow(id: String)
     case deny(id: String)
+    case choose(id: String, option: Int)
 }
 
 struct InputRequest {

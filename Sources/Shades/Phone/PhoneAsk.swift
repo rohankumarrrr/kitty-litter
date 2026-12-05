@@ -30,9 +30,16 @@ struct PhoneAsk: Decodable {
                     return (.startTopic(words, with: kitten, id: topic, files: attached), PhonePlace.key(.thread(topic, in: .channel(.of(kitten)))))
                 }
                 return (.send(words, to: target, shownIn: place.selection?.channelID, files: attached), nil)
-            case .thread(let id, _, _):
+            case .thread(let id, _, let report):
                 let home = book.home(ofThread: id) ?? .shades
-                return (.send(words, to: target, shownIn: home, alsoSent: also == true && place.alsoSendTo(in: book) != nil, files: attached), nil)
+                let opens: String? = if let report, key.hasPrefix("r:"),
+                    book.waiting.reports.contains(where: { $0.id == report && $0.choice != nil }),
+                    let opened = PhonePlace.opening(.thread(id, in: .channel(home)), in: book) {
+                    PhonePlace.key(opened)
+                } else {
+                    nil
+                }
+                return (.send(words, to: target, shownIn: home, alsoSent: also == true && place.alsoSendTo(in: book) != nil, files: attached), opens)
             case .newThread(let kitten):
                 let topic = newTopic()
                 return (.startTopic(words, with: kitten, id: topic, files: attached), PhonePlace.key(.thread(topic, in: .channel(.of(kitten)))))
@@ -53,8 +60,16 @@ struct PhoneAsk: Decodable {
             else { return nil }
             return (.answer(question, answers), nil)
         case "done":
-            guard let entry = book.waiting.reports.first(where: { $0.id == id }), entry.kind == .decision, entry.change == nil, entry.ask == nil else { return nil }
+            guard let entry = book.waiting.reports.first(where: { $0.id == id }), entry.kind == .decision, entry.change == nil, entry.ask == nil, entry.choice == nil else { return nil }
             return (.inbox(.done(id: entry.id)), nil)
+        case "choose":
+            guard let entry = book.waiting.reports.first(where: { $0.id == id }),
+                  let choice = entry.choice,
+                  !PhonePlace.staysOnMac(.thread(entry.threadID, in: .activity), in: book)
+            else { return nil }
+            if value == PhoneView.ignore.value { return (.inbox(.ignore(id: entry.id)), nil) }
+            guard let raw = value, let index = Int(raw), choice.options.indices.contains(index) else { return nil }
+            return (.inbox(.choose(id: entry.id, option: index)), nil)
         case "ask":
             guard let entry = book.waiting.reports.first(where: { $0.id == id }), entry.change != nil || entry.ask != nil else { return nil }
             if value == PhoneView.ignore.value { return (.inbox(.ignore(id: entry.id)), nil) }

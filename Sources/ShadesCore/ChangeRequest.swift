@@ -27,16 +27,21 @@ public enum ChangeRequests {
     static let longest = 64_000
     static let whyLimit = 300
     static let askLimit = 500
+    static let labelLimit = 120
+    static let doesLimit = 300
+    static let choiceOptionRange = 2...4
 
     public enum Request: Equatable, Sendable {
         case change(ChangeRequest)
         case ask(AskRequest)
+        case choose(ChoiceRequest)
         case withdraw(String)
         case needsMac
 
         public var change: ChangeRequest? { if case .change(let change) = self { change } else { nil } }
         public var ask: AskRequest? { if case .ask(let ask) = self { ask } else { nil } }
-        public var isCard: Bool { change != nil || ask != nil }
+        public var choice: ChoiceRequest? { if case .choose(let choice) = self { choice } else { nil } }
+        public var isCard: Bool { change != nil || ask != nil || choice != nil }
         public var withdrawn: String? { if case .withdraw(let asked) = self { asked } else { nil } }
     }
 
@@ -65,7 +70,7 @@ public enum ChangeRequests {
             switch read(block.body) {
             case .success(.withdraw): kept.append(Substring(withdrawn))
             case .success(.needsMac): kept.append(Substring(needsMac))
-            case .success(.change), .success(.ask), .failure: kept.append(Substring(placeholder))
+            case .success(.change), .success(.ask), .success(.choose), .failure: kept.append(Substring(placeholder))
             }
             next = block.lines.upperBound
         }
@@ -86,18 +91,39 @@ public enum ChangeRequests {
         public init(_ reason: String) { self.reason = reason }
     }
 
+    private struct WrittenOption: Decodable {
+        var label: String
+        var does: String
+
+        private enum CodingKeys: String, CodingKey, CaseIterable {
+            case label, does
+        }
+
+        init(from decoder: Decoder) throws {
+            let keys = try decoder.container(keyedBy: AnyKey.self).allKeys.map(\.stringValue)
+            if let unknown = keys.first(where: { CodingKeys(rawValue: $0) == nil }) {
+                throw Problem("An option has a key The Kitty Litter doesn't know, `\(unknown)`.")
+            }
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            label = try container.decode(String.self, forKey: .label)
+            does = try container.decode(String.self, forKey: .does)
+        }
+    }
+
     private struct Written: Decodable {
         var file: String?
         var replace: String?
         var with: String?
         var create: String?
         var ask: String?
+        var choose: String?
+        var options: [WrittenOption]?
         var why: String?
         var withdraw: String?
         var needs: String?
 
         private enum CodingKeys: String, CodingKey, CaseIterable {
-            case file, replace, with, create, ask, why, withdraw, needs
+            case file, replace, with, create, ask, choose, options, why, withdraw, needs
         }
 
         init(from decoder: Decoder) throws {
@@ -111,6 +137,8 @@ public enum ChangeRequests {
             with = try container.decodeIfPresent(String.self, forKey: .with)
             create = try container.decodeIfPresent(String.self, forKey: .create)
             ask = try container.decodeIfPresent(String.self, forKey: .ask)
+            choose = try container.decodeIfPresent(String.self, forKey: .choose)
+            options = try container.decodeIfPresent([WrittenOption].self, forKey: .options)
             why = try container.decodeIfPresent(String.self, forKey: .why)
             withdraw = try container.decodeIfPresent(String.self, forKey: .withdraw)
             needs = try container.decodeIfPresent(String.self, forKey: .needs)
@@ -125,32 +153,79 @@ public enum ChangeRequests {
     }
 
     private static func read(_ block: String) -> Result<Request, Problem> {
+        guard block.utf8.count <= longest else {
+            return .failure(Problem("It's longer than a request needs to be."))
+        }
         let written: Written
         do {
             written = try JSONDecoder().decode(Written.self, from: Data(block.utf8))
         } catch let problem as Problem {
             return .failure(problem)
         } catch {
-            return .failure(Problem("It isn't JSON in The Kitty Litter's request form, with a `file`, an `ask`, a `withdraw` or a `needs`."))
+            return .failure(Problem("It isn't JSON in The Kitty Litter's request form, with a `file`, an `ask`, a `choose`, a `withdraw` or a `needs`."))
         }
         let why = written.why.map(oneLine)
         let shortWhy = why.map { $0.count > whyLimit ? String($0.prefix(whyLimit - 1)) + "…" : $0 }.flatMap { $0.isEmpty ? nil : $0 }
         guard !(why ?? "").unicodeScalars.contains(where: hides) else { return .failure(hidden) }
         if let needs = written.needs {
-            guard written.file == nil, written.replace == nil, written.with == nil, written.create == nil, written.ask == nil, written.withdraw == nil else {
+            guard written.file == nil, written.replace == nil, written.with == nil, written.create == nil, written.ask == nil, written.choose == nil, written.options == nil, written.withdraw == nil else {
                 return .failure(Problem("A `needs` goes alone, with only a `why`. What starts on the Mac is the person's own message, so it takes no other words."))
             }
             guard needs == "mac" else { return .failure(Problem("Its `needs` can only be `mac`.")) }
             return .success(.needsMac)
         }
         if let withdraw = written.withdraw.map(oneLine) {
-            guard written.file == nil, written.replace == nil, written.with == nil, written.create == nil, written.ask == nil, written.why == nil else {
-                return .failure(Problem("A `withdraw` goes alone, naming the `file` or the `ask` it takes back."))
+            guard written.file == nil, written.replace == nil, written.with == nil, written.create == nil, written.ask == nil, written.choose == nil, written.options == nil, written.why == nil else {
+                return .failure(Problem("A `withdraw` goes alone, naming the `file`, `ask` or `choose` it takes back."))
             }
             guard !withdraw.isEmpty else { return .failure(Problem("Its `withdraw` is empty, so there's nothing to take back.")) }
-            guard withdraw.count <= askLimit else { return .failure(Problem("Its `withdraw` is longer than the `file` or `ask` it takes back.")) }
+            guard withdraw.count <= askLimit else { return .failure(Problem("Its `withdraw` is longer than the `file`, `ask` or `choose` it takes back.")) }
             guard !withdraw.unicodeScalars.contains(where: hides) else { return .failure(hidden) }
             return .success(.withdraw(withdraw))
+        }
+        if let choose = written.choose.map(oneLine) {
+            guard written.file == nil, written.replace == nil, written.with == nil, written.create == nil, written.ask == nil else {
+                return .failure(Problem("A `choose` goes alone, with `options` and `why`. A settings change is a block of its own."))
+            }
+            guard !choose.isEmpty else { return .failure(Problem("Its `choose` is empty, so there's no question to answer.")) }
+            guard choose.count <= askLimit else { return .failure(Problem("Its `choose` is longer than one plain question needs to be.")) }
+            guard !choose.unicodeScalars.contains(where: hides) else { return .failure(hidden) }
+            guard let rawWhy = why, !rawWhy.isEmpty else {
+                return .failure(Problem("A `choose` needs a `why` saying why the decision matters."))
+            }
+            guard rawWhy.count <= whyLimit else {
+                return .failure(Problem("Its `why` is longer than a brief reason needs to be."))
+            }
+            guard let rawOptions = written.options, choiceOptionRange.contains(rawOptions.count) else {
+                return .failure(Problem("A `choose` needs between 2 and 4 `options`."))
+            }
+            var options: [ChoiceRequest.Option] = []
+            var seenLabels: Set<String> = []
+            for raw in rawOptions {
+                let label = oneLine(raw.label)
+                let does = oneLine(raw.does)
+                guard !label.isEmpty, !does.isEmpty else {
+                    return .failure(Problem("Each option needs a non-empty `label` and `does`."))
+                }
+                guard label.count <= labelLimit, does.count <= doesLimit else {
+                    return .failure(Problem("An option's `label` or `does` is longer than it needs to be."))
+                }
+                guard !label.unicodeScalars.contains(where: hides), !does.unicodeScalars.contains(where: hides) else {
+                    return .failure(hidden)
+                }
+                guard seenLabels.insert(label.lowercased()).inserted else {
+                    return .failure(Problem("Two options share the same label `\(label)`."))
+                }
+                options.append(ChoiceRequest.Option(label: label, does: does))
+            }
+            let texts = [choose, rawWhy] + options.flatMap { [$0.label, $0.does] }
+            if texts.contains(where: touchesSettingsFiles) {
+                return .failure(Problem("A settings change never goes in a `choose` block. Use a `file` change block instead."))
+            }
+            return .success(.choose(ChoiceRequest(choose: choose, options: options, why: rawWhy)))
+        }
+        guard written.options == nil else {
+            return .failure(Problem("`options` only belongs in a `choose` block."))
         }
         if let ask = written.ask.map(oneLine) {
             guard written.file == nil, written.replace == nil, written.with == nil, written.create == nil else {
@@ -161,7 +236,7 @@ public enum ChangeRequests {
             guard !ask.unicodeScalars.contains(where: hides) else { return .failure(hidden) }
             return .success(.ask(AskRequest(ask: ask, why: shortWhy, readFromWords: false)))
         }
-        guard let file = written.file else { return .failure(Problem("It needs a `file` to change, or an `ask`.")) }
+        guard let file = written.file else { return .failure(Problem("It needs a `file` to change, an `ask`, or a `choose`.")) }
         let request: ChangeRequest
         switch (written.replace, written.with, written.create) {
         case (let replace?, let with?, nil):
@@ -180,6 +255,33 @@ public enum ChangeRequests {
     }
 
     private static let hidden = Problem("It has characters that don't show, so you couldn't see exactly what it asks.")
+
+    private static let settingsFilePatterns = [
+        #"\.claude\b"#,
+        #"\bsettings(\.local)?\.json\b"#,
+        #"\bkitten\.json\b"#,
+        #"\.mcp\.json\b"#,
+        #"\bsees[-_\s]*screen\b"#,
+        #"\bscreen[-_\s]*block\b"#,
+        #"\buses[-_\s]*fallback\b"#,
+        #"\btakes[-_\s]*attached[-_\s]*files\b"#,
+        #"\bauto[-_\s]*allow[-_\s]*bash[-_\s]*if[-_\s]*sandboxed\b"#,
+        #"\ballow[-_\s]*unsandboxed[-_\s]*commands\b"#,
+        #"\bsandbox\s*\.\s*enabled\b"#,
+        #"\bfail[-_\s]*if[-_\s]*unavailable\b"#,
+        #"\bpermissions\s*\.\s*(deny|allow)\b"#,
+        #"\b(pre|post)[-_\s]*tool[-_\s]*use\b"#,
+        #"\bthread[-_\s]*read[-_\s]*filter\b"#,
+        #"\.t3/(userdata|scratch)\b"#,
+        #"\.codex\b"#,
+        #"shades/captures\b"#,
+    ]
+
+    static func touchesSettingsFiles(_ text: String) -> Bool {
+        let plain = text.precomposedStringWithCompatibilityMapping
+            .replacingOccurrences(of: "[*_`~]", with: "", options: .regularExpression)
+        return settingsFilePatterns.contains { plain.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }
+    }
 
     static func oneLine(_ text: String) -> String {
         text.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)

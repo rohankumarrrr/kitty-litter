@@ -136,7 +136,7 @@ extension ChannelPane {
                         }
                     }
                 }
-            case .approval, .question:
+            case .approval, .question, .report:
                 flushUnplacedRuns()
                 result.append(.channel(row))
             default:

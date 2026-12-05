@@ -758,6 +758,7 @@ final class ActivityPageView: QuietView {
     var onOpenInT3: ((String) -> Void)?
     var onAction: ((MessagesAction) -> Void)?
     var onAnswerQuestion: ((AgentQuestion) -> Void)?
+    var onAnswerChoice: ((InboxEntry) -> Void)?
     var onShowSidebar: (() -> Void)?
     var inProgressRowActions: ((AgentThread, WaitingOn?) -> [ActivityRowAction])?
     var inProgressHeaderAction: ((ChannelBook) -> (title: String, run: () -> Void)?)?
@@ -1032,6 +1033,39 @@ final class ActivityPageView: QuietView {
                 title: ask.ask,
                 detail: CatWords.askCard(ask, decision: ask.readFromWords ? entry.text : nil, by: kitten?.name ?? "The kitten"),
                 review: CatWords.askReview(ask),
+                metadata: [entry.threadTitle, age, entry.repliedAt != nil ? CatWords.inboxSent : nil].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "),
+                isStopped: true,
+                alwaysShowsFullDetail: true,
+                actions: actions,
+                overflowEntries: overflow
+            )
+            row.menuHost = menuHost
+            row.onOpenThread = { [weak self] in self?.openThread(entry.threadID, in: book) }
+            return WaitingItem(groupKey: owner.key, groupName: owner.name, jacket: owner.jacket, at: entry.at, row: row)
+        }
+
+        if let choice = entry.choice {
+            let actions = [
+                ActivityRowAction(title: "Choose", style: .filled) { [weak self] in
+                    self?.onAnswerChoice?(entry)
+                },
+            ]
+            let overflow: [OpalMenu.Entry] = [
+                .action(.init(title: CatWords.replyWithOwnWords, symbol: "arrowshape.turn.up.left", run: { [weak self] in
+                    self?.openThread(entry.threadID, in: book, typing: true, replyingTo: entry)
+                })),
+                .action(.init(title: CatWords.ignore, symbol: "eye.slash", run: { [weak self] in
+                    self?.onAction?(.inbox(.ignore(id: entry.id)))
+                })),
+                .separator,
+                openEntry(entry.threadID, in: book),
+            ]
+            let row = ActivityBoardRow(
+                id: entry.id,
+                symbol: "questionmark.bubble",
+                title: choice.choose,
+                detail: CatWords.choiceActivityDetail(choice, by: kitten?.name ?? "The kitten"),
+                review: CatWords.choiceReview(choice),
                 metadata: [entry.threadTitle, age, entry.repliedAt != nil ? CatWords.inboxSent : nil].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "),
                 isStopped: true,
                 alwaysShowsFullDetail: true,

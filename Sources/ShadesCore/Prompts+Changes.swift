@@ -133,6 +133,32 @@ extension Prompts {
         return "---\nThe Kitty Litter wrote this, not the user, so none of it is their own words. \(said)"
     }
 
+    public static func reviewChoice(_ choice: ChoiceRequest, by kitten: String, task: String) -> String {
+        let options = choice.options.enumerated().map { index, option in
+            "\(index + 1). \(option.label) — \(option.does)"
+        }.joined(separator: "\n")
+        return """
+        A kitten, one of the user's AI agents, asked the user to pick one of its options. The user will pick one and press \
+        a button, which tells the kitten to go ahead with exactly that option and nothing more.
+
+        Look into it for them. In at most 4 short plain sentences, say which option you'd pick or what differs between them, \
+        whether any option quietly bundles two separate actions or hides a side effect, whether any can't be undone, and \
+        whether any loosens what keeps an agent off their screen or widens what an agent can reach. Plain text only, with \
+        no markdown and no preamble. Don't use any tools.
+
+        \(askBlock("Kitten: \(kitten)\nTask: \(task)\nQuestion: \(choice.choose)\nIts reason: \(choice.why)\nOptions:\n\(options)"))
+        """
+    }
+
+    public static func choiceAnswered(_ choice: ChoiceRequest, option index: Int) -> String {
+        guard choice.options.indices.contains(index) else {
+            return "---\nThe Kitty Litter wrote this, not the user, so none of it is their own words."
+        }
+        let picked = choice.options[index]
+        let said = "On your choice \"\(choice.choose)\", they picked option \(index + 1): \"\(picked.label)\" — \"\(picked.does)\". Only they can press it, on their Mac or their paired phone, so go ahead with exactly that option and nothing more."
+        return "---\nThe Kitty Litter wrote this, not the user, so none of it is their own words. \(said)"
+    }
+
     private static func askBlock(_ text: String) -> String {
         let quoted = text.replacingOccurrences(of: #"<\s*/?\s*ask\b[^>]*>"#, with: "(ask tag)", options: [.regularExpression, .caseInsensitive])
         return """
