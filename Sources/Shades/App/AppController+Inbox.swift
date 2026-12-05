@@ -182,14 +182,19 @@ extension AppController {
         case .deny(let id):
             dropPhonePush(alertID: id)
             deny(id)
+        case .choose(let id, let option):
+            dropPhonePush(alertID: id)
+            answerChoice(id, option: option)
         }
     }
 
     func reply(_ words: String, toThread threadID: String, marking report: String? = nil, echoID: String, behavior: FollowUpBehavior) {
         dropPhonePush(threadID: threadID)
         let text = Prompts.forwarded(words: words, snapshot: nil, screenshotPath: nil, screenLeftOut: false)
+        let choiceEntry = report.flatMap { id in inbox.entries.first { $0.id == id && $0.threadID == threadID && $0.choice != nil } }
         let own = inbox.entries.filter { $0.threadID == threadID && !$0.isStanding }
-        let entryID = (own.first { $0.id == report } ?? own.last(where: \.needsYou) ?? own.last)?.id
+        let entryID = choiceEntry?.id ?? (own.first { $0.id == report } ?? own.last(where: \.needsYou) ?? own.last)?.id
+        let isChoiceReply = choiceEntry != nil
         if let entryID {
             inbox.markReplied(entryID, at: now())
             keepInbox()
@@ -202,6 +207,11 @@ extension AppController {
                 for try await event in backend.forward(threadID: threadID, text: text, attachments: [], behavior: behavior) {
                     if case .started = event {
                         noted = noteSentToServer(words, in: threadID, withScreen: false)
+                        if isChoiceReply, let entryID {
+                            inbox.remove(entryID, because: .replied, at: now())
+                            keepInbox()
+                            inboxChanged()
+                        }
                         if messagesHome(ofThread: threadID) == nil { channels.delivered(echoID) }
                         continue
                     }

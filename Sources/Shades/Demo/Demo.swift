@@ -407,6 +407,7 @@ final class DemoBackend: AgentBackend, @unchecked Sendable {
             "again": ("demo-settings", "Clawde: Fix the install", "\(Prompts.noteMarker) It asks again for the comma, and to run the tests.", Demo.againReport),
             "withdraw": ("demo-settings", "Clawde: Fix the install", "\(Prompts.noteMarker) It found another way, so it took back its request.", Demo.withdrawReport),
             "ask": ("demo-invite", "Clawde: Invite the tester", "\(Prompts.noteMarker) The tester's invite is written.", Demo.askReport),
+            "choice": ("demo-rollout", "Clawde: Roll out billing fix", "\(Prompts.noteMarker) Ready to roll out the billing fix once you pick an option.", Demo.choiceReport),
             "plain": ("demo-docs", "Steve Pawsniak: Tidy the docs", "\(Prompts.decisionMarker) Merge pull request #12, which tidies the docs? Its tests pass.", "The docs are tidied in pull request #12, and its tests pass. Should I merge it?"),
             "mac": ("demo-notes", "Steve Pawsniak: Draft the notes", "\(Prompts.noteMarker) The notes are drafted, and it needs the Mac to move them.", Demo.needsMacReport),
         ]
@@ -415,6 +416,12 @@ final class DemoBackend: AgentBackend, @unchecked Sendable {
         }
         guard let (threadID, title, reply) = asks[kind].map({ ($0.0, $0.1, $0.2) }) ?? replies[kind] else { return }
         sortedReplies[title] = reply
+        if kind == "choice" {
+            lock.withLock {
+                guard said[threadID] == nil else { return }
+                said[threadID] = [Exchange(id: "demo-rollout-ask", asker: .you, askedAt: Date(), ask: "Prepare the billing fix rollout.", reply: "Ready to roll out once you pick an option.", repliedAt: Date())]
+            }
+        }
         if kind == "mac" {
             lock.withLock {
                 guard said[threadID] == nil else { return }
@@ -779,6 +786,20 @@ enum Demo {
     static var askReport: String {
         let json = (try? JSONSerialization.data(withJSONObject: ["ask": "Email the invite to tester@example.com.", "why": "They asked to try the app this week."], options: [.prettyPrinted, .sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
         return "The tester's invite is written.\n\n```\(ChangeRequests.fence)\n\(json)\n```"
+    }
+
+    static var choiceReport: String {
+        let payload: [String: Any] = [
+            "choose": "How should we roll out the billing fix?",
+            "options": [
+                ["label": "Deploy tonight", "does": "Merge and ship the fix during the quiet window."],
+                ["label": "Wait until Monday", "does": "Hold the merge until Monday morning so you can watch logs."],
+                ["label": "Canary first", "does": "Ship to 10% of traffic for 24 hours before full rollout."],
+            ],
+            "why": "The fix touches checkout retries.",
+        ]
+        let json = (try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        return "Ready to roll out once you pick an option.\n\n```\(ChangeRequests.fence)\n\(json)\n```"
     }
 
     static var needsMacReport: String {

@@ -16,6 +16,7 @@ public struct InboxEntry: Codable, Equatable, Sendable, Identifiable {
     public var questionID: String?
     public var change: ChangeRequest?
     public var ask: AskRequest?
+    public var choice: ChoiceRequest?
     public var raisedAt: Date?
     public var turnSeenAt: Date?
     public var pullRequest: Int?
@@ -32,6 +33,7 @@ public struct InboxEntry: Codable, Equatable, Sendable, Identifiable {
         questionID: String? = nil,
         change: ChangeRequest? = nil,
         ask: AskRequest? = nil,
+        choice: ChoiceRequest? = nil,
         raisedAt: Date? = nil,
         turnSeenAt: Date? = nil,
         pullRequest: Int? = nil
@@ -47,6 +49,7 @@ public struct InboxEntry: Codable, Equatable, Sendable, Identifiable {
         self.questionID = questionID
         self.change = change
         self.ask = ask
+        self.choice = choice
         self.raisedAt = raisedAt
         self.turnSeenAt = turnSeenAt
         self.pullRequest = pullRequest
@@ -54,7 +57,7 @@ public struct InboxEntry: Codable, Equatable, Sendable, Identifiable {
 
     public var needsYou: Bool { kind == .decision && repliedAt == nil }
 
-    public var isStanding: Bool { change != nil || ask?.readFromWords == false }
+    public var isStanding: Bool { change != nil || ask?.readFromWords == false || choice != nil }
 
     func isAsked(by thread: String) -> Bool {
         threadID == thread || change?.alsoAskedIn.contains(thread) == true
@@ -63,6 +66,9 @@ public struct InboxEntry: Codable, Equatable, Sendable, Identifiable {
     func asksForSame(as other: InboxEntry) -> Bool {
         if let change, let asked = other.change {
             return !change.file.isEmpty && (change.file, change.replace) == (asked.file, asked.replace)
+        }
+        if let choice, let asked = other.choice {
+            return choice.choose == asked.choose
         }
         guard let ask, let asked = other.ask else { return false }
         return !ask.readFromWords && !asked.readFromWords && ask.ask == asked.ask
@@ -426,7 +432,8 @@ public struct Inbox: Codable, Equatable, Sendable {
         let before = waiting
         for index in entries.indices.reversed() where entries[index].isAsked(by: thread) {
             let entry = entries[index]
-            let named = entry.change.map { !$0.file.isEmpty && ($0.file == asked || $0.file == file) } ?? (entry.isStanding && entry.ask?.ask == asked)
+            let named = entry.change.map { !$0.file.isEmpty && ($0.file == asked || $0.file == file) }
+                ?? (entry.isStanding && (entry.ask?.ask == asked || entry.choice?.choose == asked))
             if named { leave(index, by: thread, title: title) }
         }
         log(since: before, at: date, leaving: .withdrawn)

@@ -234,6 +234,7 @@ extension ChannelPane {
         let kitten = book.kitten(of: entry.id)
         if let change = entry.change { return card(for: change, of: entry, by: kitten, in: book) }
         if let ask = entry.ask { return card(for: ask, of: entry, by: kitten, in: book) }
+        if let choice = entry.choice { return card(for: choice, of: entry, by: kitten, in: book) }
         let title = entry.threadTitle
         let sub = subtitle(kitten, title: "", at: entry.at)
         var secondary: [DecisionCardView.SecondaryAction] = [
@@ -344,6 +345,45 @@ extension ChannelPane {
                 self?.reply(to: entry)
             })
         }
+        if let open = openSecondary(entry.threadID, in: book) { secondary.append(open) }
+        let card = DecisionCardView(
+            id: entry.id,
+            title: title,
+            subtitle: sub,
+            body: .markdown(bodyText),
+            review: review,
+            footerNote: entry.repliedAt == nil ? nil : CatWords.inboxSent,
+            options: options,
+            secondaryActions: secondary
+        )
+        wireFold(on: card, title: title, subtitle: sub, bodyText: bodyText, bodyIsCode: false, review: review)
+        return card
+    }
+
+    private func card(for choice: ChoiceRequest, of entry: InboxEntry, by kitten: Kitten?, in book: ChannelBook) -> DecisionCardView {
+        let title = choice.choose
+        let sub = subtitle(kitten, title: entry.threadTitle, at: entry.at)
+        let bodyText = CatWords.choiceCard(choice, by: kitten?.name ?? "The kitten")
+        let review = CatWords.choiceReview(choice)
+        let options = choice.options.enumerated().map { index, option in
+            DecisionCardView.Option(
+                id: String(index),
+                title: option.label,
+                detail: option.does,
+                confirmTitle: option.label,
+                summaryVerb: "Chose \(option.label)",
+                keyNumber: index + 1,
+                run: { [weak self] in self?.onAction?(.inbox(.choose(id: entry.id, option: index))) }
+            )
+        }
+        var secondary: [DecisionCardView.SecondaryAction] = [
+            DecisionCardView.SecondaryAction(title: CatWords.replyWithOwnWords, style: .outlined) { [weak self] in
+                self?.reply(to: entry)
+            },
+            DecisionCardView.SecondaryAction(title: CatWords.ignore, style: .text) { [weak self] in
+                self?.onAction?(.inbox(.ignore(id: entry.id)))
+            },
+        ]
         if let open = openSecondary(entry.threadID, in: book) { secondary.append(open) }
         let card = DecisionCardView(
             id: entry.id,

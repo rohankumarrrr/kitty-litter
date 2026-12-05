@@ -497,9 +497,32 @@ It looks at words, so it also refuses some that would have been fine, such as me
 
 The reading only goes on the question it was made from, so a slow one never lands on what the thread asked next. Pressing Allow checks again that the thread's kitten sees the screen, as does anything it's traced to. If The Kitty Litter can't tell yet, just after it starts or while a `kitten.json` can't be read, the cat says to try again and the card stays. An Allow made by a version from before these checks goes when the inbox loads, and its decision stays.
 
+### Offering choices to tap
+
+When a kitten needs you to pick one of two to four options, it writes a `choose` block with each option's short `label`, what picking it `does`, and a brief `why`:
+
+````markdown
+```shades-request
+{
+  "choose": "How should we roll out the billing fix?",
+  "options": [
+    {"label": "Deploy tonight", "does": "Merge and ship the fix during the quiet window."},
+    {"label": "Wait until Monday", "does": "Hold the merge until Monday morning so you can watch logs."}
+  ],
+  "why": "The fix touches checkout retries."
+}
+```
+````
+
+The Kitty Litter checks every field strictly: `choose` (up to 500 characters), `why` (required, up to 300 characters), 2 to 4 `options` each with a non-empty `label` (up to 120 characters) and `does` (up to 300 characters), no duplicate labels, no unknown keys, no hidden characters, and no oversized blocks. A settings change never goes in a `choose` block — any attempt to mix settings-change keys or reference protected settings files or screen-block holds is rejected so settings changes stay on `file` blocks.
+
+Shades looks into the choice from the router's folder (skipping threads in `privateFolders`) and flags if any option quietly bundles two separate actions, hides a side effect, can't be undone, or widens access. The choice counts in Waiting on you and `waiting-on-you.json` until you pick an option, reply with your own words, ignore it, or the kitten takes it back with `withdraw`.
+
+On your Mac, the choice shows as a decision card in the thread and as a row in Activity whose **Choose** button opens the choice dialog. Every option starts unchecked with the confirm button disabled (**Choose an answer**), keys `1` to `4` pick on the newest waiting card when you aren't typing, and Return never confirms — only an explicit click sends. Answering folds the card into one expandable summary line. On your phone, the same unchecked radio card shows in the thread and in Activity, with Return blocked on every radio and button. Confirming sends The Kitty Litter's own note under `---` quoting the question and the chosen option's `label` and `does` word for word, never masquerading as your own typed words. **Reply with my own words** opens the thread composer so you can type your own reply instead, and **Ignore** dismisses the card without telling the kitten.
+
 ### Taking a request back
 
-A kitten that no longer needs what it asked for, because it found another way or the work moved on, takes it back the same way it asked, with a block naming the `file` or the `ask` as it wrote it:
+A kitten that no longer needs what it asked for, because it found another way or the work moved on, takes it back the same way it asked, with a block naming the `file`, `ask`, or `choose` as it wrote it:
 
 ````markdown
 ```shades-request
@@ -509,7 +532,7 @@ A kitten that no longer needs what it asked for, because it found another way or
 ```
 ````
 
-`withdraw` goes alone. Naming a file takes back every change that thread asked for in it, and naming an ask, in exactly its words, takes back that ask. Only cards from the thread whose report has the block can go. A card another thread asked for too stays for that thread, so a withdraw only ever takes back its own share. Nothing is made, and nobody is told: the card just goes, as if you'd pressed Ignore. A withdraw that names nothing of that thread's does nothing, and one that can't be read is a Deny-only card that says why, like any other block. The sorter and the bubble read a line saying it took a request back, instead of the block.
+`withdraw` goes alone. Naming a file takes back every change that thread asked for in it, and naming an `ask` or `choose`, in exactly its words, takes back that card. Only cards from the thread whose report has the block can go. A card another thread asked for too stays for that thread, so a withdraw only ever takes back its own share. Nothing is made, and nobody is told: the card just goes, as if you'd pressed Ignore. A withdraw that names nothing of that thread's does nothing, and one that can't be read is a Deny-only card that says why, like any other block. The sorter and the bubble read a line saying it took a request back, instead of the block.
 
 ## Rules every kitten shares
 
@@ -560,6 +583,7 @@ The most useful kitten looks after The Kitty Litter and the other kittens, so yo
 | **The app** | New UI, a routing change | Pull request with its proof, merged once proven, then your "ship it" before `scripts/install.sh` |
 | **Settings** | "Let the tester drive the simulator" | A [`shades-request`](#asking-for-a-change) block, which you allow, deny or ignore in Activity, and which the kitten can [take back](#taking-a-request-back) |
 | **Its own next step** | "Merge it once I've said yes" | A [`shades-request`](#asking-for-your-yes) block with an `ask`, or a decision Shades reads one from |
+| **A choice of 2–4 options** | "Deploy tonight or wait until Monday?" | A [`shades-request`](#offering-choices-to-tap) block with `choose`, `options`, and `why`, shown as unchecked radio rows on Mac and phone |
 
 Since it can change the rules everyone works by, it needs more care than the others:
 

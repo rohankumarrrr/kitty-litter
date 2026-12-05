@@ -5,6 +5,7 @@ extension CatWords {
     static let decisionIsOnMac = "Work I started for you needs a decision. Read it on your Mac."
     static let allowChangeOnMac = "Allow or deny it on your Mac."
     static let ignore = "Ignore"
+    static let replyWithOwnWords = "Reply with my own words"
     static let ignoreLeavesItWaiting = "Ignore leaves it waiting in T3."
     static let notReviewed = "I couldn't look into this one, so all there is to go on is the change itself."
 
@@ -60,6 +61,25 @@ extension CatWords {
 
     static func askReview(_ ask: AskRequest) -> String? {
         ask.review.map { "I looked into it. \(literal($0))" } ?? (ask.readFromWords ? nil : notReviewed)
+    }
+
+    static func choiceRow(_ choice: ChoiceRequest, by kitten: String) -> String {
+        "\(kitten)'s reason: “\(choice.why)”"
+    }
+
+    static func choiceCard(_ choice: ChoiceRequest, by kitten: String) -> String {
+        "\(literal(kitten))'s reason: “\(literal(choice.why))”"
+    }
+
+    static func choiceActivityDetail(_ choice: ChoiceRequest, by kitten: String) -> String {
+        let options = choice.options.enumerated().map { index, option in
+            "\(index + 1). **\(literal(option.label))** — \(literal(option.does))"
+        }.joined(separator: "\n")
+        return ["\(literal(kitten))'s reason: “\(literal(choice.why))”", options].joined(separator: "\n\n")
+    }
+
+    static func choiceReview(_ choice: ChoiceRequest) -> String? {
+        choice.review.map { "I looked into it. \(literal($0))" } ?? notReviewed
     }
 
     static func changeFailed(_ reason: String) -> String {

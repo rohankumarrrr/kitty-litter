@@ -189,7 +189,9 @@ enum ChannelRows {
             rows = asks.isEmpty ? [.note(emptyThreadNote(id, in: book))] : asks.map(ChannelRow.report)
         }
         let approvals = book.waiting.approvals.filter { book.thread(holding: $0.id, else: $0.threadID) == id }.map(ChannelRow.approval)
-        return rows + approvals + book.waiting.questions.filter { book.thread(holding: $0.id, else: $0.threadID) == id }.map(ChannelRow.question)
+        let questions = book.waiting.questions.filter { book.thread(holding: $0.id, else: $0.threadID) == id }.map(ChannelRow.question)
+        let choices = book.waiting.reports.filter { $0.threadID == id && $0.choice != nil && $0.needsYou }.map(ChannelRow.report)
+        return rows + approvals + questions + choices
     }
 
     static func activityThreads(in book: ChannelBook, answered: [String: Int] = [:]) -> [String] {
@@ -217,6 +219,7 @@ enum ChannelRows {
     static func needsYou(_ id: String, in book: ChannelBook) -> Bool {
         book.waiting.approvals.contains { book.thread(holding: $0.id, else: $0.threadID) == id }
             || book.waiting.questions.contains { book.thread(holding: $0.id, else: $0.threadID) == id }
+            || book.waiting.reports.contains { $0.threadID == id && $0.choice != nil && $0.needsYou }
     }
 
     private static func activity(in book: ChannelBook) -> [ChannelRow] {

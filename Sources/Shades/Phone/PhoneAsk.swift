@@ -53,8 +53,16 @@ struct PhoneAsk: Decodable {
             else { return nil }
             return (.answer(question, answers), nil)
         case "done":
-            guard let entry = book.waiting.reports.first(where: { $0.id == id }), entry.kind == .decision, entry.change == nil, entry.ask == nil else { return nil }
+            guard let entry = book.waiting.reports.first(where: { $0.id == id }), entry.kind == .decision, entry.change == nil, entry.ask == nil, entry.choice == nil else { return nil }
             return (.inbox(.done(id: entry.id)), nil)
+        case "choose":
+            guard let entry = book.waiting.reports.first(where: { $0.id == id }),
+                  let choice = entry.choice,
+                  !PhonePlace.staysOnMac(.thread(entry.threadID, in: .activity), in: book)
+            else { return nil }
+            if value == PhoneView.ignore.value { return (.inbox(.ignore(id: entry.id)), nil) }
+            guard let raw = value, let index = Int(raw), choice.options.indices.contains(index) else { return nil }
+            return (.inbox(.choose(id: entry.id, option: index)), nil)
         case "ask":
             guard let entry = book.waiting.reports.first(where: { $0.id == id }), entry.change != nil || entry.ask != nil else { return nil }
             if value == PhoneView.ignore.value { return (.inbox(.ignore(id: entry.id)), nil) }

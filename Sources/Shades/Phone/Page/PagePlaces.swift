@@ -231,7 +231,7 @@ enum PagePlaces {
         let drawn = new WeakMap();
         let dividers = new Map();
         const DIVIDER_GAP = 30 * 60 * 1000;
-        const ARRIVE_KINDS = new Set(['message', 'parent', 'routed', 'approval', 'question', 'ask', 'report', 'change']);
+        const ARRIVE_KINDS = new Set(['message', 'parent', 'routed', 'approval', 'question', 'ask', 'choose', 'report', 'change']);
 
         function codeScrolls() {
           const saved = new Map();
