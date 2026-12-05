@@ -85,43 +85,164 @@ enum MessagesShortcut: Hashable {
 }
 
 struct JumpItem: Equatable {
+    enum Group: Int, CaseIterable, Equatable {
+        case places
+        case kittens
+        case threads
+        case messages
+
+        var title: String {
+            switch self {
+            case .places: "Places"
+            case .kittens: "Kittens"
+            case .threads: "Threads"
+            case .messages: "Messages"
+            }
+        }
+    }
+
+    enum IconKind: Equatable {
+        case symbol(String)
+        case cat(UInt32?)
+    }
+
+    enum Action: Equatable {
+        case select(ChannelSelection)
+        case settings
+        case newThread
+    }
+
+    var group: Group
+    var icon: IconKind
     var title: String
     var detail: String?
-    var selection: ChannelSelection
+    var action: Action
     var found: FoundMessage?
+
+    var selection: ChannelSelection {
+        switch action {
+        case .select(let selection): selection
+        case .settings, .newThread: .activity
+        }
+    }
+
+    init(
+        group: Group = .places,
+        icon: IconKind = .symbol("bubble.left"),
+        title: String,
+        detail: String? = nil,
+        selection: ChannelSelection,
+        found: FoundMessage? = nil
+    ) {
+        self.group = group
+        self.icon = icon
+        self.title = title
+        self.detail = detail
+        self.action = .select(selection)
+        self.found = found
+    }
+
+    init(
+        group: Group,
+        icon: IconKind,
+        title: String,
+        detail: String? = nil,
+        action: Action,
+        found: FoundMessage? = nil
+    ) {
+        self.group = group
+        self.icon = icon
+        self.title = title
+        self.detail = detail
+        self.action = action
+        self.found = found
+    }
 }
 
 extension JumpItem {
     static let limit = 8
+    static let defaultThreadLimit = 5
+    static let messageLimit = 8
 
     init(_ found: FoundMessage, in book: ChannelBook, now: Date, threadTitle: ((String) -> String)? = nil) {
         let channel = (found.selection.thread.flatMap(book.home(ofThread:)) ?? found.selection.channelID).map(book.name(of:))
         let thread = found.selection.thread.map(threadTitle ?? book.title(ofThread:))
         let place = [thread, channel].compactMap { $0 }.filter { !$0.isEmpty }
-        self.init(title: book.name(of: found.message.speaker), detail: (place + [CatWords.age(of: found.message.at, now: now)]).joined(separator: " · "), selection: found.selection, found: found)
+        self.init(
+            group: .messages,
+            icon: .symbol("text.quote"),
+            title: book.name(of: found.message.speaker),
+            detail: (place + [CatWords.age(of: found.message.at, now: now)]).joined(separator: " · "),
+            selection: found.selection,
+            found: found
+        )
     }
 
-    static func all(in book: ChannelBook) -> [JumpItem] {
-        let places = ChannelSidebarItem.groups(in: book).flatMap(\.items).map { item in
-            JumpItem(title: item.title, detail: nil, selection: ChannelSelection(item.place))
+    static func places(in book: ChannelBook) -> [JumpItem] {
+        [
+            JumpItem(group: .places, icon: .symbol("square.and.pencil"), title: "New thread", detail: "⌘N", action: .newThread),
+            JumpItem(group: .places, icon: .symbol("bell"), title: CatWords.activityTitle, detail: "⌘⇧M", selection: .activity),
+            JumpItem(group: .places, icon: .symbol("bubble.left.and.bubble.right"), title: CatWords.threadsTitle, detail: "⌘⇧T", selection: .threads),
+            JumpItem(group: .places, icon: .symbol("gearshape"), title: CatWords.settingsButton, detail: "⌘,", action: .settings),
+        ]
+    }
+
+    static func kittens(in book: ChannelBook) -> [JumpItem] {
+        var list: [JumpItem] = [
+            JumpItem(group: .kittens, icon: .cat(nil), title: CatWords.shades, detail: nil, selection: .channel(.shades)),
+        ]
+        for status in book.statuses where !status.kitten.planned {
+            let kitten = status.kitten
+            list.append(JumpItem(
+                group: .kittens,
+                icon: .cat(ChannelSpeakerLook.color(of: kitten)),
+                title: kitten.name,
+                detail: nil,
+                selection: .channel(.of(kitten))
+            ))
         }
-        let threads = book.threads.values
+        return list
+    }
+
+    static func threads(in book: ChannelBook) -> [JumpItem] {
+        book.threads.values
             .filter { !$0.isStarting }
             .sorted { ($0.latest.at, $0.id) > ($1.latest.at, $1.id) }
             .map { thread in
                 let home = book.home(ofThread: thread.id)
                 let place: ChannelPlace = home.map(ChannelPlace.channel) ?? .activity
-                return JumpItem(title: book.title(ofThread: thread.id), detail: home.map(book.name(of:)) ?? CatWords.activityTitle, selection: .thread(thread.id, in: place))
+                return JumpItem(
+                    group: .threads,
+                    icon: .symbol("bubble.left"),
+                    title: book.title(ofThread: thread.id),
+                    detail: home.map(book.name(of:)) ?? CatWords.activityTitle,
+                    selection: .thread(thread.id, in: place)
+                )
             }
-        return places + threads
     }
 
-    static func matching(_ query: String, in book: ChannelBook) -> [JumpItem] {
+    static func all(in book: ChannelBook) -> [JumpItem] {
+        let places = ChannelSidebarItem.groups(in: book).flatMap(\.items).map { item -> JumpItem in
+            switch item.place {
+            case .activity:
+                return JumpItem(group: .places, icon: .symbol("bell"), title: item.title, detail: nil, selection: ChannelSelection(item.place))
+            case .threads:
+                return JumpItem(group: .places, icon: .symbol("bubble.left.and.bubble.right"), title: item.title, detail: nil, selection: ChannelSelection(item.place))
+            case .channel(.shades):
+                return JumpItem(group: .kittens, icon: .cat(nil), title: item.title, detail: nil, selection: ChannelSelection(item.place))
+            case .channel(.kitten(let id)):
+                let color = book.kitten(id).flatMap(ChannelSpeakerLook.color(of:))
+                return JumpItem(group: .kittens, icon: .cat(color), title: item.title, detail: nil, selection: ChannelSelection(item.place))
+            }
+        }
+        return places + threads(in: book)
+    }
+
+    private static func filter(_ items: [JumpItem], by query: String, limit: Int) -> [JumpItem] {
         let words = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
-        let all = all(in: book)
-        guard !words.isEmpty else { return Array(all.prefix(limit)) }
+        guard !words.isEmpty else { return Array(items.prefix(limit)) }
         let typed = query.trimmingCharacters(in: .whitespaces).lowercased()
-        let found = all.enumerated().compactMap { index, item -> (rank: Int, index: Int, item: JumpItem)? in
+        let found = items.enumerated().compactMap { index, item -> (rank: Int, index: Int, item: JumpItem)? in
             let title = item.title.lowercased()
             let named = title + " " + (item.detail?.lowercased() ?? "")
             guard words.allSatisfy(named.contains) else { return nil }
@@ -131,6 +252,199 @@ extension JumpItem {
         }
         return found.sorted { ($0.rank, $0.index) < ($1.rank, $1.index) }.prefix(limit).map(\.item)
     }
+
+    static func matching(_ query: String, in book: ChannelBook) -> [JumpItem] {
+        filter(all(in: book), by: query, limit: limit)
+    }
+
+    static func grouped(
+        _ query: String,
+        in book: ChannelBook,
+        now: Date = Date(),
+        reading plainWords: PlainWords = PlainWords()
+    ) -> (items: [JumpItem], hasMoreMessages: Bool) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matchedPlaces = filter(places(in: book), by: trimmed, limit: 6)
+        let matchedKittens = filter(kittens(in: book), by: trimmed, limit: trimmed.isEmpty ? 20 : limit)
+        let matchedThreads = filter(threads(in: book), by: trimmed, limit: trimmed.isEmpty ? defaultThreadLimit : limit)
+        var result = matchedPlaces + matchedKittens + matchedThreads
+        var hasMore = false
+        if trimmed.count >= 2 {
+            let (found, more) = MessageSearch.find(trimmed, in: book, limit: messageLimit, reading: plainWords)
+            result.append(contentsOf: found.map { JumpItem($0, in: book, now: now) })
+            hasMore = more
+        }
+        return (result, hasMore)
+    }
+}
+
+private final class CommandMenuListView: QuietView {
+    struct RowLayout {
+        var itemIndex: Int
+        var rect: NSRect
+    }
+
+    struct HeaderLayout {
+        var title: String
+        var rect: NSRect
+    }
+
+    static var standardRowHeight: CGFloat {
+        max(TypeRole.name.line, Opal.Space.medium + Opal.Space.small) + Opal.Space.small * 2
+    }
+
+    static var messageRowHeight: CGFloat {
+        TypeRole.name.line + Opal.Space.hair + TypeRole.body.line + Opal.Space.small * 2
+    }
+
+    static var groupHeaderHeight: CGFloat {
+        TypeRole.label.line + Opal.Space.small
+    }
+
+    private static let catBoxSide = Opal.Space.medium + Opal.Space.small
+    private static let catArtSide = Opal.Space.large
+
+    var items: [JumpItem] = []
+    var highlighted = 0 { didSet { if highlighted != oldValue { needsDisplay = true } } }
+    var emptyText: String?
+    var onHighlight: ((Int) -> Void)?
+    var onPick: ((Int) -> Void)?
+
+    private(set) var rows: [RowLayout] = []
+    private(set) var headers: [HeaderLayout] = []
+    private var lastPointerLocation: NSPoint?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    func rebuild(width: CGFloat) -> CGFloat {
+        rows = []
+        headers = []
+        let inset = Opal.Space.small
+        let rowWidth = max(width - inset * 2, Opal.Space.section)
+        guard !items.isEmpty else {
+            return Opal.Space.section + Opal.Space.large
+        }
+        var y = Opal.Space.small
+        var lastGroup: JumpItem.Group?
+        for (index, item) in items.enumerated() {
+            if item.group != lastGroup {
+                if lastGroup != nil { y += Opal.Space.small }
+                let h = Self.groupHeaderHeight
+                headers.append(HeaderLayout(title: item.group.title, rect: NSRect(x: Opal.Space.medium, y: y, width: max(width - Opal.Space.medium * 2, 0), height: h)))
+                y += h
+                lastGroup = item.group
+            }
+            let h = item.found == nil ? Self.standardRowHeight : Self.messageRowHeight
+            rows.append(RowLayout(itemIndex: index, rect: NSRect(x: inset, y: y, width: rowWidth, height: h)))
+            y += h
+        }
+        return y + Opal.Space.small
+    }
+
+    func rect(for index: Int) -> NSRect? {
+        rows.first { $0.itemIndex == index }?.rect
+    }
+
+    func rowIndex(at point: NSPoint) -> Int? {
+        rows.first { $0.rect.contains(point) }?.itemIndex
+    }
+
+    func resetPointerTracking() {
+        lastPointerLocation = nil
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard point != lastPointerLocation else { return }
+        lastPointerLocation = point
+        if let index = rowIndex(at: point), index != highlighted {
+            onHighlight?(index)
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {}
+
+    override func mouseUp(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard let index = rowIndex(at: point) else { return }
+        onPick?(index)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard !items.isEmpty else {
+            if let emptyText {
+                let words = TypeRole.body.words(emptyText, MessagesInk.soft)
+                let size = words.size()
+                words.draw(at: NSPoint(x: ((bounds.width - size.width) / 2).rounded(), y: Opal.Space.large))
+            }
+            return
+        }
+
+        for header in headers where header.rect.intersects(dirtyRect) {
+            TypeRole.label.words(header.title, MessagesInk.labelColor)
+                .draw(in: NSRect(x: header.rect.minX, y: header.rect.minY + Opal.Space.tight, width: header.rect.width, height: TypeRole.label.line))
+        }
+
+        for layout in rows where layout.rect.intersects(dirtyRect) {
+            let item = items[layout.itemIndex]
+            let row = layout.rect
+            if layout.itemIndex == highlighted {
+                Opal.surface(row, .control, fill: MessagesInk.press)
+            }
+
+            let leadingX = row.minX + Opal.Space.small
+            let textX: CGFloat
+            switch item.icon {
+            case .cat(let jacket):
+                let boxRect = NSRect(x: leadingX, y: row.minY + ((row.height - Self.catBoxSide) / 2).rounded(), width: Self.catBoxSide, height: Self.catBoxSide)
+                let artRect = NSRect(
+                    x: boxRect.minX + ((boxRect.width - Self.catArtSide) / 2).rounded(),
+                    y: boxRect.minY + ((boxRect.height - Self.catArtSide) / 2).rounded(),
+                    width: Self.catArtSide,
+                    height: Self.catArtSide
+                )
+                CatStamp.draw(CatPose(frame: .sit), jacket: jacket, in: artRect, on: self)
+                textX = boxRect.maxX + Opal.Space.cozy
+            case .symbol(let symbol):
+                let iconY = item.found == nil
+                    ? row.minY + ((row.height - Icon.standard.rawValue) / 2).rounded()
+                    : row.minY + Opal.Space.small + ((TypeRole.name.line - Icon.standard.rawValue) / 2).rounded()
+                Icon.standard.draw(symbol, MessagesInk.soft, in: NSRect(x: leadingX, y: iconY, width: Icon.standard.rawValue, height: Icon.standard.rawValue))
+                textX = leadingX + Icon.standard.rawValue + Opal.Space.cozy
+            }
+
+            let rightLimit = row.maxX - Opal.Space.small
+            if let found = item.found {
+                let topY = row.minY + Opal.Space.small
+                let headerWidth = max(rightLimit - textX, 0)
+                let detail = item.detail.map { "  \($0)" } ?? ""
+                let line = TypeRole.name.line([(item.title, .name, MessagesInk.text), (detail, .caption, MessagesInk.soft)])
+                line.draw(in: NSRect(x: textX, y: topY, width: headerWidth, height: TypeRole.name.line))
+
+                let snippet = NSMutableAttributedString(attributedString: TypeRole.body.words(found.snippet, MessagesInk.soft, cut: .byTruncatingTail))
+                for mark in found.marks where NSMaxRange(mark) <= snippet.length {
+                    snippet.addAttributes([.font: TypeRole.body.strong.font, .foregroundColor: MessagesInk.text], range: mark)
+                }
+                snippet.draw(in: NSRect(x: textX, y: topY + TypeRole.name.line + Opal.Space.hair, width: headerWidth, height: TypeRole.body.line))
+            } else {
+                var detailWidth: CGFloat = 0
+                if let detail = item.detail, !detail.isEmpty {
+                    let detailWords = TypeRole.caption.words(detail, MessagesInk.soft)
+                    detailWidth = ceil(detailWords.size().width)
+                    let detailY = row.minY + ((row.height - TypeRole.caption.line) / 2).rounded()
+                    detailWords.draw(in: NSRect(x: rightLimit - detailWidth, y: detailY, width: detailWidth, height: TypeRole.caption.line))
+                }
+                let titleMaxWidth = max(rightLimit - textX - (detailWidth > 0 ? detailWidth + Opal.Space.medium : 0), 0)
+                let titleY = row.minY + ((row.height - TypeRole.name.line) / 2).rounded()
+                TypeRole.name.words(item.title, MessagesInk.text, cut: .byTruncatingTail)
+                    .draw(in: NSRect(x: textX, y: titleY, width: titleMaxWidth, height: TypeRole.name.line))
+            }
+        }
+    }
 }
 
 final class JumpBoxView: QuietView, NSTextFieldDelegate {
@@ -138,18 +452,18 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
         case jump, search
     }
 
-    private static let width: CGFloat = 520
-    static let top: CGFloat = 70
-    static var fieldHeight: CGFloat { TypeRole.said.line + Opal.Space.row }
-    private static var footerHeight: CGFloat { TypeRole.caption.line + Opal.Space.cozy }
-    private static let inset = Opal.Space.snug
-    private static let side = Opal.Space.large
-    private static let askAfter: TimeInterval = 0.35
+    static let maxWidth: CGFloat = Opal.Space.block * 18
+    static let fieldHeight: CGFloat = Opal.Space.section
+    private static let footerHeight: CGFloat = Opal.Space.block
+    static let debounceSeconds: TimeInterval = 0.25
 
     var onOpen: ((JumpItem) -> Void)?
     var onClose: (() -> Void)?
     var onFind: ((String) -> Void)?
     let field = NSTextField()
+    let scroll = QuietScrollView()
+    private let listView = CommandMenuListView()
+
     private(set) var mode = Mode.jump
     private(set) var items: [JumpItem] = []
     private(set) var highlighted = 0
@@ -157,8 +471,7 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
     private var book: ChannelBook?
     private var asking: Timer?
     private let plainWords = PlainWords()
-
-    var rowHeight: CGFloat { TypeRole.name.line + (mode == .search ? Opal.Space.hair + TypeRole.body.line : 0) + Opal.Space.small * 2 }
+    private var listHeight: CGFloat = Opal.Space.section
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -168,6 +481,22 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
         field.font = TypeRole.said.font
         field.delegate = self
         addSubview(field)
+
+        scroll.documentView = listView
+        addSubview(scroll)
+
+        listView.onHighlight = { [weak self] index in
+            guard let self, self.items.indices.contains(index) else { return }
+            self.highlighted = index
+            self.listView.highlighted = index
+        }
+        listView.onPick = { [weak self] index in
+            guard let self, self.items.indices.contains(index) else { return }
+            self.highlighted = index
+            self.listView.highlighted = index
+            self.open()
+        }
+
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel(CatWords.jumpTitle)
@@ -190,9 +519,9 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
         self.mode = mode
         field.font = TypeRole.said.font
         field.textColor = MessagesInk.text
-        let placeholder = mode == .search ? CatWords.searchPlaceholder : CatWords.jumpPlaceholder
-        field.placeholderAttributedString = TypeRole.said.placeholder(placeholder)
-        setAccessibilityLabel(mode == .search ? CatWords.searchTitle : CatWords.jumpTitle)
+        field.placeholderAttributedString = TypeRole.said.placeholder("Jump to a kitten, thread, or search messages…")
+        setAccessibilityLabel(CatWords.jumpTitle)
+        listView.resetPointerTracking()
         refilter()
         askSoon()
     }
@@ -205,38 +534,34 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
         let current = items.indices.contains(highlighted) ? items[highlighted] : nil
         self.book = book
         refilter()
-        if let current, let index = items.firstIndex(where: { $0.selection == current.selection && $0.found?.message.id == current.found?.message.id }) {
+        if let current, let index = items.firstIndex(where: { $0.action == current.action && $0.found?.message.id == current.found?.message.id }) {
             highlighted = index
+            listView.highlighted = index
         }
     }
 
     private func refilter() {
         guard let book else { return }
-        switch mode {
-        case .jump:
-            items = JumpItem.matching(query, in: book)
-            hasMore = false
-        case .search:
-            let now = Date()
-            let (found, more) = MessageSearch.find(query, in: book, limit: searchLimit, reading: plainWords)
-            items = found.map { JumpItem($0, in: book, now: now) }
-            hasMore = more
-        }
+        let grouped = JumpItem.grouped(query, in: book, now: Date(), reading: plainWords)
+        items = grouped.items
+        hasMore = grouped.hasMoreMessages
         highlighted = 0
+        listView.items = items
+        listView.highlighted = 0
+        listView.emptyText = nothing
         needsLayout = true
         needsDisplay = true
+        listView.needsDisplay = true
     }
 
-    private var searchLimit: Int {
-        min(max(Int((bounds.height - 160) / rowHeight), 3), JumpItem.limit)
-    }
+    var isPendingServerSearch: Bool { asking != nil }
 
     private func askSoon() {
         asking?.invalidate()
         asking = nil
-        guard mode == .search else { return }
-        let words = query
-        let timer = Timer(timeInterval: Self.askAfter, repeats: false) { [weak self] _ in
+        let words = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard words.count >= 2 else { return }
+        let timer = Timer(timeInterval: Self.debounceSeconds, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, !self.isHidden else { return }
                 self.onFind?(words)
@@ -247,21 +572,36 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
     }
 
     private var nothing: String {
-        guard mode == .search else { return CatWords.jumpNothing }
-        if MessageSearch.words(in: query).isEmpty { return CatWords.searchHint }
-        return book?.searchingT3 != nil ? CatWords.searchingT3 : CatWords.searchNothing
+        if book?.searchingT3 != nil { return CatWords.searchingT3 }
+        return CatWords.jumpNothing
     }
 
-    private var footer: String? {
-        guard mode == .search, !items.isEmpty else { return nil }
+    private var footerLeft: String {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if book?.searchingT3 != nil { return CatWords.searchingT3 }
-        return hasMore ? CatWords.searchMore(items.count) : nil
+        if trimmed.count == 1 { return "Type 2+ characters to search messages" }
+        if hasMore { return CatWords.searchMore(items.filter { $0.group == .messages }.count) }
+        return "Places, kittens, threads, and messages"
     }
 
     func move(by step: Int) {
         guard !items.isEmpty else { return }
-        highlighted = min(max(highlighted + step, 0), items.count - 1)
-        needsDisplay = true
+        let count = items.count
+        highlighted = ((highlighted + step) % count + count) % count
+        listView.highlighted = highlighted
+        scrollHighlightedIntoView()
+    }
+
+    func jumpToEdge(first: Bool) {
+        guard !items.isEmpty else { return }
+        highlighted = first ? 0 : items.count - 1
+        listView.highlighted = highlighted
+        scrollHighlightedIntoView()
+    }
+
+    private func scrollHighlightedIntoView() {
+        guard let rect = listView.rect(for: highlighted) else { return }
+        listView.scrollToVisible(rect.insetBy(dx: 0, dy: -Opal.Space.small))
     }
 
     func open() {
@@ -269,19 +609,38 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
         onOpen?(items[highlighted])
     }
 
-    private var card: NSRect {
-        let width = min(Self.width, bounds.width - Opal.Space.roomy * 2)
-        let height = Self.fieldHeight + CGFloat(max(items.count, 1)) * rowHeight + Self.inset * 2 + (footer == nil ? 0 : Self.footerHeight)
-        return NSRect(x: (bounds.width - width) / 2, y: Self.top, width: width, height: height)
+    func rowPoint(for index: Int) -> NSPoint? {
+        layoutSubtreeIfNeeded()
+        guard let rect = listView.rect(for: index) else { return nil }
+        return listView.convert(NSPoint(x: rect.midX, y: rect.midY), to: self)
+    }
+
+    var card: NSRect {
+        let width = min(Self.maxWidth, max(bounds.width - Opal.Space.roomy * 2, Opal.Space.block * 10))
+        let top = floor(bounds.height * 0.12)
+        let maxHeight = max(floor(bounds.height * 0.76), Self.fieldHeight + Self.footerHeight + Opal.Space.section)
+        let desiredHeight = Self.fieldHeight + listHeight + Self.footerHeight
+        let height = min(desiredHeight, maxHeight)
+        return NSRect(x: ((bounds.width - width) / 2).rounded(), y: top, width: width, height: height)
     }
 
     private static let glassRoom = Icon.standard.rawValue + Opal.Space.small
 
     override func layout() {
         super.layout()
+        let width = min(Self.maxWidth, max(bounds.width - Opal.Space.roomy * 2, Opal.Space.block * 10))
+        listHeight = listView.rebuild(width: width)
         let card = card
         let line = ceil(TypeRole.said.line)
-        field.frame = NSRect(x: card.minX + Self.side + Self.glassRoom - NSTextField.sidePad, y: card.minY + ((Self.fieldHeight - line) / 2).rounded(), width: card.width - Self.side * 2 - Self.glassRoom + NSTextField.sidePad * 2, height: line)
+        field.frame = NSRect(
+            x: card.minX + Opal.Space.medium + Self.glassRoom - NSTextField.sidePad,
+            y: card.minY + ((Self.fieldHeight - line) / 2).rounded(),
+            width: card.width - Opal.Space.medium * 2 - Self.glassRoom + NSTextField.sidePad * 2,
+            height: line
+        )
+        let scrollHeight = max(card.height - Self.fieldHeight - Self.footerHeight, 0)
+        scroll.frame = NSRect(x: card.minX, y: card.minY + Self.fieldHeight, width: card.width, height: scrollHeight)
+        listView.frame = NSRect(x: 0, y: 0, width: card.width, height: max(listHeight, scrollHeight))
     }
 
     func controlTextDidChange(_ notification: Notification) {
@@ -293,6 +652,10 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
         switch selector {
         case #selector(NSResponder.moveUp(_:)): move(by: -1)
         case #selector(NSResponder.moveDown(_:)): move(by: 1)
+        case #selector(NSResponder.moveToBeginningOfDocument(_:)), #selector(NSResponder.scrollToBeginningOfDocument(_:)):
+            jumpToEdge(first: true)
+        case #selector(NSResponder.moveToEndOfDocument(_:)), #selector(NSResponder.scrollToEndOfDocument(_:)):
+            jumpToEdge(first: false)
         case #selector(NSResponder.insertNewline(_:)): open()
         case #selector(NSResponder.cancelOperation(_:)): onClose?()
         default: return false
@@ -300,14 +663,12 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
         return true
     }
 
+    override func mouseDown(with event: NSEvent) {}
+
     override func mouseUp(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        let card = card
-        guard card.contains(point) else { return onClose?() ?? () }
-        let row = Int((point.y - card.minY - Self.fieldHeight - Self.inset) / rowHeight)
-        guard point.y > card.minY + Self.fieldHeight + Self.inset, items.indices.contains(row) else { return }
-        highlighted = row
-        open()
+        guard !card.contains(point) else { return }
+        onClose?()
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -315,35 +676,25 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
         bounds.fill(using: .sourceOver)
         let card = card
         Opal.floating(card)
+
         MessagesInk.line.setFill()
         NSRect(x: card.minX, y: card.minY + Self.fieldHeight, width: card.width, height: Opal.line).fill()
-        Icon.standard.draw("magnifyingglass", MessagesInk.soft, in: NSRect(x: card.minX + Self.side, y: card.minY, width: Icon.standard.rawValue, height: Self.fieldHeight))
+        Icon.standard.draw("magnifyingglass", MessagesInk.soft, in: NSRect(x: card.minX + Opal.Space.medium, y: card.minY, width: Icon.standard.rawValue, height: Self.fieldHeight))
 
-        let top = card.minY + Self.fieldHeight + Self.inset
-        guard !items.isEmpty else {
-            TypeRole.body.words(nothing, MessagesInk.soft).draw(at: NSPoint(x: card.minX + Self.side, y: top + Opal.Space.small))
-            return
-        }
-        for (index, item) in items.enumerated() {
-            let row = NSRect(x: card.minX + Self.inset, y: top + CGFloat(index) * rowHeight, width: card.width - Self.inset * 2, height: rowHeight)
-            if index == highlighted {
-                MessagesInk.press.setFill()
-                NSBezierPath(row, .control).fill()
-            }
-            let detail = item.detail.map { "   \($0)" } ?? ""
-            let line = TypeRole.name.line([(item.title, .name, MessagesInk.text), (detail, .caption, MessagesInk.soft)])
-            let words = NSRect(x: card.minX + Self.side, y: row.minY + Opal.Space.small, width: card.width - Self.side * 2, height: TypeRole.name.line)
-            line.draw(in: words)
-            guard let found = item.found else { continue }
-            let snippet = NSMutableAttributedString(attributedString: TypeRole.body.words(found.snippet, MessagesInk.soft, cut: .byTruncatingTail))
-            for mark in found.marks where NSMaxRange(mark) <= snippet.length {
-                snippet.addAttributes([.font: TypeRole.body.strong.font, .foregroundColor: MessagesInk.text], range: mark)
-            }
-            snippet.draw(in: NSRect(x: words.minX, y: words.maxY + Opal.Space.hair, width: words.width, height: TypeRole.body.line))
-        }
-        if let footer {
-            TypeRole.time.words(footer, MessagesInk.soft).draw(at: NSPoint(x: card.minX + Self.side, y: card.maxY - Self.footerHeight))
-        }
+        let footerTop = card.maxY - Self.footerHeight
+        MessagesInk.line.setFill()
+        NSRect(x: card.minX, y: footerTop, width: card.width, height: Opal.line).fill()
+
+        let hints = TypeRole.keys.words("↑↓ Move  ·  ↵ Open  ·  Esc Close", MessagesInk.soft)
+        let hintsSize = hints.size()
+        let hintsX = card.maxX - Opal.Space.medium - ceil(hintsSize.width)
+        let hintsY = footerTop + ((Self.footerHeight - TypeRole.keys.line) / 2).rounded()
+        hints.draw(in: NSRect(x: hintsX, y: hintsY, width: ceil(hintsSize.width), height: TypeRole.keys.line))
+
+        let leftWidth = max(hintsX - card.minX - Opal.Space.medium * 2, 0)
+        let leftY = footerTop + ((Self.footerHeight - TypeRole.time.line) / 2).rounded()
+        TypeRole.time.words(footerLeft, MessagesInk.soft, cut: .byTruncatingTail)
+            .draw(in: NSRect(x: card.minX + Opal.Space.medium, y: leftY, width: leftWidth, height: TypeRole.time.line))
     }
 }
 
@@ -428,7 +779,9 @@ extension ChannelsView {
         guard let book else { return false }
         switch shortcut {
         case .jump, .search, .cheatsheet, .escape, .close, .settings: break
-        default: hideOverlays()
+        default:
+            if isSettingsOpen { closeSettings() }
+            hideOverlays()
         }
         switch shortcut {
         case .previousThread: return step(thread: -1, in: book)
@@ -466,6 +819,8 @@ extension ChannelsView {
                 cheatsheet.isHidden = true
             } else if !backlogSheet.isHidden {
                 backlogSheet.isHidden = true
+            } else if isSettingsOpen {
+                closeSettings()
             } else if selection.thread != nil {
                 closeThread()
             } else {
@@ -509,7 +864,11 @@ extension ChannelsView {
             }
             return true
         case .settings:
-            onSettings?()
+            if isSettingsOpen {
+                closeSettings()
+            } else {
+                onSettings?()
+            }
             return true
         }
     }
@@ -574,20 +933,22 @@ extension ChannelsView {
     private func toggleBox(_ mode: JumpBoxView.Mode, _ book: ChannelBook) {
         if jumpBox.isHidden {
             openJump(book, mode: mode)
-        } else if jumpBox.mode == mode {
-            closeJump()
         } else {
-            jumpBox.show(book, mode: mode)
+            closeJump()
         }
     }
 
     private func openJump(_ book: ChannelBook, mode: JumpBoxView.Mode) {
+        if isSheetOpen { setSheetOpen(false) }
+        dismissAccountMenu()
+        dismissAnswerDialog()
         cheatsheet.isHidden = true
         backlogSheet.isHidden = true
         jumpBox.frame = bounds
         jumpBox.field.stringValue = ""
         jumpBox.show(book, mode: mode)
         jumpBox.isHidden = false
+        jumpBox.layoutSubtreeIfNeeded()
         window?.makeFirstResponder(jumpBox.field)
     }
 
@@ -599,17 +960,31 @@ extension ChannelsView {
 
     func jumped(to item: JumpItem) {
         closeJump()
-        let selection = item.selection
-        if let thread = selection.thread {
-            open(thread: thread, from: selection.place)
-        } else {
-            select(selection)
+        switch item.action {
+        case .settings:
+            onSettings?()
+        case .newThread:
+            if isSettingsOpen { closeSettings() }
+            if let channelID = selection.channelID {
+                select(.channel(channelID))
+                kittenPage.focusComposer()
+            } else {
+                select(.channel(.shades))
+                kittenPage.focusComposer()
+            }
+        case .select(let selection):
+            if isSettingsOpen { closeSettings() }
+            if let thread = selection.thread {
+                open(thread: thread, from: selection.place)
+            } else {
+                select(selection)
+            }
+            guard let message = item.found?.message.id else { return }
+            (selection.thread == nil ? pane : threadPane).reveal(message)
         }
-        guard let message = item.found?.message.id else { return }
-        (selection.thread == nil ? pane : threadPane).reveal(message)
     }
 
-    private func hideOverlays() {
+    func hideOverlays() {
         dismissAnswerDialog()
         closeJump()
         cheatsheet.isHidden = true

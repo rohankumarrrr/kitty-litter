@@ -214,7 +214,9 @@ final class DemoDriver {
     }
 
     private func setting(_ words: String) {
-        let controls = allSubviews(of: stage.settingsPanel.panel.contentView).filter { $0 is NSControl || $0 is QuietButton || $0 is SettingsControl }
+        let hostView: NSView? = stage.channels.view.isSettingsOpen ? stage.channels.view.inWindowSettings.page : stage.settingsPanel.panel.contentView
+        let hostWindow: NSWindow = stage.channels.view.isSettingsOpen ? stage.channels.window : stage.settingsPanel.panel
+        let controls = allSubviews(of: hostView).filter { $0 is NSControl || $0 is QuietButton || $0 is SettingsControl }
         func names(_ view: NSView) -> [String] {
             [view.accessibilityIdentifier(), (view as? QuietButton)?.accessibilityLabel() ?? "", (view as? QuietSwitch)?.title ?? ""].filter { !$0.isEmpty }
         }
@@ -232,13 +234,23 @@ final class DemoDriver {
         case let tab as SettingsTab:
             tab.onPress?()
         case let field as NSTextField:
-            stage.settingsPanel.panel.makeFirstResponder(field)
+            hostWindow.makeFirstResponder(field)
             field.stringValue = choice
             field.sendAction(field.action, to: field.target)
         case let button as QuietButton where button.accessibilityRole() == .popUpButton:
-            guard let menu = button.menu else { return print("\(label) opens a menu: use notifications or font") }
-            guard let index = menu.items.firstIndex(where: { $0.title == choice }) else { return print("no choice [\(choice)] in \(label)") }
-            menu.performActionForItem(at: index)
+            if let menu = button.menu {
+                guard let index = menu.items.firstIndex(where: { $0.title == choice }) else { return print("no choice [\(choice)] in \(label)") }
+                menu.performActionForItem(at: index)
+            } else {
+                button.onPress?()
+                if let opal = stage.channels.view.inWindowSettings.page.activeMenu,
+                   let match = opal.entries.compactMap({ entry -> OpalMenu.Action? in if case .action(let action) = entry, action.title == choice { action } else { nil } }).first {
+                    opal.dismiss()
+                    match.run?()
+                } else {
+                    return print("\(label) opens a menu: use notifications or font")
+                }
+            }
         case let button as QuietButton:
             button.onPress?()
         default:
@@ -664,9 +676,23 @@ final class DemoDriver {
             let taken = drop.map { view.activeComposer?.attach([$0]) ?? false } ?? false
             print("attached \(drop?.name ?? rest), taken: \(taken)")
         case "settings":
-            if let page = SettingsPanel.Page.allCases.first(where: { [$0.title.lowercased(), "\($0)"].contains(rest.lowercased()) }) {
-                stage.settingsPanel.select(page)
-                print("settings page \(page.title)")
+            let lower = rest.lowercased()
+            let picked: SettingsSection? = SettingsSection.allCases.first {
+                [$0.title.lowercased(), $0.rawValue.lowercased()].contains(lower)
+            } ?? {
+                switch lower {
+                case "agents": .models
+                case "voice": .general
+                case "messages": .appearance
+                default: nil
+                }
+            }()
+            if lower == "back" || lower == "close" {
+                stage.channels.view.closeSettings()
+            } else if let picked {
+                if !stage.channels.view.isSettingsOpen { controller.settingsPressed() }
+                stage.channels.view.inWindowSettings.select(picked)
+                print("settings page \(picked.title)")
             } else {
                 controller.settingsPressed()
             }

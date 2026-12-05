@@ -72,10 +72,9 @@ final class OpalScaleTests: XCTestCase {
                 + #"|(?<=[\w)\]]) [+-] "# + number + #"(?! *[*/])"#
                 + #"|\b\w*(?:[gG]ap|[pP]ad|[pP]adding|[iI]nset|[mM]argin|[rR]oom|[sS]pacing)\w*(?:: *CGFloat)? = "# + number,
             left: [
-                "Sources/Shades/UI/AppStage.swift": 3,
+                "Sources/Shades/UI/AppStage.swift": 2,
                 "Sources/Shades/UI/BubbleLayout.swift": 3,
                 "Sources/Shades/UI/MenuBar.swift": 6,
-                "Sources/Shades/UI/MessagesShortcuts.swift": 1,
                 "Sources/Shades/UI/SettingsPanel.swift": 2,
             ],
             instead: "Space comes from Opal.Space, such as `Opal.Space.small`.",

@@ -1,0 +1,243 @@
+import AppKit
+@testable import Shades
+import ShadesContext
+import ShadesCore
+import TestSupport
+import XCTest
+
+@MainActor
+final class CommandMenuAndSettingsTests: XCTestCase {
+    private let steve = Kitten(name: "Steve Pawsniak", role: "Website", covers: "Your site", folder: "/k/steve", usesInbox: true)
+    private let clawde = Kitten(name: "Clawde", role: "Code", covers: "Your apps", folder: "/k/clawde", usesInbox: true)
+    private let now = Date(timeIntervalSince1970: 1_795_000_000)
+
+    private final class KeyWindow: ChannelsMainWindow {
+        override var isKeyWindow: Bool { true }
+    }
+
+    private func host(_ view: ChannelsView, size: NSSize = ChannelsWindow.size) -> KeyWindow {
+        view.frame = NSRect(origin: .zero, size: size)
+        let window = KeyWindow()
+        window.contentView = view
+        window.setContentSize(size)
+        window.isReleasedWhenClosed = false
+        view.layoutSubtreeIfNeeded()
+        return window
+    }
+
+    private func makeBook() -> ChannelBook {
+        var threads: [AgentThread] = []
+        var transcripts: [String: [Exchange]] = [:]
+        for index in 1...7 {
+            let isClawde = index % 2 == 0
+            let thread = AgentThread(
+                id: "t\(index)",
+                title: "Topic \(index)",
+                projectTitle: isClawde ? "Clawde" : "Steve",
+                status: .completed,
+                model: "m",
+                updatedAt: now.addingTimeInterval(TimeInterval(index * 60)),
+                projectPath: isClawde ? clawde.folder : steve.folder
+            )
+            threads.append(thread)
+            let ask = thread.id == "t4" ? "Check the quarterly invoice numbers" : "Work on \(thread.title)"
+            transcripts[thread.id] = [Exchange(
+                id: "e-\(thread.id)",
+                asker: .you,
+                askedAt: thread.updatedAt,
+                ask: ask,
+                reply: "All done for \(thread.title).",
+                repliedAt: thread.updatedAt.addingTimeInterval(5)
+            )]
+        }
+        return ChannelBook.build(
+            kittens: [steve, clawde],
+            threads: threads,
+            transcripts: transcripts,
+            isReading: false,
+            unreadable: 0,
+            cantReachT3: false
+        )
+    }
+
+    private func allSubviews(of view: NSView) -> [NSView] {
+        view.subviews + view.subviews.flatMap(allSubviews(of:))
+    }
+
+    func testUnifiedCommandMenuGeometryGroupsWrapAroundAndNarrowSheetDismissal() throws {
+        let view = ChannelsView()
+        let window = host(view, size: NSSize(width: 1120, height: 800))
+        var asked: [String] = []
+        var openedSettings = 0
+        view.onAction = { if case .find(let words) = $0 { asked.append(words) } }
+        view.onSettings = { openedSettings += 1 }
+        view.show(makeBook())
+
+        XCTAssertTrue(view.perform(.jump))
+        XCTAssertFalse(view.jumpBox.isHidden)
+        XCTAssertEqual(view.jumpBox.alphaValue, 1, "instant open with zero fade")
+        XCTAssertEqual(view.jumpBox.card.width, JumpBoxView.maxWidth, accuracy: 1, "576pt width")
+        XCTAssertEqual(view.jumpBox.card.minY, floor(800 * 0.12), accuracy: 1, "12% from top")
+        XCTAssertLessThanOrEqual(view.jumpBox.card.height, floor(800 * 0.76) + 1, "max 76% height")
+
+        XCTAssertEqual(view.jumpBox.items.filter { $0.group == .places }.map(\.title), ["New thread", "Activity", "Threads", "Settings"])
+        XCTAssertEqual(view.jumpBox.items.filter { $0.group == .kittens }.map(\.title), ["Shades", "Steve Pawsniak", "Clawde"])
+        XCTAssertEqual(view.jumpBox.items.filter { $0.group == .threads }.count, 5, "five newest threads before typing")
+        XCTAssertEqual(view.jumpBox.items.filter { $0.group == .messages }.count, 0)
+
+        let total = view.jumpBox.items.count
+        XCTAssertEqual(view.jumpBox.highlighted, 0)
+        view.jumpBox.move(by: -1)
+        XCTAssertEqual(view.jumpBox.highlighted, total - 1, "up wraps around to last")
+        view.jumpBox.move(by: 1)
+        XCTAssertEqual(view.jumpBox.highlighted, 0, "down wraps around to first")
+        view.jumpBox.jumpToEdge(first: false)
+        XCTAssertEqual(view.jumpBox.highlighted, total - 1, "End jumps to last")
+        view.jumpBox.jumpToEdge(first: true)
+        XCTAssertEqual(view.jumpBox.highlighted, 0, "Home jumps to first")
+
+        view.jumpBox.query = "q"
+        XCTAssertFalse(view.jumpBox.isPendingServerSearch, "1 character does not schedule server search")
+        XCTAssertEqual(asked, [])
+        XCTAssertEqual(view.jumpBox.items.filter { $0.group == .messages }.count, 0)
+
+        view.jumpBox.query = "quarterly"
+        XCTAssertTrue(view.jumpBox.isPendingServerSearch)
+        XCTAssertEqual(view.jumpBox.items.filter { $0.group == .messages }.map(\.found?.message.id), ["e-t4:ask"])
+        runMainLoop { !asked.isEmpty }
+        XCTAssertEqual(asked, ["quarterly"], "250ms debounce fires once")
+
+        view.jumpBox.query = "settings"
+        let settingsIndex = try XCTUnwrap(view.jumpBox.items.firstIndex { $0.action == .settings })
+        view.jumpBox.move(by: settingsIndex)
+        view.jumpBox.open()
+        XCTAssertTrue(view.jumpBox.isHidden)
+        XCTAssertEqual(openedSettings, 1)
+
+        window.setContentSize(NSSize(width: 720, height: 700))
+        view.layoutSubtreeIfNeeded()
+        view.setSheetOpen(true)
+        XCTAssertTrue(view.isSheetOpen)
+        XCTAssertTrue(view.perform(.search))
+        XCTAssertFalse(view.isSheetOpen, "opening command menu closes narrow sidebar sheet first")
+        XCTAssertFalse(view.jumpBox.isHidden)
+    }
+
+    func testInWindowSettingsSwapsSidebarAppliesChangesInstantlyAndRestoresOnBackOrEscape() throws {
+        defer {
+            MessagesInk.textSize = .standard
+            MessagesInk.fontFamily = nil
+        }
+        let view = ChannelsView()
+        let window = host(view, size: NSSize(width: 1120, height: 820))
+        let book = makeBook()
+        view.show(book)
+        view.select(.channel(.of(steve)))
+        let sidebarWidthBefore = view.sidebarHost.frame.width
+
+        var edited: [Settings] = []
+        var dndToggles = 0
+        var pairCount = 0
+        var openedPanes: [Permissions.Pane] = []
+        var checkCount = 0
+        var openedFolders: [URL] = []
+        view.inWindowSettings.page.onChange = { edited.append($0) }
+        view.inWindowSettings.page.onDoNotDisturb = { dndToggles += 1 }
+        view.inWindowSettings.page.onPairPhone = { pairCount += 1 }
+        view.inWindowSettings.page.onOpenPermission = { openedPanes.append($0) }
+        view.inWindowSettings.page.onCheckMyself = { checkCount += 1 }
+        view.inWindowSettings.page.openFolder = { openedFolders.append($0) }
+        view.inWindowSettings.page.permissionsProvider = {
+            [
+                SettingsPermissionItem(title: "Screen Recording", note: "Screen capture.", pane: .screenRecording, granted: false),
+                SettingsPermissionItem(title: "Accessibility", note: "Dictation.", pane: .accessibility, granted: true),
+            ]
+        }
+
+        let form = SettingsForm(
+            settings: Settings(),
+            channels: [.init(id: .shades, title: CatWords.shades), .init(id: .of(steve), title: steve.name)]
+        )
+        view.openSettings(form)
+        view.layoutSubtreeIfNeeded()
+
+        XCTAssertTrue(view.isSettingsOpen)
+        XCTAssertTrue(view.strip.isHidden, "Settings hides section strip")
+        XCTAssertEqual(view.sidebarHost.frame.width, sidebarWidthBefore, accuracy: 1, "sidebar keeps exact same width")
+        XCTAssertEqual(view.inWindowSettings.sidebar.rows[.health]?.badgeCount, 1, "Health row carries missing permission count")
+
+        let appearanceRow = try XCTUnwrap(view.inWindowSettings.sidebar.rows[.appearance])
+        try Press.click(appearanceRow)
+        XCTAssertEqual(view.inWindowSettings.section, .appearance)
+        let textSize = try XCTUnwrap(allSubviews(of: view.inWindowSettings.page).first { $0.accessibilityIdentifier() == "Text size" } as? QuietSegments)
+        textSize.pick("Large")
+        XCTAssertEqual(edited.last?.textSize, .large, "applies instantly without Save")
+
+        let phoneRow = try XCTUnwrap(view.inWindowSettings.sidebar.rows[.phone])
+        try Press.click(phoneRow)
+        let phoneToggle = try XCTUnwrap(allSubviews(of: view.inWindowSettings.page).first { $0.accessibilityIdentifier() == "Phone" } as? QuietSwitch)
+        try Press.click(phoneToggle)
+        XCTAssertEqual(edited.last?.phone, true)
+        view.layoutSubtreeIfNeeded()
+        let pairButton = try XCTUnwrap(allSubviews(of: view.inWindowSettings.page).first { $0.accessibilityIdentifier() == "Pair a phone" } as? QuietButton)
+        try Press.click(pairButton)
+        XCTAssertEqual(pairCount, 1)
+
+        let notificationsRow = try XCTUnwrap(view.inWindowSettings.sidebar.rows[.notifications])
+        try Press.click(notificationsRow)
+        let dndToggle = try XCTUnwrap(allSubviews(of: view.inWindowSettings.page).first { $0.accessibilityIdentifier() == CatWords.doNotDisturb } as? QuietSwitch)
+        try Press.click(dndToggle)
+        XCTAssertEqual(dndToggles, 1)
+
+        let shortcutsRow = try XCTUnwrap(view.inWindowSettings.sidebar.rows[.shortcuts])
+        try Press.click(shortcutsRow)
+        let labels = allSubviews(of: view.inWindowSettings.page).compactMap { $0.accessibilityLabel() }.joined(separator: " ")
+        for group in CatWords.shortcutGroups {
+            for shortcut in group.rows {
+                XCTAssertTrue(labels.contains(shortcut.keys), "live registry key \(shortcut.keys)")
+            }
+        }
+
+        let healthRow = try XCTUnwrap(view.inWindowSettings.sidebar.rows[.health])
+        try Press.click(healthRow)
+        let openPerm = try XCTUnwrap(allSubviews(of: view.inWindowSettings.page).first { $0.accessibilityIdentifier() == "Open Screen Recording" } as? QuietButton)
+        try Press.click(openPerm)
+        XCTAssertEqual(openedPanes, [.screenRecording])
+        let checkMyself = try XCTUnwrap(allSubviews(of: view.inWindowSettings.page).first { $0.accessibilityIdentifier() == "Check myself" } as? QuietButton)
+        try Press.click(checkMyself)
+        XCTAssertEqual(checkCount, 1)
+
+        let setupRow = try XCTUnwrap(view.inWindowSettings.sidebar.rows[.setup])
+        try Press.click(setupRow)
+        let openFolderBtn = try XCTUnwrap(allSubviews(of: view.inWindowSettings.page).first { $0.accessibilityIdentifier() == "Open settings folder" } as? QuietButton)
+        try Press.click(openFolderBtn)
+        XCTAssertEqual(openedFolders, [Settings.directory])
+
+        for section in SettingsSection.allCases {
+            view.inWindowSettings.select(section)
+            let controls = allSubviews(of: view.inWindowSettings.page)
+            XCTAssertFalse(controls.contains { $0 is NSButton || $0 is NSPopUpButton || $0 is NSSegmentedControl }, "no system AppKit controls on \(section.title)")
+        }
+
+        try Press.click(view.inWindowSettings.sidebar.backButton)
+        XCTAssertFalse(view.isSettingsOpen, "Back to app restores the app")
+        XCTAssertFalse(view.strip.isHidden)
+        XCTAssertEqual(view.selection, .channel(.of(steve)))
+
+        view.openSettings(form)
+        XCTAssertTrue(view.isSettingsOpen)
+        XCTAssertTrue(view.perform(.escape))
+        XCTAssertFalse(view.isSettingsOpen, "Escape closes in-window Settings")
+
+        window.setContentSize(NSSize(width: 720, height: 700))
+        view.openSettings(form)
+        view.layoutSubtreeIfNeeded()
+        XCTAssertTrue(view.inWindowSettings.page.showsSidebarButton, "narrow Settings shows sidebar toggle")
+        try Press.click(view.inWindowSettings.page.sidebarButton)
+        XCTAssertTrue(view.isSheetOpen)
+        let aboutRow = try XCTUnwrap(view.inWindowSettings.sidebar.rows[.about])
+        try Press.click(aboutRow)
+        XCTAssertEqual(view.inWindowSettings.section, .about)
+        XCTAssertFalse(view.isSheetOpen, "picking a section closes the narrow sheet")
+    }
+}

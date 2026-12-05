@@ -424,6 +424,7 @@ The system's overlay scrollers, on every Mac and with a mouse plugged in too. Th
 | `open` | 150 ms | House | What opens from something you pressed: menus, popovers, tooltips |
 | `change` | 150 ms | House | A button's fill, its edge and its give |
 | `arrive` | 200 ms | House | Something new: a message, a row, a file, a card |
+| `fold` | 220 ms | House | An answered decision card folding to its one-line summary |
 | `sidebar` | 200 ms | In and out, `(.77, 0, .175, 1)` | The panel |
 | `sheet` | 250 ms | Sheet, `(.32, .72, 0, 1)` | A sheet, 40 in from its edge |
 | `pane` | 300 ms | House | A pane beside the page |
@@ -521,7 +522,6 @@ Where an app you use every day has a settled way of doing something, do it that 
 The window is being rebuilt to this page a piece at a time, and each piece looks right on its own. Until its piece lands, a place keeps its own layout on these scales:
 
 - A menu and a pane don't move yet, a list's rows don't come in one by one, and a conversation's newest rows are there when you open it.
-- Settings has its old layout.
 
 A change that finishes one of these takes its line out.
 
@@ -542,7 +542,10 @@ A change that finishes one of these takes its line out.
 - `Sources/Shades/UI/OpalBanner.swift`: `OpalBanner` and `OpalEmptyState`.
 - `Sources/Shades/UI/OpalRows.swift`: `OpalSectionLabel`, `OpalFlatRow`, `OpalBoardRow`, `OpalBoard` and `OpalCard`.
 - `Sources/Shades/UI/SectionStrip.swift`, `KittensPanel.swift`, `ThreadsPanel.swift`, `WindowBanners.swift`, `ChannelsWindow.swift`: the 56-wide section strip with sliding rim bar and account menu, fixed-order Kittens panel with hanging threads, Pinned + Recents Threads panel, window-level banners, draggable/collapsible sidebar, narrow-window sheet and inset page frame.
-- `Sources/Shades/UI/PageShell.swift`, `KittenPageView.swift`, `ChannelHeader.swift`: the centred 736-wide page shell, each kitten's page (header, composer, In progress, Recent and inline Backlog), and the 48-tall full-page thread header.
+- `Sources/Shades/UI/PageShell.swift`, `KittenPageView.swift`, `ActivityPageView.swift`, `ChannelHeader.swift`: the centred 736-wide page shell, each kitten's page (header, composer, In progress, Recent and inline Backlog), the grouped Activity board (While you were away, Waiting on you, Shipped/Notes, In progress with pulsing status dots, and Ideas slot), and the 48-tall full-page thread header.
+- `Sources/Shades/UI/DecisionCardView.swift`, `AnswerDialogView.swift`: the max-672 inline decision card (never pre-selected, Return never confirms, 220 ms fold to an expandable summary step line) and the 576 floating answer dialog.
+- `Sources/Shades/UI/MessagesShortcuts.swift`: the unified ⌘K/⌘F command menu (576 wide, 12% top, max 76% tall, instant open with zero animation, Places / Kittens / Threads / 250 ms-debounced two-line Messages, wrap-around arrows, Home/End, move-only pointer hover) and keyboard shortcuts.
+- `Sources/Shades/UI/InWindowSettingsView.swift`: in-window Settings replacing the sidebar at the same width (`← Back to app`, three groups, 36-tall rows with issue count badges) and `PageShell` flat-row pages with instant-apply controls and read-only Shortcuts drawn from the live registry.
 - `Sources/Shades/UI/Motion.swift`: the times and curves, as `Motion.Time`. `Motion.change(layer, .change, .fill(color))` eases a layer's opacity, fill, edge, shape or position from wherever it is, `Motion.fade` does a window, and `Motion.give` is a button's give. `Motion.during(event)` is how a window says a key is the cause, so nothing else has to ask, and Reduce Motion is in here too.
 - `Sources/Shades/UI/Entrance.swift`: `Motion.show`, `hide` and `remove` with an entrance: `.menu(from:)`, `.dialog`, `.arriving`, `.listed`, `.popping`, `.sheet` or `.appearing`, a plain fade. `Motion.list` brings rows in one after another.
 - `Sources/Shades/UI/MotionLoop.swift`: anything that repeats. It runs only while it's wanted, its window can be seen and Reduce Motion is off.
@@ -553,6 +556,8 @@ A change that finishes one of these takes its line out.
 - `Tests/RepoChecks/OpalRoleTests.swift`: fails on a colour or text size drawn outside Opal's own files: a hex, an `NSColor` of its own, a literal `ofSize:`, or a hex on the phone page outside its roles. What's left is counted file by file, and can only go down.
 - `Tests/RepoChecks/OpalScaleTests.swift`: the same for a text style, a corner, a shadow, an icon, a space, a time and a curve picked by hand, and says which token to use instead.
 - `Tests/ShadesTests/OpalControlsTests.swift`: hit-test click, keyboard and state tests for every control.
+- `Tests/ShadesTests/ActivityAndDecisionsTests.swift`: unchecked-radio, Return-never-confirms, 1–9 newest-card targeting, fold/expand, kitten grouping, narrow action wrapping, non-overlap + hit-test across all `TextSize` values and widths, and downstream hooks.
+- `Tests/ShadesTests/CommandMenuAndSettingsTests.swift`: hit-test click and keyboard tests for the unified ⌘K/⌘F command menu and in-window Settings.
 - `Tests/ShadesTests/ComposerTests.swift`: hit-test click, keyboard, IME, glow, attachment, question drawer, queue, dictation and link-bar tests for the Mac composer.
 - `Tests/ShadesTests/MotionTests.swift`: fails if something reversed jumps, if what you closed still takes a click, if a key animates what it opened, or if a loop runs where nobody can see it.
 - `Tests/ShadesTests/TypeRoleTests.swift`: fails if a role's words don't fill its line or sit off its middle, at any text size or in any face.
