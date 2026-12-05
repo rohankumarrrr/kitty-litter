@@ -623,7 +623,8 @@ struct PhoneView: Encodable, Equatable {
                     text: entry.idea.why,
                     answer: entry.idea.review,
                     cat: Self.cat(of: kitten.map(ChannelID.of) ?? .shades, in: book),
-                    at: entry.at.timeIntervalSince1970,
+                    sending: book.waiting.sendingIdeas.contains(entry.id) ? true : nil,
+                    at: Self.millis(entry.at),
                     thread: canOpen ? PhonePlace.key(.thread(entry.threadID, in: .activity)) : nil,
                     t3: environment.flatMap { t3($0, thread: entry.threadID, in: book) },
                     group: key

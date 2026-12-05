@@ -527,7 +527,7 @@ final class ChannelsView: QuietView {
                 return ActivityIdeaItem(
                     id: entry.id,
                     title: entry.idea.idea,
-                    detail: entry.idea.why,
+                    detail: CatWords.ideaDetail(entry.idea),
                     review: CatWords.ideaReview(entry.idea),
                     metadata: meta,
                     actions: [

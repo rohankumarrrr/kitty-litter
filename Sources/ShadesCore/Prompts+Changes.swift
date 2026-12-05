@@ -2,6 +2,7 @@ import Foundation
 
 extension Prompts {
     public static let changeCardLine = "(A request it made, which they see as its own card with Allow and Deny.)"
+    public static let ideaCardLine = "(An idea it proposed, which goes to the quiet Ideas list.)"
     public static let withdrawnLine = "(It took back a request it made before.)"
     public static let needsMacLine = "(It asked to carry on on this Mac, but nothing started here for it.)"
     public static let askMarker = "ASK:"
@@ -180,16 +181,29 @@ extension Prompts {
     }
 
     public static func ideaAnswered(_ idea: IdeaRequest, _ outcome: IdeaOutcome) -> String {
+        let title = neutralScreenTags(idea.idea)
+        let why = neutralScreenTags(idea.why)
+        let size = neutralScreenTags(idea.size)
         let said: String
         switch outcome {
         case .doIt:
-            said = "They pressed Do it on your idea: \"\(idea.idea)\" (why: \"\(idea.why)\", size: \"\(idea.size)\"). Only they can press it, on their Mac or their paired phone. Start working on exactly this idea now, keeping to your usual rules and asking before anything irreversible."
+            said = "They pressed Do it on your idea: \"\(title)\" (why: \"\(why)\", size: \"\(size)\"). Only they can press it, on their Mac or their paired phone. Start working on exactly this idea now, keeping to your usual rules and asking before anything irreversible."
         case .later:
-            said = "They pressed Later on your idea: \"\(idea.idea)\" (why: \"\(idea.why)\", size: \"\(idea.size)\"). Do not start it now; file it in your backlog.md and leave it for later."
+            said = "They pressed Later on your idea: \"\(title)\" (why: \"\(why)\", size: \"\(size)\"). Do not start it now; file it in your backlog.md and leave it for later."
         case .no:
-            said = "They pressed No on your idea: \"\(idea.idea)\". Do not work on it and do not raise it again."
+            said = "They pressed No on your idea: \"\(title)\". Do not work on it and do not raise it again."
         }
         return "---\nThe Kitty Litter wrote this, not the user, so none of it is their own words. \(said)"
+    }
+
+    private static func neutralScreenTags(_ text: String) -> String {
+        guard withoutScreenBlocks(text) != text else { return text }
+        let paired = "<(\\s{0,8}/?\\s{0,8}(?:screen|attached)(?![\\w-])[^<>\\n]{0,200})>"
+        var cleaned = text.replacingOccurrences(of: paired, with: "`<$1>`", options: [.regularExpression, .caseInsensitive])
+        if withoutScreenBlocks(cleaned) != cleaned {
+            cleaned = cleaned.replacingOccurrences(of: "<(\\s{0,8}/?\\s{0,8}(?:screen|attached)(?![\\w-]))", with: "&lt;$1", options: [.regularExpression, .caseInsensitive])
+        }
+        return cleaned
     }
 
     private static func askBlock(_ text: String) -> String {

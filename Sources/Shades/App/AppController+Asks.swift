@@ -91,32 +91,39 @@ extension AppController {
             keepInbox()
             inboxChanged()
         }
+        let writeAt = now()
         do {
-            inbox.appWillWrite(to: entry.threadID, at: now())
+            inbox.appWillWrite(to: entry.threadID, at: writeAt)
             for try await _ in backend.forward(threadID: entry.threadID, text: Prompts.choiceAnswered(choice, option: index), attachments: [], behavior: .queue) {
                 finishAccepted()
             }
             finishAccepted()
         } catch {
             if accepted { return }
+            inbox.appDidntWrite(to: entry.threadID, at: writeAt)
             say(CatWords.problem(error, while: .agents))
         }
     }
 
     func answerIdea(_ id: String, _ outcome: Prompts.IdeaOutcome) {
-        guard let entry = inbox.ideas.first(where: { $0.id == id }) else { return }
+        guard !inFlightIdeas.contains(id), let entry = inbox.ideas.first(where: { $0.id == id }) else { return }
         if outcome == .no {
             inbox.removeIdea(entry.id, suppressForDays: true, at: now())
             keepInbox()
             inboxChanged()
             forwardTask = Task {
-                inbox.appWillWrite(to: entry.threadID, at: now())
+                let writeAt = now()
+                inbox.appWillWrite(to: entry.threadID, at: writeAt)
                 do {
                     for try await _ in backend.forward(threadID: entry.threadID, text: Prompts.ideaAnswered(entry.idea, .no), attachments: [], behavior: .queue) {}
-                } catch {}
+                } catch {
+                    inbox.appDidntWrite(to: entry.threadID, at: writeAt)
+                }
             }
             return
         }
+        inFlightIdeas.insert(entry.id)
+        inboxChanged()
         forwardTask = Task { await tellIdea(entry, outcome) }
     }
 
@@ -126,18 +133,23 @@ extension AppController {
         func finishAccepted() {
             guard !accepted else { return }
             accepted = true
+            inFlightIdeas.remove(entry.id)
             inbox.removeIdea(entry.id, suppressForDays: false, at: now())
             keepInbox()
             inboxChanged()
         }
+        let writeAt = now()
         do {
-            inbox.appWillWrite(to: entry.threadID, at: now())
+            inbox.appWillWrite(to: entry.threadID, at: writeAt)
             for try await _ in backend.forward(threadID: entry.threadID, text: Prompts.ideaAnswered(entry.idea, outcome), attachments: [], behavior: .queue) {
                 finishAccepted()
             }
             finishAccepted()
         } catch {
             if accepted { return }
+            inFlightIdeas.remove(entry.id)
+            inbox.appDidntWrite(to: entry.threadID, at: writeAt)
+            inboxChanged()
             say(CatWords.problem(error, while: .agents))
         }
     }

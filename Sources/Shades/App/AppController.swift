@@ -130,6 +130,7 @@ final class AppController {
     var notForInbox: Set<String> = []
     var notForInboxSince = Date.distantPast
     var looks: [String: RunLook] = [:]
+    var inFlightIdeas: Set<String> = []
     var notKittens: Set<String> = []
     var inboxNudge = false
     var nudgeOnClose = false

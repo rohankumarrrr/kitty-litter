@@ -1193,6 +1193,8 @@ final class ActivityPageView: QuietView {
         inProgressHeaderButton = nil
 
         let ideas = ideasProvider?(book) ?? []
+        let expandableIdeas = Set(ideas.filter { $0.items.count > Self.ideasPerKittenPreview }.map(\.id))
+        expandedIdeaGroups.formIntersection(expandableIdeas)
         ideasCount = ideas.reduce(0) { $0 + $1.items.count }
 
         let awayResult = awayItems(in: book)

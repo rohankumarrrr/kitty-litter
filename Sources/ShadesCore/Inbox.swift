@@ -476,7 +476,7 @@ public struct Inbox: Codable, Equatable, Sendable {
             list.removeAll { $0.ownerKey == owner && !keepIDs.contains($0.id) }
         }
         storedIdeas = list.isEmpty ? nil : list
-        return true
+        return list.contains { $0.id == entry.id }
     }
 
     @discardableResult

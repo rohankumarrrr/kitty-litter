@@ -50,6 +50,7 @@ enum PageCards {
         .activity-row .over { display: flex; align-items: baseline; gap: 8px; }
         .activity-row .title { flex: 1; min-width: 0; color: var(--white); font-size: calc(16em / 17); line-height: calc(24 / 16); font-weight: 500;
           overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .card.idea .title { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
         .activity-row .over time { flex: none; color: var(--secondary); font-size: calc(12em / 17); line-height: calc(16 / 12); font-variant-numeric: tabular-nums; }
         .card .text { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--body); font-size: calc(14em / 17); line-height: calc(20 / 14); }
         .card.decision .text { font-size: 1em; line-height: calc(20 / 14); }
@@ -204,24 +205,27 @@ enum PageCards {
 
           const buttons = el('div', 'buttons');
           const disableAll = () => { buttons.querySelectorAll('button').forEach((b) => { b.disabled = true; }); };
-          const enableAll = () => { buttons.querySelectorAll('button').forEach((b) => { b.disabled = false; }); };
           const openBtn = () => item.thread
             ? button(words.viewThread, () => go(item.thread, 'push'))
             : item.t3 ? button(words.openInT3, () => openInT3(item.t3)) : null;
           if (item.kind === 'idea') {
+            const actionButtons = [];
+            const setIdeaBusy = (busy) => { actionButtons.forEach((b) => { b.disabled = busy; }); };
             const doBtn = button(words.doIt, () => {
-              disableAll();
-              act({ act: 'idea', id: item.id, value: 'do' }).then((done) => { if (!done) enableAll(); });
-            });
+              setIdeaBusy(true);
+              act({ act: 'idea', id: item.id, value: 'do' }).then((done) => { if (!done) setIdeaBusy(false); });
+            }, 'idea-act');
             blockReturn(doBtn);
             const laterBtn = button(words.later, () => {
-              disableAll();
-              act({ act: 'idea', id: item.id, value: 'later' }).then((done) => { if (!done) enableAll(); });
-            });
+              setIdeaBusy(true);
+              act({ act: 'idea', id: item.id, value: 'later' }).then((done) => { if (!done) setIdeaBusy(false); });
+            }, 'idea-act');
             const noBtn = button(words.no, () => {
-              disableAll();
-              act({ act: 'idea', id: item.id, value: 'no' }).then((done) => { if (!done) enableAll(); });
-            });
+              setIdeaBusy(true);
+              act({ act: 'idea', id: item.id, value: 'no' }).then((done) => { if (!done) setIdeaBusy(false); });
+            }, 'idea-act');
+            actionButtons.push(doBtn, laterBtn, noBtn);
+            if (item.sending) setIdeaBusy(true);
             buttons.append(doBtn, laterBtn, noBtn);
             const open = openBtn();
             if (open) {

@@ -341,6 +341,16 @@ enum PagePlaces {
           let prevAt = null;
           let prevSpeaker = null;
           let backlogCard = null;
+          const ideaGroupCounts = new Map();
+          for (const item of next.rows) {
+            if (item.kind === 'idea') {
+              const groupID = item.group || '';
+              ideaGroupCounts.set(groupID, (ideaGroupCounts.get(groupID) || 0) + 1);
+            }
+          }
+          for (const groupID of [...openIdeaGroups]) {
+            if ((ideaGroupCounts.get(groupID) || 0) <= 3) openIdeaGroups.delete(groupID);
+          }
           let activeIdeaGroup = null;
           let activeIdeaShown = 0;
           let activeIdeaHidden = 0;
@@ -404,6 +414,8 @@ enum PagePlaces {
                 if (item.id) node.dataset.id = item.id;
                 if (isTalk) node.dataset.speaker = showSpeaker ? '1' : '0';
                 drawn.set(item, node);
+              } else if (!cached && item.kind === 'idea' && !item.sending) {
+                node.querySelectorAll('button.idea-act').forEach((b) => { b.disabled = false; });
               }
               if (knownBefore && item.id && !knownBefore.has(item.id) && index > lastSeenIndex && ARRIVE_KINDS.has(item.kind)) {
                 freshNodes.push(node);

@@ -86,13 +86,18 @@ extension CatWords {
     static let doIt = "Do it"
     static let later = "Later"
     static let no = "No"
+    static let ideaNotReviewed = "I couldn't look into this one, so all there is to go on is the idea itself."
 
     static func showMoreIdeas(_ count: Int) -> String {
         "Show \(count) more"
     }
 
+    static func ideaDetail(_ idea: IdeaRequest) -> String {
+        literal(idea.why)
+    }
+
     static func ideaReview(_ idea: IdeaRequest) -> String? {
-        idea.review.map { "I looked into it. \(literal($0))" } ?? notReviewed
+        idea.review.map { "I looked into it. \(literal($0))" } ?? ideaNotReviewed
     }
 
     static func changeFailed(_ reason: String) -> String {

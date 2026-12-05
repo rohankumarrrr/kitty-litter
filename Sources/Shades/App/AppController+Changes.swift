@@ -9,7 +9,15 @@ extension AppController {
     }
 
     func readable(_ report: String?) -> String? {
-        report.map { ChangeRequests.withoutBlocks($0, saying: Prompts.changeCardLine, withdrawn: Prompts.withdrawnLine, needsMac: Prompts.needsMacLine) }
+        report.map {
+            ChangeRequests.withoutBlocks(
+                $0,
+                saying: Prompts.changeCardLine,
+                withdrawn: Prompts.withdrawnLine,
+                needsMac: Prompts.needsMacLine,
+                idea: Prompts.ideaCardLine
+            )
+        }
     }
 
     func lookForRequests() {
@@ -137,8 +145,11 @@ extension AppController {
         let proposed = ChangeRequests.ideas(in: report ?? "")
         guard !proposed.isEmpty else { return [] }
         var entries: [IdeaEntry] = []
+        var seen = Set(inbox.ideas.filter { $0.ownerKey == kitten.id }.map { IdeaRequest.fingerprint(of: $0.idea.idea) })
         let current = now()
         for var idea in proposed {
+            let fp = IdeaRequest.fingerprint(of: idea.idea)
+            guard !fp.isEmpty, seen.insert(fp).inserted else { continue }
             guard !inbox.isIdeaSuppressed(idea.idea, by: kitten.id, at: current) else { continue }
             idea.review = await lookInto(Prompts.reviewIdea(idea, by: kitten.name, task: thread.title), about: thread)
             entries.append(IdeaEntry(
