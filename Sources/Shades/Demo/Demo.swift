@@ -52,6 +52,10 @@ final class DemoBackend: AgentBackend, @unchecked Sendable {
                 reply = "I'd allow it. It sends one email to the address you gave, and nothing else, though an email can't be taken back."
             } else if prompt.text.contains("tidies the docs") {
                 reply = "\(Prompts.askMarker) Merge pull request #12 in the site's repo, which tidies the docs.\n\(Prompts.recommendMarker) I'd allow it. Its tests pass, and a merge can be undone."
+            } else if prompt.text.contains("Options:\n") {
+                reply = "Canary first limits blast radius while letting you watch live logs; waiting until Monday avoids an evening deploy. None of the options touches settings or widens access."
+            } else if prompt.text.contains("Idea: ") {
+                reply = "Worth doing when you have a spare minute. It stays inside the project folder, is easy to revert, and leaves settings untouched."
             } else {
                 reply = "NONE"
             }

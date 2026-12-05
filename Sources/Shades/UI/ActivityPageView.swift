@@ -888,7 +888,7 @@ final class ActivityPageView: QuietView {
         return ("shades", CatWords.shades, nil)
     }
 
-    private func groupItems(_ items: [WaitingItem], in book: ChannelBook) -> [ActivityKittenBoard] {
+    private func groupItems(_ items: [WaitingItem], in book: ChannelBook, isWaiting: Bool = true) -> [ActivityKittenBoard] {
         let kittenOrder = Dictionary(uniqueKeysWithValues: book.statuses.enumerated().map { ($0.element.kitten.id, $0.offset) })
         var order: [String] = []
         var grouped: [String: (name: String, jacket: UInt32?, earliest: Date?, rows: [ActivityBoardRow])] = [:]
@@ -914,7 +914,10 @@ final class ActivityPageView: QuietView {
         let currentNow = now()
         return order.compactMap { key in
             guard let group = grouped[key] else { return nil }
-            let age = group.earliest.map { "waiting \(CatWords.age(of: $0, now: currentNow))" }
+            let age = group.earliest.map { at in
+                let elapsed = CatWords.age(of: at, now: currentNow)
+                return isWaiting ? "waiting \(elapsed)" : elapsed
+            }
             let board = ActivityKittenBoard(name: group.name, jacket: group.jacket, waitingText: age, rows: group.rows)
             board.onLayoutChange = { [weak self] in self?.layoutDocument() }
             return board
@@ -1293,7 +1296,7 @@ final class ActivityPageView: QuietView {
             columnView.addSubview(header)
             entries.append(.sectionHeader(header))
             let items = entriesOfKind.map { item(for: $0, in: book) }
-            for board in groupItems(items, in: book) {
+            for board in groupItems(items, in: book, isWaiting: false) {
                 columnView.addSubview(board)
                 boardViews.append(board)
                 entries.append(.spacer(Opal.Space.medium))

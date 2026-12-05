@@ -12,16 +12,51 @@ final class PlainWords: @unchecked Sendable {
         var text: String
         var plain: String
         var folded: String
+        var foldedUTF8: [UInt8]
 
         init(_ text: String) {
             self.text = text
             plain = MessageSearch.plain(text)
             folded = MessageSearch.fold(plain)
+            foldedUTF8 = Array(folded.utf8)
+        }
+    }
+
+    private struct BookStamp: Equatable {
+        var channels: Int
+        var looseCount: Int
+        var threads: Int
+        var messageCount: Int
+        var latestAt: Date?
+
+        init(_ book: ChannelBook) {
+            channels = book.channels.count
+            var loose = 0
+            var latest: Date?
+            for channel in book.channels {
+                for post in channel.posts {
+                    if case .message(let message) = post, message.text != nil {
+                        loose += 1
+                        if latest == nil || message.at > latest! { latest = message.at }
+                    }
+                }
+            }
+            looseCount = loose
+            threads = book.threads.count
+            var count = 0
+            for thread in book.threads.values {
+                count += thread.messages.count
+                let at = thread.latest.at
+                if latest == nil || at > latest! { latest = at }
+            }
+            messageCount = count
+            latestAt = latest
         }
     }
 
     private let lock = NSLock()
     private var kept: [String: Words] = [:]
+    private var cachedSaid: (stamp: BookStamp, items: [(ChannelMessage, ChannelSelection)])?
     private var _reads = 0
     private var ahead: Task<Void, Never>?
 
@@ -34,13 +69,28 @@ final class PlainWords: @unchecked Sendable {
     func readAhead(_ book: ChannelBook) {
         ahead?.cancel()
         ahead = Task.detached(priority: .utility) { [weak self] in
-            let said = MessageSearch.said(in: book)
-            self?.keep(only: Set(said.map(\.0.id)))
+            guard let self else { return }
+            let said = self.said(in: book)
+            self.keep(only: Set(said.map(\.0.id)))
             for (message, _) in said where !Task.isCancelled {
-                guard let self, let text = message.text, self.known(message.id, text) == nil else { continue }
+                guard let text = message.text, self.known(message.id, text) == nil else { continue }
                 self.store(message.id, Words(text))
             }
         }
+    }
+
+    fileprivate func said(in book: ChannelBook) -> [(ChannelMessage, ChannelSelection)] {
+        let stamp = BookStamp(book)
+        if let cached = lock.withLock({ cachedSaid }), cached.stamp == stamp {
+            return cached.items
+        }
+        let items = MessageSearch.said(in: book)
+        lock.withLock { cachedSaid = (stamp, items) }
+        return items
+    }
+
+    fileprivate func snapshot() -> [String: Words] {
+        lock.withLock { kept }
     }
 
     fileprivate func known(_ id: String, _ text: String) -> Words? {
@@ -86,27 +136,84 @@ enum MessageSearch {
         let typed = words(in: query)
         guard !typed.isEmpty, limit > 0 else { return ([], false) }
         let folded = typed.map(fold)
+        let foldedBytes = folded.map { Array($0.utf8) }
         let cores = typed.map { $0.split { !($0.isLetter || $0.isNumber) }.map(String.init) }
-        let said = said(in: book)
-        plainWords.keep(only: Set(said.map(\.0.id)))
+        let coreBytes = cores.map { $0.map { word -> [UInt8]? in
+            let utf8 = Array(word.utf8)
+            guard utf8.allSatisfy({ $0 < 128 }) else { return nil }
+            return utf8.map { ($0 >= 65 && $0 <= 90) ? $0 + 32 : $0 }
+        } }
+        let said = plainWords.said(in: book)
+        let knownMap = plainWords.snapshot()
         var found: [FoundMessage] = []
         var foundIDs: Set<String> = []
         for (message, selection) in said {
             guard let text = message.text, !foundIDs.contains(message.id) else { continue }
             let shown: PlainWords.Words
-            if let known = plainWords.known(message.id, text) {
+            if let known = knownMap[message.id], known.text == text {
                 shown = known
             } else {
-                guard cores.allSatisfy({ $0.allSatisfy { has(text, $0) } }) else { continue }
+                var matchedAll = true
+                for (groupIndex, group) in cores.enumerated() {
+                    for (wordIndex, word) in group.enumerated() {
+                        if !has(text, word, lowerASCII: coreBytes[groupIndex][wordIndex]) {
+                            matchedAll = false
+                            break
+                        }
+                    }
+                    if !matchedAll { break }
+                }
+                guard matchedAll else { continue }
                 shown = plainWords.read(message.id, text)
             }
-            guard folded.allSatisfy({ shown.folded.range(of: $0, options: .literal) != nil }), let opens = opening(message, selection) else { continue }
+            guard foldedBytes.allSatisfy({ containsBytes(shown.foldedUTF8, $0) }), let opens = opening(message, selection) else { continue }
             guard found.count < limit else { return (found, true) }
             let snippet = snippet(of: shown.plain, around: typed)
             foundIDs.insert(message.id)
             found.append(FoundMessage(message: message, selection: opens, snippet: snippet, marks: marks(of: typed, in: snippet)))
         }
         return (found, false)
+    }
+
+    private static func containsBytes(_ haystack: [UInt8], _ needle: [UInt8]) -> Bool {
+        guard !needle.isEmpty else { return true }
+        guard needle.count <= haystack.count else { return false }
+        return haystack.withUnsafeBufferPointer { h in
+            needle.withUnsafeBufferPointer { n in
+                guard let hBase = h.baseAddress, let nBase = n.baseAddress else { return false }
+                return memmem(hBase, h.count, nBase, n.count) != nil
+            }
+        }
+    }
+
+    private static func has(_ text: String, _ word: String, lowerASCII: [UInt8]?) -> Bool {
+        if let lowerNeedle = lowerASCII, !lowerNeedle.isEmpty {
+            let result = text.utf8.withContiguousStorageIfAvailable { buffer -> Bool? in
+                for byte in buffer where byte >= 128 { return nil }
+                guard lowerNeedle.count <= buffer.count else { return false }
+                let first = lowerNeedle[0]
+                let limit = buffer.count - lowerNeedle.count
+                var i = 0
+                while i <= limit {
+                    let b0 = buffer[i]
+                    let lb0 = (b0 >= 65 && b0 <= 90) ? b0 + 32 : b0
+                    if lb0 == first {
+                        var j = 1
+                        while j < lowerNeedle.count {
+                            let b = buffer[i + j]
+                            let lb = (b >= 65 && b <= 90) ? b + 32 : b
+                            if lb != lowerNeedle[j] { break }
+                            j += 1
+                        }
+                        if j == lowerNeedle.count { return true }
+                    }
+                    i += 1
+                }
+                return false
+            }
+            if let decided = result ?? nil { return decided }
+        }
+        return text.range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) != nil
     }
 
     static func fold(_ text: String) -> String {

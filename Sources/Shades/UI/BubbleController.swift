@@ -20,6 +20,7 @@ final class BubbleController {
     private var armTimer: Timer?
     private var shownAt = Date.distantPast
     private var said: Set<String> = []
+    private var needsShadow = false
 
     init(panel: QuietPanel? = nil) {
         let panel = panel ?? QuietPanel(allowsKey: true)
@@ -59,7 +60,7 @@ final class BubbleController {
         }
         self.content = content
 
-        relayout(keepingWidth: !isNew)
+        relayout(keepingWidth: !isNew, isNew: isNew)
         if isNew {
             shownAt = Date()
             enter()
@@ -114,20 +115,34 @@ final class BubbleController {
         ])
     }
 
-    private func relayout(keepingWidth: Bool) {
+    private func relayout(keepingWidth: Bool, isNew: Bool) {
         guard let content else { return }
         let (frame, visible) = anchor()
         let limit = max(120, (visible.maxY - frame.maxY) - BubbleLayout.margin)
         let size = view.update(content, keepingWidth: keepingWidth, limitHeight: max(limit, visible.height * 0.4))
-        apply(BubbleLayout.place(size: size, over: frame, in: visible))
-        panel.invalidateShadow()
+        let isStreaming: Bool
+        if case .reply(_, let done, _, _, _) = content { isStreaming = !done } else { isStreaming = false }
+        apply(BubbleLayout.place(size: size, over: frame, in: visible), invalidateShadow: isNew || !isStreaming)
     }
 
-    private func apply(_ placement: BubbleLayout.Placement) {
+    private func apply(_ placement: BubbleLayout.Placement, invalidateShadow: Bool = true) {
+        let tailChanged = view.tailX != placement.tailX || view.tailOnTop != placement.below
         view.tailX = placement.tailX
         view.tailOnTop = placement.below
-        if panel.frame != placement.frame {
-            panel.setFrame(placement.frame, display: true)
+        let frameChanged = panel.frame != placement.frame
+        if frameChanged {
+            panel.setFrame(placement.frame, display: false)
+            view.needsDisplay = true
+        }
+        if frameChanged || tailChanged {
+            if invalidateShadow {
+                needsShadow = false
+                panel.invalidateShadow()
+            } else {
+                needsShadow = true
+            }
+        } else if invalidateShadow && needsShadow {
+            needsShadow = false
             panel.invalidateShadow()
         }
     }

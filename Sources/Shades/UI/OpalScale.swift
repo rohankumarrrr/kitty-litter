@@ -53,6 +53,12 @@ extension Opal {
             layer.shadowRadius = parts.blur / 2
             layer.shadowOffset = CGSize(width: 0, height: flipped ? parts.down : -parts.down)
         }
+
+        @MainActor
+        static func shape(_ view: NSView, _ corner: Corner) {
+            let radius = min(corner.rawValue, min(view.bounds.width, view.bounds.height) / 2)
+            view.layer?.shadowPath = CGPath(roundedRect: view.bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        }
     }
 
     static let line: CGFloat = 1

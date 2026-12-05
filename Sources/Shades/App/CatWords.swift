@@ -212,8 +212,11 @@ enum CatWords {
     }
     static let quietThread = "Its messages are in T3."
     static let threadNotListed = "It's archived or deleted in T3, so I can't read it here."
-    static func threadDetails(_ thread: AgentThread) -> String {
-        [thread.projectTitle, status(thread), thread.pullRequest.map(pullRequest)].compactMap { $0 }.joined(separator: " · ")
+    static func threadDetails(_ thread: AgentThread, hidingProject home: String? = nil) -> String {
+        let project = thread.projectTitle.flatMap { title in
+            home.map { $0.caseInsensitiveCompare(title) == .orderedSame } == true ? nil : title
+        }
+        return [project, status(thread), thread.pullRequest.map(pullRequest)].compactMap { $0 }.joined(separator: " · ")
     }
     static func replies(_ count: Int) -> String { count == 1 ? "1 reply" : "\(count) replies" }
     static func lastReply(_ date: Date, now: Date) -> String {

@@ -316,4 +316,118 @@ final class WindowShellTests: XCTestCase {
         XCTAssertFalse(view.strip.isHidden)
         XCTAssertFalse(view.activityPage.isHidden)
     }
+
+    func testRoutinesPageHidesSidebarButtonOnWideWindowAndShowsOnNarrow() {
+        let (window, view) = host(makeBook(), size: ChannelsWindow.size)
+        view.selectCustomSection(ChannelsView.routinesSectionID)
+        view.layoutSubtreeIfNeeded()
+        XCTAssertFalse(view.isNarrow)
+        XCTAssertFalse(view.routinesPage.showsSidebarButton)
+
+        window.setContentSize(NSSize(width: 720, height: 600))
+        view.layoutSubtreeIfNeeded()
+        XCTAssertTrue(view.isNarrow)
+        XCTAssertTrue(view.routinesPage.showsSidebarButton)
+    }
+
+    func testSectionStripScalesWidthAndHeightForLargerTextWithoutCollision() throws {
+        let original = MessagesInk.textSize
+        defer { MessagesInk.textSize = original }
+
+        MessagesInk.textSize = .standard
+        let (_, view) = host(makeBook())
+        view.layoutSubtreeIfNeeded()
+        let standardWidth = SectionStrip.width
+        let standardActivity = try XCTUnwrap(view.strip.button(for: .activity)).frame.height
+
+        MessagesInk.textSize = .larger
+        view.restyle()
+        view.layoutSubtreeIfNeeded()
+        let largerWidth = SectionStrip.width
+        let largerActivity = try XCTUnwrap(view.strip.button(for: .activity)).frame
+        let largerKittens = try XCTUnwrap(view.strip.button(for: .kittens)).frame
+
+        XCTAssertGreaterThan(largerWidth, standardWidth)
+        XCTAssertGreaterThan(largerActivity.height, standardActivity)
+        XCTAssertLessThan(largerActivity.maxY, largerKittens.minY)
+        let routinesWidth = ceil(TypeRole.section.words(CatWords.routinesTitle, MessagesInk.strong).size().width)
+        XCTAssertLessThanOrEqual(routinesWidth, largerWidth)
+    }
+
+    func testActivityNonWaitingBoardsOmitWaitingPrefix() {
+        let noteReport = InboxEntry(
+            id: "note-1",
+            kind: .note,
+            text: "Checked the layout and left a summary.",
+            threadID: "t-steve-1",
+            threadTitle: "Steve Pawsniak: Tidy pricing",
+            at: at
+        )
+        let decisionReport = InboxEntry(
+            id: "dec-1",
+            kind: .decision,
+            text: "Should I ship the draft?",
+            threadID: "t-pepper-1",
+            threadTitle: "Pepper: Review draft",
+            at: at
+        )
+        var waiting = Waiting()
+        waiting.reports = [noteReport, decisionReport]
+        let book = ChannelBook.build(
+            kittens: [steve, pepper],
+            threads: [
+                AgentThread(id: "t-steve-1", title: "Steve Pawsniak: Tidy pricing", projectTitle: "Steve Pawsniak", status: .completed, model: "m", updatedAt: at, projectPath: "/k/steve"),
+                AgentThread(id: "t-pepper-1", title: "Pepper: Review draft", projectTitle: "Pepper", status: .completed, model: "m", updatedAt: at, projectPath: "/k/pepper"),
+            ],
+            transcripts: [:],
+            isReading: false,
+            unreadable: 0,
+            cantReachT3: false,
+            waiting: waiting,
+            now: at
+        )
+        let page = ActivityPageView(frame: NSRect(x: 0, y: 0, width: 900, height: 720))
+        page.now = { self.at }
+        page.show(book)
+
+        let waitingBoard = page.boardViews.first { $0.kittenName == pepper.name }
+        let noteBoard = page.boardViews.first { $0.kittenName == steve.name }
+        XCTAssertTrue(waitingBoard?.waitingText?.hasPrefix("waiting ") == true)
+        XCTAssertFalse(noteBoard?.waitingText?.hasPrefix("waiting ") == true)
+    }
+
+    func testThreadHeaderDeduplicatesProjectMatchingKittenName() {
+        let sameProject = AgentThread(
+            id: "t-same",
+            title: "Steve Pawsniak: Choose the heading font",
+            projectTitle: "Steve Pawsniak",
+            status: .completed,
+            model: "m",
+            updatedAt: at,
+            projectPath: "/k/steve"
+        )
+        let book = ChannelBook.build(
+            kittens: [steve],
+            threads: [sameProject],
+            transcripts: [:],
+            isReading: false,
+            unreadable: 0,
+            cantReachT3: false,
+            waiting: Waiting(),
+            now: at
+        )
+        let phone = ChannelHeader.words(forThread: "t-same", in: book)
+        let mac = ChannelHeader.macWords(forThread: "t-same", in: book)
+        XCTAssertEqual(phone.subtitle?.components(separatedBy: "Steve Pawsniak").count, 2, "kitten name appears once on phone")
+        XCTAssertEqual(mac.title, "Steve Pawsniak")
+        XCTAssertNil(mac.subtitle?.range(of: "Steve Pawsniak"), "kitten name isn't repeated in Mac subtitle")
+    }
+
+    func testPhonePageIncludesClearMotionFallbackReducedTransparencyAndFocusVisible() {
+        XCTAssertTrue(PhonePage.script.contains("setTimeout(finish, maxMs)"))
+        XCTAssertTrue(PhonePage.style.contains("prefers-reduced-transparency: reduce"))
+        XCTAssertTrue(PhonePage.style.contains(":focus-visible"))
+        XCTAssertTrue(PhonePage.style.contains(".capsule:not(:disabled):active"))
+        XCTAssertTrue(PhonePage.style.contains("scroll-padding-top"))
+    }
 }

@@ -146,7 +146,9 @@ final class SettingsSidebarRow: SettingsControl {
     override func press(at point: NSPoint?) { onPress?() }
 
     override func draw(_ dirtyRect: NSRect) {
-        if isActive || isHovered {
+        if isActive {
+            Opal.surface(bounds, .control, fill: MessagesInk.press)
+        } else if isHovered {
             Opal.surface(bounds, .control, fill: MessagesInk.tintHover)
         }
         let iconColor = isActive ? MessagesInk.strong : MessagesInk.soft

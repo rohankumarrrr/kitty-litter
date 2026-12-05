@@ -2,13 +2,31 @@ import AppKit
 
 final class BottomFadeView: QuietView {
     static let fadeHeight: CGFloat = Opal.Space.section * 2
+    private let gradient = CAGradientLayer()
 
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .never
+        gradient.startPoint = CGPoint(x: 0.5, y: 0)
+        gradient.endPoint = CGPoint(x: 0.5, y: 1)
+        gradient.colors = [MessagesInk.paper.withAlphaComponent(0).cgColor, MessagesInk.paper.cgColor]
+        layer?.addSublayer(gradient)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var wantsUpdateLayer: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    override func draw(_ dirtyRect: NSRect) {
-        let top = MessagesInk.paper.withAlphaComponent(0)
-        let bottom = MessagesInk.paper
-        NSGradient(starting: top, ending: bottom)?.draw(in: bounds, angle: 90)
+    override func layout() {
+        super.layout()
+        guard gradient.frame != bounds else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        gradient.frame = bounds
+        CATransaction.commit()
     }
 }
 
@@ -55,6 +73,7 @@ final class ScrollToBottomButton: QuietView, FocusUpdating {
 
     override func layout() {
         super.layout()
+        Opal.Lift.shape(self, .control)
         focusRing.update(on: self, rect: bounds, corner: .control, shown: QuietFocus.shows(self), animated: false)
     }
 
@@ -174,7 +193,9 @@ extension ChannelPane {
             }
         }
         lastScrollOffset = current
-        attach()
+        if attachedRange.isEmpty || abs(current - lastAttachedOffset) >= 200 {
+            attach()
+        }
         pageIfNeeded()
         if let book { fadeSeenNewLine(in: book) }
         showJump()
@@ -242,7 +263,7 @@ extension ChannelPane {
             height: BottomFadeView.fadeHeight
         )
         if let fade = bottomFade {
-            fade.frame = fadeFrame
+            if fade.frame != fadeFrame { fade.frame = fadeFrame }
         } else {
             let fade = BottomFadeView(frame: fadeFrame)
             addSubview(fade, positioned: .above, relativeTo: scroll)
@@ -255,7 +276,7 @@ extension ChannelPane {
             y: scroll.frame.maxY - Opal.Space.large - ScrollToBottomButton.side
         )
         if let button = scrollBottomButton {
-            button.frame.origin = buttonOrigin
+            if button.frame.origin != buttonOrigin { button.frame.origin = buttonOrigin }
         } else {
             let button = ScrollToBottomButton(frame: .zero)
             button.frame.origin = buttonOrigin
@@ -291,11 +312,12 @@ extension ChannelPane {
             transcriptRail = built
             return built
         }()
-        rail.update(turns: cachedUserTurns.map(\.turn), activeID: active, viewportHeight: scroll.frame.height)
-        rail.frame.origin = NSPoint(
+        rail.update(turns: cachedRailTurns, version: cachedRailTurnsVersion, activeID: active, viewportHeight: scroll.frame.height)
+        let targetOrigin = NSPoint(
             x: Opal.Space.small,
             y: scroll.frame.minY + ((scroll.frame.height - rail.frame.height) / 2).rounded()
         )
+        if rail.frame.origin != targetOrigin { rail.frame.origin = targetOrigin }
     }
 
     func jumpToUserTurn(_ messageID: String) {
@@ -351,27 +373,31 @@ extension ChannelPane {
             let preview = (label?.isEmpty == false ? label : message.files.first?.name) ?? CatWords.you
             return (index, TranscriptRail.Turn(messageID: message.id, text: preview))
         }
+        cachedRailTurns = cachedUserTurns.map(\.turn)
+        cachedRailTurnsVersion &+= 1
     }
 
     private func activeUserTurnID() -> String? {
+        guard !cachedUserTurns.isEmpty else { return nil }
         let cutoff = scrollOffset + Opal.Space.section
-        var active: String?
-        for entry in cachedUserTurns {
-            let index = entry.index
+        var low = 0
+        var high = cachedUserTurns.count
+        while low < high {
+            let mid = (low + high) / 2
+            let index = cachedUserTurns[mid].index
             if index < first {
-                active = entry.turn.messageID
-                continue
-            }
-            let viewIndex = index - first
-            guard frames.indices.contains(viewIndex) else { continue }
-            if frames[viewIndex].minY <= cutoff {
-                active = entry.turn.messageID
-            } else if active == nil {
-                active = entry.turn.messageID
-                break
+                low = mid + 1
+            } else {
+                let viewIndex = index - first
+                if frames.indices.contains(viewIndex) && frames[viewIndex].minY <= cutoff {
+                    low = mid + 1
+                } else {
+                    high = mid
+                }
             }
         }
-        return active ?? cachedUserTurns.first?.turn.messageID
+        if low > 0 { return cachedUserTurns[low - 1].turn.messageID }
+        return cachedUserTurns[0].turn.messageID
     }
 
     var inSight: [(view: ChannelRowView, above: CGFloat)] {

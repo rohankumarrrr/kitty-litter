@@ -142,7 +142,7 @@ final class ChannelsView: QuietView {
     static let defaultSidebarWidth: CGFloat = 360
     static let narrowBreakpoint: CGFloat = 768
     static let sheetWidth: CGFloat = 288
-    static let collapsedPanelLeft = Opal.Space.small + SectionStrip.width + Opal.Space.large
+    static var collapsedPanelLeft: CGFloat { Opal.Space.small + SectionStrip.width + Opal.Space.large }
     static let topWindowClearance = Opal.Space.block + Opal.Space.small
     static let historyKept = 50
     static let routinesSectionID = "routines"
@@ -954,6 +954,7 @@ final class ChannelsView: QuietView {
             threadPane.isResizing = isResizing
             kittenPage.isResizing = isResizing
             shadesPage.isResizing = isResizing
+            kittensPanel.isResizing = isResizing
         }
     }
 
@@ -1078,7 +1079,7 @@ final class ChannelsView: QuietView {
         inWindowSettings.page.showsSidebarButton = isNarrow && isSettingsOpen
         pane.showsSidebarButton = wantsSidebarButton
         kittenPage.showsSidebarButton = wantsSidebarButton
-        routinesPage.showsSidebarButton = wantsSidebarButton
+        routinesPage.showsSidebarButton = isNarrow && customSidebar == nil
         shadesPage.showsSidebarButton = wantsSidebarButton
         threadPane.showsSidebarButton = wantsSidebarButton
 
@@ -1387,6 +1388,8 @@ final class ChannelsView: QuietView {
         panelEdge.needsDisplay = true
         jumpBox.needsLayout = true
         jumpBox.needsDisplay = true
+        needsLayout = true
+        arrange()
         cheatsheet.needsDisplay = true
         backlogSheet.needsLayout = true
         backlogSheet.needsDisplay = true
