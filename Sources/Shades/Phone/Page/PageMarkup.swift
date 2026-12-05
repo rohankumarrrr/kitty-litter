@@ -75,7 +75,7 @@ enum PageMarkup {
               </div>
               <div class="tools-right">
                 <button id="mic" class="round" type="button" aria-label="Speak"><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6"/></svg></button>
-                <button id="send" class="round" type="submit"><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg><span class="unseen">Send</span></button>
+                <button id="send" class="round" type="submit" aria-label="Send"><svg class="symbol send-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg><svg class="symbol stop-icon" viewBox="0 0 24 24" aria-hidden="true"><rect class="fill" x="6" y="6" width="12" height="12" rx="2.5"/></svg><span class="unseen">Send</span></button>
               </div>
             </div>
             <div id="voicerow" hidden>

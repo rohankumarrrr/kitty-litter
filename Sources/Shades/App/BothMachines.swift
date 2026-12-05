@@ -209,6 +209,15 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
         try await onTheServer(threadID) { try await $0.deliver(threadID: threadID, text: text) }
     }
 
+    func stopRun(threadID: String, runID: String) async throws -> Bool {
+        try await onTheServer(threadID) { try await $0.stopRun(threadID: threadID, runID: runID) }
+    }
+
+    func continueRun(threadID: String, after run: String?, text: String) async throws -> Bool {
+        guard !isOnServer(threadID) || mayGo(to: threadID, text: text, attachments: []) else { throw ScreenStaysOnThisMac() }
+        return try await onTheServer(threadID) { try await $0.continueRun(threadID: threadID, after: run, text: text) }
+    }
+
     func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice?) async throws -> Bool {
         guard !isOnServer(threadID) || mayGo(to: threadID, text: text, attachments: []) else { throw ScreenStaysOnThisMac() }
         return try await onTheServer(threadID) { try await $0.carryOn(threadID: threadID, after: run, text: text, on: model) }

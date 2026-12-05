@@ -198,6 +198,18 @@ enum CatWords {
     static let hideFromPhone = "Hide from phone"
     static let viewThread = "View thread"
     static let closeThread = "Close"
+    static let stop = "Stop"
+    static let stopped = "Stopped"
+    static let carryOn = "Carry on"
+    static func carryOnAll(_ count: Int) -> String { "Carry on all (\(count))" }
+    static let couldntStop = "Couldn't stop that thread."
+    static let couldntCarryOn = "Couldn't carry on that thread."
+    static func stoppedChildrenNotice(_ count: Int) -> String {
+        count == 1 ? "1 thread it started is still working." : "\(count) threads it started are still working."
+    }
+    static func stopChildren(_ count: Int) -> String {
+        count == 1 ? "Stop it too" : "Stop them too"
+    }
     static let quietThread = "Its messages are in T3."
     static let threadNotListed = "It's archived or deleted in T3, so I can't read it here."
     static func threadDetails(_ thread: AgentThread) -> String {

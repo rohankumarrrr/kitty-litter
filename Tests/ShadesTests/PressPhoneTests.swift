@@ -2149,6 +2149,103 @@ final class PressPhoneTests: XCTestCase {
             try await phone.read("view && view.key") as? String == PhonePlace.key(.thread("a", in: .channel(.of(steve))))
         }
     }
+
+    func testStopAndCarryOnInComposerActivityAndStoppedThreadNotices() async throws {
+        var working = thread("w1", of: steve, .running)
+        working.activeRunID = "rw1"
+        working.lastRunID = "rw1"
+        var failed1 = thread("f1", of: steve, .failed)
+        failed1.lastRunID = "rf1"
+        failed1.lastRunEndedAt = noon.addingTimeInterval(-120)
+        var failed2 = thread("f2", of: pepper, .failed)
+        failed2.lastRunID = "rf2"
+        failed2.lastRunEndedAt = noon.addingTimeInterval(-180)
+        var child = thread("c1", of: steve, .running)
+        child.title = "Child work"
+        child.activeRunID = "rc1"
+        child.lastRunID = "rc1"
+        child.startedByAgent = true
+
+        let workingBook = ChannelBook.build(
+            kittens: [steve, pepper],
+            threads: [working, failed1, failed2, child],
+            transcripts: [
+                "w1": [Exchange(id: "ew1", asker: .you, askedAt: noon, ask: "Run build")],
+                "f1": [Exchange(id: "ef1", asker: .you, askedAt: noon.addingTimeInterval(-200), ask: "Deploy", failure: "Timed out")],
+            ],
+            isReading: false,
+            unreadable: 0,
+            cantReachT3: false,
+            now: noon
+        )
+        phone = Phone(book: workingBook, now: noon, paired: true)
+        let workingThreadKey = PhonePlace.key(.thread("w1", in: .channel(.of(steve))))
+        phone.open(workingThreadKey)
+        try await shows(workingThreadKey)
+
+        try await expect("$('send').classList.contains('stopping')", true, "empty box on a working thread shows Stop")
+        try await expect("$('send').getAttribute('aria-label')", "Stop")
+        try await expect("$('send').disabled", false)
+
+        try await phone.tap("#words")
+        try await phone.type("Hold on")
+        try await expect("$('send').classList.contains('stopping')", false, "typing flips back to Send")
+        try await expect("$('send').getAttribute('aria-label')", "Send")
+
+        try await phone.run("$('words').value = ''; $('words').dispatchEvent(new Event('input', { bubbles: true }));")
+        try await expect("$('send').classList.contains('stopping')", true, "clearing flips back to Stop")
+        try await phone.tap("#send")
+        try await did("stop", .stopThread("w1"))
+
+        try await phone.tap("#back")
+        try await shows(steveKey)
+        try await phone.tap("#back")
+        try await shows(PhonePlace.home)
+        try await phone.tap("[data-tab='activity']")
+        try await shows("activity")
+
+        try await expect("document.querySelector('.section-act')?.textContent", "Carry on all (2)")
+        try await phone.tap(".section-act")
+        let allAction = try await did("carryOnAll")
+        if case .carryOnAll(let ids)? = allAction {
+            XCTAssertEqual(Set(ids), ["f1", "f2"])
+        } else {
+            XCTFail("expected carryOnAll from Activity header")
+        }
+
+        try await expect("[...document.querySelectorAll('.issue-act')].map((b) => b.textContent).includes('Stop')", true)
+        try await expect("[...document.querySelectorAll('.issue-act')].map((b) => b.textContent).includes('Carry on')", true)
+        try await phone.tap(".issue-act")
+        try await phone.until("row action fired") { phone.acts.contains { $0.ask.act == "stop" || $0.ask.act == "carryOn" } }
+        try await expect("view.key", "activity", "tapping Stop/Carry on on an Activity row does not navigate away")
+
+        var stopped = working
+        stopped.status = .interrupted
+        stopped.activeRunID = nil
+        stopped.lastRunEndedAt = noon
+        let stoppedBook = ChannelBook.build(
+            kittens: [steve, pepper],
+            threads: [stopped, failed1, failed2, child],
+            transcripts: [
+                "w1": [Exchange(id: "ew1", asker: .you, askedAt: noon, ask: "Run build")],
+            ],
+            isReading: false,
+            unreadable: 0,
+            cantReachT3: false,
+            userStoppedRuns: ["w1": "rw1"],
+            stoppedChildren: ["w1": ["c1"]],
+            now: noon
+        )
+        phone.book = stoppedBook
+        phone.push()
+        phone.open(workingThreadKey)
+        try await shows(workingThreadKey)
+
+        try await expect("document.querySelectorAll('.stopped.quiet').length", 2)
+        try await expect("[...document.querySelectorAll('.stopped-act')].map((b) => b.textContent)", ["Carry on", "Stop it too"])
+        try await phone.tap(".stopped-act")
+        try await did("carryOn", .carryOn("w1"))
+    }
 }
 
 @MainActor
@@ -2385,7 +2482,7 @@ private final class Phone: NSObject, WKNavigationDelegate, WKUIDelegate {
                 refusing -= 1
                 return answer(task, 503)
             }
-            let done = ask.action(in: book, newTopic: { "topic-1" }, file: { [files] in files[$0] })
+            let done = ask.action(in: book, newTopic: { "topic-1" }, file: { [files] in files[$0] }, now: { self.now })
             acts.append((ask, done?.action))
             guard let done else { return answer(task, 409) }
             let reply = { [weak self] in self?.json(task, done.opens.map { ["open": $0] } ?? [:]) }

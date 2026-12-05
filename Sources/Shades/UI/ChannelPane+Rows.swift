@@ -2,10 +2,17 @@ import AppKit
 import ShadesCore
 
 enum PaneRow: Equatable {
+    enum StoppedAction: Equatable {
+        case none
+        case tryAgain(exchangeID: String)
+        case carryOn(threadID: String)
+        case stopChildren(parentID: String, childIDs: [String])
+    }
+
     case channel(ChannelRow)
     case work(RunWork, speaker: Speaker, isGoing: Bool)
     case thinking(id: String, speaker: Speaker, since: Date)
-    case stopped(id: String, text: String, canTryAgain: Bool, exchangeID: String)
+    case stopped(id: String, text: String, action: StoppedAction, isQuiet: Bool = false)
     case answeredDecision(ChannelPane.AnsweredDecisionRecord)
 
     var messageID: String? {
@@ -30,7 +37,8 @@ extension ChannelPane {
                 if case .message(let message) = row {
                     if let failure = message.failure, message.text == nil, message.files.isEmpty {
                         if !dismissedFailures.contains(message.id) {
-                            result.append(.stopped(id: message.id, text: failure, canTryAgain: message.canTryAgain, exchangeID: message.exchangeID))
+                            let action: PaneRow.StoppedAction = message.canTryAgain ? .tryAgain(exchangeID: message.exchangeID) : .none
+                            result.append(.stopped(id: message.id, text: failure, action: action))
                         }
                     } else if message.isStillGoing, message.text == nil, message.files.isEmpty, message.failure == nil {
                         result.append(.thinking(id: message.id, speaker: message.speaker, since: message.at))
@@ -52,6 +60,18 @@ extension ChannelPane {
             return nil
         })
         let currentNow = now()
+        let isUserStopped = book.isUserStopped(thread: threadID)
+        let canCarryOnThread = book.canCarryOn(thread: threadID, at: currentNow)
+        let lastFailedReplyID = rows.reversed().compactMap { row -> String? in
+            guard case .message(let message) = row,
+                  message.kind == .reply,
+                  message.failure != nil,
+                  message.text == nil,
+                  message.files.isEmpty
+            else { return nil }
+            return message.id
+        }.first
+        var placedThreadStoppedNotice = false
         var placedRuns: Set<String> = []
 
         func flushUnplacedRuns() {
@@ -77,8 +97,19 @@ extension ChannelPane {
                         }
                     }
                     if let failure = message.failure, message.text == nil, message.files.isEmpty {
+                        let isLatest = message.id == lastFailedReplyID
+                        if isLatest { placedThreadStoppedNotice = true }
                         if !dismissedFailures.contains(message.id) {
-                            result.append(.stopped(id: message.id, text: failure, canTryAgain: message.canTryAgain, exchangeID: message.exchangeID))
+                            let quiet = isLatest && isUserStopped
+                            let text = quiet ? CatWords.stopped : failure
+                            let action: PaneRow.StoppedAction = if isLatest, canCarryOnThread {
+                                .carryOn(threadID: threadID)
+                            } else if message.canTryAgain {
+                                .tryAgain(exchangeID: message.exchangeID)
+                            } else {
+                                .none
+                            }
+                            result.append(.stopped(id: message.id, text: text, action: action, isQuiet: quiet))
                         }
                     } else if message.isStillGoing, message.text == nil, message.files.isEmpty, message.failure == nil {
                         if !placedGoingRun {
@@ -90,7 +121,8 @@ extension ChannelPane {
                 } else {
                     if let failure = message.failure, message.text == nil, message.files.isEmpty {
                         if !dismissedFailures.contains(message.id) {
-                            result.append(.stopped(id: message.id, text: failure, canTryAgain: message.canTryAgain, exchangeID: message.exchangeID))
+                            let action: PaneRow.StoppedAction = message.canTryAgain ? .tryAgain(exchangeID: message.exchangeID) : .none
+                            result.append(.stopped(id: message.id, text: failure, action: action))
                         }
                     } else {
                         result.append(.channel(row))
@@ -112,6 +144,20 @@ extension ChannelPane {
             }
         }
         flushUnplacedRuns()
+        if !placedThreadStoppedNotice, canCarryOnThread {
+            let noticeID = "thread-stopped:\(threadID):\(book.listed[threadID]?.lastRunID ?? "")"
+            if !dismissedFailures.contains(noticeID) {
+                let text = isUserStopped ? CatWords.stopped : CatWords.failedWithoutReport
+                result.append(.stopped(id: noticeID, text: text, action: .carryOn(threadID: threadID), isQuiet: isUserStopped))
+            }
+        }
+        if let children = book.stoppedChildren[threadID], !children.isEmpty {
+            let names = children.prefix(2).map { book.title(ofThread: $0) }.filter { !$0.isEmpty }
+            let lead = CatWords.stoppedChildrenNotice(children.count)
+            let suffix = names.isEmpty ? "" : " " + names.joined(separator: ", ") + (children.count > 2 ? "…" : "")
+            let noticeID = "stopped-children:\(threadID):\(children.joined(separator: ","))"
+            result.append(.stopped(id: noticeID, text: lead + suffix, action: .stopChildren(parentID: threadID, childIDs: children), isQuiet: true))
+        }
         let activeDecisionIDs = Set(rows.compactMap { row -> String? in
             switch row {
             case .approval(let request): return request.id
@@ -150,13 +196,39 @@ extension ChannelPane {
             let look = ChannelSpeakerLook(speaker, in: book)
             let placeholder = RunWork(id: id, startedAt: since, movedAt: since)
             return WorkStepRow(run: placeholder, look: look, isGoing: true, now: now())
-        case .stopped(let id, let text, let canTryAgain, let exchangeID):
-            let row = StoppedNoticeRow(id: id, text: text, canTryAgain: canTryAgain)
-            if canTryAgain {
+        case .stopped(let id, let text, let action, let isQuiet):
+            let tone: StoppedNoticeRow.Tone = isQuiet ? .quiet : .error
+            switch action {
+            case .none:
+                let row = StoppedNoticeRow(id: id, text: text, canTryAgain: false, tone: tone)
+                row.onDismiss = { [weak self] in self?.dismissFailure(id) }
+                return row
+            case .tryAgain(let exchangeID):
+                let row = StoppedNoticeRow(id: id, text: text, canTryAgain: true, tone: tone)
                 row.onTryAgain = { [weak self] in self?.onAction?(.tryAgain(exchangeID)) }
+                row.onDismiss = { [weak self] in self?.dismissFailure(id) }
+                return row
+            case .carryOn(let threadID):
+                let row = StoppedNoticeRow(id: id, text: text, canTryAgain: true, tone: tone, actionTitle: CatWords.carryOn)
+                row.onTryAgain = { [weak self] in self?.onAction?(.carryOn(threadID)) }
+                row.onDismiss = { [weak self] in self?.dismissFailure(id) }
+                return row
+            case .stopChildren(let parentID, let childIDs):
+                let row = StoppedNoticeRow(id: id, text: text, canTryAgain: true, tone: .quiet, actionTitle: CatWords.stopChildren(childIDs.count))
+                row.onTryAgain = { [weak self] in self?.onAction?(.stopThreads(childIDs)) }
+                row.onDismiss = { [weak self] in self?.onAction?(.dismissStoppedChildren(parentID)) }
+                if let firstChild = childIDs.first {
+                    row.onOpen = { [weak self] in
+                        let place: ChannelPlace = book.home(ofThread: firstChild).map(ChannelPlace.channel) ?? .activity
+                        if book.knows(thread: firstChild) {
+                            self?.onOpen?(firstChild, place, false, nil)
+                        } else {
+                            self?.onOpenThread?(firstChild)
+                        }
+                    }
+                }
+                return row
             }
-            row.onDismiss = { [weak self] in self?.dismissFailure(id) }
-            return row
         case .answeredDecision(let record):
             return card(for: record)
         }

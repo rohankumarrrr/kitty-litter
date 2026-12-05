@@ -13,9 +13,22 @@ enum DemoChannels {
         status: AgentStatus = .completed,
         settled: Bool = true,
         minutes: Double,
-        pullRequest: ThreadPullRequest? = nil
+        pullRequest: ThreadPullRequest? = nil,
+        lastRunID: String? = nil
     ) -> AgentThread {
-        AgentThread(id: id, title: title, projectTitle: project, status: status, model: "claude-opus-5-5", updatedAt: ago(minutes: minutes), isSettled: settled, pullRequest: pullRequest, projectPath: Demo.kittens.first { $0.name == project }?.folder)
+        AgentThread(
+            id: id,
+            title: title,
+            projectTitle: project,
+            status: status,
+            model: "claude-opus-5-5",
+            updatedAt: ago(minutes: minutes),
+            isSettled: settled,
+            pullRequest: pullRequest,
+            projectPath: Demo.kittens.first { $0.name == project }?.folder,
+            lastRunID: lastRunID,
+            lastRunEndedAt: lastRunID != nil ? ago(minutes: minutes) : nil
+        )
     }
 
     static let routerFolder = "demo-router"
@@ -41,7 +54,7 @@ enum DemoChannels {
         thread("demo-steve-copy", "Steve Pawsniak: Rewrite the pricing copy", project: "site", settled: false, minutes: 12, pullRequest: ThreadPullRequest(number: 12, state: "open")),
         thread("demo-steve-yesterday", "Shrink the logo on small screens", project: "Steve Pawsniak", minutes: 1_500, pullRequest: ThreadPullRequest(number: 9, state: "merged")),
         thread("demo-clawde-menu", "Clawde: Add a menu item for the new window", project: "site", status: .waitingForApproval, settled: false, minutes: 8),
-        thread("demo-clawde-failed", "Clawde: Redraw the app icon", project: "Clawde", status: .failed, settled: false, minutes: 130),
+        thread("demo-clawde-failed", "Clawde: Redraw the app icon", project: "Clawde", status: .failed, settled: false, minutes: 130, lastRunID: "demo-clawde-failed-run"),
         thread("demo-pepper-unknown", "Sum up the plan comparison", project: "Pepper", minutes: 300),
         talk("demo-shades-plans", "Which plan is cheapest here?", minutes: 30),
         talk("demo-shades-fonts", "Can you compare pixel fonts for the site?", minutes: 70),

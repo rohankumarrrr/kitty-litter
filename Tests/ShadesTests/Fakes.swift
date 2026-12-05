@@ -464,6 +464,39 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
 
     var modeChangesToRefuse = 0
 
+    struct StoppedCall: Equatable {
+        var threadID: String
+        var runID: String
+    }
+
+    struct ContinuedCall: Equatable {
+        var threadID: String
+        var after: String?
+        var text: String
+    }
+
+    private var _stoppedRuns: [StoppedCall] = []
+    var stoppedRuns: [StoppedCall] { lock.withLock { _stoppedRuns } }
+    var refusesStops = false
+    var stopRunError: Error?
+
+    @MainActor func stopRun(threadID: String, runID: String) async throws -> Bool {
+        if let stopRunError { throw stopRunError }
+        lock.withLock { _stoppedRuns.append(StoppedCall(threadID: threadID, runID: runID)) }
+        return !refusesStops
+    }
+
+    private var _continuedRuns: [ContinuedCall] = []
+    var continuedRuns: [ContinuedCall] { lock.withLock { _continuedRuns } }
+    var refusesContinues = false
+    var continueRunError: Error?
+
+    @MainActor func continueRun(threadID: String, after run: String?, text: String) async throws -> Bool {
+        if let continueRunError { throw continueRunError }
+        lock.withLock { _continuedRuns.append(ContinuedCall(threadID: threadID, after: run, text: text)) }
+        return !refusesContinues
+    }
+
     @MainActor func setMode(_ mode: RuntimeMode, of threadID: String, from expected: RuntimeMode?) async throws -> Bool {
         if modeChangesToRefuse > 0 {
             modeChangesToRefuse -= 1

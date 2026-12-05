@@ -30,6 +30,10 @@ enum PageBox {
         #send:active { opacity: .8; }
         #send:disabled { opacity: .4; }
         #send .symbol { width: 18px; height: 18px; stroke-width: 2.2; }
+        #send .stop-icon { display: none; }
+        #send.stopping { background: var(--control-hover); color: var(--white); }
+        #send.stopping .send-icon { display: none; }
+        #send.stopping .stop-icon { display: block; width: 16px; height: 16px; }
         #attached { display: flex; flex-wrap: nowrap; gap: 8px; overflow-x: auto; padding: 2px 2px 4px; overscroll-behavior-x: contain; }
         .attachment { display: flex; align-items: center; gap: 8px; flex: none; max-width: 208px; min-width: 0; padding: 5px 6px 5px 5px;
           border-radius: 12px; background: var(--control); box-shadow: inset 0 0 0 1px var(--border); }
@@ -125,6 +129,13 @@ enum PageBox {
         $('send').addEventListener('mousedown', (event) => { event.preventDefault(); });
         $('box').onsubmit = async (event) => {
           event.preventDefault();
+          if (isStopMode()) {
+            const threadID = view.box.threadID;
+            $('send').disabled = true;
+            await act({ act: 'stop', key, id: threadID });
+            sendable();
+            return;
+          }
           const from = key;
           const box = boxOf(from);
           const typed = $('words').value;
@@ -396,9 +407,17 @@ enum PageBox {
           syncBoxHeight(false);
         }
 
+        function isStopMode() {
+          return Boolean(view && view.box && view.box.stoppable && !$('words').value.trim() && !attached.length && !uploading && !going.has(boxOf(key)));
+        }
+
         function sendable() {
           const ready = Boolean(view && view.box && view.box.ready);
-          $('send').disabled = !ready || uploading || going.has(boxOf(key)) || (!$('words').value.trim() && !attached.length);
+          const stopping = isStopMode();
+          const send = $('send');
+          if (send.classList) send.classList.toggle('stopping', stopping);
+          if (send.setAttribute) send.setAttribute('aria-label', stopping ? words.stop : words.send);
+          send.disabled = stopping ? false : (!ready || uploading || going.has(boxOf(key)) || (!$('words').value.trim() && !attached.length));
           if ($('mic')) $('mic').disabled = !ready || uploading || voiceBusy();
         }
 

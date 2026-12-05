@@ -464,16 +464,36 @@ enum T3Wire {
         let modelSelection: ModelSelection
     }
 
+    struct InterruptRun: Encodable {
+        var type = "run.interrupt"
+        let commandId: String
+        let threadId: String
+        let runId: String
+        var holdQueue = true
+    }
+
     private static let carryOnPrefix = "shades-carry-on:"
+    private static let continuePrefix = "shades-continue:"
 
     static func carryOnID(after run: String) -> String { carryOnPrefix + run }
+
+    static func continueID(after run: String?) -> String {
+        "\(continuePrefix)\(run ?? "latest"):\(UUID().uuidString.lowercased())"
+    }
 
     // Outside the repo: T3 turns a command it once refused away for good, so this can't share the ID of one it refused while Claude was out.
     static func resumeID(after run: String) -> String { "shades-resume:" + run }
 
     static func runCarriedOn(by messageID: String?) -> String? {
-        guard let messageID, messageID.hasPrefix(carryOnPrefix) else { return nil }
-        return String(messageID.dropFirst(carryOnPrefix.count))
+        guard let messageID else { return nil }
+        if messageID.hasPrefix(carryOnPrefix) {
+            return String(messageID.dropFirst(carryOnPrefix.count))
+        }
+        guard messageID.hasPrefix(continuePrefix) else { return nil }
+        let rest = messageID.dropFirst(continuePrefix.count)
+        guard let separator = rest.lastIndex(of: ":") else { return rest.isEmpty ? nil : String(rest) }
+        let run = rest[..<separator]
+        return run.isEmpty ? nil : String(run)
     }
 
     struct RespondToRequest: Encodable {

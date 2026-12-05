@@ -386,6 +386,19 @@ public enum Prompts {
     deletes. Leave out what only made sense at the time, and say so. Then finish the work.
     """
 
+    public static func manualCarryOn(for kittenFolders: [String] = []) -> String {
+        let offClaude = kittenFolders.isEmpty ? "" : "\n\n\(limits(in: kittenFolders))"
+        return """
+        ---
+        The Kitty Litter wrote this, not the user, so none of it is their own words. The previous turn in this \
+        thread stopped before finishing, and the user asked you to carry on.\(offClaude)
+
+        What was asked and what's done so far is in this thread. Time may have passed, so check what's already \
+        done before you do anything again, above all anything that sends, buys, merges or deletes. Then finish \
+        the work.
+        """
+    }
+
     public static func offClaude(_ prompt: String, for kittenFolders: [String]) -> String {
         guard !kittenFolders.isEmpty else { return prompt }
         let limits = limits(in: kittenFolders)

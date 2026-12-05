@@ -97,7 +97,7 @@ A `cause` entry is `Fail` with an `error` (`detail` and `message` are for people
 | Method | Used for |
 | --- | --- |
 | `orchestration.launchThread` | New thread. Answers `threadId`, `projection` and `sequence`. |
-| `orchestration.dispatchCommand` | Follow-ups, approvals, answers to questions, settling, archiving, mode changes. Answers `sequence`. |
+| `orchestration.dispatchCommand` | Follow-ups, stopping a run (`run.interrupt`), manual carry-on, approvals, answers to questions, settling, archiving, mode changes. Answers `sequence`. |
 | `orchestration.subscribeThread` | One thread's events. Also one whole thread, for The Kitty Litter's messages and [what it's on](#what-a-run-is-on). |
 | `orchestration.subscribeShell` | Every thread, for the dashboard. Also one full snapshot, for The Kitty Litter. |
 | `orchestration.getTurnItem` | The words of an approval or a question. |
@@ -155,6 +155,18 @@ Idle Claude threads bound to an enabled scheduled task are also switched proacti
 - **Work that waits for Claude.** Once the limit has reset, the app sends the same message without a `modelSelection`, so the thread stays on its own model, with `shades-resume:<run>` as its command ID, since T3 turns a command it once refused away for good. `manualContinuationOfRunId` makes it start once beside T3's own `autoResumeLimitedThreads`, which is off unless you turn it on. T3 only knows when a limit resets if Claude Code tells it, which it does for a subscription and not for an API key. What's waiting is kept in `claude-fallback.json` too. The fake T3 and `probe-t3 limit` both check this.
 
 A subagent isn't listed, so it's never carried on. T3 tells its parent it failed, and the parent decides. `probe-t3 limit` makes a real limit failure, and `probe-t3 carry-on` takes a real turn to Gemini and back.
+
+#### Stopping a thread and carrying on by hand
+
+Stopping a working thread from The Kitty Litter or your phone sends `run.interrupt` through `orchestration.dispatchCommand` with `holdQueue: true` (never force-stop, which stays in T3):
+
+```json
+{"type": "run.interrupt", "commandId": "<uuid>", "threadId": "<id>", "runId": "<run>", "holdQueue": true}
+```
+
+`holdQueue: true` holds any queued follow-ups so stopping a thread doesn't immediately start the next queued message. The Kitty Litter records `(threadID, runID)` as user-stopped in `inbox.json` before dispatching (rolling back if T3 turns it down), marks that run handled so it never files a failure, posts "Hit a snag", notifies, or reports back to a launcher, and checks active threads launched by it so you can stop running child threads too.
+
+Carrying on a stopped or failed thread by hand keeps the thread's own model, effort, runtime mode, and machine (`modelSelection` omitted, no mode change, no screen text). It sends an app-marked note (`createdBy: "agent"`, starting under `---` so it never reads as your own words, with the off-Claude `CLAUDE.md`/settings reminder when running off Claude on this Mac). It first tries `message.dispatch` with `manualContinuationOfRunId` set to the thread's last run (which T3 accepts for interrupted and usage-limited runs); if T3 refuses `manualContinuationOfRunId` (as it does for plain failures) or there is no prior run ID, it sends a fresh `message.dispatch` with `createdBy: "agent"` and `manualContinuationOfRunId` omitted. Both use a `shades-continue:<run>:<uuid>` message ID so `T3Transcript` hides the app note, clears the old failure on that exchange, and attaches the new reply to it. One press makes one try and never retries automatically.
 
 #### Warning before Claude runs out
 

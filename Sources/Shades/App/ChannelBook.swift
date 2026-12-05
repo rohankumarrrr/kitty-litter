@@ -133,6 +133,7 @@ struct KittenIssues: Equatable {
 
 struct ChannelBook: Equatable {
     static let keptExchanges = 200
+    static let carryOnAllWindow: TimeInterval = 6 * 3600
 
     var statuses: [KittenStatus]
     var channels: [Channel]
@@ -144,6 +145,8 @@ struct ChannelBook: Equatable {
     var waiting: Waiting
     var unreadThreads: Set<String>
     var pinnedThreads: Set<String> = []
+    var userStoppedThreads: Set<String> = []
+    var stoppedChildren: [String: [String]] = [:]
     var newFrom: [String: String] = [:]
     var listed: [String: AgentThread]
     var listedHomes: [String: ChannelID] = [:]
@@ -269,6 +272,8 @@ struct ChannelBook: Equatable {
         shadesRoutes: [ShadesRoute] = [],
         hasPhone: Bool = false,
         pinnedThreads: Set<String> = [],
+        userStoppedRuns: [String: String] = [:],
+        stoppedChildren: [String: [String]] = [:],
         alsoSent: Set<String> = [],
         olderPages: [ChannelID: Int] = [:],
         loadingOlder: Set<ChannelID> = [],
@@ -295,6 +300,8 @@ struct ChannelBook: Equatable {
             shadesRoutes: shadesRoutes,
             hasPhone: hasPhone,
             pinnedThreads: pinnedThreads,
+            userStoppedRuns: userStoppedRuns,
+            stoppedChildren: stoppedChildren,
             alsoSent: alsoSent,
             olderPages: olderPages,
             loadingOlder: loadingOlder,
@@ -422,6 +429,8 @@ struct ChannelBook: Equatable {
         shadesRoutes: [ShadesRoute] = [],
         hasPhone: Bool = false,
         pinnedThreads: Set<String> = [],
+        userStoppedRuns: [String: String] = [:],
+        stoppedChildren: [String: [String]] = [:],
         alsoSent: Set<String> = [],
         olderPages: [ChannelID: Int] = [:],
         loadingOlder: Set<ChannelID> = [],
@@ -547,6 +556,16 @@ struct ChannelBook: Equatable {
         })
         let started = Dictionary(sent.compactMap { $0.startsThread && !$0.message.threadID.isEmpty ? ($0.message.exchangeID, $0.message.threadID) : nil }, uniquingKeysWith: { first, _ in first })
             .merging(passedOn) { first, _ in first }
+        let userStoppedThreads = Set(gathering.named.values.compactMap { thread -> String? in
+            guard let run = userStoppedRuns[thread.id] else { return nil }
+            if let last = thread.lastRunID { return last == run ? thread.id : nil }
+            return thread.activeRunID == nil && thread.status == .interrupted ? thread.id : nil
+        })
+        var liveStoppedChildren: [String: [String]] = [:]
+        for (parent, children) in stoppedChildren where gathering.named[parent]?.isWorking != true {
+            let active = children.filter { gathering.named[$0]?.isWorking == true }
+            if !active.isEmpty { liveStoppedChildren[parent] = active }
+        }
         let catsWork = gathering.sources.catsWork
         let knownNonTalks = Set(built.keys).union(threadsByID.keys).subtracting(gathering.talks)
         return ChannelBook(
@@ -560,6 +579,8 @@ struct ChannelBook: Equatable {
             waiting: waiting,
             unreadThreads: unreadShown,
             pinnedThreads: pinnedThreads,
+            userStoppedThreads: userStoppedThreads,
+            stoppedChildren: liveStoppedChildren,
             newFrom: newFrom,
             listed: gathering.named,
             listedHomes: gathering.homes,
@@ -783,6 +804,53 @@ extension ChannelBook {
         if let title = listed[id]?.title { return title }
         guard let thread = threads[id] else { return "" }
         return thread.title.isEmpty ? ChannelRows.firstWords(of: thread.parent.text ?? "") : thread.title
+    }
+
+    func isUserStopped(_ thread: AgentThread) -> Bool {
+        userStoppedThreads.contains(thread.id)
+    }
+
+    func isUserStopped(thread id: String) -> Bool {
+        userStoppedThreads.contains(id)
+    }
+
+    func canStop(thread id: String) -> Bool {
+        guard !talks.contains(id), let thread = listed[id], !thread.isLiveTest, thread.isWorking else { return false }
+        return thread.activeRunID != nil || thread.lastRunID != nil
+    }
+
+    func canCarryOn(_ thread: AgentThread, at now: Date) -> Bool {
+        guard !talks.contains(thread.id),
+              !thread.isLiveTest,
+              !thread.isDelegated,
+              !thread.isSettled,
+              !thread.isWorking,
+              thread.status == .failed || thread.status == .interrupted
+        else { return false }
+        if thread.stoppedByUsageLimit, let reset = thread.usageLimitResetAt, reset > now { return false }
+        if case .claude = waitingOn[thread.id] { return false }
+        return true
+    }
+
+    func canCarryOn(thread id: String, at now: Date) -> Bool {
+        listed[id].map { canCarryOn($0, at: now) } ?? false
+    }
+
+    func carryOnAllEligible(at now: Date) -> [AgentThread] {
+        var seen: Set<String> = []
+        let pool = waiting.shadesWork + issues.flatMap(\.threads)
+        return pool.filter { thread in
+            guard seen.insert(thread.id).inserted else { return false }
+            guard canCarryOn(thread, at: now),
+                  !isUserStopped(thread),
+                  !thread.stoppedByUsageLimit
+            else { return false }
+            if let started = thread.lastRunStartedAt, let ended = thread.lastRunEndedAt, started > ended {
+                return false
+            }
+            let stoppedAt = thread.lastRunEndedAt ?? thread.updatedAt
+            return now.timeIntervalSince(stoppedAt) <= Self.carryOnAllWindow
+        }
     }
 
     mutating func eachMessage(_ change: (inout ChannelMessage) -> Void) {

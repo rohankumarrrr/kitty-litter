@@ -447,6 +447,29 @@ final class ChannelsView: QuietView {
         activityPage.onAction = { [weak self] action in self?.onAction?(action) }
         activityPage.onShowSidebar = { [weak self] in self?.showSidebarFromHeader() }
         activityPage.onAnswerQuestion = { [weak self] question in self?.presentAnswerDialog(for: question) }
+        activityPage.inProgressRowActions = { [weak self] thread, _ in
+            guard let self, let book = self.book else { return [] }
+            if book.canStop(thread: thread.id) {
+                return [ActivityRowAction(title: CatWords.stop, style: .outlined) { [weak self] in
+                    self?.onAction?(.stopThread(thread.id))
+                }]
+            }
+            if book.canCarryOn(thread, at: self.activityPage.now()) {
+                return [ActivityRowAction(title: CatWords.carryOn, style: .outlined) { [weak self] in
+                    self?.onAction?(.carryOn(thread.id))
+                }]
+            }
+            return []
+        }
+        activityPage.inProgressHeaderAction = { [weak self] book in
+            guard let self else { return nil }
+            let eligible = book.carryOnAllEligible(at: self.activityPage.now())
+            guard eligible.count >= 2 else { return nil }
+            let ids = eligible.map(\.id)
+            return (title: CatWords.carryOnAll(ids.count), run: { [weak self] in
+                self?.onAction?(.carryOnAll(ids))
+            })
+        }
     }
 
     private func wireInWindowSettings() {

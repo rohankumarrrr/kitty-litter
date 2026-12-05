@@ -32,7 +32,9 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
     var onFinishDictation: (() -> Void)?
     var onStopListening: (() -> Void)?
     var onStopDictationAndSend: (() -> Void)?
-    var onStopWorking: (() -> Void)?
+    var onStopWorking: (() -> Void)? {
+        didSet { updateActionButton() }
+    }
     var onAnswerQuestion: ((AgentQuestion, [[String]]) -> Void)?
     var onDismissQuestion: ((String) -> Void)?
     var onDraftChanged: ((String, [Drop]) -> Void)?
