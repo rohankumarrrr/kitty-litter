@@ -341,10 +341,52 @@ enum PagePlaces {
           let prevAt = null;
           let prevSpeaker = null;
           let backlogCard = null;
+          const ideaGroupCounts = new Map();
+          for (const item of next.rows) {
+            if (item.kind === 'idea') {
+              const groupID = item.group || '';
+              ideaGroupCounts.set(groupID, (ideaGroupCounts.get(groupID) || 0) + 1);
+            }
+          }
+          for (const groupID of [...openIdeaGroups]) {
+            if ((ideaGroupCounts.get(groupID) || 0) <= 3) openIdeaGroups.delete(groupID);
+          }
+          let activeIdeaGroup = null;
+          let activeIdeaShown = 0;
+          let activeIdeaHidden = 0;
+          const flushIdeaMore = () => {
+            if (activeIdeaGroup !== null && activeIdeaHidden > 0) {
+              const groupID = activeIdeaGroup;
+              const moreBtn = el('button', 'note older', words.showMoreIdeas(activeIdeaHidden));
+              moreBtn.type = 'button';
+              moreBtn.onclick = () => {
+                openIdeaGroups.add(groupID);
+                if (view) show(view, true);
+              };
+              nodes.push(moreBtn);
+            }
+            activeIdeaGroup = null;
+            activeIdeaShown = 0;
+            activeIdeaHidden = 0;
+          };
           const freshNodes = [];
           const nodes = key === 'home' ? places(next.places) : [];
           if (key !== 'home') {
             next.rows.forEach((item, index) => {
+              if (item.kind === 'idea') {
+                const groupID = item.group || '';
+                if (activeIdeaGroup !== groupID) {
+                  flushIdeaMore();
+                  activeIdeaGroup = groupID;
+                }
+                if (!openIdeaGroups.has(groupID) && activeIdeaShown >= 3) {
+                  activeIdeaHidden += 1;
+                  return;
+                }
+                activeIdeaShown += 1;
+              } else if (activeIdeaGroup !== null) {
+                flushIdeaMore();
+              }
               if (item.kind === 'day') {
                 prevAt = null;
                 prevSpeaker = null;
@@ -372,6 +414,8 @@ enum PagePlaces {
                 if (item.id) node.dataset.id = item.id;
                 if (isTalk) node.dataset.speaker = showSpeaker ? '1' : '0';
                 drawn.set(item, node);
+              } else if (!cached && item.kind === 'idea' && !item.sending) {
+                node.querySelectorAll('button.idea-act').forEach((b) => { b.disabled = false; });
               }
               if (knownBefore && item.id && !knownBefore.has(item.id) && index > lastSeenIndex && ARRIVE_KINDS.has(item.kind)) {
                 freshNodes.push(node);
@@ -393,6 +437,7 @@ enum PagePlaces {
                 nodes.push(node);
               }
             });
+            flushIdeaMore();
           }
           place(nodes);
           restoreCodeScrolls(scrolls);

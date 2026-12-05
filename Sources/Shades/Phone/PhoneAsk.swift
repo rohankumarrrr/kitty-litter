@@ -70,6 +70,16 @@ struct PhoneAsk: Decodable {
             if value == PhoneView.ignore.value { return (.inbox(.ignore(id: entry.id)), nil) }
             guard let raw = value, let index = Int(raw), choice.options.indices.contains(index) else { return nil }
             return (.inbox(.choose(id: entry.id, option: index)), nil)
+        case "idea":
+            guard let entry = book.waiting.ideas.first(where: { $0.id == id }),
+                  !PhonePlace.staysOnMac(.thread(entry.threadID, in: .activity), in: book)
+            else { return nil }
+            switch value {
+            case "do": return (.inbox(.doIdea(id: entry.id)), nil)
+            case "later": return (.inbox(.deferIdea(id: entry.id)), nil)
+            case "no": return (.inbox(.dismissIdea(id: entry.id)), nil)
+            default: return nil
+            }
         case "ask":
             guard let entry = book.waiting.reports.first(where: { $0.id == id }), entry.change != nil || entry.ask != nil else { return nil }
             if value == PhoneView.ignore.value { return (.inbox(.ignore(id: entry.id)), nil) }

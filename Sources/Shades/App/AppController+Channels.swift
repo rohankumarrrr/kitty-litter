@@ -118,7 +118,7 @@ extension AppController {
 
     var waiting: Waiting {
         let owners = KittenBoard.Owners(loadKittens())
-        var waiting = Waiting(approvals: approvals.pending, reports: inbox.entries, away: away, doNotDisturb: settings.doNotDisturb, lockdown: settings.lockdown)
+        var waiting = Waiting(approvals: approvals.pending, reports: inbox.entries, ideas: inbox.ideas, sendingIdeas: inFlightIdeas, away: away, doNotDisturb: settings.doNotDisturb, lockdown: settings.lockdown)
         waiting.notifications = settings.channelNotifications
         waiting.phone = settings.phone
         waiting.shadesWork = watch.rows(at: now()).filter { !hiddenThreads.contains($0.id) && owners.of($0) == nil }

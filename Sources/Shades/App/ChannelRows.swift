@@ -213,7 +213,9 @@ enum ChannelRows {
             default:
                 return nil
             }
-        }.filter { seen.insert($0).inserted }
+        }.filter { seen.insert($0).inserted } + book.waiting.ideas.compactMap { idea in
+            book.knows(thread: idea.threadID) && seen.insert(idea.threadID).inserted ? idea.threadID : nil
+        }
     }
 
     static func needsYou(_ id: String, in book: ChannelBook) -> Bool {

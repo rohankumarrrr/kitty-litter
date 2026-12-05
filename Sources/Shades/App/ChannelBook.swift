@@ -104,6 +104,8 @@ struct Waiting: Equatable {
     var owners: [String: String] = [:]
     var listed: [String: String] = [:]
     var reports: [InboxEntry] = []
+    var ideas: [IdeaEntry] = []
+    var sendingIdeas: Set<String> = []
     var shadesWork: [AgentThread] = []
     var away: [Missed] = []
     var doNotDisturb = false
@@ -586,7 +588,7 @@ struct ChannelBook: Equatable {
             listedHomes: gathering.homes,
             started: started,
             talks: gathering.talks,
-            catsWork: catsWork.intersection(threadsByID.keys),
+            catsWork: catsWork.intersection(Set(threadsByID.keys).union(waiting.ideas.map(\.threadID)).union(waiting.reports.map(\.threadID))),
             onPhone: onPhone.intersection(catsWork).intersection(knownNonTalks),
             shadesRoutes: shadesRoutes,
             hasPhone: hasPhone,

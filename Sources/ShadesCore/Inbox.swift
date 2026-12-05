@@ -101,17 +101,24 @@ public struct Inbox: Codable, Equatable, Sendable {
     private var pinned: [String: Date]?
     private var routes: [ShadesRoute]?
     private var stoppedByYou: [String: String]?
+    private var storedIdeas: [IdeaEntry]?
+    private var dismissedIdeas: [SuppressedIdea]?
     public private(set) var yourThreadsSince: Date?
     public var record = WaitingRecord()
     private var appWrites: [String: [Date]] = [:]
 
     private enum CodingKeys: String, CodingKey {
         case entries, since, handled, read, readTo, markedUnread, corrections, general, withShades, answeredInGeneral
-        case alsoShownInGeneral, missed, alsoShown, shownOnPhone, reacted, forYou, requests, upward, readingsAreChecked, toServer, pinned, routes, stoppedByYou, yourThreadsSince
+        case alsoShownInGeneral, missed, alsoShown, shownOnPhone, reacted, forYou, requests, upward, readingsAreChecked, toServer, pinned, routes, stoppedByYou, storedIdeas, dismissedIdeas, yourThreadsSince
     }
 
     public static let placesKept = 300
     public static let routesKept = 100
+    public static let maxIdeasPerKitten = 6
+    public static let ideaSuppressionDays: TimeInterval = 30 * 86_400
+
+    public var ideas: [IdeaEntry] { storedIdeas ?? [] }
+    public var suppressedIdeas: [SuppressedIdea] { dismissedIdeas ?? [] }
 
     public init(since: Date) {
         self.since = since
@@ -437,6 +444,74 @@ public struct Inbox: Codable, Equatable, Sendable {
             if named { leave(index, by: thread, title: title) }
         }
         log(since: before, at: date, leaving: .withdrawn)
+        withdrawIdea(asked, by: thread)
+    }
+
+    public func isIdeaSuppressed(_ idea: String, by ownerKey: String, at date: Date) -> Bool {
+        let fp = IdeaRequest.fingerprint(of: idea)
+        guard !fp.isEmpty else { return false }
+        return suppressedIdeas.contains { $0.kittenID == ownerKey && $0.fingerprint == fp && $0.until > date }
+    }
+
+    @discardableResult
+    public mutating func fileIdea(_ entry: IdeaEntry, at date: Date) -> Bool {
+        pruneSuppressedIdeas(at: date)
+        let fp = IdeaRequest.fingerprint(of: entry.idea.idea)
+        guard !fp.isEmpty else { return false }
+        let owner = entry.ownerKey
+        guard !isIdeaSuppressed(entry.idea.idea, by: owner, at: date) else { return false }
+        var list = ideas
+        if list.contains(where: { $0.ownerKey == owner && IdeaRequest.fingerprint(of: $0.idea.idea) == fp }) {
+            return false
+        }
+        list.append(entry)
+        let owned = list.enumerated().filter { $0.element.ownerKey == owner }
+        if owned.count > Self.maxIdeasPerKitten {
+            let keepIDs = Set(
+                owned
+                    .sorted { ($0.element.at, $0.offset) > ($1.element.at, $1.offset) }
+                    .prefix(Self.maxIdeasPerKitten)
+                    .map(\.element.id)
+            )
+            list.removeAll { $0.ownerKey == owner && !keepIDs.contains($0.id) }
+        }
+        storedIdeas = list.isEmpty ? nil : list
+        return list.contains { $0.id == entry.id }
+    }
+
+    @discardableResult
+    public mutating func removeIdea(_ id: String, suppressForDays: Bool = false, at date: Date) -> IdeaEntry? {
+        var list = ideas
+        guard let index = list.firstIndex(where: { $0.id == id }) else { return nil }
+        let removed = list.remove(at: index)
+        storedIdeas = list.isEmpty ? nil : list
+        if suppressForDays {
+            pruneSuppressedIdeas(at: date)
+            let fp = IdeaRequest.fingerprint(of: removed.idea.idea)
+            if !fp.isEmpty {
+                var suppressed = suppressedIdeas
+                suppressed.removeAll { $0.kittenID == removed.ownerKey && $0.fingerprint == fp }
+                suppressed.append(SuppressedIdea(kittenID: removed.ownerKey, fingerprint: fp, until: date.addingTimeInterval(Self.ideaSuppressionDays)))
+                dismissedIdeas = suppressed
+            }
+        }
+        return removed
+    }
+
+    public mutating func withdrawIdea(_ asked: String, by thread: String) {
+        var list = ideas
+        guard !list.isEmpty else { return }
+        let fp = IdeaRequest.fingerprint(of: asked)
+        list.removeAll { entry in
+            entry.threadID == thread && (entry.idea.idea == asked || (!fp.isEmpty && IdeaRequest.fingerprint(of: entry.idea.idea) == fp))
+        }
+        storedIdeas = list.isEmpty ? nil : list
+    }
+
+    private mutating func pruneSuppressedIdeas(at date: Date) {
+        guard var suppressed = dismissedIdeas else { return }
+        suppressed.removeAll { $0.until <= date }
+        dismissedIdeas = suppressed.isEmpty ? nil : suppressed
     }
 
     public mutating func cantBeMade(_ id: String, because reason: String, row: String) {

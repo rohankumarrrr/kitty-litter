@@ -55,6 +55,7 @@ enum PageStart {
           stillPaired: "That code didn't work, but this phone is still paired.",
           answer: 'Send answer', openInT3: 'Open in T3', viewThread: 'View thread', more: 'Show more', less: 'Show less', done: 'Done', clear: 'Clear', copy: 'Copy', copied: 'Copied', react: 'React', openThread: 'Open thread',
           waitingOnYou: 'Waiting on you', chooseAnswer: 'Choose an answer', replyOwnWords: 'Reply with my own words',
+          doIt: 'Do it', later: 'Later', no: 'No', showMoreIdeas: (count) => 'Show ' + count + ' more',
           markDone: 'Mark done', ignoreItem: 'Ignore',
           markRead: (name) => 'Mark ' + name + ' as read',
           choiceWhy: {
@@ -111,6 +112,7 @@ enum PageStart {
         let olderAsked = null;
         const expanded = new Set();
         const openSteps = new Set();
+        const openIdeaGroups = new Set();
         const seenIds = new Map();
         const answers = new Map();
         const kept = new Map();

@@ -331,6 +331,7 @@ struct PhoneView: Encodable, Equatable {
         var carryOnAll: Int?
         var stopChildren: [String]?
         var quiet: Bool?
+        var group: String?
     }
 
     var key: String
@@ -579,7 +580,58 @@ struct PhoneView: Encodable, Equatable {
                 ))
             }
         }
+        if selection.place == .activity, selection.thread == nil {
+            built.append(contentsOf: ideaRows(in: book, t3: environment))
+        }
         return built
+    }
+
+    private static func ideaRows(in book: ChannelBook, t3 environment: String?) -> [Row] {
+        let visible = book.waiting.ideas.filter { !PhonePlace.staysOnMac(.thread($0.threadID, in: .activity), in: book) }
+        guard !visible.isEmpty else { return [] }
+        let kittenOrder = Dictionary(uniqueKeysWithValues: book.statuses.enumerated().map { ($0.element.kitten.id, $0.offset) })
+        var order: [String] = []
+        var grouped: [String: [IdeaEntry]] = [:]
+        for entry in visible {
+            let kitten = entry.kittenID.flatMap { book.kitten($0) }
+                ?? book.listed[entry.threadID].flatMap { KittenBoard.owner(of: $0, among: book.statuses.map(\.kitten)) }
+            let key = kitten?.id ?? "shades"
+            if grouped[key] == nil { order.append(key) }
+            grouped[key, default: []].append(entry)
+        }
+        order.sort { lhs, rhs in
+            let leftRank = kittenOrder[lhs] ?? Int.max
+            let rightRank = kittenOrder[rhs] ?? Int.max
+            if leftRank != rightRank { return leftRank < rightRank }
+            return lhs < rhs
+        }
+        var rows: [Row] = [Row(kind: "section", title: CatWords.ideasTitle)]
+        for key in order {
+            let sorted = (grouped[key] ?? []).sorted { ($0.at, $0.id) > ($1.at, $1.id) }
+            for entry in sorted {
+                let kitten = entry.kittenID.flatMap { book.kitten($0) }
+                    ?? book.listed[entry.threadID].flatMap { KittenBoard.owner(of: $0, among: book.statuses.map(\.kitten)) }
+                let cleanTitle = kitten.map { ChannelBook.title(of: entry.threadTitle, owner: $0) } ?? entry.threadTitle
+                let detail = [kitten?.name, entry.idea.size, cleanTitle.isEmpty ? nil : cleanTitle].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                let canOpen = Self.canOpen(entry.threadID, at: .activity, in: book)
+                rows.append(Row(
+                    kind: "idea",
+                    id: entry.id,
+                    title: entry.idea.idea,
+                    name: kitten?.name ?? CatWords.shades,
+                    detail: detail.isEmpty ? nil : detail,
+                    text: entry.idea.why,
+                    answer: entry.idea.review,
+                    cat: Self.cat(of: kitten.map(ChannelID.of) ?? .shades, in: book),
+                    sending: book.waiting.sendingIdeas.contains(entry.id) ? true : nil,
+                    at: Self.millis(entry.at),
+                    thread: canOpen ? PhonePlace.key(.thread(entry.threadID, in: .activity)) : nil,
+                    t3: environment.flatMap { t3($0, thread: entry.threadID, in: book) },
+                    group: key
+                ))
+            }
+        }
+        return rows
     }
 
     private static func t3(_ environment: String, thread: String, in book: ChannelBook) -> String? {

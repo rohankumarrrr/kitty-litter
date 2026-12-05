@@ -520,9 +520,33 @@ Shades looks into the choice from the router's folder (skipping threads in `priv
 
 On your Mac, the choice shows as a decision card in the thread and as a row in Activity whose **Choose** button opens the choice dialog. Every option starts unchecked with the confirm button disabled (**Choose an answer**), keys `1` to `4` pick on the newest waiting card when you aren't typing, and Return never confirms — only an explicit click sends. Answering folds the card into one expandable summary line. On your phone, the same unchecked radio card shows in the thread and in Activity, with Return blocked on every radio and button. Confirming sends The Kitty Litter's own note under `---` quoting the question and the chosen option's `label` and `does` word for word, never masquerading as your own typed words. **Reply with my own words** opens the thread composer so you can type your own reply instead, and **Ignore** dismisses the card without telling the kitten.
 
+### Proposing an idea for the quiet Ideas list
+
+When a kitten spots work worth suggesting without blocking on you, it writes an `idea` block with `idea`, `why`, and `size`:
+
+````markdown
+```shades-request
+{
+  "idea": "Cache kitten icons across Activity refreshes",
+  "why": "Avoids re-rendering unchanged icons when a run updates.",
+  "size": "Small (~20 min)"
+}
+```
+````
+
+The Kitty Litter checks every field strictly: `idea` (up to 300 characters), `why` (required, up to 300 characters), `size` (required, up to 60 characters), no unknown keys, no hidden characters, no oversized blocks, and no settings-file or screen-block changes (which stay on `file` blocks).
+
+Shades looks into each idea from the router's folder (skipping threads in `privateFolders`) before showing it. Ideas live in their own quiet **Ideas** section at the foot of Activity on both Mac and phone, grouped by kitten (up to 3 shown per kitten, with **Show N more** for the rest, capped at the newest 6 per kitten). Ideas are never counted in Activity, strip, dock, or phone badges, never appear in `waiting-on-you.json`, and never trigger notifications or phone pushes.
+
+Every idea offers three explicit buttons — Return never triggers **Do it**:
+
+- **Do it**: sends The Kitty Litter's own note under `---` quoting the idea, why, and size so the kitten starts working on it.
+- **Later**: sends The Kitty Litter's own note under `---` telling the kitten to file the idea in its `backlog.md` and leave it for later.
+- **No**: removes the idea, suppresses that kitten from re-raising the same normalized idea for 30 days, and sends The Kitty Litter's own note under `---` telling it not to raise it again.
+
 ### Taking a request back
 
-A kitten that no longer needs what it asked for, because it found another way or the work moved on, takes it back the same way it asked, with a block naming the `file`, `ask`, or `choose` as it wrote it:
+A kitten that no longer needs what it asked for, because it found another way or the work moved on, takes it back the same way it asked, with a block naming the `file`, `ask`, `choose`, or `idea` as it wrote it:
 
 ````markdown
 ```shades-request
@@ -584,6 +608,7 @@ The most useful kitten looks after The Kitty Litter and the other kittens, so yo
 | **Settings** | "Let the tester drive the simulator" | A [`shades-request`](#asking-for-a-change) block, which you allow, deny or ignore in Activity, and which the kitten can [take back](#taking-a-request-back) |
 | **Its own next step** | "Merge it once I've said yes" | A [`shades-request`](#asking-for-your-yes) block with an `ask`, or a decision Shades reads one from |
 | **A choice of 2–4 options** | "Deploy tonight or wait until Monday?" | A [`shades-request`](#offering-choices-to-tap) block with `choose`, `options`, and `why`, shown as unchecked radio rows on Mac and phone |
+| **An unblocked idea** | "Cache kitten icons across Activity refreshes" | A [`shades-request`](#proposing-an-idea-for-the-quiet-ideas-list) block with `idea`, `why`, and `size`, shown in the quiet unbadged Ideas list at the foot of Activity with **Do it**, **Later**, and **No** |
 
 Since it can change the rules everyone works by, it needs more care than the others:
 

@@ -1,0 +1,63 @@
+import Foundation
+
+public struct IdeaRequest: Codable, Equatable, Sendable {
+    public var idea: String
+    public var why: String
+    public var size: String
+    public var review: String?
+
+    public init(idea: String, why: String, size: String, review: String? = nil) {
+        self.idea = idea
+        self.why = why
+        self.size = size
+        self.review = review
+    }
+
+    public static func fingerprint(of idea: String) -> String {
+        idea
+            .precomposedStringWithCompatibilityMapping
+            .lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+}
+
+public struct IdeaEntry: Codable, Equatable, Sendable, Identifiable {
+    public var id: String
+    public var idea: IdeaRequest
+    public var threadID: String
+    public var threadTitle: String
+    public var kittenID: String?
+    public var at: Date
+
+    public init(
+        id: String,
+        idea: IdeaRequest,
+        threadID: String,
+        threadTitle: String,
+        kittenID: String? = nil,
+        at: Date
+    ) {
+        self.id = id
+        self.idea = idea
+        self.threadID = threadID
+        self.threadTitle = threadTitle
+        self.kittenID = kittenID
+        self.at = at
+    }
+
+    public var ownerKey: String { kittenID ?? threadID }
+}
+
+public struct SuppressedIdea: Codable, Equatable, Sendable {
+    public var kittenID: String
+    public var fingerprint: String
+    public var until: Date
+
+    public init(kittenID: String, fingerprint: String, until: Date) {
+        self.kittenID = kittenID
+        self.fingerprint = fingerprint
+        self.until = until
+    }
+}

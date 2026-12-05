@@ -9,7 +9,15 @@ extension AppController {
     }
 
     func readable(_ report: String?) -> String? {
-        report.map { ChangeRequests.withoutBlocks($0, saying: Prompts.changeCardLine, withdrawn: Prompts.withdrawnLine, needsMac: Prompts.needsMacLine) }
+        report.map {
+            ChangeRequests.withoutBlocks(
+                $0,
+                saying: Prompts.changeCardLine,
+                withdrawn: Prompts.withdrawnLine,
+                needsMac: Prompts.needsMacLine,
+                idea: Prompts.ideaCardLine
+            )
+        }
     }
 
     func lookForRequests() {
@@ -39,7 +47,11 @@ extension AppController {
             guard !runs.isEmpty else { return }
             _ = await launcher(of: thread)
             var asked: [[InboxEntry]] = []
-            for run in runs { asked.append(await changeRequests(in: run.report, of: thread, by: kitten)) }
+            var proposed: [[IdeaEntry]] = []
+            for run in runs {
+                asked.append(await changeRequests(in: run.report, of: thread, by: kitten))
+                proposed.append(await ideaRequests(in: run.report, of: thread, by: kitten))
+            }
             let coming: ComingHere?
             do {
                 coming = try await comingHere(in: runs, of: thread)
@@ -47,9 +59,10 @@ extension AppController {
                 looks[thread.id] = nil
                 return
             }
-            for (run, cards) in zip(runs, asked) {
+            for ((run, cards), ideas) in zip(zip(runs, asked), proposed) {
                 withdrawRequests(in: run.report, of: thread)
                 cards.forEach { inbox.ask($0, startedBy: starter(of: thread), held: thread.turnEnded, title: title(ofThread:)) }
+                ideas.forEach { _ = inbox.fileIdea($0, at: now()) }
                 inbox.filedRequests(of: run, at: now())
             }
             if let coming { inbox.sentToServer.take(coming.move) }
@@ -121,9 +134,32 @@ extension AppController {
                 var change = ChangeRequest(file: "", replace: nil, with: "", why: nil)
                 change.problem = problem.reason
                 entries.append(entry("change", CatWords.changeRow(change), change, nil, nil))
-            case .success(.withdraw), .success(.needsMac):
+            case .success(.idea), .success(.withdraw), .success(.needsMac):
                 break
             }
+        }
+        return entries
+    }
+
+    private func ideaRequests(in report: String?, of thread: AgentThread, by kitten: Kitten) async -> [IdeaEntry] {
+        let proposed = ChangeRequests.ideas(in: report ?? "")
+        guard !proposed.isEmpty else { return [] }
+        var entries: [IdeaEntry] = []
+        var seen = Set(inbox.ideas.filter { $0.ownerKey == kitten.id }.map { IdeaRequest.fingerprint(of: $0.idea.idea) })
+        let current = now()
+        for var idea in proposed {
+            let fp = IdeaRequest.fingerprint(of: idea.idea)
+            guard !fp.isEmpty, seen.insert(fp).inserted else { continue }
+            guard !inbox.isIdeaSuppressed(idea.idea, by: kitten.id, at: current) else { continue }
+            idea.review = await lookInto(Prompts.reviewIdea(idea, by: kitten.name, task: thread.title), about: thread)
+            entries.append(IdeaEntry(
+                id: "idea-\(UUID().uuidString)",
+                idea: idea,
+                threadID: thread.id,
+                threadTitle: thread.title,
+                kittenID: kitten.id,
+                at: now()
+            ))
         }
         return entries
     }

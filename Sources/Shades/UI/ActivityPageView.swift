@@ -11,10 +11,12 @@ struct ActivityIdeaItem {
     var id: String
     var title: String
     var detail: String
+    var review: String?
     var metadata: String?
     var symbol: String = "lightbulb"
     var actions: [ActivityRowAction]
     var overflowActions: [OpalMenu.Entry] = []
+    var onOpenThread: (() -> Void)?
 }
 
 struct ActivityIdeaGroup {
@@ -324,31 +326,35 @@ final class ActivityBoardRow: QuietView {
 
 final class ActivityKittenBoard: QuietView {
     private static let headerHeight = Opal.Space.block + Opal.Space.small
+    private static let footerHeight = Opal.Space.small * 2 + QuietButton.Size.small.height
     private static let catSide = Opal.Space.row
 
     let kittenName: String
     let jacket: UInt32?
     let waitingText: String?
     let rows: [ActivityBoardRow]
+    let footerButton: QuietButton?
     var onLayoutChange: (() -> Void)?
 
-    init(name: String, jacket: UInt32?, waitingText: String?, rows: [ActivityBoardRow]) {
+    init(name: String, jacket: UInt32?, waitingText: String?, rows: [ActivityBoardRow], footerAction: ActivityRowAction? = nil) {
         self.kittenName = name
         self.jacket = jacket
         self.waitingText = waitingText
         self.rows = rows
+        self.footerButton = footerAction.map { QuietButton($0.title, style: .text, size: .small, onPress: $0.run) }
         super.init(frame: .zero)
         wantsLayer = true
         Opal.round(layer!, .group)
         layer?.masksToBounds = true
         for (index, row) in rows.enumerated() {
-            row.showsDivider = index < rows.count - 1
+            row.showsDivider = index < rows.count - 1 || footerButton != nil
             row.onLayoutChange = { [weak self] in
                 self?.needsLayout = true
                 self?.onLayoutChange?()
             }
             addSubview(row)
         }
+        if let footerButton { addSubview(footerButton) }
         setAccessibilityElement(false)
     }
 
@@ -356,7 +362,7 @@ final class ActivityKittenBoard: QuietView {
     required init?(coder: NSCoder) { fatalError() }
 
     func naturalHeight(width: CGFloat) -> CGFloat {
-        Self.headerHeight + rows.reduce(0) { $0 + $1.naturalHeight(width: width) }
+        Self.headerHeight + rows.reduce(0) { $0 + $1.naturalHeight(width: width) } + (footerButton == nil ? 0 : Self.footerHeight)
     }
 
     override func layout() {
@@ -366,6 +372,10 @@ final class ActivityKittenBoard: QuietView {
             let h = row.naturalHeight(width: bounds.width)
             row.frame = NSRect(x: 0, y: y, width: bounds.width, height: h)
             y += h
+        }
+        if let footerButton {
+            footerButton.sizeToFit()
+            footerButton.frame.origin = NSPoint(x: Opal.Space.large, y: y + Opal.Space.small)
         }
     }
 
@@ -753,6 +763,7 @@ private final class ActivityNoteLine: QuietView {
 
 final class ActivityPageView: QuietView {
     private static let topBarHeight = Opal.Space.section
+    static let ideasPerKittenPreview = 3
 
     var onOpen: ((_ thread: String, _ place: ChannelPlace?, _ typing: Bool, _ report: InboxEntry?) -> Void)?
     var onOpenInT3: ((String) -> Void)?
@@ -792,6 +803,7 @@ final class ActivityPageView: QuietView {
 
     private var book: ChannelBook?
     private var entries: [Entry] = []
+    private var expandedIdeaGroups: Set<String> = []
 
     private enum Entry {
         case title(ActivityPageTitle)
@@ -1181,6 +1193,8 @@ final class ActivityPageView: QuietView {
         inProgressHeaderButton = nil
 
         let ideas = ideasProvider?(book) ?? []
+        let expandableIdeas = Set(ideas.filter { $0.items.count > Self.ideasPerKittenPreview }.map(\.id))
+        expandedIdeaGroups.formIntersection(expandableIdeas)
         ideasCount = ideas.reduce(0) { $0 + $1.items.count }
 
         let awayResult = awayItems(in: book)
@@ -1204,6 +1218,8 @@ final class ActivityPageView: QuietView {
             "\(totalWaitingCount) waiting · \(ideasCount) found"
         } else if totalWaitingCount > 0 {
             "\(totalWaitingCount) waiting"
+        } else if ideasCount > 0 {
+            "\(ideasCount) found"
         } else {
             nil
         }
@@ -1338,26 +1354,42 @@ final class ActivityPageView: QuietView {
 
         if !ideas.isEmpty {
             entries.append(.spacer(Opal.Space.section))
-            let header = PageSectionHeader(title: "Ideas", count: ideasCount)
+            let header = PageSectionHeader(title: CatWords.ideasTitle, count: ideasCount)
             columnView.addSubview(header)
             entries.append(.sectionHeader(header))
             for group in ideas where !group.items.isEmpty {
-                let rows = group.items.map { idea -> ActivityBoardRow in
+                let isExpanded = expandedIdeaGroups.contains(group.id)
+                let visible = isExpanded ? group.items : Array(group.items.prefix(Self.ideasPerKittenPreview))
+                let hiddenCount = group.items.count - visible.count
+                let rows = visible.map { idea -> ActivityBoardRow in
                     let row = ActivityBoardRow(
                         id: idea.id,
                         symbol: idea.symbol,
                         title: idea.title,
                         detail: idea.detail,
+                        review: idea.review,
                         metadata: idea.metadata,
                         isStopped: false,
-                        alwaysShowsFullDetail: false,
+                        alwaysShowsFullDetail: true,
                         actions: idea.actions,
                         overflowEntries: idea.overflowActions
                     )
                     row.menuHost = menuHost
+                    row.onOpenThread = idea.onOpenThread
                     return row
                 }
-                let board = ActivityKittenBoard(name: group.name, jacket: group.jacket, waitingText: group.subtitle, rows: rows)
+                let footerAction: ActivityRowAction? = hiddenCount > 0 ? ActivityRowAction(
+                    title: CatWords.showMoreIdeas(hiddenCount),
+                    style: .text,
+                    run: { [weak self] in self?.expandIdeaGroup(group.id) }
+                ) : nil
+                let board = ActivityKittenBoard(
+                    name: group.name,
+                    jacket: group.jacket,
+                    waitingText: group.subtitle,
+                    rows: rows,
+                    footerAction: footerAction
+                )
                 board.onLayoutChange = { [weak self] in self?.layoutDocument() }
                 columnView.addSubview(board)
                 boardViews.append(board)
@@ -1365,6 +1397,11 @@ final class ActivityPageView: QuietView {
                 entries.append(.board(board))
             }
         }
+    }
+
+    private func expandIdeaGroup(_ groupID: String) {
+        expandedIdeaGroups.insert(groupID)
+        if let book { show(book) }
     }
 
     override func layout() {
