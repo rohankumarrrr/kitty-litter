@@ -80,6 +80,7 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
     var expanded: Set<String> = []
     var expandedRuns: Set<String> = []
     var dismissedFailures: Set<String> = []
+    var answeredDecisions: [String: [AnsweredDecisionRecord]] = [:]
     private var newFrom: [String: String] = [:]
     var jump: QuietButton?
     var bottomFade: BottomFadeView?
@@ -109,6 +110,7 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
     init(role: Role) {
         self.role = role
         super.init(frame: .zero)
+        composer.isHidden = true
         scroll.documentView = document
         scroll.onScrollWheel = { [weak self] in self?.handleScrollWheel($0) }
         scroll.onScrollerDrag = { [weak self] in self?.handleScrollerDrag() }
@@ -671,5 +673,15 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
 
     var shownStoppedRows: [StoppedNoticeRow] {
         views.compactMap { $0 as? StoppedNoticeRow }
+    }
+
+    var shownDecisionCards: [DecisionCardView] {
+        views.compactMap { $0 as? DecisionCardView }
+    }
+
+    @discardableResult
+    func pickNewestDecisionKey(_ digit: Int) -> Bool {
+        guard let newest = shownDecisionCards.last(where: \.isWaiting) else { return false }
+        return newest.pickNumberKey(digit)
     }
 }

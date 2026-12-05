@@ -337,6 +337,8 @@ final class ChannelTextBlock {
         return height
     }
 
+    var string: String { storage.string }
+
     var view: ChannelTextView {
         if let textView { return textView }
         let view = ChannelTextView(frame: .zero, textContainer: container)

@@ -6414,10 +6414,7 @@ extension FlowTests {
         let view = ChannelsView(frame: NSRect(x: 0, y: 0, width: 820, height: 560))
         view.onAction = { [unowned self] in self.controller.messagesAction($0) }
         view.show(try XCTUnwrap(stage.channelsShown.last))
-        func descendants(_ parent: NSView) -> [NSView] {
-            parent.subviews + parent.subviews.flatMap(descendants)
-        }
-        let card = try XCTUnwrap(descendants(view).compactMap { $0 as? CardRowView }.first {
+        let card = try XCTUnwrap(view.activityPage.allBoardRows.first {
             $0.accessibilityLabel()?.contains(shipped.text) == true
         })
         let ask = try XCTUnwrap(card.buttons.first { $0.accessibilityLabel() == "Ask" })
@@ -6503,10 +6500,7 @@ extension FlowTests {
         let view = ChannelsView(frame: NSRect(x: 0, y: 0, width: 820, height: 560))
         view.onAction = { [unowned self] in self.controller.messagesAction($0) }
         view.show(try XCTUnwrap(stage.channelsShown.last))
-        func descendants(_ parent: NSView) -> [NSView] {
-            parent.subviews + parent.subviews.flatMap(descendants)
-        }
-        let card = try XCTUnwrap(descendants(view).compactMap { $0 as? CardRowView }.first {
+        let card = try XCTUnwrap(view.activityPage.allBoardRows.first {
             $0.accessibilityLabel()?.contains(shipped.text) == true
         })
         try XCTUnwrap(card.buttons.first { $0.accessibilityLabel() == "Ask" }).onPress?()

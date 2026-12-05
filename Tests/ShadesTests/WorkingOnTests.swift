@@ -309,5 +309,21 @@ final class WorkingOnTests: XCTestCase {
             XCTAssertFalse(words.contains(secretDone))
             XCTAssertFalse(words.contains(secretWaiting))
         }
+
+        let activity = ActivityPageView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        activity.now = { self.now }
+        activity.show(built)
+        activity.layoutSubtreeIfNeeded()
+        let activityLabels = activity.progressRows.compactMap { $0.accessibilityLabel() }.joined(separator: "\n")
+        XCTAssertTrue(activityLabels.contains("run tests"), "the active step shows on its progress row")
+        XCTAssertFalse(activityLabels.contains(secretDone))
+        XCTAssertFalse(activityLabels.contains(secretWaiting))
+        let longStep = String(repeating: "Check the checkout button ", count: 8)
+        let heights = [
+            ActivityProgressRow(thread: live, waitingOn: .working(work(nil).workingOn(at: now)), kittenName: "Steve", now: { self.now }).naturalHeight,
+            ActivityProgressRow(thread: live, waitingOn: .working(work(list: listed(longStep)).workingOn(at: now)), kittenName: "Steve", now: { self.now }).naturalHeight,
+            ActivityProgressRow(thread: live, waitingOn: .nothing, kittenName: "Steve", now: { self.now }).naturalHeight,
+        ]
+        XCTAssertEqual(Set(heights).count, 1, "Activity progress row height stays steady as the working line changes")
     }
 }

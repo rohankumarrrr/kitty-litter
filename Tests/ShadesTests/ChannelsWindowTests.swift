@@ -1037,8 +1037,8 @@ final class ChannelsWindowTests: XCTestCase {
         XCTAssertTrue(view.pane.composer.isHidden)
         XCTAssertNil(view.pane.composer.target)
 
-        let card = try XCTUnwrap(subviews(of: view).compactMap { $0 as? CardRowView }.first)
-        XCTAssertTrue(try XCTUnwrap(card.buttons.first).accessibilityPerformPress())
+        let row = try XCTUnwrap(view.activityPage.allBoardRows.first)
+        XCTAssertTrue(try XCTUnwrap(row.buttons.first { $0.accessibilityLabel() == "Reply" }).accessibilityPerformPress())
         XCTAssertEqual(view.selection, inThread, "in its home channel")
         XCTAssertEqual(view.threadPane.composer.target, .thread(id: "t", title: "Work", report: "r"), "and the answer goes under that report")
         XCTAssertFalse(view.threadPane.composer.isHidden)
@@ -1329,17 +1329,11 @@ final class ChannelsWindowTests: XCTestCase {
         ]))
     }
 
-    private func card(in view: NSView) throws -> CardRowView {
-        try XCTUnwrap(subviews(of: view).compactMap { $0 as? CardRowView }.first)
-    }
-
-    @discardableResult
-    private func press(_ title: String, in view: NSView, expecting pressed: Bool = true) throws -> Bool {
-        let buttons = try card(in: view).buttons
-        let button = try XCTUnwrap(buttons.first { $0.accessibilityLabel() == title }, "no \(title) in \(buttons.compactMap { $0.accessibilityLabel() })")
-        let didPress = button.accessibilityPerformPress()
-        XCTAssertEqual(didPress, pressed)
-        return didPress
+    private func openAnswerDialog(in view: ChannelsView) throws -> AnswerDialogView {
+        let row = try XCTUnwrap(view.activityPage.allBoardRows.first { $0.buttons.contains { $0.accessibilityLabel() == "Answer" } })
+        let answerButton = try XCTUnwrap(row.buttons.first { $0.accessibilityLabel() == "Answer" })
+        XCTAssertTrue(answerButton.accessibilityPerformPress())
+        return try XCTUnwrap(view.answerDialog)
     }
 
     func testAQuestionInSeveralPartsIsAnsweredOneAtATimeAndSentWhole() throws {
@@ -1348,14 +1342,17 @@ final class ChannelsWindowTests: XCTestCase {
         var sent: [MessagesAction] = []
         view.onAction = { sent.append($0) }
         view.show(ChannelBook.build(kittens: [steve, pepper], threads: [], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false, waiting: Waiting(questions: [question], owners: ["q": steve.id])))
-        try press("January", in: view)
+        let dialog = try openAnswerDialog(in: view)
+        XCTAssertFalse(dialog.sendButton.isArmed, "starts with nothing picked")
+        let jan = try XCTUnwrap(dialog.choiceRows.first { $0.title == "January" })
+        XCTAssertTrue(jan.accessibilityPerformPress())
+        XCTAssertTrue(dialog.sendButton.accessibilityPerformPress())
         XCTAssertEqual(sent, [], "nothing goes until every part has an answer")
-        XCTAssertNil(try card(in: view).buttons.first { $0.accessibilityLabel() == "January" })
+        XCTAssertNil(dialog.choiceRows.first { $0.title == "January" })
 
-        try press(CatWords.answerInWords, in: view)
-        XCTAssertEqual(view.selection, inThread, "answering in words opens the thread it's in")
-        XCTAssertEqual(view.threadPane.composer.target, .question(question))
-        view.threadPane.composer.send("Pounds, please")
+        dialog.textView.string = "Pounds, please"
+        dialog.textDidChange(Notification(name: NSText.didChangeNotification))
+        XCTAssertTrue(dialog.sendButton.accessibilityPerformPress())
         XCTAssertEqual(sent, [.answer(question, [["jan"], ["Pounds, please"]])])
     }
 
@@ -1368,17 +1365,19 @@ final class ChannelsWindowTests: XCTestCase {
         var sent: [MessagesAction] = []
         view.onAction = { sent.append($0) }
         view.show(ChannelBook.build(kittens: [steve, pepper], threads: [], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false, waiting: Waiting(questions: [question], owners: ["q": steve.id])))
-        try press("January", in: view)
-        XCTAssertEqual(try card(in: view).buttons.compactMap { $0.accessibilityLabel() }.prefix(4), ["Mon", "Tue", "Wed", CatWords.sendPicked])
-        XCTAssertFalse(try press(CatWords.sendPicked, in: view, expecting: false), "nothing's picked yet")
+        let dialog = try openAnswerDialog(in: view)
+        XCTAssertTrue(try XCTUnwrap(dialog.choiceRows.first { $0.title == "January" }).accessibilityPerformPress())
+        XCTAssertTrue(dialog.sendButton.accessibilityPerformPress())
+        XCTAssertEqual(dialog.choiceRows.map(\.title), ["Mon", "Tue", "Wed"])
+        XCTAssertFalse(dialog.sendButton.isArmed, "nothing's picked yet")
 
-        try press("Wed", in: view)
-        try press("Mon", in: view)
-        try press("Tue", in: view)
-        try press("Tue", in: view)
+        XCTAssertTrue(try XCTUnwrap(dialog.choiceRows.first { $0.title == "Wed" }).accessibilityPerformPress())
+        XCTAssertTrue(try XCTUnwrap(dialog.choiceRows.first { $0.title == "Mon" }).accessibilityPerformPress())
+        XCTAssertTrue(try XCTUnwrap(dialog.choiceRows.first { $0.title == "Tue" }).accessibilityPerformPress())
+        XCTAssertTrue(try XCTUnwrap(dialog.choiceRows.first { $0.title == "Tue" }).accessibilityPerformPress())
         XCTAssertEqual(sent, [], "picking says nothing")
-        XCTAssertEqual(try card(in: view).buttons.filter { $0.accessibilityRole() == .checkBox }.map { $0.accessibilityValue() as? Int }, [1, 0, 1])
-        try press(CatWords.sendPicked, in: view)
+        XCTAssertEqual(dialog.choiceRows.map { $0.accessibilityValue() as? Int }, [1, 0, 1])
+        XCTAssertTrue(dialog.sendButton.accessibilityPerformPress())
         XCTAssertEqual(sent, [.answer(question, [["jan"], ["1", "3"]])], "in the order they're offered")
     }
 
@@ -1564,7 +1563,7 @@ extension ChannelsWindowTests {
         let built = ChannelBook.build(kittens: [steve, pepper], threads: [], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false, waiting: Waiting(reports: [report]))
         let view = view()
         view.show(built)
-        let card = try XCTUnwrap(subviews(of: view).compactMap { $0 as? CardRowView }.first)
+        let card = try XCTUnwrap(view.activityPage.allBoardRows.first)
         XCTAssertTrue(try XCTUnwrap(card.buttons.first { $0.accessibilityLabel() == "Reply" }).accessibilityPerformPress())
         XCTAssertEqual(view.threadPane.composer.target, .thread(id: "gone", title: "Work", report: "r"), "an archived thread still takes a reply to its report")
         XCTAssertFalse(view.threadPane.composer.isHidden)
@@ -1582,7 +1581,8 @@ extension ChannelsWindowTests {
         view.onAction = { sent.append($0) }
         let built = ChannelBook.build(kittens: [steve, pepper], threads: [between, pepperThread], transcripts: ["asked": [asked], "p": []], isReading: false, unreadable: 0, cantReachT3: false, waiting: Waiting(questions: [question], owners: ["q": steve.id], listed: ["q": "asked"]))
         view.show(built)
-        try press(CatWords.answerInWords, in: view)
+        let dialog = try openAnswerDialog(in: view)
+        XCTAssertTrue(try XCTUnwrap(dialog.viewThreadButton).accessibilityPerformPress())
         XCTAssertEqual(view.selection, .thread("asked", in: .channel(.of(steve))))
         XCTAssertEqual(view.threadPane.composer.target, .question(question))
         view.threadPane.composer.send("Warm but brief")
@@ -1602,12 +1602,13 @@ extension ChannelsWindowTests {
         var sent: [MessagesAction] = []
         view.onAction = { sent.append($0) }
         view.show(ChannelBook.build(kittens: [steve, pepper], threads: [thread], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false, waiting: Waiting(questions: [question], owners: ["q": steve.id], reports: [report])))
-        let card = try XCTUnwrap(subviews(of: view).compactMap { $0 as? CardRowView }.first { $0.accessibilityLabel()?.contains(report.text) == true })
+        let card = try XCTUnwrap(view.activityPage.allBoardRows.first { $0.accessibilityLabel()?.contains(report.text) == true })
         XCTAssertTrue(try XCTUnwrap(card.buttons.first { $0.accessibilityLabel() == "Ask" }).accessibilityPerformPress())
         view.threadPane.composer.send("Where is the staging backup stored?")
         XCTAssertEqual(sent, [.send("Where is the staging backup stored?", to: .thread(id: "t", title: "Work", report: "shipped"), shownIn: .of(steve))])
 
-        try press(CatWords.answerInWords, in: view)
+        let decision = try XCTUnwrap(view.threadPane.shownDecisionCards.first)
+        XCTAssertTrue(try XCTUnwrap(decision.secondaryButtons.first { $0.accessibilityLabel() == CatWords.answerInWords }).accessibilityPerformPress())
         XCTAssertEqual(view.threadPane.composer.target, .question(question), "Type an answer is how to answer it")
     }
 }
@@ -1628,7 +1629,7 @@ extension ChannelsWindowTests {
         var sent: [MessagesAction] = []
         view.onAction = { sent.append($0) }
         view.show(book)
-        let card = try XCTUnwrap(subviews(of: view).compactMap { $0 as? CardRowView }.first { $0.accessibilityLabel()?.contains(report.text) == true })
+        let card = try XCTUnwrap(view.activityPage.allBoardRows.first { $0.accessibilityLabel()?.contains(report.text) == true })
         XCTAssertTrue(try XCTUnwrap(card.buttons.first { $0.accessibilityLabel() == "Reply" }).accessibilityPerformPress())
         XCTAssertEqual(view.threadPane.composer.target, .thread(id: "asked", title: "From Pepper", report: "r"))
         view.threadPane.startSpeaking()
@@ -1828,7 +1829,7 @@ extension ChannelsWindowTests {
         view.layoutSubtreeIfNeeded()
         let rep = try XCTUnwrap(ChannelImages.bitmap(of: view, scale: 2))
         let panel = panel(of: view)
-        XCTAssertEqual(view.pane.frame, panel, "the place fills the panel")
+        XCTAssertEqual(view.activityPage.frame, panel, "the place fills the panel")
 
         XCTAssertTrue(isClose(try color(rep, at: NSPoint(x: 110, y: view.bounds.height - 110), in: view), to: Opal.chrome), "the sidebar is flush on the chrome")
         XCTAssertTrue(isClose(try color(rep, at: NSPoint(x: view.bounds.width - 3, y: view.bounds.midY), in: view), to: Opal.chrome), "with the chrome round the panel")

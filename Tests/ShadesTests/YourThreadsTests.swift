@@ -281,23 +281,32 @@ final class YourThreadsTests: XCTestCase {
         view.show(book)
         view.select(.activity)
         view.layoutSubtreeIfNeeded()
-        let card = try XCTUnwrap(descendants(of: view).compactMap { $0 as? CardRowView }.first)
+        let card = try XCTUnwrap(view.activityPage.allBoardRows.first)
         XCTAssertTrue(card.accessibilityLabel()?.contains("Connect my notes") == true)
-        XCTAssertEqual(card.buttons.compactMap { $0.accessibilityLabel() }, ["Reply", "Done", CatWords.viewThread])
+        XCTAssertEqual(card.buttons.compactMap { $0.accessibilityLabel() }, ["Done", "Reply"])
         did = []
-        try Press.click(card.buttons[1])
+        try Press.click(card.buttons[0])
         XCTAssertEqual(did, [.inbox(.done(id: row.id))])
-        try Press.click(card.buttons[2])
+        let overflow = try XCTUnwrap(card.overflowButton)
+        try Press.click(overflow)
+        let menu = try XCTUnwrap(card.openMenu)
+        guard case .action(let viewThreadAction) = menu.entries.first else {
+            return XCTFail("expected View thread in overflow menu")
+        }
+        XCTAssertEqual(viewThreadAction.title, CatWords.viewThread)
+        menu.dismiss()
+        viewThreadAction.run?()
         XCTAssertEqual(opened, [], "View thread opens inside The Kitty Litter, not T3")
         XCTAssertEqual(view.selection, .thread("mine", in: .activity))
         view.closeThread()
         view.layoutSubtreeIfNeeded()
-        let returnedCard = try XCTUnwrap(descendants(of: view.pane).compactMap { $0 as? CardRowView }.first)
-        try Press.click(returnedCard.buttons[0])
+        let returnedCard = try XCTUnwrap(view.activityPage.allBoardRows.first)
+        try Press.click(returnedCard.buttons[1])
         view.layoutSubtreeIfNeeded()
         let targets = descendants(of: view).compactMap { ($0 as? ChannelPane)?.composer.target }
         XCTAssertTrue(targets.contains(.thread(id: "mine", title: "Connect my notes", report: row.id)), "its box is open on that thread, about that row")
         XCTAssertEqual(ChannelRows.thread("mine", in: book), [.report(row)], "beside Shades, the box is under the question it answers")
+        XCTAssertEqual(opened, [])
     }
 
     private func descendants(of view: NSView) -> [NSView] { view.subviews.flatMap { [$0] + descendants(of: $0) } }

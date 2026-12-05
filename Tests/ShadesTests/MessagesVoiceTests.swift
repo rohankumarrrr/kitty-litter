@@ -98,8 +98,10 @@ final class MessagesVoiceTests: XCTestCase {
         view.select(.thread("t", in: .channel(.of(steve))))
         view.threadPane.startSpeaking()
 
-        let january = try XCTUnwrap(subviews(of: view).compactMap { $0 as? QuietButton }.first { $0.accessibilityLabel() == "January" })
+        let card = try XCTUnwrap(view.threadPane.shownDecisionCards.first)
+        let january = try XCTUnwrap(card.optionRows.first { $0.title == "January" })
         XCTAssertTrue(january.accessibilityPerformPress())
+        XCTAssertTrue(card.submitButton.accessibilityPerformPress())
         view.threadPane.spoke("February")
         XCTAssertTrue(sent.isEmpty, "February was said for the month, not the currency")
         XCTAssertEqual(view.threadPane.composer.textView.string, "February")
