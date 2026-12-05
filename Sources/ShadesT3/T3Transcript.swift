@@ -46,11 +46,13 @@ enum T3Transcript {
                 }
                 if let message = item.messageId { byMessage[message] = exchanges.count }
                 if let run = item.runId, let asked = askedInRun[run], asked != item.messageId { steered[run] = exchanges.count }
+                let isAppsRelay = item.senderThreadId == nil && T3Wire.isRelay(item.messageId)
+                let isFromPersonOrRelay = item.isFromPerson || isAppsRelay
                 let asker: Exchange.Asker = item.scheduledTaskId != nil ? .schedule
-                    : item.isFromPerson ? .you : .agent(threadID: item.agentSenderThreadID.flatMap(sender))
-                let ask = item.isFromPerson ? ownWords(item.text) : shown(item.text)
+                    : isFromPersonOrRelay ? .you : .agent(threadID: item.agentSenderThreadID.flatMap(sender))
+                let ask = isFromPersonOrRelay ? ownWords(item.text) : shown(item.text)
                 let files = item.isFromPerson ? T3Wire.files(of: item) : []
-                let passedOn = item.isFromPerson ? item.text.flatMap(Prompts.threadWhoseReportIsPassedOn(in:)) : nil
+                let passedOn = isFromPersonOrRelay ? item.text.flatMap(Prompts.threadWhoseReportIsPassedOn(in:)) : nil
                 let opened = item.runId.flatMap { askedInRun[$0] == item.messageId ? $0 : nil }
                 exchanges.append(Exchange(id: item.id, asker: asker, askedAt: item.when, ask: ask, files: files, passesOnReportOf: passedOn, opensRun: opened, steersRun: opened == nil ? item.runId : nil))
             } else if item.isSpoken, let words = shown(item.text) {

@@ -474,11 +474,20 @@ enum T3Wire {
 
     private static let carryOnPrefix = "shades-carry-on:"
     private static let continuePrefix = "shades-continue:"
+    private static let relayPrefix = "shades-relay:"
 
     static func carryOnID(after run: String) -> String { carryOnPrefix + run }
 
     static func continueID(after run: String?) -> String {
         "\(continuePrefix)\(run ?? "latest"):\(UUID().uuidString.lowercased())"
+    }
+
+    static func relayID() -> String {
+        "\(relayPrefix)\(UUID().uuidString.lowercased())"
+    }
+
+    static func isRelay(_ messageID: String?) -> Bool {
+        messageID?.hasPrefix(relayPrefix) == true
     }
 
     // Outside the repo: T3 turns a command it once refused away for good, so this can't share the ID of one it refused while Claude was out.

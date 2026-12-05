@@ -103,13 +103,14 @@ public struct Inbox: Codable, Equatable, Sendable {
     private var stoppedByYou: [String: String]?
     private var storedIdeas: [IdeaEntry]?
     private var dismissedIdeas: [SuppressedIdea]?
+    private var appRelays: [String: AppRelay]?
     public private(set) var yourThreadsSince: Date?
     public var record = WaitingRecord()
     private var appWrites: [String: [Date]] = [:]
 
     private enum CodingKeys: String, CodingKey {
         case entries, since, handled, read, readTo, markedUnread, corrections, general, withShades, answeredInGeneral
-        case alsoShownInGeneral, missed, alsoShown, shownOnPhone, reacted, forYou, requests, upward, readingsAreChecked, toServer, pinned, routes, stoppedByYou, storedIdeas, dismissedIdeas, yourThreadsSince
+        case alsoShownInGeneral, missed, alsoShown, shownOnPhone, reacted, forYou, requests, upward, readingsAreChecked, toServer, pinned, routes, stoppedByYou, storedIdeas, dismissedIdeas, appRelays, yourThreadsSince
     }
 
     public static let placesKept = 300
@@ -222,6 +223,13 @@ public struct Inbox: Codable, Equatable, Sendable {
         var thread: String
         var at: Date
     }
+
+    private struct AppRelay: Codable, Equatable, Sendable {
+        var started: Date
+        var ended: Date
+    }
+
+    public static let relayClockSlack: TimeInterval = 30
 
     private static func newest(_ ids: [String: Date]) -> [String: Date] {
         newest(ids) { $0 }
@@ -633,6 +641,24 @@ public struct Inbox: Codable, Equatable, Sendable {
 
     public mutating func appDidntWrite(to threadID: String, at date: Date) {
         appWrites[threadID]?.removeAll { $0 == date }
+    }
+
+    public mutating func noteAppRelay(to threadID: String, started: Date, ended: Date) {
+        var relays = appRelays ?? [:]
+        relays[threadID] = AppRelay(started: started, ended: max(started, ended))
+        appRelays = Self.newest(relays) { $0.ended }
+    }
+
+    public mutating func clearAppRelay(for threadID: String) {
+        guard appRelays?[threadID] != nil else { return }
+        appRelays?[threadID] = nil
+        if appRelays?.isEmpty == true { appRelays = nil }
+    }
+
+    public func isAppWrite(to threadID: String, at date: Date) -> Bool {
+        if appWrites[threadID]?.contains(where: { date >= $0 }) == true { return true }
+        guard let relay = appRelays?[threadID] else { return false }
+        return date >= relay.started && date <= relay.ended.addingTimeInterval(Self.relayClockSlack)
     }
 
     public mutating func startedForYou(_ threadID: String, at date: Date) {

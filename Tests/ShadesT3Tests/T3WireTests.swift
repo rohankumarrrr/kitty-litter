@@ -202,6 +202,24 @@ final class T3WireTests: XCTestCase {
         let message = T3Wire.DispatchMessage(commandId: "c", threadId: "t", messageId: "m", text: "hi", attachments: [], modelSelection: nil)
         XCTAssertEqual(try decoded(T3Wire.encode(message))["createdBy"] as? String, "user")
 
+        let relay = T3Wire.DispatchMessage(commandId: "c", threadId: "t", messageId: T3Wire.relayID(), text: "---\nThe Kitty Litter wrote this: Thread w finished.", attachments: [], modelSelection: nil, createdBy: "agent")
+        let relayJSON = try decoded(T3Wire.encode(relay))
+        XCTAssertEqual(relayJSON["createdBy"] as? String, "agent")
+        XCTAssertTrue(T3Wire.isRelay(relayJSON["messageId"] as? String))
+
+        let worker = AgentThread(id: "worker-1", title: "Worker", projectTitle: nil, status: .completed, model: "m", updatedAt: Date())
+        let relayText = Prompts.launchedReport("Done.", of: worker)
+        let encodedText = String(decoding: try JSONEncoder().encode(relayText), as: UTF8.self)
+        let legitimateRelay = try turnItem(#"{"id":"r1","type":"user_message","status":"completed","runId":"run-1","messageId":"shades-relay:abc","createdBy":"agent","text":\#(encodedText),"startedAt":"2026-11-05T04:00:00.000Z"}"#)
+        let spoofedRelay = try turnItem(#"{"id":"r2","type":"user_message","status":"completed","runId":"run-2","messageId":"shades-relay:def","createdBy":"agent","senderThreadId":"other","text":\#(encodedText),"startedAt":"2026-11-05T04:01:00.000Z"}"#)
+        let exchanges = T3Transcript.exchanges(in: [legitimateRelay, spoofedRelay], runs: [], sender: { $0 })
+        XCTAssertEqual(exchanges.count, 2)
+        XCTAssertEqual(exchanges[0].asker, .you)
+        XCTAssertNil(exchanges[0].ask)
+        XCTAssertEqual(exchanges[0].passesOnReportOf, "worker-1")
+        XCTAssertEqual(exchanges[1].asker, .agent(threadID: "other"))
+        XCTAssertNil(exchanges[1].passesOnReportOf)
+
         let launch = T3Wire.LaunchThread(
             commandId: "c",
             threadId: "t",

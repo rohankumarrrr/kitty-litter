@@ -196,6 +196,8 @@ extension AppController {
 
     func reply(_ words: String, toThread threadID: String, marking report: String? = nil, echoID: String, behavior: FollowUpBehavior) {
         dropPhonePush(threadID: threadID)
+        inbox.clearAppRelay(for: threadID)
+        keepInbox()
         let text = Prompts.forwarded(words: words, snapshot: nil, screenshotPath: nil, screenLeftOut: false)
         let choiceEntry = report.flatMap { id in inbox.entries.first { $0.id == id && $0.threadID == threadID && $0.choice != nil } }
         let own = inbox.entries.filter { $0.threadID == threadID && !$0.isStanding }

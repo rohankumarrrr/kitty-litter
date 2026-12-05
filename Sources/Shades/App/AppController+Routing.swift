@@ -37,13 +37,18 @@ extension AppController {
         }
     }
 
+    func hasYourWords(_ thread: AgentThread) -> Bool {
+        guard let words = thread.lastWordsFromYouAt else { return false }
+        return !inbox.isAppWrite(to: thread.id, at: words)
+    }
+
     func isUserFacing(_ thread: AgentThread) -> Bool {
         guard !thread.isDelegated else { return false }
         guard thread.startedByAgent else { return true }
         return isForYou(thread.id)
             || messagesThreads[thread.id] != nil
             || catsWork[thread.id] != nil
-            || thread.lastWordsFromYouAt != nil
+            || hasYourWords(thread)
             || KittenBoard.needsYou(thread)
             || inbox.needsYou(thread.id)
     }

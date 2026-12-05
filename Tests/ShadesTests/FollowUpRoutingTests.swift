@@ -186,4 +186,109 @@ final class FollowUpRoutingTests: XCTestCase {
         let groups = RoutineBoard.groups(in: book, now: clock)
         XCTAssertEqual(groups.map(\.kitten), [beta])
     }
+
+    func testInternalHelperStaysOutOfRosterAfterAppRelaysSubHelperReport() async throws {
+        var now = clock
+        var savedInbox: Inbox?
+        let backend = FakeBackend()
+        let finding = "Found two options. Picked A, all done."
+        backend.replyTo = { prompt in
+            if prompt.text.hasPrefix("An AI coding agent ended its turn with something that waits") { return [.finished(fullText: "LEFT")] }
+            guard prompt.text.hasPrefix("Below is the final report") else { return nil }
+            return [.finished(fullText: prompt.text.contains(finding) ? "NOTE: Picked option A." : "NOTE: Nothing new.")]
+        }
+        backend.origins = [
+            "worker": ThreadOrigin(title: "Alpha: worker", projectPath: alpha.folder, startedBy: .thread("helper")),
+            "helper": ThreadOrigin(title: "Alpha: helper", projectPath: alpha.folder, startedBy: .thread("yours")),
+            "yours": ThreadOrigin(title: "Compare two options", projectPath: alpha.folder, startedBy: .person),
+        ]
+
+        func makeThread(_ id: String, run: Int, status: AgentStatus = .completed, wordsFromYou: Date? = nil, runStarted: Date? = nil) -> AgentThread {
+            AgentThread(
+                id: id,
+                title: id == "yours" ? "Compare two options" : "Alpha: \(id)",
+                projectTitle: "alpha",
+                status: status,
+                model: "m",
+                updatedAt: now,
+                projectPath: alpha.folder,
+                lastRunID: "\(id)-\(run)",
+                lastRunEndedAt: status == .completed ? now : nil,
+                startedByAgent: id != "yours",
+                lastRunStartedAt: runStarted ?? now.addingTimeInterval(-10),
+                lastWordsFromYouAt: wordsFromYou
+            )
+        }
+
+        var listed: [String: AgentThread] = [:]
+        var inbox = Inbox(since: .distantPast)
+        for id in ["yours", "helper", "worker"] {
+            listed[id] = makeThread(id, run: 1)
+            backend.runs[id] = [EndedRun(id: "\(id)-1", report: "Started.", endedAt: now)]
+            inbox.skip(listed[id]!)
+        }
+
+        let controller = AppController(
+            dependencies: AppDependencies(
+                backend: backend,
+                context: FakeContext(log: Log()),
+                voice: FakeVoice(),
+                inserter: FakeInserter(),
+                keys: FakeKeys(),
+                settings: Settings(),
+                saveSettings: { _ in },
+                kittens: { [alpha] in [alpha] },
+                routerFolder: { "/shades/router" },
+                inbox: inbox,
+                saveInbox: { savedInbox = $0 }
+            ),
+            stage: FakeStage(log: Log()),
+            now: { now }
+        )
+        controller.threadListWait = 0
+        controller.reportDelay = 0
+        controller.threadsChanged(listed.values.sorted { $0.id < $1.id })
+        await until(seconds: 2) { controller.readers.isEmpty && controller.judging.isEmpty }
+
+        backend.said["helper"] = [Exchange(id: "launch-h", asker: .agent(threadID: "yours"), askedAt: now, ask: "Check details.", opensRun: "helper-1")]
+        backend.said["worker"] = [Exchange(id: "launch-w", asker: .agent(threadID: "helper"), askedAt: now, ask: "Run lookup.", opensRun: "worker-1")]
+        backend.said["yours"] = [Exchange(id: "launch-y", asker: .you, askedAt: now, ask: "Compare two options.", opensRun: "yours-1")]
+        now = now.addingTimeInterval(600)
+
+        XCTAssertEqual(controller.rosterThreads(excluding: nil).map(\.id), ["yours"])
+
+        now = now.addingTimeInterval(60)
+        let asked = now.addingTimeInterval(-5)
+        listed["worker"] = makeThread("worker", run: 2, status: .running)
+        controller.threadsChanged(listed.values.sorted { $0.id < $1.id })
+        backend.said["worker", default: []].append(Exchange(id: "worker-2", asker: .agent(threadID: "helper"), askedAt: asked, ask: "Done?", reply: finding, opensRun: "worker-2"))
+        backend.runs["worker", default: []].append(EndedRun(id: "worker-2", report: finding, startedAt: asked, endedAt: now))
+        listed["worker"] = makeThread("worker", run: 2)
+        controller.threadsChanged(listed.values.sorted { $0.id < $1.id })
+        await until(seconds: 2) { controller.readers.isEmpty && controller.judging.isEmpty }
+
+        let relays = backend.sent.filter { $0.mode == .forward && $0.prompt.text.hasPrefix("---\nThe Kitty Litter wrote this") }
+        XCTAssertEqual(relays.map(\.threadID), ["helper"])
+
+        let deliveredAt = now
+        listed["helper"] = makeThread("helper", run: 1, wordsFromYou: deliveredAt)
+        controller.threadsChanged(listed.values.sorted { $0.id < $1.id })
+        XCTAssertEqual(controller.rosterThreads(excluding: nil).map(\.id), ["yours"])
+
+        now = now.addingTimeInterval(5)
+        listed["helper"] = makeThread("helper", run: 2, status: .running, wordsFromYou: deliveredAt, runStarted: now)
+        controller.threadsChanged(listed.values.sorted { $0.id < $1.id })
+        XCTAssertEqual(controller.rosterThreads(excluding: nil).map(\.id), ["yours"])
+
+        let data = try JSONEncoder().encode(try XCTUnwrap(savedInbox))
+        let reloaded = try JSONDecoder().decode(Inbox.self, from: data)
+        XCTAssertTrue(reloaded.isAppWrite(to: "helper", at: deliveredAt))
+
+        now = now.addingTimeInterval(60)
+        controller.reply("Actually check option B too", toThread: "helper", echoID: "echo-1", behavior: .queue)
+        await settle(controller)
+        listed["helper"] = makeThread("helper", run: 3, wordsFromYou: now, runStarted: now)
+        controller.threadsChanged(listed.values.sorted { $0.id < $1.id })
+        XCTAssertEqual(Set(controller.rosterThreads(excluding: nil).map(\.id)), ["yours", "helper"])
+    }
 }
