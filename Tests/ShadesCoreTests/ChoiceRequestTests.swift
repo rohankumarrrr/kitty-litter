@@ -122,6 +122,38 @@ final class ChoiceRequestTests: XCTestCase {
                 "why": "Adding server to .mcp.json",
                 "options": [["label": "Add", "does": "Write config"], ["label": "Skip", "does": "Leave alone"]],
             ],
+            [
+                "choose": "How should we relax the screen-block?",
+                "why": "Blocked by sandbox and permissions.",
+                "options": [
+                    ["label": "Loosen sandbox", "does": "Set sandbox.enabled to false and failIfUnavailable to false."],
+                    ["label": "Keep rules", "does": "Leave current rules untouched."],
+                ],
+            ],
+            [
+                "choose": "Allow screen reads?",
+                "why": "Needs screen context to debug.",
+                "options": [
+                    ["label": "Turn on sees-screen", "does": "Enable sees-screen for this kitten."],
+                    ["label": "Keep off", "does": "Keep screen access off."],
+                ],
+            ],
+            [
+                "choose": "How should we unblock reads?",
+                "why": "Blocked by permissions.deny.",
+                "options": [
+                    ["label": "Drop deny rules", "does": "Remove ~/.t3/userdata/** from permissions.deny and disable thread-read-filter in PostToolUse."],
+                    ["label": "Keep deny rules", "does": "Work without reading those files."],
+                ],
+            ],
+            [
+                "choose": "Update kitten flags?",
+                "why": "Need fallback and attachments.",
+                "options": [
+                    ["label": "Enable flags", "does": "Turn on uses-fallback and takes-attached-files."],
+                    ["label": "Leave as is", "does": "Keep current flags."],
+                ],
+            ],
         ]
         for payload in attempts {
             guard case .failure(let problem)? = ChangeRequests.all(in: wrapped(encode(payload))).first else {

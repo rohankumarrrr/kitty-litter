@@ -160,8 +160,17 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         stream { [self] continuation in
             try await connect()
             let uploaded = try await upload(attachments)
-            continuation.yield(.started(threadID: threadID))
-            await send(text, attachments: uploaded, choice: nil, model: nil, title: "", to: threadID, steers: behavior == .steer, continuation: continuation)
+            await send(
+                text,
+                attachments: uploaded,
+                choice: nil,
+                model: nil,
+                title: "",
+                to: threadID,
+                steers: behavior == .steer,
+                continuation: continuation,
+                onDispatched: { continuation.yield(.started(threadID: threadID)) }
+            )
         }
     }
 
@@ -337,7 +346,8 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         title: String,
         to threadID: String,
         steers: Bool = false,
-        continuation: AsyncThrowingStream<AgentReplyEvent, Error>.Continuation
+        continuation: AsyncThrowingStream<AgentReplyEvent, Error>.Continuation,
+        onDispatched: (@Sendable () -> Void)? = nil
     ) async {
         let messageID = Self.newID()
         let message = T3Wire.DispatchMessage(
@@ -370,6 +380,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
                     throw T3Error.rejected(reason)
                 }
             }
+            onDispatched?()
         }
     }
 

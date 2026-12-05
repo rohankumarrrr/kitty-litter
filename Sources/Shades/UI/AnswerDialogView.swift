@@ -28,6 +28,8 @@ final class AnswerDialogView: QuietView, NSTextViewDelegate {
     let viewThreadButton: QuietButton?
     let sendButton: QuietButton
     let textView = AnswerDialogTextView()
+    private let bodyScroll = OverlayScrollView()
+    private let bodyContent = AnswerDialogBody()
     private let textScroll = OverlayScrollView()
     private(set) var choiceRows: [DecisionOptionRow] = []
     private let choiceDetailText: String?
@@ -123,6 +125,12 @@ final class AnswerDialogView: QuietView, NSTextViewDelegate {
             open?()
         }
 
+        bodyScroll.hasVerticalScroller = true
+        bodyScroll.hasHorizontalScroller = false
+        bodyScroll.drawsBackground = false
+        bodyScroll.documentView = bodyContent
+        card.addSubview(bodyScroll)
+
         card.addSubview(closeButton)
         card.addSubview(backButton)
         if let replyOwnWordsButton { card.addSubview(replyOwnWordsButton) }
@@ -142,6 +150,7 @@ final class AnswerDialogView: QuietView, NSTextViewDelegate {
         textView.onEscape = { [weak self] in self?.dismiss() }
         textView.onFocusChanged = { [weak self] focused in
             self?.card.isInputFocused = focused
+            self?.bodyContent.isInputFocused = focused
         }
         textView.placeholder = "Type your answer…"
 
@@ -149,7 +158,7 @@ final class AnswerDialogView: QuietView, NSTextViewDelegate {
         textScroll.hasHorizontalScroller = false
         textScroll.drawsBackground = false
         textScroll.documentView = textView
-        card.addSubview(textScroll)
+        bodyContent.addSubview(textScroll)
 
         rebuildPart()
         setAccessibilityElement(true)
@@ -222,7 +231,7 @@ final class AnswerDialogView: QuietView, NSTextViewDelegate {
                 )
                 row.onPick = { [weak self] in self?.toggleChoice(at: index) }
                 row.onDigitKey = { [weak self] digit in self?.pickNumberKey(digit) ?? false }
-                card.addSubview(row)
+                bodyContent.addSubview(row)
                 return row
             }
         } else if let part = currentPart {
@@ -238,7 +247,7 @@ final class AnswerDialogView: QuietView, NSTextViewDelegate {
                 )
                 row.onPick = { [weak self] in self?.toggleChoice(at: index) }
                 row.onDigitKey = { [weak self] digit in self?.pickNumberKey(digit) ?? false }
-                card.addSubview(row)
+                bodyContent.addSubview(row)
                 return row
             }
         }
@@ -391,11 +400,12 @@ final class AnswerDialogView: QuietView, NSTextViewDelegate {
         let innerWidth = width - pad * 2
 
         let headerHeight = max(Self.avatarBox, closeButton.frame.height)
+        let headerAreaHeight = pad + headerHeight + Opal.Space.small
         let titleWidth = max(innerWidth - closeButton.frame.width - Opal.Space.small, Opal.Space.section)
         let titleWords = TypeRole.title.words(promptText, MessagesInk.strong)
         let titleHeight = max(ceil(titleWords.boundingRect(with: NSSize(width: titleWidth, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin]).height), TypeRole.title.line)
 
-        var y = pad + headerHeight + Opal.Space.small
+        var y: CGFloat = 0
         let titleRect = NSRect(x: pad, y: y, width: innerWidth, height: titleHeight)
         y = titleRect.maxY
 
@@ -436,51 +446,68 @@ final class AnswerDialogView: QuietView, NSTextViewDelegate {
             textView.frame = NSRect(x: 0, y: 0, width: textScroll.contentSize.width, height: max(textScroll.contentSize.height, Self.inputHeight))
             y = inputRect.maxY
         }
+        let naturalBodyHeight = y
 
-        y += Opal.Space.large
-        var footerY = y
         let buttonHeight = sendButton.frame.height
         sendButton.sizeToFit()
+        if sendButton.frame.width > innerWidth {
+            sendButton.setFrameSize(NSSize(width: innerWidth, height: buttonHeight))
+        }
         backButton.sizeToFit()
         replyOwnWordsButton?.sizeToFit()
         ignoreButton?.sizeToFit()
         viewThreadButton?.sizeToFit()
         var leftX = pad
-        var leftButtons: [QuietButton] = []
-        if !backButton.isHidden { leftButtons.append(backButton) }
-        if let replyOwnWordsButton { leftButtons.append(replyOwnWordsButton) }
-        if let ignoreButton { leftButtons.append(ignoreButton) }
-        if let viewThreadButton { leftButtons.append(viewThreadButton) }
-        for button in leftButtons {
+        var leftRelY: CGFloat = 0
+        var leftButtons: [(button: QuietButton, x: CGFloat, relY: CGFloat)] = []
+        var candidates: [QuietButton] = []
+        if !backButton.isHidden { candidates.append(backButton) }
+        if let replyOwnWordsButton { candidates.append(replyOwnWordsButton) }
+        if let ignoreButton { candidates.append(ignoreButton) }
+        if let viewThreadButton { candidates.append(viewThreadButton) }
+        for button in candidates {
+            if button.frame.width > innerWidth {
+                button.setFrameSize(NSSize(width: innerWidth, height: button.frame.height))
+            }
             if leftX > pad && leftX + button.frame.width > width - pad {
                 leftX = pad
-                footerY += buttonHeight + Opal.Space.snug
+                leftRelY += buttonHeight + Opal.Space.snug
             }
-            button.frame.origin = NSPoint(x: leftX, y: footerY)
+            leftButtons.append((button, leftX, leftRelY))
             leftX += button.frame.width + Opal.Space.small
         }
         let sendX = max(pad, width - pad - sendButton.frame.width)
-        var sendRowY = footerY
+        var sendRelY = leftRelY
         if !leftButtons.isEmpty && leftX + Opal.Space.small > sendX {
-            sendRowY += buttonHeight + Opal.Space.snug
+            sendRelY += buttonHeight + Opal.Space.snug
         }
-        sendButton.frame.origin = NSPoint(x: sendX, y: sendRowY)
-        closeButton.frame.origin = NSPoint(x: width - Opal.Space.medium - closeButton.frame.width, y: Opal.Space.medium)
+        let footerTopGap = Opal.Space.large
+        let footerAreaHeight = footerTopGap + sendRelY + buttonHeight + pad
 
-        let totalHeight = min(sendRowY + buttonHeight + pad, floor(bounds.height * 0.85))
+        let maxCardHeight = min(bounds.height, max(floor(bounds.height * 0.85), headerAreaHeight + footerAreaHeight))
+        let totalHeight = min(headerAreaHeight + naturalBodyHeight + footerAreaHeight, maxCardHeight)
+        let bodyVisibleHeight = max(totalHeight - headerAreaHeight - footerAreaHeight, 0)
         card.frame = NSRect(x: ((bounds.width - width) / 2).rounded(), y: ((bounds.height - totalHeight) / 2).rounded(), width: width, height: totalHeight)
+
+        closeButton.frame.origin = NSPoint(x: width - Opal.Space.medium - closeButton.frame.width, y: Opal.Space.medium)
+        bodyScroll.frame = NSRect(x: 0, y: headerAreaHeight, width: width, height: bodyVisibleHeight)
+        bodyContent.frame = NSRect(x: 0, y: 0, width: width, height: max(naturalBodyHeight, bodyVisibleHeight))
+
+        let footerBaseY = headerAreaHeight + bodyVisibleHeight + footerTopGap
+        for item in leftButtons {
+            item.button.frame.origin = NSPoint(x: item.x, y: footerBaseY + item.relY)
+        }
+        sendButton.frame.origin = NSPoint(x: sendX, y: footerBaseY + sendRelY)
 
         let subtitle = askedAge.map { "\(kittenName) · asked \($0)" } ?? kittenName
         let progress = parts.count > 1 ? "Question \(partIndex + 1) of \(parts.count)" : nil
         let rawHint = currentPartTakesWords ? "⌘↵ to send" : progress
         let hintFits = rawHint.map { hint in
             let w = ceil(TypeRole.caption.words(hint, MessagesInk.soft).size().width)
-            let minLeft = sendRowY == footerY ? leftX : pad
+            let minLeft = sendRelY == leftRelY ? leftX : pad
             return sendButton.frame.minX - Opal.Space.medium - w >= minLeft
         } ?? false
-        card.configure(
-            subtitle: subtitle,
-            jacket: jacket,
+        bodyContent.configure(
             title: promptText,
             titleRect: titleRect,
             detailText: choiceDetailText,
@@ -488,7 +515,11 @@ final class AnswerDialogView: QuietView, NSTextViewDelegate {
             reviewText: choiceReviewText,
             reviewRect: reviewRect,
             choicesBoxRect: choicesBoxRect,
-            inputRect: inputRect,
+            inputRect: inputRect
+        )
+        card.configure(
+            subtitle: subtitle,
+            jacket: jacket,
             hintText: hintFits ? rawHint : nil,
             hintRightX: sendButton.frame.minX - Opal.Space.medium,
             hintMidY: sendButton.frame.midY
@@ -501,14 +532,9 @@ final class AnswerDialogView: QuietView, NSTextViewDelegate {
     }
 }
 
-final class AnswerDialogCard: QuietView {
-    private static let avatarBox = Opal.Space.roomy
-    private static let avatarSide = Opal.Space.large
-
+private final class AnswerDialogBody: QuietView {
     var isInputFocused = false { didSet { if isInputFocused != oldValue { needsDisplay = true } } }
 
-    private var subtitle = ""
-    private var jacket: UInt32?
     private var title = ""
     private var titleRect: NSRect = .zero
     private var detailText: String?
@@ -517,21 +543,8 @@ final class AnswerDialogCard: QuietView {
     private var reviewRect: NSRect = .zero
     private var choicesBoxRect: NSRect = .zero
     private var inputRect: NSRect = .zero
-    private var hintText: String?
-    private var hintRightX: CGFloat = 0
-    private var hintMidY: CGFloat = 0
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        Opal.Lift.dialog.raise(self)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
 
     func configure(
-        subtitle: String,
-        jacket: UInt32?,
         title: String,
         titleRect: NSRect,
         detailText: String? = nil,
@@ -539,13 +552,8 @@ final class AnswerDialogCard: QuietView {
         reviewText: String? = nil,
         reviewRect: NSRect = .zero,
         choicesBoxRect: NSRect,
-        inputRect: NSRect,
-        hintText: String?,
-        hintRightX: CGFloat,
-        hintMidY: CGFloat
+        inputRect: NSRect
     ) {
-        self.subtitle = subtitle
-        self.jacket = jacket
         self.title = title
         self.titleRect = titleRect
         self.detailText = detailText
@@ -554,24 +562,11 @@ final class AnswerDialogCard: QuietView {
         self.reviewRect = reviewRect
         self.choicesBoxRect = choicesBoxRect
         self.inputRect = inputRect
-        self.hintText = hintText
-        self.hintRightX = hintRightX
-        self.hintMidY = hintMidY
         needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        Opal.floating(bounds, .card)
         let pad = Opal.Space.roomy
-        let catInset = (Self.avatarBox - Self.avatarSide) / 2
-        let catRect = NSRect(x: pad + catInset, y: pad + catInset, width: Self.avatarSide, height: Self.avatarSide)
-        CatStamp.draw(CatPose(frame: .sit), jacket: jacket, in: catRect, on: self)
-
-        let subWords = TypeRole.caption.words(subtitle, MessagesInk.soft, cut: .byTruncatingTail)
-        let subX = pad + Self.avatarBox + Opal.Space.small
-        let subY = pad + ((Self.avatarBox - TypeRole.caption.line) / 2).rounded()
-        subWords.draw(in: NSRect(x: subX, y: subY, width: max(bounds.width - subX - Opal.Space.section, Opal.Space.section), height: TypeRole.caption.line))
-
         TypeRole.title.words(title, MessagesInk.strong).draw(with: titleRect, options: [.usesLineFragmentOrigin])
 
         if let detailText, !detailText.isEmpty, !detailRect.isEmpty {
@@ -591,6 +586,55 @@ final class AnswerDialogCard: QuietView {
         if !inputRect.isEmpty {
             Opal.field(in: inputRect, focused: isInputFocused)
         }
+    }
+}
+
+final class AnswerDialogCard: QuietView {
+    private static let avatarBox = Opal.Space.roomy
+    private static let avatarSide = Opal.Space.large
+
+    var isInputFocused = false { didSet { if isInputFocused != oldValue { needsDisplay = true } } }
+
+    private var subtitle = ""
+    private var jacket: UInt32?
+    private var hintText: String?
+    private var hintRightX: CGFloat = 0
+    private var hintMidY: CGFloat = 0
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        Opal.Lift.dialog.raise(self)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(
+        subtitle: String,
+        jacket: UInt32?,
+        hintText: String?,
+        hintRightX: CGFloat,
+        hintMidY: CGFloat
+    ) {
+        self.subtitle = subtitle
+        self.jacket = jacket
+        self.hintText = hintText
+        self.hintRightX = hintRightX
+        self.hintMidY = hintMidY
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        Opal.floating(bounds, .card)
+        let pad = Opal.Space.roomy
+        let catInset = (Self.avatarBox - Self.avatarSide) / 2
+        let catRect = NSRect(x: pad + catInset, y: pad + catInset, width: Self.avatarSide, height: Self.avatarSide)
+        CatStamp.draw(CatPose(frame: .sit), jacket: jacket, in: catRect, on: self)
+
+        let subWords = TypeRole.caption.words(subtitle, MessagesInk.soft, cut: .byTruncatingTail)
+        let subX = pad + Self.avatarBox + Opal.Space.small
+        let subY = pad + ((Self.avatarBox - TypeRole.caption.line) / 2).rounded()
+        subWords.draw(in: NSRect(x: subX, y: subY, width: max(bounds.width - subX - Opal.Space.section, Opal.Space.section), height: TypeRole.caption.line))
 
         if let hintText, !hintText.isEmpty {
             let hintWords = TypeRole.caption.words(hintText, MessagesInk.soft)

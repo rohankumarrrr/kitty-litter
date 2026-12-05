@@ -332,7 +332,13 @@ extension ChannelPane {
         }
         if let spokenTo, spokenTo.selection == selection { target = spokenTo.target }
         if composer.hasDraft, let typedFor = effectiveRestored ?? (keepingDraft ? composer.target : nil), let book, typedFor.isStill(in: book) {
-            target = typedFor
+            if case .thread(let targetThread, _, let report?) = target,
+               case .thread(let draftThread, _, _) = typedFor,
+               targetThread == draftThread,
+               replyingTo?.id == report {
+            } else {
+                target = typedFor
+            }
         }
         if !composer.hasDraft {
             held = nil

@@ -509,6 +509,15 @@ final class DecisionCardView: ChannelRowView {
         }
     }
 
+    override func layout() {
+        super.layout()
+        guard bounds.width > 0 else { return }
+        let needed = fit(width: bounds.width)
+        if abs(needed - bounds.height) > Opal.line {
+            onFoldChanged?()
+        }
+    }
+
     override func fit(width: CGFloat) -> CGFloat {
         let col = Self.column(in: width)
         let cardWidth = min(col.width, Self.scaledMaxWidth)
@@ -608,6 +617,10 @@ final class DecisionCardView: ChannelRowView {
             }
             if !submitButton.isHidden {
                 submitButton.sizeToFit()
+                let maxButtonWidth = max(innerWidth, Opal.Space.section)
+                if submitButton.frame.width > maxButtonWidth {
+                    submitButton.setFrameSize(NSSize(width: maxButtonWidth, height: submitButton.frame.height))
+                }
                 let submitX = max(innerLeft, maxRight - submitButton.frame.width)
                 if !secondaryButtons.isEmpty && leftX + Opal.Space.small > submitX {
                     rowY += buttonHeight + Opal.Space.snug

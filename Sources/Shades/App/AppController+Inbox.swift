@@ -202,23 +202,29 @@ extension AppController {
         }
         forwardTask = Task {
             var heardBack = false
+            var choiceCleared = false
             var noted: String?
+            @MainActor
+            func clearChoiceIfNeeded() {
+                guard isChoiceReply, !choiceCleared, let entryID else { return }
+                choiceCleared = true
+                inbox.remove(entryID, because: .replied, at: now())
+                keepInbox()
+                inboxChanged()
+            }
             do {
                 for try await event in backend.forward(threadID: threadID, text: text, attachments: [], behavior: behavior) {
                     if case .started = event {
                         noted = noteSentToServer(words, in: threadID, withScreen: false)
-                        if isChoiceReply, let entryID {
-                            inbox.remove(entryID, because: .replied, at: now())
-                            keepInbox()
-                            inboxChanged()
-                        }
+                        clearChoiceIfNeeded()
                         if messagesHome(ofThread: threadID) == nil { channels.delivered(echoID) }
                         continue
                     }
+                    clearChoiceIfNeeded()
                     heardBack = true
                 }
             } catch {
-                if heardBack { return }
+                if heardBack || choiceCleared { return }
                 didntSendToServer(noted)
                 if let entryID {
                     inbox.markReplied(entryID, at: nil)

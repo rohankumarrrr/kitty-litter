@@ -30,9 +30,16 @@ struct PhoneAsk: Decodable {
                     return (.startTopic(words, with: kitten, id: topic, files: attached), PhonePlace.key(.thread(topic, in: .channel(.of(kitten)))))
                 }
                 return (.send(words, to: target, shownIn: place.selection?.channelID, files: attached), nil)
-            case .thread(let id, _, _):
+            case .thread(let id, _, let report):
                 let home = book.home(ofThread: id) ?? .shades
-                return (.send(words, to: target, shownIn: home, alsoSent: also == true && place.alsoSendTo(in: book) != nil, files: attached), nil)
+                let opens: String? = if let report, key.hasPrefix("r:"),
+                    book.waiting.reports.contains(where: { $0.id == report && $0.choice != nil }),
+                    let opened = PhonePlace.opening(.thread(id, in: .channel(home)), in: book) {
+                    PhonePlace.key(opened)
+                } else {
+                    nil
+                }
+                return (.send(words, to: target, shownIn: home, alsoSent: also == true && place.alsoSendTo(in: book) != nil, files: attached), opens)
             case .newThread(let kitten):
                 let topic = newTopic()
                 return (.startTopic(words, with: kitten, id: topic, files: attached), PhonePlace.key(.thread(topic, in: .channel(.of(kitten)))))

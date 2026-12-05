@@ -78,17 +78,27 @@ extension AppController {
               let choice = entry.choice,
               choice.options.indices.contains(index)
         else { return }
-        inbox.remove(entry.id, because: .chosen, at: now())
-        keepInbox()
-        inboxChanged()
-        forwardTask = Task { await tellChoice(entry.threadID, choice, option: index) }
+        forwardTask = Task { await tellChoice(entry, choice, option: index) }
     }
 
-    private func tellChoice(_ threadID: String, _ choice: ChoiceRequest, option index: Int) async {
+    private func tellChoice(_ entry: InboxEntry, _ choice: ChoiceRequest, option index: Int) async {
+        var accepted = false
+        @MainActor
+        func finishAccepted() {
+            guard !accepted else { return }
+            accepted = true
+            inbox.remove(entry.id, because: .chosen, at: now())
+            keepInbox()
+            inboxChanged()
+        }
         do {
-            inbox.appWillWrite(to: threadID, at: now())
-            for try await _ in backend.forward(threadID: threadID, text: Prompts.choiceAnswered(choice, option: index), attachments: [], behavior: .queue) {}
+            inbox.appWillWrite(to: entry.threadID, at: now())
+            for try await _ in backend.forward(threadID: entry.threadID, text: Prompts.choiceAnswered(choice, option: index), attachments: [], behavior: .queue) {
+                finishAccepted()
+            }
+            finishAccepted()
         } catch {
+            if accepted { return }
             say(CatWords.problem(error, while: .agents))
         }
     }

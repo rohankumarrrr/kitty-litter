@@ -396,18 +396,22 @@ final class QuietButton: NSView, FocusUpdating {
             icon.draw(symbol, isLit ? MessagesInk.link : ink, in: rect)
             return
         }
-        let text = label
-        let textSize = text.size()
+        let leftPad = leadingSymbol != nil ? size.iconSidePad : size.sidePad
+        let rightPad = showsChevrons ? size.iconSidePad : size.sidePad
         let leading = leadingSymbol != nil ? icon.rawValue + size.gap : 0
         let trailing = showsChevrons ? size.gap + Self.chevronsWidth : 0
-        let contentWidth = leading + textSize.width + trailing
-        var x = ((rect.width - contentWidth) / 2).rounded()
+        let maxTextWidth = max(rect.width - leftPad - rightPad - leading - trailing, 0)
+        let text = size.role.words(flashed ?? title, ink, cut: .byTruncatingTail)
+        let textSize = text.size()
+        let drawnTextWidth = min(ceil(textSize.width), maxTextWidth)
+        let contentWidth = leading + drawnTextWidth + trailing
+        var x = max(leftPad, ((rect.width - contentWidth) / 2).rounded())
         if let leadingSymbol {
             icon.draw(leadingSymbol, isLit ? MessagesInk.link : ink, in: NSRect(x: x, y: (rect.height - icon.rawValue) / 2, width: icon.rawValue, height: icon.rawValue))
             x += icon.rawValue + size.gap
         }
-        text.draw(at: NSPoint(x: x, y: (rect.height - textSize.height) / 2))
-        x += textSize.width
+        text.draw(in: NSRect(x: x, y: (rect.height - textSize.height) / 2, width: drawnTextWidth, height: textSize.height))
+        x += drawnTextWidth
         if showsChevrons {
             Icon.tiny.draw("chevron.up.chevron.down", ink, in: NSRect(x: x + size.gap, y: 0, width: Self.chevronsWidth, height: rect.height))
         }

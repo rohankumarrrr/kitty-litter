@@ -362,10 +362,43 @@ extension AppController {
             guard let thread = latestThreads.first(where: { $0.id == id }) ?? channels.listed(id) else {
                 return channels.failed(echoID, because: CatWords.cantTakeFiles(title))
             }
+            let choiceEntry = report.flatMap { reportID in inbox.entries.first { $0.id == reportID && $0.threadID == id && $0.choice != nil } }
+            let own = inbox.entries.filter { $0.threadID == id && !$0.isStanding }
+            let entryID = choiceEntry?.id ?? (own.first { $0.id == report } ?? own.last(where: \.needsYou) ?? own.last)?.id
+            let isChoiceReply = choiceEntry != nil
+            if let entryID {
+                inbox.markReplied(entryID, at: now())
+                keepInbox()
+                inboxChanged()
+            }
             forward(words, to: thread, snapshot: snapshot, youPicked: true, behavior: behavior) { [weak self] in
+                if let self, let entryID {
+                    self.inbox.markReplied(entryID, at: nil)
+                    self.keepInbox()
+                    self.inboxChanged()
+                }
                 self?.channels.failed(echoID, because: CatWords.cantTakeFiles(title))
-            } unheard: { [weak self] in
-                self?.channels.failed(echoID, because: $0)
+            } unheard: { [weak self] problem in
+                if let self, let entryID {
+                    self.inbox.markReplied(entryID, at: nil)
+                    self.keepInbox()
+                    self.inboxChanged()
+                }
+                self?.channels.failed(echoID, because: problem)
+            } landed: { [weak self] landing in
+                guard let self, let entryID else { return }
+                switch landing {
+                case .reached, .reachedWithoutFile:
+                    if isChoiceReply {
+                        self.inbox.remove(entryID, because: .replied, at: self.now())
+                        self.keepInbox()
+                        self.inboxChanged()
+                    }
+                case .stopped:
+                    self.inbox.markReplied(entryID, at: nil)
+                    self.keepInbox()
+                    self.inboxChanged()
+                }
             }
         case .starting:
             break
