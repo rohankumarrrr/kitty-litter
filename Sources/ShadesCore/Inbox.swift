@@ -273,6 +273,10 @@ public struct Inbox: Codable, Equatable, Sendable {
         entries.contains { $0.threadID == threadID && $0.followsItsThread && $0.needsYou }
     }
 
+    public func needsYou(_ threadID: String) -> Bool {
+        entries.contains { $0.needsYou && $0.isAsked(by: threadID) }
+    }
+
     public func askedYou(_ threadID: String, since date: Date) -> Bool {
         entries.contains { $0.threadID == threadID && $0.followsItsThread && ($0.raisedAt ?? $0.at) >= date }
     }

@@ -38,14 +38,13 @@ enum RoutineBoard {
     static func groups(in book: ChannelBook, now: Date) -> [RoutineGroup] {
         let kittens = book.statuses.map(\.kitten)
         let owners = KittenBoard.Owners(kittens)
-        let byPath = folderMap(for: kittens)
 
         var grouped: [String: [RoutineEntry]] = [:]
         var other: [RoutineEntry] = []
 
         for task in book.schedules {
             let thread = task.threadID.flatMap { book.listed[$0] }
-            let owner = owner(of: task, thread: thread, kittens: kittens, owners: owners, byPath: byPath)
+            let owner = owner(of: task, thread: thread, owners: owners)
             let home: ChannelID? = if let threadID = task.threadID {
                 book.home(ofThread: threadID) ?? owner.map(ChannelID.of)
             } else {
@@ -210,28 +209,13 @@ enum RoutineBoard {
         return (.scheduled, parts.joined(separator: " · "))
     }
 
-    private static func folderMap(for kittens: [Kitten]) -> [String: Kitten] {
-        var map: [String: Kitten] = [:]
-        for kitten in kittens {
-            for path in [kitten.folder, kitten.project] where !path.isEmpty {
-                let key = FolderPath.standard(path)
-                if map[key] == nil { map[key] = kitten }
-            }
-        }
-        return map
-    }
-
     private static func owner(
         of task: ScheduledTask,
         thread: AgentThread?,
-        kittens: [Kitten],
-        owners: KittenBoard.Owners,
-        byPath: [String: Kitten]
+        owners: KittenBoard.Owners
     ) -> Kitten? {
         if let thread, let found = owners.of(thread) { return found }
-        if let byTitle = kittens.first(where: { task.title.hasPrefix("\($0.name):") }) { return byTitle }
-        if let path = task.projectPath, !path.isEmpty, let found = byPath[FolderPath.standard(path)] { return found }
-        return nil
+        return owners.of(title: task.title, projectPath: task.projectPath)
     }
 
     private static func sorted(_ entries: [RoutineEntry]) -> [RoutineEntry] {

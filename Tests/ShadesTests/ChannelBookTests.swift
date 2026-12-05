@@ -229,13 +229,19 @@ final class ChannelBookTests: XCTestCase {
         XCTAssertEqual(reading.channel(.of(steve))?.isCut, false)
     }
 
-    func testAThreadCarryingAnotherKittensNameCountsOnlyForThatKitten() {
-        var waiting = thread("t", project: "Steve", title: "Pepper: Work", status: .waitingForAnswer)
-        waiting.title = "Pepper: Work"
-        let built = book(threads: [waiting], transcripts: ["t": [exchange("e")]])
-        XCTAssertEqual(built.statuses.map(\.state), [.idle, .needsYou])
-        XCTAssertEqual(built.issues.map(\.threads.count), [0, 1])
-        XCTAssertEqual(built.threads["t"]?.home, .of(pepper))
+    func testAThreadCarryingAnotherKittensNameCountsOnlyForItsOwner() {
+        let inOwnFolder = thread("t", project: "Steve", title: "Pepper: Work", status: .waitingForAnswer)
+        let ownBuilt = book(threads: [inOwnFolder], transcripts: ["t": [exchange("e")]])
+        XCTAssertEqual(ownBuilt.statuses.map(\.state), [.needsYou, .idle])
+        XCTAssertEqual(ownBuilt.issues.map(\.threads.count), [1, 0])
+        XCTAssertEqual(ownBuilt.threads["t"]?.home, .of(steve))
+
+        let worker = Kitten(name: "Worker", role: "Apps", covers: "", folder: "/k/worker", project: "/code/app")
+        let inExternalProject = AgentThread(id: "ext", title: "Pepper: Work", projectTitle: "app", status: .waitingForAnswer, model: "m", updatedAt: at, projectPath: "/code/app")
+        let extBuilt = book(kittens: [worker, pepper], threads: [inExternalProject], transcripts: ["ext": [exchange("e")]])
+        XCTAssertEqual(extBuilt.statuses.map(\.state), [.idle, .needsYou])
+        XCTAssertEqual(extBuilt.issues.map(\.threads.count), [0, 1])
+        XCTAssertEqual(extBuilt.threads["ext"]?.home, .of(pepper))
     }
 
     func testASettledThreadThatNeedsYouIsAnIssue() {
@@ -295,9 +301,23 @@ final class ChannelBookTests: XCTestCase {
         XCTAssertEqual(ChannelRows.thread("t", in: book(threads: [self.thread("t")], transcripts: ["t": many])).prefix(3), [.message(thread.parent), .replies(thread.replyCount), .note(CatWords.olderReplies)])
     }
 
-    func testANameOnTheTitleBeatsTheProject() {
-        let titled = thread("t", project: "Pepper", title: "Steve: Fix the site")
-        XCTAssertEqual(KittenBoard.owner(of: titled, among: [pepper, steve]), steve)
+    func testOwnFolderBeatsATitlePrefixWhileATitlePrefixBeatsAnExternalProject() {
+        let worker = Kitten(name: "Worker", role: "Apps", covers: "", folder: "/k/worker", project: "/code/app")
+        let inOwnFolder = thread("t", project: "Pepper", title: "Steve: Fix the site")
+        XCTAssertEqual(KittenBoard.owner(of: inOwnFolder, among: [pepper, steve]), pepper)
+        XCTAssertTrue(KittenBoard.belongs(inOwnFolder, to: pepper))
+        XCTAssertTrue(KittenBoard.belongs(inOwnFolder, to: steve))
+
+        let inExternalProject = AgentThread(id: "ext", title: "Steve: Fix the site", projectTitle: "app", status: .completed, model: "m", updatedAt: at, projectPath: "/code/app")
+        XCTAssertEqual(KittenBoard.owner(of: inExternalProject, among: [worker, steve]), steve)
+        XCTAssertTrue(KittenBoard.belongs(inExternalProject, to: worker))
+        XCTAssertTrue(KittenBoard.belongs(inExternalProject, to: steve))
+
+        let plainInExternalProject = AgentThread(id: "ext-plain", title: "Fix the site", projectTitle: "app", status: .completed, model: "m", updatedAt: at, projectPath: "/code/app")
+        XCTAssertEqual(KittenBoard.owner(of: plainInExternalProject, among: [worker, steve]), worker)
+
+        let inOtherRepo = thread("other", project: "site", title: "Steve: Fix the site")
+        XCTAssertEqual(KittenBoard.owner(of: inOtherRepo, among: [pepper, steve]), steve)
         XCTAssertEqual(KittenBoard.owner(of: thread("t", project: "Pepper"), among: [pepper, steve]), pepper)
         XCTAssertNil(KittenBoard.owner(of: thread("t", project: "site"), among: [pepper, steve]))
     }
