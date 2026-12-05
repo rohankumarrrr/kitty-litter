@@ -809,7 +809,7 @@ final class ChannelsWindowTests: XCTestCase {
         XCTAssertFalse(view.threadPane.isHidden)
         XCTAssertTrue(view.kittenPage.isHidden, "opening a thread fills the inset page")
         XCTAssertTrue(view.pane.isHidden)
-        XCTAssertEqual(header(in: view.threadPane), "Steve, Work · Steve · Done")
+        XCTAssertEqual(header(in: view.threadPane), "Steve, Work · Done")
         XCTAssertTrue(view.kittensPanel.threadRow(for: "t")?.isSelected == true, "its thread row is selected")
         guard case .message(let first) = view.threadPane.shown.first else { return XCTFail("\(view.threadPane.shown)") }
         XCTAssertEqual(first.id, "e0:ask")

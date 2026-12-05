@@ -58,7 +58,9 @@ extension ChannelPane {
     }
 
     func attach() {
-        let near = scroll.contentView.bounds.insetBy(dx: 0, dy: -Self.overscan)
+        let visible = scroll.contentView.bounds
+        lastAttachedOffset = visible.minY
+        let near = visible.insetBy(dx: 0, dy: -Self.overscan)
         if let intro {
             let wanted = introFrame.intersects(near)
             if wanted, intro.superview !== document {
@@ -68,27 +70,101 @@ extension ChannelPane {
                 intro.removeFromSuperview()
             }
         }
-        let typing = (window?.firstResponder as? NSView).flatMap { responder in views.first { responder.isDescendant(of: $0) } }
-        for (view, frame) in zip(views, frames) {
-            let wanted = frame.intersects(near) || view === typing
-            if wanted, view.superview !== document {
-                view.frame = frame
-                document.addSubview(view)
-            } else if !wanted, view.superview === document {
-                view.removeFromSuperview()
+        let count = min(views.count, frames.count)
+        let targetRange = visibleRowRange(in: near, count: count)
+        let responder = window?.firstResponder as? NSView
+        let typing: ChannelRowView?
+        if let responder, responder.isDescendant(of: document) {
+            typing = (attachedTyping.flatMap { responder.isDescendant(of: $0) ? $0 : nil })
+                ?? views[targetRange].first { responder.isDescendant(of: $0) }
+                ?? views.first { responder.isDescendant(of: $0) }
+        } else {
+            typing = nil
+        }
+
+        if attachedRange.isEmpty {
+            for index in 0..<count {
+                let view = views[index]
+                let wanted = targetRange.contains(index) || view === typing
+                if wanted, view.superview !== document {
+                    view.frame = frames[index]
+                    document.addSubview(view)
+                } else if !wanted, view.superview === document {
+                    view.removeFromSuperview()
+                }
+            }
+        } else {
+            let oldLow = max(0, min(attachedRange.lowerBound, count))
+            let oldHigh = max(oldLow, min(attachedRange.upperBound, count))
+            if oldLow < targetRange.lowerBound {
+                for index in oldLow..<min(oldHigh, targetRange.lowerBound) {
+                    let view = views[index]
+                    if view !== typing, view.superview === document { view.removeFromSuperview() }
+                }
+            }
+            if targetRange.upperBound < oldHigh {
+                for index in max(oldLow, targetRange.upperBound)..<oldHigh {
+                    let view = views[index]
+                    if view !== typing, view.superview === document { view.removeFromSuperview() }
+                }
+            }
+            if let oldTyping = attachedTyping, oldTyping !== typing, oldTyping.superview === document,
+               let idx = views.firstIndex(where: { $0 === oldTyping }), !targetRange.contains(idx) {
+                oldTyping.removeFromSuperview()
+            }
+            for index in targetRange {
+                let view = views[index]
+                if view.superview !== document {
+                    view.frame = frames[index]
+                    document.addSubview(view)
+                }
+            }
+            if let typing, typing.superview !== document, let idx = views.firstIndex(where: { $0 === typing }) {
+                typing.frame = frames[idx]
+                document.addSubview(typing)
             }
         }
+        attachedRange = targetRange
+        attachedTyping = typing
+    }
+
+    private func visibleRowRange(in near: NSRect, count: Int) -> Range<Int> {
+        guard count > 0 else { return 0..<0 }
+        var low = 0
+        var high = count
+        while low < high {
+            let mid = (low + high) / 2
+            if frames[mid].maxY <= near.minY {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        let start = low
+        low = start
+        high = count
+        while low < high {
+            let mid = (low + high) / 2
+            if frames[mid].minY < near.maxY {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        return start..<low
     }
 
     func pageIfNeeded() {
         guard !isPaging, book != nil else { return }
         isPaging = true
+        var paged = false
         while first > 0, scroll.contentView.bounds.minY < scroll.contentSize.height {
+            paged = true
             let anchors = inSight
             layOutPageAbove(scroll.contentView.bounds.minY > 0 ? Self.pageWhileScrolling : Self.page)
             keep(anchors)
         }
-        attach()
+        if paged { attach() }
         isPaging = false
         if !isShowing, first == 0, views.first is OlderRowView, views.first?.superview === document { loadOlder() }
     }
@@ -102,6 +178,7 @@ extension ChannelPane {
         guard let book else { return }
         let start = max(first - rows, 0)
         views = items[start..<first].map { view(for: $0, in: book, among: items) } + views
+        attachedRange = 0..<0
         first = start
         updateConversationRows(in: book)
         updateIntro(in: book)

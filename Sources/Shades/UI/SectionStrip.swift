@@ -31,10 +31,19 @@ enum AppSection: String, CaseIterable, Equatable {
 }
 
 final class SectionStrip: QuietView {
-    static let width = Opal.Space.section + Opal.Space.small
+    static var width: CGFloat {
+        let extra: CGFloat = switch MessagesInk.textSize {
+        case .larger: Opal.Space.large
+        case .large: Opal.Space.small
+        default: 0
+        }
+        return Opal.Space.section + Opal.Space.small + extra
+    }
     static let topClearance = Opal.Space.block + Opal.Space.tight
     static let headHeight = Opal.Space.section
-    private static let itemHeight = Opal.Space.section + Opal.Space.medium
+    private static var itemHeight: CGFloat {
+        Opal.Space.tight + StripSectionButton.tileSide + Opal.Space.hair + TypeRole.section.line + Opal.Space.tight
+    }
     private static let itemGap = Opal.Space.tight
     private static let footButtonSide = Opal.Space.block + Opal.Space.tight
     private static let accountMinWidth = Opal.Space.section * 5 + Opal.Space.large
@@ -161,6 +170,7 @@ final class SectionStrip: QuietView {
         customButtons.values.forEach { $0.needsDisplay = true }
         headButton.needsDisplay = true
         accountButton.needsDisplay = true
+        needsLayout = true
         needsDisplay = true
     }
 
@@ -386,7 +396,7 @@ final class StripHeadButton: SettingsControl {
 }
 
 final class StripSectionButton: SettingsControl {
-    private static let tileSide = Opal.Space.block + Opal.Space.tight
+    static let tileSide = Opal.Space.block + Opal.Space.tight
 
     let title: String
     let symbol: String

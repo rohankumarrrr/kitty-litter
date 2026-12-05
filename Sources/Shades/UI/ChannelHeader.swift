@@ -95,7 +95,7 @@ final class ChannelHeader: QuietView {
     static func words(forThread id: String, in book: ChannelBook) -> (title: String, subtitle: String?) {
         let home = book.home(ofThread: id).map(book.name) ?? ""
         let name = book.title(ofThread: id)
-        let details = book.talks.contains(id) ? nil : book.listed[id].map(CatWords.threadDetails)
+        let details = book.talks.contains(id) ? nil : book.listed[id].map { CatWords.threadDetails($0, hidingProject: home) }
         let about = [name.isEmpty ? CatWords.newThread : name, details].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         return (CatWords.threadTitle, [home, about].filter { !$0.isEmpty }.joined(separator: "  ·  "))
     }
@@ -103,7 +103,7 @@ final class ChannelHeader: QuietView {
     static func macWords(forThread id: String, in book: ChannelBook) -> (title: String, subtitle: String?) {
         let home = book.home(ofThread: id).map(book.name) ?? ""
         let name = book.title(ofThread: id)
-        let details = book.talks.contains(id) ? nil : book.listed[id].map(CatWords.threadDetails)
+        let details = book.talks.contains(id) ? nil : book.listed[id].map { CatWords.threadDetails($0, hidingProject: home) }
         let about = [name.isEmpty ? CatWords.newThread : name, details].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         if home.isEmpty {
             return (about.isEmpty ? CatWords.threadTitle : about, nil)

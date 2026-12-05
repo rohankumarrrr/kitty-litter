@@ -89,6 +89,7 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
     var isResizing = false {
         didSet {
             guard isResizing != oldValue else { return }
+            headerView.drawsQuickly = isResizing
             for row in inProgressRows { row.drawsQuickly = isResizing }
             for row in recentRows { row.drawsQuickly = isResizing }
             if isResizing {
@@ -679,11 +680,11 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
         layoutDocument()
     }
 
-    private func layoutDocument(forceMeasure: Bool = false) {
+    private func layoutDocument(forceMeasure: Bool = false, knownComposerHeight: CGFloat? = nil) {
         let width = bounds.width
         let column = PageShell.column(in: width)
         let pad = Opal.Space.large
-        let composerHeight = composer.target != nil ? composer.height : 0
+        let composerHeight = knownComposerHeight ?? (composer.target != nil ? composer.height : 0)
 
         if !forceMeasure,
            abs(column.width - lastColumnWidth) < 0.5,
@@ -831,7 +832,7 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
             || sectionFrames.count != sectionViews.count
             || abs(targetComposerHeight - lastComposerHeight) >= 0.5
         {
-            layoutDocument()
+            layoutDocument(knownComposerHeight: targetComposerHeight)
         } else {
             let totalHeight = max(lastContentHeight + PageShell.bottomPadding, shell.bounds.height)
             let docFrame = NSRect(x: 0, y: 0, width: bounds.width, height: totalHeight)
@@ -855,6 +856,9 @@ final class KittenPageHeader: QuietView {
     private var buttons: [QuietButton] = []
     private(set) var notificationsButton: QuietButton?
     private var cachedSubtitleHeight: (width: CGFloat, textSize: TextSize, height: CGFloat)?
+    var drawsQuickly = false {
+        didSet { if drawsQuickly != oldValue { needsDisplay = true } }
+    }
 
     func configure(
         title: String,
@@ -918,7 +922,7 @@ final class KittenPageHeader: QuietView {
     private func subtitleHeight(width: CGFloat) -> CGFloat {
         guard !subtitle.isEmpty, width > 0 else { return 0 }
         let size = MessagesInk.textSize
-        if let cached = cachedSubtitleHeight, abs(cached.width - width) < 0.5, cached.textSize == size {
+        if let cached = cachedSubtitleHeight, cached.textSize == size, (drawsQuickly || abs(cached.width - width) < 0.5) {
             return cached.height
         }
         let attributed = TypeRole.body.words(subtitle, MessagesInk.soft)

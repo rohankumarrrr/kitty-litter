@@ -40,7 +40,7 @@ enum PageCards {
           color: var(--white); background: var(--primary); font-size: calc(13em / 14); font-weight: 600;
           transition: transform var(--time-press) var(--ease); }
         .capsule::after { content: ''; position: absolute; inset: -6px 0; }
-        .capsule:active { opacity: .8; transform: scale(.97); }
+        .capsule:not(:disabled):active { opacity: .8; transform: scale(.97); }
         .capsule:disabled { opacity: .4; }
 
         .card.activity-row { display: flex; align-items: flex-start; gap: var(--space-3); background: var(--page);
@@ -73,12 +73,12 @@ enum PageCards {
         .card .extra button.session { flex-basis: 100%; }
         .buttons button { color: var(--body); background: var(--control); border-radius: var(--corner-tight); padding: 0 14px;
           font-size: calc(14em / 17); line-height: calc(20 / 14); font-weight: 500; transition: transform var(--time-press) var(--ease); }
-        .buttons button:active { background: var(--control-hover); transform: scale(.98); }
+        .buttons button:not(:disabled):active { background: var(--control-hover); transform: scale(.98); }
         .buttons button.picked { color: var(--white); background: var(--selected); box-shadow: inset 0 0 0 1.5px var(--violet); }
         .buttons button.go, .buttons a.go, #pairform button { color: var(--white); background: var(--primary); box-shadow: none;
           border-radius: var(--corner-tight); padding: 0 16px; font-size: calc(14em / 17); font-weight: 600;
           transition: transform var(--time-press) var(--ease); }
-        .buttons button.go:active, .buttons a.go:active, #pairform button:active { opacity: .8; transform: scale(.98); }
+        .buttons button.go:not(:disabled):active, .buttons a.go:active, #pairform button:not(:disabled):active { opacity: .8; transform: scale(.98); }
         .buttons button:disabled { opacity: .5; }
         .card input[type="text"], .card input:not([type]), #pairform input { width: 100%; font: inherit; font-size: max(16px, 1em); color: var(--white); caret-color: var(--lilac);
           background: var(--raised); border: 1px solid var(--field-edge); border-radius: 12px; padding: 8px 12px; min-height: 44px; margin-top: 8px; }

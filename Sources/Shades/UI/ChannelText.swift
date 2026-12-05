@@ -357,7 +357,8 @@ final class ChannelTextBlock {
     @MainActor
     func show(in superview: NSView) {
         if view.superview !== superview { superview.addSubview(view, positioned: .below, relativeTo: nil) }
-        view.frame = NSRect(x: origin.x, y: origin.y, width: right, height: height)
+        let nextFrame = NSRect(x: origin.x, y: origin.y, width: right, height: height)
+        if view.frame != nextFrame { view.frame = nextFrame }
         guard isAtWork else { return }
         let shimmer = shimmer ?? Shimmer(on: view)
         shimmer.isOn = true
@@ -373,6 +374,7 @@ final class ChannelTextBlock {
     func restyle(_ text: NSAttributedString) {
         storage.setAttributedString(text)
         fitted = nil
+        textView?.invalidateLinkCache()
         textView?.selectedTextAttributes = Self.selection(on: wordsColor)
     }
 
@@ -455,9 +457,18 @@ final class ChannelTextView: NSTextView {
 
     private var hoveredLinkRange: NSRange?
     private var linkTracking: NSTrackingArea?
+    private var cachedHasPlainLink: Bool?
+
+    func invalidateLinkCache() {
+        cachedHasPlainLink = nil
+    }
 
     private var hasPlainLink: Bool {
-        guard let storage = textStorage, storage.length > 0 else { return false }
+        if let cachedHasPlainLink { return cachedHasPlainLink }
+        guard let storage = textStorage, storage.length > 0 else {
+            cachedHasPlainLink = false
+            return false
+        }
         var found = false
         storage.enumerateAttribute(.link, in: NSRange(location: 0, length: storage.length)) { value, range, stop in
             if value != nil, storage.attribute(.channelChip, at: range.location, effectiveRange: nil) == nil {
@@ -465,6 +476,7 @@ final class ChannelTextView: NSTextView {
                 stop.pointee = true
             }
         }
+        cachedHasPlainLink = found
         return found
     }
 

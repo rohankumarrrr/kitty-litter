@@ -612,15 +612,20 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
     private var maxTextHeight: CGFloat { ceil(Self.baseMaxTextHeight * Self.textScale) }
 
     private var textHeight: CGFloat {
+        if textView.string.isEmpty { return minTextHeight }
         guard let manager = textView.layoutManager, let container = textView.textContainer else { return minTextHeight }
         manager.ensureLayout(for: container)
         let used = ceil(manager.usedRect(for: container).height)
         return min(max(minTextHeight, used), maxTextHeight)
     }
 
-    private var cardHeight: CGFloat {
+    private func cardHeight(for textH: CGFloat) -> CGFloat {
         let strip = attachmentStrip.tiles.isEmpty ? 0 : attachmentStrip.preferredHeight + Opal.Space.small
-        return Self.cardPad + strip + textHeight + Self.controlsGap + Self.controlsHeight + Self.cardPad
+        return Self.cardPad + strip + textH + Self.controlsGap + Self.controlsHeight + Self.cardPad
+    }
+
+    private var cardHeight: CGFloat {
+        cardHeight(for: textHeight)
     }
 
     var height: CGFloat {
@@ -680,22 +685,26 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
             y += visibleHeight
         }
 
-        let cardRect = NSRect(x: col.x, y: y, width: col.width, height: cardHeight)
-        surface.frame = cardRect
+        let textH = textHeight
+        let cardRect = NSRect(x: col.x, y: y, width: col.width, height: cardHeight(for: textH))
+        if surface.frame != cardRect { surface.frame = cardRect }
 
         let innerX = cardRect.minX + Self.cardPad
         let innerWidth = max(cardRect.width - Self.cardPad * 2, 0)
         var innerY = cardRect.minY + Self.cardPad
 
         if !attachmentStrip.tiles.isEmpty {
-            attachmentStrip.frame = NSRect(x: innerX, y: innerY, width: innerWidth, height: attachmentStrip.preferredHeight)
+            let stripRect = NSRect(x: innerX, y: innerY, width: innerWidth, height: attachmentStrip.preferredHeight)
+            if attachmentStrip.frame != stripRect { attachmentStrip.frame = stripRect }
             innerY += attachmentStrip.preferredHeight + Opal.Space.small
         }
 
-        let textH = textHeight
-        scroll.frame = NSRect(x: innerX, y: innerY, width: innerWidth, height: textH)
-        textView.minSize = NSSize(width: innerWidth, height: 0)
-        textView.maxSize = NSSize(width: innerWidth, height: .greatestFiniteMagnitude)
+        let scrollRect = NSRect(x: innerX, y: innerY, width: innerWidth, height: textH)
+        if scroll.frame != scrollRect { scroll.frame = scrollRect }
+        let nextMin = NSSize(width: innerWidth, height: 0)
+        if textView.minSize != nextMin { textView.minSize = nextMin }
+        let nextMax = NSSize(width: innerWidth, height: .greatestFiniteMagnitude)
+        if textView.maxSize != nextMax { textView.maxSize = nextMax }
         if abs(textView.frame.width - innerWidth) > Opal.line {
             textView.setFrameSize(NSSize(width: innerWidth, height: max(textView.frame.height, textH)))
         }
@@ -703,10 +712,13 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
         let controlsY = scroll.frame.maxY + Self.controlsGap
         let side = Self.controlsHeight
         if !attachButton.isHidden {
-            attachButton.frame = NSRect(x: innerX, y: controlsY, width: side, height: side)
+            let attachRect = NSRect(x: innerX, y: controlsY, width: side, height: side)
+            if attachButton.frame != attachRect { attachButton.frame = attachRect }
         }
-        actionButton.frame = NSRect(x: cardRect.maxX - Self.cardPad - side, y: controlsY, width: side, height: side)
-        mic.frame = NSRect(x: actionButton.frame.minX - Opal.Space.tight - side, y: controlsY, width: side, height: side)
+        let actionRect = NSRect(x: cardRect.maxX - Self.cardPad - side, y: controlsY, width: side, height: side)
+        if actionButton.frame != actionRect { actionButton.frame = actionRect }
+        let micRect = NSRect(x: actionButton.frame.minX - Opal.Space.tight - side, y: controlsY, width: side, height: side)
+        if mic.frame != micRect { mic.frame = micRect }
 
         if !alsoSend.isHidden {
             alsoSend.sizeToFit()

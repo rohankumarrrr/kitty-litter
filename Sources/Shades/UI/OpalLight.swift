@@ -28,8 +28,12 @@ extension Opal {
         drawCard(in: rect, light: light, shape: shape)
     }
 
-    static func quickCard(in rect: NSRect, corner: Corner = .card) {
-        let shape = NSBezierPath(rect, corner)
+    static func card(in rect: NSRect, light: Light, cacheKey: String, draw: (NSRect) -> Void) {
+        kept(cacheKey, in: rect, light: light, draw: draw)
+    }
+
+    static func quickCard(in rect: NSRect, corner: Corner = .card, shape: NSBezierPath? = nil) {
+        let shape = shape ?? NSBezierPath(rect, corner)
         NSGraphicsContext.saveGraphicsState()
         shape.addClip()
         vertical(cardGlass, in: rect)

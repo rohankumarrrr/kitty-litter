@@ -281,11 +281,15 @@ enum PagePlaces {
           return [...speakers].some((who) => who !== next.cat);
         }
 
-        function clearMotion(node, className) {
-          node.addEventListener('animationend', () => {
+        function clearMotion(node, className, maxMs = 480) {
+          let timer = 0;
+          const finish = () => {
+            if (timer) { clearTimeout(timer); timer = 0; }
             node.classList.remove(className);
             node.style.removeProperty('--delay');
-          }, { once: true });
+          };
+          node.addEventListener('animationend', finish, { once: true });
+          if (typeof requestAnimationFrame === 'function') timer = setTimeout(finish, maxMs);
         }
 
         function show(next, cached = false) {
@@ -445,18 +449,19 @@ enum PagePlaces {
             const known = knownBefore || new Set();
             for (const item of next.rows) if (item.id) known.add(item.id);
             seenIds.set(key, known);
-            if (!still()) {
+            if (!still() && document.visibilityState !== 'hidden') {
               if (fresh && !cached) {
                 const opening = nodes.slice(-8);
                 opening.forEach((node, index) => {
-                  node.style.setProperty('--delay', (index * 30) + 'ms');
+                  const delay = index * 30;
+                  node.style.setProperty('--delay', delay + 'ms');
                   node.classList.add('opening');
-                  clearMotion(node, 'opening');
+                  clearMotion(node, 'opening', delay + 400);
                 });
               } else if (freshNodes.length) {
                 for (const node of freshNodes) {
                   node.classList.add('new-here');
-                  clearMotion(node, 'new-here');
+                  clearMotion(node, 'new-here', 360);
                 }
               }
             }

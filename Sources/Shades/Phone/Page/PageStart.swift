@@ -14,10 +14,11 @@ enum PageStart {
           :root { font: -apple-system-body; line-height: 1.35; }
         }
         * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-        html { background: var(--page); color: var(--body); }
+        html { background: var(--page); color: var(--body); scroll-padding-top: calc(env(safe-area-inset-top, 0px) + var(--bar) + 16px); }
         html.keyboard { --foot: 0px; }
         body { margin: 0; min-height: 100dvh; display: flex; flex-direction: column; font-size: var(--size, 100%); }
         button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; min-width: 44px; min-height: 44px; }
+        button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible, [role="link"]:focus-visible { outline: 2px solid var(--violet); outline-offset: 2px; }
         button, #bar, #tabs { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
         [hidden] { display: none !important; }
         .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -33,6 +34,13 @@ enum PageStart {
           :root { --time-press: 0ms; --time-bar: 0ms; --time-page: 0ms; }
           ::view-transition-old(root), ::view-transition-new(root), .new-here, .opening, #jumpnew:not([hidden]), #voicedot, #voicelabel { animation: none !important; }
           .swipe > .front, .swipe .act, .sheet[open], dialog::backdrop, #voicebars i { transition: none !important; }
+        }
+        @media (prefers-reduced-transparency: reduce) {
+          #top.chat::before { -webkit-backdrop-filter: none; backdrop-filter: none; }
+          #top.chat::after { background: var(--page); }
+          #top.chat #back, #top.chat #actions .icon, #pill, #tabs, .sheet[open], #jumpnew {
+            -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--raised);
+          }
         }
         """
 

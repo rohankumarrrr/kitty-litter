@@ -7,8 +7,9 @@ class BalloonView: NSView {
     }
 
     var look = Look.floating { didSet { if look != oldValue { needsDisplay = true } } }
-    var tailX: CGFloat? { didSet { needsDisplay = true } }
-    var tailOnTop = false { didSet { needsDisplay = true } }
+    var tailX: CGFloat? { didSet { if tailX != oldValue { needsDisplay = true } } }
+    var tailOnTop = false { didSet { if tailOnTop != oldValue { needsDisplay = true } } }
+    var cachesCard = true { didSet { if cachesCard != oldValue { needsDisplay = true } } }
 
     private static let step: CGFloat = 4
 
@@ -21,13 +22,25 @@ class BalloonView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         switch look {
-        case .floating: Opal.floating(outline())
-        case .card(let light): Opal.card(in: body, light: light, shape: outline())
+        case .floating:
+            Opal.floating(outline(in: body))
+        case .card(let light):
+            if cachesCard {
+                let tailTag = tailX.map { String(Int($0.rounded())) } ?? "none"
+                Opal.card(in: bounds, light: light, cacheKey: "balloon \(tailTag) \(tailOnTop)") { rect in
+                    var bodyRect = rect
+                    bodyRect.size.height -= BubbleLayout.tailHeight
+                    if !tailOnTop { bodyRect.origin.y += BubbleLayout.tailHeight }
+                    bodyRect = bodyRect.insetBy(dx: Opal.line / 2, dy: Opal.line / 2)
+                    Opal.drawCard(in: bodyRect, light: light, shape: outline(in: bodyRect))
+                }
+            } else {
+                Opal.quickCard(in: body, shape: outline(in: body))
+            }
         }
     }
 
-    private func outline() -> NSBezierPath {
-        let rect = body
+    private func outline(in rect: NSRect) -> NSBezierPath {
         let r = Opal.Corner.card.rawValue
         let step = Self.step
         let path = NSBezierPath()

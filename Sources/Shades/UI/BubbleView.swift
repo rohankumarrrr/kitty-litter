@@ -105,6 +105,7 @@ final class BubbleView: BalloonView {
         }
         let rebuild = !sameKind || self.content?.buttonKey != content.buttonKey || opensHere != content.threadID.map(opensInMessages)
         self.content = content
+        cachesCard = !content.isStreaming
 
         let words = content.words
         let body = words.body
@@ -122,10 +123,16 @@ final class BubbleView: BalloonView {
 
         let role = content.bodyRole
         if renderedText != body || renderedRole != role || renderedSoft != words.isSoft {
+            let color = words.isSoft ? MessagesInk.soft : MessagesInk.text
+            if renderedRole == role, renderedSoft == words.isSoft, !renderedText.isEmpty, body.hasPrefix(renderedText) {
+                let delta = String(body.dropFirst(renderedText.count))
+                textView.textStorage?.append(role.words(delta, color))
+            } else {
+                textView.textStorage?.setAttributedString(role.words(body, color))
+            }
             renderedText = body
             renderedRole = role
             renderedSoft = words.isSoft
-            textView.textStorage?.setAttributedString(role.words(body, words.isSoft ? MessagesInk.soft : MessagesInk.text))
         }
         textView.isSelectable = content.hasSelectableText
         let size = layout(limitHeight: limitHeight, code: code, role: role)
@@ -163,23 +170,26 @@ final class BubbleView: BalloonView {
         let buttonsWidth = buttons.reduce(0) { $0 + $1.frame.width } + CGFloat(max(0, buttons.count - 1)) * Self.buttonGap + groupGap
         let inner = Self.maxWidth - inset.left - inset.right
 
-        // Outside the repo: once NSLayoutManager has laid the same words out before, its usedRect comes back as wide as its container.
-        let natural = ceil(textView.attributedString().boundingRect(
-            with: NSSize(width: inner - codeRoom - dotRoom, height: .greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading]
-        ).width) + codeRoom + dotRoom
-        var extras: CGFloat = 0
-        if !caption.isHidden || !waitingBadge.isHidden || !counter.isHidden {
-            var headerWidth: CGFloat = 0
-            if !caption.isHidden { headerWidth += ceil(caption.intrinsicContentSize.width) }
-            if !waitingBadge.isHidden { headerWidth += (headerWidth > 0 ? Opal.Space.small : 0) + waitingBadge.frame.width }
-            if !counter.isHidden { headerWidth += (headerWidth > 0 ? Opal.Space.snug : 0) + ceil(counter.intrinsicContentSize.width) }
-            extras = max(extras, headerWidth)
+        let innerWidth: CGFloat
+        if content.fixedWidth || grownWidth >= inner {
+            innerWidth = inner
+        } else {
+            // Outside the repo: once NSLayoutManager has laid the same words out before, its usedRect comes back as wide as its container.
+            let natural = ceil(textView.attributedString().boundingRect(
+                with: NSSize(width: inner - codeRoom - dotRoom, height: .greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading]
+            ).width) + codeRoom + dotRoom
+            var extras: CGFloat = 0
+            if !caption.isHidden || !waitingBadge.isHidden || !counter.isHidden {
+                var headerWidth: CGFloat = 0
+                if !caption.isHidden { headerWidth += ceil(caption.intrinsicContentSize.width) }
+                if !waitingBadge.isHidden { headerWidth += (headerWidth > 0 ? Opal.Space.small : 0) + waitingBadge.frame.width }
+                if !counter.isHidden { headerWidth += (headerWidth > 0 ? Opal.Space.snug : 0) + ceil(counter.intrinsicContentSize.width) }
+                extras = max(extras, headerWidth)
+            }
+            if !heading.isHidden { extras = max(extras, ceil(heading.attributedStringValue.size().width)) }
+            innerWidth = max(min(inner, max(natural + 1, buttonsWidth, extras, Self.minWidth - inset.left - inset.right)), grownWidth)
         }
-        if !heading.isHidden { extras = max(extras, ceil(heading.attributedStringValue.size().width)) }
-        var innerWidth = min(inner, max(natural + 1, buttonsWidth, extras, Self.minWidth - inset.left - inset.right))
-        if content.fixedWidth { innerWidth = inner }
-        innerWidth = max(innerWidth, grownWidth)
         grownWidth = innerWidth
         let width = innerWidth + inset.left + inset.right
         let textWidth = innerWidth - codeRoom - dotRoom
@@ -221,7 +231,8 @@ final class BubbleView: BalloonView {
 
         let height = chrome + visibleText + BubbleLayout.tailHeight
         let size = NSSize(width: width, height: height)
-        setFrameSize(size)
+        let sizeChanged = frame.size != size
+        if sizeChanged { setFrameSize(size) }
 
         var y = body.maxY - inset.top
         if hasHeader {
@@ -254,9 +265,12 @@ final class BubbleView: BalloonView {
             y -= Self.lineGap
         }
         y -= visibleText + codeRoom
-        codeBlock = code ? NSRect(x: inset.left, y: y, width: innerWidth, height: visibleText + codeRoom) : nil
+        let nextCodeBlock = code ? NSRect(x: inset.left, y: y, width: innerWidth, height: visibleText + codeRoom) : nil
+        let codeBlockChanged = codeBlock != nextCodeBlock
+        codeBlock = nextCodeBlock
         let textX = inset.left + dotRoom + codeRoom / 2
-        scroll.frame = NSRect(x: textX, y: y + codeRoom / 2, width: width - Opal.Space.hair - textX, height: visibleText)
+        let nextScrollFrame = NSRect(x: textX, y: y + codeRoom / 2, width: width - Opal.Space.hair - textX, height: visibleText)
+        if scroll.frame != nextScrollFrame { scroll.frame = nextScrollFrame }
         if !errorDot.isHidden {
             errorDot.setFrameOrigin(NSPoint(x: inset.left, y: (scroll.frame.maxY - (role.line + OpalDot.side) / 2).rounded()))
         }
@@ -272,7 +286,9 @@ final class BubbleView: BalloonView {
         if followEnd { textView.scrollToEndOfDocument(nil) }
         textScrolled()
 
-        dividerY = showsDivider ? body.minY + inset.bottom + buttonsHeight + Self.dividerGap : nil
+        let nextDividerY = showsDivider ? body.minY + inset.bottom + buttonsHeight + Self.dividerGap : nil
+        let dividerChanged = dividerY != nextDividerY
+        dividerY = nextDividerY
 
         var x = inset.left - (buttons.first?.style == .text ? Opal.Space.small : 0)
         for button in buttons.prefix(leadingButtons) {
@@ -285,7 +301,7 @@ final class BubbleView: BalloonView {
             button.setFrameOrigin(NSPoint(x: x, y: body.minY + inset.bottom))
             x -= Self.buttonGap
         }
-        needsDisplay = true
+        if sizeChanged || codeBlockChanged || dividerChanged { needsDisplay = true }
         return size
     }
 

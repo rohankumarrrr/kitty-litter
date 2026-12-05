@@ -156,11 +156,18 @@ final class TranscriptRail: QuietView {
     private(set) var marks: [TranscriptRailMark] = []
     private(set) var activeID: String?
     private var lastViewportHeight: CGFloat = 0
+    private var lastTurnsVersion: Int?
 
-    func update(turns next: [Turn], activeID nextActive: String?, viewportHeight: CGFloat) {
-        let turnsChanged = next != turns
+    func update(turns next: [Turn], version: Int? = nil, activeID nextActive: String?, viewportHeight: CGFloat) {
+        let turnsChanged: Bool
+        if let version, let lastTurnsVersion, version == lastTurnsVersion {
+            turnsChanged = false
+        } else {
+            turnsChanged = next != turns
+        }
         let heightChanged = viewportHeight != lastViewportHeight
         guard turnsChanged || heightChanged || nextActive != activeID else { return }
+        lastTurnsVersion = version
         if turnsChanged {
             turns = next
             marks.forEach { $0.removeFromSuperview() }

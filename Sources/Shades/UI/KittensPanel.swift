@@ -41,6 +41,15 @@ final class KittensPanel: QuietView {
     private var snapshot: Snapshot?
     private var lastLayoutWidth: CGFloat = -1
     private var listNeedsLayout = true
+    var isResizing = false {
+        didSet {
+            guard isResizing != oldValue else { return }
+            if !isResizing {
+                listNeedsLayout = true
+                layoutList()
+            }
+        }
+    }
 
     private struct KittenEntry: Equatable {
         var id: ChannelID
@@ -287,6 +296,8 @@ final class KittensPanel: QuietView {
         let rowWidth = max(width - Opal.Space.small * 2, 0)
         let caretSide = Self.rowHeight
         let buttonWidth = max(rowWidth - caretSide - Opal.Space.tight, 0)
+        let clip = scroll.contentView.bounds
+        let limitToVisible = isResizing && clip.height > 0
         var y: CGFloat = 0
 
         let items = snapshot?.items ?? []
@@ -302,32 +313,43 @@ final class KittensPanel: QuietView {
 
         for item in items {
             let itemHeight = item.id == .shades ? Self.featuredRowHeight : Self.rowHeight
-            if let button = kittenButtons[item.id] {
-                button.frame = NSRect(x: Opal.Space.small, y: y, width: buttonWidth, height: itemHeight)
-            }
-            if let caret = caretButtons[item.id] {
-                caret.frame = NSRect(
-                    x: Opal.Space.small + buttonWidth + Opal.Space.tight,
-                    y: y + ((itemHeight - caretSide) / 2).rounded(),
-                    width: caretSide,
-                    height: caretSide
-                )
+            let rowVisible = !limitToVisible || (y + itemHeight >= clip.minY && y <= clip.maxY)
+            if rowVisible {
+                if let button = kittenButtons[item.id] {
+                    let next = NSRect(x: Opal.Space.small, y: y, width: buttonWidth, height: itemHeight)
+                    if button.frame != next { button.frame = next }
+                }
+                if let caret = caretButtons[item.id] {
+                    let next = NSRect(
+                        x: Opal.Space.small + buttonWidth + Opal.Space.tight,
+                        y: y + ((itemHeight - caretSide) / 2).rounded(),
+                        width: caretSide,
+                        height: caretSide
+                    )
+                    if caret.frame != next { caret.frame = next }
+                }
             }
             y += itemHeight + Opal.Space.hair
             if let hanging = hangingByID[item.id] {
                 let hangingX = Opal.Space.small + Self.hangingIndent
                 let hangingWidth = max(width - hangingX - Opal.Space.small, 0)
-                let height = hanging.layoutRows(width: hangingWidth)
-                hanging.frame = NSRect(x: hangingX, y: y, width: hangingWidth, height: height)
+                let height = hanging.naturalHeight
+                if !limitToVisible || (y + height >= clip.minY && y <= clip.maxY) {
+                    _ = hanging.layoutRows(width: hangingWidth)
+                    let next = NSRect(x: hangingX, y: y, width: hangingWidth, height: height)
+                    if hanging.frame != next { hanging.frame = next }
+                }
                 y += height + Opal.Space.tight
             }
             if item.id == .shades, let divider = shadesDivider {
                 y += Opal.Space.tight
-                divider.frame = NSRect(x: Opal.Space.medium, y: y, width: max(width - Opal.Space.medium * 2, 0), height: Opal.line)
+                let next = NSRect(x: Opal.Space.medium, y: y, width: max(width - Opal.Space.medium * 2, 0), height: Opal.line)
+                if divider.frame != next { divider.frame = next }
                 y += Opal.line + Opal.Space.small
             }
         }
-        list.frame = NSRect(x: 0, y: 0, width: width, height: max(y + Opal.Space.medium, scroll.bounds.height))
+        let nextListFrame = NSRect(x: 0, y: 0, width: width, height: max(y + Opal.Space.medium, scroll.bounds.height))
+        if list.frame != nextListFrame { list.frame = nextListFrame }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -339,15 +361,18 @@ final class KittensPanel: QuietView {
 
     override func layout() {
         super.layout()
-        titleBar.frame = NSRect(x: 0, y: Self.topClearance, width: bounds.width, height: SectionPanelTitleBar.height)
-        searchField.frame = NSRect(
+        let nextTitle = NSRect(x: 0, y: Self.topClearance, width: bounds.width, height: SectionPanelTitleBar.height)
+        if titleBar.frame != nextTitle { titleBar.frame = nextTitle }
+        let nextSearch = NSRect(
             x: Opal.Space.small,
             y: titleBar.frame.maxY,
             width: max(bounds.width - Opal.Space.small * 2, 0),
             height: OpalSearchField.height
         )
+        if searchField.frame != nextSearch { searchField.frame = nextSearch }
         let scrollTop = searchField.frame.maxY + Opal.Space.small
-        scroll.frame = NSRect(x: 0, y: scrollTop, width: bounds.width, height: max(bounds.height - scrollTop, 0))
+        let nextScroll = NSRect(x: 0, y: scrollTop, width: bounds.width, height: max(bounds.height - scrollTop, 0))
+        if scroll.frame != nextScroll { scroll.frame = nextScroll }
         if listNeedsLayout || bounds.width != lastLayoutWidth {
             layoutList()
         } else if list.frame.height < scroll.bounds.height {
@@ -650,6 +675,17 @@ private final class HangingThreadGroup: QuietView {
         addSubview(row)
     }
 
+    var naturalHeight: CGFloat {
+        rows.reduce(0) { sum, row in
+            let height: CGFloat = switch row {
+            case is SidebarThreadRow: SidebarThreadRow.height
+            case is QuietTextActionRow: Opal.Space.row + Opal.Space.tight
+            default: Opal.Space.row
+            }
+            return sum + height + Opal.line
+        }
+    }
+
     func layoutRows(width: CGFloat) -> CGFloat {
         let x = Opal.line + Self.lineGap
         let rowWidth = max(width - x, 0)
@@ -660,7 +696,8 @@ private final class HangingThreadGroup: QuietView {
             case is QuietTextActionRow: Opal.Space.row + Opal.Space.tight
             default: Opal.Space.row
             }
-            row.frame = NSRect(x: x, y: y, width: rowWidth, height: height)
+            let next = NSRect(x: x, y: y, width: rowWidth, height: height)
+            if row.frame != next { row.frame = next }
             y += height + Opal.line
         }
         return y

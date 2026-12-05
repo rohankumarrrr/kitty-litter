@@ -261,12 +261,15 @@ extension JumpItem {
         _ query: String,
         in book: ChannelBook,
         now: Date = Date(),
-        reading plainWords: PlainWords = PlainWords()
+        reading plainWords: PlainWords = PlainWords(),
+        places preparedPlaces: [JumpItem]? = nil,
+        kittens preparedKittens: [JumpItem]? = nil,
+        threads preparedThreads: [JumpItem]? = nil
     ) -> (items: [JumpItem], hasMoreMessages: Bool) {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matchedPlaces = filter(places(in: book), by: trimmed, limit: 6)
-        let matchedKittens = filter(kittens(in: book), by: trimmed, limit: trimmed.isEmpty ? 20 : limit)
-        let matchedThreads = filter(threads(in: book), by: trimmed, limit: trimmed.isEmpty ? defaultThreadLimit : limit)
+        let matchedPlaces = filter(preparedPlaces ?? places(in: book), by: trimmed, limit: 6)
+        let matchedKittens = filter(preparedKittens ?? kittens(in: book), by: trimmed, limit: trimmed.isEmpty ? 20 : limit)
+        let matchedThreads = filter(preparedThreads ?? threads(in: book), by: trimmed, limit: trimmed.isEmpty ? defaultThreadLimit : limit)
         var result = matchedPlaces + matchedKittens + matchedThreads
         var hasMore = false
         if trimmed.count >= 2 {
@@ -447,6 +450,39 @@ private final class CommandMenuListView: QuietView {
     }
 }
 
+private final class JumpBoxCardView: QuietView {
+    var fieldHeight: CGFloat = JumpBoxView.fieldHeight
+    var footerHeight: CGFloat = Opal.Space.block
+    var footerLeft = "" {
+        didSet { if footerLeft != oldValue { needsDisplay = true } }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        Opal.floating(bounds)
+
+        MessagesInk.line.setFill()
+        NSRect(x: 0, y: fieldHeight, width: bounds.width, height: Opal.line).fill()
+        Icon.standard.draw("magnifyingglass", MessagesInk.soft, in: NSRect(x: Opal.Space.medium, y: 0, width: Icon.standard.rawValue, height: fieldHeight))
+
+        let footerTop = bounds.height - footerHeight
+        MessagesInk.line.setFill()
+        NSRect(x: 0, y: footerTop, width: bounds.width, height: Opal.line).fill()
+
+        let hints = TypeRole.keys.words("↑↓ Move  ·  ↵ Open  ·  Esc Close", MessagesInk.soft)
+        let hintsSize = hints.size()
+        let hintsX = bounds.width - Opal.Space.medium - ceil(hintsSize.width)
+        let hintsY = footerTop + ((footerHeight - TypeRole.keys.line) / 2).rounded()
+        hints.draw(in: NSRect(x: hintsX, y: hintsY, width: ceil(hintsSize.width), height: TypeRole.keys.line))
+
+        let leftWidth = max(hintsX - Opal.Space.medium * 2, 0)
+        let leftY = footerTop + ((footerHeight - TypeRole.time.line) / 2).rounded()
+        TypeRole.time.words(footerLeft, MessagesInk.soft, cut: .byTruncatingTail)
+            .draw(in: NSRect(x: Opal.Space.medium, y: leftY, width: leftWidth, height: TypeRole.time.line))
+    }
+}
+
 final class JumpBoxView: QuietView, NSTextFieldDelegate {
     enum Mode {
         case jump, search
@@ -462,6 +498,7 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
     var onFind: ((String) -> Void)?
     let field = NSTextField()
     let scroll = QuietScrollView()
+    private let cardChrome = JumpBoxCardView()
     private let listView = CommandMenuListView()
 
     private(set) var mode = Mode.jump
@@ -469,12 +506,18 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
     private(set) var highlighted = 0
     private(set) var hasMore = false
     private var book: ChannelBook?
+    private var cachedPlaces: [JumpItem] = []
+    private var cachedKittens: [JumpItem] = []
+    private var cachedThreads: [JumpItem] = []
     private var asking: Timer?
     private let plainWords = PlainWords()
     private var listHeight: CGFloat = Opal.Space.section
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        wantsLayer = true
+        addSubview(cardChrome)
+
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
@@ -505,6 +548,12 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        layer?.backgroundColor = MessagesInk.sidebar.withAlphaComponent(0.55).cgColor
+    }
+
     var query: String {
         get { field.stringValue }
         set {
@@ -516,6 +565,7 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
 
     func show(_ book: ChannelBook, mode: Mode = .jump) {
         self.book = book
+        cacheStaticLists(for: book)
         self.mode = mode
         field.font = TypeRole.said.font
         field.textColor = MessagesInk.text
@@ -533,6 +583,7 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
     func update(_ book: ChannelBook) {
         let current = items.indices.contains(highlighted) ? items[highlighted] : nil
         self.book = book
+        cacheStaticLists(for: book)
         refilter()
         if let current, let index = items.firstIndex(where: { $0.action == current.action && $0.found?.message.id == current.found?.message.id }) {
             highlighted = index
@@ -540,17 +591,31 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
         }
     }
 
+    private func cacheStaticLists(for book: ChannelBook) {
+        cachedPlaces = JumpItem.places(in: book)
+        cachedKittens = JumpItem.kittens(in: book)
+        cachedThreads = JumpItem.threads(in: book)
+    }
+
     private func refilter() {
         guard let book else { return }
-        let grouped = JumpItem.grouped(query, in: book, now: Date(), reading: plainWords)
+        let grouped = JumpItem.grouped(
+            query,
+            in: book,
+            now: Date(),
+            reading: plainWords,
+            places: cachedPlaces,
+            kittens: cachedKittens,
+            threads: cachedThreads
+        )
         items = grouped.items
         hasMore = grouped.hasMoreMessages
         highlighted = 0
         listView.items = items
         listView.highlighted = 0
         listView.emptyText = nothing
+        cardChrome.footerLeft = footerLeft
         needsLayout = true
-        needsDisplay = true
         listView.needsDisplay = true
     }
 
@@ -631,16 +696,20 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
         let width = min(Self.maxWidth, max(bounds.width - Opal.Space.roomy * 2, Opal.Space.block * 10))
         listHeight = listView.rebuild(width: width)
         let card = card
+        if cardChrome.frame != card { cardChrome.frame = card }
         let line = ceil(TypeRole.said.line)
-        field.frame = NSRect(
+        let fieldFrame = NSRect(
             x: card.minX + Opal.Space.medium + Self.glassRoom - NSTextField.sidePad,
             y: card.minY + ((Self.fieldHeight - line) / 2).rounded(),
             width: card.width - Opal.Space.medium * 2 - Self.glassRoom + NSTextField.sidePad * 2,
             height: line
         )
+        if field.frame != fieldFrame { field.frame = fieldFrame }
         let scrollHeight = max(card.height - Self.fieldHeight - Self.footerHeight, 0)
-        scroll.frame = NSRect(x: card.minX, y: card.minY + Self.fieldHeight, width: card.width, height: scrollHeight)
-        listView.frame = NSRect(x: 0, y: 0, width: card.width, height: max(listHeight, scrollHeight))
+        let scrollFrame = NSRect(x: card.minX, y: card.minY + Self.fieldHeight, width: card.width, height: scrollHeight)
+        if scroll.frame != scrollFrame { scroll.frame = scrollFrame }
+        let listFrame = NSRect(x: 0, y: 0, width: card.width, height: max(listHeight, scrollHeight))
+        if listView.frame != listFrame { listView.frame = listFrame }
     }
 
     func controlTextDidChange(_ notification: Notification) {
@@ -670,32 +739,6 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
         guard !card.contains(point) else { return }
         onClose?()
     }
-
-    override func draw(_ dirtyRect: NSRect) {
-        MessagesInk.sidebar.withAlphaComponent(0.55).setFill()
-        bounds.fill(using: .sourceOver)
-        let card = card
-        Opal.floating(card)
-
-        MessagesInk.line.setFill()
-        NSRect(x: card.minX, y: card.minY + Self.fieldHeight, width: card.width, height: Opal.line).fill()
-        Icon.standard.draw("magnifyingglass", MessagesInk.soft, in: NSRect(x: card.minX + Opal.Space.medium, y: card.minY, width: Icon.standard.rawValue, height: Self.fieldHeight))
-
-        let footerTop = card.maxY - Self.footerHeight
-        MessagesInk.line.setFill()
-        NSRect(x: card.minX, y: footerTop, width: card.width, height: Opal.line).fill()
-
-        let hints = TypeRole.keys.words("↑↓ Move  ·  ↵ Open  ·  Esc Close", MessagesInk.soft)
-        let hintsSize = hints.size()
-        let hintsX = card.maxX - Opal.Space.medium - ceil(hintsSize.width)
-        let hintsY = footerTop + ((Self.footerHeight - TypeRole.keys.line) / 2).rounded()
-        hints.draw(in: NSRect(x: hintsX, y: hintsY, width: ceil(hintsSize.width), height: TypeRole.keys.line))
-
-        let leftWidth = max(hintsX - card.minX - Opal.Space.medium * 2, 0)
-        let leftY = footerTop + ((Self.footerHeight - TypeRole.time.line) / 2).rounded()
-        TypeRole.time.words(footerLeft, MessagesInk.soft, cut: .byTruncatingTail)
-            .draw(in: NSRect(x: card.minX + Opal.Space.medium, y: leftY, width: leftWidth, height: TypeRole.time.line))
-    }
 }
 
 final class CheatsheetView: QuietView {
@@ -719,6 +762,12 @@ final class CheatsheetView: QuietView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        layer?.backgroundColor = MessagesInk.sidebar.withAlphaComponent(0.55).cgColor
+    }
 
     private typealias Groups = ArraySlice<(title: String, rows: [(keys: String, does: String)])>
 

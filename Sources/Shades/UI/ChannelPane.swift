@@ -71,6 +71,9 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
 
     var views: [ChannelRowView] = []
     var frames: [NSRect] = []
+    var attachedRange: Range<Int> = 0..<0
+    var lastAttachedOffset: CGFloat = -.greatestFiniteMagnitude
+    weak var attachedTyping: ChannelRowView?
     var intro: ConversationIntroRow?
     var introFrame = NSRect.zero
     private(set) var lightbox: ImageLightbox?
@@ -88,6 +91,8 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
     var transcriptRail: TranscriptRail?
     var railPreview: TranscriptRailPreview?
     var cachedUserTurns: [(index: Int, turn: TranscriptRail.Turn)] = []
+    var cachedRailTurns: [TranscriptRail.Turn] = []
+    var cachedRailTurnsVersion = 0
     var skeletonView: OpeningSkeletonView?
     var isFollowing = true
     var isProgrammaticScroll = false
@@ -401,6 +406,8 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
         let replaced = previous.filter { !kept.contains(ObjectIdentifier($0)) }
         let arriving = replaced.compactMap { $0 as? MessageRowView }.map { ($0.message, Motion.flight(of: $0)) }.filter { !$0.1.isEmpty }
         replaced.forEach { $0.removeFromSuperview() }
+        attachedRange = 0..<0
+        attachedTyping = nil
         first = start
         shown = rows
         items = nextItems
@@ -637,9 +644,13 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
             views.forEach { $0.removeFromSuperview() }
             views = []
             frames = []
+            attachedRange = 0..<0
+            attachedTyping = nil
             shown = []
             items = []
             cachedUserTurns = []
+            cachedRailTurns = []
+            cachedRailTurnsVersion &+= 1
             first = 0
             showJump()
             updateScrollToBottom()
@@ -649,6 +660,8 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
         guard let book else { return }
         let offset = scrollOffset
         views.forEach { $0.removeFromSuperview() }
+        attachedRange = 0..<0
+        attachedTyping = nil
         views = items[first...].map { view(for: $0, in: book, among: items) }
         updateConversationRows(in: book)
         updateIntro(in: book)
