@@ -416,18 +416,19 @@ extension MessagesShortcutsTests {
         var sent: [MessagesAction] = []
         view.onAction = { sent.append($0) }
         view.select(.channel(.shades))
-        let composer = view.kittenPage.composer
-        composer.textView.string = "What's on my calendar?"
+        let shadesComposer = view.shadesPage.composer
+        let kittenComposer = view.kittenPage.composer
+        shadesComposer.textView.string = "What's on my calendar?"
         view.perform(.place(4))
         XCTAssertEqual(view.selection, .channel(.of(steve)))
-        XCTAssertEqual(composer.textView.string, "")
-        XCTAssertEqual(composer.target, .newThread(steve))
-        composer.send(composer.textView.string)
+        XCTAssertEqual(kittenComposer.textView.string, "")
+        XCTAssertEqual(kittenComposer.target, .newThread(steve))
+        kittenComposer.send(kittenComposer.textView.string)
         XCTAssertEqual(sent, [], "what was for the router never starts work in Steve's folder")
 
         view.perform(.place(3))
-        XCTAssertEqual(composer.textView.string, "What's on my calendar?")
-        composer.send(composer.textView.string)
+        XCTAssertEqual(shadesComposer.textView.string, "What's on my calendar?")
+        shadesComposer.send(shadesComposer.textView.string)
         XCTAssertEqual(sent, [.send("What's on my calendar?", to: .router, shownIn: .shades)])
     }
 

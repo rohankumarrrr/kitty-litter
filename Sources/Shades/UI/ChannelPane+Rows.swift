@@ -224,6 +224,12 @@ extension ChannelPane {
             return card(for: question, in: book)
         case .report(let entry):
             return card(for: entry, in: book)
+        case .routed(let route):
+            let kitten = route.kittenID.flatMap { book.kitten($0) }
+            let action = CatWords.routeAction(route, kittenName: kitten?.name ?? route.kittenName)
+            let title = route.threadID.map { book.title(ofThread: $0) }.flatMap { $0.isEmpty ? nil : $0 } ?? route.threadTitle
+            let text = [action, title].compactMap { $0 }.joined(separator: " · ")
+            return NoteRowView(text: text, isCentered: false)
         case .note(let text):
             return NoteRowView(text: text, isCentered: followsLatest || rows.count == 1)
         case .older(let isLoading):

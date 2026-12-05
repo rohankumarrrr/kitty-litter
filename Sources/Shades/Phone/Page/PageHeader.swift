@@ -127,7 +127,8 @@ enum PageHeader {
             $('pillcat').replaceChildren(...(next.cat ? [cat(next.cat, 'bar')] : []));
             $('pillcat').hidden = !next.cat;
             $('pillname').textContent = pillName;
-            $('pillchevron').hidden = !target;
+            if (target) $('pillchevron').removeAttribute('hidden');
+            else $('pillchevron').setAttribute('hidden', '');
             $('pill').dataset.open = target;
             $('pill').setAttribute('aria-label', pillName);
           }
@@ -154,7 +155,8 @@ enum PageHeader {
           $('routines').textContent = next.routines ? next.routines.label : '';
           $('t3').hidden = !next.t3;
           $('introchips').hidden = !next.link && !next.backlog && !next.routines && !next.t3;
-          intro.hidden = !$('search').hidden || ($('introcat').hidden && $('introtitle').hidden && $('subtitle').hidden && $('introchips').hidden);
+          renderShadesChips(next);
+          intro.hidden = !$('search').hidden || ($('introcat').hidden && $('introtitle').hidden && $('subtitle').hidden && $('introchips').hidden && $('shadeschips').hidden);
           const usage = next.usage || '';
           $('usage').textContent = usage;
           $('usage').hidden = !usage || !$('search').hidden;

@@ -53,6 +53,7 @@ enum ChannelImages {
             isUnread: { $0.id == "demo-steve-yesterday" || $0.id == "demo-steve-copy" },
             messagesThreads: ["demo-pepper-plans": Date().addingTimeInterval(-1_300)],
             withShades: DemoChannels.talks,
+            shadesRoutes: DemoChannels.shadesRoutes,
             reactions: ["copy-2:reply": [.thumbsUp, .check]]
         )
     }

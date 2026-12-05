@@ -102,7 +102,41 @@ enum DemoChannels {
         ),
     ]
 
-    static var talks: Set<String> { Set(threads.filter { $0.projectPath == routerFolder }.map(\.id)) }
+    static let talks: Set<String> = Set(threads.filter { $0.projectPath == routerFolder }.map(\.id))
+
+    static let shadesRoutes: [ShadesRoute] = [
+        ShadesRoute(
+            id: "demo-route-1",
+            asked: "Which plan is cheapest here?",
+            at: ago(minutes: 34),
+            updatedAt: ago(minutes: 34),
+            kind: .answered,
+            answer: "Starter, at $8 a month. It leaves out the shared projects that Pro has.",
+            talkThreadID: "demo-shades-plans"
+        ),
+        ShadesRoute(
+            id: "demo-route-2",
+            asked: "Rewrite the pricing copy so the starter tier feels clearer",
+            at: ago(minutes: 14),
+            updatedAt: ago(minutes: 13),
+            kind: .kitten,
+            kittenID: Demo.kittens[0].id,
+            kittenName: Demo.kittens[0].name,
+            threadID: "demo-steve-copy",
+            threadTitle: "Rewrite the pricing copy"
+        ),
+        ShadesRoute(
+            id: "demo-route-3",
+            asked: "Compare the plan names before we publish",
+            at: ago(minutes: 6),
+            updatedAt: ago(minutes: 6),
+            kind: .session,
+            kittenID: Demo.kittens[1].id,
+            kittenName: Demo.kittens[1].name,
+            threadID: pepperPlans.id,
+            threadTitle: pepperPlans.title
+        ),
+    ]
 
     static func priorities(for kittens: [Kitten]) -> Priorities {
         let files = [

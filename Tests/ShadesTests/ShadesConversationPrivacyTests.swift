@@ -215,14 +215,18 @@ final class ShadesConversationPrivacyTests: XCTestCase {
 
         let off = built(onPhone: [])
         XCTAssertEqual(off.threads["fix"]?.parent.files.first?.name, "PRIVATE-FILE.pdf", "the Mac shows the file's name, from inside the screen block")
-        XCTAssertFalse(PhoneView(PhonePlace("home", in: off), in: off, now: at).places.contains { $0.key == dm })
-        for key in [dm, page, PhonePlace.key(.thread("fix", in: .activity))] {
+        XCTAssertTrue(PhoneView(PhonePlace("home", in: off), in: off, now: at).places.contains { $0.key == dm }, "Shades routing layer is always listed on mobile")
+        XCTAssertEqual(PhonePlace(dm, in: off).selection, .channel(.shades))
+        XCTAssertEqual(PhonePlace(dm, in: off).target, .router)
+        let dmOff = PhoneView(PhonePlace(dm, in: off), in: off, now: at)
+        XCTAssertFalse(dmOff.rows.contains { $0.open != nil }, "no desktop talks or off-switch work appear in Shades on mobile")
+        for key in [page, PhonePlace.key(.thread("fix", in: .activity))] {
             XCTAssertNil(PhonePlace(key, in: off).selection, "\(key) reached the phone with every switch off")
         }
-        let activityOff = try json([PhoneView(PhonePlace("activity", in: off), in: off, now: at)])
-        XCTAssertTrue(activityOff.contains("Where can I get one?"), "Activity calls the cat's own work by your words")
+        let offJSON = try json([dmOff, PhoneView(PhonePlace("activity", in: off), in: off, now: at)])
+        XCTAssertTrue(offJSON.contains("Where can I get one?"), "Activity calls the cat's own work by your words")
         for secret in secrets {
-            XCTAssertFalse(activityOff.contains(secret), "\(secret) reached the phone's Activity")
+            XCTAssertFalse(offJSON.contains(secret), "\(secret) reached the phone while switches were off")
         }
 
         let on = built(onPhone: ["fix", "router"])
@@ -231,7 +235,7 @@ final class ShadesConversationPrivacyTests: XCTestCase {
         XCTAssertTrue(home.places.contains { $0.key == dm })
         let channel = PhoneView(PhonePlace(dm, in: on), in: on, now: at)
         XCTAssertEqual(channel.rows.filter { $0.kind != "day" }.map(\.open), [page], "only the thread you switched on, without your talks with the cat")
-        XCTAssertNil(channel.box, "the DM's own box talks to the cat, which stays on the Mac")
+        XCTAssertNotNil(channel.box, "Shades channel takes messages to route on mobile without touching Mac screen talks")
         let thread = PhoneView(PhonePlace(page, in: on), in: on, now: at)
         XCTAssertEqual(thread.rows.compactMap(\.text), ["Where can I get one?", "1 reply", "Try a keyboard shop."])
         for key in [PhonePlace.key(.thread("handed", in: .channel(.shades))), PhonePlace.key(.thread("router", in: .channel(.shades)))] {
@@ -248,7 +252,11 @@ final class ShadesConversationPrivacyTests: XCTestCase {
             .send("And a cheaper one?", to: .thread(id: "fix", title: fix.title), shownIn: .shades),
             "a reply goes only into that thread, as the DM's box sends it"
         )
-        XCTAssertNil(send("Hello", key: dm, in: on))
+        XCTAssertEqual(
+            send("Hello", key: dm, in: on),
+            .send("Hello", to: .router, shownIn: .shades),
+            "sending in Shades on mobile routes through the screenless router"
+        )
         XCTAssertNil(PhoneAsk(act: "seen", key: dm).action(in: on) { "x" }, "the phone shows only some of the DM, so it hasn't seen the rest")
         XCTAssertEqual(PhoneAsk(act: "seen", key: page).action(in: on) { "x" }?.action, .seen(.thread("fix", in: .threads)), "only the thread it's on")
         XCTAssertNil(PhoneAsk(act: "older", key: dm).action(in: on) { "x" })
@@ -279,14 +287,19 @@ final class ShadesConversationPrivacyTests: XCTestCase {
         XCTAssertFalse(card.contains("PRIVATE-APP"), "a thread Messages can't place yet could be the cat's own work")
     }
 
-    func testShadesTakesWordsOnlyThroughTheRouterAndStaysOffThePhone() {
+    func testShadesTakesWordsOnlyThroughTheRouterAndKeepsDesktopTalksOffThePhone() {
         let built = book(router(), exchanges: [Exchange(id: "e", asker: .you, askedAt: at, ask: "What's here?", reply: "An answer.")])
         XCTAssertEqual(MessageTarget.standard(for: .channel(.shades), in: built), .router, "Messages' own conversation with the router, which never had your screen")
         XCTAssertNil(MessageTarget.reply(in: "router", of: built), "a thread the Ask box started can hold your screen")
-        for selection in [ChannelSelection.channel(.shades), .thread("router", in: .channel(.shades)), .thread("router", in: .threads)] {
+        for selection in [ChannelSelection.thread("router", in: .channel(.shades)), .thread("router", in: .threads)] {
             XCTAssertNil(PhonePlace(PhonePlace.key(selection), in: built).selection)
         }
-        XCTAssertFalse(PhoneView(PhonePlace("home", in: built), in: built, now: at).places.contains { $0.title == "Shades" })
+        let shadesOnPhone = PhonePlace(PhonePlace.key(.channel(.shades)), in: built)
+        XCTAssertEqual(shadesOnPhone.selection, .channel(.shades))
+        XCTAssertEqual(shadesOnPhone.target, .router)
+        let shadesView = PhoneView(shadesOnPhone, in: built, now: at)
+        XCTAssertFalse(shadesView.rows.contains { $0.text == "What's here?" || $0.text == "An answer." }, "desktop Ask-box talks stay off mobile")
+        XCTAssertTrue(PhoneView(PhonePlace("home", in: built), in: built, now: at).places.contains { $0.title == "Shades" })
         XCTAssertFalse(built.yours.contains { $0.id == "router" }, "Threads leaves talks with the cat")
     }
 }

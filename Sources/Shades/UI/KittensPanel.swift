@@ -6,6 +6,7 @@ final class KittensPanel: QuietView {
     static let defaultVisibleThreads = 5
     private static let defaultExpandedCount = 3
     static var rowHeight: CGFloat { max(Opal.Space.block + Opal.Space.tight, TypeRole.body.line + Opal.Space.large) }
+    static var featuredRowHeight: CGFloat { max(Opal.Space.section + Opal.Space.tight, TypeRole.name.line + TypeRole.caption.line + Opal.Space.large) }
     private static var actionRowHeight: CGFloat { max(Opal.Space.row + Opal.Space.tight, TypeRole.body.line + Opal.Space.small) }
     private static let hangingIndent = Opal.Space.roomy
 
@@ -261,6 +262,9 @@ final class KittensPanel: QuietView {
                 }
                 list.addSubview(hanging)
             }
+            if item.id == .shades, items.count > 1 {
+                list.addSubview(KittensSectionDivider())
+            }
         }
         updateSelection()
         listNeedsLayout = true
@@ -287,24 +291,40 @@ final class KittensPanel: QuietView {
 
         let items = snapshot?.items ?? []
         var hangingByID: [ChannelID: HangingThreadGroup] = [:]
-        for case let group as HangingThreadGroup in list.subviews {
-            hangingByID[group.kittenID] = group
+        var shadesDivider: KittensSectionDivider?
+        for subview in list.subviews {
+            if let group = subview as? HangingThreadGroup {
+                hangingByID[group.kittenID] = group
+            } else if let divider = subview as? KittensSectionDivider {
+                shadesDivider = divider
+            }
         }
 
         for item in items {
+            let itemHeight = item.id == .shades ? Self.featuredRowHeight : Self.rowHeight
             if let button = kittenButtons[item.id] {
-                button.frame = NSRect(x: Opal.Space.small, y: y, width: buttonWidth, height: Self.rowHeight)
+                button.frame = NSRect(x: Opal.Space.small, y: y, width: buttonWidth, height: itemHeight)
             }
             if let caret = caretButtons[item.id] {
-                caret.frame = NSRect(x: Opal.Space.small + buttonWidth + Opal.Space.tight, y: y, width: caretSide, height: caretSide)
+                caret.frame = NSRect(
+                    x: Opal.Space.small + buttonWidth + Opal.Space.tight,
+                    y: y + ((itemHeight - caretSide) / 2).rounded(),
+                    width: caretSide,
+                    height: caretSide
+                )
             }
-            y += Self.rowHeight + Opal.Space.hair
+            y += itemHeight + Opal.Space.hair
             if let hanging = hangingByID[item.id] {
                 let hangingX = Opal.Space.small + Self.hangingIndent
                 let hangingWidth = max(width - hangingX - Opal.Space.small, 0)
                 let height = hanging.layoutRows(width: hangingWidth)
                 hanging.frame = NSRect(x: hangingX, y: y, width: hangingWidth, height: height)
                 y += height + Opal.Space.tight
+            }
+            if item.id == .shades, let divider = shadesDivider {
+                y += Opal.Space.tight
+                divider.frame = NSRect(x: Opal.Space.medium, y: y, width: max(width - Opal.Space.medium * 2, 0), height: Opal.line)
+                y += Opal.line + Opal.Space.small
             }
         }
         list.frame = NSRect(x: 0, y: 0, width: width, height: max(y + Opal.Space.medium, scroll.bounds.height))
@@ -461,6 +481,10 @@ final class KittenRowButton: SettingsControl {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        if id == .shades {
+            drawFeaturedShades()
+            return
+        }
         if isSelected {
             MessagesInk.press.setFill()
             NSBezierPath(bounds, .group).fill()
@@ -515,6 +539,59 @@ final class KittenRowButton: SettingsControl {
         ))
 
         if showsFocus { QuietFocus.rowRing(bounds, .group) }
+    }
+
+    private func drawFeaturedShades() {
+        if isSelected {
+            Opal.card(in: bounds, corner: .group, light: .shades)
+        } else {
+            let fill = isHovered ? MessagesInk.control : MessagesInk.raised
+            Opal.surface(bounds, .group, fill: fill, edge: MessagesInk.line)
+        }
+
+        let tileSide = Opal.Space.block
+        let tileRect = NSRect(
+            x: Opal.Space.small,
+            y: ((bounds.height - tileSide) / 2).rounded(),
+            width: tileSide,
+            height: tileSide
+        )
+        Opal.tile(in: tileRect, light: .shades)
+        CatStamp.draw(CatPose(frame: .sit), jacket: nil, in: tileRect.insetBy(dx: Opal.Space.tight, dy: Opal.Space.tight), on: self)
+
+        var right = bounds.width - Opal.Space.cozy
+        if unread > 0 {
+            let dot = NSRect(
+                x: right - OpalDot.side,
+                y: ((bounds.height - OpalDot.side) / 2).rounded(),
+                width: OpalDot.side,
+                height: OpalDot.side
+            )
+            OpalDot.Tone.unread.color.setFill()
+            NSBezierPath(ovalIn: dot).fill()
+            right = dot.minX - Opal.Space.small
+        }
+
+        let left = tileRect.maxX + Opal.Space.cozy
+        let textWidth = max(right - left, 0)
+        let titleRole: TypeRole = unread > 0 ? .unread : .name
+        let totalHeight = titleRole.line + TypeRole.caption.line
+        let topY = ((bounds.height - totalHeight) / 2).rounded()
+        titleRole.words(title, MessagesInk.strong, cut: .byTruncatingTail)
+            .draw(in: NSRect(x: left, y: topY, width: textWidth, height: titleRole.line))
+        TypeRole.caption.words(CatWords.shadesSidebarSubtitle, MessagesInk.soft, cut: .byTruncatingTail)
+            .draw(in: NSRect(x: left, y: topY + titleRole.line, width: textWidth, height: TypeRole.caption.line))
+
+        if showsFocus { QuietFocus.rowRing(bounds, .group) }
+    }
+}
+
+private final class KittensSectionDivider: QuietView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        MessagesInk.line.setFill()
+        bounds.fill()
     }
 }
 

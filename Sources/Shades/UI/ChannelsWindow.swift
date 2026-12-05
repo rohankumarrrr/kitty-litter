@@ -156,6 +156,7 @@ final class ChannelsView: QuietView {
     let pane = ChannelPane(role: .place)
     let kittenPage = KittenPageView()
     let routinesPage = RoutinesPageView()
+    let shadesPage = ShadesChannelView()
     let threadPane = ChannelPane(role: .thread)
     private(set) var answerDialog: AnswerDialogView?
     let sidebarEdge = ResizeEdge()
@@ -229,6 +230,7 @@ final class ChannelsView: QuietView {
         didSet {
             panes.forEach { $0.onOpenThread = onOpenThread }
             kittenPage.onOpenInT3 = onOpenThread
+            shadesPage.onOpenInT3 = onOpenThread
         }
     }
     var onCopy: ((String) -> Void)? { didSet { panes.forEach { $0.onCopy = onCopy } } }
@@ -236,6 +238,7 @@ final class ChannelsView: QuietView {
         didSet {
             panes.forEach { $0.onAction = onAction }
             kittenPage.onAction = onAction
+            shadesPage.onAction = onAction
         }
     }
     var onOpenLink: ((URL) -> Void)? { didSet { panes.forEach { $0.onOpenLink = onOpenLink } } }
@@ -244,6 +247,7 @@ final class ChannelsView: QuietView {
         didSet {
             panes.forEach { $0.onAttach = onAttach }
             kittenPage.onAttach = onAttach
+            shadesPage.onAttach = onAttach
         }
     }
     var onMic: (() -> Void)?
@@ -254,17 +258,19 @@ final class ChannelsView: QuietView {
         didSet {
             panes.forEach { $0.composer.mic.toolTip = micTip }
             kittenPage.composer.mic.toolTip = micTip
+            shadesPage.composer.mic.toolTip = micTip
         }
     }
     var draftStore: DraftStore? {
         didSet {
             panes.forEach { $0.draftStore = draftStore }
             kittenPage.draftStore = draftStore
+            shadesPage.draftStore = draftStore
         }
     }
 
     private var panes: [ChannelPane] { [pane, threadPane] }
-    private var speechTargets: [any SpeechComposerTarget] { [threadPane, kittenPage, pane] }
+    private var speechTargets: [any SpeechComposerTarget] { [threadPane, shadesPage, kittenPage, pane] }
 
     var isNarrow: Bool { bounds.width < Self.narrowBreakpoint }
 
@@ -277,6 +283,7 @@ final class ChannelsView: QuietView {
 
     var activeComposer: ChannelComposer? {
         if !threadPane.isHidden { return threadPane.composer }
+        if !shadesPage.isHidden { return shadesPage.composer }
         if !kittenPage.isHidden { return kittenPage.composer }
         if !pane.isHidden { return pane.composer }
         return nil
@@ -304,6 +311,7 @@ final class ChannelsView: QuietView {
         addSubview(activityPage)
         addSubview(pane)
         addSubview(kittenPage)
+        addSubview(shadesPage)
         addSubview(threadPane)
         addSubview(threadDivider)
         addSubview(threadEdge)
@@ -318,6 +326,7 @@ final class ChannelsView: QuietView {
         addSubview(sheetScrim)
 
         kittenPage.isHidden = true
+        shadesPage.isHidden = true
         threadPane.isHidden = true
         threadDivider.isHidden = true
         threadEdge.isHidden = true
@@ -340,6 +349,7 @@ final class ChannelsView: QuietView {
         threadsPanel.menuHost = self
         kittenPage.menuHost = self
         activityPage.menuHost = self
+        shadesPage.menuHost = self
 
         wireStrip()
         wirePanels()
@@ -348,6 +358,7 @@ final class ChannelsView: QuietView {
         wireRoutinesPage()
         wireActivityPage()
         wireInWindowSettings()
+        wireShadesPage()
 
         backlogSheet.onClose = { [weak self] in self.map { Motion.hide($0.backlogSheet, .appearing) } }
         pane.onBacklog = { [weak self] in self?.showBacklog(of: $0) }
@@ -524,6 +535,26 @@ final class ChannelsView: QuietView {
         return false
     }
 
+    private func wireShadesPage() {
+        shadesPage.onOpenThread = { [weak self] threadID, home in
+            self?.open(thread: threadID, from: .channel(home))
+        }
+        shadesPage.onOpenNewThread = { [weak self] topic, place, typing in
+            self?.threadPane.noteUserSend()
+            self?.open(thread: topic, from: place, typing: typing)
+        }
+        shadesPage.onTogglePin = { [weak self] id in self?.onAction?(.togglePin(id)) }
+        shadesPage.onMarkThreadRead = { [weak self] id in self?.markRead([id]) }
+        shadesPage.onMarkThreadUnread = { [weak self] id in self?.markThreadUnread(id) }
+        shadesPage.onMarkAllRead = { [weak self] in self?.markAllRead() }
+        shadesPage.onShowSidebar = { [weak self] in self?.showSidebarFromHeader() }
+        shadesPage.onMic = { [weak self] in self?.onMic?() }
+        shadesPage.onFinishDictation = { [weak self] in self?.onFinishDictation?() }
+        shadesPage.onStopListening = { [weak self] in self?.onStopListening?() }
+        shadesPage.onStopDictationAndSend = { [weak self] in self?.onStopDictationAndSend?() }
+        shadesPage.onEscape = { [weak self] in self?.perform(.escape) }
+    }
+
     private func wireStrip() {
         strip.onHome = { [weak self] in self?.selectSection(.activity) }
         strip.onSelectSection = { [weak self] section in self?.selectSection(section) }
@@ -546,7 +577,11 @@ final class ChannelsView: QuietView {
             guard let self else { return }
             if self.isNarrow { self.setSheetOpen(false) }
             self.select(ChannelSelection(.channel(id)))
-            self.kittenPage.focusComposer()
+            if id == .shades {
+                self.shadesPage.focusComposer()
+            } else {
+                self.kittenPage.focusComposer()
+            }
         }
         kittensPanel.onOpenThread = { [weak self] threadID, home in
             guard let self else { return }
@@ -573,7 +608,11 @@ final class ChannelsView: QuietView {
             if self.selection.channelID == nil || self.selection.thread != nil {
                 self.select(.channel(self.selection.channelID ?? .shades))
             }
-            self.kittenPage.focusComposer()
+            if self.selection.channelID == .shades {
+                self.shadesPage.focusComposer()
+            } else {
+                self.kittenPage.focusComposer()
+            }
         }
         threadsPanel.onTogglePin = { [weak self] id in self?.onAction?(.togglePin(id)) }
         threadsPanel.onMarkRead = { [weak self] id in self?.markRead([id]) }
@@ -774,6 +813,7 @@ final class ChannelsView: QuietView {
             pane.isResizing = isResizing
             threadPane.isResizing = isResizing
             kittenPage.isResizing = isResizing
+            shadesPage.isResizing = isResizing
         }
     }
 
@@ -899,12 +939,14 @@ final class ChannelsView: QuietView {
         pane.showsSidebarButton = wantsSidebarButton
         kittenPage.showsSidebarButton = wantsSidebarButton
         routinesPage.showsSidebarButton = wantsSidebarButton
+        shadesPage.showsSidebarButton = wantsSidebarButton
         threadPane.showsSidebarButton = wantsSidebarButton
 
         if let customPage {
             activityPage.isHidden = true
             pane.isHidden = true
             kittenPage.isHidden = true
+            shadesPage.isHidden = true
             threadPane.isHidden = true
             threadDivider.isHidden = true
             threadEdge.isHidden = true
@@ -913,13 +955,24 @@ final class ChannelsView: QuietView {
             activityPage.isHidden = true
             pane.isHidden = true
             kittenPage.isHidden = true
+            shadesPage.isHidden = true
             threadDivider.isHidden = true
             threadEdge.isHidden = true
             threadPane.isHidden = false
             if threadPane.frame != contentRect { threadPane.frame = contentRect }
+        } else if selection.channelID == .shades {
+            activityPage.isHidden = true
+            pane.isHidden = true
+            kittenPage.isHidden = true
+            threadPane.isHidden = true
+            threadDivider.isHidden = true
+            threadEdge.isHidden = true
+            shadesPage.isHidden = false
+            if shadesPage.frame != contentRect { shadesPage.frame = contentRect }
         } else if selection.channelID != nil {
             activityPage.isHidden = true
             pane.isHidden = true
+            shadesPage.isHidden = true
             threadPane.isHidden = true
             threadDivider.isHidden = true
             threadEdge.isHidden = true
@@ -928,6 +981,7 @@ final class ChannelsView: QuietView {
         } else if selection.place == .activity {
             pane.isHidden = true
             kittenPage.isHidden = true
+            shadesPage.isHidden = true
             threadPane.isHidden = true
             threadDivider.isHidden = true
             threadEdge.isHidden = true
@@ -936,6 +990,7 @@ final class ChannelsView: QuietView {
         } else {
             activityPage.isHidden = true
             kittenPage.isHidden = true
+            shadesPage.isHidden = true
             threadPane.isHidden = true
             threadDivider.isHidden = true
             threadEdge.isHidden = true
@@ -1030,6 +1085,8 @@ final class ChannelsView: QuietView {
             routinesPage.show(book)
         } else if selection.thread != nil {
             threadPane.show(selection, in: book, isNewSelection: isFresh)
+        } else if selection.channelID == .shades {
+            shadesPage.show(in: book, isNewSelection: isFresh)
         } else if let channelID = selection.channelID {
             kittenPage.show(channelID, in: book, isNewSelection: isFresh)
         } else if selection.place == .activity {
@@ -1070,7 +1127,9 @@ final class ChannelsView: QuietView {
     func select(_ selection: ChannelSelection) {
         let old = self.selection
         if old.thread != nil, selection.thread == nil { threadPane.flushDraft() }
-        if old.thread == nil, old.channelID != nil, (selection.thread != nil || selection.channelID != old.channelID) {
+        if old.thread == nil, old.channelID == .shades, (selection.thread != nil || selection.channelID != .shades) {
+            shadesPage.flushDraft()
+        } else if old.thread == nil, old.channelID != nil, (selection.thread != nil || selection.channelID != old.channelID) {
             kittenPage.flushDraft()
         }
         self.selection = selection
@@ -1089,6 +1148,8 @@ final class ChannelsView: QuietView {
         arrange()
         if selection.thread != nil {
             threadPane.show(selection, in: book, isNewSelection: selection.thread != old.thread || old.thread == nil)
+        } else if selection.channelID == .shades {
+            shadesPage.show(in: book, isNewSelection: selection.channelID != old.channelID || old.thread != nil)
         } else if let channelID = selection.channelID {
             kittenPage.show(channelID, in: book, isNewSelection: selection.channelID != old.channelID || old.thread != nil)
         } else if selection.place == .activity {
@@ -1152,6 +1213,7 @@ final class ChannelsView: QuietView {
     func flushDrafts() {
         panes.forEach { $0.flushDraft() }
         kittenPage.flushDraft()
+        shadesPage.flushDraft()
     }
 
     var typingTarget: (any SpeechComposerTarget)? {
@@ -1179,6 +1241,7 @@ final class ChannelsView: QuietView {
         routinesPage.restyle()
         activityPage.restyle()
         inWindowSettings.restyle()
+        shadesPage.restyle()
         panelBackdrop.needsDisplay = true
         threadDivider.needsDisplay = true
         panelEdge.needsDisplay = true
@@ -1199,6 +1262,7 @@ final class ChannelsView: QuietView {
         let point = convert(drag.draggingLocation, from: nil)
         let views: [(NSView, ChannelComposer)] = [
             (threadPane, threadPane.composer),
+            (shadesPage, shadesPage.composer),
             (kittenPage, kittenPage.composer),
             (pane, pane.composer),
         ]

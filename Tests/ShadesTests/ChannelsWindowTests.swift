@@ -55,7 +55,7 @@ final class ChannelsWindowTests: XCTestCase {
             XCTAssertFalse(row.acceptsFirstResponder, "\(row)")
             XCTAssertFalse(row.needsPanelToBecomeKey, "\(row)")
         }
-        let boxes = Set(([view.jumpBox.field] + subviews(of: view.pane.composer) + subviews(of: view.kittenPage.composer) + subviews(of: view.threadPane.composer) + subviews(of: view.jumpBox) + subviews(of: view.kittensPanel.searchField) + subviews(of: view.threadsPanel.searchField)).map(ObjectIdentifier.init))
+        let boxes = Set(([view.jumpBox.field] + subviews(of: view.pane.composer) + subviews(of: view.shadesPage.composer) + subviews(of: view.kittenPage.composer) + subviews(of: view.threadPane.composer) + subviews(of: view.jumpBox) + subviews(of: view.kittensPanel.searchField) + subviews(of: view.threadsPanel.searchField)).map(ObjectIdentifier.init))
         let taking = subviews(of: view).filter { !boxes.contains(ObjectIdentifier($0)) && ($0.acceptsFirstResponder || $0.needsPanelToBecomeKey) }
         XCTAssertFalse(taking.isEmpty, "the words can be selected")
         for taker in taking {
@@ -64,7 +64,7 @@ final class ChannelsWindowTests: XCTestCase {
             XCTAssertTrue(words.isSelectable)
             XCTAssertTrue(words.acceptsFirstMouse(for: nil), "the first press starts selecting")
         }
-        for composer in [view.kittenPage.composer, view.threadPane.composer] {
+        for composer in [view.shadesPage.composer, view.kittenPage.composer, view.threadPane.composer] {
             XCTAssertTrue(composer.textView.acceptsFirstResponder)
             XCTAssertTrue(composer.textView.needsPanelToBecomeKey)
         }
@@ -167,7 +167,8 @@ final class ChannelsWindowTests: XCTestCase {
             XCTAssertTrue(try Press.click(row) === row, "\(title): the click lands on its row")
             XCTAssertEqual(view.selection, .channel(channel), title)
             XCTAssertTrue(row.isSelected, title)
-            XCTAssertEqual(view.kittenPage.headerView.accessibilityLabel()?.components(separatedBy: ", ").first, title, "the kitten page names it as the sidebar does")
+            let headerLabel = channel == .shades ? view.shadesPage.headerView.accessibilityLabel() : view.kittenPage.headerView.accessibilityLabel()
+            XCTAssertEqual(headerLabel?.components(separatedBy: ", ").first, title, "the channel page names it as the sidebar does")
         }
         for (code, place) in [(UInt16(20), ChannelPlace.channel(.shades)), (21, .channel(.of(named)))] {
             view.perform(try XCTUnwrap(MessagesShortcut(keyCode: code, characters: nil, modifiers: .command)))
@@ -185,7 +186,7 @@ final class ChannelsWindowTests: XCTestCase {
         view.onAction = { sent.append($0) }
         view.show(ChannelBook.build(kittens: [named, pepper, planned], threads: [], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false))
         view.select(.channel(.shades))
-        let composer = view.kittenPage.composer
+        let composer = view.shadesPage.composer
         let line = { composer.subviews.compactMap { $0 as? NSTextField }.map(\.stringValue) }
         XCTAssertTrue(line().contains(CatWords.target(.router)))
         composer.showDraft("@pepper can I afford a new laptop?")
@@ -1847,13 +1848,17 @@ extension ChannelsWindowTests {
         view.show(book())
         view.selectSection(.kittens)
         view.layoutSubtreeIfNeeded()
-        let standard = try XCTUnwrap(view.kittensPanel.kittenButton(for: .shades)).frame.height
+        let standard = try XCTUnwrap(view.kittensPanel.kittenButton(for: .of(steve))).frame.height
+        let featuredStandard = try XCTUnwrap(view.kittensPanel.kittenButton(for: .shades)).frame.height
         let line = TypeRole.body.line
+        let featuredLines = TypeRole.name.line + TypeRole.caption.line
         MessagesInk.textSize = .larger
         view.restyle()
         view.layoutSubtreeIfNeeded()
-        let larger = try XCTUnwrap(view.kittensPanel.kittenButton(for: .shades)).frame.height
+        let larger = try XCTUnwrap(view.kittensPanel.kittenButton(for: .of(steve))).frame.height
+        let featuredLarger = try XCTUnwrap(view.kittensPanel.kittenButton(for: .shades)).frame.height
         XCTAssertEqual(larger - standard, TypeRole.body.line - line, "a row grows as its name does")
+        XCTAssertEqual(featuredLarger - featuredStandard, (TypeRole.name.line + TypeRole.caption.line) - featuredLines, "featured Shades row grows as both its lines do")
     }
 
     func testTheToolbarsActionsAreIconsThatSayWhatTheyDo() throws {

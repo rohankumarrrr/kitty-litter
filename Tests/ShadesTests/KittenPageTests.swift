@@ -255,8 +255,8 @@ final class KittenPageTests: XCTestCase {
 
         view.select(.channel(.shades))
         view.layoutSubtreeIfNeeded()
-        XCTAssertEqual(view.kittenPage.channelID, .shades)
-        XCTAssertTrue(view.kittenPage.backlogRows.isEmpty)
+        XCTAssertFalse(view.shadesPage.isHidden)
+        XCTAssertTrue(view.kittenPage.isHidden)
     }
 
     func testKittenPageComposerStartsThreadAndPersistsDrafts() throws {

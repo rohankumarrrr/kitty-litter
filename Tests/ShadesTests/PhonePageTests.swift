@@ -93,12 +93,12 @@ final class PhonePageTests: XCTestCase {
               label: place.getAttribute('aria-label'), tile: place.children[0].className, light: place.children[0].style['--light'] || '',
               art: place.children[0].children[0].localName, src: place.children[0].children[0].getAttribute('src') || '' }))
             """) as? [[String: String]] ?? []
-        XCTAssertEqual(drawn.map { $0["label"] }, ["Steve Pawsniak, Needs you, 1 waiting", "Pepper, Working"], "as VoiceOver says the window's sidebar")
-        XCTAssertEqual(drawn.map { $0["art"] }, ["img", "img"])
+        XCTAssertEqual(drawn.map { $0["label"] }, ["Shades, \(CatWords.shadesSidebarSubtitle)", "Steve Pawsniak, Needs you, 1 waiting", "Pepper, Working"], "as VoiceOver says the window's sidebar")
+        XCTAssertEqual(drawn.map { $0["art"] }, ["img", "img", "img"])
         XCTAssertEqual(drawn.map { $0["src"] }, places.map { "/cat/dark/\($0.cat ?? "").png" }, "each kitten the window's cat, with the outline it has on a dark page")
-        XCTAssertEqual(drawn.map { $0["tile"] }, ["tile", "tile"])
+        XCTAssertEqual(drawn.map { $0["tile"] }, ["tile", "tile", "tile"])
         let jacket = { (kitten: Kitten) in Opal.hex(ChannelSpeakerLook.color(of: kitten)!) }
-        XCTAssertEqual(drawn.map { $0["light"] }, [jacket(steve), jacket(pepper)], "each kitten in its own colour")
+        XCTAssertEqual(drawn.map { $0["light"] }, ["", jacket(steve), jacket(pepper)], "each kitten in its own colour")
         let tabs = phone.read("""
             [...document.querySelectorAll('#tabs button[data-tab]')].map((tab) => ({
               tab: tab.dataset.tab, label: tab.getAttribute('aria-label'), current: tab.getAttribute('aria-current') || '' }))
@@ -717,7 +717,7 @@ final class PhonePageTests: XCTestCase {
         let held = phone.mac
         phone.mac = { $0.path == "/events" ? nil : held($0) }
         phone.tap("#back")
-        XCTAssertEqual(phone.read("document.querySelectorAll('#rows .place').length") as? Int, 2, "cached home rows draw immediately without going blank")
+        XCTAssertEqual(phone.read("document.querySelectorAll('#rows .place').length") as? Int, 3, "cached home rows draw immediately without going blank")
         XCTAssertEqual(phone.read("window.scrollY") as? Int, 240, "previous scroll position is restored")
         XCTAssertEqual(phone.text("title"), "Kittens")
         XCTAssertEqual(phone.errors, [])
@@ -744,7 +744,7 @@ final class PhonePageTests: XCTestCase {
         XCTAssertGreaterThan(phone.read("document.querySelectorAll('#rows .digest').length") as? Int ?? 0, 0)
         XCTAssertEqual(phone.read("window.scrollY") as? Int, 310)
         phone.tap("#tabs button[data-tab=\"home\"]")
-        XCTAssertEqual(phone.read("document.querySelectorAll('#rows .place').length") as? Int, 2)
+        XCTAssertEqual(phone.read("document.querySelectorAll('#rows .place').length") as? Int, 3)
         XCTAssertEqual(phone.read("window.scrollY") as? Int, 120)
         XCTAssertEqual(phone.errors, [])
     }

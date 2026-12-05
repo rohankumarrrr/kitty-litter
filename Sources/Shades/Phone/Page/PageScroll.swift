@@ -9,7 +9,7 @@ enum PageScroll {
         let wheelAt = 0;
 
         function seen() {
-          if (view && conversation(key) && $('search').hidden && document.visibilityState === 'visible' && keptUnread !== key) act({ act: 'seen', key }, true);
+          if (view && conversation(key) && key !== 'shades' && $('search').hidden && document.visibilityState === 'visible' && keptUnread !== key) act({ act: 'seen', key }, true);
         }
 
         function showJump() {
@@ -26,7 +26,7 @@ enum PageScroll {
         }
 
         function maybeOlder(prevY) {
-          if (!conversation(key) || !$('search').hidden) return;
+          if (!conversation(key) || key === 'shades' || !$('search').hidden) return;
           if (window.scrollY >= prevY || document.body.scrollHeight <= window.innerHeight) return;
           if (window.scrollY > window.innerHeight / 2) return;
           const older = $('rows').querySelector('.older');

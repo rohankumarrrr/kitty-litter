@@ -61,8 +61,9 @@ enum PageHome {
             group = place.group;
             let node = drawn.get(place);
             if (!node) {
-              const button = el('button', 'row place' + (place.unread || place.count ? ' unread' : ''));
+              const button = el('button', 'row place' + (place.featured ? ' featured lit' : '') + (place.unread || place.count ? ' unread' : ''));
               button.type = 'button';
+              if (place.featured) lit(button, place.cat);
               const art = place.icon ? icon(place.icon) : cat(place.cat);
               const lights = place.icon ? tile(art) : lit(tile(art), place.cat);
               if (place.icon) lights.style.setProperty('--light', drift(glyphs.indexOf(place), glyphs.length));
