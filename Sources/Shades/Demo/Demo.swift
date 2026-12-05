@@ -408,6 +408,7 @@ final class DemoBackend: AgentBackend, @unchecked Sendable {
             "withdraw": ("demo-settings", "Clawde: Fix the install", "\(Prompts.noteMarker) It found another way, so it took back its request.", Demo.withdrawReport),
             "ask": ("demo-invite", "Clawde: Invite the tester", "\(Prompts.noteMarker) The tester's invite is written.", Demo.askReport),
             "choice": ("demo-rollout", "Clawde: Roll out billing fix", "\(Prompts.noteMarker) Ready to roll out the billing fix once you pick an option.", Demo.choiceReport),
+            "ideas": ("demo-ideas", "Clawde: Weekly system check", "\(Prompts.noteMarker) Spotted four small cleanups during the weekly check.", Demo.ideasReport),
             "plain": ("demo-docs", "Steve Pawsniak: Tidy the docs", "\(Prompts.decisionMarker) Merge pull request #12, which tidies the docs? Its tests pass.", "The docs are tidied in pull request #12, and its tests pass. Should I merge it?"),
             "mac": ("demo-notes", "Steve Pawsniak: Draft the notes", "\(Prompts.noteMarker) The notes are drafted, and it needs the Mac to move them.", Demo.needsMacReport),
         ]
@@ -800,6 +801,20 @@ enum Demo {
         ]
         let json = (try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
         return "Ready to roll out once you pick an option.\n\n```\(ChangeRequests.fence)\n\(json)\n```"
+    }
+
+    static var ideasReport: String {
+        let items: [[String: Any]] = [
+            ["idea": "Cache kitten icons across Activity refreshes", "why": "Avoids re-rendering unchanged icons when a run updates.", "size": "Small (~20 min)"],
+            ["idea": "Prune completed demo artifacts on startup", "why": "Keeps temporary preview folders from piling up.", "size": "Small (~15 min)"],
+            ["idea": "Show retry count on stalled PR checks", "why": "Makes flaky CI runs easier to spot at a glance.", "size": "Medium (~1 hr)"],
+            ["idea": "Add keyboard shortcut to jump to Ideas", "why": "Lets you scan weekly ideas without scrolling Activity.", "size": "Small (~25 min)"],
+        ]
+        let blocks = items.map { payload in
+            let json = (try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+            return "```\(ChangeRequests.fence)\n\(json)\n```"
+        }.joined(separator: "\n\n")
+        return "Spotted four small cleanups during the weekly check.\n\n\(blocks)"
     }
 
     static var needsMacReport: String {

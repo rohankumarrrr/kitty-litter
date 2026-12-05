@@ -472,6 +472,87 @@ final class ChannelsView: QuietView {
                 self?.onAction?(.carryOnAll(ids))
             })
         }
+        activityPage.ideasProvider = { [weak self] book in
+            self?.ideaGroups(in: book) ?? []
+        }
+    }
+
+    private func ideaGroups(in book: ChannelBook) -> [ActivityIdeaGroup] {
+        guard !book.waiting.ideas.isEmpty else { return [] }
+        let now = activityPage.now()
+        let kittenOrder = Dictionary(uniqueKeysWithValues: book.statuses.enumerated().map { ($0.element.kitten.id, $0.offset) })
+        var order: [String] = []
+        var grouped: [String: (name: String, jacket: UInt32?, entries: [IdeaEntry])] = [:]
+        for entry in book.waiting.ideas {
+            let kitten = entry.kittenID.flatMap { book.kitten($0) }
+                ?? book.listed[entry.threadID].flatMap { KittenBoard.owner(of: $0, among: book.statuses.map(\.kitten)) }
+            let key = kitten?.id ?? "shades"
+            if grouped[key] == nil {
+                order.append(key)
+                let jacket: UInt32? = kitten.flatMap { ChannelSpeakerLook.color(of: $0) }
+                grouped[key] = (name: kitten?.name ?? CatWords.shades, jacket: jacket, entries: [])
+            }
+            grouped[key]?.entries.append(entry)
+        }
+        order.sort { lhs, rhs in
+            let leftRank = kittenOrder[lhs] ?? Int.max
+            let rightRank = kittenOrder[rhs] ?? Int.max
+            if leftRank != rightRank { return leftRank < rightRank }
+            return lhs < rhs
+        }
+        return order.compactMap { key in
+            guard let group = grouped[key] else { return nil }
+            let sorted = group.entries.sorted { ($0.at, $0.id) > ($1.at, $1.id) }
+            let items = sorted.map { entry -> ActivityIdeaItem in
+                let kitten = entry.kittenID.flatMap { book.kitten($0) }
+                let cleanTitle = kitten.map { ChannelBook.title(of: entry.threadTitle, owner: $0) } ?? entry.threadTitle
+                let age = CatWords.age(of: entry.at, now: now)
+                let meta = [entry.idea.size, cleanTitle.isEmpty ? nil : cleanTitle, age].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                let canOpen = book.knows(thread: entry.threadID)
+                let openPlace: ChannelPlace = book.home(ofThread: entry.threadID).map(ChannelPlace.channel) ?? .activity
+                let openRun: () -> Void = { [weak self] in
+                    if canOpen {
+                        self?.open(thread: entry.threadID, from: openPlace, typing: false, replyingTo: nil)
+                    } else {
+                        self?.onOpenThread?(entry.threadID)
+                    }
+                }
+                let overflow: [OpalMenu.Entry] = [
+                    .action(.init(
+                        title: canOpen ? CatWords.viewThread : CatWords.openInT3,
+                        symbol: canOpen ? "bubble.left.and.bubble.right" : "arrow.up.forward.app",
+                        run: openRun
+                    )),
+                ]
+                return ActivityIdeaItem(
+                    id: entry.id,
+                    title: entry.idea.idea,
+                    detail: entry.idea.why,
+                    review: CatWords.ideaReview(entry.idea),
+                    metadata: meta,
+                    actions: [
+                        ActivityRowAction(title: CatWords.no, style: .text) { [weak self] in
+                            self?.onAction?(.inbox(.dismissIdea(id: entry.id)))
+                        },
+                        ActivityRowAction(title: CatWords.later, style: .outlined) { [weak self] in
+                            self?.onAction?(.inbox(.deferIdea(id: entry.id)))
+                        },
+                        ActivityRowAction(title: CatWords.doIt, style: .outlined) { [weak self] in
+                            self?.onAction?(.inbox(.doIdea(id: entry.id)))
+                        },
+                    ],
+                    overflowActions: overflow,
+                    onOpenThread: openRun
+                )
+            }
+            return ActivityIdeaGroup(
+                id: key,
+                name: group.name,
+                jacket: group.jacket,
+                subtitle: nil,
+                items: items
+            )
+        }
     }
 
     private func wireInWindowSettings() {

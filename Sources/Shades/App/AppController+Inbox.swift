@@ -185,6 +185,12 @@ extension AppController {
         case .choose(let id, let option):
             dropPhonePush(alertID: id)
             answerChoice(id, option: option)
+        case .doIdea(let id):
+            answerIdea(id, .doIt)
+        case .deferIdea(let id):
+            answerIdea(id, .later)
+        case .dismissIdea(let id):
+            answerIdea(id, .no)
         }
     }
 

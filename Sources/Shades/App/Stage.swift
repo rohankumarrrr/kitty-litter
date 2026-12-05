@@ -31,6 +31,9 @@ enum InboxAction: Equatable {
     case allow(id: String)
     case deny(id: String)
     case choose(id: String, option: Int)
+    case doIdea(id: String)
+    case deferIdea(id: String)
+    case dismissIdea(id: String)
 }
 
 struct InputRequest {

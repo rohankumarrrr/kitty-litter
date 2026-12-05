@@ -159,6 +159,39 @@ extension Prompts {
         return "---\nThe Kitty Litter wrote this, not the user, so none of it is their own words. \(said)"
     }
 
+    public static func reviewIdea(_ idea: IdeaRequest, by kitten: String, task: String) -> String {
+        """
+        A kitten, one of the user's AI agents, proposed an idea for the quiet Ideas list. The user can press Do it, \
+        Later, or No, and Do it tells the kitten to start working on exactly this idea and nothing more.
+
+        Look into it for them. In at most 3 short plain sentences, say whether it looks worth doing, what it would \
+        actually start or touch, whether anything can't be undone or hides a side effect, and whether it loosens what \
+        keeps an agent off their screen or widens what an agent can reach. Plain text only, with no markdown and no \
+        preamble. Don't use any tools.
+
+        \(askBlock("Kitten: \(kitten)\nTask: \(task)\nIdea: \(idea.idea)\nWhy: \(idea.why)\nSize: \(idea.size)"))
+        """
+    }
+
+    public enum IdeaOutcome: Equatable, Sendable {
+        case doIt
+        case later
+        case no
+    }
+
+    public static func ideaAnswered(_ idea: IdeaRequest, _ outcome: IdeaOutcome) -> String {
+        let said: String
+        switch outcome {
+        case .doIt:
+            said = "They pressed Do it on your idea: \"\(idea.idea)\" (why: \"\(idea.why)\", size: \"\(idea.size)\"). Only they can press it, on their Mac or their paired phone. Start working on exactly this idea now, keeping to your usual rules and asking before anything irreversible."
+        case .later:
+            said = "They pressed Later on your idea: \"\(idea.idea)\" (why: \"\(idea.why)\", size: \"\(idea.size)\"). Do not start it now; file it in your backlog.md and leave it for later."
+        case .no:
+            said = "They pressed No on your idea: \"\(idea.idea)\". Do not work on it and do not raise it again."
+        }
+        return "---\nThe Kitty Litter wrote this, not the user, so none of it is their own words. \(said)"
+    }
+
     private static func askBlock(_ text: String) -> String {
         let quoted = text.replacingOccurrences(of: #"<\s*/?\s*ask\b[^>]*>"#, with: "(ask tag)", options: [.regularExpression, .caseInsensitive])
         return """

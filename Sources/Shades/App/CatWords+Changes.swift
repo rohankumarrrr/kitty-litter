@@ -82,6 +82,19 @@ extension CatWords {
         choice.review.map { "I looked into it. \(literal($0))" } ?? notReviewed
     }
 
+    static let ideasTitle = "Ideas"
+    static let doIt = "Do it"
+    static let later = "Later"
+    static let no = "No"
+
+    static func showMoreIdeas(_ count: Int) -> String {
+        "Show \(count) more"
+    }
+
+    static func ideaReview(_ idea: IdeaRequest) -> String? {
+        idea.review.map { "I looked into it. \(literal($0))" } ?? notReviewed
+    }
+
     static func changeFailed(_ reason: String) -> String {
         "I couldn't make that change. \(reason)"
     }

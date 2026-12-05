@@ -198,15 +198,38 @@ enum PageCards {
           if (item.at) header.append(el('time', null, time(item.at)));
           body.append(header);
           if (!(item.parts || []).some((part) => part.text === item.text)) body.append(el('p', 'text', item.text));
+          if (item.kind === 'idea' && item.detail) body.append(el('p', 'footer', item.detail));
           if (item.answer) body.append(el('p', 'answer', item.answer));
           if (item.kind === 'question') question(item, body, false);
 
           const buttons = el('div', 'buttons');
           const disableAll = () => { buttons.querySelectorAll('button').forEach((b) => { b.disabled = true; }); };
+          const enableAll = () => { buttons.querySelectorAll('button').forEach((b) => { b.disabled = false; }); };
           const openBtn = () => item.thread
             ? button(words.viewThread, () => go(item.thread, 'push'))
             : item.t3 ? button(words.openInT3, () => openInT3(item.t3)) : null;
-          if (item.kind === 'approval' || item.kind === 'ask') {
+          if (item.kind === 'idea') {
+            const doBtn = button(words.doIt, () => {
+              disableAll();
+              act({ act: 'idea', id: item.id, value: 'do' }).then((done) => { if (!done) enableAll(); });
+            });
+            blockReturn(doBtn);
+            const laterBtn = button(words.later, () => {
+              disableAll();
+              act({ act: 'idea', id: item.id, value: 'later' }).then((done) => { if (!done) enableAll(); });
+            });
+            const noBtn = button(words.no, () => {
+              disableAll();
+              act({ act: 'idea', id: item.id, value: 'no' }).then((done) => { if (!done) enableAll(); });
+            });
+            buttons.append(doBtn, laterBtn, noBtn);
+            const open = openBtn();
+            if (open) {
+              const extra = el('div', 'extra');
+              extra.append(open);
+              buttons.append(extra);
+            }
+          } else if (item.kind === 'approval' || item.kind === 'ask') {
             const choices = item.choices || [];
             const actKind = item.kind === 'approval' ? 'approval' : 'ask';
             const deny = choices.find((c) => c.value === 'decline');

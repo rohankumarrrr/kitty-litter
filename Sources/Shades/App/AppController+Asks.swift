@@ -103,6 +103,45 @@ extension AppController {
         }
     }
 
+    func answerIdea(_ id: String, _ outcome: Prompts.IdeaOutcome) {
+        guard let entry = inbox.ideas.first(where: { $0.id == id }) else { return }
+        if outcome == .no {
+            inbox.removeIdea(entry.id, suppressForDays: true, at: now())
+            keepInbox()
+            inboxChanged()
+            forwardTask = Task {
+                inbox.appWillWrite(to: entry.threadID, at: now())
+                do {
+                    for try await _ in backend.forward(threadID: entry.threadID, text: Prompts.ideaAnswered(entry.idea, .no), attachments: [], behavior: .queue) {}
+                } catch {}
+            }
+            return
+        }
+        forwardTask = Task { await tellIdea(entry, outcome) }
+    }
+
+    private func tellIdea(_ entry: IdeaEntry, _ outcome: Prompts.IdeaOutcome) async {
+        var accepted = false
+        @MainActor
+        func finishAccepted() {
+            guard !accepted else { return }
+            accepted = true
+            inbox.removeIdea(entry.id, suppressForDays: false, at: now())
+            keepInbox()
+            inboxChanged()
+        }
+        do {
+            inbox.appWillWrite(to: entry.threadID, at: now())
+            for try await _ in backend.forward(threadID: entry.threadID, text: Prompts.ideaAnswered(entry.idea, outcome), attachments: [], behavior: .queue) {
+                finishAccepted()
+            }
+            finishAccepted()
+        } catch {
+            if accepted { return }
+            say(CatWords.problem(error, while: .agents))
+        }
+    }
+
     private func takeAnswered(_ entry: InboxEntry, _ outcome: Prompts.AskOutcome) {
         inbox.remove(entry.id, because: outcome == .denied ? .denied : .allowed, at: now())
         keepInbox()

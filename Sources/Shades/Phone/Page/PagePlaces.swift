@@ -341,10 +341,42 @@ enum PagePlaces {
           let prevAt = null;
           let prevSpeaker = null;
           let backlogCard = null;
+          let activeIdeaGroup = null;
+          let activeIdeaShown = 0;
+          let activeIdeaHidden = 0;
+          const flushIdeaMore = () => {
+            if (activeIdeaGroup !== null && activeIdeaHidden > 0) {
+              const groupID = activeIdeaGroup;
+              const moreBtn = el('button', 'note older', words.showMoreIdeas(activeIdeaHidden));
+              moreBtn.type = 'button';
+              moreBtn.onclick = () => {
+                openIdeaGroups.add(groupID);
+                if (view) show(view, true);
+              };
+              nodes.push(moreBtn);
+            }
+            activeIdeaGroup = null;
+            activeIdeaShown = 0;
+            activeIdeaHidden = 0;
+          };
           const freshNodes = [];
           const nodes = key === 'home' ? places(next.places) : [];
           if (key !== 'home') {
             next.rows.forEach((item, index) => {
+              if (item.kind === 'idea') {
+                const groupID = item.group || '';
+                if (activeIdeaGroup !== groupID) {
+                  flushIdeaMore();
+                  activeIdeaGroup = groupID;
+                }
+                if (!openIdeaGroups.has(groupID) && activeIdeaShown >= 3) {
+                  activeIdeaHidden += 1;
+                  return;
+                }
+                activeIdeaShown += 1;
+              } else if (activeIdeaGroup !== null) {
+                flushIdeaMore();
+              }
               if (item.kind === 'day') {
                 prevAt = null;
                 prevSpeaker = null;
@@ -393,6 +425,7 @@ enum PagePlaces {
                 nodes.push(node);
               }
             });
+            flushIdeaMore();
           }
           place(nodes);
           restoreCodeScrolls(scrolls);

@@ -104,6 +104,7 @@ struct Waiting: Equatable {
     var owners: [String: String] = [:]
     var listed: [String: String] = [:]
     var reports: [InboxEntry] = []
+    var ideas: [IdeaEntry] = []
     var shadesWork: [AgentThread] = []
     var away: [Missed] = []
     var doNotDisturb = false
