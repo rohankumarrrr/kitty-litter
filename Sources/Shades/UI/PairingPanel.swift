@@ -23,7 +23,7 @@ final class PairingPanel {
         panel.sharingType = .none
     }
 
-    var isVisible: Bool { panel.isVisible }
+    var isVisible: Bool { panel.isShowing }
 
     func show(_ card: PhonePairingCard, centeredIn visible: NSRect) {
         let root = PairingRootView()

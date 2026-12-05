@@ -376,6 +376,7 @@ final class BubbleTextView: NSTextView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var needsPanelToBecomeKey: Bool { isSelectable }
+    override func cancelOperation(_ sender: Any?) { window?.cancelOperation(sender) }
 
     override func draw(_ dirtyRect: NSRect) {
         guard fades.top || fades.bottom, let context = NSGraphicsContext.current?.cgContext else { return super.draw(dirtyRect) }

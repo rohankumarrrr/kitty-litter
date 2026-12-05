@@ -193,6 +193,7 @@ final class ChannelsView: QuietView {
     var historyIndex = 0
     var isTravelling = false
     var onCloseWindow: (() -> Void)?
+    var onUnhandledEscape: (() -> Bool)?
     var onSettings: (() -> Void)?
     var onSelectCustomSection: ((String) -> Void)?
     var onSeen: ((ChannelSelection) -> Void)?

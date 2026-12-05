@@ -191,4 +191,60 @@ final class KeyHoldMonitorEventTests: XCTestCase {
         XCTAssertTrue(released.isEmpty)
         monitor.stop()
     }
+
+    private func escapeEvent(flags: CGEventFlags = [], autorepeat: Int64 = 0) -> CGEvent {
+        let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(KeyCodes.escape), keyDown: true)!
+        event.flags = flags
+        event.setIntegerValueField(.keyboardEventAutorepeat, value: autorepeat)
+        return event
+    }
+
+    func testPlainEscapeFiresOnEscapeEvenWithCapsLockOrFnAndIgnoresModifiedOrRepeatedEsc() {
+        let monitor = KeyHoldMonitor()
+        var escapes = 0
+        let expected = expectation(description: "three plain escapes")
+        expected.expectedFulfillmentCount = 3
+        monitor.onEscape = {
+            escapes += 1
+            expected.fulfill()
+        }
+        monitor.setKeysForTesting([.rightOption])
+
+        monitor.handle(type: .keyDown, event: escapeEvent())
+        monitor.handle(type: .keyDown, event: escapeEvent(flags: .maskAlphaShift))
+        monitor.handle(type: .keyDown, event: escapeEvent(flags: .maskSecondaryFn))
+        monitor.handle(type: .keyDown, event: escapeEvent(flags: .maskCommand))
+        monitor.handle(type: .keyDown, event: escapeEvent(flags: .maskShift))
+        monitor.handle(type: .keyDown, event: escapeEvent(flags: .maskAlternate))
+        monitor.handle(type: .keyDown, event: escapeEvent(flags: .maskControl))
+        monitor.handle(type: .keyDown, event: escapeEvent(autorepeat: 1))
+
+        wait(for: [expected], timeout: 1)
+        XCTAssertEqual(escapes, 3)
+        monitor.stop()
+    }
+
+    func testEscapeDuringActiveHoldCancelsTheHoldWithoutFiringOnEscape() {
+        let monitor = KeyHoldMonitor()
+        var cancelled: [HoldKey] = []
+        var escapes = 0
+        let cancelSeen = expectation(description: "hold cancelled")
+        monitor.onCancel = {
+            cancelled.append($0)
+            cancelSeen.fulfill()
+        }
+        monitor.onEscape = { escapes += 1 }
+        monitor.setKeysForTesting([.rightOption])
+
+        monitor.handle(type: .flagsChanged, event: flagsEvent(code: 61, flags: CGEventFlags.maskAlternate.rawValue | 0x40))
+        monitor.handle(type: .keyDown, event: escapeEvent())
+
+        wait(for: [cancelSeen], timeout: 1)
+        let drained = expectation(description: "main queue drained")
+        DispatchQueue.main.async { drained.fulfill() }
+        wait(for: [drained], timeout: 1)
+        XCTAssertEqual(cancelled, [.rightOption])
+        XCTAssertEqual(escapes, 0)
+        monitor.stop()
+    }
 }

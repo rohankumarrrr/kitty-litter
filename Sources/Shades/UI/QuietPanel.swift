@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import ShadesContext
 
 @MainActor
@@ -34,8 +35,11 @@ class QuietPanel: NSPanel {
     override var canBecomeKey: Bool { allowsKey }
     override var canBecomeMain: Bool { false }
 
+    var onCancel: (() -> Void)?
     private var leaving = false
     private var fades = 0
+
+    var isShowing: Bool { isVisible && !leaving }
 
     func fadeIn() {
         fades += 1
@@ -61,6 +65,19 @@ class QuietPanel: NSPanel {
             self.orderOut(nil)
             self.alphaValue = 1
         }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard !leaving, onCancel != nil,
+              event.keyCode == UInt16(kVK_Escape),
+              event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
+        else { return super.keyDown(with: event) }
+        cancelOperation(nil)
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        guard !leaving, let onCancel else { return super.cancelOperation(sender) }
+        onCancel()
     }
 
     override func sendEvent(_ event: NSEvent) {

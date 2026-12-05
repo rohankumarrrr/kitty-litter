@@ -30,6 +30,7 @@ final class InputPanel: NSObject, NSTextViewDelegate, NSWindowDelegate {
     var anchor: () -> (frame: NSRect, visible: NSRect) = { (.zero, .zero) }
     var onLayout: (() -> Void)?
     var onMic: (() -> Void)?
+    var onEscape: (() -> Void)?
 
     init(panel: QuietPanel? = nil) {
         let panel = panel ?? QuietPanel(allowsKey: true)
@@ -40,6 +41,7 @@ final class InputPanel: NSObject, NSTextViewDelegate, NSWindowDelegate {
         host.layer?.masksToBounds = false
         panel.contentView = host
         panel.delegate = self
+        panel.onCancel = { [weak self] in self?.escapePressed() }
 
         host.addSubview(surface)
 
@@ -88,7 +90,7 @@ final class InputPanel: NSObject, NSTextViewDelegate, NSWindowDelegate {
         surface.frame = NSRect(x: Self.sideGlow, y: Self.topGlow, width: Self.boxWidth, height: initialBoxHeight)
     }
 
-    var isVisible: Bool { panel.isVisible }
+    var isVisible: Bool { request != nil && panel.isShowing }
     var frame: NSRect { panel.frame }
     var boxFrame: NSRect { surface.frame }
     var typedText: String { textView.string }
@@ -251,7 +253,7 @@ final class InputPanel: NSObject, NSTextViewDelegate, NSWindowDelegate {
             submit()
             return true
         case #selector(NSResponder.cancelOperation(_:)):
-            cancel()
+            escapePressed()
             return true
         default:
             return false
@@ -297,6 +299,10 @@ final class InputPanel: NSObject, NSTextViewDelegate, NSWindowDelegate {
         panel.orderOut(nil)
         onLayout?()
         request.onCancel()
+    }
+
+    private func escapePressed() {
+        if let onEscape { onEscape() } else { cancel() }
     }
 }
 

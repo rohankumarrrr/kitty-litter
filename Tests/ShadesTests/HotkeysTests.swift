@@ -25,4 +25,13 @@ final class HotkeysTests: XCTestCase {
         XCTAssertNotEqual(Shortcut.messages.keyCode, kVK_ANSI_Q, "Lock Screen in macOS")
         XCTAssertEqual(Shortcut.messages.label, "⌃⌘B")
     }
+
+    func testNonExclusiveHotkeyUsesSharedOptionsAndRegistersCleanly() throws {
+        XCTAssertEqual(Hotkeys.options(exclusive: true), OptionBits(kEventHotKeyExclusive))
+        XCTAssertEqual(Hotkeys.options(exclusive: false), OptionBits(kEventHotKeyNoOptions))
+        let key = (keyCode: kVK_F19, modifiers: controlKey | optionKey | cmdKey | shiftKey)
+        let hotkeys = Hotkeys()
+        let id = try XCTUnwrap(hotkeys.register(keyCode: key.keyCode, modifiers: key.modifiers, exclusive: false) {})
+        hotkeys.unregister(id)
+    }
 }
