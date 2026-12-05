@@ -53,6 +53,7 @@ enum PageShades {
           if (!list.length) {
             strip.hidden = true;
             strip.replaceChildren();
+            delete strip.dataset.sig;
             return;
           }
           const sig = list.map((item) => item.slug + ':' + item.name + ':' + item.cat).join('|');

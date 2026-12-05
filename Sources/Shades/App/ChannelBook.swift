@@ -32,6 +32,7 @@ struct ChannelMessage: Equatable, Identifiable {
     var failure: String?
     var files: [ChannelFile] = []
     var isSending = false
+    var retryable = true
     var reactions: [Reaction]?
 
     var workspaceFiles: [WorkspaceFileRef] {
@@ -40,7 +41,7 @@ struct ChannelMessage: Equatable, Identifiable {
     }
 
     var id: String { "\(exchangeID):\(kind.rawValue)" }
-    var canTryAgain: Bool { speaker == .you && failure != nil && files.isEmpty }
+    var canTryAgain: Bool { speaker == .you && failure != nil && files.isEmpty && retryable }
 }
 
 struct ChannelFile: Equatable {
@@ -547,7 +548,6 @@ struct ChannelBook: Equatable {
         let started = Dictionary(sent.compactMap { $0.startsThread && !$0.message.threadID.isEmpty ? ($0.message.exchangeID, $0.message.threadID) : nil }, uniquingKeysWith: { first, _ in first })
             .merging(passedOn) { first, _ in first }
         let catsWork = gathering.sources.catsWork
-        let shadesWork = catsWork.union(gathering.sources.messagesThreads.keys)
         let knownNonTalks = Set(built.keys).union(threadsByID.keys).subtracting(gathering.talks)
         return ChannelBook(
             statuses: gathering.statuses,
@@ -566,7 +566,7 @@ struct ChannelBook: Equatable {
             started: started,
             talks: gathering.talks,
             catsWork: catsWork.intersection(threadsByID.keys),
-            onPhone: onPhone.intersection(shadesWork).intersection(knownNonTalks),
+            onPhone: onPhone.intersection(catsWork).intersection(knownNonTalks),
             shadesRoutes: shadesRoutes,
             hasPhone: hasPhone,
             alsoSentHeard: alsoSentHeard,

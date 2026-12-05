@@ -26,6 +26,7 @@ public struct ShadesRoute: Codable, Equatable, Sendable, Identifiable {
     public var threadTitle: String?
     public var note: String?
     public var fileLeftOut: Bool
+    public var hasFiles: Bool?
     public var talkThreadID: String?
 
     public init(
@@ -41,6 +42,7 @@ public struct ShadesRoute: Codable, Equatable, Sendable, Identifiable {
         threadTitle: String? = nil,
         note: String? = nil,
         fileLeftOut: Bool = false,
+        hasFiles: Bool? = nil,
         talkThreadID: String? = nil
     ) {
         self.id = id
@@ -55,7 +57,20 @@ public struct ShadesRoute: Codable, Equatable, Sendable, Identifiable {
         self.threadTitle = threadTitle
         self.note = note
         self.fileLeftOut = fileLeftOut
+        self.hasFiles = hasFiles
         self.talkThreadID = talkThreadID
+    }
+
+    public var attachedFiles: Bool {
+        hasFiles == true
+    }
+
+    public var canRetry: Bool {
+        kind == .failed && !attachedFiles
+    }
+
+    public var displayAnswer: String? {
+        answer.map { Prompts.withoutBlocks(named: "screen|sessions|kittens", in: $0) }
     }
 
     public var isRouted: Bool {

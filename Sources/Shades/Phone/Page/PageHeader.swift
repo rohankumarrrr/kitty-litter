@@ -127,7 +127,8 @@ enum PageHeader {
             $('pillcat').replaceChildren(...(next.cat ? [cat(next.cat, 'bar')] : []));
             $('pillcat').hidden = !next.cat;
             $('pillname').textContent = pillName;
-            $('pillchevron').hidden = !target;
+            if (target) $('pillchevron').removeAttribute('hidden');
+            else $('pillchevron').setAttribute('hidden', '');
             $('pill').dataset.open = target;
             $('pill').setAttribute('aria-label', pillName);
           }

@@ -86,7 +86,7 @@ struct PhoneAsk: Decodable {
             }
             if let id, id.hasPrefix("route-ask:"), id.hasSuffix(":ask") {
                 let routeID = String(id.dropFirst("route-ask:".count).dropLast(":ask".count))
-                if book.shadesRoutes.contains(where: { $0.id == routeID && $0.kind == .failed }) {
+                if book.shadesRoutes.contains(where: { $0.id == routeID && $0.canRetry }) {
                     return (.tryAgain(routeID), nil)
                 }
             }

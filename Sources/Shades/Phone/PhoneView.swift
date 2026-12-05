@@ -426,13 +426,13 @@ struct PhoneView: Encodable, Equatable {
             backTitle = CatWords.appName
             if selection.place == .channel(.shades) {
                 subtitle = CatWords.shadesOnPhone
-                let list = book.mentionable.map { kitten in
+                let list = book.waiting.lockdown == nil ? book.mentionable.map { kitten in
                     KittenChip(
                         slug: ChannelBook.slug(kitten.name),
                         name: kitten.name,
                         cat: PhoneCat.key(.sit, jacket: ChannelSpeakerLook.color(of: kitten))
                     )
-                }
+                } : []
                 kittens = list.isEmpty ? nil : list
             }
             rows = Self.rows(selection, in: book, now: now, newFrom: newFrom, t3: environment)
@@ -543,6 +543,7 @@ struct PhoneView: Encodable, Equatable {
         var sequence = 0
         let routedThreadIDs = Set(book.shadesRoutes.compactMap(\.threadID))
         for route in book.shadesRoutes {
+            if route.attachedFiles && route.kind == .answered { continue }
             let ask = ChannelMessage(
                 exchangeID: "route-ask:\(route.id)",
                 kind: .ask,
@@ -552,7 +553,8 @@ struct PhoneView: Encodable, Equatable {
                 threadID: "",
                 threadTitle: "",
                 failure: route.kind == .failed ? (route.note ?? CatWords.noReply) : nil,
-                isSending: route.kind == .routing
+                isSending: route.kind == .routing,
+                retryable: route.canRetry
             )
             dated.append((route.at, sequence, .message(ask)))
             sequence += 1
@@ -568,24 +570,24 @@ struct PhoneView: Encodable, Equatable {
                     threadTitle: "",
                     isStillGoing: true
                 )
-                dated.append((max(route.at, route.updatedAt), sequence, .message(state)))
+                dated.append((route.at, sequence, .message(state)))
                 sequence += 1
             case .answered:
                 let reply = ChannelMessage(
                     exchangeID: "route-reply:\(route.id)",
                     kind: .reply,
                     speaker: .cat,
-                    text: route.answer,
+                    text: route.displayAnswer,
                     at: route.updatedAt,
                     threadID: "",
                     threadTitle: ""
                 )
-                dated.append((max(route.at, route.updatedAt), sequence, .message(reply)))
+                dated.append((route.at, sequence, .message(reply)))
                 sequence += 1
             case .failed:
                 break
             case .kitten, .session, .busySession, .correction, .handoff, .directMention, .lockdown:
-                dated.append((max(route.at, route.updatedAt), sequence, .routed(route)))
+                dated.append((route.at, sequence, .routed(route)))
                 sequence += 1
             }
         }
@@ -909,8 +911,17 @@ struct PhoneView: Encodable, Equatable {
                 let home: ChannelPlace = (book.home(ofThread: threadID) ?? kitten.map(ChannelID.of)).map(ChannelPlace.channel) ?? .channel(.shades)
                 return PhonePlace.opening(.thread(threadID, in: home), in: book).map(PhonePlace.key)
             }
-            let liveTitle: String? = open == nil ? nil : route.threadID.map { Self.title(ofThread: $0, book.title(ofThread: $0), in: book) }.flatMap { $0.isEmpty ? nil : $0 }
-            let title = liveTitle ?? (open == nil && route.kind == .handoff ? ChannelRows.firstWords(of: route.asked) : route.threadTitle)
+            let title: String?
+            if let threadID = route.threadID {
+                if open != nil {
+                    let liveTitle = Self.title(ofThread: threadID, book.title(ofThread: threadID), in: book)
+                    title = liveTitle.isEmpty ? route.threadTitle : liveTitle
+                } else {
+                    title = ChannelRows.firstWords(of: route.asked)
+                }
+            } else {
+                title = route.threadTitle
+            }
             let detail = CatWords.routeNote(route) ?? (open == nil && route.threadID != nil ? CatWords.routeOnMacNote : nil)
             return Row(
                 kind: "routed",

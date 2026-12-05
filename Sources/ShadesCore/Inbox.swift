@@ -155,6 +155,20 @@ public struct Inbox: Codable, Equatable, Sendable {
         shadesRoutes = list
     }
 
+    @discardableResult
+    public mutating func failInterruptedRoutes(at date: Date, note: String) -> Bool {
+        var list = shadesRoutes
+        var changed = false
+        for index in list.indices where list[index].kind == .routing {
+            list[index].kind = .failed
+            list[index].note = list[index].note ?? note
+            list[index].updatedAt = date
+            changed = true
+        }
+        if changed { shadesRoutes = list }
+        return changed
+    }
+
     public var away: [Missed] {
         get { missed ?? [] }
         set { missed = newValue.filter { if case .line = $0 { false } else { true } } }

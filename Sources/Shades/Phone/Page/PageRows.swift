@@ -72,8 +72,9 @@ enum PageRows {
         .older:active { opacity: .6; }
         .older:disabled { color: var(--secondary); }
         .swipe { position: relative; overflow: hidden; touch-action: pan-y; }
-        .swipe > .front { position: relative; background: var(--page);
+        .swipe > .front { position: relative;
           transition: transform 355ms linear(0, .083, .245, .416, .566, .685, .777, .844, .892, .926, .95, .966, .977, .985, 1); }
+        .swipe > .front:not(.lit) { background: var(--page); }
         .swipe .act { --along: 0; position: absolute; inset: 6px 16px 6px auto; width: 52px; border-radius: 16px;
           display: grid; place-items: center; background: var(--control); color: var(--white);
           opacity: var(--along); visibility: hidden;

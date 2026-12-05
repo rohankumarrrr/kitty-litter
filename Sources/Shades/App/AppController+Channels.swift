@@ -187,7 +187,7 @@ extension AppController {
         case .tryAgain(let id):
             if let sent = channels.toTryAgain(id), let words = sent.message.text, let target = sent.target {
                 send(words, to: target, shownIn: sent.channel, alsoSent: sent.alsoSent, echoID: id)
-            } else if let route = inbox.shadesRoutes.first(where: { $0.id == id && $0.kind == .failed }) {
+            } else if let route = inbox.shadesRoutes.first(where: { $0.id == id && $0.canRetry }) {
                 send(route.asked, to: .router, shownIn: .shades, echoID: id)
             }
         case .older(let channel):
@@ -280,7 +280,7 @@ extension AppController {
             let snapshot = await Task.detached { Drop.snapshot(of: files) }.value
             guard let snapshot else {
                 if case .router = target {
-                    recordShadesRoute(ShadesRoute(id: echoID, asked: words, at: now(), kind: .failed, note: CatWords.cantReadThat))
+                    recordShadesRoute(ShadesRoute(id: echoID, asked: words, at: now(), kind: .failed, note: CatWords.cantReadThat, hasFiles: true))
                 }
                 showSent(words, echoID: echoID, files: shown, to: target, in: channel)
                 return channels.failed(echoID, because: CatWords.cantReadThat)
@@ -318,12 +318,12 @@ extension AppController {
         switch target {
         case .router where settings.lockdown != nil:
             let sentAt = now()
-            recordShadesRoute(ShadesRoute(id: echoID, asked: words, at: sentAt, kind: .routing))
+            recordShadesRoute(ShadesRoute(id: echoID, asked: words, at: sentAt, kind: .routing, hasFiles: snapshot != nil ? true : nil))
             echo()
             sendLockedDown(words, echoID: echoID, file: snapshot)
         case .router:
             let sentAt = now()
-            recordShadesRoute(ShadesRoute(id: echoID, asked: words, at: sentAt, kind: .routing))
+            recordShadesRoute(ShadesRoute(id: echoID, asked: words, at: sentAt, kind: .routing, hasFiles: snapshot != nil ? true : nil))
             echo()
             let previous = messagesTurn
             let asked = questionsAsked
@@ -460,6 +460,7 @@ extension AppController {
                 switch landing {
                 case .reached(let destination):
                     if let home { started(destination, in: home) }
+                    if home == .shades { self.catsWork[destination] = self.catsWork[destination] ?? sentAt }
                     if showOnPhone { self.onPhone[destination] = self.onPhone[destination] ?? sentAt }
                     self.updateShadesRoute(echoID) {
                         $0.kind = routeKind
@@ -494,7 +495,8 @@ extension AppController {
         }
         switch reading.outcome {
         case .answer(let text, _) where !text.isEmpty || reading.corrections.isEmpty, .rewrite(let text):
-            let answer = text.isEmpty ? CatWords.noReply : text
+            let cleaned = Prompts.withoutBlocks(named: "screen|sessions|kittens", in: text)
+            let answer = cleaned.isEmpty ? CatWords.noReply : cleaned
             updateShadesRoute(echoID) {
                 $0.kind = .answered
                 $0.answer = answer

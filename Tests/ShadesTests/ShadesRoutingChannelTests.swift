@@ -259,7 +259,7 @@ final class ShadesRoutingChannelTests: XCTestCase {
             ],
             shadesRoutes: routes,
             withShades: [privateTalk.id],
-            catsWork: [macOnlyHandoff.id],
+            catsWork: [macOnlyHandoff.id, phoneHandoff.id],
             onPhone: [phoneHandoff.id],
             messagesThreads: [phoneHandoff.id: at]
         )

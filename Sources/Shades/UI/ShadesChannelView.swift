@@ -280,7 +280,7 @@ final class ShadesChannelView: QuietView, SpeechComposerTarget {
     }
 
     private func handleSend(words: String, target: MessageTarget, files: [Drop]) {
-        let named = target == .router ? MessageTarget.mentioned(in: words, among: book?.mentionable ?? []) : nil
+        let named = target == .router && book?.waiting.lockdown == nil ? MessageTarget.mentioned(in: words, among: book?.mentionable ?? []) : nil
         clearDraft()
         switch named.map(MessageTarget.newThread) ?? target {
         case .newThread(let kitten):
@@ -338,7 +338,7 @@ final class ShadesChannelView: QuietView, SpeechComposerTarget {
 
     private func makeSnapshot(in book: ChannelBook) -> Snapshot {
         let notifications = book.waiting.notifications[ChannelID.shades.settingsKey] ?? ChannelNotifications()
-        let chips = book.statuses.filter { !$0.kitten.planned }.map { status in
+        let chips = book.waiting.lockdown == nil ? book.statuses.filter { !$0.kitten.planned }.map { status in
             ChipEntry(
                 id: status.kitten.id,
                 name: status.kitten.name,
@@ -347,7 +347,7 @@ final class ShadesChannelView: QuietView, SpeechComposerTarget {
                 state: status.state,
                 jacket: ChannelSpeakerLook.color(of: status.kitten)
             )
-        }
+        } : []
         let currentNow = now()
         let routes = book.shadesRoutes.reversed().map { route -> ShadesRouteCardView.Content in
             let kitten = route.kittenID.flatMap { book.kitten($0) }
@@ -371,7 +371,7 @@ final class ShadesChannelView: QuietView, SpeechComposerTarget {
                 age: SidebarAge.short(from: route.at, now: currentNow),
                 kind: route.kind,
                 action: CatWords.routeAction(route, kittenName: kittenName),
-                answer: route.answer,
+                answer: route.displayAnswer,
                 kittenName: kittenName,
                 jacket: jacket,
                 threadID: route.threadID,
@@ -380,7 +380,8 @@ final class ShadesChannelView: QuietView, SpeechComposerTarget {
                 note: CatWords.routeNote(route),
                 statusText: statusText,
                 statusStyle: Self.statusStyle(for: waiting),
-                canOpen: canOpen
+                canOpen: canOpen,
+                canRetry: route.canRetry
             )
         }
 
@@ -852,6 +853,7 @@ final class ShadesRouteCardView: QuietView {
         var statusText: String?
         var statusStyle: OpalBadge.Style
         var canOpen: Bool
+        var canRetry: Bool
     }
 
     let content: Content
@@ -865,12 +867,14 @@ final class ShadesRouteCardView: QuietView {
         self.content = content
         super.init(frame: .zero)
         if content.kind == .failed {
-            let button = QuietButton("Try again", style: .outlined, size: .small) { [weak self] in
-                guard let self else { return }
-                self.onRetry?(self.content.id)
+            if content.canRetry {
+                let button = QuietButton("Try again", style: .outlined, size: .small) { [weak self] in
+                    guard let self else { return }
+                    self.onRetry?(self.content.id)
+                }
+                retryButton = button
+                addSubview(button)
             }
-            retryButton = button
-            addSubview(button)
         } else if content.kind != .routing, content.kind != .answered {
             let dest = ShadesRouteDestinationButton(content: content)
             dest.onPress = { [weak self] in

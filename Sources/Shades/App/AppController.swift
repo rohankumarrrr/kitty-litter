@@ -322,6 +322,7 @@ final class AppController {
         channels.keepAlsoSent = { [weak self] in self?.keepAlsoSent($0) }
         channels.readRecord = { [weak self] in await self?.workRecord(of: $0) ?? WorkRecord() }
         channels.reactions = { [weak self] in self?.inbox.reactions ?? [:] }
+        if inbox.failInterruptedRoutes(at: launchedAt, note: CatWords.noReply) { keepInbox() }
     }
 
     func start() {
