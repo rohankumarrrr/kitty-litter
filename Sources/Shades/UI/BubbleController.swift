@@ -13,6 +13,7 @@ final class BubbleController {
 
     var anchor: () -> (frame: NSRect, visible: NSRect) = { (.zero, .zero) }
     var onDismiss: ((_ byClick: Bool) -> Void)?
+    var onEscape: (() -> Void)?
     var onVisibilityChange: (() -> Void)?
 
     private var clickMonitor: Any?
@@ -25,9 +26,13 @@ final class BubbleController {
         self.panel = panel
         panel.contentView = view
         panel.autorecalculatesKeyViewLoop = true
+        panel.onCancel = { [weak self] in
+            guard let self else { return }
+            if let onEscape = self.onEscape { onEscape() } else { self.onDismiss?(false) }
+        }
     }
 
-    var isVisible: Bool { content != nil && panel.isVisible }
+    var isVisible: Bool { content != nil && panel.isShowing }
 
     func show(_ content: BubbleContent?) {
         guard let content else {
@@ -39,7 +44,7 @@ final class BubbleController {
         if case .approval(let shown, _, _)? = self.content, case .approval(let next, _, _) = content {
             nextApproval = shown.id != next.id
         }
-        let isNew = !(sameKind && panel.isVisible)
+        let isNew = !(sameKind && panel.isShowing)
         if case .notice(_, let shown, _, _)? = self.content, case .notice(_, let next, _, _) = content, shown != next {
             shownAt = Date()
         }
@@ -61,8 +66,8 @@ final class BubbleController {
             panel.fadeIn()
             view.checkMotion()
             installClickMonitor()
-            onVisibilityChange?()
         }
+        onVisibilityChange?()
         if isNew || nextApproval { armIfNeeded(content) }
     }
 

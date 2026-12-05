@@ -5,9 +5,15 @@ import ShadesCore
 
 @MainActor
 final class AppStage: CatStage {
+    enum EscapeSource: Equatable {
+        case hotkey, local, eventTap
+    }
+
     private static let wordSeconds: TimeInterval = 1.2
+    private static let escapeDedupeSeconds: TimeInterval = 0.08
 
     let cat: CatController
+    let hotkeys: Hotkeys
     let bubble = BubbleController()
     let input = InputPanel()
     let pill = SayPill()
@@ -18,12 +24,15 @@ final class AppStage: CatStage {
     let pairing = PairingPanel()
     let menuBar = MenuBar()
     weak var controller: AppController?
+    var escapeClock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
 
     private var escape: UInt32?
+    private var lastEscape: (source: EscapeSource, at: TimeInterval)?
     private var spokenTarget: (any SpeechComposerTarget)?
 
-    init(cat: CatController) {
+    init(cat: CatController, hotkeys: Hotkeys? = nil) {
         self.cat = cat
+        self.hotkeys = hotkeys ?? .shared
         bubble.anchor = { [weak self] in
             guard let self else { return (.zero, .zero) }
             let frame = self.input.isVisible ? self.input.frame
@@ -32,6 +41,7 @@ final class AppStage: CatStage {
             return (frame, self.cat.visibleFrame)
         }
         bubble.onDismiss = { [weak self] byClick in self?.controller?.bubbleDismissed(byClick: byClick) }
+        bubble.onEscape = { [weak self] in self?.handleEscape(from: .local) }
         bubble.onVisibilityChange = { [weak self] in self?.updateEscape() }
         bubble.view.onAction = { [weak self] action in self?.controller?.bubbleAction(action) }
         bubble.view.opensInMessages = { [weak self] in self?.controller?.opensInMessages($0) == true }
@@ -105,7 +115,9 @@ final class AppStage: CatStage {
         channels.view.onStopListening = { [weak self] in self?.controller?.cancelListening() }
         channels.view.onStopDictationAndSend = { [weak self] in self?.controller?.finishDictationInMessages(send: true) }
         input.onMic = { [weak self] in self?.controller?.micPressed(in: .ask) }
+        input.onEscape = { [weak self] in self?.handleEscape(from: .local) }
         channels.view.onCloseWindow = { [weak self] in self?.channels.window.close() }
+        channels.view.onUnhandledEscape = { [weak self] in self?.handleEscape(from: .local) ?? false }
 
         menuBar.onAsk = { [weak self] in self?.controller?.askPressed() }
         menuBar.onFix = { [weak self] in self?.controller?.fixPressed() }
@@ -152,7 +164,7 @@ final class AppStage: CatStage {
     }
 
     private func claim(_ shortcut: Shortcut, run: @escaping () -> Void) {
-        if Hotkeys.shared.register(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers, handler: run) == nil {
+        if hotkeys.register(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers, handler: run) == nil {
             controller?.shortcutTaken(shortcut.label)
         } else {
             menuBar.held.append(shortcut)
@@ -399,25 +411,51 @@ final class AppStage: CatStage {
         Permissions.openSettings(pane)
     }
 
+    var hasEscapeTarget: Bool {
+        input.isVisible || kittens.isVisible || pairing.isVisible || bubble.isVisible
+    }
+
     private func updateEscape() {
         let wanted = bubble.isVisible || kittens.isVisible || pairing.isVisible
         if wanted, escape == nil {
-            escape = Hotkeys.shared.register(keyCode: kVK_Escape, modifiers: 0) { [weak self] in self?.escapePressed() }
+            escape = hotkeys.register(keyCode: kVK_Escape, modifiers: 0, exclusive: false) { [weak self] in
+                self?.handleEscape(from: .hotkey)
+            }
         } else if !wanted, let id = escape {
-            Hotkeys.shared.unregister(id)
+            hotkeys.unregister(id)
             escape = nil
         }
     }
 
+    func escapeFromEventTap() {
+        guard hasEscapeTarget else { return }
+        if input.panel.isKeyWindow || settingsPanel.panel.isKeyWindow || (isFrontmost && NSApp.keyWindow != nil) { return }
+        handleEscape(from: .eventTap)
+    }
+
+    @discardableResult
+    func handleEscape(from source: EscapeSource) -> Bool {
+        let at = escapeClock()
+        if let previous = lastEscape, previous.source != source, at - previous.at < Self.escapeDedupeSeconds {
+            return false
+        }
+        guard hasEscapeTarget else { return false }
+        lastEscape = (source, at)
+        escapePressed()
+        return true
+    }
+
     func escapePressed() {
-        if input.isVisible {
-            input.cancel()
-        } else if kittens.isVisible {
-            kittens.hide()
-        } else if pairing.isVisible, !bubble.isVisible {
-            pairing.close()
-        } else {
-            controller?.bubbleDismissed(byClick: false)
+        Motion.byKey {
+            if input.isVisible {
+                input.cancel()
+            } else if kittens.isVisible {
+                kittens.hide()
+            } else if pairing.isVisible, !bubble.isVisible {
+                pairing.close()
+            } else {
+                controller?.bubbleDismissed(byClick: false)
+            }
         }
     }
 }

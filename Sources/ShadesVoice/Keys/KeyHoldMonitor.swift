@@ -7,6 +7,7 @@ public final class KeyHoldMonitor: KeyHoldMonitoring {
     public var onPress: ((HoldKey) -> Void)?
     public var onRelease: ((HoldKey) -> Void)?
     public var onCancel: ((HoldKey) -> Void)?
+    public var onEscape: (() -> Void)?
 
     public static var hasPermission: Bool { CGPreflightListenEventAccess() }
 
@@ -101,7 +102,12 @@ public final class KeyHoldMonitor: KeyHoldMonitoring {
             guard event.getIntegerValueField(.keyboardEventAutorepeat) == 0 else { return }
             let code = event.getIntegerValueField(.keyboardEventKeycode)
             let output = lock.withLock { code == KeyCodes.escape ? gesture.escapePressed() : gesture.otherKeyPressed(at: event.seconds) }
-            deliver(output)
+            if let output {
+                deliver(output)
+            } else if code == KeyCodes.escape,
+                      event.flags.intersection([.maskCommand, .maskControl, .maskAlternate, .maskShift]).isEmpty {
+                DispatchQueue.main.async { [weak self] in self?.onEscape?() }
+            }
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
             deliver(lock.withLock { gesture.otherKeyPressed(at: event.seconds) })
         default:

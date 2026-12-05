@@ -824,7 +824,7 @@ extension ChannelsView {
             } else if selection.thread != nil {
                 closeThread()
             } else {
-                return false
+                return onUnhandledEscape?() ?? false
             }
             return true
         case .threads:

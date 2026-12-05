@@ -13,13 +13,21 @@ final class Hotkeys {
 
     private static let signature: OSType = 0x5348_4453
     static let options = OptionBits(kEventHotKeyExclusive)
+    static func options(exclusive: Bool) -> OptionBits {
+        exclusive ? options : OptionBits(kEventHotKeyNoOptions)
+    }
     var claimsKeys = true
+    var allowUnclaimedRegistration: ((Int, Int, Bool) -> Bool)?
 
     @discardableResult
-    func register(keyCode: Int, modifiers: Int, handler: @escaping () -> Void) -> UInt32? {
+    func register(keyCode: Int, modifiers: Int, exclusive: Bool = true, handler: @escaping () -> Void) -> UInt32? {
         let id = nextID
         nextID += 1
-        guard claimsKeys else { return id }
+        guard claimsKeys else {
+            guard allowUnclaimedRegistration?(keyCode, modifiers, exclusive) ?? true else { return nil }
+            handlers[id] = handler
+            return id
+        }
         installIfNeeded()
         var ref: EventHotKeyRef?
         let status = RegisterEventHotKey(
@@ -27,7 +35,7 @@ final class Hotkeys {
             UInt32(modifiers),
             EventHotKeyID(signature: Self.signature, id: id),
             GetApplicationEventTarget(),
-            Self.options,
+            Self.options(exclusive: exclusive),
             &ref
         )
         guard status == noErr, let ref else { return nil }
@@ -40,6 +48,12 @@ final class Hotkeys {
         if let ref = refs.removeValue(forKey: id) { UnregisterEventHotKey(ref) }
         handlers.removeValue(forKey: id)
     }
+
+    func trigger(_ id: UInt32) {
+        handlers[id]?()
+    }
+
+    var registeredIDs: [UInt32] { Array(handlers.keys).sorted() }
 
     private func installIfNeeded() {
         guard !installed else { return }

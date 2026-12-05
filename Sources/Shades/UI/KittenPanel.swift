@@ -51,12 +51,13 @@ final class KittenPanel {
 
         let wasVisible = isVisible
         isVisible = true
-        guard !wasVisible else { return }
-        enter()
-        panel.fadeIn()
-        rows.forEach { $0.checkMotion() }
-        clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            MainActor.assumeIsolated { if !ClickAway.isPaused { self?.hide() } }
+        if !wasVisible {
+            enter()
+            panel.fadeIn()
+            rows.forEach { $0.checkMotion() }
+            clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+                MainActor.assumeIsolated { if !ClickAway.isPaused { self?.hide() } }
+            }
         }
         onChange?()
     }

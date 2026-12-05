@@ -407,7 +407,10 @@ final class AppController {
     }
 
     func bubbleDismissed(byClick: Bool) {
-        guard let content = currentBubble else { return }
+        guard let content = currentBubble else {
+            renderBubble()
+            return
+        }
         switch content {
         case .listening:
             if !byClick { cancelListening() }

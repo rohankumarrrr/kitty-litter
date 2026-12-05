@@ -128,6 +128,9 @@ MainActor.assumeIsolated {
         keys.onCancel = { [weak real] _ in
             MainActor.assumeIsolated { real?.cancelListening() }
         }
+        keys.onEscape = { [weak stage] in
+            MainActor.assumeIsolated { stage?.escapeFromEventTap() }
+        }
         voice.onSetupProgress = { [weak real] progress in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { real?.fetchingEars(progress.stage == .ready ? nil : progress.fraction) }

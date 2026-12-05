@@ -200,7 +200,7 @@ The tail works the same way in reverse. After the key comes up the mic stays on 
 | Let go within 150 ms | `onPress`, then `onCancel` |
 | Press another key or click within 1 s | `onPress`, then `onCancel`. Option-E still types your accent |
 | Press another key after 1 s | Nothing. You're mid-sentence and a stray key shouldn't lose it |
-| Escape, any time | `onPress`, then `onCancel` |
+| Escape, any time | `onPress`, then `onCancel` while a hold key is active; plain Escape while idle fires `onEscape` so floating bubbles still dismiss when a global hotkey cannot fire |
 | Hold it with another modifier already down | Nothing, it's a shortcut |
 | A release that never arrives | A timer checks the physical key and ends the take normally. After 5 minutes the mic turns itself off regardless |
 
