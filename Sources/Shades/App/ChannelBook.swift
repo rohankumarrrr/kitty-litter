@@ -72,7 +72,7 @@ struct ChannelThread: Equatable, Identifiable {
         var seen: Set<Speaker> = []
         return replies.compactMap { seen.insert($0.speaker).inserted ? $0.speaker : nil }
     }
-    var hasYou: Bool { messages.contains { $0.speaker == .you } }
+    var hasYou: Bool { parent.speaker == .you || replies.contains { $0.speaker == .you } }
     var isStarting: Bool { parent.threadID.isEmpty }
 }
 

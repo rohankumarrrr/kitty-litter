@@ -176,8 +176,17 @@ struct PhonePlace: Equatable {
 
     private static let plain = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
 
+    private static func isPlainByte(_ byte: UInt8) -> Bool {
+        (byte >= 0x30 && byte <= 0x39)
+            || (byte >= 0x41 && byte <= 0x5A)
+            || (byte >= 0x61 && byte <= 0x7A)
+            || byte == 0x2D
+            || byte == 0x5F
+    }
+
     private static func escape(_ text: String) -> String {
-        text.addingPercentEncoding(withAllowedCharacters: plain) ?? ""
+        if text.utf8.allSatisfy(isPlainByte) { return text }
+        return text.addingPercentEncoding(withAllowedCharacters: plain) ?? ""
     }
 
     private static func unescape(_ text: Substring) -> String? {
@@ -357,7 +366,8 @@ struct PhoneView: Encodable, Equatable {
 
     init(_ place: PhonePlace, in book: ChannelBook, now: Date, newFrom: [String: String] = [:], t3 environment: String? = nil, priorities: Priorities = Priorities(), takesFiles: (MessageTarget) -> Bool = { $0.takesFiles }, usage: String? = nil) {
         key = place.key
-        places = Self.places(in: book, now: now)
+        let routineGroups = RoutineBoard.forPhone(in: book, now: now)
+        places = Self.places(in: book, routineGroups: routineGroups)
         cantReachT3 = book.cantReachT3
         self.usage = usage
         newThreads = Self.boxesOfNewThreads(in: book)
@@ -381,7 +391,7 @@ struct PhoneView: Encodable, Equatable {
         if place.isRoutines {
             if let kitten = place.routines {
                 let name = book.name(of: ChannelID.kitten(kitten))
-                let groups = RoutineBoard.forPhone(in: book, now: now).filter { $0.kitten?.id == kitten }
+                let groups = routineGroups.filter { $0.kitten?.id == kitten }
                 title = CatWords.routinesTitle
                 subtitle = name
                 cat = Self.cat(of: .kitten(kitten), in: book)
@@ -389,12 +399,11 @@ struct PhoneView: Encodable, Equatable {
                 backTitle = name
                 rows = Self.routineRows(from: groups, in: book, includeGroupHeaders: false)
             } else {
-                let groups = RoutineBoard.forPhone(in: book, now: now)
                 title = CatWords.routinesTitle
                 subtitle = CatWords.routinesSubtitle
                 back = PhonePlace.home
                 backTitle = CatWords.appName
-                rows = Self.routineRows(from: groups, in: book, includeGroupHeaders: true)
+                rows = Self.routineRows(from: routineGroups, in: book, includeGroupHeaders: true)
             }
             return
         }
@@ -414,7 +423,7 @@ struct PhoneView: Encodable, Equatable {
             rows = []
             return
         }
-        you = MessagesInk.picture.map { "data:image/jpeg;base64,\($0.base64EncodedString())" }
+        you = MessagesInk.pictureDataURI
         if let thread = selection.thread {
             (title, subtitle) = ChannelHeader.words(forThread: thread, in: book)
             if book.home(ofThread: thread) == .shades { subtitle = book.name(of: .shades) }
@@ -423,8 +432,16 @@ struct PhoneView: Encodable, Equatable {
             backTitle = ChannelHeader.words(for: selection.place, in: book).title
             t3 = environment.flatMap { Self.t3($0, thread: thread, in: book) }
             rows = Self.rows(selection, in: book, now: now, newFrom: newFrom, t3: environment)
-            if book.canMarkUnread(thread), let messages = book.threads[thread]?.messages.filter({ !$0.isSending }) {
-                unread = newFrom[thread].flatMap { first in messages.first { $0.id == first }?.id } ?? (messages.last { $0.speaker != .you } ?? messages.last)?.id
+            if book.canMarkUnread(thread), let found = book.threads[thread] {
+                if let first = newFrom[thread],
+                   (found.parent.id == first && !found.parent.isSending) || found.replies.contains(where: { !$0.isSending && $0.id == first }) {
+                    unread = first
+                } else {
+                    unread = found.replies.last(where: { !$0.isSending && $0.speaker != .you })?.id
+                        ?? (!found.parent.isSending && found.parent.speaker != .you ? found.parent.id : nil)
+                        ?? found.replies.last(where: { !$0.isSending })?.id
+                        ?? (!found.parent.isSending ? found.parent.id : nil)
+                }
             }
         } else {
             (title, subtitle) = ChannelHeader.words(for: selection.place, in: book)
@@ -436,7 +453,7 @@ struct PhoneView: Encodable, Equatable {
                 backlog = Link(label: CatWords.backlog(count), open: PhonePlace.backlog(of: kitten))
             }
             if case .channel(.kitten(let kitten)) = selection.place,
-               let group = RoutineBoard.forPhone(in: book, now: now).first(where: { $0.kitten?.id == kitten }),
+               let group = routineGroups.first(where: { $0.kitten?.id == kitten }),
                !group.entries.isEmpty {
                 routines = Link(label: CatWords.routineCount(group.entries.count), open: PhonePlace.routines(of: kitten))
             }
@@ -514,9 +531,89 @@ struct PhoneView: Encodable, Equatable {
         }
     }
 
+    private struct RowBuildContext {
+        struct SpeakerCache {
+            var look: ChannelSpeakerLook
+            var colorHex: String?
+            var catSit: String?
+            var catWork: String?
+        }
+
+        var speakers: [Speaker: SpeakerCache] = [:]
+        var showsWordsByThread: [String: Bool] = [:]
+        var isShadesHomeByThread: [String: Bool] = [:]
+        var mayShowFilesByThread: [String: Bool] = [:]
+        var runsByThread: [String: (active: RunWork?, byExchange: [String: RunWork])] = [:]
+
+        mutating func speaker(_ speaker: Speaker, in book: ChannelBook) -> SpeakerCache {
+            if let cached = speakers[speaker] { return cached }
+            let look = ChannelSpeakerLook(speaker, in: book)
+            let built = SpeakerCache(
+                look: look,
+                colorHex: look.bubble.map(PhoneView.hex),
+                catSit: PhoneView.cat(of: look, .sit),
+                catWork: PhoneView.cat(of: look, .work)
+            )
+            speakers[speaker] = built
+            return built
+        }
+
+        mutating func look(for speaker: Speaker, in book: ChannelBook) -> ChannelSpeakerLook {
+            self.speaker(speaker, in: book).look
+        }
+
+        mutating func showsWords(_ threadID: String, at place: ChannelPlace, in book: ChannelBook) -> Bool {
+            if let cached = showsWordsByThread[threadID] { return cached }
+            let value = PhoneView.showsWords(threadID, at: place, in: book)
+            showsWordsByThread[threadID] = value
+            return value
+        }
+
+        mutating func isShadesHome(_ threadID: String, in book: ChannelBook) -> Bool {
+            if let cached = isShadesHomeByThread[threadID] { return cached }
+            let value = book.home(ofThread: threadID) == .shades
+            isShadesHomeByThread[threadID] = value
+            return value
+        }
+
+        mutating func mayShowWorkspaceFiles(_ threadID: String, in book: ChannelBook) -> Bool {
+            if let cached = mayShowFilesByThread[threadID] { return cached }
+            let value = PhoneWorkspaceFiles.mayShow(threadID: threadID, in: book)
+            mayShowFilesByThread[threadID] = value
+            return value
+        }
+
+        mutating func run(for message: ChannelMessage, in book: ChannelBook) -> RunWork? {
+            let indexed: (active: RunWork?, byExchange: [String: RunWork])
+            if let cached = runsByThread[message.threadID] {
+                indexed = cached
+            } else if let runs = book.runs[message.threadID], !runs.isEmpty {
+                var active: RunWork?
+                var byExchange: [String: RunWork] = [:]
+                byExchange.reserveCapacity(runs.count)
+                for run in runs {
+                    if run.endedAt == nil { active = run }
+                    if let exchangeID = run.exchangeID { byExchange[exchangeID] = run }
+                }
+                indexed = (active, byExchange)
+                runsByThread[message.threadID] = indexed
+            } else {
+                indexed = (nil, [:])
+                runsByThread[message.threadID] = indexed
+            }
+            if message.isStillGoing {
+                return indexed.active ?? indexed.byExchange[message.exchangeID]
+            } else if message.kind == .reply {
+                return indexed.byExchange[message.exchangeID]
+            }
+            return nil
+        }
+    }
+
     private static func rows(_ selection: ChannelSelection, in book: ChannelBook, now: Date, newFrom: [String: String], t3 environment: String?) -> [Row] {
+        var buildContext = RowBuildContext()
         var built = shown(selection, in: book, newFrom: newFrom).map { shown in
-            var row = Self.row(shown, at: selection.place, in: book, now: now)
+            var row = Self.row(shown, at: selection.place, in: book, now: now, context: &buildContext)
             let thread: String?
             var isCard = false
             switch shown {
@@ -729,54 +826,47 @@ struct PhoneView: Encodable, Equatable {
         book.unreadThreads(in: place).filter { book.home(ofThread: $0) != .shades || book.onPhone.contains($0) }
     }
 
-    private static func places(in book: ChannelBook, now: Date) -> [Place] {
-        var result = ChannelSidebarItem.groups(in: book).flatMap { group in
-            group.items.map { item in
-                var cat: String?
-                var state: String?
-                var dot: UInt32?
-                var icon: String?
-                var featured: Bool?
-                let unread = unreadThreads(in: item.place, of: book).count
-                switch item.icon {
-                case .kitten(let status):
-                    cat = PhoneCat.key(PhoneCat.Pose(status.state), jacket: ChannelSpeakerLook.color(of: status.kitten))
-                    state = CatWords.kittenState(status.state)
-                    dot = item.badge > 0 ? nil : status.state.dot
-                case .shades:
-                    cat = PhoneCat.key(.sit, jacket: nil)
-                    state = CatWords.shadesSidebarSubtitle
-                    featured = true
-                case .activity: icon = "activity"
-                case .threads: icon = "threads"
+    private static func places(in book: ChannelBook, routineGroups: [RoutineGroup]) -> [Place] {
+        var threadsUnread = 0
+        var channelUnread: [ChannelID: Int] = [:]
+        for id in book.unreadThreads {
+            guard let thread = book.threads[id] else { continue }
+            let allowed = book.home(ofThread: id) != .shades || book.onPhone.contains(id)
+            guard allowed else { continue }
+            if thread.isPosted {
+                channelUnread[thread.home, default: 0] += 1
+                if thread.hasYou, !book.talks.contains(id), !book.catsWork.contains(id) {
+                    threadsUnread += 1
                 }
-                return Place(
-                    key: PhonePlace.key(ChannelSelection(item.place)),
-                    title: item.title,
-                    group: group.heading,
-                    count: item.badge > 0 ? item.badge : nil,
-                    unread: unread > 0 ? unread : nil,
-                    cat: cat,
-                    state: state,
-                    dot: dot.map(hex),
-                    icon: icon,
-                    featured: featured
-                )
             }
         }
-        let routineGroups = RoutineBoard.forPhone(in: book, now: now)
+        var result: [Place] = []
+        result.reserveCapacity(book.statuses.count + 4)
+        let activityBadge = book.waiting.count
+        result.append(Place(key: "activity", title: CatWords.activityTitle, group: nil, count: activityBadge > 0 ? activityBadge : nil, unread: nil, cat: nil, state: nil, dot: nil, icon: "activity", featured: nil))
+        result.append(Place(key: "threads", title: CatWords.threadsTitle, group: nil, count: nil, unread: threadsUnread > 0 ? threadsUnread : nil, cat: nil, state: nil, dot: nil, icon: "threads", featured: nil))
+        let shadesUnread = channelUnread[.shades] ?? 0
+        result.append(Place(key: "shades", title: CatWords.shades, group: CatWords.kittensHeading, count: nil, unread: shadesUnread > 0 ? shadesUnread : nil, cat: PhoneCat.key(.sit, jacket: nil), state: CatWords.shadesSidebarSubtitle, dot: nil, icon: nil, featured: true))
         if !routineGroups.isEmpty {
-            let insertAt = result.firstIndex { $0.group != nil } ?? result.endIndex
-            result.insert(
-                Place(
-                    key: PhonePlace.allRoutines,
-                    title: CatWords.routinesTitle,
-                    group: nil,
-                    state: RoutineBoard.summary(in: routineGroups),
-                    icon: "routines"
-                ),
-                at: insertAt
-            )
+            result.append(Place(key: PhonePlace.allRoutines, title: CatWords.routinesTitle, group: nil, state: RoutineBoard.summary(in: routineGroups), icon: "routines"))
+        }
+        for status in book.statuses where !status.kitten.planned {
+            let id = ChannelID.of(status.kitten)
+            let badge = book.badge(of: id)
+            let unread = channelUnread[id] ?? 0
+            let dot = badge > 0 ? nil : status.state.dot
+            result.append(Place(
+                key: PhonePlace.key(ChannelSelection(.channel(id))),
+                title: status.kitten.name,
+                group: CatWords.kittensHeading,
+                count: badge > 0 ? badge : nil,
+                unread: unread > 0 ? unread : nil,
+                cat: PhoneCat.key(PhoneCat.Pose(status.state), jacket: ChannelSpeakerLook.color(of: status.kitten)),
+                state: CatWords.kittenState(status.state),
+                dot: dot.map(hex),
+                icon: nil,
+                featured: nil
+            ))
         }
         return result
     }
@@ -810,10 +900,45 @@ struct PhoneView: Encodable, Equatable {
         return lines.isEmpty ? nil : lines
     }
 
-    private static func message(_ message: ChannelMessage, at place: ChannelPlace, in book: ChannelBook, now: Date) -> Row {
-        let look = ChannelSpeakerLook(message.speaker, in: book)
+    private static func markupBlocks(for text: String, pulls: [String: String]) -> [Markup.Block]? {
+        if Markup.isPlainText(text) { return nil }
+        let blocks = Markup(text, pulls: pulls).blocks
+        if blocks.count == 1, blocks[0].kind == .paragraph, let spans = blocks[0].spans, spans.count == 1 {
+            let span = spans[0]
+            if span.bold == nil, span.italic == nil, span.code == nil, span.strike == nil, span.link == nil, span.pull == nil, span.text == text {
+                return nil
+            }
+        }
+        return blocks
+    }
+
+    private static func containsPullPath(_ text: String) -> Bool {
+        let needle: [UInt8] = [0x2F, 0x70, 0x75, 0x6C, 0x6C, 0x2F]
+        return text.utf8.withContiguousStorageIfAvailable { bytes -> Bool in
+            let count = bytes.count
+            guard count >= 6 else { return false }
+            let limit = count - 6
+            var i = 0
+            while i <= limit {
+                if bytes[i] == 0x2F,
+                   bytes[i + 1] == needle[1],
+                   bytes[i + 2] == needle[2],
+                   bytes[i + 3] == needle[3],
+                   bytes[i + 4] == needle[4],
+                   bytes[i + 5] == needle[5] {
+                    return true
+                }
+                i += 1
+            }
+            return false
+        } ?? text.contains("/pull/")
+    }
+
+    private static func message(_ message: ChannelMessage, at place: ChannelPlace, in book: ChannelBook, now: Date, context: inout RowBuildContext) -> Row {
+        let speaker = context.speaker(message.speaker, in: book)
+        let look = speaker.look
         let isLiveWorking = message.isStillGoing && message.text == nil
-        let showsWords = Self.showsWords(message.threadID, at: place, in: book)
+        let showsWords = context.showsWords(message.threadID, at: place, in: book)
         let working: String?
         if isLiveWorking {
             if message.exchangeID.hasPrefix("route-state:") {
@@ -826,38 +951,74 @@ struct PhoneView: Encodable, Equatable {
         } else {
             working = nil
         }
-        let run: RunWork? = if !look.isYou, showsWords, let runs = book.runs[message.threadID] {
-            if message.isStillGoing {
-                runs.last { $0.endedAt == nil } ?? runs.last { $0.exchangeID == message.exchangeID }
-            } else if message.kind == .reply {
-                runs.last { $0.exchangeID == message.exchangeID }
-            } else {
-                nil
-            }
-        } else {
-            nil
-        }
+        let run: RunWork? = !look.isYou && showsWords ? context.run(for: message, in: book) : nil
+        let steps = run.flatMap(Self.steps(of:))
         let text = message.text
-        let files = book.home(ofThread: message.threadID) == .shades ? [] : message.files
-        let workspaceFiles = (message.kind == .reply && PhoneWorkspaceFiles.mayShow(threadID: message.threadID, in: book))
-            ? message.workspaceFiles
-            : []
+        let files = context.isShadesHome(message.threadID, in: book) ? [] : message.files
+        let mayShowFiles = message.kind == .reply && context.mayShowWorkspaceFiles(message.threadID, in: book)
+        let catKey = isLiveWorking ? speaker.catWork : speaker.catSit
+        let atMillis = millis(message.at)
+        let colorHex = speaker.colorHex
+        let mineFlag: Bool? = look.isYou ? true : nil
+
+        if !message.isStillGoing, !message.isSending, !message.canTryAgain, working == nil, message.failure == nil, files.isEmpty, message.workspaceFiles.isEmpty, let text {
+            let relevantPulls = !book.pulls.isEmpty && Self.containsPullPath(text) ? book.pulls : [:]
+            let cacheKey = PhoneRowCache.Key(
+                id: message.id,
+                text: text,
+                at: atMillis,
+                name: look.name,
+                color: colorHex,
+                cat: catKey,
+                mine: look.isYou,
+                earlierNotes: message.earlierNotes,
+                reactions: message.reactions,
+                steps: steps,
+                pulls: relevantPulls
+            )
+            if let cached = PhoneRowCache.shared.get(cacheKey) { return cached }
+            let built = Row(
+                kind: "message",
+                id: message.id,
+                name: look.name,
+                detail: message.earlierNotes > 0 ? CatWords.earlierNotes(message.earlierNotes) : nil,
+                text: text,
+                color: colorHex,
+                faded: nil,
+                cat: catKey,
+                mine: mineFlag,
+                working: nil,
+                steps: steps,
+                failure: nil,
+                sending: nil,
+                retry: nil,
+                at: atMillis,
+                files: nil,
+                workspaceFiles: nil,
+                markup: Self.markupBlocks(for: text, pulls: book.pulls),
+                reactions: message.reactions?.map { Choice(label: $0.emoji, value: $0.rawValue) }
+            )
+            PhoneRowCache.shared.set(cacheKey, row: built)
+            return built
+        }
+
+        let workspaceFiles = mayShowFiles ? message.workspaceFiles : []
         return Row(
             kind: "message",
             id: message.id,
             name: look.name,
             detail: message.earlierNotes > 0 ? CatWords.earlierNotes(message.earlierNotes) : nil,
             text: text,
-            color: look.bubble.map(hex),
+            color: colorHex,
             faded: message.isStillGoing || message.isSending ? true : nil,
-            cat: cat(of: look, isLiveWorking ? .work : .sit),
-            mine: look.isYou,
+            cat: catKey,
+            mine: mineFlag,
             working: working,
-            steps: run.flatMap(Self.steps(of:)),
+            steps: steps,
             failure: message.failure,
             sending: message.isSending ? true : nil,
             retry: message.canTryAgain ? true : nil,
-            at: millis(message.at),
+            at: atMillis,
             files: files.isEmpty ? nil : files.map { file in
                 File(
                     name: file.name,
@@ -876,7 +1037,7 @@ struct PhoneView: Encodable, Equatable {
                     mime: file.kind.mediaType
                 )
             },
-            markup: text.map { Markup($0, pulls: book.pulls).blocks },
+            markup: text.flatMap { Self.markupBlocks(for: $0, pulls: book.pulls) },
             reactions: message.reactions?.map { Choice(label: $0.emoji, value: $0.rawValue) }
         )
     }
@@ -889,36 +1050,36 @@ struct PhoneView: Encodable, Equatable {
         book.threads[thread] != nil && !PhonePlace.staysOnMac(.thread(thread, in: place), in: book)
     }
 
-    private static func row(_ row: ChannelRow, at place: ChannelPlace, in book: ChannelBook, now: Date) -> Row {
+    private static func row(_ row: ChannelRow, at place: ChannelPlace, in book: ChannelBook, now: Date, context: inout RowBuildContext) -> Row {
         switch row {
         case .day(let date):
             return Row(kind: "day", text: CatWords.day(date, now: now))
         case .message(let message):
-            return self.message(message, at: place, in: book, now: now)
+            return self.message(message, at: place, in: book, now: now, context: &context)
         case .parent(let post):
-            var row = message(post.parent, at: place, in: book, now: now)
+            var row = message(post.parent, at: place, in: book, now: now, context: &context)
             row.kind = "parent"
             row.open = PhonePlace.key(.thread(post.threadID, in: place))
             row.replies = post.replies
             row.lastReply = post.replies > 0 ? post.lastReply.map { CatWords.lastReply($0, now: now) } : nil
             row.faces = post.repliers.prefix(4).map { speaker in
-                let look = ChannelSpeakerLook(speaker, in: book)
+                let look = context.look(for: speaker, in: book)
                 return Face(cat: cat(of: look), color: look.hasCat ? nil : look.bubble.map(hex))
             }
             row.waiting = post.needsYou ? true : nil
             row.unread = post.isUnread ? true : nil
-            row.working = post.isGoing ? CatWords.workingOn(post.workingOn, sayingItsWords: Self.showsWords(post.threadID, at: place, in: book), now: now) : nil
+            row.working = post.isGoing ? CatWords.workingOn(post.workingOn, sayingItsWords: context.showsWords(post.threadID, at: place, in: book), now: now) : nil
             row.steps = nil
             return row
         case .alsoSent(let message, let threadID, let parent):
-            var row = self.message(message, at: place, in: book, now: now)
+            var row = self.message(message, at: place, in: book, now: now, context: &context)
             row.context = CatWords.repliedToThread(parent)
             row.open = PhonePlace.key(.thread(threadID, in: place))
             return row
         case .digest(let digest):
-            let look = ChannelSpeakerLook(digest.parent.speaker, in: book)
+            let look = context.look(for: digest.parent.speaker, in: book)
             let reply = digest.latest.map { latest in
-                let look = ChannelSpeakerLook(latest.speaker, in: book)
+                let look = context.look(for: latest.speaker, in: book)
                 return Reply(name: look.name, text: latest.text ?? latest.failure, color: look.bubble.map(hex), cat: cat(of: look), at: millis(latest.at))
             }
             let hidden = PhonePlace.staysOnMac(.thread(digest.threadID, in: place), in: book)
@@ -1135,17 +1296,60 @@ extension PhoneView {
         var bare = self
         bare.rows = []
         guard let whole = try? encoder.encode(bare), let at = whole.range(of: Data(#""rows":[]"#.utf8)) else { return [] }
-        var parts = [Data(whole[..<(at.upperBound - 1)])]
+        var parts: [Data] = []
+        parts.reserveCapacity(rows.count + 2)
+        parts.append(Data(whole[..<(at.upperBound - 1)]))
+        var sameBatch = Data()
         for (index, row) in rows.enumerated() {
+            if row.kind == "same", let id = row.id {
+                Self.appendSameRow(id: id, leadingComma: index > 0, to: &sameBatch)
+                continue
+            }
+            if !sameBatch.isEmpty {
+                parts.append(sameBatch)
+                sameBatch = Data()
+            }
             guard var pieces = Self.pieces(of: row, encoder) else { return [] }
             if index > 0 { pieces[0] = Data(",".utf8) + pieces[0] }
             parts += pieces
         }
-        return parts + [Data(whole[(at.upperBound - 1)...])]
+        if !sameBatch.isEmpty {
+            parts.append(sameBatch)
+        }
+        parts.append(Data(whole[(at.upperBound - 1)...]))
+        return parts
+    }
+
+    private static func appendSameRow(id: String, leadingComma: Bool, to buffer: inout Data) {
+        if leadingComma { buffer.append(0x2C) }
+        buffer.append(contentsOf: #"{"id":""#.utf8)
+        for byte in id.utf8 {
+            switch byte {
+            case 0x22: buffer.append(contentsOf: #"\""#.utf8)
+            case 0x5C: buffer.append(contentsOf: #"\\"#.utf8)
+            case 0x2F: buffer.append(contentsOf: #"\/"#.utf8)
+            case 0x08: buffer.append(contentsOf: #"\b"#.utf8)
+            case 0x0C: buffer.append(contentsOf: #"\f"#.utf8)
+            case 0x0A: buffer.append(contentsOf: #"\n"#.utf8)
+            case 0x0D: buffer.append(contentsOf: #"\r"#.utf8)
+            case 0x09: buffer.append(contentsOf: #"\t"#.utf8)
+            case 0x00..<0x20:
+                buffer.append(contentsOf: String(format: "\\u%04x", byte).utf8)
+            default:
+                buffer.append(byte)
+            }
+        }
+        buffer.append(contentsOf: #"","kind":"same"}"#.utf8)
     }
 
     private static func pieces(of row: Row, _ encoder: JSONEncoder) -> [Data]? {
+        let dropText = row.markup != nil && (row.kind == "message" || row.kind == "parent")
+        if !dropText, row.title == nil, row.answer == nil, row.reply == nil, row.context == nil, row.working == nil {
+            guard let body = try? encoder.encode(row) else { return nil }
+            return [body]
+        }
         var rest = row
+        if dropText { rest.text = nil }
         (rest.title, rest.answer, rest.reply, rest.context, rest.working) = (nil, nil, nil, nil, nil)
         guard var body = try? encoder.encode(rest) else { return nil }
         var apart: [Data] = []
@@ -1162,5 +1366,37 @@ extension PhoneView {
         body.removeLast()
         apart[apart.count - 1] += Data("}".utf8)
         return [body] + apart
+    }
+}
+
+private final class PhoneRowCache: @unchecked Sendable {
+    struct Key: Hashable {
+        var id: String
+        var text: String
+        var at: Double
+        var name: String
+        var color: String?
+        var cat: String?
+        var mine: Bool
+        var earlierNotes: Int
+        var reactions: [Reaction]?
+        var steps: [String]?
+        var pulls: [String: String]
+    }
+
+    static let shared = PhoneRowCache()
+    private static let limit = 2048
+    private let lock = NSLock()
+    private var entries: [Key: PhoneView.Row] = [:]
+
+    func get(_ key: Key) -> PhoneView.Row? {
+        lock.withLock { entries[key] }
+    }
+
+    func set(_ key: Key, row: PhoneView.Row) {
+        lock.withLock {
+            if entries.count >= Self.limit { entries.removeAll(keepingCapacity: true) }
+            entries[key] = row
+        }
     }
 }

@@ -118,6 +118,12 @@ enum PageStart {
         let atFoot = false;
         let footY = 0;
         let olderAsked = null;
+        let newMarker = null;
+        let olderButton = null;
+        let hasCodeBlocks = false;
+        const measuredBubbles = new WeakSet();
+        const reactItems = new WeakMap();
+        const timeFormat = typeof Intl !== 'undefined' && Intl.DateTimeFormat ? new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' }) : null;
         const expanded = new Set();
         const openSteps = new Set();
         const openIdeaGroups = new Set();

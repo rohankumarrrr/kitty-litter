@@ -81,10 +81,9 @@ final class AppIconTests: XCTestCase {
 
     func testThePhonePageServesTheIconFillingAnOpaqueSquareForTheHomeScreen() throws {
         let link = PhoneLink(keys: MemoryPhoneKeys(), grace: 0, hold: { nil }, release: {}, act: { _ in }, sendPush: { _ in nil }, now: { Date() })
-        guard case .full(let status, let type, let body) = link.respond(to: PhoneServer.Request(method: "GET", path: "/icon.png", query: [:], headers: [:], body: Data())) else { return XCTFail("a whole picture") }
-        XCTAssertEqual(status, 200)
-        XCTAssertEqual(type, "image/png")
-        let picture = try XCTUnwrap(NSBitmapImageRep(data: body))
+        guard case .asset(let asset) = link.respond(to: PhoneServer.Request(method: "GET", path: "/icon.png", query: [:], headers: [:], body: Data())) else { return XCTFail("a whole picture") }
+        XCTAssertEqual(asset.type, "image/png")
+        let picture = try XCTUnwrap(NSBitmapImageRep(data: asset.body))
         XCTAssertEqual([picture.pixelsWide, picture.pixelsHigh], [180, 180], "the size iOS asks a Home Screen icon for")
         assertTheCatOnARimlightTile(picture, tileFrom: 0, to: 1, "the Home Screen icon")
         let edges = (0..<180).flatMap { [(0, $0), (179, $0), ($0, 0), ($0, 179)] }

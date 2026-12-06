@@ -169,21 +169,40 @@ enum ChannelRows {
     static func thread(_ id: String, in book: ChannelBook, newFrom: [String: String] = [:]) -> [ChannelRow] {
         var rows: [ChannelRow] = []
         if let thread = book.threads[id] {
-            let new = newFrom[id].flatMap { first in thread.messages.firstIndex { $0.id == first } }.map { thread.messages.count - $0 } ?? 0
-            let line = { (message: ChannelMessage) in message.id == newFrom[id] ? [ChannelRow.new(new)] : [] }
-            rows = line(thread.parent) + [.message(thread.parent)]
+            let newID = newFrom[id]
+            let newCount: Int
+            if let newID {
+                if thread.parent.id == newID {
+                    newCount = 1 + thread.replies.count
+                } else if let idx = thread.replies.firstIndex(where: { $0.id == newID }) {
+                    newCount = thread.replies.count - idx
+                } else {
+                    newCount = 0
+                }
+            } else {
+                newCount = 0
+            }
+            rows.reserveCapacity(thread.replies.count + 8)
+            if thread.parent.id == newID { rows.append(.new(newCount)) }
+            rows.append(.message(thread.parent))
             if !thread.replies.isEmpty || thread.isCut { rows.append(.replies(thread.replyCount)) }
             if thread.isCut { rows.append(.note(CatWords.olderReplies)) }
-            var lastDay = Calendar.current.startOfDay(for: thread.parent.at)
+            let calendar = Calendar.current
+            var lastDay = calendar.startOfDay(for: thread.parent.at)
+            var nextDay = calendar.date(byAdding: .day, value: 1, to: lastDay) ?? .distantFuture
             for reply in thread.replies {
-                let day = Calendar.current.startOfDay(for: reply.at)
-                if day > lastDay {
-                    rows.append(.day(day))
-                    lastDay = day
+                if reply.at >= nextDay {
+                    let day = calendar.startOfDay(for: reply.at)
+                    if day > lastDay {
+                        rows.append(.day(day))
+                        lastDay = day
+                        nextDay = calendar.date(byAdding: .day, value: 1, to: day) ?? .distantFuture
+                    }
                 }
-                rows += line(reply) + [.message(reply)]
+                if reply.id == newID { rows.append(.new(newCount)) }
+                rows.append(.message(reply))
             }
-            rows += statusNotes(of: book)
+            rows.append(contentsOf: statusNotes(of: book))
         } else {
             let asks = book.listed[id] != nil && book.home(ofThread: id) == nil ? book.waiting.reports.filter { $0.threadID == id && !$0.isStanding } : []
             rows = asks.isEmpty ? [.note(emptyThreadNote(id, in: book))] : asks.map(ChannelRow.report)

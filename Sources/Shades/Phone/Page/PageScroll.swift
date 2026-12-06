@@ -13,7 +13,7 @@ enum PageScroll {
         }
 
         function showJump() {
-          const line = $('rows').querySelector('.new');
+          const line = newMarker && newMarker.parentNode === $('rows') ? newMarker : null;
           $('jumpnew').hidden = !line || line.getBoundingClientRect().bottom > $('top').getBoundingClientRect().bottom;
           $('jumpnew').textContent = line ? line.dataset.jump : '';
         }
@@ -29,7 +29,7 @@ enum PageScroll {
           if (!conversation(key) || key === 'shades' || !$('search').hidden) return;
           if (window.scrollY >= prevY || document.body.scrollHeight <= window.innerHeight) return;
           if (window.scrollY > window.innerHeight / 2) return;
-          const older = $('rows').querySelector('.older');
+          const older = olderButton && olderButton.parentNode === $('rows') ? olderButton : null;
           if (!older || older.disabled || olderAsked === view) return;
           olderAsked = view;
           older.disabled = true;
@@ -112,7 +112,7 @@ enum PageScroll {
           trackHeader();
         }, { passive: true });
         $('jumpnew').onclick = () => {
-          const line = $('rows').querySelector('.new');
+          const line = newMarker && newMarker.parentNode === $('rows') ? newMarker : $('rows').querySelector('.new');
           if (!line) return;
           jumped = true;
           away(false);

@@ -124,6 +124,12 @@ enum PagePlaces {
           window.scrollTo(0, 0);
         }
 
+        function keepView(placeKey, entry) {
+          kept.delete(placeKey);
+          kept.set(placeKey, entry);
+          if (kept.size > 16) kept.delete(kept.keys().next().value);
+        }
+
         function go(next, how = 'push', stillTyping = false) {
           if (how === true) how = 'push';
           if (how === false) how = 'cut';
@@ -132,7 +138,7 @@ enum PagePlaces {
           closeSwiped();
           const fromY = $('search').hidden ? window.scrollY : searchY;
           if (!$('search').hidden) searching(false);
-          if (view) kept.set(key, { view, y: fromY });
+          if (view) keepView(key, { view, y: fromY, drawn, dividers, you: view.you });
           const from = key;
           key = next;
           banner('');
@@ -188,38 +194,80 @@ enum PagePlaces {
           return seen ? { id: seen.dataset.id, top: seen.getBoundingClientRect().top } : null;
         }
 
-        function stable(value) {
-          if (value === null || typeof value !== 'object') return JSON.stringify(value);
-          if (Array.isArray(value)) return '[' + value.map((item) => item === undefined ? 'null' : stable(item)).join(',') + ']';
-          return '{' + Object.keys(value).filter((k) => value[k] !== undefined).sort().map((k) => JSON.stringify(k) + ':' + stable(value[k])).join(',') + '}';
+        function sameValue(a, b) {
+          if (a === b) return true;
+          if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+          if (Array.isArray(a)) {
+            if (!Array.isArray(b) || a.length !== b.length) return false;
+            for (let i = 0; i < a.length; i++) {
+              const av = a[i] === undefined ? null : a[i];
+              const bv = b[i] === undefined ? null : b[i];
+              if (!sameValue(av, bv)) return false;
+            }
+            return true;
+          }
+          if (Array.isArray(b)) return false;
+          const aKeys = Object.keys(a);
+          const bKeys = Object.keys(b);
+          let aCount = 0;
+          for (let i = 0; i < aKeys.length; i++) {
+            const k = aKeys[i];
+            const av = a[k];
+            if (av === undefined) continue;
+            aCount += 1;
+            const bv = b[k];
+            if (bv === undefined || !sameValue(av, bv)) return false;
+          }
+          let bCount = 0;
+          for (let i = 0; i < bKeys.length; i++) {
+            if (b[bKeys[i]] !== undefined) bCount += 1;
+          }
+          return aCount === bCount;
         }
 
         function reuseList(oldList, newList) {
           if (!oldList || !newList) return newList;
+          if (oldList === newList) return oldList;
+          const oldByRef = new Set(oldList);
+          const used = new Set();
           const keyed = new Map();
-          const plain = new Map();
-          for (const item of oldList) {
-            const raw = stable(item);
-            if (item && item.id) keyed.set(item.id, [raw, item]);
-            else {
-              const bucket = plain.get(raw) || [];
-              bucket.push(item);
-              plain.set(raw, bucket);
-            }
+          const plain = [];
+          for (let i = 0; i < oldList.length; i++) {
+            const item = oldList[i];
+            if (item && item.id) keyed.set(item.id, item);
+            else plain.push(item);
           }
-          return newList.map((item) => {
-            const raw = stable(item);
+          const result = new Array(newList.length);
+          for (let i = 0; i < newList.length; i++) {
+            const item = newList[i];
+            if (oldByRef.has(item) && !used.has(item)) {
+              used.add(item);
+              result[i] = item;
+              continue;
+            }
             if (item && item.id) {
               const old = keyed.get(item.id);
-              if (old && old[0] === raw) {
-                keyed.delete(item.id);
-                return old[1];
+              if (old && !used.has(old) && sameValue(old, item)) {
+                used.add(old);
+                result[i] = old;
+                continue;
               }
-              return item;
+              result[i] = item;
+              continue;
             }
-            const bucket = plain.get(raw);
-            return bucket && bucket.length ? bucket.shift() : item;
-          });
+            let matched = item;
+            for (let j = 0; j < plain.length; j++) {
+              const candidate = plain[j];
+              if (candidate !== undefined && !used.has(candidate) && sameValue(candidate, item)) {
+                used.add(candidate);
+                plain[j] = undefined;
+                matched = candidate;
+                break;
+              }
+            }
+            result[i] = matched;
+          }
+          return result;
         }
 
         function reuseRows(before, next) {
@@ -256,12 +304,24 @@ enum PagePlaces {
 
         function place(nodes) {
           const rows = $('rows');
+          if (!rows.firstChild) {
+            if (!nodes.length) return;
+            if (typeof document.createDocumentFragment === 'function') {
+              const frag = document.createDocumentFragment();
+              for (let i = 0; i < nodes.length; i++) frag.appendChild(nodes[i]);
+              rows.appendChild(frag);
+            } else {
+              rows.replaceChildren(...nodes);
+            }
+            return;
+          }
           const keep = new Set(nodes);
           for (const child of [...rows.children]) {
             if (!keep.has(child)) child.remove();
           }
           let at = rows.firstChild;
-          for (const node of nodes) {
+          for (let i = 0; i < nodes.length; i++) {
+            const node = nodes[i];
             if (node === at) { at = at.nextSibling; continue; }
             rows.insertBefore(node, at);
           }
@@ -299,7 +359,7 @@ enum PagePlaces {
           const fresh = !view || view.key !== next.key;
           const before = view;
           reuseRows(before, next);
-          const nearBottom = !jumped && (atFoot || window.innerHeight + window.scrollY >= document.body.scrollHeight - 80);
+          const nearBottom = fresh ? true : !jumped && (atFoot || window.innerHeight + window.scrollY >= document.body.scrollHeight - 80);
           const moved = moveStarted(next.newThreads || {});
           if (next.key !== key) {
             key = next.key;
@@ -326,11 +386,19 @@ enum PagePlaces {
             if (fresh) $('also').checked = false;
           }
           const anchor = fresh || nearBottom || !conversation(key) ? null : lowestInSight();
-          const scrolls = fresh ? new Map() : codeScrolls();
-          if (fresh || !before || before.you !== next.you) {
+          const scrolls = fresh || !hasCodeBlocks ? new Map() : codeScrolls();
+          const cachedEntry = cached ? kept.get(next.key) : null;
+          if (cached && cachedEntry && cachedEntry.drawn && cachedEntry.you === next.you) {
+            drawn = cachedEntry.drawn;
+            dividers = cachedEntry.dividers || new Map();
+          } else if (fresh || !before || before.you !== next.you) {
             drawn = new WeakMap();
             dividers = new Map();
           }
+          newMarker = null;
+          olderButton = null;
+          hasCodeBlocks = false;
+          const pendingCut = [];
           const isChat = conversation(key) || key === 'shades';
           const isBacklog = key.startsWith('b:');
           const isRoutines = key === 'routines' || key.startsWith('rt:');
@@ -421,6 +489,10 @@ enum PagePlaces {
               } else if (!cached && item.kind === 'idea' && !item.sending) {
                 node.querySelectorAll('button.idea-act').forEach((b) => { b.disabled = false; });
               }
+              if (node._cutBubble && !measuredBubbles.has(node._cutBubble)) pendingCut.push(node._cutBubble);
+              if (node._hasCode) hasCodeBlocks = true;
+              if (item.kind === 'new') newMarker = node;
+              else if (item.kind === 'older') olderButton = node;
               if (knownBefore && item.id && !knownBefore.has(item.id) && index > lastSeenIndex && ARRIVE_KINDS.has(item.kind)) {
                 freshNodes.push(node);
               }
@@ -443,6 +515,7 @@ enum PagePlaces {
             });
             flushIdeaMore();
           }
+          if (fresh && cutObserver) cutObserver.disconnect();
           place(nodes);
           restoreCodeScrolls(scrolls);
           if (isChat) {
@@ -466,7 +539,7 @@ enum PagePlaces {
               }
             }
           }
-          cutLong();
+          cutLong(pendingCut);
           $('notify').hidden = key !== 'activity' || !$('notifytext').textContent;
           if (!cached) {
             if (conversation(key) && (fresh || nearBottom)) window.scrollTo(0, document.body.scrollHeight);
@@ -487,7 +560,7 @@ enum PagePlaces {
           }
           showJump();
           if (!cached) {
-            kept.set(next.key, { view: next, y: window.scrollY });
+            keepView(next.key, { view: next, y: window.scrollY, drawn, dividers, you: next.you });
             seen();
           }
         }

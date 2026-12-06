@@ -104,7 +104,7 @@ enum PageRows {
         """
 
     static let script = #"""
-        const time = (at) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+        const time = (at) => timeFormat ? timeFormat.format(at) : new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
         const SWIPE_OPEN = 76;
         const SWIPE_HALF = 26;
@@ -227,9 +227,16 @@ enum PageRows {
           toggle.append(art, el('span', 'phrase', phrase), chevron());
           const branch = el('div', 'branch');
           branch.hidden = !open;
-          for (const step of list) branch.append(el('span', null, step));
+          let filled = false;
+          const fillBranch = () => {
+            if (filled) return;
+            filled = true;
+            for (let i = 0; i < list.length; i++) branch.appendChild(el('span', null, list[i]));
+          };
+          if (open) fillBranch();
           toggle.onclick = () => {
             const next = branch.hidden;
+            if (next) fillBranch();
             branch.hidden = !next;
             toggle.setAttribute('aria-expanded', String(next));
             if (next) openSteps.add(id); else openSteps.delete(id);
