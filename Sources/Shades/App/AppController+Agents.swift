@@ -23,6 +23,7 @@ extension AppController {
         defer { updateTimes = Array((updateTimes + [SuspendingClock.now - started]).suffix(Self.updatesTimed)) }
         tidyLeftoverSummaries(threads)
         hideTestThreads(threads)
+        let previousQuestions = latestThreads.compactMap(\.pendingQuestion)
         let threads = claudeLimit.followMoves(in: threads)
         latestThreads = threads
         if !threadListArrived, health?.contains(HealthCheck.cantReachT3) == true {
@@ -45,8 +46,14 @@ extension AppController {
         answeredQuestions.formIntersection(asked)
         let events = watch.update(threads)
         let hadApprovals = !approvals.isEmpty
+        let previousApprovals = approvals.pending
         approvals.sync(with: threads.filter { !hiddenThreads.contains($0.id) })
-        approvalsChanged(hadApprovals: hadApprovals)
+        if approvals.pending != previousApprovals {
+            approvalsChanged(hadApprovals: hadApprovals)
+        } else {
+            if threads.compactMap(\.pendingQuestion) != previousQuestions { channels.refresh() }
+            notifyNeedsYou()
+        }
         dropAnsweredQuestions(threads)
 
         stage.catAgentsBusy(watch.isBusy)

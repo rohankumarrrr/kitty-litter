@@ -44,6 +44,7 @@ MainActor.assumeIsolated {
         let macPresence = MacPresence()
         presence = macPresence
         let inboxFile = Settings.directory.appendingPathComponent("inbox.json")
+        let inboxWriter = keepsToItself ? nil : InboxWriter(file: inboxFile)
         let notifications = keepsToItself ? nil : NeedsYouNotifications()
         if !keepsToItself { Settings.moveKittensToFullAccessOnce() }
         var settings = Settings.load()
@@ -83,7 +84,10 @@ MainActor.assumeIsolated {
                 inbox: keepsToItself ? Inbox(since: .distantFuture) : Inbox.load(from: inboxFile, now: Date()),
                 lastRan: Inbox.lastSaved(in: inboxFile) ?? .distantPast,
                 saveInbox: { inbox in
-                    if !keepsToItself { try inbox.save(to: inboxFile) }
+                    inboxWriter?.schedule(inbox)
+                },
+                flushInbox: {
+                    inboxWriter?.flush()
                 },
                 claudeLimit: keepsToItself ? ClaudeUsageLimit() : ClaudeUsageLimit.load(),
                 saveClaudeLimit: { limit in
@@ -119,6 +123,9 @@ MainActor.assumeIsolated {
             stage: stage
         )
         controller = real
+        inboxWriter?.setOnSaveResult { [weak real] ok in
+            Task { @MainActor in real?.inboxSaveFailed = !ok }
+        }
         macPresence.onLeave = { [weak real] in real?.macLeft() }
         macPresence.onWake = { [weak real] in real?.macWoke() }
         stage.channelsReadPriorities = { Priorities.read(for: $0) }
@@ -146,6 +153,7 @@ MainActor.assumeIsolated {
             MenuBar.Extra(title: "Keyboard Settings…", action: KeyHoldMonitor.openKeyboardSettings),
             MenuBar.Extra(title: "Restart") {
                 stage.flushDrafts()
+                inboxWriter?.flush()
                 Setup.restart()
             },
         ]

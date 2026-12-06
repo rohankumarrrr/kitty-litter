@@ -561,12 +561,18 @@ extension AppController {
                     }
                 }
                 if startedThread == nil {
-                    guard onServer == nil else { return onThisMacInstead() }
+                    guard onServer == nil else {
+                        cachedServerPlaces.removeAll()
+                        return onThisMacInstead()
+                    }
                     onStarted?(.stopped(CatWords.noReply))
                     tell(CatWords.noReply, as: errand, unasked: place.askedForBy != nil)
                 }
             } catch {
-                if startedThread == nil, onServer != nil { return onThisMacInstead() }
+                if startedThread == nil, onServer != nil {
+                    cachedServerPlaces.removeAll()
+                    return onThisMacInstead()
+                }
                 let problem = CatWords.problem(error, while: .agents)
                 if startedThread == nil { onStarted?(.stopped(problem)) }
                 tell(problem, as: errand, unasked: startedThread != nil || place.askedForBy != nil)

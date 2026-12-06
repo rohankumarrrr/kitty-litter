@@ -480,6 +480,7 @@ public protocol AgentBackend: AnyObject, Sendable {
     func listedThreads(for threadID: String) async -> [AgentThread]?
     func exchanges(threadID: String) async -> [Exchange]?
     func transcript(threadID: String) async -> ThreadTranscript?
+    func latestTranscript(threadID: String) async -> ThreadTranscript?
     func origin(of threadID: String) async -> ThreadOrigin?
     func deliver(threadID: String, text: String) async throws
     func stopRun(threadID: String, runID: String) async throws -> Bool
@@ -553,6 +554,7 @@ public extension AgentBackend {
     func listedThreads(for threadID: String) async -> [AgentThread]? { await allThreads() }
     func exchanges(threadID: String) async -> [Exchange]? { nil }
     func transcript(threadID: String) async -> ThreadTranscript? { await exchanges(threadID: threadID).map { ThreadTranscript(exchanges: $0) } }
+    func latestTranscript(threadID: String) async -> ThreadTranscript? { await transcript(threadID: threadID) }
     func report(threadID: String, run: String?) async throws -> String? { nil }
     func endedRuns(of thread: AgentThread) async throws -> [EndedRun] { [] }
     func finalReport(threadID: String) async -> String? { (try? await report(threadID: threadID, run: nil)) ?? nil }
