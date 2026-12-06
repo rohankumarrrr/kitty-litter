@@ -12,7 +12,7 @@ enum PageBox {
 
     static let style = """
         #box { position: relative; flex: none; z-index: 25; background: var(--page);
-          padding: 4px calc(env(safe-area-inset-right, 0px) + 12px) calc(var(--foot) + 8px) calc(env(safe-area-inset-left, 0px) + 12px); }
+          padding: 4px calc(env(safe-area-inset-right, 0px) + 12px) max(8px, calc(var(--foot) - 10px)) calc(env(safe-area-inset-left, 0px) + 12px); }
         .composer { display: grid; gap: 4px; padding: 8px; border-radius: 24px; background: var(--raised); border: 1px solid var(--border);
           transition: border-color var(--time-press) var(--ease), box-shadow var(--time-press) var(--ease); }
         .composer:focus-within { border-color: var(--violet); }
