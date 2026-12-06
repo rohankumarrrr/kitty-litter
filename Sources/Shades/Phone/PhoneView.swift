@@ -368,6 +368,8 @@ struct PhoneView: Encodable, Equatable {
     var kittens: [KittenChip]?
     var usage: String?
     var routines: Link?
+    var macAsleep: Bool?
+    var macNotice: String?
 
     init(_ place: PhonePlace, in book: ChannelBook, now: Date, newFrom: [String: String] = [:], t3 environments: [Machine: String] = [:], priorities: Priorities = Priorities(), takesFiles: (MessageTarget) -> Bool = { $0.takesFiles }, usage: String? = nil) {
         key = place.key

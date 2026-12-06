@@ -26,6 +26,10 @@ enum DevFlags {
         isInstalledApp(bundlePath: bundlePath, isTryingAFlow: isTryingAFlow) ? KeychainCredentialStore.serverService : KeychainCredentialStore.serverService + ".trial"
     }
 
+    static func phoneHubService(bundlePath: String = Bundle.main.bundlePath, isTryingAFlow: Bool? = nil) -> String {
+        isInstalledApp(bundlePath: bundlePath, isTryingAFlow: isTryingAFlow) ? KeychainPhoneHubTokens.defaultService : KeychainPhoneHubTokens.defaultService + ".trial"
+    }
+
     static func isInstalledApp(bundlePath: String = Bundle.main.bundlePath, isTryingAFlow: Bool? = nil) -> Bool {
         FolderPath.standard(bundlePath) == "/Applications/Shades.app" && !(isTryingAFlow ?? wantsFlow)
     }
@@ -43,8 +47,13 @@ enum DevFlags {
         return Array(CommandLine.arguments.dropFirst(flag + 1).prefix(3))
     }
 
+    static var phoneHubWords: [String]? {
+        guard let flag = CommandLine.arguments.firstIndex(of: "--phone-hub") else { return nil }
+        return Array(CommandLine.arguments.dropFirst(flag + 1).prefix(3))
+    }
+
     enum ServerFlagProblem: LocalizedError {
-        case usage, settingsUnreadable, screenUsage, syncUsage, privateFoldersUsage
+        case usage, settingsUnreadable, screenUsage, syncUsage, privateFoldersUsage, phoneHubUsage, phoneHubTokenUnreadable, phoneHubKeychainFailed
 
         var errorDescription: String? {
             switch self {
@@ -53,8 +62,66 @@ enum DevFlags {
             case .screenUsage: "Say on or off, once a server is set with --server."
             case .syncUsage: "Give me the command as words, starting with the full path of what to run, or the one word off."
             case .privateFoldersUsage: "Give me the full path of each folder to keep private, all of them folders that are there, or the one word none or off."
+            case .phoneHubUsage: "Give me its https address and bridge token file (or pipe the token on stdin), or the one word off."
+            case .phoneHubTokenUnreadable: "I couldn't read a valid bridge token from that file or stdin."
+            case .phoneHubKeychainFailed: "I couldn't save the phone hub bridge token in your Keychain."
             }
         }
+    }
+
+    static func savePhoneHub(_ words: [String]) -> Never {
+        let tokens = KeychainPhoneHubTokens(service: phoneHubService())
+        do {
+            print(try keepPhoneHub(
+                words,
+                in: Settings.fileURL,
+                tokens: tokens,
+                readFile: { try? Data(contentsOf: URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath)) },
+                readStdin: { FileHandle.standardInput.readDataToEndOfFile() }
+            ))
+            exit(0)
+        } catch {
+            print(error.localizedDescription)
+            exit(1)
+        }
+    }
+
+    static func keepPhoneHub(
+        _ words: [String],
+        in file: URL,
+        tokens: PhoneHubTokenStoring,
+        readFile: (String) -> Data?,
+        readStdin: () -> Data?
+    ) throws -> String {
+        var settings = try savedSettings(in: file)
+        if words == ["off"] {
+            settings.phoneHub = nil
+            try settings.save(to: file)
+            tokens.delete()
+            return "Took your phone hub out. Your phone uses this Mac directly from my next start."
+        }
+        guard let rawAddress = words.first, let address = URL(string: rawAddress) else { throw ServerFlagProblem.phoneHubUsage }
+        let hub = PhoneHubSettings(address: address)
+        guard hub.isSecureAddress else { throw ServerFlagProblem.phoneHubUsage }
+        let rawTokenData: Data?
+        if words.count == 1 {
+            rawTokenData = readStdin()
+        } else if words.count == 2 {
+            rawTokenData = readFile(words[1])
+        } else if words.count == 3, words[1] == "--token-file" {
+            rawTokenData = readFile(words[2])
+        } else {
+            throw ServerFlagProblem.phoneHubUsage
+        }
+        guard let rawTokenData else { throw ServerFlagProblem.phoneHubTokenUnreadable }
+        let token = String(decoding: rawTokenData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty, !token.unicodeScalars.contains(where: { $0.value <= 0x20 || $0.value >= 0x7F }) else {
+            throw ServerFlagProblem.phoneHubTokenUnreadable
+        }
+        guard tokens.save(token) else { throw ServerFlagProblem.phoneHubKeychainFailed }
+        settings.phoneHub = hub
+        try settings.save(to: file)
+        return "Saved your phone hub. I connect from my next start."
     }
 
     static func saveServer(_ words: [String]) -> Never {

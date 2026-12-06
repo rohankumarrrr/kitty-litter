@@ -38,6 +38,15 @@ struct ApprovalQueue {
         answered = pending.isEmpty ? 0 : answered + 1
     }
 
+    @discardableResult
+    mutating func ignore(_ id: String) -> Bool {
+        let wasPending = pending.contains { $0.id == id }
+        pending.removeAll { $0.id == id }
+        answeredIDs.insert(id)
+        if wasPending { answered = pending.isEmpty ? 0 : answered + 1 }
+        return wasPending
+    }
+
     mutating func runEnded(asking ids: Set<String>) -> Bool {
         let ended = pending.filter { ids.contains($0.id) }.map(\.id)
         pending.removeAll { ids.contains($0.id) }

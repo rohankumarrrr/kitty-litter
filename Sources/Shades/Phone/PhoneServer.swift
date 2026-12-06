@@ -393,6 +393,8 @@ final class PhoneStream {
 
     var onClose: (() -> Void)?
     private var connection: NWConnection?
+    private var sink: ((String) -> Void)?
+    private var sinkEnded: (() -> Void)?
     private var gzip: Gzip?
     private var waiting: [[Data]] = []
     private var isClosed = false
@@ -406,8 +408,9 @@ final class PhoneStream {
         let packed = gzip ? "Content-Encoding: gzip\r\n" : ""
         let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\(packed)Transfer-Encoding: chunked\r\n" + PhoneServer.commonHeaders + "\r\n"
         connection.send(content: Data(head.utf8), completion: .idempotent)
-        waiting.forEach(write)
+        let queued = waiting
         waiting = []
+        queued.forEach(writeSSE)
         connection.receive(minimumIncompleteLength: 1, maximumLength: 1024) { [weak self] _, _, _, _ in
             MainActor.assumeIsolated { self?.close() }
         }
@@ -419,12 +422,29 @@ final class PhoneStream {
         }
     }
 
+    func attach(sink: @escaping (String) -> Void, onEnd: @escaping () -> Void) {
+        guard !isClosed else {
+            onEnd()
+            return
+        }
+        self.sink = sink
+        self.sinkEnded = onEnd
+        let queued = waiting
+        waiting = []
+        for parts in queued {
+            sink(Self.joined(parts))
+        }
+    }
+
     func send(_ parts: [Data]) {
         guard !isClosed, !parts.isEmpty else { return }
-        var event = parts
-        event[0] = Data("data: ".utf8) + event[0]
-        event[event.count - 1] += Data("\n\n".utf8)
-        if connection == nil { waiting.append(event) } else { write(event) }
+        if let sink {
+            sink(Self.joined(parts))
+        } else if connection != nil {
+            writeSSE(parts)
+        } else {
+            waiting.append(parts)
+        }
     }
 
     func close() {
@@ -434,8 +454,23 @@ final class PhoneStream {
         nudge?.cancel()
         let last = gzip.map { Self.chunk($0.finished()) } ?? Data()
         connection?.send(content: last + Data("0\r\n\r\n".utf8), completion: .contentProcessed { [connection] _ in connection?.cancel() })
+        let endSink = sinkEnded
+        sink = nil
+        sinkEnded = nil
+        endSink?()
         onClose?()
         onClose = nil
+    }
+
+    private func writeSSE(_ parts: [Data]) {
+        var event = parts
+        event[0] = Data("data: ".utf8) + event[0]
+        event[event.count - 1] += Data("\n\n".utf8)
+        write(event)
+    }
+
+    private static func joined(_ parts: [Data]) -> String {
+        String(decoding: parts.reduce(Data(), +), as: UTF8.self)
     }
 
     private func write(_ parts: [Data]) {

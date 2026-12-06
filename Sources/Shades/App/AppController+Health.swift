@@ -177,6 +177,7 @@ extension AppController {
         facts.claudeFallback = activeClaudeFallback
         facts.server = serverHealth
         facts.serverGetsScreen = settings.server?.sendsScreen == true
+        facts.phoneHub = currentPhoneHubHealth()
         facts.lockdownKittenGone = settings.lockdown != nil && lockedDownKitten == nil
         facts.t3GivesRunIDs = !latestThreads.contains { $0.status == .completed && $0.lastRunID == nil }
         switch t3.frontDoorError {
@@ -217,5 +218,19 @@ extension AppController {
 
     var screenBlockedBy: String? {
         health?.first { $0 == HealthCheck.badSignature }.map(CatWords.finding)
+    }
+
+    private func currentPhoneHubHealth() -> PhoneHubHealth? {
+        guard settings.phone, let hub = settings.phoneHub else { return nil }
+        if phoneHubStatus == .connected {
+            return .connected(hub.publicAddress)
+        }
+        if phoneHubTokens.load() == nil {
+            return phoneHubTokens.cantRead ? .tokenUnreadable : .missingToken
+        }
+        if case .disconnected(let why)? = phoneHubStatus {
+            return .disconnected(why)
+        }
+        return .disconnected(nil)
     }
 }

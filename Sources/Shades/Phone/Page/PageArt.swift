@@ -113,8 +113,8 @@ enum PageArt {
         }
 
         function dot(color) {
-          const node = el('span', 'dot');
-          if (color) node.style.background = color;
+          const node = el('span', 'dot' + (color === 'offline' ? ' offline' : ''));
+          if (color && color !== 'offline') node.style.background = color;
           return node;
         }
         """#

@@ -35,6 +35,8 @@ struct AppDependencies {
     var withdrawNotifications: ([String]) -> Void = { _ in }
     var clearNotifications: () -> Void = {}
     var phoneKeys: PhoneKeyStoring = MemoryPhoneKeys()
+    var phoneHubTokens: PhoneHubTokenStoring = MemoryPhoneHubTokens()
+    var phoneHubAllowsLoopbackHTTP = false
     var servePhone: (UInt16) async throws -> String = { _ in throw TailscaleServe.Problem(errorDescription: "Tailscale isn't set up here.") }
     var stopServingPhone: () async -> Void = {}
     var sendPush: (URLRequest) async -> Int? = { _ in nil }

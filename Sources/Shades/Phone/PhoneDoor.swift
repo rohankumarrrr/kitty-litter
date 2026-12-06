@@ -31,6 +31,7 @@ final class PhoneDoor {
 
     var hasPhones: Bool { !hashes.isEmpty }
     var needsPairingAgain: Bool { hashes.isEmpty && pairedByAnotherBuild }
+    var pairedHashes: [String] { hashes.sorted() }
 
     func openPairing(now: Date) -> Pairing {
         var random = SystemRandomNumberGenerator()

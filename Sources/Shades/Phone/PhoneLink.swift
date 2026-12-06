@@ -34,6 +34,7 @@ final class PhoneLink {
     let door: PhoneDoor
     let pushes: PhonePushes
     var onPaired: (() -> Void)?
+    var onAuthChanged: (() -> Void)?
     var onWatching: ((Set<String>) -> Void)?
     var textSize = TextSize.standard
     var t3: [Machine: String] = [:]
@@ -214,7 +215,45 @@ final class PhoneLink {
         guard Self.isFromPage(request), let code = try? JSONDecoder().decode(Code.self, from: request.body) else { return .status(400) }
         guard let key = door.pair(code.code, now: now()) else { return .status(403) }
         onPaired?()
+        onAuthChanged?()
         return .json(Paired(key: key))
+    }
+
+    func openBridgeStream(key: String, page: String?) -> PhoneStream {
+        guard case .stream(let stream) = watch(key, page: page) else {
+            return PhoneStream()
+        }
+        return stream
+    }
+
+    func staticAssets(for kittens: [Kitten]) -> [(path: String, type: String, body: Data)] {
+        var list: [(path: String, type: String, body: Data)] = [
+            ("/", Self.htmlAsset.type, Self.htmlAsset.body),
+            ("/app.js", Self.scriptAsset.type, Self.scriptAsset.body),
+            ("/app.css", Self.styleAsset(for: textSize).type, Self.styleAsset(for: textSize).body),
+            ("/manifest.json", Self.manifestAsset.type, Self.manifestAsset.body),
+            ("/sw.js", Self.workerAsset.type, Self.workerAsset.body),
+            ("/icon.png", Self.iconAsset.type, Self.iconAsset.body),
+        ]
+        var names: [String] = ["shades"]
+        var seen: Set<String> = ["shades"]
+        for kitten in kittens where !kitten.planned {
+            if let color = ChannelSpeakerLook.color(of: kitten) {
+                let name = String(Opal.hex(color).dropFirst()).lowercased()
+                if seen.insert(name).inserted { names.append(name) }
+            }
+        }
+        for theme in ["dark", "light"] {
+            for pose in PhoneCat.Pose.allCases {
+                for name in names {
+                    let path = "/cat/\(theme)/\(pose.rawValue)/\(name).png"
+                    if let png = PhoneCat.png(at: path) {
+                        list.append((path, "image/png", png))
+                    }
+                }
+            }
+        }
+        return list
     }
 
     private func watch(_ key: String, page: String?) -> PhoneServer.Response {
@@ -279,7 +318,9 @@ final class PhoneLink {
 
     private func subscribe(_ request: PhoneServer.Request) -> PhoneServer.Response {
         guard Self.isFromPage(request), let subscription = try? JSONDecoder().decode(WebPush.Subscription.self, from: request.body) else { return .status(400) }
-        return pushes.subscribe(subscription) ? .status(204) : .status(400)
+        guard pushes.subscribe(subscription) else { return .status(400) }
+        onAuthChanged?()
+        return .status(204)
     }
 
     private func cat(at path: String) -> PhoneServer.Response {

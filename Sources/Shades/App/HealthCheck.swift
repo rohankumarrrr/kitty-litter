@@ -44,6 +44,7 @@ struct HealthFacts: Equatable {
     var claudeFallback: ClaudeFallbackStatus?
     var server: ServerHealth?
     var serverGetsScreen = false
+    var phoneHub: PhoneHubHealth?
     var frontDoorProblem: FrontDoorProblem?
     var frontDoorProjectTrouble: String?
     var inboxSaves = true
@@ -73,6 +74,13 @@ struct ClaudeFallbackStatus: Equatable, Sendable {
 enum ServerHealth: Equatable, Sendable {
     case signedIn(until: Date?, renews: Bool)
     case outOfReach(String)
+}
+
+enum PhoneHubHealth: Equatable, Sendable {
+    case connected(String)
+    case disconnected(String?)
+    case tokenUnreadable
+    case missingToken
 }
 
 struct KittenRoutines: Equatable {
@@ -188,6 +196,7 @@ enum HealthCheck {
         if let finding = kittensCheckFinding(facts.kittensCheck) { results.append(finding) }
         if let fallback = facts.claudeFallback { results.append(claudeFallbackFinding(fallback)) }
         if let server = facts.server { results.append(serverFinding(server, getsScreen: facts.serverGetsScreen)) }
+        if let hub = facts.phoneHub { results.append(phoneHubFinding(hub)) }
         if let took = facts.quickestUpdate, took > slowUpdate { results.append(keepingUpFinding(took)) }
         if facts.lockdownKittenGone {
             results.append(HealthFinding(
@@ -315,6 +324,39 @@ enum HealthCheck {
     }
 
     static let server = "server"
+    static let phoneHub = "phone hub"
+
+    private static func phoneHubFinding(_ health: PhoneHubHealth) -> HealthFinding {
+        switch health {
+        case .connected(let address):
+            return HealthFinding(check: phoneHub, ok: true, advice: true, note: "Connected to your phone hub at \(address).")
+        case .disconnected(let why):
+            let detail = why.map { " \($0)" } ?? ""
+            return HealthFinding(
+                check: phoneHub,
+                ok: false,
+                problem: "I can't reach your phone hub right now, so your phone falls back to standby when this Mac sleeps.\(detail)",
+                fix: "I'll keep trying by myself.",
+                advice: true
+            )
+        case .tokenUnreadable:
+            return HealthFinding(
+                check: phoneHub,
+                ok: false,
+                problem: "This build of me can't read your phone hub bridge token from the Keychain.",
+                fix: "Run shades --phone-hub with your hub address and bridge token file.",
+                advice: true
+            )
+        case .missingToken:
+            return HealthFinding(
+                check: phoneHub,
+                ok: false,
+                problem: "Your phone hub address is set, but its bridge token isn't in the Keychain.",
+                fix: "Run shades --phone-hub with your hub address and bridge token file.",
+                advice: true
+            )
+        }
+    }
 
     static let serverGetsScreen = " Your screen goes there with what you ask a kitten that runs there, and T3 Code keeps those pictures on it."
 

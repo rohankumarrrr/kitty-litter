@@ -126,6 +126,13 @@ final class ChannelFeed {
         run()
     }
 
+    func snapshot(threads: [AgentThread]) -> ChannelBook {
+        if !isOpen || !hasRead {
+            return book(using: threads)
+        }
+        return book()
+    }
+
     func close() {
         isOpen = false
     }
@@ -698,22 +705,23 @@ final class ChannelFeed {
         onChange?(book)
     }
 
-    private func book() -> ChannelBook {
+    private func book(using overrideThreads: [AgentThread]? = nil) -> ChannelBook {
         let waiting = waiting()
+        let activeThreads = overrideThreads ?? threads
         let sources = ChannelBook.Sources(
             kittens: kittens(),
-            threads: unreadNew.isEmpty ? threads : threads.filter { !unreadNew.contains($0.id) },
+            threads: (overrideThreads == nil && !unreadNew.isEmpty) ? activeThreads.filter { !unreadNew.contains($0.id) } : activeThreads,
             transcripts: transcripts,
             messagesThreads: messagesThreads(),
-            withShades: Set(threads.filter(isWithShades).map(\.id)),
-            catsWork: Set(threads.filter(isCatsWork).map(\.id)),
+            withShades: Set(activeThreads.filter(isWithShades).map(\.id)),
+            catsWork: Set(activeThreads.filter(isCatsWork).map(\.id)),
             couldntRead: couldntRead,
             reactions: reactions(),
             record: record,
             activityThreads: waiting.threadIDs.union(macViewingThreads)
         )
         let gathering = gathering.flatMap { $0.sources == sources ? $0 : nil } ?? gather(sources)
-        self.gathering = gathering
+        if overrideThreads == nil { self.gathering = gathering }
         var book = ChannelBook.build(
             gathering,
             runs: runs,

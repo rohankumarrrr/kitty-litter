@@ -8,6 +8,8 @@ final class MacPresence {
 
     var onLeave: (() -> Void)?
     var onWake: (() -> Void)?
+    var onSystemSleep: (() -> Void)?
+    var onSystemWake: (() -> Void)?
 
     private var isSleeping = false
     private var isDisplayAsleep = false
@@ -23,12 +25,14 @@ final class MacPresence {
                 MainActor.assumeIsolated {
                     self?.isSleeping = true
                     self?.onLeave?()
+                    self?.onSystemSleep?()
                 }
             },
             workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.isSleeping = false
                     self?.onWake?()
+                    self?.onSystemWake?()
                 }
             },
             workspace.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in

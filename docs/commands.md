@@ -32,6 +32,7 @@ And the rest:
 shades --picture photo.jpg                        # keeps a small copy of your picture in the app's folder, then quits
 shades --server https://box.example.ts.net <environment id> box   # keeps your server's address, T3 environment ID and ssh name in settings.json, then quits
 shades --server off                               # takes it out again, then quits
+shades --phone-hub https://box.example.ts.net:4798 /path/to/bridge-token   # saves your always-on mobile hub's https address in settings.json and its bridge token in Keychain, then quits (`--token-file` or stdin also work; `off` clears both)
 shades --sync-command /usr/bin/python3 -I ~/sync/kitten-sync.py --only   # keeps the command to run before a thread falls back to this Mac. `off` takes it out
 shades --private-folders ~/code/secret            # keeps the folders whose threads no model sorts or sums up, and reads your other threads for what waits on you. `none` reads them all, `off` reads none
 shades --server-screen on                         # lets your screen go to your server with asks to kittens that run there. `off` takes it back

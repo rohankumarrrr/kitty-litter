@@ -41,6 +41,10 @@ extension AppController {
         return waitsForClaude ? usual : claudeLimit.effectiveModel(for: usual, fallback: settings.fallbackModel, at: now())
     }
 
+    var hubFallbackModelChoice: ModelChoice {
+        settings.fallbackModel
+    }
+
     var activeClaudeFallback: ClaudeFallbackStatus? {
         clearExpiredClaudeLimit()
         let at = now()

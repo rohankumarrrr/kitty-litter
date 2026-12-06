@@ -162,6 +162,8 @@ enum PagePairing {
           olderButton = null;
           hasCodeBlocks = false;
           openIdeaGroups.clear();
+          $('macstatus').hidden = true;
+          $('macstatus').textContent = '';
           $('usage').textContent = '';
           if (navigator.standalone || matchMedia('(display-mode: standalone)').matches) $('pairhow').textContent = words.pairHomeScreen;
           $('pair').hidden = false;

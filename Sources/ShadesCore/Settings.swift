@@ -63,6 +63,37 @@ public struct Server: Codable, Sendable, Equatable {
     }
 }
 
+public struct PhoneHubSettings: Codable, Sendable, Equatable {
+    public var address: URL
+
+    public init(address: URL) {
+        self.address = address
+    }
+
+    public var isSecureAddress: Bool {
+        address.scheme == "https" && address.host() != nil && address.user() == nil && address.password() == nil
+    }
+
+    public var isLoopbackHTTP: Bool {
+        address.scheme == "http" && address.user() == nil && address.password() == nil && ["127.0.0.1", "localhost", "::1"].contains(address.host() ?? "")
+    }
+
+    public func bridgeURL(allowsLoopbackHTTP: Bool = false) -> URL? {
+        guard isSecureAddress || (allowsLoopbackHTTP && isLoopbackHTTP) else { return nil }
+        guard var parts = URLComponents(url: address, resolvingAgainstBaseURL: false) else { return nil }
+        parts.scheme = address.scheme == "https" ? "wss" : "ws"
+        let base = parts.path.hasSuffix("/") ? String(parts.path.dropLast()) : parts.path
+        parts.path = base + "/bridge"
+        parts.query = nil
+        parts.fragment = nil
+        return parts.url
+    }
+
+    public var publicAddress: String {
+        address.absoluteString.hasSuffix("/") ? String(address.absoluteString.dropLast()) : address.absoluteString
+    }
+}
+
 public struct Settings: Codable, Sendable, Equatable {
     public var quickModel: ModelChoice
     public var frontierModel: ModelChoice
@@ -84,6 +115,7 @@ public struct Settings: Codable, Sendable, Equatable {
     public var followUpBehavior: FollowUpBehavior
     public var lockdown: Lockdown?
     public var server: Server?
+    public var phoneHub: PhoneHubSettings?
     public var syncCommand: [String]?
     public var privateFolders: PrivateFolders?
 
@@ -112,6 +144,7 @@ public struct Settings: Codable, Sendable, Equatable {
         followUpBehavior: FollowUpBehavior = .steer,
         lockdown: Lockdown? = nil,
         server: Server? = nil,
+        phoneHub: PhoneHubSettings? = nil,
         syncCommand: [String]? = nil,
         privateFolders: PrivateFolders? = nil
     ) {
@@ -135,12 +168,13 @@ public struct Settings: Codable, Sendable, Equatable {
         self.followUpBehavior = followUpBehavior
         self.lockdown = lockdown
         self.server = server
+        self.phoneHub = phoneHub
         self.syncCommand = syncCommand
         self.privateFolders = privateFolders
     }
 
     private enum CodingKeys: String, CodingKey {
-        case quickModel, frontierModel, fallbackModel, summaryModel, quickMode, frontierMode, privateApps, vocabulary, talkKey, dictateKey, phone, notifyFinished, doNotDisturb, channelNotifications, textSize, openInMessages, messagesFont, followUpBehavior, lockdown, server, syncCommand, privateFolders
+        case quickModel, frontierModel, fallbackModel, summaryModel, quickMode, frontierMode, privateApps, vocabulary, talkKey, dictateKey, phone, notifyFinished, doNotDisturb, channelNotifications, textSize, openInMessages, messagesFont, followUpBehavior, lockdown, server, phoneHub, syncCommand, privateFolders
     }
 
     public init(from decoder: Decoder) throws {
@@ -166,6 +200,7 @@ public struct Settings: Codable, Sendable, Equatable {
         followUpBehavior = try saved.decodeIfPresent(FollowUpBehavior.self, forKey: .followUpBehavior) ?? defaults.followUpBehavior
         lockdown = try saved.decodeIfPresent(Lockdown.self, forKey: .lockdown)
         server = (try? saved.decodeIfPresent(Server.self, forKey: .server)) ?? nil
+        phoneHub = (try? saved.decodeIfPresent(PhoneHubSettings.self, forKey: .phoneHub)) ?? nil
         syncCommand = (try? saved.decodeIfPresent([String].self, forKey: .syncCommand)) ?? nil
         privateFolders = (try? saved.decodeIfPresent(PrivateFolders.self, forKey: .privateFolders)) ?? nil
     }
@@ -223,6 +258,7 @@ public struct Settings: Codable, Sendable, Equatable {
         var next = self
         if let saved = try? Data(contentsOf: file), let onDisk = try? JSONDecoder().decode(Settings.self, from: saved) {
             next.server = onDisk.server
+            next.phoneHub = onDisk.phoneHub
             next.syncCommand = onDisk.syncCommand
             next.privateFolders = onDisk.privateFolders
         }

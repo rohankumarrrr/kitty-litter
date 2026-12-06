@@ -270,6 +270,7 @@ extension AppController {
 
     func inboxChanged() {
         channels.refresh()
+        phoneHub?.scheduleSnapshotSync()
         notifyNeedsYou()
         renderBubble()
     }
