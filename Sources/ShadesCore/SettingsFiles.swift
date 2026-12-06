@@ -13,12 +13,28 @@ public struct SettingsFiles: Sendable {
     public typealias Problem = ChangeRequests.Problem
 
     struct Place: Equatable {
+        enum Kind: Equatable {
+            case settings(local: Bool)
+            case kittenProfile
+        }
+
         var anchor: String
         var folders: [String]
         var name: String
+        var kind: Kind
 
-        var path: String { ([anchor] + folders + [name]).joined(separator: "/") }
-        var other: String { name == "settings.json" ? "settings.local.json" : "settings.json" }
+        var path: String { Self.join(anchor, folders + [name]) }
+        var other: String? {
+            switch kind {
+            case .settings(local: false): return "settings.local.json"
+            case .settings(local: true): return "settings.json"
+            case .kittenProfile: return nil
+            }
+        }
+
+        static func join(_ anchor: String, _ parts: [String]) -> String {
+            anchor == "/" ? "/" + parts.joined(separator: "/") : ([anchor] + parts).joined(separator: "/")
+        }
     }
 
     public func check(_ request: ChangeRequest) -> ChangeRequest {
@@ -26,12 +42,17 @@ public struct SettingsFiles: Sendable {
         do {
             let place = try allowed(request.file)
             checked.file = shown(place.path)
-            let (current, other) = try inFolder(place, creating: false) { claude in
-                (try read(place.name, in: claude), try? read(place.other, in: claude))
+            let (current, other) = try inFolder(place, creating: false) { folder in
+                (try read(place.name, in: folder), place.other.flatMap { try? read($0, in: folder) } ?? nil)
             }
-            let after = try result(of: request, on: current)
+            let after = try result(of: request, on: current, for: place)
             checked.before = current.map(Self.hash)
-            (checked.opensScreenBlock, checked.widens) = SettingsFacts.assess(local: place.name == "settings.local.json", before: current, after: after, other: other ?? nil)
+            switch place.kind {
+            case .settings(let local):
+                (checked.opensScreenBlock, checked.widens) = SettingsFacts.assess(local: local, before: current, after: after, other: other)
+            case .kittenProfile:
+                (checked.opensScreenBlock, checked.widens) = SettingsFacts.assessKittenProfile(before: current, after: after)
+            }
         } catch let problem as Problem {
             checked.problem = problem.reason
         } catch {
@@ -42,24 +63,27 @@ public struct SettingsFiles: Sendable {
 
     public func apply(_ request: ChangeRequest) throws {
         let place = try allowed(request.file)
-        try inFolder(place, creating: request.replace == nil) { claude in
-            guard let claude else { throw Problem("There's no file there to change yet.") }
-            let current = try read(place.name, in: claude)
+        if place.kind == .kittenProfile, request.replace == nil {
+            throw Problem("The Kitty Litter only edits an existing `kitten.json`, not makes a new one.")
+        }
+        try inFolder(place, creating: place.kind != .kittenProfile && request.replace == nil) { folder in
+            guard let folder else { throw Problem("There's no file there to change yet.") }
+            let current = try read(place.name, in: folder)
             guard current.map(Self.hash) == request.before else {
                 throw Problem("The file changed after you were asked, so nothing was changed.")
             }
-            let after = try result(of: request, on: current)
+            let after = try result(of: request, on: current, for: place)
             var found = stat()
-            let mode = fstatat(claude, place.name, &found, AT_SYMLINK_NOFOLLOW) == 0 ? found.st_mode & 0o777 : 0o644
+            let mode = fstatat(folder, place.name, &found, AT_SYMLINK_NOFOLLOW) == 0 ? found.st_mode & 0o777 : 0o644
             let temp = ".\(place.name).\(UUID().uuidString)"
-            let descriptor = openat(claude, temp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode)
+            let descriptor = openat(folder, temp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode)
             guard descriptor >= 0 else { throw Problem("The Kitty Litter couldn't write next to the file.") }
-            defer { unlinkat(claude, temp, 0) }
+            defer { unlinkat(folder, temp, 0) }
             let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
             try handle.write(contentsOf: after)
             try handle.close()
-            guard renameat(claude, temp, claude, place.name) == 0 else { throw Problem("The Kitty Litter couldn't put the new file in place.") }
-            guard try read(place.name, in: claude) == after else { throw Problem("The file didn't read back as it was written.") }
+            guard renameat(folder, temp, folder, place.name) == 0 else { throw Problem("The Kitty Litter couldn't put the new file in place.") }
+            guard try read(place.name, in: folder) == after else { throw Problem("The file didn't read back as it was written.") }
         }
     }
 
@@ -69,9 +93,10 @@ public struct SettingsFiles: Sendable {
     }
 
     public func staleness(of change: ChangeRequest) -> Staleness? {
+        let place: Place
         let current: Data?
         do {
-            let place = try allowed(change.file)
+            place = try allowed(change.file)
             current = try inFolder(place, creating: false) { try read(place.name, in: $0) }
         } catch {
             return nil
@@ -80,7 +105,7 @@ public struct SettingsFiles: Sendable {
         if let text = current.flatMap({ String(data: $0, encoding: .utf8) }), isMade(change, in: text) { return .alreadyMade }
         let changed = "The file changed after it asked."
         do {
-            _ = try result(of: change, on: current)
+            _ = try result(of: change, on: current, for: place)
             return .cantBeMade(changed)
         } catch let problem as Problem {
             return .cantBeMade("\(changed) \(problem.reason)")
@@ -112,18 +137,22 @@ public struct SettingsFiles: Sendable {
         let expanded = written == "~" || written.hasPrefix("~/") ? home + written.dropFirst() : written
         guard expanded.hasPrefix("/") else { throw Problem("`\(written)` isn't a full path.") }
         let file = URL(fileURLWithPath: FolderPath.standard(expanded))
-        let claude = file.deletingLastPathComponent()
-        let folder = claude.deletingLastPathComponent()
-        let project = folder.deletingLastPathComponent()
+        let parent = file.deletingLastPathComponent()
         let name = file.lastPathComponent
-        guard claude.lastPathComponent == ".claude" else { throw notListed(written) }
+        if name == "kitten.json", parent.path != "/", kittenFolders.contains(parent.path) {
+            let root = parent.deletingLastPathComponent()
+            return Place(anchor: root.path, folders: [parent.lastPathComponent], name: name, kind: .kittenProfile)
+        }
+        let folder = parent.deletingLastPathComponent()
+        let project = folder.deletingLastPathComponent()
+        guard parent.lastPathComponent == ".claude" else { throw notListed(written) }
         switch name {
         case "settings.json" where kittenFolders.contains(folder.path):
-            return Place(anchor: project.path, folders: [folder.lastPathComponent, ".claude"], name: name)
+            return Place(anchor: project.path, folders: [folder.lastPathComponent, ".claude"], name: name, kind: .settings(local: false))
         case "settings.json" where folder.path == home + "/shades":
-            return Place(anchor: home, folders: ["shades", ".claude"], name: name)
+            return Place(anchor: home, folders: ["shades", ".claude"], name: name, kind: .settings(local: false))
         case "settings.local.json" where project.deletingLastPathComponent().path == home + "/.t3/worktrees":
-            return Place(anchor: home + "/.t3/worktrees", folders: [project.lastPathComponent, folder.lastPathComponent, ".claude"], name: name)
+            return Place(anchor: home + "/.t3/worktrees", folders: [project.lastPathComponent, folder.lastPathComponent, ".claude"], name: name, kind: .settings(local: true))
         default:
             throw notListed(written)
         }
@@ -146,7 +175,7 @@ public struct SettingsFiles: Sendable {
                 next = openat(folder, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
             }
             guard next >= 0 else {
-                let path = ([place.anchor] + place.folders.prefix(index + 1)).joined(separator: "/")
+                let path = Place.join(place.anchor, Array(place.folders.prefix(index + 1)))
                 throw Problem("`\(shown(path))` isn't a folder of its own.")
             }
             close(folder)
@@ -168,7 +197,7 @@ public struct SettingsFiles: Sendable {
         return try handle.readToEnd() ?? Data()
     }
 
-    private func result(of request: ChangeRequest, on current: Data?) throws -> Data {
+    private func result(of request: ChangeRequest, on current: Data?, for place: Place) throws -> Data {
         let after: String
         if let replace = request.replace {
             guard let current else { throw Problem("There's no file there to change yet.") }
@@ -179,6 +208,9 @@ public struct SettingsFiles: Sendable {
             }
             after = text.replacingOccurrences(of: replace, with: request.with)
         } else {
+            guard place.kind != .kittenProfile else {
+                throw Problem("The Kitty Litter only edits an existing `kitten.json`, not makes a new one.")
+            }
             guard current == nil else { throw Problem("The file is already there, so it can't be made new.") }
             after = request.with
         }
@@ -189,6 +221,9 @@ public struct SettingsFiles: Sendable {
             throw Problem("The file would have the same key twice in one place.")
         } catch StrictJSON.Failure.invalid {
             throw Problem("The file wouldn't be valid JSON afterwards.")
+        }
+        if place.kind == .kittenProfile, !Kittens.isValidProfile(data) {
+            throw Problem("The file wouldn't be a valid kitten profile afterwards.")
         }
         return data
     }

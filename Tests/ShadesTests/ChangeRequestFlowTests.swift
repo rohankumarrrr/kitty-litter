@@ -80,10 +80,11 @@ final class ChangeRequestFlowTests: XCTestCase {
         AgentThread(id: id, title: "\(kitten.name): Fix the install", projectTitle: nil, status: status, model: "m", updatedAt: clock, projectPath: kitten.folder, lastRunID: "run-\(id)", lastRunEndedAt: clock)
     }
 
-    private func finishClawde(_ report: String, on machine: Machine = .mac) async throws -> InboxEntry {
+    private func finishClawde(_ report: String, on machine: Machine = .mac, runtimeMode: RuntimeMode? = nil) async throws -> InboxEntry {
         backend.reports["w"] = report
         var finished = thread("w", of: clawde)
         finished.machine = machine
+        finished.runtimeMode = runtimeMode
         controller.threadsChanged([finished])
         for _ in 0..<50 where !controller.filing.isEmpty {
             await controller.reportTask?.value
@@ -353,5 +354,115 @@ final class ChangeRequestFlowTests: XCTestCase {
         await controller.reportTask?.value
         for _ in 0..<20 { await Task.yield() }
         XCTAssertFalse(controller.inbox.entries.contains { $0.change != nil }, "only a kitten's reply can ask")
+    }
+
+    func testAllowingAKittenProfileEditUpdatesKittensAndTakesFilesImmediately() async throws {
+        let kittensDir = home.appendingPathComponent("kittens", isDirectory: true)
+        let profileURL = URL(fileURLWithPath: "\(clawde.folder)/kitten.json")
+        let initialProfile = """
+        {
+          "name": "Clawde",
+          "role": "The system",
+          "covers": "The app",
+          "seesScreen": false,
+          "inbox": true
+        }
+        """
+        let steveProfile = """
+        {
+          "name": "Steve",
+          "role": "Professional",
+          "covers": "Work"
+        }
+        """
+        try Data(initialProfile.utf8).write(to: profileURL)
+        try Data(steveProfile.utf8).write(to: URL(fileURLWithPath: "\(steve.folder)/kitten.json"))
+
+        var settings = Settings()
+        settings.quickModel = ModelChoice(provider: "claudeAgent", model: "claude-haiku-5-5", effort: "medium")
+        controller = AppController(
+            dependencies: AppDependencies(
+                backend: backend,
+                context: FakeContext(log: Log()),
+                voice: FakeVoice(),
+                inserter: FakeInserter(),
+                keys: FakeKeys(),
+                settings: settings,
+                saveSettings: { _ in },
+                kittens: { Kittens.load(from: kittensDir) },
+                home: home.path,
+                routerFolder: { "/shades/router" },
+                inbox: Inbox(since: .distantPast),
+                saveInbox: { [unowned self] in self.savedInbox = $0 },
+                notify: { [unowned self] in self.notified.append($0) },
+                withdrawNotifications: { [unowned self] in self.withdrawn += $0 }
+            ),
+            stage: stage,
+            now: { [unowned self] in self.clock }
+        )
+        controller.threadListWait = 0
+        controller.reportDelay = 0
+        controller.channelsPressed()
+
+        let beforeKitten = try XCTUnwrap(Kittens.load(from: kittensDir).first { $0.folder == clawde.folder })
+        XCTAssertFalse(beforeKitten.seesScreen)
+        XCTAssertFalse(beforeKitten.takesAttachedFiles)
+        XCTAssertFalse(controller.takesFiles(.newThread(beforeKitten)))
+
+        let entry = try await finishClawde(reply(asking: [
+            "file": profileURL.path,
+            "replace": "  \"seesScreen\": false,\n  \"inbox\": true\n}",
+            "with": "  \"seesScreen\": false,\n  \"takesAttachedFiles\": true,\n  \"inbox\": true\n}",
+            "why": "Let explicitly attached files reach Clawde.",
+        ]), runtimeMode: .fullAccess)
+        let change = try XCTUnwrap(entry.change)
+        XCTAssertNil(change.problem)
+        XCTAssertEqual(change.file, "~/kittens/clawde/kitten.json")
+        XCTAssertEqual(change.opensScreenBlock, [])
+        XCTAssertEqual(change.widens, ["Sets `takesAttachedFiles` to `true`."])
+        XCTAssertFalse(controller.takesFiles(.thread(id: "w", title: "Clawde: Fix the install")))
+
+        controller.inboxAction(.allow(id: entry.id))
+        await settle()
+
+        let afterKitten = try XCTUnwrap(Kittens.load(from: kittensDir).first { $0.folder == clawde.folder })
+        XCTAssertFalse(afterKitten.seesScreen)
+        XCTAssertTrue(afterKitten.takesAttachedFiles)
+        XCTAssertTrue(controller.takesFiles(.newThread(afterKitten)))
+        XCTAssertTrue(controller.takesFiles(.thread(id: "w", title: "Clawde: Fix the install")))
+        let refreshedBook = try XCTUnwrap(stage.channelsUpdated.last)
+        XCTAssertEqual(refreshedBook.kitten(afterKitten.id)?.takesAttachedFiles, true)
+        XCTAssertTrue(backend.sent.last?.prompt.text.contains("pressed Allow") == true)
+    }
+
+    func testServerOriginKittenProfileRequestOnlyTakesDenyAndLeavesLocalProfileAlone() async throws {
+        let profileURL = URL(fileURLWithPath: "\(clawde.folder)/kitten.json")
+        let initialProfile = """
+        {
+          "name": "Clawde",
+          "role": "The system",
+          "covers": "The app",
+          "seesScreen": false
+        }
+        """
+        try Data(initialProfile.utf8).write(to: profileURL)
+
+        let entry = try await finishClawde(reply(asking: [
+            "file": profileURL.path,
+            "replace": "\"seesScreen\": false",
+            "with": "\"seesScreen\": false,\n  \"takesAttachedFiles\": true",
+            "why": "Allow attached files.",
+        ]), on: .server)
+        let change = try XCTUnwrap(entry.change)
+        XCTAssertEqual(change.problem, CatWords.changeIsOnTheServer)
+        XCTAssertNil(change.review)
+        controller.inboxAction(.allow(id: entry.id))
+        await settle()
+        XCTAssertEqual(try String(contentsOf: profileURL, encoding: .utf8), initialProfile)
+        XCTAssertTrue(controller.inbox.entries.contains { $0.id == entry.id })
+        controller.inboxAction(.deny(id: entry.id))
+        await settle()
+        XCTAssertEqual(try String(contentsOf: profileURL, encoding: .utf8), initialProfile)
+        XCTAssertTrue(backend.sent.last?.prompt.text.contains("This file is on your server") == true)
     }
 }

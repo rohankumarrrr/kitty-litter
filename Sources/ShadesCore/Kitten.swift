@@ -134,6 +134,25 @@ public enum Kittens {
         var takesAttachedFiles: Flag?
     }
 
+    struct ProfileSummary: Equatable {
+        var name: String
+        var project: String?
+        var seesScreen: Bool
+    }
+
+    static func profileSummary(in data: Data) -> ProfileSummary? {
+        guard let profile = try? JSONDecoder().decode(Profile.self, from: data) else { return nil }
+        return ProfileSummary(
+            name: profile.name,
+            project: profile.project,
+            seesScreen: profile.seesScreen.map { $0.isOn ?? false } ?? true
+        )
+    }
+
+    static func isValidProfile(_ data: Data) -> Bool {
+        profileSummary(in: data) != nil
+    }
+
     public static var defaultFolder: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("kittens", isDirectory: true)
     }
