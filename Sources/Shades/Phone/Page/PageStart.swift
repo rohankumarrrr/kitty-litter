@@ -20,8 +20,9 @@ enum PageStart {
         #app { position: fixed; left: 0; right: 0; top: var(--app-top, 0px); height: var(--app-h, 100dvh);
           display: flex; flex-direction: column; overflow: hidden; background: var(--page); }
         #scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch;
-          overscroll-behavior-y: contain; display: flex; flex-direction: column;
+          overscroll-behavior-y: contain; scrollbar-width: none; display: flex; flex-direction: column;
           scroll-padding-top: calc(env(safe-area-inset-top, 0px) + var(--bar) + 16px); }
+        #scroll::-webkit-scrollbar { display: none; }
         #stage { display: flex; flex-direction: column; min-height: 100%; }
         /* Outside the repo: iOS Safari ignores overscroll-behavior-y: contain unless the scroll container overflows by at least 1px. */
         html.keyboard #stage { min-height: calc(100% + 1px); }
