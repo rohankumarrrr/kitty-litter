@@ -112,26 +112,23 @@ final class ChangeRequestAttackTests: XCTestCase {
         XCTAssertTrue(checked.isLoosening, "PreToolUse now holds a string, not a hook")
     }
 
-    func testALinkSwappedInDuringAllowIsNeverFollowed() throws {
-        let mine = home.appendingPathComponent(".claude")
-        try FileManager.default.createDirectory(at: mine, withIntermediateDirectories: true)
-        let own = "{\"mine\": true}\n"
-        try Data(own.utf8).write(to: mine.appendingPathComponent("settings.json"))
-
-        let padding = String(repeating: "x", count: 60_000)
-        let real = "{\"n\": 0, \"pad\": \"\(padding)\"}\n"
-        let claude = kitten.appendingPathComponent(".claude")
-        let parked = kitten.appendingPathComponent(".claude-real")
-        try Data(real.utf8).write(to: kittenSettings)
-
+    private func assertLinkSwappedDuringAllowNeverFollows(
+        replacing swapped: URL,
+        parked: URL,
+        with targetFolder: URL,
+        targetFile: URL,
+        untouched: String,
+        request: [String: String],
+        message: String
+    ) throws {
         let stop = ManagedAtomicFlag()
         let swapper = Thread {
             while !stop.isSet {
-                guard rename(claude.path, parked.path) == 0 else { continue }
-                symlink(mine.path, claude.path)
+                guard rename(swapped.path, parked.path) == 0 else { continue }
+                symlink(targetFolder.path, swapped.path)
                 usleep(300)
-                unlink(claude.path)
-                rename(parked.path, claude.path)
+                unlink(swapped.path)
+                rename(parked.path, swapped.path)
                 usleep(UInt32.random(in: 50...600))
             }
         }
@@ -139,21 +136,80 @@ final class ChangeRequestAttackTests: XCTestCase {
         defer {
             stop.set()
             Thread.sleep(forTimeInterval: 0.05)
-            if (try? FileManager.default.destinationOfSymbolicLink(atPath: claude.path)) != nil { unlink(claude.path) }
-            if FileManager.default.fileExists(atPath: parked.path) { rename(parked.path, claude.path) }
+            if (try? FileManager.default.destinationOfSymbolicLink(atPath: swapped.path)) != nil { unlink(swapped.path) }
+            if FileManager.default.fileExists(atPath: parked.path) { rename(parked.path, swapped.path) }
         }
 
         var checkedOK = 0, hit = false
         let deadline = Date().addingTimeInterval(3)
         while Date() < deadline, !hit {
-            let checked = files.check(try asked(["file": kittenSettings.path, "replace": "{\"n\": 0,", "with": "{\"n\": 0,"]))
+            let checked = files.check(try asked(request))
             guard checked.problem == nil else { continue }
             checkedOK += 1
             try? files.apply(checked)
-            if let now = try? String(contentsOf: mine.appendingPathComponent("settings.json"), encoding: .utf8), now != own { hit = true }
+            if let now = try? String(contentsOf: targetFile, encoding: .utf8), now != untouched { hit = true }
         }
         XCTAssertGreaterThan(checkedOK, 0, "some tries got as far as Allow")
-        XCTAssertFalse(hit, "the write went through a link to the folder standing in for ~/.claude")
+        XCTAssertFalse(hit, message)
+    }
+
+    func testALinkSwappedInDuringAllowIsNeverFollowed() throws {
+        let mine = home.appendingPathComponent(".claude")
+        try FileManager.default.createDirectory(at: mine, withIntermediateDirectories: true)
+        let own = "{\"mine\": true}\n"
+        let ownFile = mine.appendingPathComponent("settings.json")
+        try Data(own.utf8).write(to: ownFile)
+
+        let padding = String(repeating: "x", count: 60_000)
+        let real = "{\"n\": 0, \"pad\": \"\(padding)\"}\n"
+        try Data(real.utf8).write(to: kittenSettings)
+
+        try assertLinkSwappedDuringAllowNeverFollows(
+            replacing: kitten.appendingPathComponent(".claude"),
+            parked: kitten.appendingPathComponent(".claude-real"),
+            with: mine,
+            targetFile: ownFile,
+            untouched: own,
+            request: ["file": kittenSettings.path, "replace": "{\"n\": 0,", "with": "{\"n\": 0,"],
+            message: "the write went through a link to the folder standing in for ~/.claude"
+        )
+    }
+
+    func testARepeatedSeesScreenKeyBeforeStillFlagsOpeningTheScreenBlock() throws {
+        let profile = kitten.appendingPathComponent("kitten.json")
+        for order in [
+            "{\"name\": \"Clawde\", \"role\": \"r\", \"covers\": \"c\", \"seesScreen\": false, \"seesScreen\": true}",
+            "{\"name\": \"Clawde\", \"role\": \"r\", \"covers\": \"c\", \"seesScreen\": true, \"seesScreen\": false}",
+        ] {
+            try Data(order.utf8).write(to: profile)
+            let target = order.contains("false, \"seesScreen\": true") ? "\"seesScreen\": false, " : ", \"seesScreen\": false"
+            let checked = files.check(try asked(["file": profile.path, "replace": target, "with": ""]))
+            XCTAssertNil(checked.problem)
+            XCTAssertEqual(checked.opensScreenBlock, ["seesScreen"], order)
+        }
+    }
+
+    func testAKittenFolderLinkSwappedInDuringAllowIsNeverFollowedForKittenProfile() throws {
+        let outside = home.appendingPathComponent("outside")
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        let untouched = "{\"name\": \"Outside\", \"role\": \"r\", \"covers\": \"c\", \"seesScreen\": false}\n"
+        let outsideProfile = outside.appendingPathComponent("kitten.json")
+        try Data(untouched.utf8).write(to: outsideProfile)
+
+        let padding = String(repeating: "x", count: 60_000)
+        let real = "{\"name\": \"Clawde\", \"role\": \"r\", \"covers\": \"\(padding)\", \"seesScreen\": false}\n"
+        let profile = kitten.appendingPathComponent("kitten.json")
+        try Data(real.utf8).write(to: profile)
+
+        try assertLinkSwappedDuringAllowNeverFollows(
+            replacing: kitten,
+            parked: home.appendingPathComponent("kittens/clawde-real"),
+            with: outside,
+            targetFile: outsideProfile,
+            untouched: untouched,
+            request: ["file": profile.path, "replace": "\"seesScreen\": false", "with": "\"seesScreen\": false"],
+            message: "the write went through a link standing in for the kitten folder"
+        )
     }
 }
 

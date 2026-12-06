@@ -20,6 +20,36 @@ enum SettingsFacts {
         return (opens, widening(from: was, to: will))
     }
 
+    static func assessKittenProfile(before: Data?, after: Data) -> (opens: [String], widens: [String]) {
+        let was = readable(before), will = readable(after)
+        let beforeProfile = before.flatMap(Kittens.profileSummary)
+        let afterProfile = Kittens.profileSummary(in: after)
+        let beforeSees = kittenSeesScreen(in: beforeProfile, parsed: was)
+        let afterSees = afterProfile?.seesScreen ?? true
+        var opens: [String] = []
+        if !beforeSees {
+            if afterSees { opens.append("seesScreen") }
+            if let afterName = afterProfile?.name {
+                let beforeNames = Set([beforeProfile?.name, was["name"] as? String].compactMap { $0 })
+                if beforeNames.contains(where: { $0 != afterName }) { opens.append("name") }
+            }
+            let beforeProjects = Set([beforeProfile?.project, was["project"] as? String].compactMap { $0 }.filter { !$0.isEmpty })
+            if beforeProjects.contains(where: { $0 != afterProfile?.project }) { opens.append("project") }
+        }
+        return (opens, kittenWidening(from: was, to: will))
+    }
+
+    private static func kittenSeesScreen(in profile: Kittens.ProfileSummary?, parsed: [String: Any]) -> Bool {
+        guard let profile else { return false }
+        let strict: Bool
+        if let raw = parsed["seesScreen"] {
+            strict = raw is NSNull ? true : (raw as? Bool ?? false)
+        } else {
+            strict = true
+        }
+        return profile.seesScreen && strict
+    }
+
     private static func readable(_ data: Data?) -> [String: Any] {
         data.flatMap { try? StrictJSON.parse($0) as? [String: Any] } ?? [:]
     }
@@ -37,6 +67,31 @@ enum SettingsFacts {
         let before = facts(was), after = facts(will)
         let added = after.subtracting(before).filter { !($0.inList && $0.isText && [["permissions", "deny"], ["permissions", "ask"]].contains($0.path)) }
         let removed = before.subtracting(after).filter { !($0.inList && $0.isText && $0.path == ["permissions", "allow"]) }
+        return formatChanges(added: added, removed: removed)
+    }
+
+    static func kittenWidening(from was: [String: Any], to will: [String: Any]) -> [String] {
+        let before = facts(was), after = facts(will)
+        let added = after.subtracting(before).filter { !isTighteningKittenKey($0.path, to: will) }
+        let removed = before.subtracting(after).filter { !isTighteningKittenKey($0.path, to: will) }
+        return formatChanges(added: added, removed: removed)
+    }
+
+    private static func isTighteningKittenKey(_ path: [String], to will: [String: Any]) -> Bool {
+        guard path.count == 1, let key = path.first else { return false }
+        switch key {
+        case "seesScreen":
+            return will[key] as? Bool == false
+        case "takesAttachedFiles", "usesFallback":
+            return will[key] == nil || will[key] as? Bool == false
+        case "planned":
+            return will[key] as? Bool == true
+        default:
+            return false
+        }
+    }
+
+    private static func formatChanges(added: Set<Fact>, removed: Set<Fact>) -> [String] {
         let changed = added.union(removed)
         var lines: [String] = []
         for path in Set(changed.map(\.path)).sorted(by: { $0.lexicographicallyPrecedes($1) }) {

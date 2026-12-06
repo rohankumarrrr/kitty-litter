@@ -6,8 +6,18 @@ final class ChangeRequestTests: XCTestCase {
     private var home: URL!
     private var files: SettingsFiles { SettingsFiles(home: home.path, kittenFolders: [kitten.path]) }
     private var kitten: URL { home.appendingPathComponent("kittens/clawde") }
+    private var kittenProfile: URL { kitten.appendingPathComponent("kitten.json") }
     private var kittenSettings: URL { kitten.appendingPathComponent(".claude/settings.json") }
     private var worktree: URL { home.appendingPathComponent(".t3/worktrees/app/t3-1234") }
+
+    private let screenlessProfile = """
+    {
+      "name": "Clawde",
+      "role": "The system",
+      "covers": "The app and its kittens",
+      "seesScreen": false
+    }
+    """
 
     private let block = """
     {
@@ -39,6 +49,7 @@ final class ChangeRequestTests: XCTestCase {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         }
         try Data(block.utf8).write(to: kittenSettings)
+        try Data(screenlessProfile.utf8).write(to: kittenProfile)
     }
 
     override func tearDownWithError() throws {
@@ -110,6 +121,8 @@ final class ChangeRequestTests: XCTestCase {
     func testOnlyTheListedSettingsFilesCanChange() throws {
         let path = home.path
         XCTAssertEqual(try files.allowed("\(kitten.path)/.claude/settings.json").path, kittenSettings.path)
+        XCTAssertEqual(try files.allowed("\(kitten.path)/kitten.json").path, kittenProfile.path)
+        XCTAssertEqual(try files.allowed("~/kittens/clawde/kitten.json").path, kittenProfile.path)
         XCTAssertEqual(try files.allowed("~/shades/.claude/settings.json").path, "\(path)/shades/.claude/settings.json")
         XCTAssertNoThrow(try files.allowed("\(worktree.path)/.claude/settings.local.json"))
         for refused in [
@@ -117,12 +130,21 @@ final class ChangeRequestTests: XCTestCase {
             "~/.claude/settings.local.json",
             "\(kitten.path)/.claude/settings.local.json",
             "\(kitten.path)/settings.json",
+            "\(kitten.path)/.claude/kitten.json",
+            "\(kitten.path)/sub/kitten.json",
+            "\(kitten.path)/kitten.retired.json",
+            "\(kitten.path)/../other/kitten.json",
+            "~/kittens/other/kitten.json",
+            "~/shades/kitten.json",
+            "\(worktree.path)/kitten.json",
+            "kittens/clawde/kitten.json",
             "\(kitten.path)/.claude/hooks/filter.py",
             "~/shades/.claude/../../.claude/settings.json",
             "\(worktree.path)/.claude/settings.json",
             "~/.t3/worktrees/app/.claude/settings.local.json",
             "kittens/clawde/.claude/settings.json",
             "/etc/.claude/settings.json",
+            "/etc/kitten.json",
         ] {
             XCTAssertThrowsError(try files.allowed(refused), refused)
         }
@@ -155,6 +177,18 @@ final class ChangeRequestTests: XCTestCase {
         let folder = home.appendingPathComponent("kittens/linked")
         try manager.createSymbolicLink(atPath: folder.path, withDestinationPath: home.path)
         try refused("\(folder.path)/.claude/settings.json", by: SettingsFiles(home: home.path, kittenFolders: [folder.path]), "a kitten's folder")
+        let targetProfile = home.appendingPathComponent("kitten.json")
+        try Data(screenlessProfile.utf8).write(to: targetProfile)
+        let linkedFolderProfile = SettingsFiles(home: home.path, kittenFolders: [folder.path]).check(try asked(encoded(["file": "\(folder.path)/kitten.json", "replace": "\"seesScreen\": false", "with": "\"seesScreen\": true"])))
+        XCTAssertNotNil(linkedFolderProfile.problem, "a kitten's folder symlink for kitten.json")
+        XCTAssertThrowsError(try SettingsFiles(home: home.path, kittenFolders: [folder.path]).apply(linkedFolderProfile))
+
+        try manager.removeItem(at: kittenProfile)
+        try manager.createSymbolicLink(atPath: kittenProfile.path, withDestinationPath: targetProfile.path)
+        let linkedFileProfile = files.check(try asked(encoded(["file": kittenProfile.path, "replace": "\"seesScreen\": false", "with": "\"seesScreen\": true"])))
+        XCTAssertNotNil(linkedFileProfile.problem, "the kitten.json file symlink")
+        XCTAssertThrowsError(try files.apply(linkedFileProfile))
+        XCTAssertEqual(try String(contentsOf: targetProfile, encoding: .utf8), screenlessProfile, "target kitten.json is untouched")
         XCTAssertEqual(try String(contentsOfFile: "\(mine)/settings.json", encoding: .utf8), "{}", "your own settings are untouched")
     }
 
@@ -270,5 +304,170 @@ final class ChangeRequestTests: XCTestCase {
         try files.apply(checked)
         XCTAssertTrue(try String(contentsOf: kittenSettings, encoding: .utf8).contains("Bash(ls)"))
         XCTAssertEqual(files.shown("/etc/hosts"), "/etc/hosts")
+    }
+
+    func testKittenProfileCanBeEditedButNotCreatedOrBroken() throws {
+        let createExisting = files.check(try asked(encoded(["file": kittenProfile.path, "create": screenlessProfile])))
+        XCTAssertTrue(createExisting.problem?.contains("only edits an existing `kitten.json`") == true)
+        XCTAssertThrowsError(try files.apply(createExisting))
+
+        let emptyKitten = home.appendingPathComponent("kittens/missing")
+        try FileManager.default.createDirectory(at: emptyKitten, withIntermediateDirectories: true)
+        let missingFiles = SettingsFiles(home: home.path, kittenFolders: [emptyKitten.path])
+        let createMissing = missingFiles.check(try asked(encoded(["file": "\(emptyKitten.path)/kitten.json", "create": screenlessProfile])))
+        XCTAssertTrue(createMissing.problem?.contains("only edits an existing `kitten.json`") == true)
+        XCTAssertThrowsError(try missingFiles.apply(createMissing))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: "\(emptyKitten.path)/kitten.json"))
+
+        let invalidEdits: [(replace: String, with: String, why: String)] = [
+            ("  \"name\": \"Clawde\",\n", "", "valid kitten profile"),
+            ("  \"role\": \"The system\",\n", "", "valid kitten profile"),
+            ("  \"covers\": \"The app and its kittens\",\n", "", "valid kitten profile"),
+            ("\"name\": \"Clawde\"", "\"name\": 42", "valid kitten profile"),
+            ("\"seesScreen\": false", "\"seesScreen\": false,\n  \"project\": 123", "valid kitten profile"),
+            ("\"seesScreen\": false", "\"seesScreen\": false,\n  \"runsOn\": true", "valid kitten profile"),
+            ("\"seesScreen\": false", "\"seesScreen\": false,", "valid JSON"),
+            ("\"seesScreen\": false", "\"seesScreen\": false,\n  \"seesScreen\": true", "same key twice"),
+        ]
+        for (replace, with, why) in invalidEdits {
+            let checked = files.check(try asked(encoded(["file": kittenProfile.path, "replace": replace, "with": with])))
+            XCTAssertTrue(checked.problem?.contains(why) == true, "\(with): \(checked.problem ?? "no problem")")
+            XCTAssertThrowsError(try files.apply(checked), with)
+        }
+        XCTAssertEqual(try String(contentsOf: kittenProfile, encoding: .utf8), screenlessProfile)
+
+        let checked = files.check(try asked(encoded([
+            "file": kittenProfile.path,
+            "replace": "  \"seesScreen\": false\n}",
+            "with": "  \"seesScreen\": false,\n  \"takesAttachedFiles\": true\n}",
+        ])))
+        XCTAssertNil(checked.problem)
+        XCTAssertEqual(checked.file, "~/kittens/clawde/kitten.json")
+        XCTAssertEqual(checked.opensScreenBlock, [])
+        XCTAssertEqual(checked.widens, ["Sets `takesAttachedFiles` to `true`."])
+        XCTAssertTrue(checked.isLoosening)
+        try files.apply(checked)
+        let loaded = Kittens.load(from: home.appendingPathComponent("kittens"))
+        XCTAssertEqual(loaded.count, 1)
+        XCTAssertEqual(loaded.first?.seesScreen, false)
+        XCTAssertEqual(loaded.first?.takesAttachedFiles, true)
+    }
+
+    func testKittenProfileScreenBlockAndWideningAssessment() throws {
+        let toTrue = files.check(try asked(encoded(["file": kittenProfile.path, "replace": "\"seesScreen\": false", "with": "\"seesScreen\": true"])))
+        XCTAssertNil(toTrue.problem)
+        XCTAssertEqual(toTrue.opensScreenBlock, ["seesScreen"])
+        XCTAssertEqual(toTrue.widens, ["Changes `seesScreen` from `false` to `true`."])
+
+        let removed = files.check(try asked(encoded(["file": kittenProfile.path, "replace": ",\n  \"seesScreen\": false", "with": ""])))
+        XCTAssertNil(removed.problem)
+        XCTAssertEqual(removed.opensScreenBlock, ["seesScreen"])
+        XCTAssertEqual(removed.widens, ["Takes out `seesScreen`, which was `false`."])
+
+        let toNull = files.check(try asked(encoded(["file": kittenProfile.path, "replace": "\"seesScreen\": false", "with": "\"seesScreen\": null"])))
+        XCTAssertNil(toNull.problem)
+        XCTAssertEqual(toNull.opensScreenBlock, ["seesScreen"])
+        XCTAssertEqual(toNull.widens, ["Changes `seesScreen` from `false` to `null`."])
+
+        for nonBool in ["\"false\"", "0", "{}"] {
+            try Data(screenlessProfile.replacingOccurrences(of: "false", with: nonBool).utf8).write(to: kittenProfile)
+            let opened = files.check(try asked(encoded(["file": kittenProfile.path, "replace": "\"seesScreen\": \(nonBool)", "with": "\"seesScreen\": true"])))
+            XCTAssertEqual(opened.opensScreenBlock, ["seesScreen"], nonBool)
+            let dropped = files.check(try asked(encoded(["file": kittenProfile.path, "replace": ",\n  \"seesScreen\": \(nonBool)", "with": ""])))
+            XCTAssertEqual(dropped.opensScreenBlock, ["seesScreen"], nonBool)
+        }
+
+        try Data(screenlessProfile.utf8).write(to: kittenProfile)
+        let widening = files.check(try asked(encoded([
+            "file": kittenProfile.path,
+            "replace": "  \"seesScreen\": false\n}",
+            "with": "  \"seesScreen\": false,\n  \"usesFallback\": true,\n  \"project\": \"~/app\",\n  \"runsOn\": \"server\"\n}",
+        ])))
+        XCTAssertNil(widening.problem)
+        XCTAssertEqual(widening.opensScreenBlock, [])
+        XCTAssertEqual(widening.widens, [
+            "Sets `project` to `~/app`.",
+            "Sets `runsOn` to `server`.",
+            "Sets `usesFallback` to `true`.",
+        ])
+
+        let mixed = files.check(try asked(encoded([
+            "file": kittenProfile.path,
+            "replace": "  \"seesScreen\": false\n}",
+            "with": "  \"seesScreen\": false,\n  \"planned\": true,\n  \"takesAttachedFiles\": true\n}",
+        ])))
+        XCTAssertEqual(mixed.opensScreenBlock, [])
+        XCTAssertEqual(mixed.widens, ["Sets `takesAttachedFiles` to `true`."])
+
+        let openProfile = """
+        {
+          "name": "Builder",
+          "role": "Helper",
+          "covers": "Builds",
+          "takesAttachedFiles": true,
+          "usesFallback": true
+        }
+        """
+        try Data(openProfile.utf8).write(to: kittenProfile)
+        let tighten = files.check(try asked(encoded([
+            "file": kittenProfile.path,
+            "replace": "  \"takesAttachedFiles\": true,\n  \"usesFallback\": true\n}",
+            "with": "  \"seesScreen\": false,\n  \"takesAttachedFiles\": false,\n  \"usesFallback\": false,\n  \"planned\": true\n}",
+        ])))
+        XCTAssertNil(tighten.problem)
+        XCTAssertEqual(tighten.opensScreenBlock, [])
+        XCTAssertEqual(tighten.widens, [])
+        XCTAssertFalse(tighten.isLoosening)
+
+        let plannedProfile = """
+        {
+          "name": "Builder",
+          "role": "Helper",
+          "covers": "Builds",
+          "planned": true
+        }
+        """
+        try Data(plannedProfile.utf8).write(to: kittenProfile)
+        let activate = files.check(try asked(encoded(["file": kittenProfile.path, "replace": ",\n  \"planned\": true", "with": ""])))
+        XCTAssertEqual(activate.opensScreenBlock, [])
+        XCTAssertEqual(activate.widens, ["Takes out `planned`, which was `true`."])
+        XCTAssertTrue(activate.isLoosening)
+    }
+
+    func testRenamingOrChangingProjectOfAScreenlessKittenFlagsOpeningTheScreenBlock() throws {
+        let withProject = """
+        {
+          "name": "Clawde",
+          "role": "The system",
+          "covers": "The app and its kittens",
+          "project": "~/work/app",
+          "seesScreen": false
+        }
+        """
+        try Data(withProject.utf8).write(to: kittenProfile)
+
+        let renamed = files.check(try asked(encoded(["file": kittenProfile.path, "replace": "\"name\": \"Clawde\"", "with": "\"name\": \"Clawd\""])))
+        XCTAssertNil(renamed.problem)
+        XCTAssertEqual(renamed.opensScreenBlock, ["name"])
+        XCTAssertEqual(renamed.widens, ["Changes `name` from `Clawde` to `Clawd`."])
+
+        let removedProject = files.check(try asked(encoded(["file": kittenProfile.path, "replace": "  \"project\": \"~/work/app\",\n", "with": ""])))
+        XCTAssertNil(removedProject.problem)
+        XCTAssertEqual(removedProject.opensScreenBlock, ["project"])
+        XCTAssertEqual(removedProject.widens, ["Takes out `project`, which was `~/work/app`."])
+
+        let changedProject = files.check(try asked(encoded(["file": kittenProfile.path, "replace": "\"project\": \"~/work/app\"", "with": "\"project\": \"~/work/other\""])))
+        XCTAssertNil(changedProject.problem)
+        XCTAssertEqual(changedProject.opensScreenBlock, ["project"])
+        XCTAssertEqual(changedProject.widens, ["Changes `project` from `~/work/app` to `~/work/other`."])
+
+        let seeingProject = withProject.replacingOccurrences(of: "\"seesScreen\": false", with: "\"seesScreen\": true")
+        try Data(seeingProject.utf8).write(to: kittenProfile)
+        let renamedSeeing = files.check(try asked(encoded(["file": kittenProfile.path, "replace": "\"name\": \"Clawde\"", "with": "\"name\": \"Clawd\""])))
+        XCTAssertEqual(renamedSeeing.opensScreenBlock, [])
+        XCTAssertEqual(renamedSeeing.widens, ["Changes `name` from `Clawde` to `Clawd`."])
+        let removedSeeingProject = files.check(try asked(encoded(["file": kittenProfile.path, "replace": "  \"project\": \"~/work/app\",\n", "with": ""])))
+        XCTAssertEqual(removedSeeingProject.opensScreenBlock, [])
+        XCTAssertEqual(removedSeeingProject.widens, ["Takes out `project`, which was `~/work/app`."])
     }
 }

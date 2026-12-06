@@ -235,4 +235,35 @@ final class StaleRequestTests: XCTestCase {
         XCTAssertEqual(loaded.entries.map(\.id), ["c", "a"])
         XCTAssertEqual(loaded.entries.first?.change?.alsoAskedIn, ["u"])
     }
+
+    func testKittenProfileStalenessAndShownPath() throws {
+        let profile = kitten.appendingPathComponent("kitten.json")
+        let initial = "{\n  \"name\": \"Clawde\",\n  \"role\": \"The system\",\n  \"covers\": \"Shades\",\n  \"seesScreen\": false\n}\n"
+        try Data(initial.utf8).write(to: profile)
+
+        XCTAssertEqual(files.shown(listed: profile.path), "~/kittens/clawde/kitten.json")
+        XCTAssertEqual(files.shown(listed: "~/kittens/clawde/kitten.json"), "~/kittens/clawde/kitten.json")
+        XCTAssertNil(files.shown(listed: "~/kittens/other/kitten.json"))
+
+        let change = files.check(ChangeRequest(
+            file: profile.path,
+            replace: "  \"seesScreen\": false\n}",
+            with: "  \"seesScreen\": false,\n  \"takesAttachedFiles\": true\n}",
+            why: nil
+        ))
+        XCTAssertNil(change.problem)
+        XCTAssertNil(files.staleness(of: change))
+
+        let edited = initial.replacingOccurrences(of: "\"role\": \"The system\"", with: "\"role\": \"Builder\"")
+        try Data(edited.utf8).write(to: profile)
+        XCTAssertEqual(files.staleness(of: change), .cantBeMade("The file changed after it asked."))
+
+        let broken = initial.replacingOccurrences(of: "  \"role\": \"The system\",\n", with: "")
+        try Data(broken.utf8).write(to: profile)
+        XCTAssertEqual(files.staleness(of: change), .cantBeMade("The file changed after it asked. The file wouldn't be a valid kitten profile afterwards."))
+
+        try Data(initial.utf8).write(to: profile)
+        try files.apply(change)
+        XCTAssertEqual(files.staleness(of: change), .alreadyMade)
+    }
 }

@@ -194,6 +194,7 @@ extension AppController {
         do {
             try settingsFiles.apply(change)
             answer(entry, .made)
+            if stage.isKittensVisible { stage.showKittens(kittenStatuses) }
             retireStaleChanges()
         } catch {
             let reason = (error as? ChangeRequests.Problem)?.reason ?? error.localizedDescription
