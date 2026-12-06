@@ -42,10 +42,14 @@ final class ChannelFeed {
     private let now: () -> Date
 
     private var threads: [AgentThread] = []
+    private var lastKnownThreads: [AgentThread] = []
     private var transcripts: [String: [Exchange]] = [:]
     private var runs: [String: [RunWork]] = [:]
     private var readingActivity: Set<String> = []
     private var pendingActivity: [AgentThread] = []
+    private var pendingConfirmations: Set<String> = []
+    private var confirmingReads: Set<String> = []
+    private var queuedConfirmThreads: [String: AgentThread] = [:]
     private var wantedThreads: Set<String> = []
     private var watchedThreads: Set<String> = []
     private var listedAt: Date?
@@ -93,6 +97,13 @@ final class ChannelFeed {
         threads.first { $0.id == id }
     }
 
+    func freshReply(for thread: AgentThread) -> String?? {
+        guard readStamps[thread.id] == thread.updatedAt,
+              let exchanges = transcripts[thread.id]
+        else { return nil }
+        return .some(exchanges.reversed().compactMap(\.reply).first)
+    }
+
     func open(threads: [AgentThread]) -> ChannelBook {
         if isOpen, let published { return published }
         if !isOpen {
@@ -120,11 +131,50 @@ final class ChannelFeed {
     }
 
     func threadsChanged(_ threads: [AgentThread]) {
+        lastKnownThreads = threads
         if !hasRead, isOpen {
             self.threads = threads
             publish()
+        } else if isOpen, hasPendingSends {
+            var merged = false
+            var toConfirm: [AgentThread] = []
+            for thread in threads where hasPendingSend(for: thread.id) {
+                if mergeThread(thread) { merged = true }
+                if readStamps[thread.id] != thread.updatedAt || transcripts[thread.id] == nil || !isPendingSendEchoed(for: thread.id) {
+                    toConfirm.append(thread)
+                }
+            }
+            if !toConfirm.isEmpty {
+                for thread in toConfirm {
+                    wantedThreads.insert(thread.id)
+                    startConfirmRead(for: thread.id, updatedThread: thread)
+                }
+            } else if merged {
+                publish()
+            }
         }
         isDirty = true
+    }
+
+    func confirmSent(in threadID: String) {
+        guard !threadID.isEmpty else { return }
+        isDirty = true
+        guard isOpen else { return }
+        pendingConfirmations.insert(threadID)
+        let latest = lastKnownThreads.first { $0.id == threadID }
+        if let latest { _ = mergeThread(latest) }
+        startConfirmRead(for: threadID, updatedThread: latest ?? threads.first { $0.id == threadID })
+    }
+
+    @discardableResult
+    private func mergeThread(_ thread: AgentThread) -> Bool {
+        if let index = threads.firstIndex(where: { $0.id == thread.id }) {
+            guard threads[index] != thread else { return false }
+            threads[index] = thread
+            return true
+        }
+        threads.insert(thread, at: 0)
+        return true
     }
 
     func refresh() {
@@ -164,8 +214,12 @@ final class ChannelFeed {
 
     func failed(_ exchangeID: String, because reason: String) {
         guard let index = sent.firstIndex(where: { $0.message.exchangeID == exchangeID }) else { return }
+        let threadID = sent[index].message.threadID
         sent[index].message.failure = reason
         sent[index].message.isSending = false
+        if !threadID.isEmpty, !sent.contains(where: { $0.message.threadID == threadID && $0.message.failure == nil && $0.message.isSending }) {
+            pendingConfirmations.remove(threadID)
+        }
         isDirty = true
         publish()
     }
@@ -186,18 +240,20 @@ final class ChannelFeed {
         sent.first { $0.message.exchangeID == exchangeID && $0.message.canTryAgain && $0.target != nil }
     }
 
-    func started(_ exchangeID: String, in threadID: String?, title: String = "", alsoSent: Bool? = nil) {
+    func started(_ exchangeID: String, in threadID: String?, title: String = "", alsoSent: Bool? = nil, refresh: Bool = true) {
         guard let index = sent.firstIndex(where: { $0.message.exchangeID == exchangeID }) else { return }
+        let startsThread = sent[index].startsThread
         sent[index].message.isSending = false
         if let threadID {
             sent[index].message.threadID = threadID
             sent[index].message.threadTitle = title
             if let alsoSent { sent[index].alsoSent = alsoSent }
-        } else if sent[index].startsThread {
+        } else if startsThread {
             sent[index].message.failure = CatWords.didntStart
         }
         isDirty = true
-        publish()
+        if refresh { publish() }
+        if startsThread, let threadID { confirmSent(in: threadID) }
     }
 
     func older(in channel: ChannelID) {
@@ -372,7 +428,7 @@ final class ChannelFeed {
         let activityIDs = activityThreadIDs(in: listed, nonTalks: nonTalks, kittens: listedKittens, owners: owners, mine: mine)
         let currentViewing = viewingThreads
         let allowedViewing = currentViewing.intersection(Set(listed.filter { !isWithShades($0) || !$0.isLiveTest }.map(\.id)))
-        let wanted = ownedIDs.union(activityIDs).union(allowedViewing)
+        let wanted = ownedIDs.union(activityIDs).union(allowedViewing).union(pendingConfirmations).union(confirmingReads)
         wantedThreads = wanted
         let onlyInActivity = listed
             .filter { !ownedIDs.contains($0.id) && activityIDs.contains($0.id) }
@@ -470,6 +526,93 @@ final class ChannelFeed {
                 self?.finishActivityRead(transcript, of: thread)
             }
         }
+    }
+
+    private var hasPendingSends: Bool {
+        !pendingConfirmations.isEmpty || sent.contains { !$0.message.threadID.isEmpty && $0.message.failure == nil }
+    }
+
+    private func isPendingSendEchoed(for threadID: String) -> Bool {
+        let pending = sent.filter { $0.message.threadID == threadID && $0.message.failure == nil && $0.message.speaker == .you }
+        guard !pending.isEmpty else { return true }
+        guard let exchanges = transcripts[threadID] else { return false }
+        var claimed: Set<String> = []
+        for item in pending {
+            guard let match = exchanges.first(where: {
+                !claimed.contains($0.id) && $0.asker == .you && $0.ask == item.message.text && $0.askedAt >= item.message.at.addingTimeInterval(-60)
+            }) else { return false }
+            claimed.insert(match.id)
+        }
+        return true
+    }
+
+    private func hasPendingSend(for threadID: String) -> Bool {
+        if pendingConfirmations.contains(threadID) { return true }
+        let pending = sent.filter { $0.message.threadID == threadID && $0.message.failure == nil && $0.message.speaker == .you }
+        guard !pending.isEmpty else { return false }
+        return !isPendingSendEchoed(for: threadID)
+    }
+
+    private func startConfirmRead(for threadID: String, updatedThread: AgentThread?) {
+        guard isOpen else { return }
+        if confirmingReads.contains(threadID) {
+            if let updatedThread { queuedConfirmThreads[threadID] = updatedThread }
+            return
+        }
+        confirmingReads.insert(threadID)
+        wantedThreads.insert(threadID)
+        let stampBefore = readStamps[threadID]
+        let readAt = updatedThread?.updatedAt
+        Task { [weak self, backend] in
+            let transcript = await backend.latestTranscript(threadID: threadID)
+            self?.finishConfirmRead(transcript, for: threadID, readAt: readAt, stampBefore: stampBefore)
+        }
+    }
+
+    private func finishConfirmRead(_ transcript: ThreadTranscript?, for threadID: String, readAt: Date?, stampBefore: Date?) {
+        confirmingReads.remove(threadID)
+        let queued = queuedConfirmThreads.removeValue(forKey: threadID)
+        if let queued {
+            _ = mergeThread(queued)
+        } else if !threads.contains(where: { $0.id == threadID }), let known = lastKnownThreads.first(where: { $0.id == threadID }) {
+            _ = mergeThread(known)
+        }
+        if let transcript {
+            if listedAt == nil { listedAt = now() }
+            let mergedExchanges = Self.mergeExchanges(existing: transcripts[threadID], latest: transcript.exchanges)
+            transcripts[threadID] = mergedExchanges
+            if !transcript.runs.isEmpty {
+                runs[threadID] = transcript.runs.suffix(ChannelBook.keptExchanges)
+            }
+            if let readAt, readAt != stampBefore {
+                readStamps[threadID] = readAt
+            }
+            if isPendingSendEchoed(for: threadID) {
+                pendingConfirmations.remove(threadID)
+            }
+            if isOpen { publish() }
+        }
+        if let queued, isOpen, hasPendingSend(for: threadID) {
+            startConfirmRead(for: threadID, updatedThread: queued)
+        }
+    }
+
+    private static func mergeExchanges(existing: [Exchange]?, latest: [Exchange]) -> [Exchange] {
+        let combined: [Exchange]
+        if let existing, !existing.isEmpty, let firstLatest = latest.first {
+            if let overlap = existing.firstIndex(where: { $0.id == firstLatest.id }) {
+                combined = Array(existing[..<overlap]) + latest
+            } else if latest.count < existing.count {
+                combined = Array(existing.prefix(1)) + latest
+            } else {
+                combined = latest
+            }
+        } else {
+            combined = latest
+        }
+        return combined.count > ChannelBook.keptExchanges
+            ? Array(combined.prefix(1) + combined.suffix(ChannelBook.keptExchanges - 1))
+            : combined
     }
 
     private func finishActivityRead(_ transcript: ThreadTranscript?, of thread: AgentThread) {

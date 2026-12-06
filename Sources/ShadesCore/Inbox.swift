@@ -649,10 +649,12 @@ public struct Inbox: Codable, Equatable, Sendable {
         appRelays = Self.newest(relays) { $0.ended }
     }
 
-    public mutating func clearAppRelay(for threadID: String) {
-        guard appRelays?[threadID] != nil else { return }
+    @discardableResult
+    public mutating func clearAppRelay(for threadID: String) -> Bool {
+        guard appRelays?[threadID] != nil else { return false }
         appRelays?[threadID] = nil
         if appRelays?.isEmpty == true { appRelays = nil }
+        return true
     }
 
     public func isAppWrite(to threadID: String, at date: Date) -> Bool {

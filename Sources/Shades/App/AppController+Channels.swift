@@ -113,6 +113,7 @@ extension AppController {
 
     func willTerminate() {
         stage.flushDrafts()
+        flushInbox()
         workspaceFileOpener.cleanup()
     }
 
@@ -122,7 +123,7 @@ extension AppController {
         waiting.notifications = settings.channelNotifications
         waiting.phone = settings.phone
         waiting.shadesWork = watch.rows(at: now()).filter { !hiddenThreads.contains($0.id) && owners.of($0) == nil }
-        for thread in latestThreads where !hiddenThreads.contains(thread.id) {
+        for thread in latestThreads where (!thread.pendingApprovals.isEmpty || thread.pendingQuestion != nil) && !hiddenThreads.contains(thread.id) {
             let owner = owners.of(thread)?.id
             for request in thread.pendingApprovals {
                 waiting.owners[request.id] = owner
@@ -312,16 +313,16 @@ extension AppController {
         channels.sent(message, in: channel, startsThread: { if case .newThread = target { true } else { false } }(), isReply: !threadID.isEmpty)
     }
 
-    private func recordShadesRoute(_ route: ShadesRoute) {
+    private func recordShadesRoute(_ route: ShadesRoute, refresh: Bool = true) {
         inbox.recordRoute(route)
         keepInbox()
-        channels.refresh()
+        if refresh { channels.refresh() }
     }
 
-    private func updateShadesRoute(_ id: String, _ change: (inout ShadesRoute) -> Void) {
+    private func updateShadesRoute(_ id: String, refresh: Bool = true, _ change: (inout ShadesRoute) -> Void) {
         inbox.updateRoute(id, at: now(), change)
         keepInbox()
-        channels.refresh()
+        if refresh { channels.refresh() }
     }
 
     private func send(_ words: String, to target: MessageTarget, shownIn channel: ChannelID?, alsoSent: Bool, echoID: String, snapshot: ScreenSnapshot?, files: [ChannelFile] = [], alternate: Bool = false) {
@@ -333,12 +334,12 @@ extension AppController {
         switch target {
         case .router where settings.lockdown != nil:
             let sentAt = now()
-            recordShadesRoute(ShadesRoute(id: echoID, asked: words, at: sentAt, kind: .routing, hasFiles: snapshot != nil ? true : nil))
+            recordShadesRoute(ShadesRoute(id: echoID, asked: words, at: sentAt, kind: .routing, hasFiles: snapshot != nil ? true : nil), refresh: channel == nil)
             echo()
             sendLockedDown(words, echoID: echoID, file: snapshot)
         case .router:
             let sentAt = now()
-            recordShadesRoute(ShadesRoute(id: echoID, asked: words, at: sentAt, kind: .routing, hasFiles: snapshot != nil ? true : nil))
+            recordShadesRoute(ShadesRoute(id: echoID, asked: words, at: sentAt, kind: .routing, hasFiles: snapshot != nil ? true : nil), refresh: channel == nil)
             echo()
             let previous = messagesTurn
             let asked = questionsAsked
@@ -355,12 +356,14 @@ extension AppController {
                 self?.channels.failed(echoID, because: CatWords.cantTakeFiles(kitten.name))
             })
         case .thread(let id, let title, let report):
-            dropPhonePush(threadID: id)
-            inbox.clearAppRelay(for: id)
-            keepInbox()
-            echo(threadID: id, title: title, isReply: true)
             let behavior = alternate ? settings.followUpBehavior.other : settings.followUpBehavior
-            guard let snapshot else { return reply(words, toThread: id, marking: report, echoID: echoID, behavior: behavior) }
+            guard let snapshot else {
+                echo(threadID: id, title: title, isReply: true)
+                return reply(words, toThread: id, marking: report, echoID: echoID, behavior: behavior)
+            }
+            dropPhonePush(threadID: id)
+            if inbox.clearAppRelay(for: id) { keepInbox() }
+            echo(threadID: id, title: title, isReply: true)
             guard let thread = latestThreads.first(where: { $0.id == id }) ?? channels.listed(id) else {
                 return channels.failed(echoID, because: CatWords.cantTakeFiles(title))
             }
@@ -431,8 +434,9 @@ extension AppController {
         clearExpiredClaudeLimit()
         let current = file == nil ? messagesQuick.thread(at: now()) : nil
         let owners = loadKittens()
+        let boardOwners = KittenBoard.Owners(owners)
         let sessions = rosterThreads(excluding: current) { [messagesThreads] thread in
-            messagesThreads[thread.id] != nil || KittenBoard.owner(of: thread, among: owners) != nil
+            messagesThreads[thread.id] != nil || boardOwners.of(thread) != nil
         }
         let briefs = await briefs(for: sessions)
         let kittens = owners.filter { !$0.planned }
@@ -483,8 +487,18 @@ extension AppController {
             return
         }
         talk = threadID
-        channels.started(echoID, in: threadID, alsoSent: true)
-        updateShadesRoute(echoID) { $0.talkThreadID = threadID }
+        inbox.updateRoute(echoID, at: now()) { $0.talkThreadID = threadID }
+        let publishesImmediately: Bool = {
+            switch reading.outcome {
+            case .answer(let text, _) where !text.isEmpty || reading.corrections.isEmpty:
+                return true
+            case .rewrite:
+                return true
+            default:
+                return false
+            }
+        }()
+        channels.started(echoID, in: threadID, alsoSent: true, refresh: !publishesImmediately)
         let corrected = reading.corrections.compactMap { kittens.indices.contains($0 - 1) ? kittens[$0 - 1] : nil }
         if corrected.count < reading.corrections.count { catSays(CatWords.lostTheCorrection) }
         var copies = corrected
@@ -547,7 +561,7 @@ extension AppController {
         case .answer(let text, _) where !text.isEmpty || reading.corrections.isEmpty, .rewrite(let text):
             let cleaned = Prompts.withoutBlocks(named: "screen|sessions|kittens", in: text)
             let answer = cleaned.isEmpty ? CatWords.noReply : cleaned
-            updateShadesRoute(echoID) {
+            updateShadesRoute(echoID, refresh: !channels.isOpen) {
                 $0.kind = .answered
                 $0.answer = answer
                 $0.note = nil
@@ -580,7 +594,7 @@ extension AppController {
                 break
             }
             let thread = sessions[session - 1]
-            let owner = KittenBoard.owner(of: thread, among: owners)
+            let owner = boardOwners.of(thread)
             if owner == nil { messagesThreads[thread.id] = messagesThreads[thread.id] ?? sentAt }
             let home = corrected.first { KittenBoard.isInFolder(thread.projectPath, of: $0) }
             let said = thread.status.isActive ? CatWords.passedOnToBusySession : CatWords.passedOnToSession

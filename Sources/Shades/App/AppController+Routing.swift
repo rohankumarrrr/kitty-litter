@@ -29,6 +29,7 @@ extension AppController {
     static let rosterSize = 10
     static let rosterWindow: TimeInterval = 24 * 60 * 60
     static let rosterWait: TimeInterval = 1.5
+    static let lookupCacheTTL: TimeInterval = 60
 
     func waitForThreadList() async {
         let deadline = Date().addingTimeInterval(threadListWait)
@@ -56,8 +57,14 @@ extension AppController {
     func rosterThreads(excluding current: String?, only isOffered: (AgentThread) -> Bool = { _ in true }) -> [AgentThread] {
         let at = now()
         return latestThreads
-            .filter { $0.id != current && !hiddenThreads.contains($0.id) && !watch.isQuick($0.id) && isUserFacing($0) && isOffered($0) }
-            .filter { $0.status.isActive || at.timeIntervalSince($0.updatedAt) < Self.rosterWindow }
+            .filter {
+                $0.id != current
+                    && ($0.status.isActive || at.timeIntervalSince($0.updatedAt) < Self.rosterWindow)
+                    && !hiddenThreads.contains($0.id)
+                    && !watch.isQuick($0.id)
+                    && isUserFacing($0)
+                    && isOffered($0)
+            }
             .sorted { a, b in
                 if a.status.isActive != b.status.isActive { return a.status.isActive }
                 return a.updatedAt > b.updatedAt
@@ -68,19 +75,43 @@ extension AppController {
 
     func briefs(for threads: [AgentThread]) async -> [SessionBrief] {
         let backend = self.backend
-        let ids = threads.filter { !isPrivate($0) }.map(\.id)
-        let reports = await firstOf(seconds: Self.rosterWait) { () -> [String: String] in
-            await withTaskGroup(of: (String, String?).self) { group in
-                for id in ids {
-                    group.addTask { (id, await backend.finalReport(threadID: id)) }
-                }
-                var found: [String: String] = [:]
-                for await (id, report) in group {
-                    if let report { found[id] = report }
-                }
-                return found
+        let readable = threads.filter { !isPrivate($0) }
+        var reports: [String: String] = [:]
+        var missing: [AgentThread] = []
+        for thread in readable {
+            if let cached = channels.freshReply(for: thread) {
+                if let cached { reports[thread.id] = cached }
+            } else if let cached = cachedBriefReports[thread.id], cached.updatedAt == thread.updatedAt {
+                if let report = cached.report { reports[thread.id] = report }
+            } else {
+                missing.append(thread)
             }
-        } ?? [:]
+        }
+        if !missing.isEmpty {
+            let missingIDs = missing.map(\.id)
+            let fetched = await firstOf(seconds: Self.rosterWait) { () -> [String: String?] in
+                await withTaskGroup(of: (String, String?).self) { group in
+                    for id in missingIDs {
+                        group.addTask { (id, await backend.finalReport(threadID: id)) }
+                    }
+                    var found: [String: String?] = [:]
+                    for await (id, report) in group {
+                        found.updateValue(report, forKey: id)
+                    }
+                    return found
+                }
+            } ?? [:]
+            for thread in missing {
+                if let entry = fetched[thread.id] {
+                    cachedBriefReports[thread.id] = (thread.updatedAt, entry)
+                    if let report = entry { reports[thread.id] = report }
+                }
+            }
+            if cachedBriefReports.count > 200 {
+                let keep = Set(threads.map(\.id))
+                cachedBriefReports = cachedBriefReports.filter { keep.contains($0.key) }
+            }
+        }
 
         let at = now()
         return threads.enumerated().map { index, thread in
@@ -142,16 +173,29 @@ extension AppController {
         renderBubble()
     }
 
+    func cachedProjectID(atPath path: String) async -> String? {
+        let key = FolderPath.standard(path)
+        let current = now()
+        if let cached = cachedProjectIDs[key], current.timeIntervalSince(cached.at) < Self.lookupCacheTTL {
+            return cached.id
+        }
+        guard let id = await backend.projectID(atPath: path) else { return nil }
+        cachedProjectIDs[key] = (id, now())
+        return id
+    }
+
     // Outside the repo: only Claude Code reads the router folder's settings, so another provider runs there only as Claude's fallback.
     func routerProjectID(for model: ModelChoice, usual: ModelChoice? = nil, at: Date? = nil) async throws -> String {
         guard model.isClaude || isFallbackFrontDoor(model, for: usual, at: at) else { throw FrontDoorProblem.notClaude }
         guard let folder = routerFolder() else { throw FrontDoorProblem.noFolder }
-        if let id = await backend.projectID(atPath: folder) { return id }
+        if let id = await cachedProjectID(atPath: folder) { return id }
         do {
-            return try await backend.addProject(atPath: folder, title: "Shades router")
+            let id = try await backend.addProject(atPath: folder, title: "Shades router")
+            cachedProjectIDs[FolderPath.standard(folder)] = (id, now())
+            return id
         } catch {
             // Outside the repo: T3 turns away a second project at the same folder, which another question may have just added.
-            if let id = await backend.projectID(atPath: folder) { return id }
+            if let id = await cachedProjectID(atPath: folder) { return id }
             throw error
         }
     }
@@ -231,53 +275,73 @@ extension AppController {
         var kittensFolder: String?
     }
 
+    private nonisolated static func serverFolder(for repository: String?, on server: ServerBackend) async throws -> String? {
+        guard let repository else { return nil }
+        return try await server.folder(forRepository: repository)
+    }
+
     func serverPlace(for kitten: Kitten, words: String, correction: Bool, screen: ScreenSnapshot? = nil) async -> Place {
-        guard let server, kitten.runsOn == .server, activeClaudeFallback == nil, screen == nil || settings.server?.sendsScreen == true,
-              let workedIn = await backend.repository(atPath: kitten.workspace)
-        else { return .thisMac }
-        let worksElsewhere = kitten.workspace != kitten.folder
-        let own = worksElsewhere ? await backend.repository(atPath: kitten.folder) : nil
-        if worksElsewhere, own == nil { return .thisMac }
-        let found = await firstOf(seconds: serverWait) { () -> Result<PlaceThere?, Error> in
-            do {
-                guard let projectID = try await server.projectID(forRepository: workedIn) else { return .success(nil) }
-                guard let own else { return .success(PlaceThere(projectID: projectID)) }
-                guard let folder = try await server.folder(forRepository: own) else { return .success(nil) }
-                return .success(PlaceThere(projectID: projectID, kittensFolder: folder))
-            } catch {
-                return .failure(error)
+        guard let server, kitten.runsOn == .server, activeClaudeFallback == nil, screen == nil || settings.server?.sendsScreen == true else {
+            return .thisMac
+        }
+        let cacheKey = "\(FolderPath.standard(kitten.workspace))\0\(FolderPath.standard(kitten.folder))"
+        let resolved: PlaceThere
+        if let cached = cachedServerPlaces[cacheKey], now().timeIntervalSince(cached.at) < Self.lookupCacheTTL {
+            resolved = PlaceThere(projectID: cached.projectID, kittensFolder: cached.kittensFolder)
+        } else {
+            let worksElsewhere = kitten.workspace != kitten.folder
+            let backend = self.backend
+            async let workedInLookup = backend.repository(atPath: kitten.workspace)
+            async let ownLookup: String? = worksElsewhere ? backend.repository(atPath: kitten.folder) : nil
+            let (workedIn, own) = await (workedInLookup, ownLookup)
+            guard let workedIn else { return .thisMac }
+            if worksElsewhere, own == nil { return .thisMac }
+            let found = await firstOf(seconds: serverWait) { () -> Result<PlaceThere?, Error> in
+                do {
+                    async let projectIDLookup = server.projectID(forRepository: workedIn)
+                    async let folderLookup = Self.serverFolder(for: own, on: server)
+                    let (projectID, folder) = try await (projectIDLookup, folderLookup)
+                    guard let projectID else { return .success(nil) }
+                    if own != nil, folder == nil { return .success(nil) }
+                    return .success(PlaceThere(projectID: projectID, kittensFolder: folder))
+                } catch {
+                    return .failure(error)
+                }
+            }
+            guard activeClaudeFallback == nil else { return .thisMac }
+            switch found {
+            case .success(let there?):
+                cachedServerPlaces[cacheKey] = (there.projectID, there.kittensFolder, now())
+                resolved = there
+            case .success(nil):
+                return .thisMac
+            case .failure, nil:
+                return .thisMacWithServerOutOfReach
             }
         }
         guard activeClaudeFallback == nil else { return .thisMac }
-        switch found {
-        case .success(let there?):
-            var kittenThere = kitten
-            if let folder = there.kittensFolder { kittenThere.folder = folder }
-            guard let screen else {
-                return .server(ServerPrompt(
-                    for: kittenThere,
-                    words: words,
-                    correction: correction,
-                    model: settings.frontierModel,
-                    runtimeMode: frontierMode(carrying: nil),
-                    projectID: there.projectID
-                ))
-            }
-            let withScreen = ServerPrompt(
+        var kittenThere = kitten
+        if let folder = resolved.kittensFolder { kittenThere.folder = folder }
+        guard let screen else {
+            return .server(ServerPrompt(
                 for: kittenThere,
                 words: words,
-                screen: screen,
                 correction: correction,
                 model: settings.frontierModel,
-                frontierMode: frontierMode(carrying: screen),
-                projectID: there.projectID
-            )
-            return withScreen.map(Place.server) ?? .thisMac
-        case .success(nil):
-            return .thisMac
-        case .failure, nil:
-            return .thisMacWithServerOutOfReach
+                runtimeMode: frontierMode(carrying: nil),
+                projectID: resolved.projectID
+            ))
         }
+        let withScreen = ServerPrompt(
+            for: kittenThere,
+            words: words,
+            screen: screen,
+            correction: correction,
+            model: settings.frontierModel,
+            frontierMode: frontierMode(carrying: screen),
+            projectID: resolved.projectID
+        )
+        return withScreen.map(Place.server) ?? .thisMac
     }
 
     func bringLevel(_ folder: String) async {
@@ -392,6 +456,7 @@ extension AppController {
                 for try await event in backend.forward(threadID: thread.id, text: text, attachments: attachments(for: shared), behavior: behavior) {
                     if case .started = event {
                         noted = noteSentToServer(words, in: thread.id, withScreen: snapshot != nil, correction: correction)
+                        channels.confirmSent(in: thread.id)
                         land(leavesOutFile ? .reachedWithoutFile(thread.id) : .reached(thread.id))
                         if missesScreen {
                             warning = sayPassedOn(CatWords.sentTo(thread), threadID: thread.id, missesScreen: true, asked: asked, followUp: true)

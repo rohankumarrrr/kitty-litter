@@ -23,6 +23,7 @@ struct AppDependencies {
     var inbox = Inbox(since: .distantPast)
     var lastRan = Date.distantPast
     var saveInbox: (Inbox) throws -> Void = { _ in }
+    var flushInbox: () -> Void = {}
     var claudeLimit = ClaudeUsageLimit()
     var saveClaudeLimit: (ClaudeUsageLimit) -> Void = { _ in }
     var claudeUsage: (@Sendable () async -> ClaudeUsage?)?

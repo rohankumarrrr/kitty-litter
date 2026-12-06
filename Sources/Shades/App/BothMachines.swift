@@ -322,6 +322,8 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
 
     func transcript(threadID: String) async -> ThreadTranscript? { await home(of: threadID).transcript(threadID: threadID) }
 
+    func latestTranscript(threadID: String) async -> ThreadTranscript? { await home(of: threadID).latestTranscript(threadID: threadID) }
+
     func origin(of threadID: String) async -> ThreadOrigin? {
         guard isOnServer(threadID) else { return await mac.origin(of: threadID) }
         guard var origin = await server.origin(of: threadID) else { return nil }

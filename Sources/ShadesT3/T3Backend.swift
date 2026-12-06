@@ -48,6 +48,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         }
 
         func snapshot() -> T3ThreadList { lock.withLock { list } }
+        func runtimeMode(of threadID: String) -> String? { lock.withLock { list.runtimeMode(of: threadID) } }
         func workspaceRoot(of threadID: String) -> String? { lock.withLock { list.workspaceRoot(of: threadID) } }
         func effortOptionID(for provider: String) -> String? { lock.withLock { list.effortOptionID(for: provider) } }
     }
@@ -62,6 +63,9 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
     private var scratchProjectID: String?
     private let catalog = CatalogCache()
     private var learnedEffortOptionIDs: [String: String] = [:]
+    private var knownRuntimeModes: [String: String] = [:]
+    private var recentLaunchTranscripts: [String: (transcript: ThreadTranscript, at: Date)] = [:]
+    private static let launchTranscriptTTL: TimeInterval = 15
 
     public static var defaultHome: URL { T3Auth.defaultHome }
     public static let openInT3: @Sendable (URL) async throws -> Void = { _ = try await NSWorkspace.shared.open($0, configuration: NSWorkspace.OpenConfiguration()) }
@@ -182,6 +186,20 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
             } catch {
                 if prompt.projectID == nil { lock.withLock { scratchProjectID = nil } }
                 throw error
+            }
+            let launchTranscript = T3Transcript.transcript(
+                in: result.projection.turnItems.compactMap(\.value),
+                runs: result.projection.runs.compactMap(\.value),
+                plans: result.projection.plans?.compactMap(\.value) ?? [],
+                sender: catalog.snapshot().listedThreadID(of:)
+            )
+            lock.withLock {
+                knownRuntimeModes[threadID] = prompt.runtimeMode.rawValue
+                if !launchTranscript.exchanges.isEmpty {
+                    let now = Date()
+                    recentLaunchTranscripts = recentLaunchTranscripts.filter { now.timeIntervalSince($0.value.at) < Self.launchTranscriptTTL }
+                    recentLaunchTranscripts[threadID] = (launchTranscript, now)
+                }
             }
             continuation.yield(.started(threadID: threadID))
 
@@ -373,7 +391,9 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
             return mode != .fullAccess
         }
         guard mode.held(on: thread.modelSelection?.instanceId ?? "") == mode else { return false }
-        return try await isTaken(T3Wire.SetRuntimeMode(commandId: Self.newID(), threadId: threadID, runtimeMode: mode.rawValue))
+        let taken = try await isTaken(T3Wire.SetRuntimeMode(commandId: Self.newID(), threadId: threadID, runtimeMode: mode.rawValue))
+        if taken { lock.withLock { knownRuntimeModes[threadID] = mode.rawValue } }
+        return taken
     }
 
     // Outside the repo: T3 can end a turn that's going when its thread changes provider or mode.
@@ -621,6 +641,28 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
     public func transcript(threadID: String) async -> ThreadTranscript? {
         if !catalog.isLoaded { _ = await allThreads() }
         guard let projection = await wholeThread(threadID) else { return nil }
+        let known = catalog.snapshot()
+        return T3Transcript.transcript(
+            in: projection.turnItems.compactMap(\.value),
+            runs: projection.runs.compactMap(\.value),
+            plans: projection.plans?.compactMap(\.value) ?? [],
+            sender: known.listedThreadID(of:)
+        )
+    }
+
+    public func latestTranscript(threadID: String) async -> ThreadTranscript? {
+        let cached: ThreadTranscript? = lock.withLock {
+            guard let entry = recentLaunchTranscripts.removeValue(forKey: threadID),
+                  Date().timeIntervalSince(entry.at) < Self.launchTranscriptTTL
+            else { return nil }
+            return entry.transcript
+        }
+        if let cached { return cached }
+        guard (try? await socket.connect()) != nil else { return nil }
+        guard let projection: T3Wire.Projection = try? await socket.call(
+            T3Wire.Method.getThreadProjection,
+            T3Wire.GetThreadProjection(threadId: threadID)
+        ) else { return nil }
         let known = catalog.snapshot()
         return T3Transcript.transcript(
             in: projection.turnItems.compactMap(\.value),
@@ -928,17 +970,19 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
 
     // Outside the repo: setting a thread's runtime mode can end its provider session in T3, and the next turn pays to start one.
     private func setRuntimeMode(_ mode: RuntimeMode, on threadID: String) async throws {
-        var current = await hub.runtimeMode(of: threadID)
+        var current = await hub.runtimeMode(of: threadID) ?? catalog.runtimeMode(of: threadID) ?? lock.withLock { knownRuntimeModes[threadID] }
         if current == nil {
             let projection: T3Wire.Projection = try await socket.call(
                 T3Wire.Method.getThreadProjection,
                 T3Wire.GetThreadProjection(threadId: threadID)
             )
             current = projection.thread.runtimeMode
+            if let current { lock.withLock { knownRuntimeModes[threadID] = current } }
         }
         guard current != mode.rawValue else { return }
         let change = T3Wire.SetRuntimeMode(commandId: Self.newID(), threadId: threadID, runtimeMode: mode.rawValue)
         let _: T3Wire.DispatchResult = try await socket.call(T3Wire.Method.dispatchCommand, change)
+        lock.withLock { knownRuntimeModes[threadID] = mode.rawValue }
     }
 
     private func projectID(for prompt: AgentPrompt) async throws -> String {

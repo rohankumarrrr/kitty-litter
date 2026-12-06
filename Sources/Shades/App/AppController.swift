@@ -31,6 +31,7 @@ final class AppController {
     let reportHealth: ([HealthFinding], String?) -> Void
     let kittensCheckSummary: () -> Data?
     let saveInbox: (Inbox) throws -> Void
+    let flushInbox: () -> Void
     let lastRan: Date
     let saveClaudeLimit: (ClaudeUsageLimit) -> Void
     let readClaudeUsage: @Sendable () async -> ClaudeUsage?
@@ -151,6 +152,9 @@ final class AppController {
     var inboxSaveFailed = false
     var knownRouterFolder: String?
     var inRouterFolderByPath: [String: Bool] = [:]
+    var cachedProjectIDs: [String: (id: String, at: Date)] = [:]
+    var cachedServerPlaces: [String: (projectID: String, kittensFolder: String?, at: Date)] = [:]
+    var cachedBriefReports: [String: (updatedAt: Date, report: String?)] = [:]
     var takenShortcuts: [String] = []
     var answeredQuestions: Set<String> = []
     var messagesTurn: Task<Void, Never>?
@@ -284,6 +288,7 @@ final class AppController {
         inbox = dependencies.inbox
         away = dependencies.inbox.away
         saveInbox = dependencies.saveInbox
+        flushInbox = dependencies.flushInbox
         lastRan = dependencies.lastRan
         claudeLimit = dependencies.claudeLimit
         saveClaudeLimit = dependencies.saveClaudeLimit
@@ -544,7 +549,9 @@ final class AppController {
         let textChanged = updated.textSize != settings.textSize || updated.messagesFont != settings.messagesFont
         let openChanged = updated.openInMessages != settings.openInMessages
         let notifyChanged = updated.notifyFinished != settings.notifyFinished || updated.channelNotifications != settings.channelNotifications
+        let serverChanged = updated.server != settings.server
         settings = updated
+        if serverChanged { cachedServerPlaces.removeAll() }
         saveSettings(updated)
         updateVocabulary(watch.threads)
         if keysChanged {

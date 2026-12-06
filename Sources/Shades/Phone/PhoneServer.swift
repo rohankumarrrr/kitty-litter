@@ -444,7 +444,7 @@ final class PhoneStream {
         guard gzip != nil else { return }
         nudge?.cancel()
         nudge = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            try? await Task.sleep(nanoseconds: 25_000_000)
             guard !Task.isCancelled else { return }
             self?.ping()
         }
