@@ -1,6 +1,6 @@
 enum PageSheets {
     static let style = """
-        html:has(dialog[open]) { overflow: hidden; }
+        html:has(dialog[open]), body:has(dialog[open]) #scroll { overflow: hidden; }
         /* Outside the repo: a closed dialog is hidden only by the browser's own rule, which a display set here would override. */
         .sheet[open] { position: fixed; inset: auto 0 0; margin: 0; width: auto; max-width: none; display: flex; flex-direction: column;
           max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 12px);

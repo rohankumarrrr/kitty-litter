@@ -1023,8 +1023,21 @@ extension PhoneTests {
 }
 
 extension PhoneTests {
-    func testTheHeaderStaysAtTheTopOfWhatYouSeeKeyboardOrNot() {
-        XCTAssertTrue(PhonePage.style.contains("#top { position: fixed; top: var(--above, 0px);"))
+    func testTheHeaderAndComposerStayLockedToTheVisualViewportWithoutFixedComposer() throws {
+        let rules = try Self.ruleBodies()
+        XCTAssertEqual(rules["html"]?.contains("overflow: hidden"), true)
+        XCTAssertEqual(rules["body"]?.contains("overflow: hidden"), true)
+        XCTAssertEqual(rules["#app"]?.contains("position: fixed"), true)
+        XCTAssertEqual(rules["#app"]?.contains("top: var(--app-top, 0px)"), true)
+        XCTAssertEqual(rules["#app"]?.contains("height: var(--app-h, 100dvh)"), true)
+        XCTAssertEqual(rules["#scroll"]?.contains("overflow-y: auto"), true)
+        XCTAssertEqual(rules["#scroll"]?.contains("overscroll-behavior-y: contain"), true)
+        XCTAssertEqual(rules["#top"]?.contains("position: absolute; top: 0;"), true)
+        XCTAssertEqual(rules["#box"]?.contains("position: fixed"), false, "a fixed composer detaches the iOS caret and drifts on scroll")
+        XCTAssertEqual(rules["#box"]?.contains("flex: none"), true)
+        XCTAssertFalse(PhonePage.script.contains("window.scrollBy("), "scroll the internal #scroll container instead of window")
+        let windowScrollCalls = PhonePage.script.components(separatedBy: "window.scrollTo(").dropFirst()
+        XCTAssertTrue(windowScrollCalls.allSatisfy { $0.hasPrefix("0, 0)") }, "only resetting window.scrollTo(0, 0) is allowed")
     }
 
     func testASheetFloatsOverADimmedPageWithRoundCorners() throws {

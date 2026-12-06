@@ -8,6 +8,28 @@ enum PageScroll {
         let dragEnd = 0;
         let wheelAt = 0;
 
+        const scroller = () => $('scroll');
+        const scrollYPos = () => scroller().scrollTop;
+        const scrollViewHeight = () => scroller().clientHeight || window.innerHeight;
+        const scrollContentHeight = () => scroller().scrollHeight;
+
+        function scrollToY(y, smooth = false) {
+          const box = scroller();
+          const top = Math.max(0, y);
+          if (smooth && !still() && typeof box.scrollTo === 'function') box.scrollTo({ top, behavior: 'smooth' });
+          else box.scrollTop = top;
+        }
+
+        function scrollByY(delta) {
+          const box = scroller();
+          box.scrollTop = Math.max(0, box.scrollTop + delta);
+        }
+
+        function scrollToBottom() {
+          const box = scroller();
+          box.scrollTop = box.scrollHeight;
+        }
+
         function seen() {
           if (view && conversation(key) && key !== 'shades' && $('search').hidden && document.visibilityState === 'visible' && keptUnread !== key) act({ act: 'seen', key }, true);
         }
@@ -19,16 +41,19 @@ enum PageScroll {
         }
 
         function foot() {
-          const bottom = window.innerHeight + window.scrollY >= document.body.scrollHeight - NEAR_BOTTOM;
+          const y = scrollYPos();
+          const bottom = scrollViewHeight() + y >= scrollContentHeight() - NEAR_BOTTOM;
           if (selecting()) atFoot = false;
-          else if (bottom || window.scrollY < footY) atFoot = bottom && conversation(key);
-          footY = window.scrollY;
+          else if (bottom || y < footY) atFoot = bottom && conversation(key);
+          footY = y;
         }
 
         function maybeOlder(prevY) {
           if (!conversation(key) || key === 'shades' || !$('search').hidden) return;
-          if (window.scrollY >= prevY || document.body.scrollHeight <= window.innerHeight) return;
-          if (window.scrollY > window.innerHeight / 2) return;
+          const y = scrollYPos();
+          const height = scrollViewHeight();
+          if (y >= prevY || scrollContentHeight() <= height) return;
+          if (y > height / 2) return;
           const older = olderButton && olderButton.parentNode === $('rows') ? olderButton : null;
           if (!older || older.disabled || olderAsked === view) return;
           olderAsked = view;
@@ -40,7 +65,7 @@ enum PageScroll {
         }
 
         function settle() {
-          if (atFoot && !jumped && $('search').hidden) window.scrollTo(0, document.body.scrollHeight);
+          if (atFoot && !jumped && $('search').hidden) scrollToBottom();
         }
 
         function away(on) {
@@ -48,13 +73,13 @@ enum PageScroll {
         }
 
         function clampedY() {
-          const maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-          return Math.min(maxY, Math.max(0, window.scrollY));
+          const maxY = Math.max(0, scrollContentHeight() - scrollViewHeight());
+          return Math.min(maxY, Math.max(0, scrollYPos()));
         }
 
         function trackHeader() {
-          const rawY = window.scrollY;
-          const maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+          const rawY = scrollYPos();
+          const maxY = Math.max(0, scrollContentHeight() - scrollViewHeight());
           if (rawY <= NEAR_TOP) { away(false); dragY = Math.max(0, rawY); return; }
           if (rawY >= maxY) { dragY = maxY; return; }
           const y = rawY;
@@ -67,48 +92,67 @@ enum PageScroll {
           else if (delta <= -TURN) { away(false); dragY = y; }
         }
 
-        // Outside the repo: with the keyboard up, Safari on iPhone slides the visual viewport down the page instead of making the page shorter.
-        let lastAbove = '';
-        let lastBelow = '';
-        function followKeyboard() {
+        // Outside the repo: with the keyboard up, Safari on iPhone shrinks visualViewport instead of the layout viewport and may pan offsetTop.
+        let lastAppTop = '';
+        let lastAppBottom = '';
+        let lastAppH = '';
+        function syncViewport() {
           const seen = window.visualViewport;
           if (!seen) return;
           const zoomed = seen.scale > 1.01;
-          const shift = Math.max(0, document.documentElement.clientHeight - seen.height);
-          const keyboard = !zoomed && shift > 100;
+          const layoutH = document.documentElement.clientHeight || window.innerHeight;
+          const shift = Math.max(0, layoutH - seen.height);
+          const focused = Boolean(document.activeElement && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName));
+          const keyboard = !zoomed && (shift > 100 || (focused && shift > 24));
+          const keepFoot = atFoot && !jumped && $('search').hidden;
           document.documentElement.classList.toggle('keyboard', keyboard);
-          let above = 0;
-          let below = 0;
+          let appTop = 0;
+          let appBottom = 0;
+          let nextAppH = '';
           if (keyboard) {
-            const maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-            const overscroll = Math.max(0, window.scrollY - maxY);
-            const offset = Math.max(0, seen.offsetTop - overscroll);
-            above = Math.min(shift, Math.round(offset));
-            below = Math.max(0, Math.round(shift - above));
+            if (window.scrollY !== 0) window.scrollTo(0, 0);
+            appTop = Math.min(shift, Math.max(0, Math.round(seen.offsetTop)));
+            const appHeight = Math.max(0, Math.round(seen.height));
+            appBottom = Math.max(0, Math.round(layoutH - appTop - appHeight));
+            nextAppH = appHeight + 'px';
+          } else if (window.scrollY !== 0) {
+            window.scrollTo(0, 0);
           }
-          const nextAbove = above + 'px';
-          const nextBelow = below + 'px';
-          if (nextAbove !== lastAbove) {
-            lastAbove = nextAbove;
-            document.documentElement.style.setProperty('--above', nextAbove);
+          const nextAppTop = appTop + 'px';
+          const nextAppBottom = appBottom + 'px';
+          const heightChanged = nextAppH !== lastAppH;
+          if (nextAppTop !== lastAppTop) {
+            lastAppTop = nextAppTop;
+            document.documentElement.style.setProperty('--app-top', nextAppTop);
           }
-          if (nextBelow !== lastBelow) {
-            lastBelow = nextBelow;
-            document.documentElement.style.setProperty('--below', nextBelow);
+          if (nextAppBottom !== lastAppBottom) {
+            lastAppBottom = nextAppBottom;
+            document.documentElement.style.setProperty('--app-bottom', nextAppBottom);
+          }
+          if (heightChanged) {
+            lastAppH = nextAppH;
+            if (nextAppH) document.documentElement.style.setProperty('--app-h', nextAppH);
+            else document.documentElement.style.removeProperty('--app-h');
+          }
+          if (keyboard && heightChanged && keepFoot) {
+            scrollToBottom();
+            foot();
           }
         }
         if (window.visualViewport) {
-          visualViewport.addEventListener('resize', followKeyboard);
-          visualViewport.addEventListener('scroll', followKeyboard);
+          visualViewport.addEventListener('resize', syncViewport);
+          visualViewport.addEventListener('scroll', syncViewport);
         }
-        window.addEventListener('touchstart', () => { dragging = true; dragY = clampedY(); }, { passive: true });
+        window.addEventListener('focusin', syncViewport);
+        window.addEventListener('focusout', syncViewport);
+        scroller().addEventListener('touchstart', () => { dragging = true; dragY = clampedY(); }, { passive: true });
         window.addEventListener('touchend', () => { dragging = false; dragEnd = Date.now(); }, { passive: true });
         window.addEventListener('touchcancel', () => { dragging = false; dragEnd = Date.now(); }, { passive: true });
-        window.addEventListener('wheel', () => { wheelAt = Date.now(); if (dragY === null) dragY = clampedY(); }, { passive: true });
+        scroller().addEventListener('wheel', () => { wheelAt = Date.now(); if (dragY === null) dragY = clampedY(); }, { passive: true });
         $('top').addEventListener('focusin', () => away(false));
-        window.addEventListener('scroll', () => {
+        scroller().addEventListener('scroll', () => {
           const prevY = footY;
-          if (window.innerHeight + window.scrollY >= document.body.scrollHeight - 2) jumped = false;
+          if (scrollViewHeight() + scrollYPos() >= scrollContentHeight() - 2) jumped = false;
           foot();
           maybeOlder(prevY);
           showJump();
@@ -119,7 +163,7 @@ enum PageScroll {
           if (!line) return;
           jumped = true;
           away(false);
-          window.scrollBy(0, line.getBoundingClientRect().top - $('top').getBoundingClientRect().bottom - 8);
+          scrollByY(line.getBoundingClientRect().top - $('top').getBoundingClientRect().bottom - 8);
         };
         """#
 }

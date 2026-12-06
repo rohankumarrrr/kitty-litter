@@ -148,6 +148,7 @@ enum PhoneScriptWorld {
               this.files = [];
               this.scrollTop = 0;
               this.scrollHeight = 0;
+              this.clientHeight = 0;
               this.tabIndex = -1;
               this.textWrites = 0;
               this.ownValue = '';
@@ -235,6 +236,10 @@ enum PhoneScriptWorld {
             }
             getBoundingClientRect() { return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0, x: 0, y: 0 }; }
             getClientRects() { return []; }
+            scrollTo(x, y) {
+              const top = typeof x === 'object' && x ? x.top : y;
+              this.scrollTop = Math.max(0, Number(top) || 0);
+            }
             scrollIntoView() { native.scrolledTo(this.dataset.id || this.id || ''); }
             focus() { document.activeElement = this; }
             blur() { if (document.activeElement === this) document.activeElement = document.body; }
@@ -363,6 +368,8 @@ enum PhoneScriptWorld {
             }
             document.documentElement = root;
             root.clientHeight = 844;
+            const scroll = root.getElementById('scroll');
+            if (scroll) scroll.clientHeight = 844;
             document.activeElement = document.body;
           };
 

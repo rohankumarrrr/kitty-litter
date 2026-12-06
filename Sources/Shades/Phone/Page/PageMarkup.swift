@@ -17,6 +17,7 @@ enum PageMarkup {
         <script src="/app.js" defer></script>
         </head>
         <body>
+        <div id="app">
         <header id="top" class="tab" hidden>
           <nav id="bar">
             <button id="back" class="icon" type="button" aria-label="Back" hidden><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4l-8 8 8 8"/></svg></button>
@@ -36,6 +37,8 @@ enum PageMarkup {
           <button id="jumpnew" type="button" hidden></button>
           <div id="banner" role="status"></div>
         </header>
+        <div id="scroll">
+        <div id="stage">
         <div id="usage" role="status" hidden></div>
         <div id="intro" hidden>
           <span id="introcat" class="tile large" hidden></span>
@@ -58,6 +61,8 @@ enum PageMarkup {
         </div>
         <main id="rows" class="list"></main>
         <main id="found" class="list" hidden></main>
+        </div>
+        </div>
         <nav id="tabs" aria-label="Sections" hidden>
           <button type="button" data-tab="home" aria-label="Kittens"><svg class="symbol outline" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9V4l4 3h6l4-3v5a7 7 0 0 1-14 0z"/><circle class="fill" cx="9.5" cy="11.5" r="1"/><circle class="fill" cx="14.5" cy="11.5" r="1"/></svg><svg class="symbol solid" viewBox="0 0 24 24" aria-hidden="true"><path class="fill" d="M5 4l4 3h6l4-3v5a7 7 0 0 1-14 0V4z"/></svg></button>
           <button type="button" data-tab="threads" aria-label="Threads"><svg class="symbol outline" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h11a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H9l-4 3v-3H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><path d="M19 9h1a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-1v3l-4-3h-4a1 1 0 0 1-1-1v-1"/></svg><svg class="symbol solid" viewBox="0 0 24 24" aria-hidden="true"><path class="fill" d="M4 3h11a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H9.3l-3.8 2.85A.75.75 0 0 1 4.25 16.25V14H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm15 6h1a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-.25v2.25a.75.75 0 0 1-1.2.6L14.7 18H11a2 2 0 0 1-2-2v-.5h6a3.5 3.5 0 0 0 3.5-3.5V9z"/></svg></button>
@@ -93,6 +98,17 @@ enum PageMarkup {
           <input id="pickcamera" type="file" accept="image/*,video/*" capture hidden>
           <input id="pickfiles" type="file" multiple hidden>
         </form>
+        <section id="pair" hidden>
+          <img class="pairicon" src="/icon.png" alt="">
+          <h1>Pair this phone</h1>
+          <p id="pairhow">Turn on The Kitty Litter on my phone in Settings on your Mac, and it shows a code. Scan it with your camera, or type it here.</p>
+          <form id="pairform">
+            <input id="code" autocomplete="one-time-code" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="ABCD-EFGH" aria-label="Code">
+            <button type="submit" class="go">Pair</button>
+          </form>
+          <p id="pairnote" role="status"></p>
+        </section>
+        </div>
         <dialog id="attachsheet" class="sheet" aria-label="Attach">
           <div class="grab" aria-hidden="true"></div>
           <div class="sheet-body">
@@ -128,16 +144,6 @@ enum PageMarkup {
           <div class="grab" aria-hidden="true"></div>
           <div id="marks"></div>
         </dialog>
-        <section id="pair" hidden>
-          <img class="pairicon" src="/icon.png" alt="">
-          <h1>Pair this phone</h1>
-          <p id="pairhow">Turn on The Kitty Litter on my phone in Settings on your Mac, and it shows a code. Scan it with your camera, or type it here.</p>
-          <form id="pairform">
-            <input id="code" autocomplete="one-time-code" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="ABCD-EFGH" aria-label="Code">
-            <button type="submit" class="go">Pair</button>
-          </form>
-          <p id="pairnote" role="status"></p>
-        </section>
         </body>
         </html>
         """

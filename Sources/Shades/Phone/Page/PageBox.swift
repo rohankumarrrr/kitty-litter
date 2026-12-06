@@ -11,8 +11,8 @@ enum PageBox {
         """
 
     static let style = """
-        #box { position: fixed; left: 0; right: 0; bottom: var(--below, 0px); z-index: 25; background: var(--page);
-          padding: 4px calc(env(safe-area-inset-right, 0px) + 12px) calc(max(var(--foot) - var(--below, 0px), 0px) + 8px) calc(env(safe-area-inset-left, 0px) + 12px); }
+        #box { position: relative; flex: none; z-index: 25; background: var(--page);
+          padding: 4px calc(env(safe-area-inset-right, 0px) + 12px) calc(var(--foot) + 8px) calc(env(safe-area-inset-left, 0px) + 12px); }
         .composer { display: grid; gap: 4px; padding: 8px; border-radius: 24px; background: var(--raised); border: 1px solid var(--border);
           transition: border-color var(--time-press) var(--ease), box-shadow var(--time-press) var(--ease); }
         .composer:focus-within { border-color: var(--violet); }
@@ -103,7 +103,7 @@ enum PageBox {
           lastBoxH = height;
           document.documentElement.style.setProperty('--box-h', height + 'px');
           if (grow && prev > 0 && height > prev && atFoot && !jumped && $('search').hidden) {
-            window.scrollBy(0, height - prev);
+            scrollByY(height - prev);
           }
         }
         if (typeof ResizeObserver === 'function') {
@@ -164,7 +164,7 @@ enum PageBox {
           away(false);
           if (done.open) return go(done.open, 'push', true);
           jumped = false;
-          window.scrollTo(0, document.body.scrollHeight);
+          scrollToBottom();
           foot();
         };
 

@@ -347,7 +347,7 @@ final class Wave3MobilePerfBenchTests: XCTestCase {
             (() => {
                 const times = [];
                 const shown = view;
-                keepView(key, { view: shown, y: window.scrollY, drawn, dividers, you: shown.you });
+                keepView(key, { view: shown, y: $('scroll').scrollTop, drawn, dividers, you: shown.you });
                 for (let round = 0; round < 5; round++) {
                     blank(\(DemoPhone.quoted(steveKey)), key, false);
                     document.body.offsetHeight;
@@ -363,12 +363,12 @@ final class Wave3MobilePerfBenchTests: XCTestCase {
             """)
         print("BENCH phone_wk_switch_cached_300rows \(switchSummary)")
 
-        let height = Double(await phone.run("document.scrollingElement.scrollHeight - innerHeight")) ?? 0
+        let height = Double(await phone.run("$('scroll').scrollHeight - $('scroll').clientHeight")) ?? 0
         let step = max(DemoPhone.size.height * 0.8, height / 30)
         var paints: [Double] = []
         var top = 0.0
         while top <= height, paints.count < 30 {
-            _ = await phone.run("document.scrollingElement.scrollTop = \(top)")
+            _ = await phone.run("$('scroll').scrollTop = \(top)")
             let start = DispatchTime.now().uptimeNanoseconds
             _ = try? await phone.view.takeSnapshot(configuration: nil)
             paints.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)

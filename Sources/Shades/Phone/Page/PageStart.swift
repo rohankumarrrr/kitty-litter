@@ -14,9 +14,18 @@ enum PageStart {
           :root { font: -apple-system-body; line-height: 1.35; }
         }
         * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-        html { background: var(--page); color: var(--body); scroll-padding-top: calc(env(safe-area-inset-top, 0px) + var(--bar) + 16px); }
+        html { background: var(--page); color: var(--body); height: 100%; overflow: hidden; overscroll-behavior: none; }
         html.keyboard { --foot: 0px; }
-        body { margin: 0; min-height: 100dvh; display: flex; flex-direction: column; font-size: var(--size, 100%); }
+        body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; font-size: var(--size, 100%); }
+        #app { position: fixed; left: 0; right: 0; top: var(--app-top, 0px); height: var(--app-h, 100dvh);
+          display: flex; flex-direction: column; overflow: hidden; background: var(--page); }
+        #scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch;
+          overscroll-behavior-y: contain; scrollbar-width: none; display: flex; flex-direction: column;
+          scroll-padding-top: calc(env(safe-area-inset-top, 0px) + var(--bar) + 16px); }
+        #scroll::-webkit-scrollbar { display: none; }
+        #stage { display: flex; flex-direction: column; min-height: 100%; }
+        /* Outside the repo: iOS Safari ignores overscroll-behavior-y: contain unless the scroll container overflows by at least 1px. */
+        html.keyboard #stage { min-height: calc(100% + 1px); }
         button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; min-width: 44px; min-height: 44px; }
         button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible, [role="link"]:focus-visible { outline: 2px solid var(--violet); outline-offset: 2px; }
         button, #bar, #tabs { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
@@ -27,8 +36,7 @@ enum PageStart {
         .symbolic { display: inline-grid; place-items: center; color: var(--lilac); border-radius: 999px; }
         .symbolic:active { background: var(--control); }
         @media (min-width: 700px) {
-          body { max-width: 640px; margin: 0 auto; }
-          #top, #box { max-width: 640px; margin-inline: auto; }
+          #app { max-width: 640px; margin-inline: auto; }
         }
         @media (prefers-reduced-motion: reduce) {
           :root { --time-press: 0ms; --time-bar: 0ms; --time-page: 0ms; }
