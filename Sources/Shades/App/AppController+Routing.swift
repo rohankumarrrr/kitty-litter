@@ -37,10 +37,26 @@ extension AppController {
         }
     }
 
+    func hasYourWords(_ thread: AgentThread) -> Bool {
+        guard let words = thread.lastWordsFromYouAt else { return false }
+        return !inbox.isAppWrite(to: thread.id, at: words)
+    }
+
+    func isUserFacing(_ thread: AgentThread) -> Bool {
+        guard !thread.isDelegated else { return false }
+        guard thread.startedByAgent else { return true }
+        return isForYou(thread.id)
+            || messagesThreads[thread.id] != nil
+            || catsWork[thread.id] != nil
+            || hasYourWords(thread)
+            || KittenBoard.needsYou(thread)
+            || inbox.needsYou(thread.id)
+    }
+
     func rosterThreads(excluding current: String?, only isOffered: (AgentThread) -> Bool = { _ in true }) -> [AgentThread] {
         let at = now()
         return latestThreads
-            .filter { $0.id != current && !hiddenThreads.contains($0.id) && !watch.isQuick($0.id) && isOffered($0) }
+            .filter { $0.id != current && !hiddenThreads.contains($0.id) && !watch.isQuick($0.id) && isUserFacing($0) && isOffered($0) }
             .filter { $0.status.isActive || at.timeIntervalSince($0.updatedAt) < Self.rosterWindow }
             .sorted { a, b in
                 if a.status.isActive != b.status.isActive { return a.status.isActive }

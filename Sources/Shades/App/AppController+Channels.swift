@@ -356,6 +356,8 @@ extension AppController {
             })
         case .thread(let id, let title, let report):
             dropPhonePush(threadID: id)
+            inbox.clearAppRelay(for: id)
+            keepInbox()
             echo(threadID: id, title: title, isReply: true)
             let behavior = alternate ? settings.followUpBehavior.other : settings.followUpBehavior
             guard let snapshot else { return reply(words, toThread: id, marking: report, echoID: echoID, behavior: behavior) }

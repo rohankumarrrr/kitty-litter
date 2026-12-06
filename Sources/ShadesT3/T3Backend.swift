@@ -179,10 +179,11 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         let message = T3Wire.DispatchMessage(
             commandId: Self.newID(),
             threadId: threadID,
-            messageId: Self.newID(),
+            messageId: T3Wire.relayID(),
             text: text,
             attachments: [],
-            modelSelection: nil
+            modelSelection: nil,
+            createdBy: "agent"
         )
         let _: T3Wire.DispatchResult = try await socket.call(T3Wire.Method.dispatchCommand, message)
     }

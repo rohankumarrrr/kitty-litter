@@ -303,16 +303,34 @@ extension AppController {
 
     private func tell(_ listener: String, about thread: AgentThread, report: String?) async -> Date? {
         if thread.isDelegated { return now() }
-        if let started = thread.lastRunStartedAt, let said = await backend.exchanges(threadID: listener),
-           let heard = said.last(where: { $0.asker == .agent(threadID: thread.id) && $0.askedAt >= started }) {
-            return heard.askedAt
+        let existing = latestThreads.first { $0.id == listener }
+        var listenerSaid: [Exchange]?
+        if let started = thread.lastRunStartedAt, let said = await backend.exchanges(threadID: listener) {
+            listenerSaid = said
+            if let heard = said.last(where: { $0.asker == .agent(threadID: thread.id) && $0.askedAt >= started }) {
+                return heard.askedAt
+            }
         }
         guard relayLimit.allows(thread.id, listener, at: now()) else { return nil }
+        let alreadyHadYourWords: Bool
+        if existing.map(hasYourWords) == true {
+            alreadyHadYourWords = true
+        } else if existing?.lastWordsFromYouAt != nil {
+            let said = if let listenerSaid { listenerSaid } else { await backend.exchanges(threadID: listener) ?? [] }
+            alreadyHadYourWords = said.contains { $0.asker == .you && !$0.isTheKittyLittersOwnNote }
+        } else {
+            alreadyHadYourWords = false
+        }
         let toldAt = now()
         inbox.appWillWrite(to: listener, at: toldAt)
         do {
             try await backend.deliver(threadID: listener, text: Prompts.launchedReport(readable(report), of: thread))
-            relayLimit.record(thread.id, listener, at: now())
+            let finishedAt = now()
+            if !alreadyHadYourWords {
+                inbox.noteAppRelay(to: listener, started: toldAt, ended: finishedAt)
+                keepInbox()
+            }
+            relayLimit.record(thread.id, listener, at: finishedAt)
             return toldAt
         } catch {
             inbox.appDidntWrite(to: listener, at: toldAt)

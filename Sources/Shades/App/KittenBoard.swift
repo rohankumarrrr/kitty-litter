@@ -57,27 +57,49 @@ enum KittenBoard {
     }
 
     final class Owners {
+        private struct FolderMatch {
+            var ownFolder: Kitten?
+            var project: Kitten?
+        }
+
         private let kittens: [Kitten]
         private let prefixes: [String]
-        private let folders: [[String]]
+        private let ownFolders: [String]
+        private let projects: [String]
         private let standard: (String) -> String
-        private var byFolder: [String: Kitten?] = [:]
+        private var byFolder: [String: FolderMatch] = [:]
 
         init(_ kittens: [Kitten], standard: @escaping (String) -> String = FolderPath.standard) {
             self.kittens = kittens
             self.standard = standard
             prefixes = kittens.map { "\($0.name):" }
-            folders = kittens.map { [$0.folder, $0.project].map(standard) }
+            ownFolders = kittens.map { $0.folder.isEmpty ? "" : standard($0.folder) }
+            projects = zip(kittens, ownFolders).map { kitten, own in
+                if kitten.project.isEmpty { return "" }
+                return kitten.project == kitten.folder ? own : standard(kitten.project)
+            }
         }
 
         func of(_ thread: AgentThread) -> Kitten? {
-            if let named = prefixes.firstIndex(where: thread.title.hasPrefix) { return kittens[named] }
-            guard let folder = thread.projectPath else { return nil }
+            of(title: thread.title, projectPath: thread.projectPath)
+        }
+
+        func of(title: String, projectPath: String?) -> Kitten? {
+            let matched = projectPath.flatMap { $0.isEmpty ? nil : match(for: $0) }
+            if let own = matched?.ownFolder { return own }
+            if let named = prefixes.firstIndex(where: title.hasPrefix) { return kittens[named] }
+            return matched?.project
+        }
+
+        private func match(for folder: String) -> FolderMatch {
             if let known = byFolder[folder] { return known }
             let path = standard(folder)
-            let owner = zip(kittens, folders).first { $0.1.contains(path) }?.0
-            byFolder[folder] = owner
-            return owner
+            let found = FolderMatch(
+                ownFolder: zip(kittens, ownFolders).first { !$0.1.isEmpty && $0.1 == path }?.0,
+                project: zip(kittens, projects).first { !$0.1.isEmpty && $0.1 == path }?.0
+            )
+            byFolder[folder] = found
+            return found
         }
     }
 
