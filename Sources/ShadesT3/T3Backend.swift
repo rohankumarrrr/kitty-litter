@@ -4,6 +4,53 @@ import ShadesCore
 
 public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
     private static let outageLimit: Duration = .seconds(30)
+    private static let catalogRefreshInterval: TimeInterval = 120
+
+    private final class CatalogCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var list = T3ThreadList()
+        private var fetchedAt: Date?
+        private var hubIsLive = false
+
+        var isLoaded: Bool { lock.withLock { list.isLoaded } }
+
+        func cachedThreads(maxAge: TimeInterval) -> [AgentThread]? {
+            lock.withLock {
+                guard hubIsLive, list.isLoaded,
+                      let fetchedAt,
+                      Date().timeIntervalSince(fetchedAt) < maxAge
+                else { return nil }
+                return list.threadsWithoutWords
+            }
+        }
+
+        func replace(with list: T3ThreadList) {
+            lock.withLock {
+                self.list = list
+                fetchedAt = Date()
+            }
+        }
+
+        func mergeLive(_ items: [T3Wire.ShellItem]) {
+            guard !items.isEmpty else { return }
+            lock.withLock {
+                hubIsLive = true
+                guard list.isLoaded else { return }
+                for item in items { list.mergeLive(item) }
+            }
+        }
+
+        func setHubConnection(_ isOpen: Bool) {
+            lock.withLock {
+                hubIsLive = isOpen
+                if !isOpen { fetchedAt = nil }
+            }
+        }
+
+        func snapshot() -> T3ThreadList { lock.withLock { list } }
+        func workspaceRoot(of threadID: String) -> String? { lock.withLock { list.workspaceRoot(of: threadID) } }
+        func effortOptionID(for provider: String) -> String? { lock.withLock { list.effortOptionID(for: provider) } }
+    }
 
     private let auth: T3Auth
     private let socket: T3Socket
@@ -13,7 +60,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
     private let scratchRoot: String?
     private let lock = NSLock()
     private var scratchProjectID: String?
-    private var catalog = T3ThreadList()
+    private let catalog = CatalogCache()
     private var learnedEffortOptionIDs: [String: String] = [:]
 
     public static var defaultHome: URL { T3Auth.defaultHome }
@@ -76,7 +123,13 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         self.auth = auth
         self.socket = socket
         scratchRoot = machine.scratchRoot
-        hub = T3ThreadHub(socket: socket, scratchRoot: machine.scratchRoot)
+        let catalog = self.catalog
+        hub = T3ThreadHub(
+            socket: socket,
+            scratchRoot: machine.scratchRoot,
+            onShellItems: { items in catalog.mergeLive(items) },
+            onConnectionChange: { isOpen in catalog.setHubConnection(isOpen) }
+        )
         let transferConfig = URLSessionConfiguration.ephemeral
         transferConfig.timeoutIntervalForRequest = 15
         transferConfig.timeoutIntervalForResource = 120
@@ -309,7 +362,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         if let learned = lock.withLock({ learnedEffortOptionIDs[provider] }) { return learned }
         if provider == "antigravity", let id = await auth.antigravityEffortOptionID { return id }
         if let observed = await hub.effortOptionID(for: provider) { return observed }
-        if let listed = lock.withLock({ catalog.effortOptionID(for: provider) }) { return listed }
+        if let listed = catalog.effortOptionID(for: provider) { return listed }
         return T3Wire.ModelSelection.defaultEffortOptionID(for: provider)
     }
 
@@ -489,6 +542,10 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
     }
 
     public func allThreads() async -> [AgentThread]? {
+        guard (try? await socket.connect()) != nil else { return nil }
+        if let cached = catalog.cachedThreads(maxAge: Self.catalogRefreshInterval) {
+            return cached
+        }
         let scratchRoot = scratchRoot
         let list = await firstSnapshot(
             T3Wire.Method.subscribeShell,
@@ -500,7 +557,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
             return list.isLoaded ? list : nil
         }
         guard let list else { return nil }
-        lock.withLock { catalog = list }
+        catalog.replace(with: list)
         return list.threadsWithoutWords
     }
 
@@ -535,7 +592,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
     private func resolvedProjectPaths(_ tasks: [ScheduledTask]) async -> [ScheduledTask] {
         guard !tasks.isEmpty else { return tasks }
         let hubProjects = Dictionary(await hub.cachedProjects().map { ($0.id, $0.path) }, uniquingKeysWith: { first, _ in first })
-        let catalogCopy = lock.withLock { catalog }
+        let catalogCopy = catalog.snapshot()
         return tasks.map { task in
             var task = task
             if task.projectPath == nil {
@@ -562,9 +619,9 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
     }
 
     public func transcript(threadID: String) async -> ThreadTranscript? {
-        if !lock.withLock({ catalog.isLoaded }) { _ = await allThreads() }
+        if !catalog.isLoaded { _ = await allThreads() }
         guard let projection = await wholeThread(threadID) else { return nil }
-        let known = lock.withLock { catalog }
+        let known = catalog.snapshot()
         return T3Transcript.transcript(
             in: projection.turnItems.compactMap(\.value),
             runs: projection.runs.compactMap(\.value),
@@ -692,7 +749,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
 
     private func workspaceRoot(of threadID: String) async -> String? {
         if let root = await hub.workspaceRoot(of: threadID), !root.isEmpty { return root }
-        if let root = lock.withLock({ catalog.workspaceRoot(of: threadID) }), !root.isEmpty { return root }
+        if let root = catalog.workspaceRoot(of: threadID), !root.isEmpty { return root }
         if let projection: T3Wire.Projection = try? await socket.call(
             T3Wire.Method.getThreadProjection,
             T3Wire.GetThreadProjection(threadId: threadID)
@@ -706,7 +763,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         }
         guard !Task.isCancelled else { return nil }
         _ = await allThreads()
-        return lock.withLock { catalog.workspaceRoot(of: threadID) }
+        return catalog.workspaceRoot(of: threadID)
     }
 
     private func asset(_ resource: T3Wire.Asset) async -> Data? {

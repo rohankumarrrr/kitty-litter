@@ -16,13 +16,20 @@ final class PlainWords: @unchecked Sendable {
 
         init(_ text: String) {
             self.text = text
-            plain = MessageSearch.plain(text)
-            folded = MessageSearch.fold(plain)
-            foldedUTF8 = Array(folded.utf8)
+            let plain = MessageSearch.plain(text)
+            self.plain = plain
+            if let ascii = MessageSearch.foldedASCIIBytes(plain) {
+                foldedUTF8 = ascii
+                folded = String(decoding: ascii, as: UTF8.self)
+            } else {
+                let folded = MessageSearch.fold(plain)
+                self.folded = folded
+                foldedUTF8 = Array(folded.utf8)
+            }
         }
     }
 
-    private struct BookStamp: Equatable {
+    fileprivate struct BookStamp: Equatable {
         var channels: Int
         var looseCount: Int
         var threads: Int
@@ -57,6 +64,9 @@ final class PlainWords: @unchecked Sendable {
     private let lock = NSLock()
     private var kept: [String: Words] = [:]
     private var cachedSaid: (stamp: BookStamp, items: [(ChannelMessage, ChannelSelection)])?
+    private var inFlightStamp: BookStamp?
+    private var completedStamp: BookStamp?
+    private var activeGeneration = 0
     private var _reads = 0
     private var ahead: Task<Void, Never>?
 
@@ -67,20 +77,41 @@ final class PlainWords: @unchecked Sendable {
     }
 
     func readAhead(_ book: ChannelBook) {
-        ahead?.cancel()
-        ahead = Task.detached(priority: .utility) { [weak self] in
+        let task = Task.detached(priority: .utility) { [weak self] in
+            let stamp = BookStamp(book)
             guard let self else { return }
-            let said = self.said(in: book)
+            let generation: Int? = self.lock.withLock {
+                if self.completedStamp == stamp || self.inFlightStamp == stamp { return nil }
+                self.activeGeneration += 1
+                self.inFlightStamp = stamp
+                return self.activeGeneration
+            }
+            guard let generation else { return }
+            let said = self.said(in: book, stamp: stamp)
+            guard self.isCurrent(generation) else { return }
             self.keep(only: Set(said.map(\.0.id)))
-            for (message, _) in said where !Task.isCancelled {
+            for (message, _) in said where !Task.isCancelled && self.isCurrent(generation) {
                 guard let text = message.text, self.known(message.id, text) == nil else { continue }
                 self.store(message.id, Words(text))
             }
+            if !Task.isCancelled {
+                self.lock.withLock {
+                    if self.activeGeneration == generation {
+                        self.completedStamp = stamp
+                        self.inFlightStamp = nil
+                    }
+                }
+            }
         }
+        lock.withLock { ahead = task }
     }
 
-    fileprivate func said(in book: ChannelBook) -> [(ChannelMessage, ChannelSelection)] {
-        let stamp = BookStamp(book)
+    private func isCurrent(_ generation: Int) -> Bool {
+        lock.withLock { activeGeneration == generation }
+    }
+
+    fileprivate func said(in book: ChannelBook, stamp: BookStamp? = nil) -> [(ChannelMessage, ChannelSelection)] {
+        let stamp = stamp ?? BookStamp(book)
         if let cached = lock.withLock({ cachedSaid }), cached.stamp == stamp {
             return cached.items
         }
@@ -217,7 +248,22 @@ enum MessageSearch {
     }
 
     static func fold(_ text: String) -> String {
-        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        if let ascii = foldedASCIIBytes(text) {
+            return String(decoding: ascii, as: UTF8.self)
+        }
+        return text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    }
+
+    fileprivate static func foldedASCIIBytes(_ text: String) -> [UInt8]? {
+        text.utf8.withContiguousStorageIfAvailable { buffer -> [UInt8]? in
+            for byte in buffer where byte >= 128 { return nil }
+            var out = [UInt8](repeating: 0, count: buffer.count)
+            for index in 0..<buffer.count {
+                let byte = buffer[index]
+                out[index] = (byte >= 65 && byte <= 90) ? byte + 32 : byte
+            }
+            return out
+        } ?? nil
     }
 
     fileprivate static func said(in book: ChannelBook) -> [(ChannelMessage, ChannelSelection)] {
@@ -243,12 +289,361 @@ enum MessageSearch {
     }
 
     static func plain(_ text: String) -> String {
-        let blocks = Markup(text).blocks.map { block -> String in
-            let spans = block.spans.map { $0.map(\.text).joined() } ?? ""
-            let cells = block.rows.map { $0.flatMap { $0.map { $0.map(\.text).joined() } }.joined(separator: " ") } ?? ""
-            return [spans, block.code ?? "", cells].joined(separator: " ")
+        if Markup.isPlainText(text) { return text }
+        var output = ""
+        output.reserveCapacity(text.utf8.count)
+        var inFence: (char: Character, count: Int)?
+        var lineStart = text.startIndex
+        let end = text.endIndex
+
+        func appendSpace() {
+            if !output.isEmpty, output.last != " " { output.append(" ") }
         }
-        return blocks.joined(separator: " ").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+
+        while lineStart < end {
+            let lineEnd = text[lineStart..<end].firstIndex(where: { $0 == "\n" || $0 == "\r" }) ?? end
+            let line = text[lineStart..<lineEnd]
+            var nextStart = lineEnd
+            if nextStart < end {
+                if text[nextStart] == "\r" {
+                    let afterCR = text.index(after: nextStart)
+                    nextStart = (afterCR < end && text[afterCR] == "\n") ? text.index(after: afterCR) : afterCR
+                } else {
+                    nextStart = text.index(after: nextStart)
+                }
+            }
+            lineStart = nextStart
+
+            let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
+            if let fence = inFence {
+                if isClosingFence(trimmed, char: fence.char, minCount: fence.count) {
+                    inFence = nil
+                } else {
+                    appendCollapsed(line, into: &output)
+                }
+                continue
+            }
+            if let opened = openingFence(trimmed) {
+                inFence = opened
+                continue
+            }
+            if trimmed.isEmpty || isThematicBreak(trimmed) || isTableDivider(trimmed) {
+                appendSpace()
+                continue
+            }
+            let content = stripLinePrefix(trimmed)
+            stripInline(content, into: &output)
+            appendSpace()
+        }
+        if output.last == " " { output.removeLast() }
+        return output
+    }
+
+    private static func openingFence(_ line: Substring) -> (char: Character, count: Int)? {
+        guard let first = line.first, first == "`" || first == "~" else { return nil }
+        var count = 0
+        var index = line.startIndex
+        while index < line.endIndex, line[index] == first {
+            count += 1
+            index = line.index(after: index)
+        }
+        guard count >= 3 else { return nil }
+        if first == "`", line[index...].contains("`") { return nil }
+        return (first, count)
+    }
+
+    private static func isClosingFence(_ line: Substring, char: Character, minCount: Int) -> Bool {
+        var count = 0
+        var index = line.startIndex
+        while index < line.endIndex, line[index] == char {
+            count += 1
+            index = line.index(after: index)
+        }
+        guard count >= minCount else { return false }
+        return line[index...].allSatisfy { $0 == " " || $0 == "\t" }
+    }
+
+    private static func isThematicBreak(_ line: Substring) -> Bool {
+        var marker: Character?
+        var count = 0
+        for ch in line {
+            if ch == " " || ch == "\t" { continue }
+            guard ch == "-" || ch == "*" || ch == "_" else { return false }
+            if let marker {
+                guard ch == marker else { return false }
+            } else {
+                marker = ch
+            }
+            count += 1
+        }
+        return count >= 3
+    }
+
+    private static func isTableDivider(_ line: Substring) -> Bool {
+        var hasDash = false
+        var hasPipe = false
+        for ch in line {
+            switch ch {
+            case "-": hasDash = true
+            case "|": hasPipe = true
+            case ":", " ", "\t": break
+            default: return false
+            }
+        }
+        return hasDash && hasPipe
+    }
+
+    private static func stripLinePrefix(_ line: Substring) -> Substring {
+        var rest = line
+        while rest.first == ">" {
+            rest = rest.dropFirst()
+            if rest.first == " " || rest.first == "\t" { rest = rest.dropFirst() }
+            rest = rest.drop(while: { $0 == " " || $0 == "\t" })
+        }
+        if rest.first == "#" {
+            let afterHashes = rest.drop(while: { $0 == "#" })
+            let count = rest.distance(from: rest.startIndex, to: afterHashes.startIndex)
+            if count <= 6, afterHashes.isEmpty || afterHashes.first == " " || afterHashes.first == "\t" {
+                return afterHashes.drop(while: { $0 == " " || $0 == "\t" })
+            }
+        }
+        if let first = rest.first, first == "-" || first == "*" || first == "+" {
+            let after = rest.dropFirst()
+            if after.first == " " || after.first == "\t" {
+                return after.drop(while: { $0 == " " || $0 == "\t" })
+            }
+        }
+        let afterDigits = rest.drop(while: { $0 >= "0" && $0 <= "9" })
+        if afterDigits.startIndex > rest.startIndex,
+           let delim = afterDigits.first, delim == "." || delim == ")"
+        {
+            let afterDelim = afterDigits.dropFirst()
+            if afterDelim.first == " " || afterDelim.first == "\t" {
+                return afterDelim.drop(while: { $0 == " " || $0 == "\t" })
+            }
+        }
+        return rest
+    }
+
+    private static func appendCollapsed(_ text: Substring, into output: inout String) {
+        for ch in text {
+            if ch.isWhitespace {
+                if !output.isEmpty, output.last != " " { output.append(" ") }
+            } else {
+                output.append(ch)
+            }
+        }
+        if !output.isEmpty, output.last != " " { output.append(" ") }
+    }
+
+    private static func stripInline(_ slice: Substring, into output: inout String) {
+        var index = slice.startIndex
+        let end = slice.endIndex
+
+        func appendSpace() {
+            if !output.isEmpty, output.last != " " { output.append(" ") }
+        }
+
+        while index < end {
+            let ch = slice[index]
+            if ch.isWhitespace {
+                appendSpace()
+                index = slice.index(after: index)
+                continue
+            }
+            if ch == "\\" {
+                let next = slice.index(after: index)
+                if next < end, isASCIIPunctuation(slice[next]) {
+                    output.append(slice[next])
+                    index = slice.index(after: next)
+                    continue
+                }
+                output.append(ch)
+                index = next
+                continue
+            }
+            if ch == "`" {
+                var ticks = 0
+                var scan = index
+                while scan < end, slice[scan] == "`" {
+                    ticks += 1
+                    scan = slice.index(after: scan)
+                }
+                if let closeRange = findClosingTicks(slice, from: scan, count: ticks) {
+                    let code = slice[scan..<closeRange.lowerBound]
+                    let stripped = code.trimmingCharacters(in: .whitespaces)
+                    for codeChar in stripped {
+                        if codeChar.isWhitespace { appendSpace() } else { output.append(codeChar) }
+                    }
+                    index = closeRange.upperBound
+                    continue
+                }
+                output.append(contentsOf: slice[index..<scan])
+                index = scan
+                continue
+            }
+            if ch == "!" || ch == "[" {
+                let isImage = ch == "!"
+                let openBracket = isImage ? slice.index(after: index) : index
+                if openBracket < end, slice[openBracket] == "[",
+                   let (label, afterLink) = parseLink(slice, openBracket: openBracket)
+                {
+                    stripInline(label, into: &output)
+                    index = afterLink
+                    continue
+                }
+            }
+            if ch == "<", let close = slice[slice.index(after: index)..<end].firstIndex(of: ">") {
+                let inner = slice[slice.index(after: index)..<close]
+                if !inner.contains(where: \.isWhitespace) {
+                    let raw = String(inner)
+                    if let url = URL(string: raw), Markup.opens(url) {
+                        if let pull = Markup.pull(url) {
+                            output.append(pull.label)
+                        } else {
+                            output.append(raw)
+                        }
+                        index = slice.index(after: close)
+                        continue
+                    } else if raw.lowercased().hasPrefix("mailto:") {
+                        output.append(String(raw.dropFirst("mailto:".count)))
+                        index = slice.index(after: close)
+                        continue
+                    }
+                }
+            }
+            if ch == "h" || ch == "H",
+               let (replacement, afterURL) = parseBareURL(slice, from: index)
+            {
+                output.append(replacement)
+                index = afterURL
+                continue
+            }
+            if ch == "|" {
+                appendSpace()
+                index = slice.index(after: index)
+                continue
+            }
+            if ch == "*" || ch == "~" {
+                index = slice.index(after: index)
+                continue
+            }
+            if ch == "_" {
+                let prevIsWord = index > slice.startIndex && isWordChar(slice[slice.index(before: index)])
+                let next = slice.index(after: index)
+                let nextIsWord = next < end && isWordChar(slice[next])
+                if prevIsWord && nextIsWord {
+                    output.append(ch)
+                }
+                index = next
+                continue
+            }
+            output.append(ch)
+            index = slice.index(after: index)
+        }
+    }
+
+    private static func findClosingTicks(_ slice: Substring, from start: Substring.Index, count: Int) -> Range<Substring.Index>? {
+        var index = start
+        let end = slice.endIndex
+        while index < end {
+            if slice[index] == "`" {
+                var run = 0
+                var scan = index
+                while scan < end, slice[scan] == "`" {
+                    run += 1
+                    scan = slice.index(after: scan)
+                }
+                if run == count { return index..<scan }
+                index = scan
+            } else {
+                index = slice.index(after: index)
+            }
+        }
+        return nil
+    }
+
+    private static func parseLink(_ slice: Substring, openBracket: Substring.Index) -> (label: Substring, next: Substring.Index)? {
+        let end = slice.endIndex
+        var depth = 0
+        var index = openBracket
+        var closeBracket: Substring.Index?
+        while index < end {
+            let ch = slice[index]
+            if ch == "\\" {
+                index = slice.index(after: index)
+                if index < end { index = slice.index(after: index) }
+                continue
+            }
+            if ch == "[" {
+                depth += 1
+            } else if ch == "]" {
+                depth -= 1
+                if depth == 0 {
+                    closeBracket = index
+                    break
+                }
+            }
+            index = slice.index(after: index)
+        }
+        guard let closeBracket else { return nil }
+        let afterBracket = slice.index(after: closeBracket)
+        guard afterBracket < end, slice[afterBracket] == "(" else { return nil }
+        var parenDepth = 0
+        var scan = afterBracket
+        while scan < end {
+            let ch = slice[scan]
+            if ch == "\\" {
+                scan = slice.index(after: scan)
+                if scan < end { scan = slice.index(after: scan) }
+                continue
+            }
+            if ch == "(" {
+                parenDepth += 1
+            } else if ch == ")" {
+                parenDepth -= 1
+                if parenDepth == 0 {
+                    let label = slice[slice.index(after: openBracket)..<closeBracket]
+                    return (label, slice.index(after: scan))
+                }
+            }
+            scan = slice.index(after: scan)
+        }
+        return nil
+    }
+
+    private static func parseBareURL(_ slice: Substring, from start: Substring.Index) -> (String, Substring.Index)? {
+        let rest = slice[start...]
+        guard rest.hasPrefix("https://") || rest.hasPrefix("http://") || rest.hasPrefix("HTTPS://") || rest.hasPrefix("HTTP://") else {
+            return nil
+        }
+        var end = start
+        while end < slice.endIndex {
+            let ch = slice[end]
+            if ch.isWhitespace || ch == "<" || ch == ">" || ch == "\"" || ch == "'" { break }
+            end = slice.index(after: end)
+        }
+        while end > start {
+            let last = slice[slice.index(before: end)]
+            if last == "." || last == "," || last == ";" || last == "!" || last == "?" || last == ")" || last == "]" {
+                end = slice.index(before: end)
+            } else {
+                break
+            }
+        }
+        let raw = String(slice[start..<end])
+        guard let url = URL(string: raw), Markup.opens(url) else { return nil }
+        if let pull = Markup.pull(url) { return (pull.label, end) }
+        return (raw, end)
+    }
+
+    private static func isASCIIPunctuation(_ ch: Character) -> Bool {
+        guard let ascii = ch.asciiValue else { return false }
+        return (ascii >= 33 && ascii <= 47) || (ascii >= 58 && ascii <= 64) || (ascii >= 91 && ascii <= 96) || (ascii >= 123 && ascii <= 126)
+    }
+
+    private static func isWordChar(_ ch: Character) -> Bool {
+        ch.isLetter || ch.isNumber
     }
 
     private static func snippet(of plain: String, around words: [String]) -> String {

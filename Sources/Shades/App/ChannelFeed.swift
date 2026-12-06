@@ -4,7 +4,7 @@ import ShadesCore
 @MainActor
 final class ChannelFeed {
     private static let newestReadPerKitten = 30
-    private static let readsAtOnce = 4
+    static let readsAtOnce = 8
     private static let quietGaps = 5
     private static let showEvery: TimeInterval = 0.15
     private static let workIsOldAfter: TimeInterval = 60
@@ -307,7 +307,8 @@ final class ChannelFeed {
             return
         }
         listedAt = now()
-        record = await readRecord(listed)
+        let readRecord = readRecord
+        let recordTask = Task { await readRecord(listed) }
 
         let listedKittens = kittens()
         let owners = KittenBoard.Owners(listedKittens)
@@ -327,22 +328,20 @@ final class ChannelFeed {
         let reading = Set(owned.map(\.id))
         owned += listed.filter { found.contains($0.id) && !reading.contains($0.id) }
         let ownedIDs = Set(owned.map(\.id))
-        let activityIDs = activityThreadIDs(in: listed, nonTalks: nonTalks, kittens: listedKittens, owners: owners, mine: mine)
-        let onScreen = isOnScreen(owners)
-        let moved = owned
-            .filter { readStamps[$0.id] != $0.updatedAt }
-            .sorted { (onScreen($0) ? 0 : 1, $1.updatedAt) < (onScreen($1) ? 0 : 1, $0.updatedAt) }
-
-        let wanted = ownedIDs.union(activityIDs)
-        wantedThreads = wanted
         let viewing = viewingThreads
-        let onlyInActivity = listed
-            .filter { !ownedIDs.contains($0.id) && activityIDs.contains($0.id) }
-            .sorted { (viewing.contains($0.id) ? 0 : 1, $1.updatedAt) < (viewing.contains($1.id) ? 0 : 1, $0.updatedAt) }
-        pendingActivity.removeAll { !wanted.contains($0.id) }
-        transcripts = transcripts.filter { wanted.contains($0.key) }
-        runs = runs.filter { wanted.contains($0.key) }
-        readStamps = readStamps.filter { wanted.contains($0.key) }
+        let viewedUnowned = listed.filter { viewing.contains($0.id) && !ownedIDs.contains($0.id) && (!isWithShades($0) || !$0.isLiveTest) }
+        let onScreen = isOnScreen(owners)
+        let priorityOf: (AgentThread) -> Int = { thread in
+            if viewing.contains(thread.id) { return 0 }
+            if onScreen(thread) { return 1 }
+            return 2
+        }
+        let moved = (owned + viewedUnowned)
+            .filter { readStamps[$0.id] != $0.updatedAt }
+            .sorted { (priorityOf($0), $1.updatedAt) < (priorityOf($1), $0.updatedAt) }
+
+        wantedThreads.formUnion(ownedIDs)
+        wantedThreads.formUnion(viewedUnowned.map(\.id))
         threads = listed
         unreadNew = Set(moved.map(\.id)).subtracting(transcripts.keys)
         cantReachT3 = false
@@ -351,11 +350,24 @@ final class ChannelFeed {
         let read = await read(moved) { thread, transcript in
             unreadNew.remove(thread.id)
             if let transcript { keep(transcript, of: thread) }
-            if Date().timeIntervalSince(lastShown) >= Self.showEvery {
+            if viewingThreads.contains(thread.id) || Date().timeIntervalSince(lastShown) >= Self.showEvery {
                 lastShown = Date()
                 publish()
             }
         }
+        record = await recordTask.value
+        let activityIDs = activityThreadIDs(in: listed, nonTalks: nonTalks, kittens: listedKittens, owners: owners, mine: mine)
+        let currentViewing = viewingThreads
+        let allowedViewing = currentViewing.intersection(Set(listed.filter { !isWithShades($0) || !$0.isLiveTest }.map(\.id)))
+        let wanted = ownedIDs.union(activityIDs).union(allowedViewing)
+        wantedThreads = wanted
+        let onlyInActivity = listed
+            .filter { !ownedIDs.contains($0.id) && activityIDs.contains($0.id) }
+            .sorted { (currentViewing.contains($0.id) ? 0 : 1, $1.updatedAt) < (currentViewing.contains($0.id) ? 0 : 1, $0.updatedAt) }
+        pendingActivity.removeAll { !wanted.contains($0.id) }
+        transcripts = transcripts.filter { wanted.contains($0.key) }
+        runs = runs.filter { wanted.contains($0.key) }
+        readStamps = readStamps.filter { wanted.contains($0.key) }
         threads = listed
         unreadNew = []
         hasRead = true
@@ -513,10 +525,10 @@ final class ChannelFeed {
     }
 
     private func gather(_ sources: ChannelBook.Sources) -> ChannelBook.Gathering {
-        var said: [String: String?] = [:]
+        var said = self.said
         defer { self.said = said }
-        return ChannelBook.gather(sources) { reply in
-            let words = self.said[reply] ?? ChannelBook.said(reply)
+        return ChannelBook.gather(sources, reusing: gathering) { reply in
+            let words = said[reply] ?? ChannelBook.said(reply)
             said[reply] = words
             return words
         }

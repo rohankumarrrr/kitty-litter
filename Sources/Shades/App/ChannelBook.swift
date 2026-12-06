@@ -169,13 +169,7 @@ struct ChannelBook: Equatable {
     var unreadable: Int
     var cantReachT3: Bool
     var searchingT3: String?
-
-    var pulls: [String: String] {
-        Dictionary(listed.values.compactMap { thread in
-            guard let pull = thread.pullRequest, let key = pull.url.flatMap(URL.init(string:)).flatMap(Markup.pull)?.key else { return nil }
-            return (key, pull.state)
-        }, uniquingKeysWith: { first, _ in first })
-    }
+    var pulls: [String: String] = [:]
 
     fileprivate struct Gathered {
         var title: String
@@ -184,6 +178,16 @@ struct ChannelBook: Equatable {
         var messages: [ChannelMessage]
         var isCut = false
         var isPosted = true
+    }
+
+    fileprivate struct ThreadStamp: Equatable {
+        var isTalk: Bool
+        var title: String
+        var home: ChannelID
+        var owner: String?
+        var isPosted: Bool
+        var isStillGoing: Bool
+        var referencedSenders: [String: Speaker]
     }
 
     private struct Placed {
@@ -204,6 +208,20 @@ struct ChannelBook: Equatable {
         let record: WorkRecord
         let activityThreads: Set<String>
         let places: [String: String]
+
+        static func == (lhs: Sources, rhs: Sources) -> Bool {
+            lhs.kittens == rhs.kittens
+                && lhs.messagesThreads == rhs.messagesThreads
+                && lhs.withShades == rhs.withShades
+                && lhs.catsWork == rhs.catsWork
+                && lhs.couldntRead == rhs.couldntRead
+                && lhs.reactions == rhs.reactions
+                && lhs.record == rhs.record
+                && lhs.activityThreads == rhs.activityThreads
+                && lhs.places == rhs.places
+                && ChannelBook.sameArray(lhs.threads, rhs.threads)
+                && ChannelBook.sameTranscripts(lhs.transcripts, rhs.transcripts)
+        }
 
         init(
             kittens: [Kitten],
@@ -235,11 +253,15 @@ struct ChannelBook: Equatable {
     struct Gathering {
         let sources: Sources
         fileprivate let talks: Set<String>
+        fileprivate let talkThreads: [AgentThread]
+        fileprivate let nonTalkThreads: [AgentThread]
         fileprivate let threadsByID: [String: AgentThread]
         fileprivate let owners: [String: Kitten?]
+        fileprivate let assignedOwner: [String: Kitten]
         fileprivate let statuses: [KittenStatus]
         fileprivate let channelIDs: [ChannelID]
         fileprivate let gathered: [String: Gathered]
+        fileprivate let stamps: [String: ThreadStamp]
         fileprivate let order: [String]
         fileprivate let built: [String: ChannelThread]
         fileprivate let leftOut: Set<ChannelID>
@@ -247,6 +269,7 @@ struct ChannelBook: Equatable {
         fileprivate let unfinished: UnfinishedWork
         fileprivate let named: [String: AgentThread]
         fileprivate let homes: [String: ChannelID]
+        fileprivate let pulls: [String: String]
 
         fileprivate func owner(of thread: AgentThread) -> Kitten? {
             owners[thread.id] ?? nil
@@ -321,13 +344,69 @@ struct ChannelBook: Equatable {
         }
     }
 
-    static func gather(_ sources: Sources, said: (String) -> String? = ChannelBook.said) -> Gathering {
+    static func gather(_ sources: Sources, reusing previous: Gathering? = nil, said: (String) -> String? = ChannelBook.said) -> Gathering {
         let (kittens, transcripts, messagesThreads, catsWork, couldntRead, reactions) = (sources.kittens, sources.transcripts, sources.messagesThreads, sources.catsWork, sources.couldntRead, sources.reactions)
-        let talkThreads = sources.threads.filter { sources.withShades.contains($0.id) }
-        let threads = normalized(sources.threads.filter { !sources.withShades.contains($0.id) })
+
+        let changedReactionIDs: Set<String>
+        if let previous, reactions != previous.sources.reactions {
+            var diff: Set<String> = []
+            for (key, value) in reactions where previous.sources.reactions[key] != value { diff.insert(key) }
+            for key in previous.sources.reactions.keys where reactions[key] == nil { diff.insert(key) }
+            changedReactionIDs = diff
+        } else {
+            changedReactionIDs = []
+        }
+
+        if let previous,
+           sameArray(sources.threads, previous.sources.threads),
+           kittens == previous.sources.kittens,
+           sources.places == previous.sources.places,
+           sources.withShades == previous.sources.withShades,
+           messagesThreads == previous.sources.messagesThreads,
+           catsWork == previous.sources.catsWork,
+           sources.record == previous.sources.record,
+           sources.activityThreads == previous.sources.activityThreads
+        {
+            return gatherIncremental(sources, reusing: previous, changedReactionIDs: changedReactionIDs, said: said)
+        }
+
+        var talkThreads: [AgentThread] = []
+        var nonTalkThreads: [AgentThread] = []
+        nonTalkThreads.reserveCapacity(sources.threads.count)
+        for thread in sources.threads {
+            if sources.withShades.contains(thread.id) {
+                talkThreads.append(thread)
+            } else if thread.pendingQuestion != nil {
+                var waiting = thread
+                waiting.status = .waitingForAnswer
+                nonTalkThreads.append(waiting)
+            } else {
+                nonTalkThreads.append(thread)
+            }
+        }
+        let threads = nonTalkThreads
         let threadsByID = Dictionary(threads.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let canReuseOwnership = previous.map { $0.sources.kittens == kittens && $0.sources.places == sources.places } ?? false
         let lookup = KittenBoard.Owners(kittens) { sources.places[$0] ?? FolderPath.standard($0) }
-        let owners = Dictionary(threads.map { ($0.id, lookup.of($0)) }, uniquingKeysWith: { first, _ in first })
+        var owners: [String: Kitten?] = [:]
+        owners.reserveCapacity(threads.count)
+        if canReuseOwnership, let previous {
+            for thread in threads {
+                if let prior = previous.threadsByID[thread.id],
+                   prior.title == thread.title,
+                   prior.projectPath == thread.projectPath,
+                   let cachedOwner = previous.owners[thread.id]
+                {
+                    owners[thread.id] = cachedOwner
+                } else {
+                    owners[thread.id] = lookup.of(thread)
+                }
+            }
+        } else {
+            for thread in threads {
+                owners[thread.id] = lookup.of(thread)
+            }
+        }
         let ownerOf = { (thread: AgentThread) in owners[thread.id] ?? nil }
         let unfinished = UnfinishedWork(threadsByID, record: sources.record)
         let byOwner = Dictionary(grouping: threads) { thread -> String? in
@@ -337,6 +416,8 @@ struct ChannelBook: Equatable {
         }
         let statuses = KittenBoard.statuses(kittens: kittens, byOwner: byOwner)
         let channelIDs = [ChannelID.shades] + statuses.map { .of($0.kitten) }
+        let channelIDSet = Set(channelIDs)
+        let sameChannels = previous?.channelIDs == channelIDs
         let kittensByID = Dictionary(kittens.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var assignedOwner: [String: Kitten] = [:]
         for (id, group) in byOwner {
@@ -345,19 +426,47 @@ struct ChannelBook: Equatable {
         }
 
         var gathered: [String: Gathered] = [:]
+        var stamps: [String: ThreadStamp] = [:]
+        var built: [String: ChannelThread] = [:]
         var order: [String] = []
         var leftOut: Set<ChannelID> = []
-        func gather(_ id: String, _ thread: Gathered) {
+        gathered.reserveCapacity(transcripts.count)
+        stamps.reserveCapacity(transcripts.count)
+        built.reserveCapacity(transcripts.count)
+        order.reserveCapacity(transcripts.count)
+
+        func keepGathered(_ id: String, _ thread: Gathered, stamp: ThreadStamp, reusedBuilt: ChannelThread?) {
             if gathered[id] == nil { order.append(id) }
             gathered[id] = thread
+            stamps[id] = stamp
+            if let reusedBuilt {
+                built[id] = reusedBuilt
+            } else if let builtThread = channelThread(id, thread, in: channelIDSet) {
+                built[id] = builtThread
+            }
         }
+
         for thread in talkThreads where !thread.isLiveTest {
             guard let exchanges = transcripts[thread.id] else {
                 if !couldntRead.contains(thread.id) { leftOut.insert(.shades) }
                 continue
             }
+            if let previous,
+               let prevStamp = previous.stamps[thread.id],
+               prevStamp.isTalk,
+               prevStamp.title == thread.title,
+               prevStamp.isStillGoing == thread.status.isActive,
+               let prevGathered = previous.gathered[thread.id],
+               let prevExchanges = previous.sources.transcripts[thread.id],
+               sameArray(exchanges, prevExchanges),
+               changedReactionIDs.isEmpty || !prevGathered.messages.contains(where: { changedReactionIDs.contains($0.id) })
+            {
+                keepGathered(thread.id, prevGathered, stamp: prevStamp, reusedBuilt: sameChannels ? previous.built[thread.id] : nil)
+                continue
+            }
             let messages = talk(in: thread, exchanges, said: said).map { reacted($0, reactions) }
-            gather(thread.id, Gathered(title: thread.title, home: .shades, messages: messages, isCut: exchanges.count >= keptExchanges))
+            let stamp = ThreadStamp(isTalk: true, title: thread.title, home: .shades, owner: nil, isPosted: true, isStillGoing: thread.status.isActive, referencedSenders: [:])
+            keepGathered(thread.id, Gathered(title: thread.title, home: .shades, messages: messages, isCut: exchanges.count >= keptExchanges), stamp: stamp, reusedBuilt: nil)
         }
         for thread in threads {
             let owner = ownerOf(thread)
@@ -369,17 +478,45 @@ struct ChannelBook: Equatable {
                 if inChannel, !couldntRead.contains(thread.id) { leftOut.insert(home(of: owner)) }
                 continue
             }
+            let threadHome = home(of: owner)
             let replier: Speaker = owner.map { .kitten($0.id) } ?? (inChannel ? .cat : .someoneElse)
             let shownOwner = owner ?? issueOwner
             let title = shownOwner.map { Self.title(of: thread, owner: $0) } ?? thread.title
+            let isActiveFlag = thread.status.isActive && !thread.turnEnded && !KittenBoard.needsYou(thread)
+
+            if let previous,
+               let prevStamp = previous.stamps[thread.id],
+               !prevStamp.isTalk,
+               prevStamp.title == title,
+               prevStamp.home == threadHome,
+               prevStamp.owner == owner?.id,
+               prevStamp.isPosted == inChannel,
+               prevStamp.isStillGoing == isActiveFlag,
+               let prevGathered = previous.gathered[thread.id],
+               let prevExchanges = previous.sources.transcripts[thread.id],
+               sameArray(exchanges, prevExchanges),
+               changedReactionIDs.isEmpty || !prevGathered.messages.contains(where: { changedReactionIDs.contains($0.id) }),
+               prevStamp.referencedSenders.allSatisfy({ senderID, oldSpeaker in
+                   speaker(of: .agent(threadID: senderID), replier: replier, threads: threadsByID, owner: ownerOf, messagesThreads: messagesThreads, catsWork: catsWork) == oldSpeaker
+               })
+            {
+                keepGathered(thread.id, prevGathered, stamp: prevStamp, reusedBuilt: sameChannels ? previous.built[thread.id] : nil)
+                continue
+            }
+
             var messages: [ChannelMessage] = []
+            var referencedSenders: [String: Speaker] = [:]
             for (index, exchange) in exchanges.enumerated() {
                 let asker = speaker(of: exchange.asker, replier: replier, threads: threadsByID, owner: ownerOf, messagesThreads: messagesThreads, catsWork: catsWork)
-                let isStillGoing = thread.status.isActive && !thread.turnEnded && !KittenBoard.needsYou(thread) && index == exchanges.count - 1
+                if case .agent(let senderID?) = exchange.asker {
+                    referencedSenders[senderID] = asker
+                }
+                let isStillGoing = isActiveFlag && index == exchanges.count - 1
                 messages += self.messages(of: exchange, in: thread.id, title: title, asker: asker, replier: replier, isStillGoing: isStillGoing).map { reacted($0, reactions) }
             }
             guard !messages.isEmpty else { continue }
-            gather(thread.id, Gathered(title: title, home: home(of: owner), owner: owner?.id, messages: messages, isCut: exchanges.count >= keptExchanges, isPosted: inChannel))
+            let stamp = ThreadStamp(isTalk: false, title: title, home: threadHome, owner: owner?.id, isPosted: inChannel, isStillGoing: isActiveFlag, referencedSenders: referencedSenders)
+            keepGathered(thread.id, Gathered(title: title, home: threadHome, owner: owner?.id, messages: messages, isCut: exchanges.count >= keptExchanges, isPosted: inChannel), stamp: stamp, reusedBuilt: nil)
         }
 
         let issues = statuses.compactMap { status -> KittenIssues? in
@@ -389,28 +526,173 @@ struct ChannelBook: Equatable {
         }
         var named: [String: AgentThread] = [:]
         var homes: [String: ChannelID] = [:]
+        named.reserveCapacity(sources.threads.count)
         for thread in talkThreads where named[thread.id] == nil { named[thread.id] = thread }
         for thread in threads where named[thread.id] == nil {
-            named[thread.id] = thread
+            var namedThread = thread
             let owner = ownerOf(thread)
             if owner != nil || messagesThreads[thread.id] != nil || catsWork.contains(thread.id) { homes[thread.id] = home(of: owner) }
-            if let shownOwner = owner ?? assignedOwner[thread.id] { named[thread.id]?.title = title(of: thread, owner: shownOwner) }
+            if let shownOwner = owner ?? assignedOwner[thread.id] { namedThread.title = title(of: thread, owner: shownOwner) }
+            named[thread.id] = namedThread
+        }
+        let pulls: [String: String]
+        if let previous, sameArray(sources.threads, previous.sources.threads) {
+            pulls = previous.pulls
+        } else {
+            pulls = Self.extractPulls(from: sources.threads)
         }
         return Gathering(
             sources: sources,
             talks: Set(talkThreads.map(\.id)),
+            talkThreads: talkThreads,
+            nonTalkThreads: threads,
             threadsByID: threadsByID,
             owners: owners,
+            assignedOwner: assignedOwner,
             statuses: statuses,
             channelIDs: channelIDs,
             gathered: gathered,
+            stamps: stamps,
             order: order,
-            built: Dictionary(uniqueKeysWithValues: gathered.compactMap { id, thread in channelThread(id, thread, in: channelIDs).map { (id, $0) } }),
+            built: built,
             leftOut: leftOut,
             issues: issues,
             unfinished: unfinished,
             named: named,
-            homes: homes
+            homes: homes,
+            pulls: pulls
+        )
+    }
+
+    private static func gatherIncremental(
+        _ sources: Sources,
+        reusing previous: Gathering,
+        changedReactionIDs: Set<String>,
+        said: (String) -> String?
+    ) -> Gathering {
+        let (transcripts, messagesThreads, catsWork, couldntRead, reactions) = (sources.transcripts, sources.messagesThreads, sources.catsWork, sources.couldntRead, sources.reactions)
+        let prevTranscripts = previous.sources.transcripts
+        let channelIDSet = Set(previous.channelIDs)
+        let ownerOf = previous.owner(of:)
+
+        var dirtyIDs: Set<String> = []
+        for (id, exchanges) in transcripts {
+            if let prev = prevTranscripts[id] {
+                if !sameArray(exchanges, prev) { dirtyIDs.insert(id) }
+            } else {
+                dirtyIDs.insert(id)
+            }
+        }
+        for id in prevTranscripts.keys where transcripts[id] == nil {
+            dirtyIDs.insert(id)
+        }
+        if !changedReactionIDs.isEmpty {
+            for (id, entry) in previous.gathered where entry.messages.contains(where: { changedReactionIDs.contains($0.id) }) {
+                dirtyIDs.insert(id)
+            }
+        }
+
+        var gathered = previous.gathered
+        var stamps = previous.stamps
+        var built = previous.built
+        var orderChanged = false
+
+        for id in dirtyIDs {
+            guard let exchanges = transcripts[id] else {
+                if gathered.removeValue(forKey: id) != nil { orderChanged = true }
+                stamps.removeValue(forKey: id)
+                built.removeValue(forKey: id)
+                continue
+            }
+            if previous.talks.contains(id) {
+                guard let thread = previous.named[id], !thread.isLiveTest else { continue }
+                let messages = talk(in: thread, exchanges, said: said).map { reacted($0, reactions) }
+                let entry = Gathered(title: thread.title, home: .shades, messages: messages, isCut: exchanges.count >= keptExchanges)
+                if gathered[id] == nil { orderChanged = true }
+                gathered[id] = entry
+                stamps[id] = ThreadStamp(isTalk: true, title: thread.title, home: .shades, owner: nil, isPosted: true, isStillGoing: thread.status.isActive, referencedSenders: [:])
+                built[id] = channelThread(id, entry, in: channelIDSet)
+                continue
+            }
+            guard let thread = previous.threadsByID[id] else { continue }
+            let owner = ownerOf(thread)
+            let inChannel = owner != nil || messagesThreads[id] != nil || catsWork.contains(id)
+            let issueOwner = owner == nil ? previous.assignedOwner[id] : nil
+            let inActivity = issueOwner != nil || sources.activityThreads.contains(id)
+            guard inChannel || inActivity else { continue }
+            let threadHome = home(of: owner)
+            let replier: Speaker = owner.map { .kitten($0.id) } ?? (inChannel ? .cat : .someoneElse)
+            let shownOwner = owner ?? issueOwner
+            let title = shownOwner.map { Self.title(of: thread, owner: $0) } ?? thread.title
+            let isActiveFlag = thread.status.isActive && !thread.turnEnded && !KittenBoard.needsYou(thread)
+            var messages: [ChannelMessage] = []
+            var referencedSenders: [String: Speaker] = [:]
+            for (index, exchange) in exchanges.enumerated() {
+                let asker = speaker(of: exchange.asker, replier: replier, threads: previous.threadsByID, owner: ownerOf, messagesThreads: messagesThreads, catsWork: catsWork)
+                if case .agent(let senderID?) = exchange.asker {
+                    referencedSenders[senderID] = asker
+                }
+                let isStillGoing = isActiveFlag && index == exchanges.count - 1
+                messages += self.messages(of: exchange, in: id, title: title, asker: asker, replier: replier, isStillGoing: isStillGoing).map { reacted($0, reactions) }
+            }
+            guard !messages.isEmpty else {
+                if gathered.removeValue(forKey: id) != nil { orderChanged = true }
+                stamps.removeValue(forKey: id)
+                built.removeValue(forKey: id)
+                continue
+            }
+            let entry = Gathered(title: title, home: threadHome, owner: owner?.id, messages: messages, isCut: exchanges.count >= keptExchanges, isPosted: inChannel)
+            if gathered[id] == nil { orderChanged = true }
+            gathered[id] = entry
+            stamps[id] = ThreadStamp(isTalk: false, title: title, home: threadHome, owner: owner?.id, isPosted: inChannel, isStillGoing: isActiveFlag, referencedSenders: referencedSenders)
+            built[id] = channelThread(id, entry, in: channelIDSet)
+        }
+
+        let order: [String]
+        if orderChanged {
+            var rebuiltOrder: [String] = []
+            rebuiltOrder.reserveCapacity(gathered.count)
+            var seen: Set<String> = []
+            for thread in previous.talkThreads where !thread.isLiveTest && gathered[thread.id] != nil && seen.insert(thread.id).inserted {
+                rebuiltOrder.append(thread.id)
+            }
+            for thread in previous.nonTalkThreads where gathered[thread.id] != nil && seen.insert(thread.id).inserted {
+                rebuiltOrder.append(thread.id)
+            }
+            order = rebuiltOrder
+        } else {
+            order = previous.order
+        }
+
+        var leftOut: Set<ChannelID> = []
+        for thread in previous.talkThreads where !thread.isLiveTest && transcripts[thread.id] == nil && !couldntRead.contains(thread.id) {
+            leftOut.insert(.shades)
+            break
+        }
+        for (id, homeChannel) in previous.homes where transcripts[id] == nil && !couldntRead.contains(id) {
+            leftOut.insert(homeChannel)
+        }
+
+        return Gathering(
+            sources: sources,
+            talks: previous.talks,
+            talkThreads: previous.talkThreads,
+            nonTalkThreads: previous.nonTalkThreads,
+            threadsByID: previous.threadsByID,
+            owners: previous.owners,
+            assignedOwner: previous.assignedOwner,
+            statuses: previous.statuses,
+            channelIDs: previous.channelIDs,
+            gathered: gathered,
+            stamps: stamps,
+            order: order,
+            built: built,
+            leftOut: leftOut,
+            issues: previous.issues,
+            unfinished: previous.unfinished,
+            named: previous.named,
+            homes: previous.homes,
+            pulls: previous.pulls
         )
     }
 
@@ -520,8 +802,11 @@ struct ChannelBook: Equatable {
         }
 
         var built = gathering.built
-        for id in changed {
-            built[id] = gathered[id].flatMap { channelThread(id, $0, in: gathering.channelIDs) }
+        if !changed.isEmpty {
+            let channelIDSet = Set(gathering.channelIDs)
+            for id in changed {
+                built[id] = gathered[id].flatMap { channelThread(id, $0, in: channelIDSet) }
+            }
         }
         for (index, id) in order.enumerated() {
             guard let thread = built[id], gathered[id]?.isPosted == true else { continue }
@@ -597,11 +882,47 @@ struct ChannelBook: Equatable {
             readingThreads: readingThreads,
             unreadable: unreadable,
             cantReachT3: cantReachT3,
-            searchingT3: searchingT3
+            searchingT3: searchingT3,
+            pulls: gathering.pulls
         )
     }
 
-    private static func channelThread(_ id: String, _ thread: Gathered, in channelIDs: [ChannelID]) -> ChannelThread? {
+    private static func extractPulls(from threads: [AgentThread]) -> [String: String] {
+        var pulls: [String: String] = [:]
+        var seen: Set<String> = []
+        for thread in threads {
+            guard seen.insert(thread.id).inserted,
+                  let pull = thread.pullRequest,
+                  let urlString = pull.url,
+                  let url = URL(string: urlString),
+                  let key = Markup.pull(url)?.key,
+                  pulls[key] == nil
+            else { continue }
+            pulls[key] = pull.state
+        }
+        return pulls
+    }
+
+    private static func sameArray<Element: Equatable>(_ lhs: [Element], _ rhs: [Element]) -> Bool {
+        if lhs.count != rhs.count { return false }
+        if lhs.isEmpty { return true }
+        let sameBuffer = lhs.withUnsafeBufferPointer { lb in
+            rhs.withUnsafeBufferPointer { rb in
+                lb.baseAddress == rb.baseAddress
+            }
+        }
+        return sameBuffer || lhs == rhs
+    }
+
+    private static func sameTranscripts(_ lhs: [String: [Exchange]], _ rhs: [String: [Exchange]]) -> Bool {
+        if lhs.count != rhs.count { return false }
+        for (key, value) in lhs {
+            guard let other = rhs[key], sameArray(value, other) else { return false }
+        }
+        return true
+    }
+
+    private static func channelThread(_ id: String, _ thread: Gathered, in channelIDs: Set<ChannelID>) -> ChannelThread? {
         guard let parent = thread.messages.first else { return nil }
         return ChannelThread(
             id: id,

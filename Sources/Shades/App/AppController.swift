@@ -53,6 +53,7 @@ final class AppController {
     let now: () -> Date
     let launchedAt: Date
     let channels: ChannelFeed
+    let plainWords = PlainWords()
     private(set) var settings: Settings
 
     var quick = QuickSession()
@@ -206,7 +207,7 @@ final class AppController {
     var t3StuckAfter: TimeInterval = 120
     var t3Recheck: Task<Void, Never>?
     var healthChecks = 0
-    var warmDelay: Duration = .seconds(15)
+    var warmDelay: Duration = .seconds(2)
     var quickIsFresh = false
     var lineCounter = 0
     var replyGeneration = 0

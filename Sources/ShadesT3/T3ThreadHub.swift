@@ -3,6 +3,8 @@ import ShadesCore
 
 actor T3ThreadHub {
     private let socket: T3Socket
+    private let onShellItems: (@Sendable ([T3Wire.ShellItem]) -> Void)?
+    private let onConnectionChange: (@Sendable (Bool) -> Void)?
     private var list: T3ThreadList
     private var watchers: [UUID: AsyncStream<[AgentThread]>.Continuation] = [:]
     private var isStarted = false
@@ -14,8 +16,15 @@ actor T3ThreadHub {
     private var fetching: Set<String> = []
     private var loadWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
 
-    init(socket: T3Socket, scratchRoot: String?) {
+    init(
+        socket: T3Socket,
+        scratchRoot: String?,
+        onShellItems: (@Sendable ([T3Wire.ShellItem]) -> Void)? = nil,
+        onConnectionChange: (@Sendable (Bool) -> Void)? = nil
+    ) {
         self.socket = socket
+        self.onShellItems = onShellItems
+        self.onConnectionChange = onConnectionChange
         list = T3ThreadList(scratchRoot: scratchRoot)
     }
 
@@ -23,14 +32,17 @@ actor T3ThreadHub {
         guard !isStarted else { return }
         isStarted = true
         let payload = T3Wire.encode(T3Wire.SubscribeShell())
+        let onShellItems = onShellItems
         subscription = await socket.subscribe(
             T3Wire.Method.subscribeShell,
             retriesOnFailure: true,
             payload: { payload },
+            onConnectionChange: onConnectionChange,
             onEnd: { _ in }
         ) { [weak self] frame in
             let items = (try? T3Wire.frames(T3Wire.ChunkFrame<T3Wire.ShellItem>.self, in: frame))?
                 .flatMap(\.items) ?? []
+            onShellItems?(items)
             await self?.apply(items)
         }
     }

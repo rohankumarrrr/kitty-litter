@@ -2,17 +2,62 @@ import Foundation
 import ShadesCore
 
 extension AppController {
+    private static let launcherLookupsAtOnce = 8
+
     func workRecord(of threads: [AgentThread]) async -> WorkRecord {
+        let backend = backend
+        async let schedules = backend.scheduledTasks()
         let backlogs = readPriorities(loadKittens().filter { !$0.planned }).backlogs
-        var record = WorkRecord(backlogs: backlogs, schedules: await backend.scheduledTasks())
+        var record = WorkRecord(backlogs: backlogs, schedules: await schedules)
         let byID = Dictionary(threads.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        for thread in threads where !thread.isLiveTest && record.keepsGoing(thread) {
-            var next: AgentThread? = thread
-            while let worker = next, record.launchers[worker.id] == nil, let launcher = await launcher(of: worker) {
-                record.launchers[worker.id] = launcher
-                next = byID[launcher]
+        var frontier = threads.filter { !$0.isLiveTest && record.keepsGoing($0) && $0.startedByAgent }
+        var seen: Set<String> = []
+
+        while !frontier.isEmpty {
+            var nextWave: [AgentThread] = []
+            var toFetch: [String] = []
+            for worker in frontier where seen.insert(worker.id).inserted {
+                if let known = launchers[worker.id] {
+                    record.launchers[worker.id] = known
+                    if let parent = byID[known], parent.startedByAgent, !seen.contains(parent.id) {
+                        nextWave.append(parent)
+                    }
+                } else {
+                    toFetch.append(worker.id)
+                }
             }
+            if !toFetch.isEmpty {
+                let fetched = await resolveLaunchers(of: toFetch, backend: backend)
+                for (id, launcher) in fetched {
+                    launchers[id] = launcher
+                    record.launchers[id] = launcher
+                    if let parent = byID[launcher], parent.startedByAgent, !seen.contains(parent.id) {
+                        nextWave.append(parent)
+                    }
+                }
+            }
+            frontier = nextWave
         }
         return record
+    }
+
+    private func resolveLaunchers(of ids: [String], backend: AgentBackend) async -> [(String, String)] {
+        await withTaskGroup(of: (String, String?).self) { group in
+            var remaining = ids.makeIterator()
+            func enqueueNext() {
+                guard !Task.isCancelled, let id = remaining.next() else { return }
+                group.addTask {
+                    guard case .thread(let launcher)? = await backend.origin(of: id)?.startedBy else { return (id, nil) }
+                    return (id, launcher)
+                }
+            }
+            for _ in 0..<Self.launcherLookupsAtOnce { enqueueNext() }
+            var resolved: [(String, String)] = []
+            while let (id, launcher) = await group.next() {
+                if let launcher { resolved.append((id, launcher)) }
+                enqueueNext()
+            }
+            return resolved
+        }
     }
 }

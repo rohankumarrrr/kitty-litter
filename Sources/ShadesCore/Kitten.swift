@@ -54,6 +54,64 @@ public struct Kitten: Sendable, Equatable, Identifiable {
 }
 
 public enum Kittens {
+    private struct FileStamp: Equatable {
+        let exists: Bool
+        let dev: Int32
+        let ino: UInt64
+        let size: Int64
+        let mtimeSec: Int
+        let mtimeNsec: Int
+        let ctimeSec: Int
+        let ctimeNsec: Int
+
+        static let missing = FileStamp(exists: false, dev: 0, ino: 0, size: 0, mtimeSec: 0, mtimeNsec: 0, ctimeSec: 0, ctimeNsec: 0)
+
+        static func of(path: String) -> FileStamp {
+            var info = stat()
+            guard stat(path, &info) == 0 else { return .missing }
+            return FileStamp(
+                exists: true,
+                dev: info.st_dev,
+                ino: info.st_ino,
+                size: info.st_size,
+                mtimeSec: info.st_mtimespec.tv_sec,
+                mtimeNsec: info.st_mtimespec.tv_nsec,
+                ctimeSec: info.st_ctimespec.tv_sec,
+                ctimeNsec: info.st_ctimespec.tv_nsec
+            )
+        }
+    }
+
+    private struct CachedFolder {
+        let rootStamp: FileStamp
+        let entries: [(path: String, stamp: FileStamp)]
+        let kittens: [Kitten]
+    }
+
+    private final class Cache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var folders: [String: CachedFolder] = [:]
+
+        func entry(for path: String) -> CachedFolder? {
+            lock.withLock { folders[path] }
+        }
+
+        func store(_ entry: CachedFolder, for path: String) {
+            lock.withLock {
+                if folders.count >= 16, folders[path] == nil {
+                    folders.removeAll(keepingCapacity: true)
+                }
+                folders[path] = entry
+            }
+        }
+
+        func remove(for path: String) {
+            lock.withLock { _ = folders.removeValue(forKey: path) }
+        }
+    }
+
+    private static let cache = Cache()
+
     private struct Flag: Decodable {
         let isOn: Bool?
 
@@ -81,13 +139,33 @@ public enum Kittens {
     }
 
     public static func load(from folder: URL = defaultFolder) -> [Kitten] {
+        let folderPath = folder.standardizedFileURL.path
+        let rootStamp = FileStamp.of(path: folderPath)
+        guard rootStamp.exists else {
+            cache.remove(for: folderPath)
+            return []
+        }
+        if let cached = cache.entry(for: folderPath),
+           cached.rootStamp == rootStamp,
+           cached.entries.allSatisfy({ FileStamp.of(path: $0.path) == $0.stamp })
+        {
+            return cached.kittens
+        }
         let folders = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        return folders.compactMap { home -> Kitten? in
+        let decoder = JSONDecoder()
+        var entries: [(path: String, stamp: FileStamp)] = []
+        entries.reserveCapacity(folders.count)
+        var loaded: [Kitten] = []
+        for home in folders {
             let file = home.appendingPathComponent("kitten.json")
-            guard let data = try? Data(contentsOf: file),
-                  let profile = try? JSONDecoder().decode(Profile.self, from: data)
-            else { return nil }
-            return Kitten(
+            let filePath = file.path
+            let stamp = FileStamp.of(path: filePath)
+            entries.append((filePath, stamp))
+            guard stamp.exists,
+                  let data = try? Data(contentsOf: file),
+                  let profile = try? decoder.decode(Profile.self, from: data)
+            else { continue }
+            loaded.append(Kitten(
                 name: profile.name,
                 role: profile.role,
                 covers: profile.covers,
@@ -106,8 +184,10 @@ public enum Kittens {
                 runsOn: profile.runsOn.flatMap(Machine.init) ?? .mac,
                 usesFallback: profile.usesFallback?.isOn ?? false,
                 takesAttachedFiles: profile.takesAttachedFiles?.isOn ?? false
-            )
+            ))
         }
-        .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        loaded.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        cache.store(CachedFolder(rootStamp: rootStamp, entries: entries, kittens: loaded), for: folderPath)
+        return loaded
     }
 }

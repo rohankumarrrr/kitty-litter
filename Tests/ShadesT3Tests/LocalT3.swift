@@ -37,6 +37,17 @@ final class LocalT3: @unchecked Sendable {
     func drop() { lock.withLock { connections }.forEach { $0.cancel() } }
     func stop() { listener.cancel(); lock.withLock { connections }.forEach { $0.cancel() } }
 
+    func push(_ text: String) {
+        let bytes = Data(text.utf8)
+        let head = bytes.count < 126
+            ? Data([0x82, UInt8(bytes.count)])
+            : Data([0x82, 126, UInt8(bytes.count >> 8), UInt8(bytes.count & 255)])
+        let packet = head + bytes
+        for connection in lock.withLock({ connections }) {
+            connection.send(content: packet, completion: .contentProcessed { _ in })
+        }
+    }
+
     private func take(_ connection: NWConnection) {
         lock.withLock { connections.append(connection) }
         connection.start(queue: queue)
