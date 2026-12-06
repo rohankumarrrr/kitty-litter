@@ -19,6 +19,11 @@ enum PageStart {
         body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; font-size: var(--size, 100%); }
         #app { position: fixed; left: 0; right: 0; top: var(--app-top, 0px); bottom: 0;
           display: flex; flex-direction: column; overflow: hidden; background: var(--page); }
+        /* Outside the repo: WebKit Bug 237961 leaves height: 100% and bottom: 0 short by safe-area-inset-top in standalone black-translucent PWAs; 100vh spans the full display. */
+        @media (display-mode: standalone) {
+          html, body { height: 100vh; }
+          #app { bottom: auto; height: 100vh; }
+        }
         html.keyboard #app { bottom: auto; height: var(--app-h, 100%); }
         #scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch;
           overscroll-behavior-y: contain; scrollbar-width: none; display: flex; flex-direction: column;

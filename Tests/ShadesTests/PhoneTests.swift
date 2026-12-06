@@ -1031,6 +1031,7 @@ extension PhoneTests {
         XCTAssertEqual(rules["#app"]?.contains("top: var(--app-top, 0px)"), true)
         XCTAssertEqual(rules["#app"]?.contains("bottom: 0"), true)
         XCTAssertEqual(rules["#app"]?.contains("100dvh"), false, "100dvh leaves a bottom black gap in iOS standalone PWA with viewport-fit=cover")
+        XCTAssertTrue(PhonePage.style.contains("@media (display-mode: standalone) {\n  html, body { height: 100vh; }\n  #app { bottom: auto; height: 100vh; }\n}"), "standalone iOS black-translucent PWAs need 100vh on html, body, and #app to span past WebKit Bug 237961's bottom gap")
         XCTAssertEqual(rules["html.keyboard #app"]?.contains("bottom: auto"), true)
         XCTAssertEqual(rules["html.keyboard #app"]?.contains("height: var(--app-h, 100%)"), true)
         XCTAssertEqual(rules["#scroll"]?.contains("overflow-y: auto"), true)
