@@ -17,8 +17,9 @@ enum PageStart {
         html { background: var(--page); color: var(--body); height: 100%; overflow: hidden; overscroll-behavior: none; }
         html.keyboard { --foot: 0px; }
         body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; font-size: var(--size, 100%); }
-        #app { position: fixed; left: 0; right: 0; top: var(--app-top, 0px); height: var(--app-h, 100dvh);
+        #app { position: fixed; left: 0; right: 0; top: var(--app-top, 0px); bottom: 0;
           display: flex; flex-direction: column; overflow: hidden; background: var(--page); }
+        html.keyboard #app { bottom: auto; height: var(--app-h, 100%); }
         #scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch;
           overscroll-behavior-y: contain; scrollbar-width: none; display: flex; flex-direction: column;
           scroll-padding-top: calc(env(safe-area-inset-top, 0px) + var(--bar) + 16px); }

@@ -145,9 +145,69 @@ enum PageScroll {
         }
         window.addEventListener('focusin', syncViewport);
         window.addEventListener('focusout', syncViewport);
+        let kbDrag = null;
+        function dismissibleInput() {
+          const active = document.activeElement;
+          if (!active) return null;
+          if (active === $('words') && !$('box').hidden) return active;
+          if (active === $('query') && !$('search').hidden) return active;
+          return null;
+        }
+        function startKeyboardDrag(event) {
+          const active = dismissibleInput();
+          if (!active || !event.touches || event.touches.length !== 1 || selecting()) { kbDrag = null; return; }
+          const rawTarget = event.target;
+          const target = rawTarget && typeof rawTarget.closest === 'function' ? rawTarget : rawTarget && rawTarget.parentElement;
+          if (!target || target.closest('dialog') || target.closest('#mic') || target.closest('#voicerow')) { kbDrag = null; return; }
+          const inBox = Boolean(target.closest('#box'));
+          const inScroll = Boolean(target.closest('#scroll'));
+          if (!inBox && !inScroll) { kbDrag = null; return; }
+          if (target === $('words') && $('words').scrollTop > 0) { kbDrag = null; return; }
+          const touch = event.touches[0];
+          kbDrag = {
+            x: touch.clientX,
+            y: touch.clientY,
+            minY: touch.clientY,
+            inBox,
+            atTop: inScroll && scrollYPos() <= 0,
+          };
+        }
+        function moveKeyboardDrag(event) {
+          if (!kbDrag) return;
+          if (!event.touches || event.touches.length !== 1 || selecting()) { kbDrag = null; return; }
+          const active = dismissibleInput();
+          if (!active) { kbDrag = null; return; }
+          const touch = event.touches[0];
+          if (touch.clientY < kbDrag.minY) kbDrag.minY = touch.clientY;
+          const dx = touch.clientX - kbDrag.x;
+          const dy = touch.clientY - kbDrag.minY;
+          if (dy <= 0) return;
+          if (Math.abs(dx) > dy) {
+            if (Math.abs(dx) > 16) kbDrag = null;
+            return;
+          }
+          let dismiss = false;
+          if (active === $('words')) {
+            if (kbDrag.inBox) {
+              dismiss = dy >= 20 && dy > Math.abs(dx) * 1.2;
+            } else {
+              const edge = $('box').getBoundingClientRect().top;
+              dismiss = (dy >= 12 && edge > 0 && touch.clientY >= edge)
+                || (kbDrag.atTop && dy >= 40 && dy > Math.abs(dx) * 1.2);
+            }
+          } else if (!kbDrag.inBox) {
+            dismiss = dy >= 28 && dy > Math.abs(dx) * 1.2;
+          }
+          if (dismiss) {
+            kbDrag = null;
+            active.blur();
+          }
+        }
         scroller().addEventListener('touchstart', () => { dragging = true; dragY = clampedY(); }, { passive: true });
-        window.addEventListener('touchend', () => { dragging = false; dragEnd = Date.now(); }, { passive: true });
-        window.addEventListener('touchcancel', () => { dragging = false; dragEnd = Date.now(); }, { passive: true });
+        window.addEventListener('touchstart', startKeyboardDrag, { passive: true });
+        window.addEventListener('touchmove', moveKeyboardDrag, { passive: true });
+        window.addEventListener('touchend', () => { dragging = false; dragEnd = Date.now(); kbDrag = null; }, { passive: true });
+        window.addEventListener('touchcancel', () => { dragging = false; dragEnd = Date.now(); kbDrag = null; }, { passive: true });
         scroller().addEventListener('wheel', () => { wheelAt = Date.now(); if (dragY === null) dragY = clampedY(); }, { passive: true });
         $('top').addEventListener('focusin', () => away(false));
         scroller().addEventListener('scroll', () => {

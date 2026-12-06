@@ -2409,6 +2409,116 @@ final class PressPhoneTests: XCTestCase {
         try await phone.tap(".stopped-act")
         try await did("carryOn", .carryOn("w1"))
     }
+
+    func testSwipeDownDismissesKeyboardLikeIMessage() async throws {
+        let longHistory = (0..<24).map { i in
+            Exchange(
+                id: "sw-\(i)",
+                asker: .you,
+                askedAt: noon.addingTimeInterval(Double(i) * 60),
+                ask: "Message number \(i) with enough words to overflow the mobile feed vertically.",
+                reply: "Reply number \(i) from the kitten so the scroll container overflows well past one screen.",
+                repliedAt: noon.addingTimeInterval(Double(i) * 60 + 10)
+            )
+        }
+        let longBook = ChannelBook.build(
+            kittens: [steve],
+            threads: [thread("a", of: steve)],
+            transcripts: ["a": longHistory],
+            isReading: false,
+            unreadable: 0,
+            cantReachT3: false,
+            now: noon
+        )
+        phone = Phone(book: longBook, now: noon, paired: true)
+        phone.open(threadKey)
+        try await shows(threadKey)
+
+        let longChecks = try await phone.run("""
+        const swipe = (target, points) => {
+          const send = (type, pt) => {
+            const ev = new Event(type, { bubbles: true, cancelable: true });
+            Object.defineProperty(ev, 'touches', { value: pt ? [{ clientX: pt[0], clientY: pt[1] }] : [] });
+            target.dispatchEvent(ev);
+          };
+          send('touchstart', points[0]);
+          for (let i = 1; i < points.length; i++) send('touchmove', points[i]);
+          send('touchend', null);
+        };
+
+        const words = $('words');
+        const box = $('box');
+        const scroller = $('scroll');
+        scroller.scrollTop = scroller.scrollHeight;
+        const boxTop = box.getBoundingClientRect().top;
+
+        words.focus();
+        swipe(scroller, [[180, 140], [180, 260], [180, boxTop - 40]]);
+        const keptWhileReading = document.activeElement === words;
+
+        swipe(scroller, [[180, boxTop - 80], [180, boxTop - 20], [180, boxTop + 12]]);
+        const dismissedAcrossEdge = document.activeElement !== words;
+
+        words.focus();
+        swipe(box, [[120, boxTop + 20], [180, boxTop + 28]]);
+        const keptOnHorizontalSwipe = document.activeElement === words;
+
+        swipe($('mic'), [[310, boxTop + 40], [310, boxTop + 80]]);
+        const keptOnVoiceHold = document.activeElement === words;
+
+        words.value = Array.from({ length: 16 }, (_, i) => 'line ' + i).join('\\n');
+        words.dispatchEvent(new Event('input', { bubbles: true }));
+        words.scrollTop = 40;
+        const canScrollWords = words.scrollTop > 0;
+        swipe(words, [[180, boxTop + 20], [180, boxTop + 60]]);
+        const keptWhileScrollingDraft = !canScrollWords || document.activeElement === words;
+
+        words.scrollTop = 0;
+        swipe(box, [[180, boxTop + 16], [180, boxTop + 46]]);
+        const dismissedOnBoxPull = document.activeElement !== words;
+
+        $('find').click();
+        const query = $('query');
+        query.focus();
+        swipe(scroller, [[180, 200], [180, 240]]);
+        const dismissedSearch = document.activeElement !== query;
+
+        return {
+          keptWhileReading,
+          dismissedAcrossEdge,
+          keptOnHorizontalSwipe,
+          keptOnVoiceHold,
+          keptWhileScrollingDraft,
+          dismissedOnBoxPull,
+          dismissedSearch,
+        };
+        """) as? [String: Any]
+        XCTAssertEqual(longChecks?["keptWhileReading"] as? Bool, true)
+        XCTAssertEqual(longChecks?["dismissedAcrossEdge"] as? Bool, true)
+        XCTAssertEqual(longChecks?["keptOnHorizontalSwipe"] as? Bool, true)
+        XCTAssertEqual(longChecks?["keptOnVoiceHold"] as? Bool, true)
+        XCTAssertEqual(longChecks?["keptWhileScrollingDraft"] as? Bool, true)
+        XCTAssertEqual(longChecks?["dismissedOnBoxPull"] as? Bool, true)
+        XCTAssertEqual(longChecks?["dismissedSearch"] as? Bool, true)
+
+        try await open(at: threadKey)
+        let dismissedAtTop = try await phone.run("""
+        const words = $('words');
+        const scroller = $('scroll');
+        scroller.scrollTop = 0;
+        words.focus();
+        const send = (type, pt) => {
+          const ev = new Event(type, { bubbles: true, cancelable: true });
+          Object.defineProperty(ev, 'touches', { value: pt ? [{ clientX: pt[0], clientY: pt[1] }] : [] });
+          scroller.dispatchEvent(ev);
+        };
+        send('touchstart', [180, 180]);
+        send('touchmove', [180, 232]);
+        send('touchend', null);
+        return document.activeElement !== words;
+        """) as? Bool
+        XCTAssertEqual(dismissedAtTop, true)
+    }
 }
 
 @MainActor
