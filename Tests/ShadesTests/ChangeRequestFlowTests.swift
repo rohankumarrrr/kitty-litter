@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 @testable import Shades
 import ShadesCore
@@ -80,9 +81,13 @@ final class ChangeRequestFlowTests: XCTestCase {
         AgentThread(id: id, title: "\(kitten.name): Fix the install", projectTitle: nil, status: status, model: "m", updatedAt: clock, projectPath: kitten.folder, lastRunID: "run-\(id)", lastRunEndedAt: clock)
     }
 
-    private func finishClawde(_ report: String, on machine: Machine = .mac, runtimeMode: RuntimeMode? = nil) async throws -> InboxEntry {
-        backend.reports["w"] = report
-        var finished = thread("w", of: clawde)
+    private final class TestWindow: ChannelsPanel {
+        override var isKeyWindow: Bool { true }
+    }
+
+    private func finishClawde(_ report: String, threadID: String = "w", on machine: Machine = .mac, runtimeMode: RuntimeMode? = nil) async throws -> InboxEntry {
+        backend.reports[threadID] = report
+        var finished = thread(threadID, of: clawde)
         finished.machine = machine
         finished.runtimeMode = runtimeMode
         controller.threadsChanged([finished])
@@ -90,7 +95,7 @@ final class ChangeRequestFlowTests: XCTestCase {
             await controller.reportTask?.value
             await Task.yield()
         }
-        return try XCTUnwrap(controller.inbox.entries.first { $0.change != nil })
+        return try XCTUnwrap(controller.inbox.entries.first { $0.threadID == threadID && $0.change != nil })
     }
 
     private func settle() async {
@@ -464,5 +469,169 @@ final class ChangeRequestFlowTests: XCTestCase {
         await settle()
         XCTAssertEqual(try String(contentsOf: profileURL, encoding: .utf8), initialProfile)
         XCTAssertTrue(backend.sent.last?.prompt.text.contains("This file is on your server") == true)
+    }
+
+    func testInlineChangeAndAskCardsInMacThreadViewSupportHitTestedClickAndKeyboardAndBlockReturn() throws {
+        var change = ChangeRequest(
+            file: "~/kittens/clawde/kitten.json",
+            replace: "\"seesScreen\": false",
+            with: "\"seesScreen\": false,\n  \"takesAttachedFiles\": true",
+            why: "Accept attached files."
+        )
+        change.widens = ["Sets `takesAttachedFiles` to `true`."]
+        change.review = "Safe to allow."
+        var broken = ChangeRequest(file: "~/kittens/clawde/kitten.json", replace: "old", with: "new", why: "Stale.")
+        broken.problem = "That file has changed since."
+        let changeEntry = InboxEntry(id: "chg-ui", kind: .decision, text: "Change profile.", threadID: "w", threadTitle: "Clawde: Update", at: clock, change: change)
+        let brokenEntry = InboxEntry(id: "chg-bad", kind: .decision, text: "Stale profile.", threadID: "w", threadTitle: "Clawde: Update", at: clock, change: broken)
+        let askEntry = InboxEntry(id: "ask-ui", kind: .decision, text: "Merge PR?", threadID: "w", threadTitle: "Clawde: Update", at: clock, ask: AskRequest(ask: "Merge pull request 42.", why: "CI is green.", review: "Looks good.", readFromWords: false))
+        let thread = AgentThread(id: "w", title: "Clawde: Update", projectTitle: "Clawde", status: .completed, model: "m", updatedAt: clock, projectPath: clawde.folder)
+        let book = ChannelBook.build(
+            kittens: [clawde],
+            threads: [thread],
+            transcripts: ["w": [Exchange(id: "e1", asker: .you, askedAt: clock.addingTimeInterval(-60), ask: "Update it.", reply: "Ready.", repliedAt: clock)]],
+            isReading: false,
+            unreadable: 0,
+            cantReachT3: false,
+            waiting: Waiting(owners: ["chg-ui": clawde.id, "chg-bad": clawde.id, "ask-ui": clawde.id], reports: [changeEntry, brokenEntry, askEntry]),
+            now: clock
+        )
+
+        let view = ChannelsView()
+        let size = NSSize(width: 1120, height: 800)
+        view.frame = NSRect(origin: .zero, size: size)
+        let window = TestWindow()
+        window.setContentSize(size)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        var actions: [MessagesAction] = []
+        view.onAction = { actions.append($0) }
+        view.show(book)
+        view.select(.thread("w", in: .channel(.of(clawde))))
+        view.layoutSubtreeIfNeeded()
+
+        let cards = view.threadPane.shownDecisionCards
+        XCTAssertEqual(cards.map(\.decisionID), ["chg-ui", "chg-bad", "ask-ui"])
+
+        let changeCard = try XCTUnwrap(cards.first { $0.decisionID == "chg-ui" })
+        changeCard.scrollToVisible(changeCard.bounds)
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(changeCard.optionRows.map(\.optionID), ["allow", "deny", "ignore"])
+        XCTAssertTrue(changeCard.pickedOptionIDs.isEmpty)
+        XCTAssertFalse(changeCard.submitButton.isArmed)
+        try Press.click(changeCard.optionRows[0])
+        XCTAssertEqual(changeCard.pickedOptionIDs, ["allow"])
+        XCTAssertTrue(changeCard.submitButton.isArmed)
+
+        let enterEvent = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36
+        ))
+        window.sendEvent(enterEvent)
+        XCTAssertEqual(actions, [], "Return never confirms inline change card")
+
+        try Press.click(changeCard.submitButton)
+        XCTAssertEqual(actions, [.inbox(.allow(id: "chg-ui"))])
+        XCTAssertTrue(changeCard.isFolded)
+
+        let brokenCard = try XCTUnwrap(cards.first { $0.decisionID == "chg-bad" })
+        XCTAssertEqual(brokenCard.optionRows.map(\.optionID), ["deny", "ignore"], "problematic change card never offers Allow")
+
+        actions.removeAll()
+        let askCard = try XCTUnwrap(cards.first { $0.decisionID == "ask-ui" })
+        askCard.scrollToVisible(askCard.bounds)
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(askCard.optionRows.map(\.optionID), ["allow", "deny", "ignore"])
+        XCTAssertTrue(askCard.pickedOptionIDs.isEmpty)
+        XCTAssertFalse(askCard.submitButton.isArmed)
+
+        let digitTwo = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, characters: "2", charactersIgnoringModifiers: "2", isARepeat: false, keyCode: 19
+        ))
+        window.sendEvent(digitTwo)
+        XCTAssertEqual(askCard.pickedOptionIDs, ["deny"], "keyboard digit picks Deny on newest waiting card")
+        XCTAssertEqual(askCard.submitButton.accessibilityLabel(), "Deny")
+        window.sendEvent(enterEvent)
+        XCTAssertEqual(actions, [], "Return never confirms inline ask card")
+
+        try Press.click(askCard.submitButton)
+        XCTAssertEqual(actions, [.inbox(.deny(id: "ask-ui"))])
+        XCTAssertTrue(askCard.isFolded)
+    }
+
+    func testPhoneAllowAppliesKittenProfileChangeThroughAppControllerAndRefusesStaleOne() async throws {
+        let profileURL = URL(fileURLWithPath: "\(clawde.folder)/kitten.json")
+        let initialProfile = """
+        {
+          "name": "Clawde",
+          "role": "The system",
+          "covers": "The app",
+          "seesScreen": false
+        }
+        """
+        try Data(initialProfile.utf8).write(to: profileURL)
+        controller.channelsPressed()
+
+        let entry = try await finishClawde(reply(asking: [
+            "file": profileURL.path,
+            "replace": "\"seesScreen\": false\n}",
+            "with": "\"seesScreen\": false,\n  \"takesAttachedFiles\": true\n}",
+            "why": "Let explicitly attached files reach Clawde.",
+        ]))
+        let book = try XCTUnwrap(stage.channelsUpdated.last)
+        let allowAction = try XCTUnwrap(PhoneAsk(act: "ask", id: entry.id, value: "accept").action(in: book, newTopic: { "x" }))
+        XCTAssertEqual(allowAction.action, .inbox(.allow(id: entry.id)))
+
+        controller.messagesAction(allowAction.action)
+        await settle()
+
+        let updated = try String(contentsOf: profileURL, encoding: .utf8)
+        XCTAssertTrue(updated.contains("\"takesAttachedFiles\": true"))
+        XCTAssertTrue(backend.sent.last?.prompt.text.contains("pressed Allow") == true)
+
+        let second = try await finishClawde(reply(asking: [
+            "file": profileURL.path,
+            "replace": "\"takesAttachedFiles\": true",
+            "with": "\"takesAttachedFiles\": false",
+            "why": "Turn it back off.",
+        ]), threadID: "w2")
+        let modifiedOnDisk = updated.replacingOccurrences(of: "\"The app\"", with: "\"The app (edited)\"")
+        try Data(modifiedOnDisk.utf8).write(to: profileURL)
+        controller.retireStaleChanges()
+        let staleBook = try XCTUnwrap(stage.channelsUpdated.last)
+        XCTAssertNil(PhoneAsk(act: "ask", id: second.id, value: "accept").action(in: staleBook, newTopic: { "x" }), "stale change refuses phone Allow")
+        let denyStale = try XCTUnwrap(PhoneAsk(act: "ask", id: second.id, value: "decline").action(in: staleBook, newTopic: { "x" }))
+        controller.messagesAction(denyStale.action)
+        await settle()
+        XCTAssertEqual(try String(contentsOf: profileURL, encoding: .utf8), modifiedOnDisk)
+    }
+
+    func testPhoneRefusesChangeCardWhenAlsoAskedInAStaysOnMacThread() async throws {
+        controller.channelsPressed()
+        let first = try await finishClawde(reply(asking: commaFix), threadID: "w1")
+        backend.reports["w2"] = reply(asking: commaFix)
+        controller.threadsChanged([thread("w1", of: clawde), thread("w2", of: clawde)])
+        await until {
+            self.controller.filing.isEmpty && self.controller.inbox.entries.first { $0.id == first.id }?.change?.alsoAskedIn.contains("w2") == true
+        }
+        let shared = try XCTUnwrap(controller.inbox.entries.first { $0.id == first.id })
+        XCTAssertEqual(shared.change?.alsoAskedIn, ["w2"])
+
+        let book = ChannelBook.build(
+            kittens: [clawde],
+            threads: [thread("w1", of: clawde), thread("w2", of: clawde)],
+            transcripts: [:],
+            isReading: false,
+            unreadable: 0,
+            cantReachT3: false,
+            waiting: Waiting(owners: [shared.id: clawde.id], reports: [shared]),
+            catsWork: ["w2"]
+        )
+        for value in ["accept", "decline", "ignore"] {
+            XCTAssertNil(PhoneAsk(act: "ask", id: shared.id, value: value).action(in: book, newTopic: { "x" }), "alsoAskedIn staysOnMac thread blocks \(value)")
+        }
+        XCTAssertEqual(try String(contentsOfFile: settingsFile, encoding: .utf8), original)
+        XCTAssertFalse(backend.sent.contains { $0.threadID == "w2" && $0.mode == .forward })
     }
 }

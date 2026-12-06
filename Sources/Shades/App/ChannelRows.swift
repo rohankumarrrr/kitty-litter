@@ -168,6 +168,7 @@ enum ChannelRows {
 
     static func thread(_ id: String, in book: ChannelBook, newFrom: [String: String] = [:]) -> [ChannelRow] {
         var rows: [ChannelRow] = []
+        var shownReports: Set<String> = []
         if let thread = book.threads[id] {
             let newID = newFrom[id]
             let newCount: Int
@@ -205,12 +206,13 @@ enum ChannelRows {
             rows.append(contentsOf: statusNotes(of: book))
         } else {
             let asks = book.listed[id] != nil && book.home(ofThread: id) == nil ? book.waiting.reports.filter { $0.threadID == id && !$0.isStanding } : []
+            shownReports = Set(asks.map(\.id))
             rows = asks.isEmpty ? [.note(emptyThreadNote(id, in: book))] : asks.map(ChannelRow.report)
         }
         let approvals = book.waiting.approvals.filter { book.thread(holding: $0.id, else: $0.threadID) == id }.map(ChannelRow.approval)
         let questions = book.waiting.questions.filter { book.thread(holding: $0.id, else: $0.threadID) == id }.map(ChannelRow.question)
-        let choices = book.waiting.reports.filter { $0.threadID == id && $0.choice != nil && $0.needsYou }.map(ChannelRow.report)
-        return rows + approvals + questions + choices
+        let requests = book.waiting.reports.filter { !shownReports.contains($0.id) && matchesInlineCard($0, thread: id) }.map(ChannelRow.report)
+        return rows + approvals + questions + requests
     }
 
     static func activityThreads(in book: ChannelBook, answered: [String: Int] = [:]) -> [String] {
@@ -240,7 +242,13 @@ enum ChannelRows {
     static func needsYou(_ id: String, in book: ChannelBook) -> Bool {
         book.waiting.approvals.contains { book.thread(holding: $0.id, else: $0.threadID) == id }
             || book.waiting.questions.contains { book.thread(holding: $0.id, else: $0.threadID) == id }
-            || book.waiting.reports.contains { $0.threadID == id && $0.choice != nil && $0.needsYou }
+            || book.waiting.reports.contains { matchesInlineCard($0, thread: id) }
+    }
+
+    private static func matchesInlineCard(_ entry: InboxEntry, thread id: String) -> Bool {
+        entry.needsYou
+            && (entry.change != nil || entry.ask != nil || entry.choice != nil)
+            && (entry.threadID == id || entry.change?.alsoAskedIn.contains(id) == true)
     }
 
     private static func activity(in book: ChannelBook) -> [ChannelRow] {

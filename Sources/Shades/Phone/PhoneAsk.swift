@@ -65,7 +65,7 @@ struct PhoneAsk: Decodable {
         case "choose":
             guard let entry = book.waiting.reports.first(where: { $0.id == id }),
                   let choice = entry.choice,
-                  !PhonePlace.staysOnMac(.thread(entry.threadID, in: .activity), in: book)
+                  !PhonePlace.staysOnMac(entry, in: book)
             else { return nil }
             if value == PhoneView.ignore.value { return (.inbox(.ignore(id: entry.id)), nil) }
             guard let raw = value, let index = Int(raw), choice.options.indices.contains(index) else { return nil }
@@ -81,9 +81,14 @@ struct PhoneAsk: Decodable {
             default: return nil
             }
         case "ask":
-            guard let entry = book.waiting.reports.first(where: { $0.id == id }), entry.change != nil || entry.ask != nil else { return nil }
+            guard let entry = book.waiting.reports.first(where: { $0.id == id }),
+                  entry.change != nil || entry.ask != nil,
+                  !PhonePlace.staysOnMac(entry, in: book)
+            else { return nil }
             if value == PhoneView.ignore.value { return (.inbox(.ignore(id: entry.id)), nil) }
-            guard entry.change == nil, let decision = value.flatMap(ApprovalDecision.init(rawValue:)), [.accept, .decline].contains(decision)
+            guard let decision = value.flatMap(ApprovalDecision.init(rawValue:)),
+                  [.accept, .decline].contains(decision),
+                  decision != .accept || entry.change?.problem == nil
             else { return nil }
             return (.inbox(decision == .accept ? .allow(id: entry.id) : .deny(id: entry.id)), nil)
         case "clear":

@@ -3,7 +3,6 @@ import ShadesCore
 
 extension CatWords {
     static let decisionIsOnMac = "Work I started for you needs a decision. Read it on your Mac."
-    static let allowChangeOnMac = "Allow or deny it on your Mac."
     static let ignore = "Ignore"
     static let replyWithOwnWords = "Reply with my own words"
     static let ignoreLeavesItWaiting = "Ignore leaves it waiting in T3."

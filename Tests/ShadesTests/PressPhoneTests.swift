@@ -690,12 +690,80 @@ final class PressPhoneTests: XCTestCase {
         XCTAssertEqual(phone.acts.last?.action, .inbox(.ignore(id: "k1")))
     }
 
-    func testASettingsChangeOnlyTakesIgnoreOnAPhone() async throws {
+    func testASettingsChangeCardTakesRadioConfirmAndIgnoreOnAPhone() async throws {
         try await open(at: "activity")
-        try await expect("[...document.querySelectorAll('.card.change button')].map((b) => b.textContent)", ["Ignore"])
+        try await expect("[...document.querySelectorAll('.card.change input[type=radio]')].map((r) => r.value)", ["decline", "accept"])
+        try await expect("[...document.querySelectorAll('.card.change input[type=radio]')].every((r) => !r.checked)", true)
+        try await expect("document.querySelector('.card.change button.capsule.go').disabled", true)
+        try await expect("document.querySelector('.card.change pre').textContent", "- a\n+ b")
+
+        try await phone.tap(".card.change .opt-name", "Allow")
+        try await expect("document.querySelector('.card.change button.capsule.go').disabled", false)
+        try await expect("document.querySelector('.card.change button.capsule.go').textContent", "Allow")
+        try await phone.tap(".card.change button.capsule.go", "Allow")
+        try await did("ask", .inbox(.allow(id: "c1")))
+        try await expect("[...document.querySelectorAll('.card.change input[type=radio]')].every((r) => r.disabled)", true)
+
+        phone.open("activity")
+        try await shows("activity")
+        try await phone.tap(".card.change .opt-name", "Deny")
+        try await phone.tap(".card.change button.capsule.go", "Deny")
+        try await phone.until("Deny answers the change") { asked("ask") == 2 }
+        XCTAssertEqual(phone.acts.last?.action, .inbox(.deny(id: "c1")))
+
+        phone.open("activity")
+        try await shows("activity")
         try await phone.tap(".card.change button", "Ignore")
-        try await did("ask", .inbox(.ignore(id: "c1")))
+        try await phone.until("Ignore dismisses the change") { asked("ask") == 3 }
+        XCTAssertEqual(phone.acts.last?.action, .inbox(.ignore(id: "c1")))
         try await expect("[...document.querySelectorAll('.card.change button')].every((b) => b.disabled)", true)
+    }
+
+    func testInlineChangeAndAskCardsWorkInsideThreadViewOnPhone() async throws {
+        let change = InboxEntry(
+            id: "c-inline",
+            kind: .decision,
+            text: "Asks to change ~/k/steve/kitten.json.",
+            threadID: "a",
+            threadTitle: "Work",
+            at: noon,
+            change: ChangeRequest(file: "~/k/steve/kitten.json", replace: "\"a\"", with: "\"b\"", why: "Update profile.")
+        )
+        let ask = InboxEntry(
+            id: "k-inline",
+            kind: .decision,
+            text: "Asks for your yes to: Merge PR.",
+            threadID: "a",
+            threadTitle: "Work",
+            at: noon,
+            ask: AskRequest(ask: "Merge PR.", readFromWords: false)
+        )
+        let waiting = Waiting(owners: ["c-inline": steve.id, "k-inline": steve.id], reports: [change, ask])
+        let customBook = ChannelBook.build(
+            kittens: [steve],
+            threads: [thread("a", of: steve)],
+            transcripts: ["a": [Exchange(id: "e1", asker: .you, askedAt: noon, ask: "Update it", reply: "Ready.", repliedAt: noon)]],
+            isReading: false, unreadable: 0, cantReachT3: false,
+            waiting: waiting
+        )
+        phone = Phone(book: customBook, now: noon, paired: true)
+        phone.open(threadKey)
+        try await shows(threadKey)
+
+        try await expect("document.querySelectorAll('.card.decision.change').length", 1)
+        try await expect("document.querySelectorAll('.card.decision.ask').length", 1)
+        try await expect("document.querySelector('.card.decision.change pre').textContent", "- \"a\"\n+ \"b\"")
+        try await expect("document.querySelector('.card.decision.change button.capsule.go').disabled", true)
+        try await expect("document.querySelector('.card.decision.ask button.capsule.go').disabled", true)
+
+        try await phone.tap(".card.decision.change .opt-name", "Allow")
+        try await phone.tap(".card.decision.change button.capsule.go", "Allow")
+        try await did("ask", .inbox(.allow(id: "c-inline")))
+
+        try await phone.tap(".card.decision.ask .opt-name", "Deny")
+        try await phone.tap(".card.decision.ask button.capsule.go", "Deny")
+        try await phone.until("inline ask denies") { asked("ask") == 2 }
+        XCTAssertEqual(phone.acts.last?.action, .inbox(.deny(id: "k-inline")))
     }
 
     func testAQuestionsChoiceAnswersItOnTheTap() async throws {
