@@ -5,7 +5,7 @@ import { MacBridge } from './bridge.mjs';
 import { HUB_VERSION, loadLocalKittens, loadOrCreateBridgeToken } from './config.mjs';
 import { isValidSubscription, PushDispatcher } from './push.mjs';
 import { ServerRouter } from './router.mjs';
-import { HubState, MAX_FILE_BYTES } from './state.mjs';
+import { HubState, MAX_FILE_BYTES, sha256Hex } from './state.mjs';
 import { T3Client } from './t3.mjs';
 import { buildStandbyPhoneView, diffPhoneView, parsePlaceKey, placeKeyOfThread } from './view.mjs';
 import { acceptWebSocket, rejectUpgrade } from './ws.mjs';
@@ -245,6 +245,14 @@ export function createHubServer(options = {}) {
     if (!bridge.macAwake) pushStandbyViews();
   });
 
+  bridge.on('authSync', () => {
+    for (const watcher of [...watchers]) {
+      if (watcher.tokenHash && !state.hasPairedHash(watcher.tokenHash)) {
+        closeWatcher(watcher);
+      }
+    }
+  });
+
   t3.on('shell', pushStandbyViews);
   t3.on('schedules', pushStandbyViews);
   t3.on('projection', pushStandbyViews);
@@ -284,6 +292,19 @@ export function createHubServer(options = {}) {
         headers: req.headers,
         body,
       });
+      if (urlPath === '/pair' && req.method === 'POST' && proxied.status === 200) {
+        try {
+          const paired = JSON.parse(proxied.body.toString('utf8'));
+          if (paired && typeof paired.key === 'string' && paired.key.length > 0) {
+            state.addPairedHash(sha256Hex(paired.key));
+          }
+        } catch {
+        }
+      }
+      if (urlPath === '/hello' && req.method === 'GET' && proxied.status === 204) {
+        const hash = state.extractPhoneBearerHash(req.headers.authorization);
+        if (hash) state.addPairedHash(hash);
+      }
       const responseHeaders = { ...DYNAMIC_SECURITY_HEADERS };
       for (const [k, v] of Object.entries(proxied.headers || {})) {
         const lower = k.toLowerCase();
@@ -393,8 +414,25 @@ export function createHubServer(options = {}) {
         return;
       }
 
-      if (!state.verifyPhoneBearer(req.headers.authorization)) {
-        if (bridge.macAwake && urlPath !== '/events') {
+      const tokenHash = state.extractPhoneBearerHash(req.headers.authorization);
+      let admitted = Boolean(tokenHash && state.hasPairedHash(tokenHash));
+      if (!admitted) {
+        if (bridge.macAwake && urlPath === '/events' && tokenHash) {
+          try {
+            const check = await bridge.proxyHttp({
+              method: 'GET',
+              path: '/hello',
+              query: {},
+              headers: { authorization: req.headers.authorization },
+              body: Buffer.alloc(0),
+            });
+            if (check.status === 204) {
+              state.addPairedHash(tokenHash);
+              admitted = true;
+            }
+          } catch {
+          }
+        } else if (bridge.macAwake && urlPath !== '/events') {
           let body = Buffer.alloc(0);
           if (method === 'POST') {
             try {
@@ -407,9 +445,13 @@ export function createHubServer(options = {}) {
           }
           const handled = await proxyOrFallback(req, res, { path: urlPath, query, body });
           if (handled) return;
+          sendStatus(res, 503);
+          return;
         }
-        sendStatus(res, 401);
-        return;
+        if (!admitted) {
+          sendStatus(res, 401);
+          return;
+        }
       }
 
       if (urlPath === '/events') {
@@ -435,6 +477,7 @@ export function createHubServer(options = {}) {
           gzipStream,
           key,
           page,
+          tokenHash,
           bridgeSseId: null,
           lastShownView: null,
           lastStandbyJson: null,
@@ -484,7 +527,8 @@ export function createHubServer(options = {}) {
         }
         if (bridge.macAwake) {
           const handled = await proxyOrFallback(req, res, { path: urlPath, query, body });
-          if (handled) return;
+          if (!handled) sendStatus(res, 503);
+          return;
         }
         let subscription;
         try {
@@ -521,7 +565,8 @@ export function createHubServer(options = {}) {
         }
         if (bridge.macAwake) {
           const handled = await proxyOrFallback(req, res, { path: urlPath, query, body });
-          if (handled) return;
+          if (!handled) sendJson(res, { error: 'unavailable' }, 503);
+          return;
         }
         sendJson(res, { error: 'unavailable' }, 503);
         return;
@@ -545,7 +590,8 @@ export function createHubServer(options = {}) {
         }
         if (bridge.macAwake) {
           const handled = await proxyOrFallback(req, res, { path: urlPath, query, body });
-          if (handled) return;
+          if (!handled) sendStatus(res, 503);
+          return;
         }
         let decodedName = '';
         try {
@@ -574,6 +620,10 @@ export function createHubServer(options = {}) {
       if (bridge.macAwake) {
         const handled = await proxyOrFallback(req, res, { path: urlPath, query, body });
         if (handled) return;
+        if (urlPath !== '/search') {
+          sendStatus(res, 503);
+          return;
+        }
       }
 
       let parsedBody;

@@ -4,7 +4,7 @@ import http from 'node:http';
 import https from 'node:https';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-const DEFAULT_MAX_FRAME_BYTES = 64 * 1024 * 1024;
+const DEFAULT_MAX_FRAME_BYTES = 80 * 1024 * 1024;
 
 function acceptDigest(key) {
   return crypto.createHash('sha1').update(`${key}${WS_GUID}`).digest('base64');

@@ -593,7 +593,23 @@ export class T3AuthClient {
     return next;
   }
 
-  async #issueViaCli() {
+  async #revokeSession(sessionId, activeToken) {
+    if (!sessionId || !activeToken) return;
+    try {
+      await this.fetchImpl(`${this.origin}/api/auth/clients/revoke`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${activeToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ sessionId }),
+        redirect: 'manual',
+      });
+    } catch {
+    }
+  }
+
+  async #issueViaCli(previousSessionId = null) {
     const args = [
       'auth', 'session', 'issue',
       '--scope', 'orchestration:read',
@@ -619,12 +635,16 @@ export class T3AuthClient {
       expiresAt: parsed.expiresAt || null,
     };
     this.#saveCredential(next);
+    if (previousSessionId && previousSessionId !== next.sessionId) {
+      this.#revokeSession(previousSessionId, next.token).catch(() => {});
+    }
     return next;
   }
 
   async getToken({ forceNew = false } = {}) {
     await this.checkEnvironment();
-    const saved = forceNew ? null : this.#loadSaved();
+    const existing = this.#loadSaved();
+    const saved = forceNew ? null : existing;
     if (saved) {
       const checked = await this.#validateSaved(saved);
       if (checked && !checked.dueForRenewal) return checked.credential.token;
@@ -632,14 +652,14 @@ export class T3AuthClient {
         const renewed = await this.#renewOverHttp(checked.credential);
         if (renewed) return renewed.token;
         try {
-          const fresh = await this.#issueViaCli();
+          const fresh = await this.#issueViaCli(checked.credential.sessionId);
           return fresh.token;
         } catch {
           return checked.credential.token;
         }
       }
     }
-    const fresh = await this.#issueViaCli();
+    const fresh = await this.#issueViaCli(existing?.sessionId || null);
     return fresh.token;
   }
 
@@ -1253,7 +1273,30 @@ export class T3Client extends EventEmitter {
         redirect: 'manual',
       });
       if (res.status !== 200) return null;
-      return Buffer.from(await res.arrayBuffer());
+      const contentLen = Number.parseInt(res.headers.get('content-length') || '', 10);
+      if (Number.isFinite(contentLen) && contentLen > ref.maxBytes) {
+        if (res.body && typeof res.body.cancel === 'function') res.body.cancel().catch(() => {});
+        return null;
+      }
+      if (!res.body || typeof res.body.getReader !== 'function') {
+        const buf = Buffer.from(await res.arrayBuffer());
+        return buf.length <= ref.maxBytes ? buf : null;
+      }
+      const reader = res.body.getReader();
+      const chunks = [];
+      let total = 0;
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const piece = Buffer.from(value);
+        total += piece.length;
+        if (total > ref.maxBytes) {
+          reader.cancel().catch(() => {});
+          return null;
+        }
+        chunks.push(piece);
+      }
+      return Buffer.concat(chunks);
     }
     if (!cwd) return null;
     const res = await this.call('projects.readFile', {
@@ -1261,7 +1304,7 @@ export class T3Client extends EventEmitter {
       relativePath: ref.path,
       allowMissing: true,
     });
-    if (!res || res.exists === false || typeof res.contents !== 'string') return null;
+    if (!res || res.exists === false || res.truncated === true || typeof res.contents !== 'string') return null;
     return Buffer.from(res.contents, 'utf8');
   }
 

@@ -9,8 +9,14 @@ import {
   validateWorkspaceFile,
 } from './requests.mjs';
 import {
+  isPrivateThread,
+  isUserFacingThread,
+  kittenMayReceiveFilesOnServer,
+  threadMayReceiveFiles,
+} from './router.mjs';
+import {
   buildMergedModel,
-  escapePlacePart,
+  canCarryOnThread,
   parsePlaceKey,
   placeKeyOfKitten,
   placeKeyOfThread,
@@ -43,7 +49,7 @@ function validateAnswerParts(form, answers) {
 
 function makeSessionBriefs(model) {
   const active = [...model.listed.values()]
-    .filter((t) => t.createdBy === 'user' || t.isWorking)
+    .filter((t) => isUserFacingThread(t, { approvals: model.approvals, questions: model.questions, reports: model.reports }))
     .sort((a, b) => {
       if (Boolean(a.isWorking) !== Boolean(b.isWorking)) return a.isWorking ? -1 : 1;
       return (b.updatedAt || 0) - (a.updatedAt || 0);
@@ -53,12 +59,21 @@ function makeSessionBriefs(model) {
   return active.map((t, idx) => {
     const owner = t.ownerId ? model.kittenById.get(t.ownerId) : null;
     const thread = model.threads.get(t.id);
-    const lastReply = thread ? [...(thread.messages || [])].reverse().find((m) => m.kind === 'reply' && m.text) : null;
+    const hidden = isPrivateThread({
+      projectPath: t.projectPath || null,
+      hasKittenOwner: Boolean(owner),
+      privateFolders: model.snap.privateFolders,
+    });
+    const lastReply = !hidden && thread
+      ? [...(thread.messages || [])].reverse().find((m) => m.kind === 'reply' && m.text)
+      : null;
     return {
       number: idx + 1,
       id: t.id,
       title: t.title,
       project: t.projectTitle || owner?.name || null,
+      projectPath: t.projectPath || null,
+      repositoryKey: t.repositoryKey || null,
       status: t.status,
       model: t.model || 'Claude',
       machine: t.machine,
@@ -160,7 +175,13 @@ export class StandbyActions {
     if (parsed.kind === 'kitten') {
       const kitten = model.kittenById.get(parsed.kittenId);
       if (!kitten || kitten.planned || kitten.runsOn !== 'server') return { status: 409 };
-      if (fileIds.length > 0 && kitten.refusesAttachedFiles) return { status: 409 };
+      if (fileIds.length > 0 && !kittenMayReceiveFilesOnServer({
+        kitten,
+        kittens: model.kittens,
+        serverSendsScreen: model.snap.serverSendsScreen === true,
+      })) {
+        return { status: 409 };
+      }
       const files = this.state.takeUploadedFiles(fileIds);
       if (files === null) return { status: 409 };
 
@@ -191,7 +212,7 @@ export class StandbyActions {
       this.onChange();
 
       try {
-        const started = await this.router.startServerKittenThread({ kitten, words, files });
+        const started = await this.router.startServerKittenThread({ kitten, words, files, kittens: model.kittens });
         this.state.localStartedTopics.set(topicId, started.threadId);
         this.onChange();
         return { status: 200, json: { open: placeKeyOfThread(started.threadId, channelKey) } };
@@ -209,8 +230,19 @@ export class StandbyActions {
       if ((!thread && !listed) || (thread?.machine || listed?.machine) !== 'server') {
         return { status: 409 };
       }
-      const owner = (thread?.ownerId || listed?.ownerId) ? model.kittenById.get(thread?.ownerId || listed?.ownerId) : null;
-      if (fileIds.length > 0 && owner?.refusesAttachedFiles) return { status: 409 };
+      if (fileIds.length > 0 && !threadMayReceiveFiles({
+        threadId,
+        title: thread?.title || listed?.title || '',
+        projectPath: listed?.projectPath || null,
+        repositoryKey: listed?.repositoryKey || null,
+        machine: 'server',
+        kittens: model.kittens,
+        t3: this.t3,
+        listed: model.listed,
+        serverSendsScreen: model.snap.serverSendsScreen === true,
+      })) {
+        return { status: 409 };
+      }
       const files = this.state.takeUploadedFiles(fileIds);
       if (files === null) return { status: 409 };
 
@@ -456,9 +488,12 @@ export class StandbyActions {
   }
 
   async #carryOnOne(threadId, model) {
+    if (!canCarryOnThread(threadId, model)) return false;
     const entry = model.listed.get(threadId);
-    if (!entry || entry.machine !== 'server') return false;
     const runId = entry.lastRunID || 'latest';
+    const runKey = `${threadId}:${runId}`;
+    if (this.state.localCarriedOnRuns.has(runKey)) return false;
+    this.state.localCarriedOnRuns.add(runKey);
     const messageId = `shades-continue:${runId}:${crypto.randomUUID()}`;
     const note = formatManualCarryOnNote();
     try {
@@ -472,15 +507,22 @@ export class StandbyActions {
       });
       return true;
     } catch {
+      if (entry.status !== 'failed') {
+        this.state.localCarriedOnRuns.delete(runKey);
+        return false;
+      }
       try {
+        const retryId = `shades-continue:${runId}:${crypto.randomUUID()}`;
         await this.t3.dispatchMessage({
           threadId,
           text: note,
           createdBy: 'agent',
-          messageId: `shades-continue:${runId}:${crypto.randomUUID()}`,
+          messageId: retryId,
+          commandId: retryId,
         });
         return true;
       } catch {
+        this.state.localCarriedOnRuns.delete(runKey);
         return false;
       }
     }
@@ -497,9 +539,7 @@ export class StandbyActions {
   }
 
   async #handleCarryOnAll(model) {
-    const eligible = [...model.listed.values()].filter(
-      (t) => t.machine === 'server' && (t.status === 'failed' || t.status === 'interrupted') && !t.stoppedByUsageLimit,
-    );
+    const eligible = [...model.listed.values()].filter((t) => canCarryOnThread(t.id, model));
     if (eligible.length < 2) return { status: 409 };
     for (const t of eligible) {
       await this.#carryOnOne(t.id, model);

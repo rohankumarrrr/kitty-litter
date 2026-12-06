@@ -212,7 +212,8 @@ export function buildPushRequest(payloadObj, subscription, vapidPrivateKeyB64Url
 }
 
 export function notificationTitle(who, kind) {
-  const actor = who || 'An agent';
+  const raw = String(who || 'An agent').trim();
+  const actor = raw.length > 160 ? `${raw.slice(0, 159)}…` : (raw || 'An agent');
   switch (kind) {
     case 'approval': return `${actor} needs an approval`;
     case 'question': return `${actor} has a question`;
@@ -273,18 +274,14 @@ export class PushDispatcher {
     if (!privateKey || subscriptions.length === 0) {
       return { sent: 0, skipped: 'no_subscriptions' };
     }
-    this.sentAlerts.add(alertId);
-    if (this.sentAlerts.size > 1000) {
-      const first = this.sentAlerts.values().next().value;
-      if (first !== undefined) this.sentAlerts.delete(first);
-    }
 
     const payload = {
       title: notificationTitle(who, kind),
-      tag: alertId,
-      key: openKey || 'activity',
+      tag: String(alertId).slice(0, 160),
+      key: String(openKey || 'activity').slice(0, 200),
     };
     let sent = 0;
+    let transientFailures = 0;
     for (const subscription of [...subscriptions]) {
       if (!isValidSubscription(subscription)) continue;
       try {
@@ -294,8 +291,18 @@ export class PushDispatcher {
           this.state.removePushSubscription(subscription.endpoint);
         } else if (status >= 200 && status < 300) {
           sent += 1;
+        } else {
+          transientFailures += 1;
         }
       } catch {
+        transientFailures += 1;
+      }
+    }
+    if (sent > 0 || transientFailures === 0) {
+      this.sentAlerts.add(alertId);
+      if (this.sentAlerts.size > 1000) {
+        const first = this.sentAlerts.values().next().value;
+        if (first !== undefined) this.sentAlerts.delete(first);
       }
     }
     return { sent };

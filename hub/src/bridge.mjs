@@ -149,16 +149,34 @@ export class MacBridge extends EventEmitter {
         this.state.syncAuth(msg);
         this.emit('authSync');
         break;
-      case 'snapshot_sync':
+      case 'snapshot_sync': {
         this.state.syncSnapshot(msg.snapshot || msg);
-        this.state.clearStandbyOverlay();
+        if (this.state.pendingReconcileActions().length === 0) {
+          this.state.clearStandbyOverlay();
+        }
+        if (!this.macAwake) {
+          this.macAwake = true;
+          this.pushPendingReconcile();
+          this.emit('macState', true);
+        }
         this.emit('snapshotSync');
+        break;
+      }
+      case 'mac_awake':
+        if (!this.macAwake) {
+          this.macAwake = true;
+          this.pushPendingReconcile();
+          this.emit('macState', true);
+        }
         break;
       case 'mac_sleeping':
         this.#transitionToAsleep();
         break;
       case 'reconcile_ack':
         this.state.ackReconcileActions(msg.ids);
+        if (this.state.pendingReconcileActions().length === 0) {
+          this.state.clearStandbyOverlay();
+        }
         break;
       case 'http_res': {
         const pending = this.pendingHttp.get(msg.id);

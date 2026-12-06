@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { extractRequestsFromReply, extractWorkspaceFiles } from './requests.mjs';
-import { slugOf } from './router.mjs';
+import { kittenMayReceiveFilesOnServer, slugOf, threadMayReceiveFiles } from './router.mjs';
 import { approvalSummary, deriveAgentStatus, parseAnswerForm, parseTranscript } from './t3.mjs';
 
 export const REACTION_MARKS = [
@@ -331,6 +331,8 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
       activeRunID: shell.activeRunId || null,
       lastRunEndedAt: latestRunEndedAt,
       createdBy: shell.createdBy || 'user',
+      parentThreadId: shell.lineage?.parentThreadId || null,
+      hasYourWords: Boolean(shell.latestUserAuthoredMessageAt),
       ownerId: owner ? owner.id : null,
       home: owner ? `c:${owner.id}` : 'threads',
       model: shell.modelSelection?.model || '',
@@ -721,11 +723,14 @@ function canStopThread(threadId, model) {
   return entry.status === 'starting' || entry.status === 'running';
 }
 
-function canCarryOnThread(threadId, model) {
+export function canCarryOnThread(threadId, model) {
   const entry = model.listed.get(threadId);
   if (!entry || entry.machine !== 'server') return false;
+  if (entry.isWorking) return false;
   if (entry.status !== 'failed' && entry.status !== 'interrupted') return false;
   if (entry.stoppedByUsageLimit) return false;
+  const runKey = `${threadId}:${entry.lastRunID || 'latest'}`;
+  if (model.state?.localCarriedOnRuns?.has(runKey)) return false;
   return (model.nowMs - entry.updatedAt) < CARRY_ON_WINDOW_MS;
 }
 
@@ -1478,7 +1483,11 @@ export function buildStandbyPhoneView({ key, state, t3, localKittens = [], nowMs
               label: `Starts a new thread with ${kitten.name}`,
               placeholder: `Message ${kitten.name}`,
               ready: true,
-              files: !kitten.refusesAttachedFiles,
+              files: kittenMayReceiveFilesOnServer({
+                kitten,
+                kittens: model.kittens,
+                serverSendsScreen: model.snap.serverSendsScreen === true,
+              }),
             }
           : {
               label: 'Paused · Mac asleep',
@@ -1512,12 +1521,23 @@ export function buildStandbyPhoneView({ key, state, t3, localKittens = [], nowMs
           ? 'Threads'
           : owner?.name || 'The Kitty Litter';
       const stoppable = canStopThread(thread.id, model);
+      const entry = model.listed.get(thread.id);
       const box = isServerThread
         ? {
             label: thread.title ? `Replies in ${thread.title}` : 'Replies in this thread',
             placeholder: 'Reply…',
             ready: true,
-            files: owner ? !owner.refusesAttachedFiles : true,
+            files: threadMayReceiveFiles({
+              threadId: thread.id,
+              title: thread.title || entry?.title || '',
+              projectPath: entry?.projectPath || null,
+              repositoryKey: entry?.repositoryKey || null,
+              machine: 'server',
+              kittens: model.kittens,
+              t3: model.t3,
+              listed: model.listed,
+              serverSendsScreen: model.snap.serverSendsScreen === true,
+            }),
             ...(stoppable ? { stoppable: true, threadID: thread.id } : {}),
           }
         : {

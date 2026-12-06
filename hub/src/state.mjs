@@ -33,10 +33,24 @@ function assetDiskKey(urlPath) {
   return crypto.createHash('sha256').update(urlPath).digest('hex');
 }
 
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function arrayOfObjects(value) {
+  return Array.isArray(value) ? value.filter((item) => isPlainObject(item)) : [];
+}
+
+function arrayOfStrings(value) {
+  return Array.isArray(value) ? value.filter((item) => typeof item === 'string') : [];
+}
+
 function defaultSnapshot() {
   return {
     syncedAt: null,
     macEnvironmentId: null,
+    serverSendsScreen: false,
+    privateFolders: null,
     kittens: [],
     threads: {},
     listed: {},
@@ -70,6 +84,63 @@ function defaultSnapshot() {
   };
 }
 
+export function sanitizeSnapshot(raw, fallbackSyncedAt = null) {
+  const base = defaultSnapshot();
+  if (!isPlainObject(raw)) return base;
+  const waitingRaw = isPlainObject(raw.waiting) ? raw.waiting : {};
+  const prioritiesRaw = isPlainObject(raw.priorities) ? raw.priorities : {};
+  const privateFolders = Array.isArray(raw.privateFolders)
+    ? arrayOfStrings(raw.privateFolders)
+    : isPlainObject(raw.privateFolders) && Array.isArray(raw.privateFolders.folders)
+      ? arrayOfStrings(raw.privateFolders.folders)
+      : null;
+
+  return {
+    ...base,
+    syncedAt: typeof raw.syncedAt === 'number' && Number.isFinite(raw.syncedAt) ? raw.syncedAt : fallbackSyncedAt,
+    macEnvironmentId: typeof raw.macEnvironmentId === 'string' ? raw.macEnvironmentId : null,
+    serverSendsScreen: raw.serverSendsScreen === true,
+    privateFolders,
+    kittens: arrayOfObjects(raw.kittens).filter((k) => typeof k.id === 'string' && typeof k.name === 'string'),
+    threads: isPlainObject(raw.threads) ? raw.threads : {},
+    listed: isPlainObject(raw.listed) ? raw.listed : {},
+    schedules: arrayOfObjects(raw.schedules),
+    waiting: {
+      approvals: arrayOfObjects(waitingRaw.approvals),
+      questions: arrayOfObjects(waitingRaw.questions),
+      reports: arrayOfObjects(waitingRaw.reports),
+      ideas: arrayOfObjects(waitingRaw.ideas),
+      lockdown: isPlainObject(waitingRaw.lockdown) ? waitingRaw.lockdown : null,
+      sendingIdeas: arrayOfStrings(waitingRaw.sendingIdeas),
+    },
+    shadesRoutes: arrayOfObjects(raw.shadesRoutes),
+    priorities: {
+      focus: typeof prioritiesRaw.focus === 'string' ? prioritiesRaw.focus : null,
+      backlogs: isPlainObject(prioritiesRaw.backlogs) ? prioritiesRaw.backlogs : {},
+    },
+    usageLine: typeof raw.usageLine === 'string' ? raw.usageLine : null,
+    claudeFallback: isPlainObject(raw.claudeFallback) ? raw.claudeFallback : null,
+    quickModel: isPlainObject(raw.quickModel) ? raw.quickModel : undefined,
+    frontierModel: isPlainObject(raw.frontierModel) ? raw.frontierModel : undefined,
+    fallbackModel: isPlainObject(raw.fallbackModel) ? raw.fallbackModel : undefined,
+    frontierMode: typeof raw.frontierMode === 'string' ? raw.frontierMode : undefined,
+    channelNotifications: isPlainObject(raw.channelNotifications) ? raw.channelNotifications : {},
+    notifyFinished: typeof raw.notifyFinished === 'string' ? raw.notifyFinished : 'off',
+    doNotDisturb: raw.doNotDisturb === true,
+    followUpBehavior: raw.followUpBehavior === 'queue' ? 'queue' : 'steer',
+    you: typeof raw.you === 'string' ? raw.you : null,
+    unreadThreads: arrayOfStrings(raw.unreadThreads),
+    newFrom: isPlainObject(raw.newFrom) ? raw.newFrom : {},
+    pulls: isPlainObject(raw.pulls) ? raw.pulls : {},
+    talks: arrayOfStrings(raw.talks),
+    catsWork: arrayOfStrings(raw.catsWork),
+    onPhone: arrayOfStrings(raw.onPhone),
+    started: isPlainObject(raw.started) ? raw.started : {},
+    stoppedChildren: isPlainObject(raw.stoppedChildren) ? raw.stoppedChildren : {},
+    userStopped: isPlainObject(raw.userStopped) ? raw.userStopped : {},
+  };
+}
+
 function defaultAuth() {
   return {
     pairedHashes: [],
@@ -100,8 +171,9 @@ export class HubState {
 
     this.assets = new Map();
     this.auth = this.#readJson(this.authPath, defaultAuth());
-    this.snapshot = { ...defaultSnapshot(), ...this.#readJson(this.snapshotPath, defaultSnapshot()) };
+    this.snapshot = sanitizeSnapshot(this.#readJson(this.snapshotPath, defaultSnapshot()));
     this.reconcile = this.#readJson(this.reconcilePath, defaultReconcile());
+    if (!Array.isArray(this.reconcile.actions)) this.reconcile = defaultReconcile();
     this.uploadedFiles = new Map();
     this.localRoutes = [];
     this.localReadThreads = new Set();
@@ -111,6 +183,7 @@ export class HubState {
     this.localDismissedIdeas = new Set();
     this.localDismissedStoppedChildren = new Set();
     this.localUserStopped = new Map();
+    this.localCarriedOnRuns = new Set();
     this.localStartedTopics = new Map();
     this.localStartingThreads = new Map();
     this.localIgnoredApprovals = new Set();
@@ -214,13 +287,32 @@ export class HubState {
     writePrivateFileAtomic(this.authPath, JSON.stringify(this.auth), 0o600);
   }
 
+  addPairedHash(hash) {
+    if (typeof hash !== 'string' || hash.length !== 64) return;
+    if (this.auth.pairedHashes.includes(hash)) return;
+    this.auth = { ...this.auth, pairedHashes: [...this.auth.pairedHashes, hash] };
+    writePrivateFileAtomic(this.authPath, JSON.stringify(this.auth), 0o600);
+  }
+
+  hasPairedHash(candidateHash) {
+    if (typeof candidateHash !== 'string' || candidateHash.length !== 64) return false;
+    let matched = false;
+    for (const storedHash of this.auth.pairedHashes) {
+      if (timingSafeStringEqual(candidateHash, storedHash)) matched = true;
+    }
+    return matched;
+  }
+
+  extractPhoneBearerHash(authHeader) {
+    if (typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) return null;
+    const token = authHeader.slice(7);
+    if (!token) return null;
+    return sha256Hex(token);
+  }
+
   syncSnapshot(payload) {
-    if (!payload || typeof payload !== 'object') return;
-    const merged = {
-      ...defaultSnapshot(),
-      ...payload,
-      syncedAt: typeof payload.syncedAt === 'number' ? payload.syncedAt : this.now(),
-    };
+    if (!isPlainObject(payload)) return;
+    const merged = sanitizeSnapshot(payload, this.now());
     this.snapshot = merged;
     writePrivateFileAtomic(this.snapshotPath, JSON.stringify(merged), 0o600);
   }
@@ -257,17 +349,9 @@ export class HubState {
   }
 
   verifyPhoneBearer(authHeader) {
-    if (typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) return false;
-    const token = authHeader.slice(7);
-    if (!token) return false;
-    const candidateHash = sha256Hex(token);
-    let matched = false;
-    for (const storedHash of this.auth.pairedHashes) {
-      if (timingSafeStringEqual(candidateHash, storedHash)) {
-        matched = true;
-      }
-    }
-    return matched;
+    const candidateHash = this.extractPhoneBearerHash(authHeader);
+    if (!candidateHash) return false;
+    return this.hasPairedHash(candidateHash);
   }
 
   keepUploadedFile(buffer, name, mimeType) {
@@ -326,6 +410,7 @@ export class HubState {
     this.localDismissedIdeas.clear();
     this.localDismissedStoppedChildren.clear();
     this.localUserStopped.clear();
+    this.localCarriedOnRuns.clear();
     this.localStartedTopics.clear();
     this.localStartingThreads.clear();
     this.localIgnoredApprovals.clear();
