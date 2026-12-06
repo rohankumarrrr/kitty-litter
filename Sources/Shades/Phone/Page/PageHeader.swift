@@ -25,15 +25,14 @@ enum PageHeader {
         #back { grid-column: 1; justify-self: start; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: var(--white); }
         #back:active { background: var(--control); }
         #back .symbol { stroke-width: 2.2; }
-        #top.chat #back, #top.chat #actions .icon { background: var(--glass-surface); box-shadow: inset 0 0 0 1px var(--glass-edge);
-          -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); }
+        #top.chat #back, #top.chat #actions .icon { background: var(--glass-surface); box-shadow: inset 0 0 0 1px var(--glass-edge); }
         #title { grid-column: 2; justify-self: center; margin: 0; max-width: calc(100vw - 132px); color: var(--white); font-size: 1em; line-height: calc(22 / 17); font-weight: 600;
           white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         #top.tab #title { grid-column: 1; justify-self: start; max-width: 100%; font-size: calc(28em / 17); line-height: calc(34 / 28); font-weight: 700; letter-spacing: -.015em; }
         #top.chat #title { display: none; }
         #pill { grid-column: 2; justify-self: center; display: inline-flex; align-items: center; gap: 8px; height: 44px; max-width: calc(100vw - 176px);
           padding: 0 14px 0 10px; border-radius: var(--corner-pill); color: var(--white); background: var(--glass-surface);
-          box-shadow: inset 0 0 0 1px var(--glass-edge); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); }
+          box-shadow: inset 0 0 0 1px var(--glass-edge); }
         #pill:active { background: var(--control); }
         #pillcat { display: grid; place-items: center; flex: none; }
         #pillname { font-size: calc(15em / 17); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -106,6 +105,24 @@ enum PageHeader {
           return null;
         }
 
+        function setCat(box, catKey, size) {
+          if (!catKey) {
+            if (box.firstChild) box.replaceChildren();
+            delete box.dataset.cat;
+            return;
+          }
+          const sig = catKey + ':' + size;
+          if (box.dataset.cat === sig && box.firstChild) return;
+          box.dataset.cat = sig;
+          const img = box.firstChild;
+          if (img && img.localName === 'img') {
+            img.className = 'cat ' + size;
+            img.src = '/cat/dark/' + catKey + '.png';
+          } else {
+            box.replaceChildren(cat(catKey, size));
+          }
+        }
+
         function renderHeader(next) {
           const mode = pageMode(next.key);
           const top = $('top');
@@ -114,8 +131,9 @@ enum PageHeader {
           top.classList.toggle('chat', mode === 'chat');
           if (mode !== 'chat') top.classList.remove('away');
           const shownTitle = mode === 'tab' ? (words.tabTitles[next.key] || next.title) : next.title;
-          $('title').textContent = shownTitle;
-          document.title = next.key === 'home' ? 'The Kitty Litter' : shownTitle + ' — The Kitty Litter';
+          if ($('title').textContent !== shownTitle) $('title').textContent = shownTitle;
+          const nextTitle = next.key === 'home' ? 'The Kitty Litter' : shownTitle + ' — The Kitty Litter';
+          if (document.title !== nextTitle) document.title = nextTitle;
           $('back').hidden = mode === 'tab' || !next.back;
           $('back').setAttribute('aria-label', words.backTo(next.backTitle));
           $('pill').hidden = mode !== 'chat';
@@ -124,9 +142,9 @@ enum PageHeader {
             const kitten = thread ? kittenOf(next) : null;
             const pillName = (kitten && kitten.title) || next.title;
             const target = kitten && kitten.key !== next.key ? kitten.key : '';
-            $('pillcat').replaceChildren(...(next.cat ? [cat(next.cat, 'bar')] : []));
+            setCat($('pillcat'), next.cat, 'bar');
             $('pillcat').hidden = !next.cat;
-            $('pillname').textContent = pillName;
+            if ($('pillname').textContent !== pillName) $('pillname').textContent = pillName;
             if (target) $('pillchevron').removeAttribute('hidden');
             else $('pillchevron').setAttribute('hidden', '');
             $('pill').dataset.open = target;
@@ -138,7 +156,7 @@ enum PageHeader {
           const isThread = next.key.startsWith('t:') || next.key.startsWith('r:');
           const intro = $('intro');
           intro.className = isChannel ? 'channel' : isThread ? 'thread' : '';
-          $('introcat').replaceChildren(...(isChannel && next.cat ? [cat(next.cat, 'large')] : []));
+          setCat($('introcat'), isChannel ? next.cat : null, 'large');
           lit($('introcat'), isChannel ? next.cat : null);
           $('introcat').hidden = !(isChannel && next.cat);
           const heading = mode === 'chat' ? (next.title || '') : '';

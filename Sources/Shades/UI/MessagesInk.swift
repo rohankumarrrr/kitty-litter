@@ -9,8 +9,14 @@ enum MessagesInk {
         ("SF Pro", .default), ("New York", .serif), ("SF Pro Rounded", .rounded), ("SF Mono", .monospaced),
     ]
 
-    static var picture: Data? { didSet { pictureImage = picture.flatMap(NSImage.init(data:)) } }
+    static var picture: Data? {
+        didSet {
+            pictureImage = picture.flatMap(NSImage.init(data:))
+            pictureDataURI = picture.map { "data:image/jpeg;base64,\($0.base64EncodedString())" }
+        }
+    }
     private(set) static var pictureImage: NSImage?
+    private(set) static var pictureDataURI: String?
 
     static let paper = Ink.hex(Opal.page)
     static let sidebar = Ink.hex(Opal.chrome)

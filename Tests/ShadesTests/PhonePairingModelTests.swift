@@ -360,6 +360,9 @@ struct PairingWorld: PhoneModel {
         case .full(let status, _, let body), .download(let status, _, let body, _, _):
             guard status == 200, let json = try? JSONSerialization.jsonObject(with: body) else { return .status(status) }
             return .json(json)
+        case .asset(let asset):
+            guard let json = try? JSONSerialization.jsonObject(with: asset.body) else { return .status(200) }
+            return .json(json)
         case .async:
             return .status(501)
         }

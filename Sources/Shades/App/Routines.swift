@@ -93,7 +93,10 @@ enum RoutineBoard {
     }
 
     static func forPhone(in book: ChannelBook, now: Date) -> [RoutineGroup] {
-        groups(in: book, now: now).compactMap { group in
+        guard !book.schedules.isEmpty else { return [] }
+        let key = PhoneRoutineCache.Key(book: book, now: now)
+        if let cached = PhoneRoutineCache.shared.get(key) { return cached }
+        let built = groups(in: book, now: now).compactMap { group -> RoutineGroup? in
             guard let kitten = group.kitten, !kitten.planned else { return nil }
             let safe = group.entries.filter { entry in
                 guard let threadID = entry.task.threadID else { return true }
@@ -102,6 +105,8 @@ enum RoutineBoard {
             guard !safe.isEmpty else { return nil }
             return RoutineGroup(id: group.id, kitten: kitten, title: group.title, entries: safe)
         }
+        PhoneRoutineCache.shared.set(key, value: built)
+        return built
     }
 
     static func summary(in groups: [RoutineGroup]) -> String {
@@ -276,5 +281,77 @@ enum RoutineBoard {
         let names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
         let picked = unique.compactMap { names.indices.contains($0) ? names[$0] : nil }
         return picked.isEmpty ? "Every day" : picked.joined(separator: ", ")
+    }
+}
+
+private final class PhoneRoutineCache: @unchecked Sendable {
+    struct ThreadStamp: Equatable {
+        var id: String
+        var status: AgentStatus
+        var isWorking: Bool
+        var needsYou: Bool
+        var lastRunEndedAt: Date?
+        var home: ChannelID?
+    }
+
+    struct KittenStamp: Equatable {
+        var id: String
+        var name: String
+        var folder: String
+        var project: String?
+        var planned: Bool
+    }
+
+    struct Key: Equatable {
+        var minute: Int
+        var schedules: [ScheduledTask]
+        var kittens: [KittenStamp]
+        var talks: Set<String>
+        var catsWork: Set<String>
+        var onPhone: Set<String>
+        var threads: [ThreadStamp]
+
+        init(book: ChannelBook, now: Date) {
+            minute = Int(now.timeIntervalSince1970 / 60)
+            schedules = book.schedules
+            kittens = book.statuses.map {
+                KittenStamp(id: $0.kitten.id, name: $0.kitten.name, folder: $0.kitten.folder, project: $0.kitten.project, planned: $0.kitten.planned)
+            }
+            talks = book.talks
+            catsWork = book.catsWork
+            onPhone = book.onPhone
+            threads = book.schedules.compactMap { task in
+                guard let id = task.threadID, let thread = book.listed[id] else { return nil }
+                return ThreadStamp(
+                    id: id,
+                    status: thread.status,
+                    isWorking: thread.isWorking,
+                    needsYou: KittenBoard.needsYou(thread),
+                    lastRunEndedAt: thread.lastRunEndedAt,
+                    home: book.home(ofThread: id)
+                )
+            }
+        }
+    }
+
+    static let shared = PhoneRoutineCache()
+    private let lock = NSLock()
+    private var entries: [(key: Key, value: [RoutineGroup])] = []
+
+    func get(_ key: Key) -> [RoutineGroup]? {
+        lock.withLock {
+            entries.first(where: { $0.key == key })?.value
+        }
+    }
+
+    func set(_ key: Key, value: [RoutineGroup]) {
+        lock.withLock {
+            if let index = entries.firstIndex(where: { $0.key == key }) {
+                entries[index].value = value
+            } else {
+                if entries.count >= 4 { entries.removeFirst() }
+                entries.append((key, value))
+            }
+        }
     }
 }

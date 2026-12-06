@@ -2,6 +2,7 @@ enum PageMessage {
     static let style = """
         .day, .when { text-align: center; color: var(--secondary); font-size: calc(12em / 17); line-height: calc(16 / 12); font-weight: 500; padding: 8px 0; margin: 0; }
         .msg { margin: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+        main.chat > .msg { content-visibility: auto; contain-intrinsic-size: auto 180px; }
         main.list .msg { margin: 20px calc(env(safe-area-inset-right, 0px) + var(--gutter)) 20px calc(env(safe-area-inset-left, 0px) + var(--gutter)); }
         .msg.mine { align-items: flex-end; }
         .speaker { display: flex; align-items: center; gap: 8px; color: var(--secondary); font-size: calc(12em / 17); line-height: calc(16 / 12); font-weight: 500; }
@@ -88,11 +89,82 @@ enum PageMessage {
         """
 
     static let cutScript = #"""
-        function cutLong() {
-          const fresh = [...$('rows').querySelectorAll('.msg > .said > .bubble:not(.measured)')];
-          fresh.forEach((bubble) => bubble.classList.add('measured'));
-          const long = fresh.filter((bubble) => bubble.scrollHeight > 40 * parseFloat(getComputedStyle(bubble).lineHeight));
-          for (const bubble of long) {
+        function countLines(text) {
+          if (!text) return 0;
+          let lines = 1;
+          let run = 0;
+          for (let i = 0; i < text.length; i++) {
+            if (text.charCodeAt(i) === 10) {
+              lines += 1;
+              run = 0;
+            } else {
+              run += 1;
+              if (run >= 20) {
+                lines += 1;
+                run = 0;
+              }
+            }
+          }
+          return lines;
+        }
+
+        function maybeTall(item) {
+          if (item.markup) {
+            let lines = 0;
+            for (let i = 0; i < item.markup.length; i++) {
+              const block = item.markup[i];
+              if (i > 0) lines += block.kind === 'item' ? 0.5 : 1.5;
+              if (block.kind === 'code') {
+                lines += 2 + countLines(block.code);
+              } else if (block.kind === 'table') {
+                lines += 2 + (block.rows ? block.rows.length * 2.5 : 0);
+              } else if (block.kind === 'rule') {
+                lines += 2;
+              } else if (block.spans) {
+                let text = '';
+                for (let j = 0; j < block.spans.length; j++) text += block.spans[j].text || '';
+                lines += countLines(text);
+              }
+              if (lines >= 35) return true;
+            }
+            return false;
+          }
+          if (!item.text) return false;
+          if (item.text.length > 700) return true;
+          return countLines(item.text) >= 35;
+        }
+
+        const cutObserver = typeof IntersectionObserver === 'function'
+          ? new IntersectionObserver((entries) => {
+              const ready = [];
+              for (let i = 0; i < entries.length; i++) {
+                if (!entries[i].isIntersecting) continue;
+                const msg = entries[i].target;
+                cutObserver.unobserve(msg);
+                if (msg._cutBubble && !measuredBubbles.has(msg._cutBubble)) ready.push(msg._cutBubble);
+              }
+              if (ready.length && measureCut(ready)) settle();
+            }, { rootMargin: '800px 0px' })
+          : null;
+
+        function measureCut(list) {
+          const fresh = [];
+          for (let i = 0; i < list.length; i++) {
+            const bubble = list[i];
+            if (measuredBubbles.has(bubble)) continue;
+            measuredBubbles.add(bubble);
+            fresh.push(bubble);
+          }
+          if (!fresh.length) return false;
+          const lineHeight = parseFloat(getComputedStyle(fresh[0]).lineHeight);
+          if (!lineHeight) return false;
+          const limit = 40 * lineHeight;
+          const long = [];
+          for (let i = 0; i < fresh.length; i++) {
+            if (fresh[i].scrollHeight > limit) long.push(fresh[i]);
+          }
+          for (let i = 0; i < long.length; i++) {
+            const bubble = long[i];
             const id = bubble.closest('.msg').dataset.id;
             const open = expanded.has(id);
             bubble.classList.toggle('cut', !open);
@@ -105,28 +177,49 @@ enum PageMessage {
             };
             bubble.parentNode.after(more);
           }
+          return long.length > 0;
+        }
+
+        function cutLong(candidates) {
+          const list = candidates || $('rows').querySelectorAll('.msg > .said > .bubble');
+          if (!list.length) return;
+          if (cutObserver && list.length > 4) {
+            for (let i = 0; i < list.length; i++) {
+              const msg = list[i].closest('.msg');
+              if (msg && !measuredBubbles.has(list[i])) cutObserver.observe(msg);
+            }
+            return;
+          }
+          measureCut(list);
         }
         """#
 
     static let script = #"""
-        function longPress(node, fn) {
-          let timer = null;
-          let start = null;
-          const stop = () => { clearTimeout(timer); timer = null; start = null; };
-          node.addEventListener('pointerdown', (event) => {
-            if (event.button > 0 || selecting() || event.target.closest('[role=link], button')) return;
-            start = [event.clientX || 0, event.clientY || 0];
-            timer = setTimeout(() => {
-              stop();
-              if (!selecting()) fn();
-            }, 420);
-          });
-          node.addEventListener('pointermove', (event) => {
-            if (!start) return;
-            if (Math.hypot((event.clientX || 0) - start[0], (event.clientY || 0) - start[1]) > 10) stop();
-          });
-          for (const name of ['pointerup', 'pointercancel', 'pointerleave']) node.addEventListener(name, stop);
+        let pressTimer = null;
+        let pressStart = null;
+        function stopPress() {
+          clearTimeout(pressTimer);
+          pressTimer = null;
+          pressStart = null;
         }
+        $('rows').addEventListener('pointerdown', (event) => {
+          stopPress();
+          if (event.button > 0 || selecting() || !event.target || !event.target.closest) return;
+          if (event.target.closest('[role=link], button')) return;
+          const bubble = event.target.closest('.bubble');
+          const item = bubble && reactItems.get(bubble);
+          if (!item) return;
+          pressStart = [event.clientX || 0, event.clientY || 0];
+          pressTimer = setTimeout(() => {
+            stopPress();
+            if (!selecting()) react(item);
+          }, 420);
+        });
+        $('rows').addEventListener('pointermove', (event) => {
+          if (!pressStart) return;
+          if (Math.hypot((event.clientX || 0) - pressStart[0], (event.clientY || 0) - pressStart[1]) > 10) stopPress();
+        });
+        for (const name of ['pointerup', 'pointercancel', 'pointerleave']) $('rows').addEventListener(name, stopPress);
 
         function message(item, showSpeaker) {
           const node = el('div', 'msg' + (item.mine ? ' mine' : ''));
@@ -142,16 +235,24 @@ enum PageMessage {
             if (item.name) speaker.append(el('span', null, item.name));
             node.append(speaker);
           }
-          const meta = [item.sending ? words.sending : null, item.detail].filter(Boolean);
-          if (meta.length) node.append(el('div', 'meta', meta.join(' \u00b7 ')));
+          if (item.sending || item.detail) {
+            const meta = item.sending && item.detail ? words.sending + ' \u00b7 ' + item.detail : (item.sending ? words.sending : item.detail);
+            node.append(el('div', 'meta', meta));
+          }
           if ((item.working && item.kind !== 'parent') || (item.steps && item.steps.length)) {
             node.append(...stepsLine(item));
           }
-          if (item.text) {
+          let bubble = null;
+          if (item.text || item.markup) {
             const said = el('div', 'said');
-            const bubble = el('div', 'bubble' + (item.faded ? ' faded' : ''));
-            bubble.append(...(item.markup ? markup(item.markup) : [item.text]));
+            bubble = el('div', 'bubble' + (item.faded ? ' faded' : ''));
+            if (item.markup) {
+              if (fillMarkup(bubble, item.markup)) node._hasCode = true;
+            } else {
+              bubble.textContent = item.text;
+            }
             if (item.mine && item.color) bubble.style.setProperty('--fill', item.color);
+            if (maybeTall(item)) node._cutBubble = bubble;
             said.append(bubble);
             node.append(said);
           }
@@ -204,9 +305,8 @@ enum PageMessage {
             for (const reaction of item.reactions) marks.append(button(reaction.label, () => act({ act: 'react', id: item.id, value: reaction.value })));
             node.append(marks);
           }
-          const bubble = node.querySelector('.bubble');
           if (item.reactions && bubble && item.kind !== 'parent') {
-            longPress(bubble, () => react(item));
+            reactItems.set(bubble, item);
             node.append(button(words.react, () => react(item), 'react'));
           }
           return node;
@@ -214,31 +314,53 @@ enum PageMessage {
         """#
 
     static let markupScript = #"""
-        function markup(blocks) {
-          return blocks.map((block) => {
-            if (block.kind === 'code') return code(block.code);
-            if (block.kind === 'table') return table(block.rows);
-            if (block.kind === 'rule') return el('hr');
-            const node = el({ heading: 'h4', quote: 'blockquote', item: 'div' }[block.kind] || 'p', block.kind === 'item' ? 'item' : null);
-            let words = node;
+        function fillMarkup(target, blocks) {
+          let hasCode = false;
+          for (let i = 0; i < blocks.length; i++) {
+            const block = blocks[i];
+            if (block.kind === 'code') {
+              hasCode = true;
+              target.appendChild(code(block.code));
+              continue;
+            }
+            if (block.kind === 'table') {
+              target.appendChild(table(block.rows));
+              continue;
+            }
+            if (block.kind === 'rule') {
+              target.appendChild(el('hr'));
+              continue;
+            }
+            const tag = block.kind === 'heading' ? 'h4' : block.kind === 'quote' ? 'blockquote' : block.kind === 'item' ? 'div' : 'p';
+            const node = el(tag, block.kind === 'item' ? 'item' : null);
+            let wordsNode = node;
             if (block.kind === 'item') {
               node.style.paddingLeft = (block.depth - 1) * 1.2 + 'em';
-              words = el('span');
-              node.append(el('span', 'marker', block.marker), words);
+              wordsNode = el('span');
+              node.append(el('span', 'marker', block.marker), wordsNode);
             }
-            words.append(...block.spans.map(span));
-            return node;
-          });
+            const spans = block.spans;
+            if (spans && spans.length === 1) {
+              const first = spans[0];
+              if (!first.code && !first.strike && !first.italic && !first.bold && !first.pull && !first.link) {
+                wordsNode.textContent = first.text;
+              } else {
+                wordsNode.appendChild(span(first));
+              }
+            } else if (spans) {
+              for (let j = 0; j < spans.length; j++) wordsNode.appendChild(span(spans[j]));
+            }
+            target.appendChild(node);
+          }
+          return hasCode;
         }
 
         function span(part) {
           let node = document.createTextNode(part.text);
-          for (const [on, tag] of [[part.code, 'code'], [part.strike, 's'], [part.italic, 'em'], [part.bold, 'strong']]) {
-            if (!on) continue;
-            const wrap = el(tag);
-            wrap.append(node);
-            node = wrap;
-          }
+          if (part.code) { const wrap = document.createElement('code'); wrap.appendChild(node); node = wrap; }
+          if (part.strike) { const wrap = document.createElement('s'); wrap.appendChild(node); node = wrap; }
+          if (part.italic) { const wrap = document.createElement('em'); wrap.appendChild(node); node = wrap; }
+          if (part.bold) { const wrap = document.createElement('strong'); wrap.appendChild(node); node = wrap; }
           if (part.pull) {
             node = el('span', 'chip', part.pull.state ? part.text + ' · ' + part.pull.state : part.text);
             node.dataset.state = part.pull.state || '';
@@ -248,7 +370,7 @@ enum PageMessage {
           const link = el('span', 'link');
           link.setAttribute('role', 'link');
           link.tabIndex = 0;
-          link.append(node);
+          link.appendChild(node);
           link.onclick = () => ask(part.link);
           // Outside the repo: an Enter that isn't held back goes on to press whatever the sheet just put the keyboard on.
           link.onkeydown = (event) => { if (event.key === 'Enter') { event.preventDefault(); ask(part.link); } };

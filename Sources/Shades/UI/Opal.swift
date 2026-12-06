@@ -63,8 +63,21 @@ enum Opal {
         return [r, g, b].reduce(UInt32(0)) { $0 << 8 | UInt32(((($1 + m) * 255).rounded()).clamped(0, 255)) }
     }
 
+    private static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
+
     static func hex(_ color: UInt32) -> String {
-        String(format: "#%06x", color & 0xffffff)
+        let digits = Self.hexDigits
+        let c = color & 0xffffff
+        let bytes: [UInt8] = [
+            0x23,
+            digits[Int((c >> 20) & 0xf)],
+            digits[Int((c >> 16) & 0xf)],
+            digits[Int((c >> 12) & 0xf)],
+            digits[Int((c >> 8) & 0xf)],
+            digits[Int((c >> 4) & 0xf)],
+            digits[Int(c & 0xf)],
+        ]
+        return String(decoding: bytes, as: UTF8.self)
     }
 
     static func mix(_ a: UInt32, _ b: UInt32, _ amount: Double) -> UInt32 {

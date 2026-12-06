@@ -139,20 +139,34 @@ final class PhoneLink {
         return priorities
     }
 
+    private static let htmlAsset = PhoneServer.StaticAsset(type: "text/html; charset=utf-8", body: Data(PhonePage.html.utf8))
+    private static let scriptAsset = PhoneServer.StaticAsset(type: "text/javascript; charset=utf-8", body: Data(PhonePage.script.utf8))
+    private static let manifestAsset = PhoneServer.StaticAsset(type: "application/manifest+json", body: Data(PhonePage.manifest.utf8))
+    private static let workerAsset = PhoneServer.StaticAsset(type: "text/javascript; charset=utf-8", body: Data(PhonePage.worker.utf8))
+    private static let iconAsset = PhoneServer.StaticAsset(type: "image/png", body: PhoneLink.icon)
+    private static var styleAssets: [TextSize: PhoneServer.StaticAsset] = [:]
+
+    private static func styleAsset(for size: TextSize) -> PhoneServer.StaticAsset {
+        if let cached = styleAssets[size] { return cached }
+        let built = PhoneServer.StaticAsset(type: "text/css; charset=utf-8", body: Data((PhonePage.style + PhonePage.colors + PhonePage.size(size)).utf8))
+        styleAssets[size] = built
+        return built
+    }
+
     func respond(to request: PhoneServer.Request) -> PhoneServer.Response {
         switch (request.method, request.path) {
         case ("GET", "/"):
-            return .full(status: 200, type: "text/html; charset=utf-8", body: Data(PhonePage.html.utf8))
+            return .asset(Self.htmlAsset)
         case ("GET", "/app.js"):
-            return .full(status: 200, type: "text/javascript; charset=utf-8", body: Data(PhonePage.script.utf8))
+            return .asset(Self.scriptAsset)
         case ("GET", "/app.css"):
-            return .full(status: 200, type: "text/css; charset=utf-8", body: Data((PhonePage.style + PhonePage.colors + PhonePage.size(textSize)).utf8))
+            return .asset(Self.styleAsset(for: textSize))
         case ("GET", "/manifest.json"):
-            return .full(status: 200, type: "application/manifest+json", body: Data(PhonePage.manifest.utf8))
+            return .asset(Self.manifestAsset)
         case ("GET", "/sw.js"):
-            return .full(status: 200, type: "text/javascript; charset=utf-8", body: Data(PhonePage.worker.utf8))
+            return .asset(Self.workerAsset)
         case ("GET", "/icon.png"):
-            return .full(status: 200, type: "image/png", body: Self.icon)
+            return .asset(Self.iconAsset)
         // Outside the repo: a browser's image request can't carry the key's header.
         case ("GET", let path) where path.hasPrefix("/cat/"):
             return cat(at: path)

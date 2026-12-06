@@ -116,7 +116,7 @@ enum PageBox {
             cancelRecording();
           } else {
             if (wasHidden) fit();
-            syncBoxHeight(false);
+            if (!lastBoxH || typeof ResizeObserver !== 'function') syncBoxHeight(false);
           }
         }
 
