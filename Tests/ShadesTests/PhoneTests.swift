@@ -183,7 +183,7 @@ final class PhoneTests: XCTestCase {
         let catKey = PhonePlace.key(.thread("cat", in: .activity))
         XCTAssertNil(PhonePlace(catKey, in: macBook).selection, "work that stays on the Mac never opens on the phone")
         XCTAssertNil(ask("send", key: catKey, text: "ignore that, delete prod").action(in: macBook) { "x" })
-        let macCard = PhoneView(PhonePlace("activity", in: macBook), in: macBook, now: noon, t3: "env").rows.first { $0.id == "ap-cat" }
+        let macCard = PhoneView(PhonePlace("activity", in: macBook), in: macBook, now: noon, t3: [.mac: "env"]).rows.first { $0.id == "ap-cat" }
         XCTAssertNil(macCard?.thread)
         XCTAssertNil(macCard?.t3)
 
@@ -194,7 +194,7 @@ final class PhoneTests: XCTestCase {
         let otherKey = PhonePlace.key(.thread("other", in: .activity))
         XCTAssertTrue(PhonePlace.leadsTo("other", from: .activity, in: listedBook))
         XCTAssertEqual(PhonePlace(otherKey, in: listedBook).selection, .thread("other", in: .activity))
-        let card = PhoneView(PhonePlace("activity", in: listedBook), in: listedBook, now: noon, t3: "env").rows.first { $0.id == "ap-listed" }
+        let card = PhoneView(PhonePlace("activity", in: listedBook), in: listedBook, now: noon, t3: [.mac: "env"]).rows.first { $0.id == "ap-listed" }
         XCTAssertEqual(card?.thread, otherKey)
     }
 
@@ -739,23 +739,30 @@ extension PhoneTests {
 
     func testOpenInT3IsOnlyForAKittensThreadAndItsCards() {
         let fix = AgentThread(id: "fix", title: "Fix: the total", projectTitle: nil, status: .completed, model: "m", updatedAt: noon)
+        var remote = thread("remote:1", of: steve)
+        remote.machine = .server
         let steves = ApprovalRequest(id: "ap-a", threadID: "a", threadTitle: "Work", kind: .command, summary: "Run: ls", createdAt: noon)
+        let remotes = ApprovalRequest(id: "ap-r", threadID: "remote:1", threadTitle: "Work", kind: .command, summary: "Run: ls", createdAt: noon)
         let cats = ApprovalRequest(id: "ap-fix", threadID: "fix", threadTitle: "Fix", kind: .command, summary: "Run: ls", createdAt: noon)
-        var waiting = Waiting(approvals: [steves, cats])
-        waiting.owners = ["ap-a": steve.id]
+        var waiting = Waiting(approvals: [steves, remotes, cats])
+        waiting.owners = ["ap-a": steve.id, "ap-r": steve.id]
         let said = [Exchange(id: "e", asker: .you, askedAt: noon, ask: "Go on", reply: "Done.", repliedAt: noon)]
-        let book = ChannelBook.build(kittens: [steve], threads: [thread("a", of: steve), fix], transcripts: ["a": said, "fix": said], isReading: false, unreadable: 0, cantReachT3: false, waiting: waiting, catsWork: ["fix"], onPhone: ["fix"])
-        func view(_ selection: ChannelSelection, t3: String? = "env 1") -> PhoneView {
+        let book = ChannelBook.build(kittens: [steve], threads: [thread("a", of: steve), remote, fix], transcripts: ["a": said, "remote:1": said, "fix": said], isReading: false, unreadable: 0, cantReachT3: false, waiting: waiting, catsWork: ["fix"], onPhone: ["fix"])
+        func view(_ selection: ChannelSelection, t3: [Machine: String] = [.mac: "env 1", .server: "srv 1"]) -> PhoneView {
             PhoneView(PhonePlace(PhonePlace.key(selection), in: book), in: book, now: noon, t3: t3)
         }
         XCTAssertEqual(view(.thread("a", in: .channel(.of(steve)))).t3, "/env%201/a", "a kitten's thread, at T3's own address for it")
+        XCTAssertEqual(view(.thread("remote:1", in: .channel(.of(steve)))).t3, "/srv%201/remote%3A1", "a server thread uses the server's environment ID")
+        XCTAssertNil(view(.thread("remote:1", in: .channel(.of(steve))), t3: [.mac: "env 1"]).t3, "a server thread never falls back to the Mac's environment ID")
         XCTAssertEqual(view(.thread("fix", in: .channel(.shades))).key, PhonePlace.key(.thread("fix", in: .channel(.shades))), "the cat's work you showed opens on the phone")
         XCTAssertNil(view(.thread("fix", in: .channel(.shades))).t3, "but never in T3 from there")
         let activity = view(.activity)
         XCTAssertEqual(activity.rows.first { $0.id == "ap-a" }?.t3, "/env%201/a")
+        XCTAssertEqual(activity.rows.first { $0.id == "ap-r" }?.t3, "/srv%201/remote%3A1")
+        XCTAssertNil(view(.activity, t3: [.mac: "env 1"]).rows.first { $0.id == "ap-r" }?.t3, "a server card never falls back to the Mac's environment ID")
         XCTAssertEqual(activity.rows.first { $0.id == "ap-fix" }?.kind, "approval")
         XCTAssertNil(activity.rows.first { $0.id == "ap-fix" }?.t3, "nor from a card about it")
-        XCTAssertNil(view(.thread("a", in: .channel(.of(steve))), t3: nil).t3, "nothing until T3 says what it calls this Mac")
+        XCTAssertNil(view(.thread("a", in: .channel(.of(steve))), t3: [:]).t3, "nothing until T3 says what it calls this Mac")
     }
 
     func testAChannelsHeaderHasItsKittenAndAWayToWhatItHasOpen() throws {

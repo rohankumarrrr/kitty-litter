@@ -191,9 +191,10 @@ enum PageHeader {
         $('backlog').onclick = () => { if (view && view.backlog) go(view.backlog.open, 'push'); };
         $('routines').onclick = () => { if (view && view.routines) go(view.routines.open, 'push'); };
 
-        // Outside the repo: T3 Code's own page is at this host on the usual HTTPS port, and asks you to sign in itself.
+        // Outside the repo: T3 Code's mobile and desktop apps register t3code://threads/<environmentId>/<threadId>.
         function openInT3(path) {
-          window.open('https://' + location.hostname + path, '_blank', 'noopener,noreferrer');
+          if (typeof path !== 'string' || !/^\/[^/?#\s]+\/[^/?#\s]+$/.test(path)) return;
+          location.href = 't3code://threads' + path;
         }
         """#
 }

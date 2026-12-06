@@ -27,7 +27,7 @@ final class PhonePageTests: XCTestCase {
     private var threadKey: String { PhonePlace.key(.thread("a", in: .channel(.of(steve)))) }
 
     private func view(_ key: String, in book: ChannelBook) -> PhoneView {
-        PhoneView(PhonePlace(key, in: book), in: book, now: noon, newFrom: book.newFrom, t3: "env 1")
+        PhoneView(PhonePlace(key, in: book), in: book, now: noon, newFrom: book.newFrom, t3: [.mac: "env 1", .server: "srv 1"])
     }
 
     private func json(_ value: some Encodable) -> Any {
@@ -1018,5 +1018,64 @@ final class PhonePageTests: XCTestCase {
         channel.settle()
         XCTAssertEqual(cutMac.acts.filter { $0.act == "older" }.count, 1, "upward scroll within half a screen of top loads older")
         XCTAssertEqual(channel.errors, [])
+    }
+
+    func testOpenInT3OpensNativeSchemeForHeaderCardsAndUnlistedIssuesAndRejectsInvalidPaths() {
+        var serverThread = thread("srv:1", of: steve, .waitingForApproval)
+        serverThread.machine = .server
+        let serverApproval = ApprovalRequest(id: "ap-s", threadID: "srv:1", threadTitle: "Work", kind: .command, summary: "Run: ls", createdAt: noon)
+        let unlistedReport = InboxEntry(id: "rep-u", kind: .decision, text: "Merge it?", threadID: "u1", threadTitle: "Unlisted", at: noon)
+        var unlistedThread = AgentThread(id: "u1", title: "Unlisted", projectTitle: "other", status: .running, model: "m", updatedAt: noon, projectPath: "/other/repo")
+        unlistedThread.machine = .server
+        var waiting = Waiting(approvals: [serverApproval], reports: [unlistedReport])
+        waiting.owners = ["ap-s": steve.id]
+        let remoteBook = ChannelBook.build(
+            kittens: [steve, pepper],
+            threads: [thread("a", of: steve), serverThread, unlistedThread],
+            transcripts: [
+                "a": [Exchange(id: "e1", asker: .you, askedAt: noon, ask: "Hi", reply: "Hello.", repliedAt: noon)],
+                "srv:1": [Exchange(id: "e2", asker: .you, askedAt: noon, ask: "Run it", reply: "Ready.", repliedAt: noon)],
+            ],
+            isReading: false, unreadable: 0, cantReachT3: false,
+            waiting: waiting
+        )
+        let mac = Mac(remoteBook)
+        let macPhone = open(threadKey, mac)
+        macPhone.tap("#t3")
+        XCTAssertEqual(macPhone.followed, ["t3code://threads/env%201/a"])
+        XCTAssertEqual(macPhone.errors, [])
+
+        let serverKey = PhonePlace.key(.thread("srv:1", in: .channel(.of(steve))))
+        let serverPhone = open(serverKey, mac)
+        serverPhone.tap("#t3")
+        serverPhone.tap("#rows .card button", "Open in T3")
+        XCTAssertEqual(serverPhone.followed, [
+            "t3code://threads/srv%201/srv%3A1",
+            "t3code://threads/srv%201/srv%3A1",
+        ])
+        XCTAssertEqual(serverPhone.errors, [])
+
+        let activityPhone = open("activity", mac) { payload in
+            var copy = payload
+            copy["rows"] = [
+                ["kind": "report", "id": "ext-card", "title": "External", "text": "Check", "t3": "/srv%201/ext%3A1"],
+                ["kind": "issue", "id": "ext-issue", "title": "External run", "detail": "Working", "dot": "#6366f1", "t3": "/srv%201/ext%3A2"],
+            ]
+            return copy
+        }
+        activityPhone.tap(".card.report button", "Open in T3")
+        activityPhone.tap(".issue")
+        XCTAssertEqual(activityPhone.followed, [
+            "t3code://threads/srv%201/ext%3A1",
+            "t3code://threads/srv%201/ext%3A2",
+        ])
+        XCTAssertEqual(activityPhone.errors, [])
+
+        let invalidPhone = open(threadKey, mac)
+        let badPaths = ["", "//evil.com/x", "/env/a?q=1", "/env/a#frag", "/onlyone", "/env/a/extra", "javascript:alert(1)", "/env 1/a"]
+        invalidPhone.run("\(text(badPaths)).forEach((p) => openInT3(p))")
+        invalidPhone.settle()
+        XCTAssertEqual(invalidPhone.followed, [], "malformed paths never navigate")
+        XCTAssertEqual(invalidPhone.errors, [])
     }
 }
