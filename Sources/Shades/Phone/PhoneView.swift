@@ -364,7 +364,7 @@ struct PhoneView: Encodable, Equatable {
     var usage: String?
     var routines: Link?
 
-    init(_ place: PhonePlace, in book: ChannelBook, now: Date, newFrom: [String: String] = [:], t3 environment: String? = nil, priorities: Priorities = Priorities(), takesFiles: (MessageTarget) -> Bool = { $0.takesFiles }, usage: String? = nil) {
+    init(_ place: PhonePlace, in book: ChannelBook, now: Date, newFrom: [String: String] = [:], t3 environments: [Machine: String] = [:], priorities: Priorities = Priorities(), takesFiles: (MessageTarget) -> Bool = { $0.takesFiles }, usage: String? = nil) {
         key = place.key
         let routineGroups = RoutineBoard.forPhone(in: book, now: now)
         places = Self.places(in: book, routineGroups: routineGroups)
@@ -430,8 +430,8 @@ struct PhoneView: Encodable, Equatable {
             cat = book.home(ofThread: thread).flatMap { Self.cat(of: $0, in: book) }
             back = PhonePlace.key(selection.closed)
             backTitle = ChannelHeader.words(for: selection.place, in: book).title
-            t3 = environment.flatMap { Self.t3($0, thread: thread, in: book) }
-            rows = Self.rows(selection, in: book, now: now, newFrom: newFrom, t3: environment)
+            t3 = Self.t3(environments, thread: thread, in: book)
+            rows = Self.rows(selection, in: book, now: now, newFrom: newFrom, t3: environments)
             if book.canMarkUnread(thread), let found = book.threads[thread] {
                 if let first = newFrom[thread],
                    (found.parent.id == first && !found.parent.isSending) || found.replies.contains(where: { !$0.isSending && $0.id == first }) {
@@ -470,7 +470,7 @@ struct PhoneView: Encodable, Equatable {
                 } : []
                 kittens = list.isEmpty ? nil : list
             }
-            rows = Self.rows(selection, in: book, now: now, newFrom: newFrom, t3: environment)
+            rows = Self.rows(selection, in: book, now: now, newFrom: newFrom, t3: environments)
         }
     }
 
@@ -610,7 +610,7 @@ struct PhoneView: Encodable, Equatable {
         }
     }
 
-    private static func rows(_ selection: ChannelSelection, in book: ChannelBook, now: Date, newFrom: [String: String], t3 environment: String?) -> [Row] {
+    private static func rows(_ selection: ChannelSelection, in book: ChannelBook, now: Date, newFrom: [String: String], t3 environments: [Machine: String]) -> [Row] {
         var buildContext = RowBuildContext()
         var built = shown(selection, in: book, newFrom: newFrom).map { shown in
             var row = Self.row(shown, at: selection.place, in: book, now: now, context: &buildContext)
@@ -634,7 +634,7 @@ struct PhoneView: Encodable, Equatable {
             if selection.place == .activity, selection.thread == nil, isCard, let thread, Self.canOpen(thread, at: .activity, in: book) {
                 row.thread = PhonePlace.key(.thread(thread, in: .activity))
             }
-            row.t3 = environment.flatMap { environment in thread.flatMap { t3(environment, thread: $0, in: book) } }
+            row.t3 = thread.flatMap { t3(environments, thread: $0, in: book) }
             return row
         }
         if let threadID = selection.thread, !PhonePlace.staysOnMac(selection, in: book) {
@@ -678,12 +678,12 @@ struct PhoneView: Encodable, Equatable {
             }
         }
         if selection.place == .activity, selection.thread == nil {
-            built.append(contentsOf: ideaRows(in: book, t3: environment))
+            built.append(contentsOf: ideaRows(in: book, t3: environments))
         }
         return built
     }
 
-    private static func ideaRows(in book: ChannelBook, t3 environment: String?) -> [Row] {
+    private static func ideaRows(in book: ChannelBook, t3 environments: [Machine: String]) -> [Row] {
         let visible = book.waiting.ideas.filter { !PhonePlace.staysOnMac(.thread($0.threadID, in: .activity), in: book) }
         guard !visible.isEmpty else { return [] }
         let kittenOrder = Dictionary(uniqueKeysWithValues: book.statuses.enumerated().map { ($0.element.kitten.id, $0.offset) })
@@ -723,7 +723,7 @@ struct PhoneView: Encodable, Equatable {
                     sending: book.waiting.sendingIdeas.contains(entry.id) ? true : nil,
                     at: Self.millis(entry.at),
                     thread: canOpen ? PhonePlace.key(.thread(entry.threadID, in: .activity)) : nil,
-                    t3: environment.flatMap { t3($0, thread: entry.threadID, in: book) },
+                    t3: t3(environments, thread: entry.threadID, in: book),
                     group: key
                 ))
             }
@@ -731,10 +731,12 @@ struct PhoneView: Encodable, Equatable {
         return rows
     }
 
-    private static func t3(_ environment: String, thread: String, in book: ChannelBook) -> String? {
-        guard book.listed[thread] != nil, book.home(ofThread: thread) != .shades else { return nil }
-        // Outside the repo: T3 Code's page builds its addresses with JavaScript's encodeURIComponent, which leaves these unescaped.
-        let plain = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_.!~*'()"))
+    private static func t3(_ environments: [Machine: String], thread: String, in book: ChannelBook) -> String? {
+        guard let listed = book.listed[thread], book.home(ofThread: thread) != .shades,
+              let environment = environments[listed.machine], !environment.isEmpty, !thread.isEmpty
+        else { return nil }
+        // Outside the repo: T3 Code builds its thread links with JavaScript's encodeURIComponent, which leaves these unescaped.
+        let plain = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()")
         guard let place = environment.addingPercentEncoding(withAllowedCharacters: plain), let id = thread.addingPercentEncoding(withAllowedCharacters: plain) else { return nil }
         return "/\(place)/\(id)"
     }

@@ -301,6 +301,13 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
     private let neverListed = AsyncStream<Void>.makeStream()
     var neverGivesItsSchedules = false
     private let neverScheduled = AsyncStream<Void>.makeStream()
+    var environment: String?
+    var neverGivesEnvironment = false
+    private let neverEnvironment = AsyncStream<Void>.makeStream()
+    @MainActor func environmentID() async -> String? {
+        if neverGivesEnvironment { for await _ in neverEnvironment.stream {} }
+        return environment
+    }
     @MainActor func allThreads() async -> [AgentThread]? {
         listsAsked += 1
         if neverGivesItsList { for await _ in neverListed.stream {} }

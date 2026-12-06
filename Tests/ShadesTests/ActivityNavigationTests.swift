@@ -167,7 +167,7 @@ final class ActivityNavigationTests: XCTestCase {
         }.first
         XCTAssertNil(macDigest?.channel)
 
-        let activity = PhoneView(PhonePlace("activity", in: book), in: book, now: start, t3: "env")
+        let activity = PhoneView(PhonePlace("activity", in: book), in: book, now: start, t3: [.mac: "env"])
         let row = try XCTUnwrap(activity.rows.first { $0.id == "away-t" })
         XCTAssertNotEqual(row.title, CatWords.shades)
         let open = try XCTUnwrap(row.open)
@@ -385,7 +385,7 @@ final class ActivityNavigationTests: XCTestCase {
             waiting: Waiting(away: [.thread("sched-away")])
         )
 
-        let activity = PhoneView(PhonePlace("activity", in: book), in: book, now: start, t3: "env")
+        let activity = PhoneView(PhonePlace("activity", in: book), in: book, now: start, t3: [.mac: "env"])
         let row = try XCTUnwrap(activity.rows.first { $0.id == "sched-away" })
         let open = try XCTUnwrap(row.open)
         let destination = PhonePlace(open, in: book)

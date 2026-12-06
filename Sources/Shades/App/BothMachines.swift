@@ -343,6 +343,13 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
 
     func environmentID() async -> String? { await mac.environmentID() }
 
+    func environmentID(for machine: Machine) async -> String? {
+        switch machine {
+        case .mac: return await mac.environmentID()
+        case .server: return await server.environmentID()
+        }
+    }
+
     func projectID(atPath path: String) async -> String? { await mac.projectID(atPath: path) }
 
     func repository(atPath path: String) async -> String? { await mac.repository(atPath: path) }

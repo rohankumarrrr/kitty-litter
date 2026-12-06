@@ -422,4 +422,56 @@ final class BothMachinesTests: XCTestCase {
         }
         XCTAssertEqual(server.continuedRuns.count, 1)
     }
+
+    func testEnvironmentIDReadsEachMachinesOwnEnvironmentWithoutWaitingOnAnUnresponsiveServer() async {
+        mac.environment = "mac-env"
+        server.environment = "server-env"
+        let macEnv = await both.environmentID(for: .mac)
+        let serverEnv = await both.environmentID(for: .server)
+        XCTAssertEqual(macEnv, "mac-env")
+        XCTAssertEqual(serverEnv, "server-env")
+
+        func makeController(backend: AgentBackend) -> AppController {
+            var settings = Settings()
+            settings.phone = true
+            let controller = AppController(
+                dependencies: AppDependencies(
+                    backend: backend,
+                    context: FakeContext(log: Log()),
+                    voice: FakeVoice(),
+                    inserter: FakeInserter(),
+                    keys: FakeKeys(),
+                    settings: settings,
+                    saveSettings: { _ in },
+                    kittens: { [self.steve] },
+                    routerFolder: { "/shades/router" },
+                    inbox: Inbox(since: .distantPast),
+                    saveInbox: { _ in },
+                    phoneKeys: MemoryPhoneKeys(),
+                    servePhone: { _ in "https://mac.example.ts.net:4797" },
+                    stopServingPhone: {},
+                    sendPush: { _ in 201 }
+                ),
+                stage: FakeStage(log: Log()),
+                now: { self.clock }
+            )
+            controller.threadListWait = 0
+            controller.reportDelay = 0
+            return controller
+        }
+
+        let bothReady = makeController(backend: both)
+        defer { bothReady.stopPhone() }
+        bothReady.startPhone()
+        let loadedBoth = await until { bothReady.phone?.t3 == [.mac: "mac-env", .server: "server-env"] }
+        XCTAssertTrue(loadedBoth, "phone link loads both Mac and server environment IDs")
+
+        let silentServer = FakeBackend()
+        silentServer.neverGivesEnvironment = true
+        let macOnlyReady = makeController(backend: BothMachines(mac: mac, server: silentServer))
+        defer { macOnlyReady.stopPhone() }
+        macOnlyReady.startPhone()
+        let loadedMac = await until { macOnlyReady.phone?.t3 == [.mac: "mac-env"] }
+        XCTAssertTrue(loadedMac, "Mac environment ID loads even if the server never answers")
+    }
 }

@@ -314,7 +314,7 @@ final class YourThreadsTests: XCTestCase {
     func testOnYourPhoneItsCardTakesAReplyAndOpensItsThread() async throws {
         let book = await book()
         let row = try XCTUnwrap(waiting.first)
-        let shown = PhoneView(PhonePlace("activity", in: book), in: book, now: clock, t3: "env")
+        let shown = PhoneView(PhonePlace("activity", in: book), in: book, now: clock, t3: [.mac: "env"])
         let card = try XCTUnwrap(shown.rows.first { $0.id == row.id })
         XCTAssertEqual(card.title, "Connect my notes")
         XCTAssertEqual(card.text, row.text)
@@ -326,7 +326,7 @@ final class YourThreadsTests: XCTestCase {
     func testAQuestionInWorkTheCatStartedStaysOnYourMac() async throws {
         let book = await book(catsWork: ["mine"])
         let row = try XCTUnwrap(waiting.first)
-        let shown = PhoneView(PhonePlace("activity", in: book), in: book, now: clock, t3: "env")
+        let shown = PhoneView(PhonePlace("activity", in: book), in: book, now: clock, t3: [.mac: "env"])
         let card = try XCTUnwrap(shown.rows.first { $0.id == row.id })
         XCTAssertEqual(card.text, CatWords.decisionIsOnMac)
         XCTAssertNotEqual(card.title, row.threadTitle)

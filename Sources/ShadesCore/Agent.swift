@@ -467,6 +467,7 @@ public protocol AgentBackend: AnyObject, Sendable {
     func answer(_ question: AgentQuestion, with answers: [[String]]) async throws
     func open(threadID: String) async throws
     func environmentID() async -> String?
+    func environmentID(for machine: Machine) async -> String?
     func projectID(atPath path: String) async -> String?
     func repository(atPath path: String) async -> String?
     func projectPath(forRepository repository: String) async -> String?
@@ -541,6 +542,9 @@ public extension AgentBackend {
     func repository(atPath path: String) async -> String? { nil }
     func projectPath(forRepository repository: String) async -> String? { nil }
     func environmentID() async -> String? { nil }
+    func environmentID(for machine: Machine) async -> String? {
+        machine == .mac ? await environmentID() : nil
+    }
     func addProject(atPath path: String, title: String) async throws -> String { throw CocoaError(.featureUnsupported) }
     func archive(threadID: String) async throws {}
     func settle(threadID: String) async throws {}
