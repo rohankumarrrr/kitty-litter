@@ -568,16 +568,16 @@ final class PhonePageTests: XCTestCase {
     func testAPictureThatComesInLateKeepsAConversationAtItsFoot() {
         let mac = Mac(book())
         let phone = open(threadKey, mac, patch: withPicture)
-        phone.run("document.body.scrollHeight = 1545; window.scrollY = 701; window.dispatchEvent(new Event('scroll'))")
-        phone.run("document.body.scrollHeight = 1672")
+        phone.run("$('scroll').scrollHeight = 1545; $('scroll').scrollTop = 701; $('scroll').dispatchEvent(new Event('scroll'))")
+        phone.run("$('scroll').scrollHeight = 1672")
         phone.send(text(withPicture(json(view(threadKey, in: mac.book)) as? [String: Any] ?? [:])), on: phone.streams[0])
         phone.settle()
         phone.run("document.querySelector('.picture').onload()")
-        XCTAssertEqual(phone.read("window.scrollY") as? Int, 1672, "back to the foot once it's in, the page having grown under you")
-        phone.run("window.scrollY = 400; window.dispatchEvent(new Event('scroll')); document.querySelector('.picture').onload()")
-        XCTAssertEqual(phone.read("window.scrollY") as? Int, 400, "and never from where you'd scrolled to")
-        phone.run("window.scrollY = 828; window.dispatchEvent(new Event('scroll')); document.querySelector('.picture').onload()")
-        XCTAssertEqual(phone.read("window.scrollY") as? Int, 1672, "and scrolling back down comes back to it")
+        XCTAssertEqual(phone.read("$('scroll').scrollTop") as? Int, 1672, "back to the foot once it's in, the page having grown under you")
+        phone.run("$('scroll').scrollTop = 400; $('scroll').dispatchEvent(new Event('scroll')); document.querySelector('.picture').onload()")
+        XCTAssertEqual(phone.read("$('scroll').scrollTop") as? Int, 400, "and never from where you'd scrolled to")
+        phone.run("$('scroll').scrollTop = 828; $('scroll').dispatchEvent(new Event('scroll')); document.querySelector('.picture').onload()")
+        XCTAssertEqual(phone.read("$('scroll').scrollTop") as? Int, 1672, "and scrolling back down comes back to it")
     }
 
     func testSearchHasTheBarAndCoveringAThreadIsntSeeingIt() {
@@ -590,7 +590,7 @@ final class PhonePageTests: XCTestCase {
         phone.visible(false)
         phone.visible(true)
         phone.run("window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true })); window.dispatchEvent(new Event('online')); window.dispatchEvent(new Event('focus'))")
-        phone.run("document.body.scrollHeight = 2000; window.scrollY = 2000 - window.innerHeight; window.dispatchEvent(new Event('scroll'))")
+        phone.run("$('scroll').scrollHeight = 2000; $('scroll').scrollTop = 2000 - $('scroll').clientHeight; $('scroll').dispatchEvent(new Event('scroll'))")
         phone.settle()
         phone.send(text(json(view(threadKey, in: mac.book))), on: phone.streams[0])
         phone.settle()
@@ -706,7 +706,7 @@ final class PhonePageTests: XCTestCase {
     func testNavigatingBackRestoresTheCachedPageAndScrollPositionWithoutGoingBlank() {
         let mac = Mac(book())
         let phone = open(PhonePlace.home, mac)
-        phone.run("window.scrollTo(0, 240)")
+        phone.run("$('scroll').scrollTop = 240")
         let lengthBefore = phone.read("history.length") as? Int ?? 0
         phone.tap(".place", "Steve Pawsniak")
         phone.settle()
@@ -718,7 +718,7 @@ final class PhonePageTests: XCTestCase {
         phone.mac = { $0.path == "/events" ? nil : held($0) }
         phone.tap("#back")
         XCTAssertEqual(phone.read("document.querySelectorAll('#rows .place').length") as? Int, 3, "cached home rows draw immediately without going blank")
-        XCTAssertEqual(phone.read("window.scrollY") as? Int, 240, "previous scroll position is restored")
+        XCTAssertEqual(phone.read("$('scroll').scrollTop") as? Int, 240, "previous scroll position is restored")
         XCTAssertEqual(phone.text("title"), "Kittens")
         XCTAssertEqual(phone.errors, [])
     }
@@ -727,12 +727,12 @@ final class PhonePageTests: XCTestCase {
         let mac = Mac(book())
         let phone = open(PhonePlace.home, mac)
         let lengthAtStart = phone.read("history.length") as? Int ?? 0
-        phone.run("window.scrollTo(0, 120)")
+        phone.run("$('scroll').scrollTop = 120")
         phone.tap("#tabs button[data-tab=\"threads\"]")
         phone.settle()
         XCTAssertEqual(phone.read("history.length") as? Int, lengthAtStart, "switching tabs replaces history instead of stacking")
         XCTAssertEqual(phone.text("title"), "Threads")
-        phone.run("window.scrollTo(0, 310)")
+        phone.run("$('scroll').scrollTop = 310")
         phone.tap("#tabs button[data-tab=\"activity\"]")
         phone.settle()
         XCTAssertEqual(phone.read("history.length") as? Int, lengthAtStart)
@@ -742,10 +742,10 @@ final class PhonePageTests: XCTestCase {
         phone.mac = { $0.path == "/events" ? nil : held($0) }
         phone.tap("#tabs button[data-tab=\"threads\"]")
         XCTAssertGreaterThan(phone.read("document.querySelectorAll('#rows .digest').length") as? Int ?? 0, 0)
-        XCTAssertEqual(phone.read("window.scrollY") as? Int, 310)
+        XCTAssertEqual(phone.read("$('scroll').scrollTop") as? Int, 310)
         phone.tap("#tabs button[data-tab=\"home\"]")
         XCTAssertEqual(phone.read("document.querySelectorAll('#rows .place').length") as? Int, 3)
-        XCTAssertEqual(phone.read("window.scrollY") as? Int, 120)
+        XCTAssertEqual(phone.read("$('scroll').scrollTop") as? Int, 120)
         XCTAssertEqual(phone.errors, [])
     }
 
@@ -1014,7 +1014,7 @@ final class PhonePageTests: XCTestCase {
         if let index = cutBook.channels.firstIndex(where: { $0.id == .of(steve) }) { cutBook.channels[index].isCut = true }
         let cutMac = Mac(cutBook)
         let channel = open(steveKey, cutMac)
-        channel.run("document.body.scrollHeight = 3000; window.scrollY = 600; window.dispatchEvent(new Event('scroll')); window.scrollY = 100; window.dispatchEvent(new Event('scroll'));")
+        channel.run("$('scroll').scrollHeight = 3000; $('scroll').scrollTop = 600; $('scroll').dispatchEvent(new Event('scroll')); $('scroll').scrollTop = 100; $('scroll').dispatchEvent(new Event('scroll'));")
         channel.settle()
         XCTAssertEqual(cutMac.acts.filter { $0.act == "older" }.count, 1, "upward scroll within half a screen of top loads older")
         XCTAssertEqual(channel.read("document.querySelector('.older').disabled") as? Bool, false, "Load older re-enables once the request finishes")
@@ -1022,9 +1022,9 @@ final class PhonePageTests: XCTestCase {
 
         let tapMac = Mac(cutBook)
         let tappedChannel = open(steveKey, tapMac)
-        tappedChannel.run("document.body.scrollHeight = 3000; window.scrollY = 600; window.dispatchEvent(new Event('scroll'));")
+        tappedChannel.run("$('scroll').scrollHeight = 3000; $('scroll').scrollTop = 600; $('scroll').dispatchEvent(new Event('scroll'));")
         tappedChannel.tap(".older")
-        tappedChannel.run("window.scrollY = 100; window.dispatchEvent(new Event('scroll'));")
+        tappedChannel.run("$('scroll').scrollTop = 100; $('scroll').dispatchEvent(new Event('scroll'));")
         tappedChannel.settle()
         XCTAssertEqual(tapMac.acts.filter { $0.act == "older" }.count, 1, "tapping Load older prevents the accompanying scroll from firing a duplicate request")
         XCTAssertEqual(tappedChannel.read("document.querySelector('.older').disabled") as? Bool, false, "tapping Load older keeps the button enabled for keyboard activation")

@@ -1,6 +1,6 @@
 enum PageHeader {
     static let barStyle = """
-        #top { position: fixed; top: var(--above, 0px); left: 0; right: 0; z-index: 30;
+        #top { position: absolute; top: 0; left: 0; right: 0; z-index: 30;
           padding: env(safe-area-inset-top, 0px) calc(env(safe-area-inset-right, 0px) + var(--gutter)) 0 calc(env(safe-area-inset-left, 0px) + var(--gutter)); }
         #top.tab, #top.pushed { background: var(--page); }
         #top.chat { pointer-events: none; padding-bottom: 10px; }
@@ -49,11 +49,11 @@ enum PageHeader {
         #jumpnew:not([hidden]) { animation: jump-in var(--time-bar) var(--ease) both; }
         #jumpnew:active { opacity: .6; }
         #banner { position: fixed; left: calc(env(safe-area-inset-left, 0px) + var(--gutter)); right: calc(env(safe-area-inset-right, 0px) + var(--gutter));
-          top: calc(var(--above, 0px) + env(safe-area-inset-top, 0px) + var(--bar) + 8px); z-index: 35; border-radius: var(--corner-card);
+          top: calc(var(--app-top, 0px) + env(safe-area-inset-top, 0px) + var(--bar) + 8px); z-index: 35; border-radius: var(--corner-card);
           color: var(--error-text); background: var(--error-surface); box-shadow: inset 0 0 0 1px var(--error-edge), 0 8px 24px rgba(0, 0, 0, .45);
           font-size: calc(15em / 17); padding: 10px 14px; }
-        body:has(#box:not([hidden])) #banner { top: auto; bottom: calc(var(--below, 0px) + var(--box-h, 114px) + 8px); }
-        body:has(#tabs:not([hidden])) #banner { top: auto; bottom: calc(var(--below, 0px) + var(--tabs) + var(--foot) + 12px); }
+        #app:has(#box:not([hidden])) #banner { top: auto; bottom: calc(var(--app-bottom, 0px) + var(--box-h, 114px) + 8px); }
+        #app:has(#tabs:not([hidden])) #banner { top: auto; bottom: calc(var(--app-bottom, 0px) + var(--tabs) + var(--foot) + 12px); }
         #banner:empty { padding: 0; box-shadow: none; pointer-events: none; }
         #usage { margin: calc(env(safe-area-inset-top, 0px) + var(--bar) + 8px) calc(env(safe-area-inset-right, 0px) + var(--gutter)) 0 calc(env(safe-area-inset-left, 0px) + var(--gutter));
           padding: 10px 14px; border-radius: var(--corner-control);
@@ -184,7 +184,7 @@ enum PageHeader {
         $('pill').onclick = () => {
           const target = $('pill').dataset.open;
           if (target) go(target, 'push');
-          else window.scrollTo({ top: 0, behavior: still() ? 'auto' : 'smooth' });
+          else scrollToY(0, true);
         };
         $('link').onclick = () => { if (view && view.link) go(view.link.open, isTab(view.link.open) ? 'tab' : 'push'); };
         $('t3').onclick = () => { if (view && view.t3) openInT3(view.t3); };

@@ -4,7 +4,7 @@ enum PageHome {
         #intro[hidden] + #notify[hidden] + #rows { padding-top: calc(env(safe-area-inset-top, 0px) + var(--bar) + 20px); }
         #found { padding-top: calc(env(safe-area-inset-top, 0px) + 52px + 8px); }
         main.list.with-tabs { padding-bottom: calc(var(--tabs) + var(--foot) + 28px); }
-        body:has(#box:not([hidden])) main { padding-bottom: calc(var(--box-h, 114px) + 12px); }
+        #app:has(#box:not([hidden])) main { padding-bottom: 12px; }
         main.chat { display: flex; flex-direction: column; gap: 20px; padding-left: calc(env(safe-area-inset-left, 0px) + var(--gutter)); padding-right: calc(env(safe-area-inset-right, 0px) + var(--gutter)); }
         .group, .section span { color: var(--secondary); font-size: calc(12em / 17); line-height: calc(16 / 12); font-weight: 500; }
         .group { margin: 20px 0 4px; padding: 0 calc(env(safe-area-inset-right, 0px) + var(--gutter)) 0 calc(env(safe-area-inset-left, 0px) + var(--gutter)); }
@@ -30,7 +30,7 @@ enum PageHome {
         """
 
     static let tabsStyle = """
-        #tabs { position: fixed; left: 50%; bottom: max(12px, calc(var(--foot) - 12px)); transform: translateX(-50%); z-index: 25;
+        #tabs { position: absolute; left: 50%; bottom: max(12px, calc(var(--foot) - 12px)); transform: translateX(-50%); z-index: 25;
           width: min(236px, calc(100% - 32px)); height: var(--tabs); padding: 6px; border-radius: 32px;
           display: grid; grid-template-columns: repeat(3, 1fr); align-items: center;
           background: var(--glass-surface); box-shadow: inset 0 0 0 1px var(--glass-edge), 0 8px 28px rgba(0, 0, 0, .55);

@@ -121,7 +121,7 @@ enum PagePlaces {
           updateTabs(next);
           away(false);
           fill();
-          window.scrollTo(0, 0);
+          scrollToY(0);
         }
 
         function keepView(placeKey, entry) {
@@ -136,7 +136,7 @@ enum PagePlaces {
           if (!next || next === key) return;
           cancelRecording();
           closeSwiped();
-          const fromY = $('search').hidden ? window.scrollY : searchY;
+          const fromY = $('search').hidden ? scrollYPos() : searchY;
           if (!$('search').hidden) searching(false);
           if (view) keepView(key, { view, y: fromY, drawn, dividers, you: view.you });
           const from = key;
@@ -153,7 +153,7 @@ enum PagePlaces {
             view = null;
             if (had) {
               show(had.view, true);
-              if (!jumpingToHit) window.scrollTo(0, had.y);
+              if (!jumpingToHit) scrollToY(had.y);
             } else {
               blank(key, from, stillTyping);
             }
@@ -187,9 +187,12 @@ enum PagePlaces {
         });
 
         function lowestInSight() {
+          const area = scroller().getBoundingClientRect();
+          const topBound = area.height ? area.top : 0;
+          const bottomBound = area.height ? area.bottom : window.innerHeight;
           const seen = [...$('rows').children].filter((child) => {
             const box = child.getBoundingClientRect();
-            return child.dataset.id && box.bottom > 0 && box.top < window.innerHeight;
+            return child.dataset.id && box.bottom > topBound && box.top < bottomBound;
           }).pop();
           return seen ? { id: seen.dataset.id, top: seen.getBoundingClientRect().top } : null;
         }
@@ -359,7 +362,7 @@ enum PagePlaces {
           const fresh = !view || view.key !== next.key;
           const before = view;
           reuseRows(before, next);
-          const nearBottom = fresh ? true : !jumped && (atFoot || window.innerHeight + window.scrollY >= document.body.scrollHeight - 80);
+          const nearBottom = fresh ? true : !jumped && (atFoot || scrollViewHeight() + scrollYPos() >= scrollContentHeight() - 80);
           const moved = moveStarted(next.newThreads || {});
           if (next.key !== key) {
             key = next.key;
@@ -542,11 +545,11 @@ enum PagePlaces {
           cutLong(pendingCut);
           $('notify').hidden = key !== 'activity' || !$('notifytext').textContent;
           if (!cached) {
-            if (conversation(key) && (fresh || nearBottom)) window.scrollTo(0, document.body.scrollHeight);
-            else if (fresh) window.scrollTo(0, 0);
+            if (conversation(key) && (fresh || nearBottom)) scrollToBottom();
+            else if (fresh) scrollToY(0);
             else if (anchor) {
               const node = [...$('rows').children].find((child) => child.dataset.id === anchor.id);
-              if (node) window.scrollBy(0, node.getBoundingClientRect().top - anchor.top);
+              if (node) scrollByY(node.getBoundingClientRect().top - anchor.top);
             }
           }
           foot();
@@ -560,7 +563,7 @@ enum PagePlaces {
           }
           showJump();
           if (!cached) {
-            keepView(next.key, { view: next, y: window.scrollY, drawn, dividers, you: next.you });
+            keepView(next.key, { view: next, y: scrollYPos(), drawn, dividers, you: next.you });
             seen();
           }
         }

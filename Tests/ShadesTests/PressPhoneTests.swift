@@ -242,13 +242,13 @@ final class PressPhoneTests: XCTestCase {
 
     func testTheChatHeaderHidesOnDownwardDragAndReturnsOnUpwardDrag() async throws {
         try await open(at: PhonePlace.key(.thread("p", in: .channel(.of(pepper)))))
-        try await phone.run("window.scrollTo(0, 0)")
+        try await phone.run("$('scroll').scrollTop = 0; $('scroll').dispatchEvent(new Event('scroll'))")
         try await expect("$('top').classList.contains('away')", false, "shown at the top")
         try await phone.run("""
-            window.scrollTo(0, 140);
-            window.dispatchEvent(new Event('touchstart'));
-            window.scrollTo(0, 220);
-            window.dispatchEvent(new Event('scroll'));
+            $('scroll').scrollTop = 140;
+            $('scroll').dispatchEvent(new Event('touchstart'));
+            $('scroll').scrollTop = 220;
+            $('scroll').dispatchEvent(new Event('scroll'));
             window.dispatchEvent(new Event('touchend'));
             """)
         try await phone.until("downward finger drag hides the chat header") { try await phone.read("$('top').classList.contains('away')") as? Bool == true }
@@ -257,30 +257,31 @@ final class PressPhoneTests: XCTestCase {
         try await phone.until("the stream update arrived") { try await phone.read("window.pushedShows") as? Int ?? 0 >= 1 }
         try await expect("$('top').classList.contains('away')", true, "a stream update doesn't drop the header back down")
         try await phone.run("""
-            window.dispatchEvent(new Event('touchstart'));
-            window.scrollTo(0, 190);
-            window.dispatchEvent(new Event('scroll'));
+            $('scroll').dispatchEvent(new Event('touchstart'));
+            $('scroll').scrollTop = 190;
+            $('scroll').dispatchEvent(new Event('scroll'));
             window.dispatchEvent(new Event('touchend'));
             """)
         try await phone.until("upward finger drag brings the chat header back") { try await phone.read("$('top').classList.contains('away')") as? Bool == false }
         try await phone.run("""
-            window.scrollTo(0, 220);
-            window.dispatchEvent(new Event('touchstart'));
-            window.scrollTo(0, 300);
-            window.dispatchEvent(new Event('scroll'));
+            $('scroll').scrollTop = 220;
+            $('scroll').dispatchEvent(new Event('touchstart'));
+            $('scroll').scrollTop = 300;
+            $('scroll').dispatchEvent(new Event('scroll'));
             window.dispatchEvent(new Event('touchend'));
             """)
         try await phone.until("hidden again") { try await phone.read("$('top').classList.contains('away')") as? Bool == true }
-        try await phone.run("window.scrollTo(0, 20); window.dispatchEvent(new Event('scroll'))")
+        try await phone.run("$('scroll').scrollTop = 20; $('scroll').dispatchEvent(new Event('scroll'))")
         try await phone.until("always returns near the top") { try await phone.read("$('top').classList.contains('away')") as? Bool == false }
     }
 
     func testTheBarAndTheBoxStayInSightWithTheKeyboardUp() async throws {
         try await open(at: PhonePlace.key(.thread("p", in: .channel(.of(pepper)))))
-        try await phone.run("window.scrollTo(0, document.body.scrollHeight)")
+        try await phone.run("$('scroll').scrollTop = $('scroll').scrollHeight; $('scroll').dispatchEvent(new Event('scroll'))")
         let box = "Math.round(document.documentElement.clientHeight - $('box').getBoundingClientRect().bottom)"
         try await expect("Math.round($('top').getBoundingClientRect().top)", 0)
         try await expect(box, 0)
+        try await expect("$('scroll').getBoundingClientRect().bottom <= $('box').getBoundingClientRect().top + 1", true, "scroll area never extends behind the composer")
         try await phone.run("""
             Object.defineProperty(visualViewport, 'offsetTop', { get: () => 300, configurable: true });
             Object.defineProperty(visualViewport, 'height', { get: () => document.documentElement.clientHeight - 400, configurable: true });
@@ -288,6 +289,7 @@ final class PressPhoneTests: XCTestCase {
             """)
         try await phone.until("the bar comes down to the top of what you see") { try await phone.read("Math.round($('top').getBoundingClientRect().top)") as? Int == 300 }
         try await expect(box, 100, "the box sits on the keyboard")
+        try await expect("$('scroll').getBoundingClientRect().bottom <= $('box').getBoundingClientRect().top + 1", true, "scroll area stays above the composer with keyboard up")
         try await phone.run("""
             Object.defineProperty(visualViewport, 'offsetTop', { get: () => 0, configurable: true });
             Object.defineProperty(visualViewport, 'height', { get: () => document.documentElement.clientHeight, configurable: true });
@@ -360,7 +362,7 @@ final class PressPhoneTests: XCTestCase {
         try await phone.tap("#jumpnew")
         try await phone.until("the New line is in sight") { try await phone.read("$('jumpnew').hidden") as? Bool == true }
         try await expect("document.querySelector('.new').getBoundingClientRect().top >= $('top').getBoundingClientRect().bottom", true)
-        try await phone.run("window.scrollTo(0, document.body.scrollHeight)")
+        try await phone.run("$('scroll').scrollTop = $('scroll').scrollHeight; $('scroll').dispatchEvent(new Event('scroll'))")
         try await phone.until("the way up shows again") { try await phone.read("!$('jumpnew').hidden") as? Bool == true }
         try await phone.press(.returnKey, on: "#jumpnew")
         try await phone.until("Return goes up too") { try await phone.read("$('jumpnew').hidden") as? Bool == true }
@@ -428,14 +430,15 @@ final class PressPhoneTests: XCTestCase {
 
     func testSendingFromHigherUpTakesYouToWhatYouSent() async throws {
         try await open(at: PhonePlace.key(.thread("p", in: .channel(.of(pepper)))))
-        try await phone.run("window.scrollTo(0, 0)")
-        try await phone.until("it's at the top") { try await phone.read("window.scrollY") as? Int == 0 }
-        try await expect("window.innerHeight + window.scrollY < document.body.scrollHeight - 200", true, "a long way from the foot")
+        try await phone.run("$('scroll').scrollTop = 0; $('scroll').dispatchEvent(new Event('scroll'))")
+        try await phone.until("it's at the top") { try await phone.read("Math.round($('scroll').scrollTop)") as? Int == 0 }
+        try await expect("$('scroll').clientHeight + $('scroll').scrollTop < $('scroll').scrollHeight - 200", true, "a long way from the foot")
         try await phone.tap("#words")
         try await phone.type("Ship it")
         try await phone.tap("#send")
         _ = try await did("send")
-        try await phone.until("it goes to the foot, where what you sent is") { try await phone.read("window.innerHeight + window.scrollY >= document.body.scrollHeight - 2") as? Bool == true }
+        try await phone.until("it goes to the foot, where what you sent is") { try await phone.read("$('scroll').clientHeight + $('scroll').scrollTop >= $('scroll').scrollHeight - 2") as? Bool == true }
+        try await expect("Math.round(window.scrollY)", 0, "root window never scrolls on send")
     }
 
     func testReturnMakesANewLineAndTheArrowTakesTheKeyboard() async throws {
@@ -918,7 +921,7 @@ final class PressPhoneTests: XCTestCase {
                 const l = link.getBoundingClientRect(), b = bar.getBoundingClientRect();
                 const delta = (l.top + l.height / 2) - (b.top + b.height / 2);
                 if (Math.abs(delta) < 1) break;
-                scrollBy(0, delta);
+                $('scroll').scrollTop += delta;
             }
             const l = link.getBoundingClientRect();
             return document.elementFromPoint(l.left + l.width / 2, l.top + l.height / 2)?.closest('#pill')?.id;
@@ -1474,16 +1477,16 @@ final class PressPhoneTests: XCTestCase {
         try await expect("document.querySelector('.branch').hidden", true, "Return toggles the step branch closed")
 
         try await open(at: PhonePlace.key(.thread("p", in: .channel(.of(pepper)))))
-        try await phone.run("window.scrollTo(0, document.body.scrollHeight)")
+        try await phone.run("$('scroll').scrollTop = $('scroll').scrollHeight; $('scroll').dispatchEvent(new Event('scroll'))")
         try await phone.until("following at foot") { try await phone.read("atFoot") as? Bool == true }
         try await phone.run("""
-            window.dispatchEvent(new Event('touchstart'));
-            window.scrollTo(0, 120);
-            window.dispatchEvent(new Event('scroll'));
+            $('scroll').dispatchEvent(new Event('touchstart'));
+            $('scroll').scrollTop = 120;
+            $('scroll').dispatchEvent(new Event('scroll'));
             window.dispatchEvent(new Event('touchend'));
             """)
         try await expect("atFoot", false, "scrolling upward pauses following")
-        try await phone.run("window.scrollTo(0, document.body.scrollHeight - window.innerHeight - 40); window.dispatchEvent(new Event('scroll'));")
+        try await phone.run("$('scroll').scrollTop = $('scroll').scrollHeight - $('scroll').clientHeight - 40; $('scroll').dispatchEvent(new Event('scroll'));")
         try await expect("atFoot", true, "returning within 80px of the end resumes following")
     }
 
@@ -1710,9 +1713,9 @@ final class PressPhoneTests: XCTestCase {
         try await did("done", .inbox(.done(id: "r1")))
     }
 
-    func testTypingInComposerNeverCallsWindowScrollToAndStaysFixed() async throws {
+    func testTypingInComposerNeverCallsWindowScrollToAndStaysInFlexFlow() async throws {
         try await open(at: PhonePlace.key(.thread("p", in: .channel(.of(pepper)))))
-        try await phone.run("window.scrollTo(0, document.body.scrollHeight)")
+        try await phone.run("$('scroll').scrollTop = $('scroll').scrollHeight; $('scroll').dispatchEvent(new Event('scroll'))")
         try await phone.until("following at foot") { try await phone.read("atFoot") as? Bool == true }
         try await phone.run("""
             Object.defineProperty(visualViewport, 'offsetTop', { get: () => 200, configurable: true });
@@ -1726,13 +1729,14 @@ final class PressPhoneTests: XCTestCase {
             window.scrollBy = (...args) => { window.__scrollByCount += 1; return origScrollBy(...args); };
             """)
         try await phone.tap("#words")
-        try await expect("getComputedStyle($('box')).position", "fixed", "composer uses fixed positioning")
+        try await expect("getComputedStyle($('box')).position", "relative", "composer sits in normal flex flow, never position: fixed")
         try await expect("Math.round(document.documentElement.clientHeight - $('box').getBoundingClientRect().bottom)", 160, "composer sits on top of keyboard")
+        try await expect("$('scroll').getBoundingClientRect().bottom <= $('box').getBoundingClientRect().top + 1", true, "messages never scroll behind composer")
 
         let heightBefore = try await phone.read("Math.round($('box').offsetHeight)") as? Int ?? 0
         try await phone.type("Hello world from mobile")
         try await expect("window.__scrollToCount", 0, "typing never triggers window.scrollTo")
-        try await expect("window.__scrollByCount", 0, "single-line typing never scrolls the viewport")
+        try await expect("window.__scrollByCount", 0, "single-line typing never scrolls window")
         try await expect("Math.round($('box').offsetHeight)", heightBefore, "single-line typing keeps composer height steady")
         try await expect("Math.round(document.documentElement.clientHeight - $('box').getBoundingClientRect().bottom)", 160, "composer stays anchored above keyboard")
 
@@ -1757,12 +1761,14 @@ final class PressPhoneTests: XCTestCase {
         let heightAfter = try await phone.read("Math.round($('box').offsetHeight)") as? Int ?? 0
         XCTAssertGreaterThan(heightAfter, heightBefore, "multi-line text grows composer vertically")
         try await expect("window.__scrollToCount", 0, "growing composer never calls window.scrollTo")
+        try await expect("window.__scrollByCount", 0, "growing composer scrolls #scroll, never window")
         try await expect("document.documentElement.style.getPropertyValue('--box-h')", "\(heightAfter)px", "--box-h tracks composer height")
+        try await expect("Math.round(document.documentElement.clientHeight - $('box').getBoundingClientRect().bottom)", 160, "growing composer stays anchored above keyboard")
     }
 
     func testRubberBandOverscrollNeverDetachesHeaderOrPushesItMidScreen() async throws {
         try await open(at: PhonePlace.key(.thread("p", in: .channel(.of(pepper)))))
-        try await phone.run("window.scrollTo(0, document.body.scrollHeight)")
+        try await phone.run("$('scroll').scrollTop = $('scroll').scrollHeight; $('scroll').dispatchEvent(new Event('scroll'))")
         try await expect("Math.round($('top').getBoundingClientRect().top)", 0, "header starts pinned to top")
         try await expect("$('top').classList.contains('away')", false)
 
@@ -1772,42 +1778,106 @@ final class PressPhoneTests: XCTestCase {
             visualViewport.dispatchEvent(new Event('scroll'));
             visualViewport.dispatchEvent(new Event('resize'));
             """)
-        try await expect("document.documentElement.style.getPropertyValue('--above')", "0px", "overscroll without keyboard never sets --above")
-        try await expect("document.documentElement.style.getPropertyValue('--below')", "0px")
+        try await expect("document.documentElement.style.getPropertyValue('--app-top')", "0px", "overscroll without keyboard never shifts #app")
+        try await expect("document.documentElement.style.getPropertyValue('--app-h')", "")
         try await expect("Math.round($('top').getBoundingClientRect().top)", 0, "header never slides into middle of screen on rubber-band overscroll")
         try await expect("Math.round(document.documentElement.clientHeight - $('box').getBoundingClientRect().bottom)", 0, "composer stays at bottom during overscroll")
 
         try await phone.run("""
-            const maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+            const scroller = $('scroll');
+            const maxY = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
             let fakeY = maxY + 110;
-            Object.defineProperty(window, 'scrollY', { get: () => fakeY, configurable: true });
-            window.dispatchEvent(new Event('touchstart'));
-            window.dispatchEvent(new Event('scroll'));
+            Object.defineProperty(scroller, 'scrollTop', { get: () => fakeY, set: (v) => { fakeY = v; }, configurable: true });
+            scroller.dispatchEvent(new Event('touchstart'));
+            scroller.dispatchEvent(new Event('scroll'));
             fakeY = maxY + 140;
-            window.dispatchEvent(new Event('scroll'));
+            scroller.dispatchEvent(new Event('scroll'));
             window.dispatchEvent(new Event('touchend'));
             """)
         try await expect("$('top').classList.contains('away')", false, "bottom overscroll never flips header away")
 
         try await phone.run("""
-            const maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-            let fakeY = maxY + 100;
-            Object.defineProperty(window, 'scrollY', { get: () => fakeY, configurable: true });
-            Object.defineProperty(visualViewport, 'offsetTop', { get: () => 350, configurable: true });
+            Object.defineProperty(visualViewport, 'offsetTop', { get: () => 450, configurable: true });
             Object.defineProperty(visualViewport, 'height', { get: () => document.documentElement.clientHeight - 400, configurable: true });
             visualViewport.dispatchEvent(new Event('resize'));
             """)
-        try await expect("Math.round($('top').getBoundingClientRect().top)", 250, "keyboard offset subtracts bottom rubber-band overscroll")
+        try await expect("Math.round($('top').getBoundingClientRect().top)", 400, "keyboard offset clamps within shift")
+        try await expect("Math.round(document.documentElement.clientHeight - $('box').getBoundingClientRect().bottom)", 0, "clamped keyboard offset keeps composer inside viewport")
 
         try await phone.run("""
-            Object.defineProperty(window, 'scrollY', { get: () => -80, configurable: true });
             Object.defineProperty(visualViewport, 'offsetTop', { get: () => -120, configurable: true });
             Object.defineProperty(visualViewport, 'height', { get: () => document.documentElement.clientHeight, configurable: true });
             visualViewport.dispatchEvent(new Event('resize'));
-            window.dispatchEvent(new Event('scroll'));
             """)
         try await expect("Math.round($('top').getBoundingClientRect().top)", 0, "top overscroll keeps header anchored at 0")
         try await expect("$('top').classList.contains('away')", false)
+    }
+
+    func testSendingWithKeyboardOpenAndShiftedVisualViewportNeverFliesComposerToTop() async throws {
+        try await open(at: PhonePlace.key(.channel(.shades)))
+        try await phone.tap("#words")
+        try await phone.run("""
+            Object.defineProperty(visualViewport, 'offsetTop', { get: () => 360, configurable: true });
+            Object.defineProperty(visualViewport, 'height', { get: () => document.documentElement.clientHeight - 360, configurable: true });
+            visualViewport.dispatchEvent(new Event('resize'));
+            visualViewport.dispatchEvent(new Event('scroll'));
+            """)
+        try await phone.type("Route this cleanly")
+        try await phone.tap("#send")
+        _ = try await did("send")
+        try await phone.until("box clears after send") { try await phone.read("$('words').value") as? String == "" }
+        let clientHeight = try await phone.read("Math.round(document.documentElement.clientHeight)") as? Int ?? 0
+        try await expect("document.activeElement === $('words')", true, "keyboard focus stays in composer")
+        try await expect("Math.round($('top').getBoundingClientRect().top)", 360, "header stays at visual viewport top")
+        try await expect("Math.round($('box').getBoundingClientRect().bottom)", clientHeight, "composer stays flush with visual viewport bottom, never flying to the top")
+        try await expect("$('box').getBoundingClientRect().top > $('top').getBoundingClientRect().bottom", true, "composer never overlaps header or status bar")
+        try await expect("$('scroll').getBoundingClientRect().bottom <= $('box').getBoundingClientRect().top + 1", true, "feed stays above composer")
+    }
+
+    func testShortAccessoryBarWithFocusedComposerKeepsToolsAboveBar() async throws {
+        try await open(at: threadKey)
+        try await phone.tap("#words")
+        try await phone.run("""
+            Object.defineProperty(visualViewport, 'offsetTop', { get: () => 0, configurable: true });
+            Object.defineProperty(visualViewport, 'height', { get: () => document.documentElement.clientHeight - 48, configurable: true });
+            visualViewport.dispatchEvent(new Event('resize'));
+            """)
+        try await expect("document.documentElement.classList.contains('keyboard')", true, "focused input with 48px form accessory bar activates keyboard layout")
+        try await expect("Math.round(document.documentElement.clientHeight - $('box').getBoundingClientRect().bottom)", 48, "composer tools sit cleanly above the 48px form accessory bar")
+        try await phone.run("""
+            $('words').blur();
+            Object.defineProperty(visualViewport, 'height', { get: () => document.documentElement.clientHeight, configurable: true });
+            visualViewport.dispatchEvent(new Event('resize'));
+            """)
+        try await expect("document.documentElement.classList.contains('keyboard')", false, "closing accessory bar restores normal layout")
+        try await expect("Math.round(document.documentElement.clientHeight - $('box').getBoundingClientRect().bottom)", 0)
+    }
+
+    func testScrollingChatWhileKeyboardOpenNeverMovesComposerOrWindow() async throws {
+        try await open(at: PhonePlace.key(.thread("p", in: .channel(.of(pepper)))))
+        try await phone.tap("#words")
+        try await phone.run("""
+            Object.defineProperty(visualViewport, 'offsetTop', { get: () => 200, configurable: true });
+            Object.defineProperty(visualViewport, 'height', { get: () => document.documentElement.clientHeight - 360, configurable: true });
+            visualViewport.dispatchEvent(new Event('resize'));
+            window.__scrollToCount = 0;
+            const origScrollTo = window.scrollTo.bind(window);
+            window.scrollTo = (...args) => { window.__scrollToCount += 1; return origScrollTo(...args); };
+            """)
+        let beforeTop = try await phone.read("Math.round($('box').getBoundingClientRect().top)") as? Int
+        let beforeBottom = try await phone.read("Math.round($('box').getBoundingClientRect().bottom)") as? Int
+        try await phone.run("""
+            $('scroll').dispatchEvent(new Event('touchstart'));
+            for (const y of [400, 260, 120, 40, 220, 380]) {
+              $('scroll').scrollTop = y;
+              $('scroll').dispatchEvent(new Event('scroll'));
+            }
+            window.dispatchEvent(new Event('touchend'));
+            """)
+        try await expect("Math.round($('box').getBoundingClientRect().top)", beforeTop, "scrolling chat never shifts composer top")
+        try await expect("Math.round($('box').getBoundingClientRect().bottom)", beforeBottom, "scrolling chat never shifts composer bottom")
+        try await expect("Math.round(window.scrollY)", 0, "root window never scrolls while reading chat")
+        try await expect("window.__scrollToCount", 0, "scrolling chat never calls window.scrollTo")
     }
 
     func testMobileVoiceMicRecordingCancelTranscribeErrorsAndDraftIsolation() async throws {

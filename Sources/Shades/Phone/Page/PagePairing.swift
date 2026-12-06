@@ -11,7 +11,7 @@ enum PagePairing {
         """
 
     static let style = """
-        #pair { min-height: 100dvh; display: flex; flex-direction: column; justify-content: center;
+        #pair { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; justify-content: center;
           padding: calc(env(safe-area-inset-top, 0px) + 32px) calc(env(safe-area-inset-right, 0px) + var(--gutter)) calc(var(--foot) + 32px) calc(env(safe-area-inset-left, 0px) + var(--gutter)); }
         .pairicon { width: 96px; height: 96px; border-radius: 22px; margin: 0 auto var(--space-5); display: block; }
         #pair h1 { color: var(--white); font-size: calc(24em / 17); line-height: calc(32 / 24); font-weight: 600; text-align: center; margin: 0 0 var(--space-2); }
@@ -41,6 +41,7 @@ enum PagePairing {
           }
           $('pair').hidden = true;
           $('top').hidden = false;
+          $('scroll').hidden = false;
           if (!hello || !hello.ok) { banner(words.unreachable); retry = setTimeout(start, 5000); return; }
           if (!history.state || !history.state.key) history.replaceState({ key, from: null }, '', location.pathname + location.search);
           for (const id of ['rows', 'find']) $(id).hidden = false;
@@ -154,7 +155,7 @@ enum PagePairing {
           $('bar').hidden = false;
           $('top').classList.remove('away', 'searching');
           banner('');
-          for (const id of ['top', 'usage', 'intro', 'notify', 'rows', 'box', 'tabs', 'search', 'found']) $(id).hidden = true;
+          for (const id of ['top', 'scroll', 'usage', 'intro', 'notify', 'rows', 'box', 'tabs', 'search', 'found']) $(id).hidden = true;
           drawn = new WeakMap();
           dividers = new Map();
           newMarker = null;

@@ -21,7 +21,7 @@ enum PageSearch {
     static let script = #"""
         let finding = null;
         function searching(open) {
-          if (open) searchY = window.scrollY;
+          if (open) searchY = scrollYPos();
           $('top').classList.toggle('searching', open);
           away(false);
           for (const id of ['search', 'found']) $(id).hidden = !open;
@@ -37,8 +37,8 @@ enum PageSearch {
           clearTimeout(finding);
           $('query').value = '';
           $('found').replaceChildren(el('p', 'note', words.searchHint));
-          if (open) { window.scrollTo(0, 0); $('query').focus(); }
-          else window.scrollTo(0, searchY);
+          if (open) { scrollToY(0); $('query').focus(); }
+          else scrollToY(searchY);
         }
         $('find').addEventListener('click', () => searching(true));
         $('searchcancel').addEventListener('click', () => {

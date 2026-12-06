@@ -144,7 +144,7 @@ enum PageMessage {
                 if (msg._cutBubble && !measuredBubbles.has(msg._cutBubble)) ready.push(msg._cutBubble);
               }
               if (ready.length && measureCut(ready)) settle();
-            }, { rootMargin: '800px 0px' })
+            }, { root: $('scroll'), rootMargin: '800px 0px' })
           : null;
 
         function measureCut(list) {
