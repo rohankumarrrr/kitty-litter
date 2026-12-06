@@ -100,7 +100,10 @@ enum PageScroll {
           const seen = window.visualViewport;
           if (!seen) return;
           const zoomed = seen.scale > 1.01;
-          const layoutH = document.documentElement.clientHeight || window.innerHeight;
+          const docH = typeof document.documentElement.getBoundingClientRect === 'function'
+            ? Math.round(document.documentElement.getBoundingClientRect().height || 0)
+            : 0;
+          const layoutH = Math.max(document.documentElement.clientHeight || 0, window.innerHeight || 0, docH);
           const shift = Math.max(0, layoutH - seen.height);
           const focused = Boolean(document.activeElement && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName));
           const keyboard = !zoomed && (shift > 100 || (focused && shift > 24));

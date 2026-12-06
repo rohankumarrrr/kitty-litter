@@ -1919,6 +1919,18 @@ final class PressPhoneTests: XCTestCase {
             """)
         try await expect("document.documentElement.classList.contains('keyboard')", false, "closing accessory bar restores normal layout")
         try await expect("Math.round(document.documentElement.clientHeight - $('box').getBoundingClientRect().bottom)", 0)
+
+        try await phone.tap("#words")
+        try await phone.run("""
+            Object.defineProperty(document.documentElement, 'clientHeight', { get: () => 793, configurable: true });
+            Object.defineProperty(window, 'innerHeight', { get: () => 808, configurable: true });
+            document.documentElement.getBoundingClientRect = () => ({ top: 0, left: 0, right: 393, bottom: 852, width: 393, height: 852 });
+            Object.defineProperty(visualViewport, 'offsetTop', { get: () => 0, configurable: true });
+            Object.defineProperty(visualViewport, 'height', { get: () => 808, configurable: true });
+            visualViewport.dispatchEvent(new Event('resize'));
+            """)
+        try await expect("document.documentElement.classList.contains('keyboard')", true, "standalone PWA detects 44px accessory bar even when clientHeight stays short by safe-area-inset-top")
+        try await expect("document.documentElement.style.getPropertyValue('--app-h')", "808px")
     }
 
     func testScrollingChatWhileKeyboardOpenNeverMovesComposerOrWindow() async throws {
