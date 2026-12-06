@@ -140,6 +140,15 @@ final class AppStage: CatStage {
             self.controller?.macSaw(selection, keepingUnread: self.channels.view.keptUnread)
         }
         created.view.onShowOnPhone = { [weak self] id in self?.controller?.showOnPhonePressed(id) }
+        created.view.fetchWorkspaceFile = { [weak self] threadID, path in
+            await self?.controller?.backend.workspaceFile(threadID: threadID, path: path)
+        }
+        created.view.fetchAttachment = { [weak self] threadID, attachmentID, maxBytes in
+            await self?.controller?.backend.attachment(threadID: threadID, id: attachmentID, maxBytes: maxBytes)
+        }
+        created.view.onOpenExternalAttachment = { [weak self] name, data, mimeType in
+            self?.controller?.openExternalAttachment(name: name, data: data, mimeType: mimeType)
+        }
         created.view.onAttach = { [weak self] composer, anchor in self?.showRecentFiles(for: composer, under: anchor) }
         created.view.onMic = { [weak self] in self?.controller?.micPressed(in: .messages) }
         created.view.onFinishDictation = { [weak self] in self?.controller?.finishDictationInMessages(send: false) }

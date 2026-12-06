@@ -79,7 +79,7 @@ final class AttachmentsTests: XCTestCase {
         let copy = png()
         let shelf = PictureShelf { source in
             asked.append(source)
-            return source == .sent(attachmentID: "att-1") || source == .workspace(threadID: "t", path: "out/chart.png") ? copy : nil
+            return source == .sent(threadID: "t", attachmentID: "att-1") || source == .workspace(threadID: "t", path: "out/chart.png") ? copy : nil
         }
         var changed = 0
         shelf.onChange = { changed += 1 }
@@ -88,7 +88,7 @@ final class AttachmentsTests: XCTestCase {
         var first = book(files: files, reply: reply)
         shelf.fill(&first)
         while changed < 2 { await Task.yield() }
-        XCTAssertEqual(Set(asked), [.sent(attachmentID: "att-1"), .workspace(threadID: "t", path: "out/chart.png"), .workspace(threadID: "t", path: "out/gone.png")], "nothing on the web until you press Show")
+        XCTAssertEqual(Set(asked), [.sent(threadID: "t", attachmentID: "att-1"), .workspace(threadID: "t", path: "out/chart.png"), .workspace(threadID: "t", path: "out/gone.png")], "nothing on the web until you press Show")
 
         var again = book(files: files, reply: reply)
         shelf.fill(&again)

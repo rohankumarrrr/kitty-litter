@@ -58,6 +58,9 @@ extension AppController {
         link.fetchWorkspaceFile = { [backend] threadID, path in
             await backend.workspaceFile(threadID: threadID, path: path)
         }
+        link.fetchAttachment = { [backend] threadID, id, maxBytes in
+            await backend.attachment(threadID: threadID, id: id, maxBytes: maxBytes)
+        }
         link.transcribeVoice = { [weak self] data, contentType in
             guard let self, let engine = self.voice as? ParakeetVoiceEngine else { return .unavailable }
             do {

@@ -433,6 +433,15 @@ final class ChannelsView: QuietView {
     }
     var onOpenLink: ((URL) -> Void)? { didSet { loadedPanes.forEach { $0.onOpenLink = onOpenLink } } }
     var onShowOnPhone: ((String) -> Void)? { didSet { loadedPanes.forEach { $0.onShowOnPhone = onShowOnPhone } } }
+    var fetchWorkspaceFile: ((_ threadID: String, _ path: String) async -> WorkspaceFileData?)? {
+        didSet { loadedPanes.forEach { $0.fetchWorkspaceFile = fetchWorkspaceFile } }
+    }
+    var fetchAttachment: ((_ threadID: String, _ attachmentID: String, _ maxBytes: Int) async -> DownloadedAttachment?)? {
+        didSet { loadedPanes.forEach { $0.fetchAttachment = fetchAttachment } }
+    }
+    var onOpenExternalAttachment: ((_ name: String, _ data: Data, _ mimeType: String?) -> Void)? {
+        didSet { loadedPanes.forEach { $0.onOpenExternalAttachment = onOpenExternalAttachment } }
+    }
     var onAttach: ((ChannelComposer, NSView) -> Void)? {
         didSet {
             loadedPanes.forEach { $0.onAttach = onAttach }
@@ -544,6 +553,9 @@ final class ChannelsView: QuietView {
         pane.onAction = onAction
         pane.onOpenLink = onOpenLink
         pane.onShowOnPhone = onShowOnPhone
+        pane.fetchWorkspaceFile = fetchWorkspaceFile
+        pane.fetchAttachment = fetchAttachment
+        pane.onOpenExternalAttachment = onOpenExternalAttachment
         pane.onAttach = onAttach
         if !micTip.isEmpty { pane.composer.mic.toolTip = micTip }
         pane.draftStore = draftStore
@@ -826,8 +838,15 @@ final class ChannelsView: QuietView {
         answerDialog = nil
     }
 
+    var hasBlockingModalPreview: Bool {
+        if let p = _threadPane, !p.isHidden, p.filePreview != nil || p.lightbox != nil { return true }
+        if let p = _pane, !p.isHidden, p.filePreview != nil || p.lightbox != nil { return true }
+        return false
+    }
+
     @discardableResult
     func pickNewestDecisionKey(_ digit: Int) -> Bool {
+        if hasBlockingModalPreview { return false }
         if let answerDialog {
             return answerDialog.pickNumberKey(digit)
         }
@@ -1458,6 +1477,14 @@ final class ChannelsView: QuietView {
 
     func select(_ selection: ChannelSelection) {
         let old = self.selection
+        if old.thread != selection.thread {
+            _threadPane?.dismissFilePreview(restoreFocus: false)
+            _threadPane?.dismissLightbox()
+        }
+        if old.place != selection.place {
+            _pane?.dismissFilePreview(restoreFocus: false)
+            _pane?.dismissLightbox()
+        }
         if old.thread != nil, selection.thread == nil { _threadPane?.flushDraft() }
         if old.thread == nil, old.channelID == .shades, (selection.thread != nil || selection.channelID != .shades) {
             _shadesPage?.flushDraft()

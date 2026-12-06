@@ -26,6 +26,7 @@ final class MessageRowView: ChannelRowView {
     var onReact: ((Reaction) -> Void)?
     var onShowPicture: ((URL) -> Void)?
     var onInspectPicture: ((NSImage, String) -> Void)?
+    var onInspectFile: ((ChannelFile) -> Void)?
     var onOpenFile: ((WorkspaceFileRef) -> Void)?
     var onPress: (() -> Void)?
     var onMarkUnread: (() -> Void)?
@@ -73,6 +74,7 @@ final class MessageRowView: ChannelRowView {
     private var addReaction: QuietButton?
     private(set) var codeButtons: [QuietButton] = []
     private(set) var imageTiles: [ImageTileButton] = []
+    private(set) var fileTiles: [AttachedFileTileButton] = []
     private(set) var fileCards: [SentFileCardView] = []
     private(set) var bubble = NSRect.zero
     private var wordsOrigin = NSPoint.zero
@@ -80,6 +82,7 @@ final class MessageRowView: ChannelRowView {
     private lazy var pictures: [NSImage?] = message.files.map { $0.thumbnail.flatMap(NSImage.init(data:)) }
     private lazy var workspaceFiles: [WorkspaceFileRef] = message.workspaceFiles
     private var tileButtons: [Int: ImageTileButton] = [:]
+    private var docTileButtons: [Int: AttachedFileTileButton] = [:]
     private var webButtons: [Int: QuietButton] = [:]
     var webPictures: [URL] { message.files.compactMap { $0.thumbnail == nil ? $0.source?.webAddress : nil } }
     private var failureGeometry: StoppedNoticeLayout.Geometry?
@@ -485,9 +488,6 @@ final class MessageRowView: ChannelRowView {
         if hasSpeakerHeader { drawSpeakerHeader(in: col) }
         if look.isYou, bubble.height > 0 { drawYourBubble() }
         if let failureGeometry { StoppedNoticeLayout.draw(failureGeometry) }
-        for (index, frame) in fileFrames.enumerated() where webButtons[index] == nil && tileButtons[index] == nil {
-            drawDocTile(message.files[index], in: frame)
-        }
         if let replyBar, replyBarFrame.width > 0 {
             let place = replyBar.isGoing ? frame(of: replyBar, top: replyBarFrame.minY, in: col) : replyBarFrame
             replyBar.draw(in: place, on: self, hovering: hovering && onPress != nil, now: Date())
@@ -517,6 +517,7 @@ final class MessageRowView: ChannelRowView {
         var lines: [[(index: Int, size: NSSize)]] = []
         var lineWidth: CGFloat = 0
         imageTiles = []
+        fileTiles = []
         for (index, file) in message.files.enumerated() {
             let size: NSSize
             if let picture = pictures[index], picture.size.width > 0, picture.size.height > 0 {
@@ -536,6 +537,14 @@ final class MessageRowView: ChannelRowView {
                 webButtons[index] = button
                 size = NSSize(width: min(button.frame.width, room), height: button.frame.height)
             } else {
+                let armed = file.attachmentID != nil && onInspectFile != nil
+                let tile = docTileButtons[index] ?? AttachedFileTileButton(file: file, isArmed: armed) { [weak self] in
+                    self?.onInspectFile?(file)
+                }
+                tile.isArmed = armed
+                if tile.superview == nil { addSubview(tile) }
+                docTileButtons[index] = tile
+                fileTiles.append(tile)
                 size = NSSize(width: min(Self.docTileWidth, room), height: Self.docTileHeight)
             }
             if lines.isEmpty || lineWidth + Self.fileGap + size.width > room {
@@ -554,6 +563,7 @@ final class MessageRowView: ChannelRowView {
                 let frame = NSRect(x: x, y: y, width: size.width, height: size.height)
                 fileFrames[index] = frame
                 tileButtons[index]?.frame = frame
+                docTileButtons[index]?.frame = frame
                 webButtons[index]?.frame = frame
                 x += size.width + Self.fileGap
             }
@@ -576,28 +586,6 @@ final class MessageRowView: ChannelRowView {
             let nextFrame = NSRect(x: left, y: y, width: cardWidth, height: SentFileCardView.height)
             if card.frame != nextFrame { card.frame = nextFrame }
             y += SentFileCardView.height + Self.fileGap
-        }
-    }
-
-    private func drawDocTile(_ file: ChannelFile, in fileFrame: NSRect) {
-        Opal.surface(fileFrame, .card, fill: MessagesInk.raised, edge: MessagesInk.line)
-        let pad = Opal.Space.medium
-        let glyph = NSRect(x: fileFrame.minX + pad, y: fileFrame.minY + pad, width: Opal.Space.row, height: Opal.Space.row)
-        let symbol = file.source != nil && !file.isVideo && file.mimeType == nil
-            ? "photo"
-            : FilePresentation.symbol(for: file.name, mimeType: file.mimeType, isVideo: file.isVideo)
-        Icon.strip.draw(symbol, MessagesInk.soft, in: glyph)
-        let nameWidth = max(fileFrame.width - pad * 2, Opal.Space.large)
-        let subtitle = FilePresentation.subtitle(for: file.name, byteCount: file.byteCount)
-        let captionSpace = subtitle.isEmpty ? 0 : TypeRole.caption.line + Opal.Space.hair
-        let label = TypeRole.name.words(file.name, MessagesInk.text, cut: .byTruncatingMiddle)
-        let nameTop = fileFrame.maxY - pad - captionSpace - TypeRole.name.line * 2
-        let nameRect = NSRect(x: fileFrame.minX + pad, y: nameTop, width: nameWidth, height: TypeRole.name.line * 2)
-        label.draw(with: nameRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
-        if !subtitle.isEmpty {
-            let detail = TypeRole.caption.words(subtitle, MessagesInk.soft, cut: .byTruncatingTail)
-            let detailRect = NSRect(x: fileFrame.minX + pad, y: fileFrame.maxY - pad - TypeRole.caption.line, width: nameWidth, height: TypeRole.caption.line)
-            detail.draw(in: detailRect)
         }
     }
 

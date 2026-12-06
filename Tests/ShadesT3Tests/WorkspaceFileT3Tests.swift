@@ -183,11 +183,60 @@ final class WorkspaceFileT3Tests: XCTestCase {
         let backend = makeBackend(yours: yours)
         defer { Task { await backend.disconnect() } }
 
-        for bad in ["../secret.pdf", "/etc/passwd.txt", ".env", "outputs/page.html", "outputs/%2e%2e/a.pdf"] {
+        for bad in ["../secret.pdf", "/etc/passwd.txt", ".env", "outputs/vector.svg", "outputs/tool.command", "outputs/%2e%2e/a.pdf"] {
             let result = await backend.workspaceFile(threadID: "t-1", path: bad)
             XCTAssertNil(result)
         }
         XCTAssertFalse(lock.withLock { sawFileRPC })
+    }
+
+    func testFetchesGeneralAttachmentViaAssetURLWithOriginAndSizeChecks() async throws {
+        let elsewhere = try await LocalT3 { _ in (200, ["Content-Type": "application/json"], #"{"secret":true}"#) }
+        let jsonBody = #"{"theme":"opal","ok":true}"#
+        let largeBody = String(repeating: "x", count: 2048)
+        let yours = try await baseServer { asked in
+            if asked.path == "/api/assets/att-json" {
+                return (200, ["Content-Type": "application/json; charset=utf-8"], jsonBody)
+            }
+            if asked.path == "/api/assets/att-big" {
+                return (200, ["Content-Type": "text/plain"], largeBody)
+            }
+            return (404, [:], "")
+        }
+        let elsewherePort = elsewhere.port
+        yours.reply = { frame in
+            if frame.contains("Ping") { return #"{"_tag":"Pong"}"# }
+            guard let request = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any],
+                  let id = request["id"] as? String
+            else { return nil }
+            if frame.contains("att-json") {
+                return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Success","value":{"relativeUrl":"/api/assets/att-json"}}}"#
+            }
+            if frame.contains("att-big") {
+                return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Success","value":{"relativeUrl":"/api/assets/att-big"}}}"#
+            }
+            if frame.contains("att-off") {
+                return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Success","value":{"relativeUrl":"http://localhost:\#(elsewherePort)/take"}}}"#
+            }
+            return nil
+        }
+        defer {
+            yours.stop()
+            elsewhere.stop()
+        }
+        let backend = makeBackend(yours: yours)
+        defer { Task { await backend.disconnect() } }
+
+        let downloaded = await backend.attachment(threadID: "t-1", id: "att-json", maxBytes: 1024)
+        XCTAssertEqual(downloaded?.data, Data(jsonBody.utf8))
+        XCTAssertEqual(downloaded?.mimeType, "application/json")
+
+        let oversized = await backend.attachment(threadID: "t-1", id: "att-big", maxBytes: 512)
+        XCTAssertNil(oversized)
+
+        let offOrigin = await backend.attachment(threadID: "t-1", id: "att-off", maxBytes: 1024)
+        XCTAssertNil(offOrigin)
+        XCTAssertTrue(elsewhere.asked.isEmpty)
     }
 
     func testWorkspaceFileHonorsCancellationWhenHubSnapshotNeverArrives() async throws {

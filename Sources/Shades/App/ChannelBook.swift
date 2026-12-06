@@ -46,6 +46,7 @@ struct ChannelMessage: Equatable, Identifiable {
 
 struct ChannelFile: Equatable {
     var name: String
+    var attachmentID: String?
     var thumbnail: Data?
     var source: PictureSource?
     var couldntShow = false
@@ -960,8 +961,8 @@ struct ChannelBook: Equatable {
     private static func messages(of exchange: Exchange, in threadID: String, title: String, asker: Speaker, replier: Speaker, isStillGoing: Bool) -> [ChannelMessage] {
         let talkingToItself = asker == replier
         var messages: [ChannelMessage] = []
-        if let ask = exchange.ask, !talkingToItself {
-            messages.append(ChannelMessage(exchangeID: exchange.id, kind: .ask, speaker: asker, text: ask, at: exchange.askedAt, threadID: threadID, threadTitle: title, files: files(of: exchange)))
+        if (exchange.ask != nil || !exchange.files.isEmpty), !talkingToItself {
+            messages.append(ChannelMessage(exchangeID: exchange.id, kind: .ask, speaker: asker, text: exchange.ask, at: exchange.askedAt, threadID: threadID, threadTitle: title, files: files(of: exchange, threadID: threadID)))
         }
         if exchange.reply != nil || exchange.failure != nil || (isStillGoing && !talkingToItself) {
             messages.append(ChannelMessage(
@@ -988,13 +989,15 @@ struct ChannelBook: Equatable {
         return message
     }
 
-    private static func files(of exchange: Exchange) -> [ChannelFile] {
+    private static func files(of exchange: Exchange, threadID: String) -> [ChannelFile] {
         exchange.files.map { file in
             ChannelFile(
                 name: file.name,
-                source: file.isImage ? file.attachmentID.map(PictureSource.sent) : nil,
+                attachmentID: file.attachmentID,
+                source: file.isImage ? file.attachmentID.map { PictureSource.sent(threadID: threadID, attachmentID: $0) } : nil,
                 isVideo: file.isVideo,
-                mimeType: file.mimeType
+                mimeType: file.mimeType,
+                byteCount: file.byteCount
             )
         }
     }
@@ -1019,7 +1022,7 @@ struct ChannelBook: Equatable {
             let isStillGoing = thread.status.isActive && index == exchanges.count - 1
             var messages: [ChannelMessage] = []
             if exchange.asker == .you, let ask = exchange.ask {
-                messages.append(ChannelMessage(exchangeID: exchange.id, kind: .ask, speaker: .you, text: ask, at: exchange.askedAt, threadID: thread.id, threadTitle: thread.title, files: files(of: exchange)))
+                messages.append(ChannelMessage(exchangeID: exchange.id, kind: .ask, speaker: .you, text: ask, at: exchange.askedAt, threadID: thread.id, threadTitle: thread.title, files: files(of: exchange, threadID: thread.id)))
             }
             let reply = exchange.reply.flatMap { isStillGoing ? saidSoFar($0) : said($0) }
             if reply != nil || exchange.failure != nil || isStillGoing {

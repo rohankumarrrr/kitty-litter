@@ -925,7 +925,15 @@ extension ChannelsView {
             toggleBox(.search, book)
             return true
         case .escape:
-            if answerDialog != nil {
+            if let previewPane = loadedThreadPane, !previewPane.isHidden, previewPane.filePreview != nil {
+                previewPane.dismissFilePreview()
+            } else if let previewPane = loadedPane, !previewPane.isHidden, previewPane.filePreview != nil {
+                previewPane.dismissFilePreview()
+            } else if let boxPane = loadedThreadPane, !boxPane.isHidden, boxPane.lightbox != nil {
+                boxPane.dismissLightbox()
+            } else if let boxPane = loadedPane, !boxPane.isHidden, boxPane.lightbox != nil {
+                boxPane.dismissLightbox()
+            } else if answerDialog != nil {
                 dismissAnswerDialog()
             } else if isAccountMenuOpen {
                 dismissAccountMenu()
@@ -1110,6 +1118,8 @@ extension ChannelsView {
     }
 
     func hideOverlays() {
+        loadedThreadPane?.dismissFilePreview(restoreFocus: false)
+        loadedPane?.dismissFilePreview(restoreFocus: false)
         dismissAnswerDialog()
         closeJump()
         hideCheatsheet()

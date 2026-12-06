@@ -265,17 +265,58 @@ final class DemoBackend: AgentBackend, @unchecked Sendable {
         attachmentID == DemoChannels.sentPicture ? Demo.samplePicture() : nil
     }
 
+    func picture(threadID: String, attachmentID: String) async -> Data? {
+        await picture(attachmentID: attachmentID)
+    }
+
     func picture(threadID: String, path: String) async -> Data? {
         (threadID, path) == DemoChannels.folderPicture ? Demo.samplePicture() : nil
+    }
+
+    func attachment(threadID: String, id: String, maxBytes: Int) async -> DownloadedAttachment? {
+        let item: DownloadedAttachment?
+        switch id {
+        case DemoChannels.sentJSON:
+            let json = """
+            {"theme":"Opal Horizon","headingFont":"Silkscreen","bodyFont":"SF Pro","sizes":{"display":24,"body":14,"caption":11},"contrastChecked":true}
+            """
+            item = DownloadedAttachment(id: id, mimeType: "application/json", data: Data(json.utf8))
+        case DemoChannels.sentPicture:
+            item = Demo.samplePicture().map { DownloadedAttachment(id: id, mimeType: "image/png", data: $0) }
+        default:
+            item = nil
+        }
+        guard let item, item.data.count <= maxBytes else { return nil }
+        return item
     }
 
     func workspaceFile(threadID: String, path: String) async -> WorkspaceFileData? {
         guard threadID == "demo-steve-fonts", let ref = WorkspaceFile.validate(path) else { return nil }
         switch ref.path {
         case "outputs/font-spec.pdf":
-            return WorkspaceFileData(ref: ref, data: Data("%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n".utf8))
+            let pdfData = Demo.samplePDF().flatMap { try? Data(contentsOf: $0) }
+                ?? Data("%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n".utf8)
+            return WorkspaceFileData(ref: ref, data: pdfData)
         case "outputs/metrics.csv":
-            return WorkspaceFileData(ref: ref, data: Data("font,size,line\nSilkscreen,12,16\n".utf8))
+            let csv = """
+            Font,Size (pt),Line Height,Weight,Best For
+            Silkscreen,12,16,Regular / Bold,"Headings, badges"
+            Press Start 2P,10,16,Regular,"Short display titles"
+            SF Pro Text,14,20,Regular / Medium,"Body paragraphs"
+            SF Mono,13,18,Regular,"Code, JSON, tables"
+            """
+            return WorkspaceFileData(ref: ref, data: Data(csv.utf8))
+        case "outputs/notes.md":
+            let md = """
+            # Heading Font Specimen
+
+            **Silkscreen** stays crisp at `12pt` on both Retina and 1x displays.
+
+            - Bold cut holds its stroke width at small sizes
+            - Narrower character advance than *Press Start 2P*
+            - Pairs cleanly with **SF Pro** body text
+            """
+            return WorkspaceFileData(ref: ref, data: Data(md.utf8))
         default:
             return nil
         }

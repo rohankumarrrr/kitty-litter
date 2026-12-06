@@ -1050,6 +1050,7 @@ enum T3Wire {
             let id: String
             let name: String
             var mimeType: String?
+            var sizeBytes: Int?
         }
 
         let id: String
@@ -1101,13 +1102,29 @@ enum T3Wire {
     }
 
     static func files(of item: TurnItem) -> [ExchangeFile] {
-        let names = item.text.map(Prompts.droppedNames) ?? []
+        let text = item.text ?? ""
+        let names = Prompts.droppedNames(in: text)
         var kept = item.attachments?.compactMap(\.value) ?? []
-        if names.count == 1, kept.count == 1 { kept[0] = TurnItem.Attachment(id: kept[0].id, name: names[0], mimeType: kept[0].mimeType) }
-        return names.map { name in
-            guard let index = kept.firstIndex(where: { $0.name == name }) else { return ExchangeFile(name: name) }
-            let matched = kept.remove(at: index)
-            return ExchangeFile(name: name, attachmentID: matched.id, mimeType: matched.mimeType)
+        let hasScreen = Prompts.containsScreenBlock(text)
+        if !names.isEmpty {
+            if names.count == 1, kept.count == 1 {
+                kept[0] = TurnItem.Attachment(id: kept[0].id, name: names[0], mimeType: kept[0].mimeType, sizeBytes: kept[0].sizeBytes)
+            }
+            var result = names.map { name -> ExchangeFile in
+                guard let index = kept.firstIndex(where: { $0.name == name }) else { return ExchangeFile(name: name) }
+                let matched = kept.remove(at: index)
+                return ExchangeFile(name: name, attachmentID: matched.id, mimeType: matched.mimeType, byteCount: matched.sizeBytes)
+            }
+            if !hasScreen {
+                result.append(contentsOf: kept.map {
+                    ExchangeFile(name: $0.name, attachmentID: $0.id, mimeType: $0.mimeType, byteCount: $0.sizeBytes)
+                })
+            }
+            return result
+        }
+        guard !hasScreen else { return [] }
+        return kept.map {
+            ExchangeFile(name: $0.name, attachmentID: $0.id, mimeType: $0.mimeType, byteCount: $0.sizeBytes)
         }
     }
 

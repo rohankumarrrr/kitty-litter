@@ -75,13 +75,14 @@ final class WorkspaceFileTests: XCTestCase {
             ".git/config.txt",
             "outputs/.hidden.pdf",
             ".secret.md",
-            "outputs/index.html",
             "outputs/page.htm",
             "outputs/vector.svg",
-            "outputs/run.sh",
             "outputs/tool.command",
             "outputs/Bundle.app",
-            "outputs/script.js",
+            "outputs/app.dmg",
+            "outputs/installer.pkg",
+            "outputs/link.webloc",
+            "outputs/term.terminal",
             "outputs/pic.png",
             "outputs/doc.docx",
             "outputs/sheet.xlsx",
@@ -194,6 +195,36 @@ final class WorkspaceFileTests: XCTestCase {
         XCTAssertNil(WorkspaceFile.resolveOnDisk(relativePath: "outputs/page.txt", within: workspace.path))
         XCTAssertNil(WorkspaceFile.resolveOnDisk(relativePath: "outputs/tool.txt", within: workspace.path))
         XCTAssertNil(WorkspaceFile.resolveOnDisk(relativePath: "outputs/wrongkind.txt", within: workspace.path))
+    }
+
+    func testExpandedCodeAndConfigFormatsArePreviewableWithSafeTextMediaType() {
+        let allowed: [(String, WorkspaceFileKind, Bool)] = [
+            ("docs/readme.markdown", .markdown, false),
+            ("data/table.tsv", .tsv, false),
+            ("config/app.yaml", .yaml, false),
+            ("config/app.yml", .yaml, false),
+            ("Cargo.toml", .toml, false),
+            ("config/pom.xml", .xml, true),
+            ("web/index.html", .html, true),
+            ("web/style.css", .css, false),
+            ("src/app.js", .javascript, true),
+            ("src/App.jsx", .javascript, true),
+            ("src/app.ts", .typescript, true),
+            ("src/App.tsx", .typescript, true),
+            ("scripts/parse.py", .python, true),
+            ("Sources/App.swift", .swift, false),
+            ("scripts/build.sh", .shell, true),
+            ("db/schema.sql", .sql, false),
+            ("logs/run.log", .log, false),
+        ]
+        for (path, expectedKind, textEditorOnly) in allowed {
+            let ref = WorkspaceFile.validate(path)
+            XCTAssertEqual(ref?.kind, expectedKind, path)
+            XCTAssertEqual(ref?.kind.opensInTextEditorOnly, textEditorOnly, path)
+            if expectedKind != .markdown && expectedKind != .tsv {
+                XCTAssertEqual(ref?.kind.mediaType, "text/plain", "\(path) must serve as text/plain")
+            }
+        }
     }
 
     func testReferencesInPathologicalInputFinishesInLinearTime() {

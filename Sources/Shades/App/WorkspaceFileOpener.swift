@@ -25,11 +25,23 @@ final class WorkspaceFileOpener: @unchecked Sendable {
               WorkspaceFile.isValidContent(file.data, for: validated.kind)
         else { return nil }
         let safeName = WorkspaceFile.safeAttachmentName(validated.name, kind: validated.kind)
+        return writeSanitized(file.data, safeName: safeName)
+    }
+
+    func writeAttachment(name: String, data: Data, mimeType: String?) -> URL? {
+        guard !data.isEmpty, data.count <= AgentAttachment.maxFileBytes else { return nil }
+        let candidate = FilePreviewFormat.safeDownloadName(name)
+        let ext = URL(fileURLWithPath: candidate).pathExtension.lowercased()
+        let safeName = FilePreviewFormat.isSafeExternalExtension(ext) ? candidate : "\(candidate).txt"
+        return writeSanitized(data, safeName: safeName)
+    }
+
+    private func writeSanitized(_ data: Data, safeName: String) -> URL? {
         let stamped = "\(UUID().uuidString.prefix(8))-\(safeName)"
         let destination = root.appendingPathComponent(stamped, isDirectory: false)
         return lock.withLock {
             guard ensureDirectory() else { return nil }
-            guard writeExclusive(file.data, to: destination) else { return nil }
+            guard writeExclusive(data, to: destination) else { return nil }
             written.append(destination)
             while written.count > Self.keptFiles {
                 let oldest = written.removeFirst()
@@ -54,6 +66,26 @@ final class WorkspaceFileOpener: @unchecked Sendable {
             if (try? await NSWorkspace.shared.open([url], withApplicationAt: preview, configuration: config)) != nil {
                 return true
             }
+        }
+        if kind.opensInTextEditorOnly {
+            guard let textEdit = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.TextEdit") else { return false }
+            return (try? await NSWorkspace.shared.open([url], withApplicationAt: textEdit, configuration: config)) != nil
+        }
+        return (try? await NSWorkspace.shared.open(url, configuration: config)) != nil
+    }
+
+    static let openAttachmentInViewer: @Sendable (URL, String, String?) async -> Bool = { url, name, mimeType in
+        let config = NSWorkspace.OpenConfiguration()
+        let kind = FilePreviewKind.classify(name: name, mimeType: mimeType)
+        if kind == .pdf {
+            guard let preview = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Preview") else { return false }
+            return (try? await NSWorkspace.shared.open([url], withApplicationAt: preview, configuration: config)) != nil
+        }
+        let originalExt = URL(fileURLWithPath: FilePreviewFormat.safeDownloadName(name)).pathExtension.lowercased()
+        let diskExt = url.pathExtension.lowercased()
+        if !FilePreviewFormat.isSafeExternalExtension(originalExt) || !FilePreviewFormat.isSafeExternalExtension(diskExt) {
+            guard let textEdit = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.TextEdit") else { return false }
+            return (try? await NSWorkspace.shared.open([url], withApplicationAt: textEdit, configuration: config)) != nil
         }
         return (try? await NSWorkspace.shared.open(url, configuration: config)) != nil
     }

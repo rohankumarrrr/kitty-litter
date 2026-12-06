@@ -565,6 +565,18 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
         return WorkspaceFileData(ref: ref, data: data)
     }
 
+    var attachments: [String: DownloadedAttachment] = [:]
+    private var _attachmentsRequested: [(threadID: String, id: String, maxBytes: Int)] = []
+    var attachmentsRequested: [(threadID: String, id: String, maxBytes: Int)] { lock.withLock { _attachmentsRequested } }
+
+    func attachment(threadID: String, id: String, maxBytes: Int) async -> DownloadedAttachment? {
+        lock.withLock { _attachmentsRequested.append((threadID, id, maxBytes)) }
+        guard let item = lock.withLock({ attachments["\(threadID):\(id)"] ?? attachments[id] }),
+              item.data.count <= maxBytes
+        else { return nil }
+        return item
+    }
+
     func show(_ threads: [AgentThread]) {
         watcher?.yield(threads)
     }
@@ -631,10 +643,23 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
     var keptPictures: [String: Data] = [:]
     private var _picturesAsked: [String] = []
     var picturesAsked: [String] { lock.withLock { _picturesAsked } }
+    private var _picturesRequested: [(threadID: String?, attachmentID: String)] = []
+    var picturesRequested: [(threadID: String?, attachmentID: String)] { lock.withLock { _picturesRequested } }
 
     @MainActor func picture(attachmentID: String) async -> Data? {
-        lock.withLock { _picturesAsked.append(attachmentID) }
+        lock.withLock {
+            _picturesAsked.append(attachmentID)
+            _picturesRequested.append((nil, attachmentID))
+        }
         return keptPictures[attachmentID]
+    }
+
+    @MainActor func picture(threadID: String, attachmentID: String) async -> Data? {
+        lock.withLock {
+            _picturesAsked.append(attachmentID)
+            _picturesRequested.append((threadID, attachmentID))
+        }
+        return keptPictures["\(threadID):\(attachmentID)"] ?? keptPictures[attachmentID]
     }
 
     @MainActor func picture(threadID: String, path: String) async -> Data? {

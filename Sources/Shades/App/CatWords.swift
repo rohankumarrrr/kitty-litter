@@ -60,6 +60,20 @@ enum CatWords {
     static let openFile = "Open"
     static let openingFile = "Opening\u{2026}"
     static let couldntOpenFile = "Couldn't open that file."
+    static let previewLoading = "Loading preview\u{2026}"
+    static let couldntPreviewFile = "Couldn't load that file."
+    static let previewUnsupported = "This file can't be previewed here."
+    static let previewTruncated = "Showing the start of a large file."
+    static let invalidJSONNotice = "Not valid JSON \u{00b7} showing raw text"
+    static let openExternally = "Open in App"
+    static let openInDefaultApp = "Open in default app"
+    static let copy = "Copy"
+    static let copied = "Copied"
+    static let renderedMode = "Rendered"
+    static let prettyMode = "Pretty"
+    static let tableMode = "Table"
+    static let rawMode = "Raw"
+    static func pageOf(_ current: Int, _ total: Int) -> String { "Page \(current) of \(total)" }
     static func attached(_ name: String) -> String { "Attached: \(name)" }
     static func cantTakeFiles(_ name: String) -> String {
         "\(name) can't take files. Put a link or the text in your message instead."

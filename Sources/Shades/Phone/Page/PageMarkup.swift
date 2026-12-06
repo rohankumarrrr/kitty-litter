@@ -145,6 +145,23 @@ enum PageMarkup {
           <div class="grab" aria-hidden="true"></div>
           <div id="marks"></div>
         </dialog>
+        <dialog id="filesheet" class="sheet" aria-labelledby="filetitle">
+          <div class="grab" aria-hidden="true"></div>
+          <div class="file-head">
+            <div class="file-titles">
+              <h2 id="filetitle"></h2>
+              <p id="filemeta"></p>
+            </div>
+            <button id="fileclose" type="button" aria-label="Close"><svg class="symbol" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+          </div>
+          <div class="file-bar">
+            <div id="filemodes" role="group" aria-label="View mode" hidden></div>
+            <button id="filecopy" class="file-act" type="button" hidden>Copy</button>
+            <button id="fileshare" class="file-act" type="button" hidden>Share</button>
+          </div>
+          <p id="filenotice" role="status" hidden></p>
+          <div id="filebody"></div>
+        </dialog>
         </body>
         </html>
         """

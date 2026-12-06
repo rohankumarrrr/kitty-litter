@@ -53,6 +53,29 @@ enum PageAsks {
           return null;
         }
 
+        async function shareBlob(blob, name, type) {
+          const named = typeof File === 'function' ? new File([blob], name, { type }) : null;
+          if (named && navigator.share && (!navigator.canShare || navigator.canShare({ files: [named] }))) {
+            try {
+              await navigator.share({ files: [named], title: name });
+              banner('');
+              return;
+            } catch (error) {
+              if (error && error.name === 'AbortError') return;
+            }
+          }
+          const url = URL.createObjectURL(blob);
+          const save = document.createElement('a');
+          save.href = url;
+          save.download = name;
+          save.style.display = 'none';
+          document.body.append(save);
+          save.click();
+          save.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 60000);
+          banner('');
+        }
+
         async function openWorkspaceFile(file, btn) {
           if (btn.disabled) return;
           const holding = pass;
@@ -65,26 +88,7 @@ enum PageAsks {
             if (!response || !response.ok) { banner(words.couldntOpenFile); return; }
             const blob = await response.blob();
             const type = file.mime || blob.type || 'application/octet-stream';
-            const named = typeof File === 'function' ? new File([blob], file.name, { type }) : null;
-            if (named && navigator.share && (!navigator.canShare || navigator.canShare({ files: [named] }))) {
-              try {
-                await navigator.share({ files: [named], title: file.name });
-                banner('');
-                return;
-              } catch (error) {
-                if (error && error.name === 'AbortError') return;
-              }
-            }
-            const url = URL.createObjectURL(blob);
-            const save = document.createElement('a');
-            save.href = url;
-            save.download = file.name;
-            save.style.display = 'none';
-            document.body.append(save);
-            save.click();
-            save.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 60000);
-            banner('');
+            await shareBlob(blob, file.name, type);
           } catch (error) {
             banner(words.couldntOpenFile);
           } finally {

@@ -39,9 +39,13 @@ final class PhoneServer {
     enum Response {
         case full(status: Int, type: String, body: Data)
         case asset(StaticAsset)
-        case download(status: Int, type: String, body: Data, filename: String, kind: WorkspaceFileKind)
+        case download(status: Int, type: String, body: Data, safeFilename: String)
         case stream(PhoneStream)
         case async(@MainActor () async -> Response)
+
+        static func download(status: Int, type: String, body: Data, filename: String, kind: WorkspaceFileKind) -> Response {
+            .download(status: status, type: type, body: body, safeFilename: WorkspaceFile.safeAttachmentName(filename, kind: kind))
+        }
 
         static func status(_ status: Int) -> Response {
             .full(status: status, type: "text/plain; charset=utf-8", body: Data())
@@ -277,11 +281,10 @@ final class PhoneServer {
             head += Self.commonHeaders
             head += canKeepAlive ? "Connection: keep-alive\r\nKeep-Alive: timeout=\(Int(requestTimeout))\r\n\r\n" : "Connection: close\r\n\r\n"
             finishSend(Data(head.utf8) + body, keepAlive: canKeepAlive, remaining: remaining, on: connection, id: id)
-        case .download(let status, let type, let body, let filename, let kind):
+        case .download(let status, let type, let body, let safe):
             if sendingFiles.insert(id).inserted {
                 scheduleIdleTimeout(on: connection, after: fileTimeout)
             }
-            let safe = WorkspaceFile.safeAttachmentName(filename, kind: kind)
             var head = "HTTP/1.1 \(status) \(Self.reason(status))\r\n"
             head += "Content-Type: \(type)\r\n"
             head += "Content-Length: \(body.count)\r\n"

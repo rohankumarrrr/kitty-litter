@@ -771,4 +771,31 @@ extension ChannelBookTests {
             XCTAssertTrue(issues.threads.allSatisfy { thread in others.contains { $0.id == thread.id && owners.of($0)?.id == issues.kitten.id } }, "\(issues.kitten.name)'s open threads are all its own")
         }
     }
+
+    func testChannelBookPreservesAttachmentIDAndByteCountAndRendersAttachmentOnlyAsk() throws {
+        let attOnly = Exchange(
+            id: "e-att",
+            asker: .you,
+            askedAt: at,
+            ask: nil,
+            reply: "Reviewed your file.",
+            repliedAt: at.addingTimeInterval(2),
+            files: [
+                ExchangeFile(name: "config.json", attachmentID: "att-1", mimeType: "application/json", byteCount: 320),
+                ExchangeFile(name: "chart.png", attachmentID: "att-2", mimeType: "image/png", byteCount: 4096),
+            ]
+        )
+        let built = book(threads: [thread("t1")], transcripts: ["t1": [attOnly]])
+        let messages = try XCTUnwrap(built.threads["t1"]?.messages)
+        XCTAssertEqual(messages.count, 2)
+        XCTAssertEqual(messages[0].speaker, .you)
+        XCTAssertNil(messages[0].text)
+        XCTAssertEqual(messages[0].files.count, 2)
+        XCTAssertEqual(messages[0].files[0].name, "config.json")
+        XCTAssertEqual(messages[0].files[0].attachmentID, "att-1")
+        XCTAssertEqual(messages[0].files[0].byteCount, 320)
+        XCTAssertNil(messages[0].files[0].source)
+        XCTAssertEqual(messages[0].files[1].attachmentID, "att-2")
+        XCTAssertEqual(messages[0].files[1].source, .sent(threadID: "t1", attachmentID: "att-2"))
+    }
 }
