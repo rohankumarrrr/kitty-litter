@@ -314,13 +314,19 @@ enum PageMessage {
         """#
 
     static let markupScript = #"""
-        function fillMarkup(target, blocks) {
+        function fillMarkup(target, blocks, noCopy) {
           let hasCode = false;
           for (let i = 0; i < blocks.length; i++) {
             const block = blocks[i];
             if (block.kind === 'code') {
               hasCode = true;
-              target.appendChild(code(block.code));
+              if (noCopy) {
+                const box = el('div', 'code');
+                box.append(el('pre', null, block.code));
+                target.appendChild(box);
+              } else {
+                target.appendChild(code(block.code));
+              }
               continue;
             }
             if (block.kind === 'table') {

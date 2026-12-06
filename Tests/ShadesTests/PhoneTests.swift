@@ -253,34 +253,120 @@ final class PhoneTests: XCTestCase {
         XCTAssertNil(ask("answer", id: "q", answers: [["1", "Fri"]]).action(in: book) { "x" }, "only its own choices")
     }
 
-    func testAChangeAKittenAskedForIsOnlyToReadOnAPhone() throws {
-        var request = ChangeRequest(file: "/k/steve/.claude/settings.json", replace: "a", with: "b", why: nil)
+    func testAChangeAKittenAskedForShowsItsDiffAndTakesAllowOrDenyOnAPhone() throws {
+        var request = ChangeRequest(
+            file: "~/k/steve/.claude/settings.json",
+            replace: "\"Bash(swift test)\"",
+            with: "\"Bash(swift test)\",\n  \"Bash(swift build)\"",
+            why: "Let tests build too."
+        )
+        request.opensScreenBlock = ["Read(~/.t3/userdata/**)"]
+        request.widens = ["Adds `Bash(swift build)` to `permissions.allow`."]
         request.review = "I'd allow it."
         let change = InboxEntry(id: "c", kind: .decision, text: "Asks to change it.", threadID: "a", threadTitle: "Work", at: noon, change: request)
-        let book = book(waiting: Waiting(reports: [change]))
-        let card = try XCTUnwrap(PhoneView(PhonePlace("activity", in: book), in: book, now: noon).rows.first { $0.id == "c" })
-        XCTAssertEqual(card.text, "Asks to change it.")
-        XCTAssertEqual(card.answer, "I'd allow it.")
-        XCTAssertEqual(card.footer, CatWords.allowChangeOnMac)
+
+        var broken = ChangeRequest(file: "~/k/steve/.claude/settings.json", replace: "a", with: "b", why: "Stale.")
+        broken.problem = "That file has changed since."
+        let stale = InboxEntry(id: "stale", kind: .decision, text: "Stale.", threadID: "a", threadTitle: "Work", at: noon, change: broken)
+
+        let privateThread = AgentThread(id: "cat-work", title: "Fix: screen", projectTitle: nil, status: .completed, model: "m", updatedAt: noon, projectPath: nil)
+        let macOnly = InboxEntry(id: "mac-only", kind: .decision, text: "Screen work", threadID: "cat-work", threadTitle: "Fix", at: noon, change: request)
+        var sharedRequest = request
+        sharedRequest.alsoAskedIn = ["cat-work"]
+        let sharedWithMacOnly = InboxEntry(id: "shared-mac-only", kind: .decision, text: "Shared", threadID: "a", threadTitle: "Work", at: noon, change: sharedRequest)
+
+        let book = ChannelBook.build(
+            kittens: [steve, pepper],
+            threads: [thread("a", of: steve), thread("p", of: pepper), privateThread],
+            transcripts: ["a": [Exchange(id: "e1", asker: .you, askedAt: noon, ask: "How's it going?", reply: "Fine.", repliedAt: noon)]],
+            isReading: false,
+            unreadable: 0,
+            cantReachT3: false,
+            waiting: Waiting(owners: ["c": steve.id, "stale": steve.id, "shared-mac-only": steve.id], reports: [change, stale, macOnly, sharedWithMacOnly]),
+            catsWork: ["cat-work"]
+        )
+        let activityRows = PhoneView(PhonePlace("activity", in: book), in: book, now: noon).rows
+        let card = try XCTUnwrap(activityRows.first { $0.id == "c" })
         XCTAssertEqual(card.kind, "change")
-        XCTAssertEqual(card.choices, [PhoneView.ignore], "no Allow, Deny or Reply, only Ignore, which makes nothing")
+        XCTAssertEqual(card.title, "Steve Pawsniak · Change ~/k/steve/.claude/settings.json")
+        XCTAssertEqual(card.text, CatWords.changeCard(request, by: steve.name))
+        XCTAssertEqual(card.answer, "I'd allow it.")
+        XCTAssertNil(card.footer)
+        XCTAssertEqual(card.choices?.map(\.label), ["Deny", "Allow", "Ignore"])
+        XCTAssertEqual(card.choices?.map(\.value), ["decline", "accept", "ignore"])
         XCTAssertNotEqual(card.done, true, "no Done")
+        let blocks = try XCTUnwrap(card.markup)
+        XCTAssertTrue(blocks.contains { $0.kind == .code && ($0.code?.contains("- \"Bash(swift test)\"") == true) && ($0.code?.contains("+   \"Bash(swift build)\"") == true) })
+        XCTAssertTrue(card.text?.contains("This loosens the screen block") == true)
+        XCTAssertTrue(card.text?.contains("This widens what agents can do.") == true)
+
+        let staleCard = try XCTUnwrap(activityRows.first { $0.id == "stale" })
+        XCTAssertEqual(staleCard.kind, "change")
+        XCTAssertEqual(staleCard.choices?.map(\.label), ["Deny", "Ignore"], "problematic change never offers Allow")
+        XCTAssertEqual(staleCard.choices?.map(\.value), ["decline", "ignore"])
+        XCTAssertNil(staleCard.answer)
+        XCTAssertTrue(staleCard.text?.contains("That file has changed since") == true)
+
+        for hiddenID in ["mac-only", "shared-mac-only"] {
+            let hiddenCard = try XCTUnwrap(activityRows.first { $0.id == hiddenID }, hiddenID)
+            XCTAssertEqual(hiddenCard.kind, "report", hiddenID)
+            XCTAssertEqual(hiddenCard.text, CatWords.decisionIsOnMac, hiddenID)
+            XCTAssertNil(hiddenCard.choices, hiddenID)
+        }
+
         for act in ["done", "approval", "allow", "deny"] {
             XCTAssertNil(ask(act, id: "c", value: "accept").action(in: book) { "x" }, act)
         }
-        for value in ["accept", "decline", "acceptForSession"] {
-            XCTAssertNil(ask("ask", id: "c", value: value).action(in: book) { "x" }, value)
-        }
+        XCTAssertEqual(ask("ask", id: "c", value: "accept").action(in: book) { "x" }?.action, .inbox(.allow(id: "c")))
+        XCTAssertEqual(ask("ask", id: "c", value: "decline").action(in: book) { "x" }?.action, .inbox(.deny(id: "c")))
         XCTAssertEqual(ask("ask", id: "c", value: "ignore").action(in: book) { "x" }?.action, .inbox(.ignore(id: "c")))
+        XCTAssertNil(ask("ask", id: "c", value: "acceptForSession").action(in: book) { "x" })
+        XCTAssertNil(ask("ask", id: "stale", value: "accept").action(in: book) { "x" }, "problematic change refuses accept")
+        XCTAssertEqual(ask("ask", id: "stale", value: "decline").action(in: book) { "x" }?.action, .inbox(.deny(id: "stale")))
+        XCTAssertEqual(ask("ask", id: "stale", value: "ignore").action(in: book) { "x" }?.action, .inbox(.ignore(id: "stale")))
+        for hiddenID in ["mac-only", "shared-mac-only"] {
+            for value in ["accept", "decline", "ignore"] {
+                XCTAssertNil(ask("ask", id: hiddenID, value: value).action(in: book) { "x" }, "staysOnMac change \(hiddenID) refuses \(value)")
+            }
+        }
         XCTAssertNil(ask("send", key: PhonePlace.reply(to: change), text: "yes").action(in: book) { "x" }, "nor a reply that would stand in for it")
+
+        let threadRows = PhoneView(PhonePlace(PhonePlace.key(.thread("a", in: .channel(.of(steve)))), in: book), in: book, now: noon).rows
+        XCTAssertTrue(threadRows.contains { $0.id == "c" && $0.kind == "change" }, "valid change card renders inline in thread view")
+        XCTAssertTrue(threadRows.contains { $0.id == "stale" && $0.kind == "change" }, "problematic change card renders inline in thread view")
+        let sharedInline = try XCTUnwrap(threadRows.first { $0.id == "shared-mac-only" })
+        XCTAssertEqual(sharedInline.kind, "report", "shared staysOnMac change stays hidden in thread view too")
+        XCTAssertEqual(sharedInline.text, CatWords.decisionIsOnMac)
+        XCTAssertNil(sharedInline.choices)
     }
 
-    func testAnAskIsAnsweredFromAPhoneAndASettingsChangeIsnt() throws {
+    func testChangeCardEscapesUntrustedReasonAndDiffOnPhone() throws {
+        let request = ChangeRequest(
+            file: "~/k/steve/kitten.json",
+            replace: "\"name\": \"Steve\"",
+            with: "\"name\": \"<script>alert(1)</script>\"",
+            why: "<img src=x onerror=alert(1)> [click](https://evil.example)"
+        )
+        let change = InboxEntry(id: "c-esc", kind: .decision, text: "Change", threadID: "a", threadTitle: "Work", at: noon, change: request)
+        let book = book(waiting: Waiting(owners: ["c-esc": steve.id], reports: [change]))
+        let card = try XCTUnwrap(PhoneView(PhonePlace("activity", in: book), in: book, now: noon).rows.first { $0.id == "c-esc" })
+        let blocks = try XCTUnwrap(card.markup)
+        let allSpans = blocks.flatMap { $0.spans ?? [] }
+        XCTAssertTrue(allSpans.allSatisfy { $0.link == nil }, "escaped untrusted reason never turns into a clickable link")
+        let codeBlock = try XCTUnwrap(blocks.first { $0.kind == .code })
+        XCTAssertTrue(codeBlock.code?.contains("+ \"name\": \"<script>alert(1)</script>\"") == true)
+        XCTAssertEqual(card.answer, CatWords.notReviewed)
+    }
+
+    func testAnAskAndAValidSettingsChangeAreAnsweredFromAPhone() throws {
         let written = InboxEntry(id: "a1", kind: .decision, text: "Asks for your yes to: Send it.", threadID: "a", threadTitle: "Work", at: noon, ask: AskRequest(ask: "Send it.", review: "Fine.", readFromWords: false))
         let read = InboxEntry(id: "a2", kind: .decision, text: "Merge it?", threadID: "a", threadTitle: "Work", at: noon, ask: AskRequest(ask: "Merge pull request 12.", readFromWords: true))
-        let change = InboxEntry(id: "c", kind: .decision, text: "Asks to change it.", threadID: "a", threadTitle: "Work", at: noon, change: ChangeRequest(file: "/k/steve/.claude/settings.json", replace: "a", with: "b", why: nil))
+        let change = InboxEntry(id: "c", kind: .decision, text: "Asks to change it.", threadID: "a", threadTitle: "Work", at: noon, change: ChangeRequest(file: "~/k/steve/.claude/settings.json", replace: "a", with: "b", why: nil))
+        var bad = ChangeRequest(file: "~/k/steve/.claude/settings.json", replace: "a", with: "b", why: nil)
+        bad.problem = CatWords.changeIsOnTheServer
+        let serverChange = InboxEntry(id: "c-server", kind: .decision, text: "Server change", threadID: "a", threadTitle: "Work", at: noon, change: bad)
         let plain = InboxEntry(id: "d", kind: .decision, text: "Ship it?", threadID: "a", threadTitle: "Work", at: noon)
-        let book = book(waiting: Waiting(reports: [written, read, change, plain]))
+        let book = book(waiting: Waiting(owners: ["a1": steve.id, "a2": steve.id, "c": steve.id, "c-server": steve.id], reports: [written, read, change, serverChange, plain]))
         let rows = PhoneView(PhonePlace("activity", in: book), in: book, now: noon).rows
         let writtenCard = try XCTUnwrap(rows.first { $0.id == "a1" })
         XCTAssertEqual(writtenCard.kind, "ask")
@@ -289,13 +375,20 @@ final class PhoneTests: XCTestCase {
         let readCard = try XCTUnwrap(rows.first { $0.id == "a2" })
         XCTAssertEqual(readCard.choices?.map(\.label), ["Deny", "Allow", "Reply", "Ignore"])
         XCTAssertEqual(readCard.text, "If you allow it, Steve Pawsniak will:\nMerge pull request 12.\n\nIts report said: “Merge it?”", "what Allow says yes to comes first, on lines of its own")
+        let changeCard = try XCTUnwrap(rows.first { $0.id == "c" })
+        XCTAssertEqual(changeCard.choices?.map(\.label), ["Deny", "Allow", "Ignore"])
+        let serverCard = try XCTUnwrap(rows.first { $0.id == "c-server" })
+        XCTAssertEqual(serverCard.choices?.map(\.label), ["Deny", "Ignore"])
 
         XCTAssertEqual(ask("ask", id: "a1", value: "accept").action(in: book) { "x" }?.action, .inbox(.allow(id: "a1")))
         XCTAssertEqual(ask("ask", id: "a2", value: "decline").action(in: book) { "x" }?.action, .inbox(.deny(id: "a2")))
         XCTAssertNil(ask("ask", id: "a1", value: "acceptForSession").action(in: book) { "x" })
         XCTAssertEqual(ask("ask", id: "a2", value: "ignore").action(in: book) { "x" }?.action, .inbox(.ignore(id: "a2")))
         XCTAssertNil(ask("ask", id: "d", value: "ignore").action(in: book) { "x" }, "a plain decision takes Done")
-        XCTAssertNil(ask("ask", id: "c", value: "accept").action(in: book) { "x" }, "a settings change is only answered on the Mac")
+        XCTAssertEqual(ask("ask", id: "c", value: "accept").action(in: book) { "x" }?.action, .inbox(.allow(id: "c")))
+        XCTAssertEqual(ask("ask", id: "c", value: "decline").action(in: book) { "x" }?.action, .inbox(.deny(id: "c")))
+        XCTAssertNil(ask("ask", id: "c-server", value: "accept").action(in: book) { "x" }, "server-origin change refuses Allow")
+        XCTAssertEqual(ask("ask", id: "c-server", value: "decline").action(in: book) { "x" }?.action, .inbox(.deny(id: "c-server")))
         XCTAssertNil(ask("ask", id: "d", value: "accept").action(in: book) { "x" }, "a decision with nothing to say yes to")
         XCTAssertNil(ask("done", id: "a2").action(in: book) { "x" }, "Deny is how you say no to one")
     }

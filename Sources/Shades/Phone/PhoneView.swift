@@ -38,7 +38,7 @@ struct PhonePlace: Equatable {
             return
         }
         if key.hasPrefix("r:") {
-            guard let id = Self.unescape(key.dropFirst(2).prefix { $0 != "@" }), let entry = book.waiting.reports.first(where: { $0.id == id && $0.change == nil }), !Self.staysOnMac(.thread(entry.threadID, in: .activity), in: book) else {
+            guard let id = Self.unescape(key.dropFirst(2).prefix { $0 != "@" }), let entry = book.waiting.reports.first(where: { $0.id == id && $0.change == nil }), !Self.staysOnMac(entry, in: book) else {
                 self.init(selection: .activity, in: book)
                 return
             }
@@ -70,6 +70,11 @@ struct PhonePlace: Equatable {
             return !book.onPhone.contains(thread)
         }
         return false
+    }
+
+    static func staysOnMac(_ entry: InboxEntry, in book: ChannelBook) -> Bool {
+        let threads = [entry.threadID] + (entry.change?.alsoAskedIn ?? [])
+        return threads.contains { staysOnMac(.thread($0, in: .activity), in: book) }
     }
 
     private static func exists(_ place: ChannelPlace, in book: ChannelBook) -> Bool {
@@ -1164,7 +1169,7 @@ struct PhoneView: Encodable, Equatable {
                 $0.parts = parts
                 $0.footer = question.form == nil ? CatWords.answerInT3 : nil
             }
-        case .report(let entry) where PhonePlace.staysOnMac(.thread(entry.threadID, in: .activity), in: book):
+        case .report(let entry) where PhonePlace.staysOnMac(entry, in: book):
             return card("report", id: entry.id, kitten: nil, title: CatWords.shades, text: CatWords.decisionIsOnMac, at: entry.at, in: book) {
                 if entry.change == nil, entry.ask == nil, entry.choice == nil { $0.done = true }
             }
@@ -1192,10 +1197,19 @@ struct PhoneView: Encodable, Equatable {
                     + (ask.readFromWords ? [Choice(label: "Reply", value: "reply")] : []) + [Self.ignore]
             }
         case .report(let entry) where entry.change != nil:
-            return card("change", id: entry.id, kitten: book.kitten(of: entry.id), title: entry.threadTitle, text: entry.text, at: entry.at, in: book) {
-                $0.answer = entry.change?.review
-                $0.footer = CatWords.allowChangeOnMac
-                $0.choices = [Self.ignore]
+            let kitten = book.kitten(of: entry.id)
+            let change = entry.change!
+            let title = change.file.isEmpty ? "Settings change" : "\(change.replace == nil ? "Create" : "Change") \(change.file)"
+            let detail = CatWords.changeCard(change, by: kitten?.name ?? "The kitten")
+            return card("change", id: entry.id, kitten: kitten, title: title, text: detail, at: entry.at, in: book) {
+                $0.markup = Self.markupBlocks(for: detail, pulls: [:])
+                $0.answer = change.problem == nil ? (change.review ?? CatWords.notReviewed) : nil
+                var choices = [Choice(label: "Deny", value: ApprovalDecision.decline.rawValue, does: "Decline this settings change.")]
+                if change.problem == nil {
+                    choices.append(Choice(label: "Allow", value: ApprovalDecision.accept.rawValue, does: "Apply this change to the settings file."))
+                }
+                choices.append(Choice(label: CatWords.ignore, value: Self.ignore.value, does: "Dismiss this card without changing the file."))
+                $0.choices = choices
             }
         case .report(let entry):
             let kitten = book.kitten(of: entry.id)

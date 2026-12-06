@@ -1089,4 +1089,90 @@ final class PhonePageTests: XCTestCase {
         XCTAssertEqual(invalidPhone.followed, [], "malformed paths never navigate")
         XCTAssertEqual(invalidPhone.errors, [])
     }
+
+    func testChangeAndAskCardsRenderSafelyInActivityAndThreadViewWithReturnBlocked() {
+        var valid = ChangeRequest(
+            file: "~/k/steve/.claude/settings.json",
+            replace: "\"Bash(swift test)\"",
+            with: "\"Bash(swift test)\",\n  \"Bash(swift build)\"",
+            why: "<b>unsafe</b> [link](https://evil.example)"
+        )
+        valid.opensScreenBlock = ["Read(~/.t3/userdata/**)"]
+        valid.widens = ["Adds `Bash(swift build)` to `permissions.allow`."]
+        valid.review = "Opens the screen block."
+        var broken = ChangeRequest(file: "~/k/steve/.claude/settings.json", replace: "old", with: "new", why: "Stale.")
+        broken.problem = "That file has changed since."
+        let validEntry = InboxEntry(id: "chg-ok", kind: .decision, text: "Change", threadID: "a", threadTitle: "Work", at: noon, change: valid)
+        let brokenEntry = InboxEntry(id: "chg-bad", kind: .decision, text: "Stale", threadID: "a", threadTitle: "Work", at: noon, change: broken)
+        let askEntry = InboxEntry(id: "ask-1", kind: .decision, text: "Ask", threadID: "a", threadTitle: "Work", at: noon, ask: AskRequest(ask: "Merge PR 12.", why: "CI green.", review: "Safe.", readFromWords: false))
+        let mac = Mac(book(waiting: Waiting(owners: ["chg-ok": steve.id, "chg-bad": steve.id, "ask-1": steve.id], reports: [validEntry, brokenEntry, askEntry])))
+
+        for pageKey in ["activity", threadKey] {
+            mac.acts.removeAll()
+            let phone = open(pageKey, mac)
+
+            let okState = phone.read("""
+            (() => {
+              const card = \(row("chg-ok"));
+              const radios = [...card.querySelectorAll('input[type="radio"]')];
+              const confirm = card.querySelector('button.capsule.go');
+              const pre = card.querySelector('pre');
+              return {
+                radios: radios.map((r) => r.value),
+                anyChecked: radios.some((r) => r.checked),
+                disabledBefore: confirm.disabled,
+                diff: pre ? pre.textContent : '',
+                hasBoldTagFromWhy: card.querySelectorAll('b').length,
+                hasLinkFromWhy: card.querySelectorAll('[role=link]').length,
+                text: card.textContent,
+              };
+            })()
+            """) as? [String: Any]
+            let expectedRadios = pageKey == "activity" ? ["decline", "accept"] : ["decline", "accept", "ignore"]
+            XCTAssertEqual(okState?["radios"] as? [String], expectedRadios, pageKey)
+            XCTAssertEqual(okState?["anyChecked"] as? Bool, false, pageKey)
+            XCTAssertEqual(okState?["disabledBefore"] as? Bool, true, pageKey)
+            XCTAssertTrue((okState?["diff"] as? String)?.contains("+   \"Bash(swift build)\"") == true, pageKey)
+            XCTAssertEqual(okState?["hasBoldTagFromWhy"] as? Int, 0, "HTML in why is never parsed as markup on \(pageKey)")
+            XCTAssertEqual(okState?["hasLinkFromWhy"] as? Int, 0, "markdown link in why never becomes a link on \(pageKey)")
+            XCTAssertTrue((okState?["text"] as? String)?.contains("This loosens the screen block") == true, pageKey)
+            XCTAssertTrue((okState?["text"] as? String)?.contains("Opens the screen block.") == true, pageKey)
+
+            let badRadios = phone.read("[...\(row("chg-bad")).querySelectorAll('input[type=\"radio\"]')].map((r) => r.value)") as? [String]
+            let expectedBadRadios = pageKey == "activity" ? ["decline"] : ["decline", "ignore"]
+            XCTAssertEqual(badRadios, expectedBadRadios, "problematic change never renders an Allow radio on \(pageKey)")
+
+            let enterBlocked = phone.read("""
+            (() => {
+              const card = \(row("chg-ok"));
+              const allow = [...card.querySelectorAll('input[type="radio"]')].find((r) => r.value === 'accept');
+              const confirm = card.querySelector('button.capsule.go');
+              allow.checked = true;
+              allow.onchange();
+              const e1 = new KeyboardEvent('keydown', { key: 'Enter', cancelable: true });
+              allow.dispatchEvent(e1);
+              const e2 = new KeyboardEvent('keydown', { key: 'Enter', cancelable: true });
+              confirm.dispatchEvent(e2);
+              return { e1: e1.defaultPrevented, e2: e2.defaultPrevented, label: confirm.textContent, disabled: confirm.disabled };
+            })()
+            """) as? [String: Any]
+            XCTAssertEqual(enterBlocked?["e1"] as? Bool, true, pageKey)
+            XCTAssertEqual(enterBlocked?["e2"] as? Bool, true, pageKey)
+            XCTAssertEqual(enterBlocked?["label"] as? String, "Allow", pageKey)
+            XCTAssertEqual(enterBlocked?["disabled"] as? Bool, false, pageKey)
+            XCTAssertTrue(mac.acts.filter { $0.act != "seen" }.isEmpty, "Enter never submits on \(pageKey)")
+
+            phone.run("\(row("chg-ok")).querySelector('button.capsule.go').onclick()")
+            phone.settle()
+            let sent = mac.acts.filter { $0.act != "seen" }
+            XCTAssertEqual(sent.count, 1, pageKey)
+            XCTAssertEqual(sent.first?.act, "ask", pageKey)
+            XCTAssertEqual(sent.first?.id, "chg-ok", pageKey)
+            XCTAssertEqual(sent.first?.value, "accept", pageKey)
+
+            let hasAsk = phone.read("Boolean(\(row("ask-1")))") as? Bool
+            XCTAssertEqual(hasAsk, true, "ask card renders on \(pageKey)")
+            XCTAssertEqual(phone.errors, [], pageKey)
+        }
+    }
 }

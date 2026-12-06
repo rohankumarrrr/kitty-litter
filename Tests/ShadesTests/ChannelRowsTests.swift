@@ -397,6 +397,45 @@ final class ChannelRowsTests: XCTestCase {
         XCTAssertEqual(ChannelRows.thread("c", in: built), [.note("It's archived or deleted in T3, so I can't read it here.")])
     }
 
+    func testAThreadShowsPendingChangeAndAskCardsInlineAndSetsNeedsYouWithoutDuplicates() {
+        var change = ChangeRequest(file: "~/k/steve/.claude/settings.json", replace: "a", with: "b", why: "Need tool.")
+        change.alsoAskedIn = ["b"]
+        let changeEntry = InboxEntry(id: "chg", kind: .decision, text: "Change settings.", threadID: "a", threadTitle: "First", at: noon, change: change)
+        let askEntry = InboxEntry(id: "ask", kind: .decision, text: "Merge?", threadID: "a", threadTitle: "First", at: noon, ask: AskRequest(ask: "Merge PR 1.", readFromWords: false))
+        let answeredAsk = InboxEntry(id: "ask-done", kind: .decision, text: "Done?", threadID: "a", threadTitle: "First", at: noon, repliedAt: noon, ask: AskRequest(ask: "Ship it.", readFromWords: false))
+        let readFromWordsAsk = InboxEntry(id: "ask-unlisted", kind: .decision, text: "Deploy?", threadID: "u", threadTitle: "Unlisted", at: noon, ask: AskRequest(ask: "Deploy app.", readFromWords: true))
+        let unlisted = AgentThread(id: "u", title: "Unlisted", projectTitle: nil, status: .completed, model: "m", updatedAt: noon, projectPath: "/other/repo")
+        let built = ChannelBook.build(
+            kittens: [steve, pepper, cali],
+            threads: [thread("a", title: "First"), thread("b", title: "Second"), unlisted],
+            transcripts: ["a": [exchange("a1", asked: 0)], "b": [exchange("b1", asked: 20)]],
+            isReading: false, unreadable: 0, cantReachT3: false,
+            waiting: Waiting(owners: ["chg": steve.id, "ask": steve.id], reports: [changeEntry, askEntry, answeredAsk, readFromWordsAsk])
+        )
+
+        let rowsA = ChannelRows.thread("a", in: built)
+        XCTAssertEqual(rowsA.filter { if case .report = $0 { return true }; return false }, [.report(changeEntry), .report(askEntry)])
+        XCTAssertTrue(ChannelRows.needsYou("a", in: built))
+
+        let rowsB = ChannelRows.thread("b", in: built)
+        XCTAssertEqual(rowsB.filter { if case .report = $0 { return true }; return false }, [.report(changeEntry)])
+        XCTAssertTrue(ChannelRows.needsYou("b", in: built))
+
+        let rowsU = ChannelRows.thread("u", in: built)
+        XCTAssertEqual(rowsU.filter { if case .report = $0 { return true }; return false }, [.report(readFromWordsAsk)], "unlisted readFromWords ask is never duplicated")
+        XCTAssertTrue(ChannelRows.needsYou("u", in: built))
+
+        let doneOnly = ChannelBook.build(
+            kittens: [steve],
+            threads: [thread("a", title: "First")],
+            transcripts: ["a": [exchange("a1", asked: 0)]],
+            isReading: false, unreadable: 0, cantReachT3: false,
+            waiting: Waiting(owners: ["ask-done": steve.id], reports: [answeredAsk])
+        )
+        XCTAssertFalse(ChannelRows.needsYou("a", in: doneOnly))
+        XCTAssertFalse(ChannelRows.thread("a", in: doneOnly).contains { if case .report = $0 { return true }; return false })
+    }
+
     func testAScheduledRunIsItsKittensOwnWork() throws {
         let run = Exchange(id: "run", asker: .schedule, askedAt: noon, ask: "Check the packages, as you do every morning.", reply: "Two have updates. Merge them?", repliedAt: noon.addingTimeInterval(60))
         let built = book(threads: [thread("s", title: "Morning check")], transcripts: ["s": [run]])
