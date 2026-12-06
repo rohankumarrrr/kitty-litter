@@ -1175,4 +1175,68 @@ final class PhonePageTests: XCTestCase {
             XCTAssertEqual(phone.errors, [], pageKey)
         }
     }
+
+    func testMacAsleepShowsStatusNoticeOfflineRoutineOfflineKittenAndPausedComposer() {
+        let mac = Mac(book())
+        let homePhone = open(PhonePlace.home, mac) { payload in
+            var copy = payload
+            copy["macAsleep"] = true
+            copy["macNotice"] = "Mac asleep · server kittens active"
+            copy["places"] = [
+                ["key": "activity", "title": "Activity", "icon": "activity"],
+                ["key": "threads", "title": "Threads", "icon": "threads"],
+                ["key": "shades", "title": "Shades", "group": "Kittens", "cat": "sit/shades", "state": "Routes to the right kitten", "featured": true],
+                ["key": self.steveKey, "title": "Steve Pawsniak", "group": "Kittens", "cat": "sleep/7fd6ff", "state": "Mac asleep", "dot": "offline"],
+            ]
+            return copy
+        }
+        XCTAssertFalse(homePhone.isHidden("macstatus"))
+        XCTAssertEqual(homePhone.text("macstatus"), "Mac asleep · server kittens active")
+        let offlinePlace = homePhone.read("""
+            (() => {
+              const p = document.querySelector('#rows .place.offline');
+              const d = p && p.querySelector('.dot.offline');
+              return { found: Boolean(p), state: p ? p.querySelector('.state').textContent : '', dotBg: d ? (d.style.background || '') : 'missing' };
+            })()
+            """) as? [String: Any]
+        XCTAssertEqual(offlinePlace?["found"] as? Bool, true)
+        XCTAssertEqual(offlinePlace?["state"] as? String, "Mac asleep")
+        XCTAssertEqual(offlinePlace?["dotBg"] as? String, "")
+        XCTAssertEqual(homePhone.errors, [])
+
+        let routinesPhone = open(PhonePlace.allRoutines, mac) { payload in
+            var copy = payload
+            copy["macAsleep"] = true
+            copy["macNotice"] = "Mac asleep · server kittens active"
+            copy["rows"] = [
+                ["kind": "section", "title": "Mochi · 1 routine"],
+                ["kind": "routine", "id": "mac:r1", "title": "Nightly check", "detail": "Paused · Mac asleep · Mac", "text": "offline"],
+            ]
+            return copy
+        }
+        let routineInfo = routinesPhone.read("""
+            (() => {
+              const r = document.querySelector('#rows .routine.offline');
+              return { found: Boolean(r), detail: r ? r.querySelector('small').textContent : '', paths: r ? r.querySelectorAll('.well svg path').length : 0 };
+            })()
+            """) as? [String: Any]
+        XCTAssertEqual(routineInfo?["found"] as? Bool, true)
+        XCTAssertEqual(routineInfo?["detail"] as? String, "Paused · Mac asleep · Mac")
+        XCTAssertEqual(routineInfo?["paths"] as? Int, 2)
+        XCTAssertEqual(routinesPhone.errors, [])
+
+        let channelPhone = open(steveKey, mac) { payload in
+            var copy = payload
+            copy["macAsleep"] = true
+            copy["box"] = ["label": "Paused · Mac asleep", "placeholder": "Paused · Mac asleep", "ready": false, "files": false]
+            return copy
+        }
+        XCTAssertEqual(channelPhone.read("document.getElementById('box').classList.contains('paused')") as? Bool, true)
+        XCTAssertEqual(channelPhone.read("document.getElementById('words').disabled") as? Bool, true)
+        XCTAssertEqual(channelPhone.read("document.getElementById('send').disabled") as? Bool, true)
+        XCTAssertEqual(channelPhone.read("document.getElementById('mic').disabled") as? Bool, true)
+        XCTAssertEqual(channelPhone.read("document.getElementById('attach').disabled") as? Bool, true)
+        XCTAssertEqual(channelPhone.read("document.getElementById('words').placeholder") as? String, "Paused · Mac asleep")
+        XCTAssertEqual(channelPhone.errors, [])
+    }
 }

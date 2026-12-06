@@ -2519,6 +2519,92 @@ final class PressPhoneTests: XCTestCase {
         """) as? Bool
         XCTAssertEqual(dismissedAtTop, true)
     }
+
+    func testMacAsleepRedRoutinesNoticeOfflineKittenAndPausedComposerLayout() async throws {
+        phone = Phone(book: book(), now: noon, paired: true)
+        phone.patchView = { view in
+            var next = view
+            next.macAsleep = true
+            next.macNotice = "Mac asleep · server kittens active"
+            next.usage = "Claude usage is at 85%"
+            if next.key == PhonePlace.home {
+                next.places = next.places.map { place in
+                    var p = place
+                    if p.key == self.steveKey {
+                        p.state = "Mac asleep"
+                        p.dot = "offline"
+                    }
+                    return p
+                }
+            } else if next.key == PhonePlace.allRoutines {
+                next.rows = [
+                    PhoneView.Row(kind: "section", title: "Mochi · 1 routine"),
+                    PhoneView.Row(kind: "routine", id: "mac:r1", title: "Nightly check", detail: "Paused · Mac asleep · Mac", text: "offline"),
+                ]
+            } else if next.key == self.steveKey {
+                next.box = PhoneView.Box(label: "Paused · Mac asleep", placeholder: "Paused · Mac asleep", ready: false, files: false)
+            }
+            return next
+        }
+        phone.open(PhonePlace.home)
+        try await shows(PhonePlace.home)
+
+        let homeCheck = try await phone.read("""
+            (() => {
+              const status = $('macstatus');
+              const usage = $('usage');
+              const top = $('top');
+              const offline = document.querySelector('#rows .place.offline');
+              const stateEl = offline && offline.querySelector('.state');
+              const dotEl = offline && offline.querySelector('.dot.offline');
+              const errorRgb = getComputedStyle(status).color;
+              return {
+                statusHidden: status.hidden,
+                statusText: status.textContent,
+                noTopOverlap: status.getBoundingClientRect().top >= top.getBoundingClientRect().bottom,
+                noUsageOverlap: usage.getBoundingClientRect().top >= status.getBoundingClientRect().bottom,
+                stateMatchesError: Boolean(stateEl && getComputedStyle(stateEl).color === errorRgb),
+                dotMatchesError: Boolean(dotEl && getComputedStyle(dotEl).backgroundColor === errorRgb),
+              };
+            })()
+            """) as? [String: Any]
+        XCTAssertEqual(homeCheck?["statusHidden"] as? Bool, false)
+        XCTAssertEqual(homeCheck?["statusText"] as? String, "Mac asleep · server kittens active")
+        XCTAssertEqual(homeCheck?["noTopOverlap"] as? Bool, true)
+        XCTAssertEqual(homeCheck?["noUsageOverlap"] as? Bool, true)
+        XCTAssertEqual(homeCheck?["stateMatchesError"] as? Bool, true)
+        XCTAssertEqual(homeCheck?["dotMatchesError"] as? Bool, true)
+
+        phone.open(PhonePlace.allRoutines)
+        try await shows(PhonePlace.allRoutines)
+        let routineCheck = try await phone.read("""
+            (() => {
+              const status = $('macstatus');
+              const r = document.querySelector('#rows .routine.offline');
+              const detail = r && r.querySelector('small');
+              const well = r && r.querySelector('.well');
+              const errorRgb = getComputedStyle(status).color;
+              const errorSurface = getComputedStyle(status).backgroundColor;
+              return {
+                found: Boolean(r),
+                detailText: detail ? detail.textContent : '',
+                detailIsRed: Boolean(detail && getComputedStyle(detail).color === errorRgb),
+                wellIsRed: Boolean(well && getComputedStyle(well).color === errorRgb && getComputedStyle(well).backgroundColor === errorSurface),
+              };
+            })()
+            """) as? [String: Any]
+        XCTAssertEqual(routineCheck?["found"] as? Bool, true)
+        XCTAssertEqual(routineCheck?["detailText"] as? String, "Paused · Mac asleep · Mac")
+        XCTAssertEqual(routineCheck?["detailIsRed"] as? Bool, true)
+        XCTAssertEqual(routineCheck?["wellIsRed"] as? Bool, true)
+
+        phone.open(steveKey)
+        try await shows(steveKey)
+        try await expect("$('box').classList.contains('paused')", true)
+        try await expect("$('words').disabled", true)
+        try await expect("$('send').disabled", true)
+        try await expect("$('words').placeholder", "Paused · Mac asleep")
+    }
 }
 
 @MainActor
@@ -2549,6 +2635,7 @@ private final class Phone: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     var book: ChannelBook
     var priorities = Priorities()
+    var patchView: ((PhoneView) -> PhoneView)?
     let view: WKWebView
     private(set) var acts: [(ask: PhoneAsk, action: MessagesAction?)] = []
     private(set) var searches: [String] = []
@@ -2815,7 +2902,8 @@ private final class Phone: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     private func send(_ task: WKURLSchemeTask, key: String) {
-        let view = PhoneView(PhonePlace(key, in: book), in: book, now: now, newFrom: book.newFrom, t3: [.mac: "env 1", .server: "srv 1"], priorities: priorities)
+        var view = PhoneView(PhonePlace(key, in: book), in: book, now: now, newFrom: book.newFrom, t3: [.mac: "env 1", .server: "srv 1"], priorities: priorities)
+        if let patchView { view = patchView(view) }
         guard let json = try? JSONEncoder().encode(view.since(shown[ObjectIdentifier(task)])) else { return }
         shown[ObjectIdentifier(task)] = view
         lastSent = String(decoding: json, as: UTF8.self)

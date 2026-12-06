@@ -55,6 +55,14 @@ enum PageHeader {
         #app:has(#box:not([hidden])) #banner { top: auto; bottom: calc(var(--app-bottom, 0px) + var(--box-h, 114px) + 8px); }
         #app:has(#tabs:not([hidden])) #banner { top: auto; bottom: calc(var(--app-bottom, 0px) + var(--tabs) + max(12px, calc(var(--foot) - 12px)) + 12px); }
         #banner:empty { padding: 0; box-shadow: none; pointer-events: none; }
+        #macstatus { margin: calc(env(safe-area-inset-top, 0px) + var(--bar) + 8px) calc(env(safe-area-inset-right, 0px) + var(--gutter)) 0 calc(env(safe-area-inset-left, 0px) + var(--gutter));
+          padding: 8px 14px; border-radius: var(--corner-control);
+          color: var(--error-text); background: var(--error-surface); box-shadow: inset 0 0 0 1px var(--error-edge);
+          font-size: calc(13em / 17); line-height: calc(18 / 13); font-weight: 500; }
+        #macstatus:not([hidden]) + #usage { margin-top: 8px; }
+        #macstatus:not([hidden]) + #usage[hidden] + #intro { padding-top: 12px; }
+        #macstatus:not([hidden]) + #usage[hidden] + #intro[hidden] + #notify { padding-top: 14px; }
+        #macstatus:not([hidden]) + #usage[hidden] + #intro[hidden] + #notify[hidden] + #rows { padding-top: 12px; }
         #usage { margin: calc(env(safe-area-inset-top, 0px) + var(--bar) + 8px) calc(env(safe-area-inset-right, 0px) + var(--gutter)) 0 calc(env(safe-area-inset-left, 0px) + var(--gutter));
           padding: 10px 14px; border-radius: var(--corner-control);
           color: var(--warning); background: var(--warning-surface); box-shadow: inset 0 0 0 1px var(--border);
@@ -175,6 +183,9 @@ enum PageHeader {
           $('introchips').hidden = !next.link && !next.backlog && !next.routines && !next.t3;
           renderShadesChips(next);
           intro.hidden = !$('search').hidden || ($('introcat').hidden && $('introtitle').hidden && $('subtitle').hidden && $('introchips').hidden && $('shadeschips').hidden);
+          const macNotice = next.macAsleep ? (next.macNotice || 'Mac asleep \u00b7 server kittens active') : '';
+          $('macstatus').textContent = macNotice;
+          $('macstatus').hidden = !macNotice || !$('search').hidden;
           const usage = next.usage || '';
           $('usage').textContent = usage;
           $('usage').hidden = !usage || !$('search').hidden;

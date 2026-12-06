@@ -39,6 +39,7 @@ enum PageMarkup {
         </header>
         <div id="scroll">
         <div id="stage">
+        <div id="macstatus" role="status" hidden></div>
         <div id="usage" role="status" hidden></div>
         <div id="intro" hidden>
           <span id="introcat" class="tile large" hidden></span>

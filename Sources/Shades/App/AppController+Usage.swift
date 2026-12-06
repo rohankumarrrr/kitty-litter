@@ -35,6 +35,7 @@ extension AppController {
         let line = claudeUsageLine
         stage.showUsageLine(line)
         phone?.refreshUsage()
+        phoneHub?.scheduleSnapshotSync()
         scheduleClaudeUsageFreshnessTick()
     }
 

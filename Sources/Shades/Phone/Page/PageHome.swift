@@ -16,6 +16,7 @@ enum PageHome {
         .row .name { color: var(--white); font-size: calc(16em / 17); line-height: calc(24 / 16); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .row.unread .name { font-weight: 600; }
         .row .state { color: var(--secondary); font-size: calc(13em / 17); line-height: calc(18 / 13); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .row.offline .state { color: var(--error-text); }
         .row .chevron { width: 14px; height: 14px; color: var(--secondary); flex: none; }
         .row .over { display: flex; align-items: center; gap: 6px; color: var(--secondary); font-size: calc(13em / 17); line-height: calc(18 / 13); }
         .row .over .who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
@@ -27,6 +28,7 @@ enum PageHome {
           font-size: calc(13em / 17); font-weight: 700; font-variant-numeric: tabular-nums; flex: none; }
         .unreadcount { color: var(--secondary); font-size: calc(13em / 17); font-variant-numeric: tabular-nums; flex: none; }
         .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--secondary); }
+        .dot.offline { background: var(--error-text); }
         """
 
     static let tabsStyle = """
@@ -61,7 +63,7 @@ enum PageHome {
             group = place.group;
             let node = drawn.get(place);
             if (!node) {
-              const button = el('button', 'row place' + (place.featured ? ' featured lit' : '') + (place.unread || place.count ? ' unread' : ''));
+              const button = el('button', 'row place' + (place.featured ? ' featured lit' : '') + (place.unread || place.count ? ' unread' : '') + (place.dot === 'offline' ? ' offline' : ''));
               button.type = 'button';
               if (place.featured) lit(button, place.cat);
               const art = place.icon ? icon(place.icon) : cat(place.cat);

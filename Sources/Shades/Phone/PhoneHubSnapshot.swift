@@ -1,0 +1,544 @@
+import Foundation
+import ShadesCore
+
+@MainActor
+enum PhoneHubSnapshot {
+    private static let maxThreads = 200
+    private static let maxMessagesPerThread = 80
+    private static let maxRoutes = 50
+    private static let capturesPattern = try! NSRegularExpression(
+        pattern: #"(?:~|(?:/[^\s"'`<>|]+)*)/?(?:Library/Application Support/)?shades/captures(?:/[^\s"'`<>|]*)?"#,
+        options: [.caseInsensitive]
+    )
+
+    struct Config {
+        var macEnvironmentID: String?
+        var serverSendsScreen: Bool
+        var privateFolders: PrivateFolders?
+        var quickModel: ModelChoice
+        var frontierModel: ModelChoice
+        var fallbackModel: ModelChoice
+        var workMode: RuntimeMode
+        var channelNotifications: [String: ChannelNotifications]
+        var notifyFinished: FinishedNotifications
+        var doNotDisturb: Bool
+        var followUpBehavior: FollowUpBehavior
+        var lockdown: Lockdown?
+        var usageLine: String?
+        var claudeFallbackResetAt: Date?
+        var you: String?
+        var userStoppedRuns: [String: String]
+        var repositoryByPath: [String: String]
+        var now: Date
+    }
+
+    static func build(
+        book: ChannelBook,
+        kittens: [Kitten],
+        priorities: Priorities,
+        config: Config
+    ) -> [String: Any] {
+        var snapshot: [String: Any] = [
+            "syncedAt": millis(config.now),
+            "serverSendsScreen": config.serverSendsScreen,
+            "kittens": kittens.map { encodeKitten($0, repositoryByPath: config.repositoryByPath) },
+            "quickModel": encodeModel(config.quickModel),
+            "frontierModel": encodeModel(config.frontierModel),
+            "fallbackModel": encodeModel(config.fallbackModel),
+            "frontierMode": config.workMode.rawValue,
+            "channelNotifications": encodeChannelNotifications(config.channelNotifications),
+            "notifyFinished": config.notifyFinished.rawValue,
+            "doNotDisturb": config.doNotDisturb,
+            "followUpBehavior": config.followUpBehavior.rawValue,
+            "userStopped": config.userStoppedRuns,
+            "priorities": encodePriorities(priorities),
+        ]
+        if let macEnv = config.macEnvironmentID, !macEnv.isEmpty {
+            snapshot["macEnvironmentId"] = macEnv
+        }
+        if let privateFolders = config.privateFolders {
+            snapshot["privateFolders"] = privateFolders.folders
+        }
+        if let usageLine = config.usageLine, !usageLine.isEmpty {
+            snapshot["usageLine"] = sanitize(usageLine)
+        }
+        if let resetAt = config.claudeFallbackResetAt {
+            snapshot["claudeFallback"] = ["resetAt": millis(resetAt)]
+        }
+        if let you = config.you, !you.isEmpty {
+            snapshot["you"] = you
+        }
+
+        let owners = KittenBoard.Owners(kittens)
+        var allowedThreadIDs: Set<String> = []
+        var privateThreadIDs: Set<String> = []
+
+        let waitingIDs = book.waiting.threadIDs.union(book.waiting.ideas.map(\.threadID))
+        var listedEntries: [String: [String: Any]] = [:]
+        let sortedListed = book.listed.values.sorted { $0.updatedAt > $1.updatedAt }
+        for thread in sortedListed {
+            if staysOnMac(threadID: thread.id, thread: thread, in: book) { continue }
+            let owner = owners.of(thread)
+            let isPrivate = isPrivateThread(thread, hasKittenOwner: owner != nil, privateFolders: config.privateFolders)
+            if isPrivate { privateThreadIDs.insert(thread.id) }
+            if allowedThreadIDs.count >= maxThreads, !book.unreadThreads.contains(thread.id), !waitingIDs.contains(thread.id) {
+                continue
+            }
+            allowedThreadIDs.insert(thread.id)
+            listedEntries[thread.id] = encodeListed(
+                thread,
+                owner: owner,
+                home: book.home(ofThread: thread.id),
+                repositoryByPath: config.repositoryByPath
+            )
+        }
+
+        var encodedThreads: [String: [String: Any]] = [:]
+        for id in allowedThreadIDs {
+            guard let channelThread = book.threads[id] else { continue }
+            let listed = book.listed[id]
+            let isPrivate = privateThreadIDs.contains(id)
+                || (listed.map { isPrivateThread($0, hasKittenOwner: channelThread.owner != nil, privateFolders: config.privateFolders) }
+                    ?? (channelThread.owner == nil))
+            encodedThreads[id] = encodeThread(
+                channelThread,
+                listed: listed,
+                omitMessages: isPrivate
+            )
+        }
+
+        snapshot["listed"] = listedEntries
+        snapshot["threads"] = encodedThreads
+        snapshot["unreadThreads"] = book.unreadThreads.filter { allowedThreadIDs.contains($0) }.sorted()
+        snapshot["schedules"] = book.schedules
+            .filter { $0.machine == .mac }
+            .map { encodeSchedule($0, repositoryByPath: config.repositoryByPath) }
+        snapshot["waiting"] = encodeWaiting(
+            book.waiting,
+            book: book,
+            allowedThreadIDs: allowedThreadIDs,
+            privateThreadIDs: privateThreadIDs,
+            lockdown: config.lockdown
+        )
+        snapshot["shadesRoutes"] = Array(book.shadesRoutes.suffix(maxRoutes)).map(encodeRoute)
+        return snapshot
+    }
+
+    static func staysOnMac(threadID: String, thread: AgentThread?, in book: ChannelBook) -> Bool {
+        if thread?.projectTitle == "Shades router" { return true }
+        return PhonePlace.staysOnMac(.thread(threadID, in: .threads), in: book)
+    }
+
+    static func isPrivateThread(_ thread: AgentThread, hasKittenOwner: Bool, privateFolders: PrivateFolders?) -> Bool {
+        if let privateFolders {
+            if let held = privateFolders.hold(thread) { return held }
+            return !hasKittenOwner
+        }
+        return !hasKittenOwner
+    }
+
+    static func sanitize(_ text: String) -> String {
+        let withoutScreen = Prompts.withoutBlocks(named: "screen", in: text)
+        let range = NSRange(withoutScreen.startIndex..., in: withoutScreen)
+        return capturesPattern.stringByReplacingMatches(in: withoutScreen, range: range, withTemplate: "[capture]")
+    }
+
+    private static func encodeKitten(_ kitten: Kitten, repositoryByPath: [String: String]) -> [String: Any] {
+        var entry: [String: Any] = [
+            "id": kitten.id,
+            "name": kitten.name,
+            "role": kitten.role,
+            "covers": kitten.covers,
+            "folder": kitten.folder,
+            "project": kitten.project,
+            "workspace": kitten.workspace,
+            "planned": kitten.planned,
+            "seesScreen": kitten.seesScreen,
+            "inbox": kitten.usesInbox,
+            "runsOn": kitten.runsOn.rawValue,
+            "usesFallback": kitten.usesFallback,
+            "takesAttachedFiles": kitten.takesAttachedFiles,
+        ]
+        if let color = ChannelSpeakerLook.color(of: kitten) {
+            entry["color"] = Opal.hex(color)
+        }
+        if let repo = repositoryByPath[FolderPath.standard(kitten.folder)] {
+            entry["folderRepositoryKey"] = repo
+        }
+        if let repo = repositoryByPath[FolderPath.standard(kitten.project)] {
+            entry["projectRepositoryKey"] = repo
+        }
+        return entry
+    }
+
+    private static func encodeModel(_ choice: ModelChoice) -> [String: Any] {
+        [
+            "provider": choice.provider,
+            "model": choice.model,
+            "effort": choice.effort,
+        ]
+    }
+
+    private static func encodeChannelNotifications(_ notifications: [String: ChannelNotifications]) -> [String: [String: Any]] {
+        notifications.mapValues { item in
+            [
+                "muted": item.muted,
+                "phone": item.phone.rawValue,
+                "mac": item.mac.rawValue,
+            ]
+        }
+    }
+
+    private static func encodePriorities(_ priorities: Priorities) -> [String: Any] {
+        var backlogs: [String: [String: Any]] = [:]
+        for (kittenID, backlog) in priorities.backlogs {
+            backlogs[kittenID] = [
+                "items": backlog.items.map { item -> [String: Any] in
+                    var dict: [String: Any] = [
+                        "level": item.level.rawValue,
+                        "what": sanitize(item.what),
+                    ]
+                    if let date = item.date { dict["date"] = date }
+                    if let words = item.words { dict["words"] = sanitize(words) }
+                    if let thread = item.thread { dict["thread"] = thread }
+                    return dict
+                },
+            ]
+        }
+        var result: [String: Any] = ["backlogs": backlogs]
+        if let focus = priorities.focus { result["focus"] = sanitize(focus) }
+        return result
+    }
+
+    private static func encodeListed(
+        _ thread: AgentThread,
+        owner: Kitten?,
+        home: ChannelID?,
+        repositoryByPath: [String: String]
+    ) -> [String: Any] {
+        var entry: [String: Any] = [
+            "id": thread.id,
+            "title": sanitize(thread.title),
+            "status": thread.status.rawValue,
+            "isWorking": thread.isWorking,
+            "turnEnded": thread.turnEnded,
+            "machine": thread.machine.rawValue,
+            "updatedAt": millis(thread.updatedAt),
+            "createdBy": thread.startedByAgent ? "agent" : "user",
+            "hasYourWords": thread.lastWordsFromYouAt != nil,
+            "home": homeKey(home ?? owner.map(ChannelID.of)),
+            "model": thread.model,
+            "stoppedByUsageLimit": thread.stoppedByUsageLimit,
+        ]
+        if let projectTitle = thread.projectTitle { entry["projectTitle"] = projectTitle }
+        if let projectPath = thread.projectPath {
+            entry["projectPath"] = projectPath
+            if let repo = repositoryByPath[FolderPath.standard(projectPath)] {
+                entry["repositoryKey"] = repo
+            }
+        }
+        if let lastRunID = thread.lastRunID { entry["lastRunID"] = lastRunID }
+        if let activeRunID = thread.activeRunID { entry["activeRunID"] = activeRunID }
+        if let ended = thread.lastRunEndedAt { entry["lastRunEndedAt"] = millis(ended) }
+        if let owner { entry["ownerId"] = owner.id }
+        if let provider = thread.provider { entry["provider"] = provider }
+        if let pr = thread.pullRequest {
+            var prDict: [String: Any] = [
+                "number": pr.number,
+                "state": pr.state,
+                "watched": pr.watched,
+            ]
+            if let checks = pr.checks { prDict["checks"] = checks }
+            if let review = pr.review { prDict["review"] = review }
+            entry["pullRequest"] = prDict
+        }
+        return entry
+    }
+
+    private static func encodeThread(_ thread: ChannelThread, listed: AgentThread?, omitMessages: Bool) -> [String: Any] {
+        let messages: [[String: Any]]
+        if omitMessages {
+            messages = []
+        } else {
+            messages = Array(thread.messages.suffix(maxMessagesPerThread)).map(encodeMessage)
+        }
+        var entry: [String: Any] = [
+            "id": thread.id,
+            "title": sanitize(thread.title),
+            "home": homeKey(thread.home),
+            "machine": (listed?.machine ?? .mac).rawValue,
+            "hasYou": thread.hasYou,
+            "updatedAt": millis(listed?.updatedAt ?? thread.latest.at),
+            "messages": messages,
+        ]
+        if let owner = thread.owner { entry["ownerId"] = owner }
+        return entry
+    }
+
+    private static func encodeMessage(_ message: ChannelMessage) -> [String: Any] {
+        var entry: [String: Any] = [
+            "id": message.id,
+            "exchangeID": message.exchangeID,
+            "kind": message.kind.rawValue,
+            "speaker": speakerValue(message.speaker),
+            "at": millis(message.at),
+            "isStillGoing": message.isStillGoing,
+            "earlierNotes": message.earlierNotes,
+        ]
+        if let text = message.text {
+            entry["text"] = sanitize(text)
+        }
+        if let failure = message.failure {
+            entry["failure"] = sanitize(failure)
+        }
+        let safeFiles = message.files.compactMap { file -> [String: Any]? in
+            let lowered = file.name.lowercased()
+            if lowered.contains("shades/captures/") || lowered.contains("captures/") { return nil }
+            var dict: [String: Any] = ["name": sanitize(file.name)]
+            if file.couldntShow { dict["failed"] = true }
+            return dict
+        }
+        if !safeFiles.isEmpty { entry["files"] = safeFiles }
+        let workspaceFiles = message.workspaceFiles
+        if !workspaceFiles.isEmpty {
+            entry["workspaceFiles"] = workspaceFiles.map { ref -> [String: Any] in
+                var dict: [String: Any] = [
+                    "path": ref.path,
+                    "name": ref.name,
+                    "label": ref.kind.label,
+                    "mediaType": ref.kind.contentType,
+                ]
+                if let folder = ref.folder { dict["folder"] = folder }
+                return dict
+            }
+        }
+        return entry
+    }
+
+    private static func encodeSchedule(_ task: ScheduledTask, repositoryByPath: [String: String]) -> [String: Any] {
+        var scheduleDict: [String: Any]
+        switch task.schedule {
+        case .interval(let everyMs):
+            scheduleDict = ["type": "interval", "everyMs": everyMs]
+        case .fixedTime(let timeOfDay, let weekdays):
+            scheduleDict = ["type": "fixed_time", "timeOfDay": timeOfDay]
+            if let weekdays { scheduleDict["weekdays"] = weekdays }
+        case .once(let runAt):
+            scheduleDict = ["type": "once"]
+            if let runAt { scheduleDict["runAt"] = millis(runAt) }
+        case .webhook:
+            scheduleDict = ["type": "webhook"]
+        case .other:
+            scheduleDict = ["type": "other"]
+        }
+        var entry: [String: Any] = [
+            "id": task.id,
+            "title": sanitize(task.title),
+            "projectID": task.projectID,
+            "enabled": task.enabled,
+            "schedule": scheduleDict,
+            "lastRunStatus": task.lastRunStatus.rawValue,
+            "machine": task.machine.rawValue,
+        ]
+        if let projectPath = task.projectPath {
+            entry["projectPath"] = projectPath
+            if let repo = repositoryByPath[FolderPath.standard(projectPath)] {
+                entry["repositoryKey"] = repo
+            }
+        }
+        if let threadID = task.threadID { entry["threadID"] = threadID }
+        if let nextRunAt = task.nextRunAt { entry["nextRunAt"] = millis(nextRunAt) }
+        if let lastRunAt = task.lastRunAt { entry["lastRunAt"] = millis(lastRunAt) }
+        if let lastRunError = task.lastRunError { entry["lastRunError"] = sanitize(lastRunError) }
+        if let blocked = task.blockedByPolicy { entry["blockedByPolicy"] = sanitize(blocked) }
+        return entry
+    }
+
+    private static func encodeWaiting(
+        _ waiting: Waiting,
+        book: ChannelBook,
+        allowedThreadIDs: Set<String>,
+        privateThreadIDs: Set<String>,
+        lockdown: Lockdown?
+    ) -> [String: Any] {
+        func threadAllowed(_ id: String) -> Bool {
+            allowedThreadIDs.contains(id) && !privateThreadIDs.contains(id)
+        }
+        func machine(for threadID: String) -> String {
+            (book.listed[threadID]?.machine ?? .mac).rawValue
+        }
+
+        let approvals: [[String: Any]] = waiting.approvals.compactMap { req in
+            let threadID = waiting.listed[req.id] ?? req.threadID
+            guard threadAllowed(threadID) else { return nil }
+            var dict: [String: Any] = [
+                "id": req.id,
+                "threadID": threadID,
+                "threadTitle": sanitize(req.threadTitle),
+                "kind": approvalKindValue(req.kind),
+                "summary": sanitize(req.summary),
+                "createdAt": millis(req.createdAt),
+                "machine": machine(for: threadID),
+            ]
+            if let owner = waiting.owners[req.id] { dict["kittenID"] = owner }
+            return dict
+        }
+
+        let questions: [[String: Any]] = waiting.questions.compactMap { question in
+            let threadID = waiting.listed[question.id] ?? question.threadID
+            guard threadAllowed(threadID) else { return nil }
+            var dict: [String: Any] = [
+                "id": question.id,
+                "threadID": threadID,
+                "threadTitle": sanitize(question.threadTitle),
+                "text": sanitize(question.text),
+                "machine": machine(for: threadID),
+            ]
+            if let owner = waiting.owners[question.id] { dict["kittenID"] = owner }
+            if let form = question.form {
+                dict["form"] = [
+                    "parts": form.parts.map { part -> [String: Any] in
+                        [
+                            "key": part.key,
+                            "text": sanitize(part.text),
+                            "options": part.options.map(sanitize),
+                            "values": part.values,
+                            "takesOwnWords": part.takesOwnWords,
+                            "picksSeveral": part.picksSeveral,
+                        ]
+                    },
+                ]
+            }
+            return dict
+        }
+
+        let reports: [[String: Any]] = waiting.reports.compactMap { entry in
+            guard threadAllowed(entry.threadID) else { return nil }
+            if entry.kind == .decision && !entry.needsYou { return nil }
+            var dict: [String: Any] = [
+                "id": entry.id,
+                "threadID": entry.threadID,
+                "threadTitle": sanitize(entry.threadTitle),
+                "kind": entry.kind.rawValue,
+                "text": sanitize(entry.text),
+                "at": millis(entry.at),
+                "machine": machine(for: entry.threadID),
+            ]
+            if let owner = waiting.owners[entry.id] { dict["kittenID"] = owner }
+            if let answer = entry.answer { dict["answer"] = sanitize(answer) }
+            if let ask = entry.ask {
+                var askDict: [String: Any] = [
+                    "ask": sanitize(ask.ask),
+                    "readFromWords": ask.readFromWords,
+                ]
+                if let why = ask.why { askDict["why"] = sanitize(why) }
+                if let review = ask.review { askDict["review"] = sanitize(review) }
+                dict["ask"] = askDict
+            }
+            if let choice = entry.choice {
+                var choiceDict: [String: Any] = [
+                    "choose": sanitize(choice.choose),
+                    "why": sanitize(choice.why),
+                    "options": choice.options.map { ["label": sanitize($0.label), "does": sanitize($0.does)] },
+                ]
+                if let review = choice.review { choiceDict["review"] = sanitize(review) }
+                dict["choice"] = choiceDict
+            }
+            if let change = entry.change {
+                var changeDict: [String: Any] = [
+                    "file": change.file,
+                    "with": change.with,
+                ]
+                if let replace = change.replace { changeDict["replace"] = replace }
+                if let why = change.why { changeDict["why"] = sanitize(why) }
+                if let review = change.review { changeDict["review"] = sanitize(review) }
+                dict["change"] = changeDict
+            }
+            return dict
+        }
+
+        let ideas: [[String: Any]] = waiting.ideas.compactMap { entry in
+            guard threadAllowed(entry.threadID) else { return nil }
+            var ideaDict: [String: Any] = [
+                "idea": sanitize(entry.idea.idea),
+                "why": sanitize(entry.idea.why),
+                "size": sanitize(entry.idea.size),
+            ]
+            if let review = entry.idea.review { ideaDict["review"] = sanitize(review) }
+            var dict: [String: Any] = [
+                "id": entry.id,
+                "threadID": entry.threadID,
+                "threadTitle": sanitize(entry.threadTitle),
+                "idea": ideaDict,
+                "at": millis(entry.at),
+                "machine": machine(for: entry.threadID),
+            ]
+            if let kittenID = entry.kittenID { dict["kittenID"] = kittenID }
+            return dict
+        }
+
+        var result: [String: Any] = [
+            "approvals": approvals,
+            "questions": questions,
+            "reports": reports,
+            "ideas": ideas,
+            "sendingIdeas": Array(waiting.sendingIdeas).sorted(),
+        ]
+        if let lockdown {
+            var lockDict: [String: Any] = ["kitten": lockdown.kitten]
+            if let thread = lockdown.thread { lockDict["thread"] = thread }
+            result["lockdown"] = lockDict
+        }
+        return result
+    }
+
+    private static func encodeRoute(_ route: ShadesRoute) -> [String: Any] {
+        var dict: [String: Any] = [
+            "id": route.id,
+            "asked": sanitize(route.asked),
+            "at": millis(route.at),
+            "updatedAt": millis(route.updatedAt),
+            "kind": route.kind.rawValue,
+            "fileLeftOut": route.fileLeftOut,
+            "hasFiles": route.attachedFiles,
+        ]
+        if let answer = route.displayAnswer { dict["answer"] = sanitize(answer) }
+        if let kittenID = route.kittenID { dict["kittenID"] = kittenID }
+        if let kittenName = route.kittenName { dict["kittenName"] = kittenName }
+        if let threadID = route.threadID { dict["threadID"] = threadID }
+        if let threadTitle = route.threadTitle { dict["threadTitle"] = sanitize(threadTitle) }
+        if let note = route.note { dict["note"] = sanitize(note) }
+        return dict
+    }
+
+    private static func approvalKindValue(_ kind: ApprovalKind) -> String {
+        switch kind {
+        case .command: return "command"
+        case .fileRead: return "file-read"
+        case .fileChange: return "file-change"
+        case .mcpElicitation: return "mcp-elicitation"
+        case .permission: return "permission"
+        }
+    }
+
+    private static func homeKey(_ home: ChannelID?) -> String {
+        switch home {
+        case .kitten(let id): return "c:\(id)"
+        case .shades: return "shades"
+        case nil: return "threads"
+        }
+    }
+
+    private static func speakerValue(_ speaker: Speaker) -> String {
+        switch speaker {
+        case .you: return "you"
+        case .kitten(let id): return "kitten:\(id)"
+        case .cat: return "cat"
+        case .someoneElse: return "agent"
+        }
+    }
+
+    private static func millis(_ date: Date) -> Double {
+        (date.timeIntervalSince1970 * 1000).rounded()
+    }
+}

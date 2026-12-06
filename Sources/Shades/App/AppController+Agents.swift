@@ -38,6 +38,7 @@ extension AppController {
         }
         threadListArrived = true
         if inbox.clearMovedStopped(in: threads) { keepInbox() }
+        applyPendingPhoneHubReads(in: threads)
         pruneStoppedChildrenNotices(with: threads)
         updateClaudeLimit(from: threads)
         refreshClaudeUsageIfNeeded()
@@ -60,6 +61,10 @@ extension AppController {
         stage.showStatus(watch.summary, needsYou: watch.needsYouCount > 0)
         if stage.isKittensVisible { stage.showKittens(kittenStatuses) }
         channels.threadsChanged(threads)
+        if phoneHub != nil, phoneHubRepositories.isEmpty, !threads.isEmpty {
+            refreshPhoneHubRepositories()
+        }
+        phoneHub?.scheduleSnapshotSync()
         updateVocabulary(threads)
 
         for event in events {

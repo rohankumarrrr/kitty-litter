@@ -20,6 +20,15 @@ final class PhonePushes {
         WebPush.string(signing.publicKey.x963Representation)
     }
 
+    var privateKey: String {
+        WebPush.string(signing.rawRepresentation)
+    }
+
+    var savedSubscriptions: [WebPush.Subscription] {
+        subscriptions
+    }
+
+    @discardableResult
     func subscribe(_ subscription: WebPush.Subscription) -> Bool {
         guard subscription.isValid else { return false }
         guard subscriptions.last != subscription else { return true }

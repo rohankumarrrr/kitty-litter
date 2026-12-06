@@ -66,6 +66,7 @@ enum PageRows {
         .issue small { display: block; color: var(--secondary); font-size: calc(13em / 17); margin-left: 16px;
           white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
         .issue small.stalled { color: var(--warning); }
+        .issue small.offline { color: var(--error-text); }
         .note { color: var(--secondary); text-align: center; font-size: calc(15em / 17); margin: 28px 16px; }
         .settings-card { margin: 0 calc(env(safe-area-inset-right, 0px) + var(--gutter)) 24px calc(env(safe-area-inset-left, 0px) + var(--gutter));
           background: var(--raised); border: 1px solid var(--border); border-radius: var(--corner-tight); overflow: hidden; }
@@ -80,11 +81,13 @@ enum PageRows {
           background: var(--page); box-shadow: inset 0 0 0 1px var(--border); color: var(--secondary); }
         .routine .well .symbol { width: 16px; height: 16px; }
         .routine.warning .well { background: var(--warning-surface); color: var(--warning); }
+        .routine.offline .well { background: var(--error-surface); color: var(--error-text); box-shadow: inset 0 0 0 1px var(--error-edge); }
         .routine.running .well { color: var(--lilac); }
         .routine .stack { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
         .routine .name { color: var(--white); font-size: calc(15em / 17); line-height: calc(20 / 15); font-weight: 500; overflow-wrap: anywhere; }
         .routine small { display: block; color: var(--secondary); font-size: calc(13em / 17); line-height: calc(18 / 13); font-variant-numeric: tabular-nums; }
         .routine.warning small { color: var(--warning); }
+        .routine.offline small { color: var(--error-text); }
         .routine.running small { color: var(--lilac); }
         .routine .chevron { width: 14px; height: 14px; color: var(--secondary); flex: none; }
         .settings-card .note { min-height: 56px; margin: 0; padding: 10px 12px; display: flex; align-items: center; text-align: left; font-size: calc(14em / 17); }
@@ -278,14 +281,14 @@ enum PageRows {
             }
             case 'routine': {
               const state = item.text || 'scheduled';
-              const cls = 'routine' + (state === 'warning' ? ' warning' : state === 'running' ? ' running' : '');
+              const cls = 'routine' + (state === 'offline' ? ' offline' : state === 'warning' ? ' warning' : state === 'running' ? ' running' : '');
               const node = item.open ? el('button', cls) : el('div', cls);
               if (item.open) {
                 node.type = 'button';
                 node.onclick = () => go(item.open, 'push');
               }
               const well = el('span', 'well');
-              const glyph = state === 'running' ? 'routines' : state === 'warning' ? 'warning' : state === 'paused' ? 'pause' : 'clock';
+              const glyph = state === 'running' ? 'routines' : state === 'warning' ? 'warning' : (state === 'paused' || state === 'offline') ? 'pause' : 'clock';
               well.append(icon(glyph));
               const stack = el('span', 'stack');
               stack.append(el('span', 'name', item.title));
@@ -366,7 +369,7 @@ enum PageRows {
               const line = el('span', 'line');
               line.append(dot(item.dot), el('span', null, item.title));
               node.append(line);
-              if (item.text) node.append(el('small', item.stalled ? 'stalled' : null, item.text));
+              if (item.text) node.append(el('small', item.dot === 'offline' ? 'offline' : item.stalled ? 'stalled' : null, item.text));
               node.append(el('small', null, item.detail));
               node.onclick = () => { if (item.open) go(item.open, 'push'); else if (item.t3) openInT3(item.t3); };
               if (!item.stop && !item.carryOn) return node;

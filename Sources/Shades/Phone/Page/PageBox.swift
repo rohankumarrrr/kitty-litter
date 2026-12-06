@@ -16,9 +16,13 @@ enum PageBox {
         .composer { display: grid; gap: 4px; padding: 8px; border-radius: 24px; background: var(--raised); border: 1px solid var(--border);
           transition: border-color var(--time-press) var(--ease), box-shadow var(--time-press) var(--ease); }
         .composer:focus-within { border-color: var(--violet); }
+        #box.paused .composer { border-color: var(--error-edge); }
         #words { width: 100%; min-width: 0; min-height: 40px; max-height: 144px; padding: 6px 8px 4px; border: 0; outline: none; background: none; resize: none;
           font: inherit; font-size: max(16px, 1em); line-height: calc(24 / 17); color: var(--white); caret-color: var(--lilac); field-sizing: content; }
         #words::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        #box.paused #words:disabled { color: var(--error-text); opacity: 1; }
+        #box.paused #words:disabled::placeholder { color: var(--error-text); }
+        #box.paused #attach:disabled, #box.paused #mic:disabled { opacity: .4; }
         .composer .tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
         .tools-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
         .round { position: relative; display: grid; place-items: center; width: 32px; height: 32px; min-width: 0; min-height: 0; border-radius: 50%; flex: none; }
@@ -412,8 +416,13 @@ enum PageBox {
         }
 
         function sendable() {
-          const ready = Boolean(view && view.box && view.box.ready);
+          const hasBox = Boolean(view && view.box);
+          const ready = Boolean(hasBox && view.box.ready);
+          const paused = hasBox && !ready;
           const stopping = isStopMode();
+          if ($('box').classList) $('box').classList.toggle('paused', paused);
+          $('words').disabled = paused;
+          if ($('attach')) $('attach').disabled = !ready || uploading;
           const send = $('send');
           if (send.classList) send.classList.toggle('stopping', stopping);
           if (send.setAttribute) send.setAttribute('aria-label', stopping ? words.stop : words.send);

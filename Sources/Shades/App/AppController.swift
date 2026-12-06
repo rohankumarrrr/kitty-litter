@@ -42,6 +42,8 @@ final class AppController {
     let withdrawNotifications: ([String]) -> Void
     let clearNotifications: () -> Void
     let phoneKeys: PhoneKeyStoring
+    let phoneHubTokens: PhoneHubTokenStoring
+    let phoneHubAllowsLoopbackHTTP: Bool
     let servePhone: (UInt16) async throws -> String
     let stopServingPhone: () async -> Void
     let sendPush: (URLRequest) async -> Int?
@@ -194,7 +196,17 @@ final class AppController {
     }
     var phonePushDelay: TimeInterval = PhonePushHold.defaultDelay
     var phonePushTask: Task<Void, Never>?
+    struct PendingHubRead {
+        var readAt: Date
+        var queuedAt: Date
+    }
+
     var phone: PhoneLink?
+    var phoneHub: PhoneHubClient?
+    var phoneHubStatus: PhoneHubClient.Status?
+    var phoneHubRepositories: [String: String] = [:]
+    var phoneHubRepoTask: Task<Void, Never>?
+    var pendingPhoneHubReadAt: [String: PendingHubRead] = [:]
     var phoneAddress: String?
     var phoneListening: UInt16?
     var phoneTask: Task<Void, Never>?
@@ -301,6 +313,8 @@ final class AppController {
         withdrawNotifications = dependencies.withdrawNotifications
         clearNotifications = dependencies.clearNotifications
         phoneKeys = dependencies.phoneKeys
+        phoneHubTokens = dependencies.phoneHubTokens
+        phoneHubAllowsLoopbackHTTP = dependencies.phoneHubAllowsLoopbackHTTP
         servePhone = dependencies.servePhone
         stopServingPhone = dependencies.stopServingPhone
         sendPush = dependencies.sendPush
@@ -568,8 +582,10 @@ final class AppController {
         if textChanged {
             stage.showText(size: updated.textSize, font: updated.messagesFont)
             phone?.textSize = updated.textSize
+            phoneHub?.syncAssetsNow()
         }
         if openChanged { renderBubble() }
+        if !phoneChanged { phoneHub?.scheduleSnapshotSync() }
         stage.settingsChanged(settingsForm)
     }
 }

@@ -7,6 +7,7 @@ import ShadesVoice
 MainActor.assumeIsolated {
     Launch.began = .now()
     if let server = DevFlags.serverWords { DevFlags.saveServer(server) }
+    if let phoneHub = DevFlags.phoneHubWords { DevFlags.savePhoneHub(phoneHub) }
     if let word = DevFlags.serverScreenWord { DevFlags.saveServerScreen(word) }
     if let words = DevFlags.syncCommandWords { DevFlags.saveSyncCommand(words) }
     if let words = DevFlags.privateFolderWords { DevFlags.savePrivateFolders(words) }
@@ -104,6 +105,7 @@ MainActor.assumeIsolated {
                 withdrawNotifications: { notifications?.withdraw($0) },
                 clearNotifications: { notifications?.clear() },
                 phoneKeys: keepsToItself ? MemoryPhoneKeys() : KeychainPhoneKeys(),
+                phoneHubTokens: keepsToItself ? MemoryPhoneHubTokens() : KeychainPhoneHubTokens(service: DevFlags.phoneHubService()),
                 servePhone: { port in
                     guard let tailscale else { throw TailscaleServe.Problem(errorDescription: "Only the installed copy of me goes on your tailnet.") }
                     return try await tailscale.serve(to: port)
@@ -128,6 +130,8 @@ MainActor.assumeIsolated {
         }
         macPresence.onLeave = { [weak real] in real?.macLeft() }
         macPresence.onWake = { [weak real] in real?.macWoke() }
+        macPresence.onSystemSleep = { [weak real] in real?.macWillSleep() }
+        macPresence.onSystemWake = { [weak real] in real?.macDidWake() }
         stage.channelsReadPriorities = { Priorities.read(for: $0) }
         if !keepsToItself { stage.channelsDraftStore = DraftStore.live() }
         real.readPriorities = { Priorities.read(for: $0) }

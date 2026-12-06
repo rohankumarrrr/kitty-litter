@@ -102,8 +102,32 @@ Expose the loopback hub privately over HTTPS on your tailnet (for example `https
 tailscale serve --bg --https=4798 http://127.0.0.1:4798
 ```
 
+## Connecting your Mac (`Shades.app`)
+
+Point your Mac's copy of The Kitty Litter at the hub's HTTPS URL and bridge token file (or pipe the token on stdin):
+
+```bash
+shades --phone-hub https://box.example.ts.net:4798 /path/to/bridge-token
+# or:
+shades --phone-hub https://box.example.ts.net:4798 --token-file /path/to/bridge-token
+# or via stdin:
+shades --phone-hub https://box.example.ts.net:4798 < /path/to/bridge-token
+# to turn it off again:
+shades --phone-hub off
+```
+
+`--phone-hub` saves only the HTTPS `phoneHub` address in `settings.json` (which the running app never overwrites) and stores the bridge token in the login Keychain under `dev.shades.phone-hub` (`.trial` for non-installed builds). It rejects non-HTTPS URLs and never stores the token in `settings.json`.
+
+When `phone` and `phoneHub` are both configured:
+
+- `Shades.app` connects outbound over `wss://<hub>/bridge` with `Authorization: Bearer <bridge-token>`, refusing HTTP redirects, reconnecting with exponential backoff (0.5 s to 30 s), and keeping a 10 s / 25 s heartbeat.
+- On connect and state changes it syncs static mobile assets (`assets_sync`), paired phone key hashes and Web Push VAPID keys/subscriptions (`auth_sync`), and a debounced privacy-filtered snapshot (`snapshot_sync`) that excludes `PhonePlace.staysOnMac` desktop talks, redacts `privateFolders` transcripts, strips `<screen>` blocks and `captures/` paths, and omits checklist step words.
+- On macOS `willSleepNotification` it sends `mac_sleeping` immediately so open phones switch to Standby-Live (`Paused · Mac asleep`) in under a second; on `didWakeNotification` it sends `mac_awake` (or reconnects immediately) and applies any queued `reconcile` actions before returning `reconcile_ack`.
+- The pairing card displays the hub's permanent HTTPS address while local `TailscaleServe` continues as fallback, and `health.json` reports an advice-only `phone hub` finding that never makes `ok` false.
+
 ## Testing
 
 ```bash
 node --test hub/test/*.test.mjs
+swift test --filter PhoneHubTests
 ```
