@@ -193,12 +193,12 @@ extension ChannelPane {
             }
         }
         lastScrollOffset = current
-        if attachedRange.isEmpty || abs(current - lastAttachedOffset) >= 200 {
+        if attachedRange.isEmpty || abs(current - lastAttachedOffset) >= 320 {
             attach()
         }
         pageIfNeeded()
-        if let book { fadeSeenNewLine(in: book) }
-        showJump()
+        if newLine != nil, let book { fadeSeenNewLine(in: book) }
+        if newLine != nil || jump != nil { showJump() }
         updateScrollToBottom()
         updateTranscriptRail()
     }
@@ -402,9 +402,15 @@ extension ChannelPane {
 
     var inSight: [(view: ChannelRowView, above: CGFloat)] {
         let seen = scroll.contentView.bounds
-        return frames.indices.reversed()
-            .filter { frames[$0].maxY > seen.minY && frames[$0].minY < seen.maxY && !(views[$0] is OlderRowView) }
-            .map { (views[$0], seen.minY - frames[$0].minY) }
+        let count = min(views.count, frames.count)
+        let range = visibleRowRange(in: seen, count: count)
+        var result: [(view: ChannelRowView, above: CGFloat)] = []
+        result.reserveCapacity(range.count)
+        for index in range.reversed() {
+            guard !(views[index] is OlderRowView) else { continue }
+            result.append((views[index], seen.minY - frames[index].minY))
+        }
+        return result
     }
 
     func keep(_ anchors: [(view: ChannelRowView, above: CGFloat)]) {

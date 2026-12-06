@@ -238,23 +238,62 @@ extension JumpItem {
         return places + threads(in: book)
     }
 
-    private static func filter(_ items: [JumpItem], by query: String, limit: Int) -> [JumpItem] {
-        let words = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
-        guard !words.isEmpty else { return Array(items.prefix(limit)) }
-        let typed = query.trimmingCharacters(in: .whitespaces).lowercased()
-        let found = items.enumerated().compactMap { index, item -> (rank: Int, index: Int, item: JumpItem)? in
+    struct Indexed {
+        let item: JumpItem
+        let titleLower: String
+        let bareLower: String
+        let searchLower: String
+        let titleWords: [Substring]
+
+        init(_ item: JumpItem) {
+            self.item = item
             let title = item.title.lowercased()
-            let named = title + " " + (item.detail?.lowercased() ?? "")
-            guard words.allSatisfy(named.contains) else { return nil }
-            let bare = title.hasPrefix("#") ? String(title.dropFirst()) : title
-            let rank = bare.hasPrefix(typed) || title.hasPrefix(typed) ? 0 : title.split(separator: " ").contains { $0.hasPrefix(words[0]) } ? 1 : 2
-            return (rank, index, item)
+            self.titleLower = title
+            self.bareLower = title.hasPrefix("#") ? String(title.dropFirst()) : title
+            if let detail = item.detail, !detail.isEmpty {
+                self.searchLower = title + " " + detail.lowercased()
+            } else {
+                self.searchLower = title
+            }
+            self.titleWords = title.split(separator: " ")
         }
-        return found.sorted { ($0.rank, $0.index) < ($1.rank, $1.index) }.prefix(limit).map(\.item)
+    }
+
+    private static func filter(_ items: [Indexed], by query: String, limit: Int) -> [JumpItem] {
+        let words = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !words.isEmpty else { return Array(items.prefix(limit).map(\.item)) }
+        let typed = query.trimmingCharacters(in: .whitespaces).lowercased()
+        var rank0: [JumpItem] = []
+        var rank1: [JumpItem] = []
+        var rank2: [JumpItem] = []
+        rank0.reserveCapacity(limit)
+        let firstWord = words[0]
+        for entry in items {
+            var matched = true
+            for word in words {
+                if !entry.searchLower.contains(word) {
+                    matched = false
+                    break
+                }
+            }
+            guard matched else { continue }
+            if entry.bareLower.hasPrefix(typed) || entry.titleLower.hasPrefix(typed) {
+                rank0.append(entry.item)
+                if rank0.count >= limit { return rank0 }
+            } else if rank0.count + rank1.count < limit, entry.titleWords.contains(where: { $0.hasPrefix(firstWord) }) {
+                rank1.append(entry.item)
+            } else if rank0.count + rank1.count + rank2.count < limit {
+                rank2.append(entry.item)
+            }
+        }
+        var result = rank0
+        if result.count < limit { result.append(contentsOf: rank1.prefix(limit - result.count)) }
+        if result.count < limit { result.append(contentsOf: rank2.prefix(limit - result.count)) }
+        return result
     }
 
     static func matching(_ query: String, in book: ChannelBook) -> [JumpItem] {
-        filter(all(in: book), by: query, limit: limit)
+        filter(all(in: book).map(Indexed.init), by: query, limit: limit)
     }
 
     static func grouped(
@@ -262,14 +301,14 @@ extension JumpItem {
         in book: ChannelBook,
         now: Date = Date(),
         reading plainWords: PlainWords = PlainWords(),
-        places preparedPlaces: [JumpItem]? = nil,
-        kittens preparedKittens: [JumpItem]? = nil,
-        threads preparedThreads: [JumpItem]? = nil
+        places preparedPlaces: [Indexed]? = nil,
+        kittens preparedKittens: [Indexed]? = nil,
+        threads preparedThreads: [Indexed]? = nil
     ) -> (items: [JumpItem], hasMoreMessages: Bool) {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matchedPlaces = filter(preparedPlaces ?? places(in: book), by: trimmed, limit: 6)
-        let matchedKittens = filter(preparedKittens ?? kittens(in: book), by: trimmed, limit: trimmed.isEmpty ? 20 : limit)
-        let matchedThreads = filter(preparedThreads ?? threads(in: book), by: trimmed, limit: trimmed.isEmpty ? defaultThreadLimit : limit)
+        let matchedPlaces = filter(preparedPlaces ?? places(in: book).map(Indexed.init), by: trimmed, limit: 6)
+        let matchedKittens = filter(preparedKittens ?? kittens(in: book).map(Indexed.init), by: trimmed, limit: trimmed.isEmpty ? 20 : limit)
+        let matchedThreads = filter(preparedThreads ?? threads(in: book).map(Indexed.init), by: trimmed, limit: trimmed.isEmpty ? defaultThreadLimit : limit)
         var result = matchedPlaces + matchedKittens + matchedThreads
         var hasMore = false
         if trimmed.count >= 2 {
@@ -316,11 +355,14 @@ private final class CommandMenuListView: QuietView {
     private(set) var rows: [RowLayout] = []
     private(set) var headers: [HeaderLayout] = []
     private var lastPointerLocation: NSPoint?
+    private var pointerTracking: NSTrackingArea?
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
+        guard pointerTracking == nil else { return }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        pointerTracking = area
     }
 
     func rebuild(width: CGFloat) -> CGFloat {
@@ -505,10 +547,18 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
     private(set) var items: [JumpItem] = []
     private(set) var highlighted = 0
     private(set) var hasMore = false
+    private struct StaticListsStamp: Equatable {
+        var threadCount: Int
+        var latestAt: Date?
+        var kittenIDs: [String]
+        var newestTitle: String?
+    }
+
     private var book: ChannelBook?
-    private var cachedPlaces: [JumpItem] = []
-    private var cachedKittens: [JumpItem] = []
-    private var cachedThreads: [JumpItem] = []
+    private var staticListsStamp: StaticListsStamp?
+    private var cachedPlaces: [JumpItem.Indexed] = []
+    private var cachedKittens: [JumpItem.Indexed] = []
+    private var cachedThreads: [JumpItem.Indexed] = []
     private var asking: Timer?
     var plainWords = PlainWords()
     private var listHeight: CGFloat = Opal.Space.section
@@ -592,9 +642,28 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
     }
 
     private func cacheStaticLists(for book: ChannelBook) {
-        cachedPlaces = JumpItem.places(in: book)
-        cachedKittens = JumpItem.kittens(in: book)
-        cachedThreads = JumpItem.threads(in: book)
+        var latestAt: Date?
+        var newestTitle: String?
+        var activeCount = 0
+        for thread in book.threads.values where !thread.isStarting {
+            activeCount += 1
+            let at = thread.latest.at
+            if latestAt == nil || at > latestAt! {
+                latestAt = at
+                newestTitle = thread.title
+            }
+        }
+        let stamp = StaticListsStamp(
+            threadCount: activeCount,
+            latestAt: latestAt,
+            kittenIDs: book.statuses.filter { !$0.kitten.planned }.map(\.kitten.id),
+            newestTitle: newestTitle
+        )
+        guard stamp != staticListsStamp else { return }
+        staticListsStamp = stamp
+        cachedPlaces = JumpItem.places(in: book).map(JumpItem.Indexed.init)
+        cachedKittens = JumpItem.kittens(in: book).map(JumpItem.Indexed.init)
+        cachedThreads = JumpItem.threads(in: book).map(JumpItem.Indexed.init)
     }
 
     private func refilter() {
@@ -862,12 +931,12 @@ extension ChannelsView {
                 dismissAccountMenu()
             } else if isSheetOpen {
                 setSheetOpen(false)
-            } else if !jumpBox.isHidden {
+            } else if isJumpBoxOpen {
                 closeJump()
-            } else if !cheatsheet.isHidden {
-                cheatsheet.isHidden = true
-            } else if !backlogSheet.isHidden {
-                backlogSheet.isHidden = true
+            } else if isCheatsheetOpen {
+                hideCheatsheet()
+            } else if isBacklogSheetOpen {
+                hideBacklogSheet()
             } else if isSettingsOpen {
                 closeSettings()
             } else if selection.thread != nil {
@@ -886,20 +955,20 @@ extension ChannelsView {
             toggleSidebar()
             return true
         case .compose:
-            if !threadPane.isHidden, threadPane.composer.target != nil {
-                threadPane.focusComposer()
+            if let p = loadedThreadPane, !p.isHidden, p.composer.target != nil {
+                p.focusComposer()
                 return true
             }
-            if !shadesPage.isHidden, shadesPage.composer.target != nil {
-                shadesPage.focusComposer()
+            if let p = loadedShadesPage, !p.isHidden, p.composer.target != nil {
+                p.focusComposer()
                 return true
             }
-            if !kittenPage.isHidden, kittenPage.composer.target != nil {
-                kittenPage.focusComposer()
+            if let p = loadedKittenPage, !p.isHidden, p.composer.target != nil {
+                p.focusComposer()
                 return true
             }
-            if !pane.isHidden, pane.composer.target != nil {
-                pane.focusComposer()
+            if let p = loadedPane, !p.isHidden, p.composer.target != nil {
+                p.focusComposer()
                 return true
             }
             return false
@@ -908,12 +977,13 @@ extension ChannelsView {
             return true
         case .cheatsheet:
             closeJump()
-            backlogSheet.isHidden = true
-            if cheatsheet.isHidden {
-                cheatsheet.frame = bounds
-                Motion.show(cheatsheet, .appearing)
+            hideBacklogSheet()
+            let sheet = cheatsheet
+            if sheet.isHidden {
+                sheet.frame = bounds
+                Motion.show(sheet, .appearing)
             } else {
-                Motion.hide(cheatsheet, .appearing)
+                Motion.hide(sheet, .appearing)
             }
             return true
         case .settings:
@@ -933,7 +1003,7 @@ extension ChannelsView {
         case .threads:
             return book.yours.map(\.id)
         case .activity:
-            return ChannelRows.activityThreads(in: book, answered: pane.parts.answers.mapValues(\.count))
+            return ChannelRows.activityThreads(in: book, answered: sharedPartAnswerCounts)
         }
     }
 
@@ -984,7 +1054,7 @@ extension ChannelsView {
     }
 
     private func toggleBox(_ mode: JumpBoxView.Mode, _ book: ChannelBook) {
-        if jumpBox.isHidden {
+        if !isJumpBoxOpen {
             openJump(book, mode: mode)
         } else {
             closeJump()
@@ -995,20 +1065,22 @@ extension ChannelsView {
         if isSheetOpen { setSheetOpen(false) }
         dismissAccountMenu()
         dismissAnswerDialog()
-        cheatsheet.isHidden = true
-        backlogSheet.isHidden = true
-        jumpBox.frame = bounds
-        jumpBox.field.stringValue = ""
-        jumpBox.show(book, mode: mode)
-        jumpBox.isHidden = false
-        jumpBox.layoutSubtreeIfNeeded()
-        window?.makeFirstResponder(jumpBox.field)
+        hideCheatsheet()
+        hideBacklogSheet()
+        let box = jumpBox
+        box.frame = bounds
+        box.field.stringValue = ""
+        box.show(book, mode: mode)
+        box.isHidden = false
+        box.layoutSubtreeIfNeeded()
+        window?.makeFirstResponder(box.field)
     }
 
     func closeJump() {
-        guard !jumpBox.isHidden else { return }
-        jumpBox.isHidden = true
-        if let responder = window?.firstResponder as? NSView, responder.isDescendant(of: jumpBox) { window?.makeFirstResponder(nil) }
+        guard isJumpBoxOpen else { return }
+        let box = jumpBox
+        box.isHidden = true
+        if let responder = window?.firstResponder as? NSView, responder.isDescendant(of: box) { window?.makeFirstResponder(nil) }
     }
 
     func jumped(to item: JumpItem) {
@@ -1040,7 +1112,7 @@ extension ChannelsView {
     func hideOverlays() {
         dismissAnswerDialog()
         closeJump()
-        cheatsheet.isHidden = true
-        backlogSheet.isHidden = true
+        hideCheatsheet()
+        hideBacklogSheet()
     }
 }

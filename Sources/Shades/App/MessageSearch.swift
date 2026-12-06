@@ -90,9 +90,18 @@ final class PlainWords: @unchecked Sendable {
             let said = self.said(in: book, stamp: stamp)
             guard self.isCurrent(generation) else { return }
             self.keep(only: Set(said.map(\.0.id)))
+            var batch: [(String, Words)] = []
+            batch.reserveCapacity(64)
             for (message, _) in said where !Task.isCancelled && self.isCurrent(generation) {
                 guard let text = message.text, self.known(message.id, text) == nil else { continue }
-                self.store(message.id, Words(text))
+                batch.append((message.id, Words(text)))
+                if batch.count >= 64 {
+                    self.storeBatch(batch)
+                    batch.removeAll(keepingCapacity: true)
+                }
+            }
+            if !batch.isEmpty, !Task.isCancelled, self.isCurrent(generation) {
+                self.storeBatch(batch)
             }
             if !Task.isCancelled {
                 self.lock.withLock {
@@ -138,6 +147,15 @@ final class PlainWords: @unchecked Sendable {
         lock.withLock {
             _reads += 1
             kept[id] = words
+        }
+    }
+
+    private func storeBatch(_ items: [(String, Words)]) {
+        lock.withLock {
+            _reads += items.count
+            for (id, words) in items {
+                kept[id] = words
+            }
         }
     }
 

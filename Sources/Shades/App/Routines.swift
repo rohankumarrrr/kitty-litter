@@ -72,7 +72,24 @@ enum RoutineBoard {
     }
 
     static func entries(forKitten id: String, in book: ChannelBook, now: Date) -> [RoutineEntry] {
-        groups(in: book, now: now).first { $0.kitten?.id == id }?.entries ?? []
+        guard !book.schedules.isEmpty else { return [] }
+        let kittens = book.statuses.map(\.kitten)
+        guard kittens.contains(where: { $0.id == id }) else { return [] }
+        let owners = KittenBoard.Owners(kittens)
+        var items: [RoutineEntry] = []
+        for task in book.schedules {
+            let thread = task.threadID.flatMap { book.listed[$0] }
+            guard let owner = owner(of: task, thread: thread, owners: owners), owner.id == id else { continue }
+            let home: ChannelID? = if let threadID = task.threadID {
+                book.home(ofThread: threadID) ?? .of(owner)
+            } else {
+                nil
+            }
+            let (state, line) = deriveStatus(for: task, thread: thread, now: now)
+            let entryID = "\(task.machine.rawValue):\(task.id.isEmpty ? task.title : task.id)"
+            items.append(RoutineEntry(id: entryID, task: task, owner: owner, home: home, state: state, statusLine: line))
+        }
+        return sorted(items)
     }
 
     static func forPhone(in book: ChannelBook, now: Date) -> [RoutineGroup] {

@@ -153,7 +153,7 @@ final class PageFlatRow: SettingsControl {
         var anyUnread: Bool = false
     }
 
-    let content: Content
+    private(set) var content: Content
     private(set) var isPressed = false { didSet { if isPressed != oldValue { needsDisplay = true } } }
     var drawsQuickly = false { didSet { if drawsQuickly != oldValue { needsDisplay = true } } }
     var onOpen: (() -> Void)?
@@ -174,6 +174,17 @@ final class PageFlatRow: SettingsControl {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    func update(content next: Content) {
+        guard next != content else { return }
+        if next.preview != content.preview {
+            cachedPreview = nil
+            cachedPreviewWords = nil
+        }
+        content = next
+        updateAccessibility()
+        needsDisplay = true
+    }
 
     private func updateAccessibility() {
         var parts = [content.title]
@@ -285,21 +296,53 @@ final class PageFlatRow: SettingsControl {
         return menu
     }
 
-    private var cachedPreview: (width: CGFloat, textSize: TextSize, height: CGFloat)?
+    private struct PreviewMeasureKey: Hashable {
+        var text: String
+        var width: Int
+        var textSize: TextSize
+        var fontFamily: String?
+    }
+
+    private static var sharedPreviewHeights: [PreviewMeasureKey: CGFloat] = [:]
+    private static let sharedPreviewHeightLimit = 1024
+
+    private var cachedPreview: (width: CGFloat, textSize: TextSize, fontFamily: String?, height: CGFloat)?
+    private var cachedPreviewWords: (textSize: TextSize, fontFamily: String?, words: NSAttributedString)?
+
+    private func previewWords(for text: String) -> NSAttributedString {
+        let size = MessagesInk.textSize
+        let font = MessagesInk.fontFamily
+        if let cached = cachedPreviewWords, cached.textSize == size, cached.fontFamily == font {
+            return cached.words
+        }
+        let words = TypeRole.body.words(text, MessagesInk.soft)
+        cachedPreviewWords = (size, font, words)
+        return words
+    }
 
     private func previewHeight(for text: String, width: CGFloat) -> CGFloat {
         guard width > 0 else { return 0 }
         let size = MessagesInk.textSize
-        if let cached = cachedPreview, abs(cached.width - width) < 0.5, cached.textSize == size {
+        let font = MessagesInk.fontFamily
+        if let cached = cachedPreview, abs(cached.width - width) < 0.5, cached.textSize == size, cached.fontFamily == font {
             return cached.height
         }
-        let attributed = TypeRole.body.words(text, MessagesInk.soft)
+        let key = PreviewMeasureKey(text: text, width: Int(width.rounded()), textSize: size, fontFamily: font)
+        if let shared = Self.sharedPreviewHeights[key] {
+            cachedPreview = (width, size, font, shared)
+            return shared
+        }
+        let attributed = previewWords(for: text)
         let measured = ceil(attributed.boundingRect(
             with: NSSize(width: width, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading]
         ).height)
         let height = min(measured, ceil(TypeRole.body.line * Self.maxPreviewLines))
-        cachedPreview = (width, size, height)
+        if Self.sharedPreviewHeights.count >= Self.sharedPreviewHeightLimit {
+            Self.sharedPreviewHeights.removeAll(keepingCapacity: true)
+        }
+        Self.sharedPreviewHeights[key] = height
+        cachedPreview = (width, size, font, height)
         return height
     }
 
@@ -427,7 +470,7 @@ final class PageFlatRow: SettingsControl {
             if drawsQuickly {
                 TypeRole.body.words(preview, MessagesInk.soft, cut: .byTruncatingTail).draw(in: previewRect)
             } else {
-                TypeRole.body.words(preview, MessagesInk.soft).draw(
+                previewWords(for: preview).draw(
                     with: previewRect,
                     options: [.usesLineFragmentOrigin, .usesFontLeading, .truncatesLastVisibleLine]
                 )

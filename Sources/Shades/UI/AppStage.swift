@@ -14,19 +14,158 @@ final class AppStage: CatStage {
 
     let cat: CatController
     let hotkeys: Hotkeys
-    let bubble = BubbleController()
-    let input = InputPanel()
-    let pill = SayPill()
-    let kittens = KittenPanel()
-    let channels = ChannelsWindow(defaults: NeverInFront.isKept ? nil : .standard)
-    let settingsPanel = SettingsPanel()
+    private var _bubble: BubbleController?
+    private var _input: InputPanel?
+    private var _pill: SayPill?
+    private var _kittens: KittenPanel?
+    private var _channels: ChannelsWindow?
+    private var _settingsPanel: SettingsPanel?
+    private var _pairing: PairingPanel?
     let recentFiles = RecentFiles()
-    let pairing = PairingPanel()
     let menuBar = MenuBar()
+
+    var channelsReadPriorities: ([Kitten]) -> Priorities = { _ in Priorities() } {
+        didSet { _channels?.view.readPriorities = channelsReadPriorities }
+    }
+    var channelsDraftStore: DraftStore? {
+        didSet { _channels?.view.draftStore = channelsDraftStore }
+    }
+    private var pendingMicTip = ""
+    private var pendingUsageLine: String?
+
+    var bubble: BubbleController {
+        if let existing = _bubble { return existing }
+        let created = BubbleController()
+        created.anchor = { [weak self] in
+            guard let self else { return (.zero, .zero) }
+            let frame = self._input?.isVisible == true ? self.input.frame
+                : self._kittens?.isVisible == true ? self.kittens.frame
+                : self.cat.destinationFrame
+            return (frame, self.cat.visibleFrame)
+        }
+        created.onDismiss = { [weak self] byClick in self?.controller?.bubbleDismissed(byClick: byClick) }
+        created.onEscape = { [weak self] in self?.handleEscape(from: .local) }
+        created.onVisibilityChange = { [weak self] in self?.updateEscape() }
+        created.view.onAction = { [weak self] action in self?.controller?.bubbleAction(action) }
+        created.view.opensInMessages = { [weak self] in self?.controller?.opensInMessages($0) == true }
+        created.view.kittenColor = { [weak self] in self?.controller?.kittenColor(ofThread: $0) }
+        _bubble = created
+        return created
+    }
+
+    var input: InputPanel {
+        if let existing = _input { return existing }
+        let created = InputPanel()
+        created.anchor = { [weak self] in
+            guard let self else { return (.zero, .zero) }
+            return (self.cat.destinationFrame, self.cat.visibleFrame)
+        }
+        created.onLayout = { [weak self] in
+            guard let self else { return }
+            self._bubble?.reposition()
+            self._pill?.follow(self.pillAnchor, in: self.cat.visibleFrame)
+            self.updateEscape()
+        }
+        created.onMic = { [weak self] in self?.controller?.micPressed(in: .ask) }
+        created.onEscape = { [weak self] in self?.handleEscape(from: .local) }
+        if !pendingMicTip.isEmpty { created.mic.toolTip = pendingMicTip }
+        _input = created
+        return created
+    }
+
+    var pill: SayPill {
+        if let existing = _pill { return existing }
+        let created = SayPill()
+        _pill = created
+        return created
+    }
+
+    var kittens: KittenPanel {
+        if let existing = _kittens { return existing }
+        let created = KittenPanel()
+        created.anchor = { [weak self] in
+            guard let self else { return (.zero, .zero) }
+            return (self.cat.destinationFrame, self.cat.visibleFrame)
+        }
+        created.onOpen = { [weak self] status in self?.controller?.kittenPressed(status) }
+        created.onChange = { [weak self] in
+            self?._bubble?.reposition()
+            self?.updateEscape()
+        }
+        _kittens = created
+        return created
+    }
+
+    var settingsPanel: SettingsPanel {
+        if let existing = _settingsPanel { return existing }
+        let created = SettingsPanel()
+        created.onChange = { [weak self] in self?.controller?.settingsEdited($0) }
+        created.onDoNotDisturb = { [weak self] in self?.controller?.doNotDisturbPressed() }
+        created.onNotifications = { [weak self] channel, picked in self?.controller?.setNotifications(picked, for: channel) }
+        created.onPairPhone = { [weak self] in self?.controller?.pairPhone() }
+        _settingsPanel = created
+        return created
+    }
+
+    var pairing: PairingPanel {
+        if let existing = _pairing { return existing }
+        let created = PairingPanel()
+        created.onClose = { [weak self] in
+            self?.controller?.pairingClosed()
+            self?.updateEscape()
+        }
+        _pairing = created
+        return created
+    }
+
+    var channels: ChannelsWindow {
+        if let existing = _channels { return existing }
+        let created = ChannelsWindow(defaults: NeverInFront.isKept ? nil : .standard)
+        created.onClose = { [weak self] in self?.controller?.channelsClosed() }
+        created.onBecomeFront = { [weak self] in
+            guard let self, self.isChannelsSeen else { return }
+            self.controller?.macSaw(self.channels.view.selection, keepingUnread: self.channels.view.keptUnread)
+        }
+        created.view.readPriorities = channelsReadPriorities
+        if let channelsDraftStore { created.view.draftStore = channelsDraftStore }
+        if let plainWords = controller?.plainWords { created.view.plainWords = plainWords }
+        if !pendingMicTip.isEmpty { created.view.micTip = pendingMicTip }
+        if let pendingUsageLine { created.view.setUsageLine(pendingUsageLine, symbol: "gauge.with.needle", tone: .warning) }
+        created.view.onOpenThread = { [weak self] id in self?.controller?.openThread(id) }
+        created.view.onCopy = { [weak self] text in self?.copyToPasteboard(text) }
+        created.view.onOpenLink = { NSWorkspace.shared.open($0) }
+        created.view.onAction = { [weak self] action in self?.controller?.messagesAction(action) }
+        created.view.onSeen = { [weak self] selection in
+            guard let self, self.isChannelsSeen else { return }
+            self.controller?.macSaw(selection, keepingUnread: self.channels.view.keptUnread)
+        }
+        created.view.onShowOnPhone = { [weak self] id in self?.controller?.showOnPhonePressed(id) }
+        created.view.onAttach = { [weak self] composer, anchor in self?.showRecentFiles(for: composer, under: anchor) }
+        created.view.onMic = { [weak self] in self?.controller?.micPressed(in: .messages) }
+        created.view.onFinishDictation = { [weak self] in self?.controller?.finishDictationInMessages(send: false) }
+        created.view.onStopListening = { [weak self] in self?.controller?.cancelListening() }
+        created.view.onStopDictationAndSend = { [weak self] in self?.controller?.finishDictationInMessages(send: true) }
+        created.view.onCloseWindow = { [weak self] in self?._channels?.window.close() }
+        created.view.onUnhandledEscape = { [weak self] in self?.handleEscape(from: .local) ?? false }
+        created.view.onSettings = { [weak self] in self?.controller?.settingsPressed(overMessages: true) }
+        created.view.onConfigureSettings = { [weak self] settingsPage in
+            settingsPage.onChange = { [weak self] in self?.controller?.settingsEdited($0) }
+            settingsPage.onDoNotDisturb = { [weak self] in self?.controller?.doNotDisturbPressed() }
+            settingsPage.onNotifications = { [weak self] channel, picked in self?.controller?.setNotifications(picked, for: channel) }
+            settingsPage.onPairPhone = { [weak self] in self?.controller?.pairPhone() }
+            settingsPage.onLockdown = { [weak self] in self?.controller?.lockdownPicked($0) }
+            settingsPage.onLockdownOff = { [weak self] in self?.controller?.lockdownOff() }
+            settingsPage.onOpenPermission = { [weak self] in self?.openSettings($0) }
+            settingsPage.onCheckMyself = { [weak self] in self?.controller?.checkMyselfPressed() }
+        }
+        _channels = created
+        return created
+    }
+
     weak var controller: AppController? {
         didSet {
             if let plainWords = controller?.plainWords {
-                channels.view.jumpBox.plainWords = plainWords
+                _channels?.view.plainWords = plainWords
             }
         }
     }
@@ -39,37 +178,13 @@ final class AppStage: CatStage {
     init(cat: CatController, hotkeys: Hotkeys? = nil) {
         self.cat = cat
         self.hotkeys = hotkeys ?? .shared
-        bubble.anchor = { [weak self] in
-            guard let self else { return (.zero, .zero) }
-            let frame = self.input.isVisible ? self.input.frame
-                : self.kittens.isVisible ? self.kittens.frame
-                : self.cat.destinationFrame
-            return (frame, self.cat.visibleFrame)
-        }
-        bubble.onDismiss = { [weak self] byClick in self?.controller?.bubbleDismissed(byClick: byClick) }
-        bubble.onEscape = { [weak self] in self?.handleEscape(from: .local) }
-        bubble.onVisibilityChange = { [weak self] in self?.updateEscape() }
-        bubble.view.onAction = { [weak self] action in self?.controller?.bubbleAction(action) }
-        bubble.view.opensInMessages = { [weak self] in self?.controller?.opensInMessages($0) == true }
-        bubble.view.kittenColor = { [weak self] in self?.controller?.kittenColor(ofThread: $0) }
-
-        input.anchor = { [weak self] in
-            guard let self else { return (.zero, .zero) }
-            return (self.cat.destinationFrame, self.cat.visibleFrame)
-        }
-        input.onLayout = { [weak self] in
-            guard let self else { return }
-            self.bubble.reposition()
-            self.pill.follow(self.pillAnchor, in: self.cat.visibleFrame)
-            self.updateEscape()
-        }
 
         cat.onMove = { [weak self] in
             guard let self else { return }
-            self.pill.follow(self.pillAnchor, in: self.cat.visibleFrame)
-            self.input.reposition()
-            self.kittens.reposition()
-            self.bubble.reposition()
+            self._pill?.follow(self.pillAnchor, in: self.cat.visibleFrame)
+            self._input?.reposition()
+            self._kittens?.reposition()
+            self._bubble?.reposition()
         }
         cat.onClick = { [weak self] in self?.controller?.catClicked() }
         cat.onShiftClick = { [weak self] in self?.controller?.kittensPressed() }
@@ -91,40 +206,6 @@ final class AppStage: CatStage {
             self.menuBar.popUpMenu(at: point, in: self.cat.view)
         }
 
-        kittens.anchor = { [weak self] in
-            guard let self else { return (.zero, .zero) }
-            return (self.cat.destinationFrame, self.cat.visibleFrame)
-        }
-        kittens.onOpen = { [weak self] status in self?.controller?.kittenPressed(status) }
-        kittens.onChange = { [weak self] in
-            self?.bubble.reposition()
-            self?.updateEscape()
-        }
-
-        channels.onClose = { [weak self] in self?.controller?.channelsClosed() }
-        channels.onBecomeFront = { [weak self] in
-            guard let self, self.isChannelsSeen else { return }
-            self.controller?.macSaw(self.channels.view.selection, keepingUnread: self.channels.view.keptUnread)
-        }
-        channels.view.onOpenThread = { [weak self] id in self?.controller?.openThread(id) }
-        channels.view.onCopy = { [weak self] text in self?.copyToPasteboard(text) }
-        channels.view.onOpenLink = { NSWorkspace.shared.open($0) }
-        channels.view.onAction = { [weak self] action in self?.controller?.messagesAction(action) }
-        channels.view.onSeen = { [weak self] selection in
-            guard let self, self.isChannelsSeen else { return }
-            self.controller?.macSaw(selection, keepingUnread: self.channels.view.keptUnread)
-        }
-        channels.view.onShowOnPhone = { [weak self] id in self?.controller?.showOnPhonePressed(id) }
-        channels.view.onAttach = { [weak self] composer, anchor in self?.showRecentFiles(for: composer, under: anchor) }
-        channels.view.onMic = { [weak self] in self?.controller?.micPressed(in: .messages) }
-        channels.view.onFinishDictation = { [weak self] in self?.controller?.finishDictationInMessages(send: false) }
-        channels.view.onStopListening = { [weak self] in self?.controller?.cancelListening() }
-        channels.view.onStopDictationAndSend = { [weak self] in self?.controller?.finishDictationInMessages(send: true) }
-        input.onMic = { [weak self] in self?.controller?.micPressed(in: .ask) }
-        input.onEscape = { [weak self] in self?.handleEscape(from: .local) }
-        channels.view.onCloseWindow = { [weak self] in self?.channels.window.close() }
-        channels.view.onUnhandledEscape = { [weak self] in self?.handleEscape(from: .local) ?? false }
-
         menuBar.onAsk = { [weak self] in self?.controller?.askPressed() }
         menuBar.onFix = { [weak self] in self?.controller?.fixPressed() }
         menuBar.onKittens = { [weak self] in self?.controller?.kittensPressed() }
@@ -140,28 +221,10 @@ final class AppStage: CatStage {
         menuBar.onLockdown = { [weak self] in self?.controller?.lockdownPicked($0) }
         menuBar.onLockdownNewThread = { [weak self] in self?.controller?.lockdownNewThread() }
         menuBar.onLockdownOff = { [weak self] in self?.controller?.lockdownOff() }
-        pairing.onClose = { [weak self] in
-            self?.controller?.pairingClosed()
-            self?.updateEscape()
-        }
-
-        channels.view.onSettings = { [weak self] in self?.controller?.settingsPressed(overMessages: true) }
-        let settingsPage = channels.view.inWindowSettings.page
-        settingsPage.onChange = { [weak self] in self?.controller?.settingsEdited($0) }
-        settingsPage.onDoNotDisturb = { [weak self] in self?.controller?.doNotDisturbPressed() }
-        settingsPage.onNotifications = { [weak self] channel, picked in self?.controller?.setNotifications(picked, for: channel) }
-        settingsPage.onPairPhone = { [weak self] in self?.controller?.pairPhone() }
-        settingsPage.onLockdown = { [weak self] in self?.controller?.lockdownPicked($0) }
-        settingsPage.onLockdownOff = { [weak self] in self?.controller?.lockdownOff() }
-        settingsPage.onOpenPermission = { [weak self] in self?.openSettings($0) }
-        settingsPage.onCheckMyself = { [weak self] in self?.controller?.checkMyselfPressed() }
-        settingsPanel.onChange = { [weak self] in self?.controller?.settingsEdited($0) }
-        settingsPanel.onDoNotDisturb = { [weak self] in self?.controller?.doNotDisturbPressed() }
-        settingsPanel.onNotifications = { [weak self] channel, picked in self?.controller?.setNotifications(picked, for: channel) }
-        settingsPanel.onPairPhone = { [weak self] in self?.controller?.pairPhone() }
     }
 
     func start() {
+        cat.attachMonitors()
         if let controller { showTalkKey(controller.settings.talkKey) }
         claim(.ask) { [weak self] in self?.controller?.askPressed() }
         claim(.fix) { [weak self] in self?.controller?.fixPressed() }
@@ -180,19 +243,19 @@ final class AppStage: CatStage {
     func catWake() { cat.wake() }
 
     func catSay(_ word: String) {
-        guard !bubble.isVisible else { return }
+        guard _bubble?.isVisible != true else { return }
         pill.say(word, over: pillAnchor, in: cat.visibleFrame, seconds: Self.wordSeconds)
     }
 
     func catHold(_ word: String?) {
         guard let word else {
-            pill.hide()
+            _pill?.hide()
             return
         }
         pill.say(word, over: pillAnchor, in: cat.visibleFrame, seconds: nil)
     }
 
-    private var pillAnchor: NSRect { input.isVisible ? input.frame : cat.frame }
+    private var pillAnchor: NSRect { _input?.isVisible == true ? input.frame : cat.frame }
 
     func catStatus(_ status: CatStatus) { cat.setStatus(status) }
     func catLevel(_ level: Float) { cat.setLevel(level) }
@@ -216,19 +279,20 @@ final class AppStage: CatStage {
     func catRun(toRegion region: CGRect, arrived: @escaping () -> Void) {
         let size = CGSize(width: CatArt.points, height: CatArt.points)
         cat.run(to: ScreenBounds.perch(on: region, size: size, screens: NSScreen.screens.map(\.visibleFrame)), arrived: arrived)
-        input.reposition()
-        bubble.reposition()
+        _input?.reposition()
+        _bubble?.reposition()
     }
 
     func catGoHome() {
         cat.goHome()
-        input.reposition()
-        bubble.reposition()
+        _input?.reposition()
+        _bubble?.reposition()
     }
 
     func isOwnWindow(at region: CGRect) -> Bool {
         let point = NSPoint(x: region.midX, y: region.midY)
-        let counting = Set(NSApp.windows.filter { $0.isVisible && $0 !== cat.panel && $0 !== pill.panel }.map(\.windowNumber))
+        let pillPanel = _pill?.panel
+        let counting = Set(NSApp.windows.filter { $0.isVisible && $0 !== cat.panel && $0 !== pillPanel }.map(\.windowNumber))
         let pid = ProcessInfo.processInfo.processIdentifier
         return Self.isOwnWindow(counting: counting, isPassedOver: { number in
             // Outside the repo: for a moment after a window goes, windowNumber(at:) still finds it but CGWindowList doesn't.
@@ -249,17 +313,18 @@ final class AppStage: CatStage {
     }
 
     func showBubble(_ content: BubbleContent?) {
-        if content != nil { pill.hide() }
+        if content != nil { _pill?.hide() }
+        if content == nil, _bubble == nil { return }
         bubble.show(content)
     }
 
-    var isPointerOnBubble: Bool { bubble.isVisible && bubble.panel.frame.contains(NSEvent.mouseLocation) }
+    var isPointerOnBubble: Bool { _bubble?.isVisible == true && bubble.panel.frame.contains(NSEvent.mouseLocation) }
 
-    var isInputVisible: Bool { input.isVisible }
+    var isInputVisible: Bool { _input?.isVisible == true }
 
     func showInput(_ request: InputRequest) {
         input.show(request)
-        bubble.reposition()
+        _bubble?.reposition()
     }
 
     func setInputText(_ text: String) {
@@ -271,55 +336,57 @@ final class AppStage: CatStage {
     }
 
     func hideInput() {
-        input.cancel()
+        _input?.cancel()
     }
 
     func showListening(in box: VoiceBox?) {
-        input.mic.showListening(box == .ask)
-        channels.view.showListening(in: box == .messages ? spokenTarget : nil)
+        _input?.mic.showListening(box == .ask)
+        _channels?.view.showListening(in: box == .messages ? spokenTarget : nil)
     }
 
     private func showTalkKey(_ key: HoldKey) {
         let tip = CatWords.speakTip(talkKey: key)
-        input.mic.toolTip = tip
-        channels.view.micTip = tip
+        pendingMicTip = tip
+        _input?.mic.toolTip = tip
+        _channels?.view.micTip = tip
     }
 
-    var isKittensVisible: Bool { kittens.isVisible }
+    var isKittensVisible: Bool { _kittens?.isVisible == true }
 
     func showKittens(_ statuses: [KittenStatus]) {
         kittens.show(statuses)
     }
 
     func hideKittens() {
-        kittens.hide()
+        _kittens?.hide()
     }
 
-    var isChannelsOpen: Bool { channels.isOpen }
-    var isChannelsInFront: Bool { channels.isInFront }
+    var isChannelsOpen: Bool { _channels?.isOpen == true }
+    var isChannelsInFront: Bool { _channels?.isInFront == true }
     var isChannelsSeen: Bool {
-        NeverInFront.isKept ? channels.isOpen : (isFrontmost && channels.window.isKeyWindow && channels.isInFront)
+        guard let channels = _channels else { return false }
+        return NeverInFront.isKept ? channels.isOpen : (isFrontmost && channels.window.isKeyWindow && channels.isInFront)
     }
 
     func showChannels(_ book: ChannelBook, selecting selection: ChannelSelection?) {
-        channels.show(book, centeredIn: cat.visibleFrame)
-        if let selection { channels.view.select(selection) }
+        channels.show(book, selecting: selection, centeredIn: cat.visibleFrame)
     }
 
     func updateChannels(_ book: ChannelBook) {
-        channels.update(book)
+        _channels?.update(book)
     }
 
     func hideChannels() {
-        channels.putAway()
+        _channels?.putAway()
     }
 
     func flushDrafts() {
-        channels.view.flushDrafts()
+        _channels?.view.flushDrafts()
     }
 
     func showUsageLine(_ line: String?) {
-        channels.view.setUsageLine(line, symbol: "gauge.with.needle", tone: .warning)
+        pendingUsageLine = line
+        _channels?.view.setUsageLine(line, symbol: "gauge.with.needle", tone: .warning)
     }
 
     private func showRecentFiles(for composer: ChannelComposer, under anchor: NSView) {
@@ -341,11 +408,11 @@ final class AppStage: CatStage {
     }
 
     var isMessagesBoxTyping: Bool {
-        channels.window.isKeyWindow && channels.view.typingTarget != nil
+        _channels?.window.isKeyWindow == true && _channels?.view.typingTarget != nil
     }
 
     func holdMessagesBox() {
-        spokenTarget = channels.view.typingTarget
+        spokenTarget = _channels?.view.typingTarget
         spokenTarget?.startSpeaking()
     }
 
@@ -386,25 +453,30 @@ final class AppStage: CatStage {
     }
 
     func showSettings(_ form: SettingsForm, overMessages: Bool) {
-        if !channels.isOpen {
+        if !isChannelsOpen {
             controller?.channelsPressed(selecting: nil)
         }
         channels.view.openSettings(form)
     }
 
     func settingsChanged(_ form: SettingsForm) {
-        channels.view.updateSettings(form)
-        settingsPanel.update(form)
+        _channels?.view.updateSettings(form)
+        _settingsPanel?.update(form)
         showTalkKey(form.settings.talkKey)
     }
 
     func showText(size: TextSize, font: String?) {
-        channels.apply(size, font: font)
+        if let channels = _channels {
+            channels.apply(size, font: font)
+        } else {
+            MessagesInk.textSize = size
+            MessagesInk.fontFamily = font
+        }
     }
 
     func showPairing(_ card: PhonePairingCard?) {
         defer { updateEscape() }
-        guard let card else { return pairing.hide() }
+        guard let card else { return _pairing?.hide() ?? () }
         pairing.show(card, centeredIn: cat.visibleFrame)
     }
 
@@ -418,11 +490,11 @@ final class AppStage: CatStage {
     }
 
     var hasEscapeTarget: Bool {
-        input.isVisible || kittens.isVisible || pairing.isVisible || bubble.isVisible
+        _input?.isVisible == true || _kittens?.isVisible == true || _pairing?.isVisible == true || _bubble?.isVisible == true
     }
 
     private func updateEscape() {
-        let wanted = bubble.isVisible || kittens.isVisible || pairing.isVisible
+        let wanted = _bubble?.isVisible == true || _kittens?.isVisible == true || _pairing?.isVisible == true
         if wanted, escape == nil {
             escape = hotkeys.register(keyCode: kVK_Escape, modifiers: 0, exclusive: false) { [weak self] in
                 self?.handleEscape(from: .hotkey)
@@ -435,7 +507,7 @@ final class AppStage: CatStage {
 
     func escapeFromEventTap() {
         guard hasEscapeTarget else { return }
-        if input.panel.isKeyWindow || settingsPanel.panel.isKeyWindow || (isFrontmost && NSApp.keyWindow != nil) { return }
+        if _input?.panel.isKeyWindow == true || _settingsPanel?.panel.isKeyWindow == true || (isFrontmost && NSApp.keyWindow != nil) { return }
         handleEscape(from: .eventTap)
     }
 
@@ -453,12 +525,12 @@ final class AppStage: CatStage {
 
     func escapePressed() {
         Motion.byKey {
-            if input.isVisible {
-                input.cancel()
-            } else if kittens.isVisible {
-                kittens.hide()
-            } else if pairing.isVisible, !bubble.isVisible {
-                pairing.close()
+            if _input?.isVisible == true {
+                _input?.cancel()
+            } else if _kittens?.isVisible == true {
+                _kittens?.hide()
+            } else if _pairing?.isVisible == true, _bubble?.isVisible != true {
+                _pairing?.close()
             } else {
                 controller?.bubbleDismissed(byClick: false)
             }

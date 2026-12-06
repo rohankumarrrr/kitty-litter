@@ -38,8 +38,8 @@ final class TranscriptRailMark: QuietView, FocusUpdating {
     private static let lineHeight: CGFloat = Opal.Space.hair
     private static let inactiveAlpha: CGFloat = 0.4
 
-    let messageID: String
-    let previewText: String
+    private(set) var messageID: String
+    private(set) var previewText: String
     var isActive = false { didSet { if isActive != oldValue { needsDisplay = true } } }
     var onJump: (() -> Void)?
     var onPreviewChange: ((Bool) -> Void)?
@@ -52,14 +52,12 @@ final class TranscriptRailMark: QuietView, FocusUpdating {
         }
     }
     private var tracker: NSTrackingArea?
-    private let focusRing = QuietFocus.Ring()
+    private var focusRing: QuietFocus.Ring?
 
     init(messageID: String, previewText: String) {
         self.messageID = messageID
         self.previewText = previewText
         super.init(frame: .zero)
-        wantsLayer = true
-        focusRing.install(on: self)
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityLabel(previewText)
@@ -67,6 +65,14 @@ final class TranscriptRailMark: QuietView, FocusUpdating {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    func update(messageID nextID: String, previewText nextText: String) {
+        messageID = nextID
+        if previewText != nextText {
+            previewText = nextText
+            setAccessibilityLabel(nextText)
+        }
+    }
 
     override var acceptsFirstResponder: Bool { QuietFocus.allows(self) }
     override var canBecomeKeyView: Bool { QuietFocus.fullKeyboardAccess() && QuietFocus.isOpen(self) }
@@ -86,17 +92,25 @@ final class TranscriptRailMark: QuietView, FocusUpdating {
     }
 
     func focusChanged() {
-        focusRing.update(on: self, rect: bounds, corner: .code, shown: QuietFocus.shows(self))
+        let shown = QuietFocus.shows(self)
+        if shown, focusRing == nil {
+            wantsLayer = true
+            let ring = QuietFocus.Ring()
+            ring.install(on: self)
+            focusRing = ring
+        }
+        focusRing?.update(on: self, rect: bounds, corner: .code, shown: shown)
     }
 
     override func layout() {
         super.layout()
+        guard let focusRing else { return }
         focusRing.update(on: self, rect: bounds, corner: .code, shown: QuietFocus.shows(self), animated: false)
     }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        tracker.map(removeTrackingArea)
+        guard tracker == nil else { return }
         let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
         addTrackingArea(area)
         tracker = area
@@ -155,8 +169,18 @@ final class TranscriptRail: QuietView {
     private(set) var turns: [Turn] = []
     private(set) var marks: [TranscriptRailMark] = []
     private(set) var activeID: String?
+    private var activeIndex: Int?
+    private var indexByID: [String: Int] = [:]
     private var lastViewportHeight: CGFloat = 0
     private var lastTurnsVersion: Int?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
     func update(turns next: [Turn], version: Int? = nil, activeID nextActive: String?, viewportHeight: CGFloat) {
         let turnsChanged: Bool
@@ -170,32 +194,57 @@ final class TranscriptRail: QuietView {
         lastTurnsVersion = version
         if turnsChanged {
             turns = next
-            marks.forEach { $0.removeFromSuperview() }
-            marks = next.map { turn in
-                let mark = TranscriptRailMark(messageID: turn.messageID, previewText: turn.text)
-                mark.onJump = { [weak self] in self?.onJump?(turn.messageID) }
-                mark.onPreviewChange = { [weak self, weak mark] shown in
-                    guard let self else { return }
-                    self.onPreview?(shown ? mark : nil)
+            indexByID.removeAll(keepingCapacity: true)
+            if marks.count > next.count {
+                for mark in marks[next.count...] {
+                    mark.removeFromSuperview()
                 }
-                addSubview(mark)
-                return mark
+                marks.removeLast(marks.count - next.count)
             }
+            for (index, turn) in next.enumerated() {
+                indexByID[turn.messageID] = index
+                if index < marks.count {
+                    let mark = marks[index]
+                    mark.update(messageID: turn.messageID, previewText: turn.text)
+                    mark.isActive = false
+                    mark.onJump = { [weak self] in self?.onJump?(turn.messageID) }
+                } else {
+                    let mark = TranscriptRailMark(messageID: turn.messageID, previewText: turn.text)
+                    mark.onJump = { [weak self] in self?.onJump?(turn.messageID) }
+                    mark.onPreviewChange = { [weak self, weak mark] shown in
+                        guard let self else { return }
+                        self.onPreview?(shown ? mark : nil)
+                    }
+                    addSubview(mark)
+                    marks.append(mark)
+                }
+            }
+            activeIndex = nil
         }
-        activeID = nextActive
         if turnsChanged || heightChanged {
             lastViewportHeight = viewportHeight
             let maxRailHeight = min(floor(viewportHeight * Self.maxHeightShare), Self.maxHeight)
             let count = max(marks.count, 1)
             let slotHeight = min(TranscriptRailMark.hitHeight, max(floor(maxRailHeight / CGFloat(count)), Opal.Space.small))
             let totalHeight = slotHeight * CGFloat(marks.count)
-            frame.size = NSSize(width: TranscriptRailMark.hitWidth, height: totalHeight)
+            let nextSize = NSSize(width: TranscriptRailMark.hitWidth, height: totalHeight)
+            if frame.size != nextSize { frame.size = nextSize }
             for (index, mark) in marks.enumerated() {
-                mark.frame = NSRect(x: 0, y: CGFloat(index) * slotHeight, width: TranscriptRailMark.hitWidth, height: slotHeight)
+                let target = NSRect(x: 0, y: CGFloat(index) * slotHeight, width: TranscriptRailMark.hitWidth, height: slotHeight)
+                if mark.frame != target { mark.frame = target }
             }
         }
-        for mark in marks {
-            mark.isActive = mark.messageID == nextActive
+        if turnsChanged || activeID != nextActive {
+            if let oldIndex = activeIndex, marks.indices.contains(oldIndex) {
+                marks[oldIndex].isActive = false
+            }
+            activeID = nextActive
+            if let nextActive, let nextIdx = indexByID[nextActive], marks.indices.contains(nextIdx) {
+                marks[nextIdx].isActive = true
+                activeIndex = nextIdx
+            } else {
+                activeIndex = nil
+            }
         }
     }
 }

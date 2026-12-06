@@ -17,6 +17,7 @@ final class CatController {
     private var shown: CatPose?
     private var shownTheme: CatTheme?
     private var mouseMonitors: [Any] = []
+    private var monitorsAttached = false
     var heldPose: CatPose?
 
     private var dragStart: (mouse: NSPoint, origin: CGPoint)?
@@ -35,9 +36,10 @@ final class CatController {
     var onMove: (() -> Void)?
 
     init() {
+        let frames = Self.screens()
         let saved = UserDefaults.standard.array(forKey: Self.homeKey) as? [Double]
-        let start = saved.flatMap { $0.count == 2 ? CGPoint(x: $0[0], y: $0[1]) : nil } ?? Self.defaultHome()
-        home = ScreenBounds.clamp(start, size: Self.size, to: Self.screens())
+        let start = saved.flatMap { $0.count == 2 ? CGPoint(x: $0[0], y: $0[1]) : nil } ?? Self.defaultHome(from: frames)
+        home = ScreenBounds.clamp(start, size: Self.size, to: frames)
         brain = CatBrain(position: home)
         brain.still = Motion.isReduced
 
@@ -56,7 +58,11 @@ final class CatController {
             self.onMenu?(NSPoint(x: self.view.bounds.midX, y: self.view.bounds.midY))
         }
         view.onDragEnter = { [weak self] in self?.wake() }
+    }
 
+    func attachMonitors() {
+        guard !monitorsAttached else { return }
+        monitorsAttached = true
         let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
         if let global = NSEvent.addGlobalMonitorForEvents(matching: events, handler: { [weak self] _ in
             MainActor.assumeIsolated { self?.mouseMoved() }
@@ -79,9 +85,12 @@ final class CatController {
     }
 
     func start() {
-        panel.orderFrontRegardless()
         apply()
+        panel.orderFrontRegardless()
         schedule()
+        DispatchQueue.main.async { [weak self] in
+            self?.attachMonitors()
+        }
     }
 
     var frame: NSRect { NSRect(origin: brain.position, size: Self.size) }
@@ -300,8 +309,8 @@ final class CatController {
         NSScreen.screens.map(\.visibleFrame)
     }
 
-    private static func defaultHome() -> CGPoint {
-        let visible = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+    private static func defaultHome(from frames: [CGRect]) -> CGPoint {
+        let visible = frames.first ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         return CGPoint(x: visible.maxX - size.width - margin, y: visible.minY + margin)
     }
 }

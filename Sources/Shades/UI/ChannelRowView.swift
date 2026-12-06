@@ -71,10 +71,15 @@ class ChannelRowView: QuietView, TabGate {
         actions.first { $0.name == item.title }?.run()
     }
 
+    private var rowTracking: NSTrackingArea?
+
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        if rowTracking == nil {
+            let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+            addTrackingArea(area)
+            rowTracking = area
+        }
         // Outside the repo: AppKit sends no mouseEntered to a view that appears under a pointer that hasn't moved.
         if let window { hovering = bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) }
     }

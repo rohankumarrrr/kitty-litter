@@ -19,7 +19,12 @@ enum ChannelMarkdown {
     }
 
     static func attributed(_ text: String, as role: TypeRole = .reply, color: NSColor = MessagesInk.text, pulls: [String: String] = [:]) -> NSAttributedString {
-        attributed(Markup(text, pulls: pulls), as: role, color: color)
+        if Markup.isPlainText(text) {
+            let style = role.paragraph()
+            style.paragraphSpacing = role.font.pointSize
+            return NSAttributedString(string: text, attributes: role.attributes(color, paragraph: style))
+        }
+        return attributed(Markup(text, pulls: pulls), as: role, color: color)
     }
 
     static func attributed(_ markup: Markup, as role: TypeRole = .reply, color: NSColor = MessagesInk.text) -> NSAttributedString {
@@ -291,6 +296,7 @@ final class ChannelTextBlock {
     private var right: CGFloat = 0
     private(set) var isCut = false
     private let hasBlocks: Bool
+    private let hasTables: Bool
     private var cutAt: CGFloat = 0
 
     init(_ text: NSAttributedString) {
@@ -299,13 +305,17 @@ final class ChannelTextBlock {
         layoutManager.addTextContainer(container)
         container.lineFragmentPadding = 0
         var hasBlocks = false
+        var hasTables = false
         text.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: text.length)) { value, _, stop in
-            if (value as? NSParagraphStyle)?.textBlocks.isEmpty == false {
-                hasBlocks = true
+            guard let blocks = (value as? NSParagraphStyle)?.textBlocks, !blocks.isEmpty else { return }
+            hasBlocks = true
+            if blocks.contains(where: { $0 is NSTextTableBlock }) {
+                hasTables = true
                 stop.pointee = true
             }
         }
         self.hasBlocks = hasBlocks
+        self.hasTables = hasTables
     }
 
     @discardableResult
@@ -318,22 +328,85 @@ final class ChannelTextBlock {
         container.maximumNumberOfLines = hasBlocks ? 0 : cutPast.map { $0 + 1 } ?? 0
         container.lineBreakMode = .byWordWrapping
         isCut = false
-        let rects = lineRects
-        let lines = rects.map(\.width)
-        if let maxLines, let cutPast, lines.count > cutPast {
-            let lastWithWords = lines.prefix(maxLines).lastIndex { $0 > 0 } ?? maxLines - 1
-            if !hasBlocks {
-                container.maximumNumberOfLines = lastWithWords + 1
-                container.lineBreakMode = .byTruncatingTail
+        guard let maxLines, let cutPast else {
+            layoutManager.ensureLayout(for: container)
+            height = ceil(layoutManager.usedRect(for: container).height)
+            if hasBlocks {
+                right = width
+                self.width = width
+            } else {
+                let bounds = horizontalBounds()
+                right = bounds.right
+                self.width = bounds.width
             }
+            return height
+        }
+        if !hasTables {
+            layoutManager.ensureLayout(for: container)
+            let range = layoutManager.glyphRange(for: container)
+            var count = 0
+            var minX = CGFloat.greatestFiniteMagnitude
+            var maxX: CGFloat = 0
+            var lastWithWords = -1
+            var lastWithWordsMaxY: CGFloat = 0
+            var maxYUpToLimit: CGFloat = 0
+            let trackBounds = !hasBlocks
+            layoutManager.enumerateLineFragments(forGlyphRange: range) { _, used, _, _, _ in
+                if count < maxLines {
+                    if used.width > 0 {
+                        lastWithWords = count
+                        lastWithWordsMaxY = max(lastWithWordsMaxY, used.maxY)
+                    }
+                    maxYUpToLimit = max(maxYUpToLimit, used.maxY)
+                }
+                if trackBounds {
+                    if used.minX < minX { minX = used.minX }
+                    if used.maxX > maxX { maxX = used.maxX }
+                }
+                count += 1
+            }
+            if count > cutPast {
+                let targetLast = lastWithWords >= 0 ? lastWithWords : maxLines - 1
+                isCut = true
+                cutAt = ceil(lastWithWords >= 0 ? lastWithWordsMaxY : maxYUpToLimit)
+                if hasBlocks {
+                    height = cutAt
+                    right = width
+                    self.width = width
+                    return height
+                }
+                container.maximumNumberOfLines = targetLast + 1
+                container.lineBreakMode = .byTruncatingTail
+                layoutManager.ensureLayout(for: container)
+                height = ceil(layoutManager.usedRect(for: container).height)
+                let bounds = horizontalBounds()
+                right = bounds.right
+                self.width = bounds.width
+                return height
+            }
+            height = ceil(layoutManager.usedRect(for: container).height)
+            if hasBlocks {
+                right = width
+                self.width = width
+            } else {
+                right = ceil(maxX)
+                self.width = count == 0 ? 0 : right - floor(minX)
+            }
+            return height
+        }
+        let rects = lineRects
+        if rects.count > cutPast {
+            let lastWithWords = rects.prefix(maxLines).lastIndex { $0.width > 0 } ?? maxLines - 1
             isCut = true
             cutAt = ceil(rects.prefix(lastWithWords + 1).map(\.maxY).max() ?? 0)
+            height = cutAt
+            right = width
+            self.width = width
+            return height
         }
-        layoutManager.ensureLayout(for: container)
-        height = hasBlocks && isCut ? cutAt : ceil(layoutManager.usedRect(for: container).height)
-        let shown = lineRects
-        right = hasBlocks ? width : ceil(shown.map(\.maxX).max() ?? 0)
-        self.width = hasBlocks ? width : right - floor(shown.map(\.minX).min() ?? 0)
+        height = ceil(layoutManager.usedRect(for: container).height)
+        right = width
+        self.width = width
         return height
     }
 
@@ -379,6 +452,7 @@ final class ChannelTextBlock {
     }
 
     var codeBlocks: [(frame: NSRect, code: String)] {
+        guard hasBlocks else { return [] }
         var found: [(NSRect, String)] = []
         let shown = layoutManager.characterRange(forGlyphRange: layoutManager.glyphRange(for: container), actualGlyphRange: nil)
         storage.enumerateAttribute(.channelCode, in: shown) { value, range, _ in
@@ -389,6 +463,19 @@ final class ChannelTextBlock {
             if frame.height > 0, frame.minY < height { found.append((frame, code.text)) }
         }
         return found
+    }
+
+    private func horizontalBounds() -> (right: CGFloat, width: CGFloat) {
+        var minX = CGFloat.greatestFiniteMagnitude
+        var maxX: CGFloat = 0
+        var any = false
+        layoutManager.enumerateLineFragments(forGlyphRange: layoutManager.glyphRange(for: container)) { _, used, _, _, _ in
+            any = true
+            if used.minX < minX { minX = used.minX }
+            if used.maxX > maxX { maxX = used.maxX }
+        }
+        let right = ceil(maxX)
+        return (right, any ? right - floor(minX) : 0)
     }
 
     private var wordsColor: NSColor? {
@@ -482,14 +569,18 @@ final class ChannelTextView: NSTextView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let linkTracking {
-            removeTrackingArea(linkTracking)
-            self.linkTracking = nil
+        guard hasPlainLink else {
+            if let linkTracking {
+                removeTrackingArea(linkTracking)
+                self.linkTracking = nil
+            }
+            return
         }
-        guard hasPlainLink else { return }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
-        addTrackingArea(area)
-        linkTracking = area
+        if linkTracking == nil {
+            let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+            addTrackingArea(area)
+            linkTracking = area
+        }
     }
 
     override func mouseMoved(with event: NSEvent) {

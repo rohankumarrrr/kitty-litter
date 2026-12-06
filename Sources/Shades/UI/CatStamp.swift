@@ -10,14 +10,17 @@ enum CatStamp {
     }
 
     static func draw(_ pose: CatPose, jacket: UInt32?, in rect: NSRect, on view: NSView, fraction: CGFloat = 1) {
-        NSImage(cgImage: image(pose, jacket: jacket, on: view), size: rect.size).draw(
-            in: rect,
-            from: .zero,
-            operation: .sourceOver,
-            fraction: fraction,
-            respectFlipped: true,
-            hints: [.interpolation: NSNumber(value: NSImageInterpolation.none.rawValue)]
-        )
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        let art = image(pose, jacket: jacket, on: view)
+        context.saveGState()
+        context.interpolationQuality = .none
+        if fraction < 1 { context.setAlpha(fraction) }
+        if view.isFlipped {
+            context.translateBy(x: 0, y: rect.minY + rect.maxY)
+            context.scaleBy(x: 1, y: -1)
+        }
+        context.draw(art, in: rect)
+        context.restoreGState()
     }
 
     @MainActor

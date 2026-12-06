@@ -3,7 +3,7 @@ import AppKit
 extension ChannelPane {
     static let topPad = Opal.Space.small
     private static let bottomPad = Opal.Space.large
-    private static let overscan: CGFloat = 600
+    private static let overscan: CGFloat = 480
 
     func refreshedStart(in rows: [PaneRow]) -> Int {
         guard items.indices.contains(first) else { return max(rows.count - Self.page, 0) }
@@ -36,7 +36,9 @@ extension ChannelPane {
             defer { y += height }
             return NSRect(x: 0, y: y, width: width, height: height)
         }
-        stackedFrames = Dictionary(uniqueKeysWithValues: zip(views.map(ObjectIdentifier.init), frames))
+        if isResizing {
+            stackedFrames = Dictionary(uniqueKeysWithValues: zip(views.map(ObjectIdentifier.init), frames))
+        }
         for (view, frame) in zip(views, frames) where view.superview === document && view.frame != frame {
             view.frame = frame
         }
@@ -128,7 +130,7 @@ extension ChannelPane {
         attachedTyping = typing
     }
 
-    private func visibleRowRange(in near: NSRect, count: Int) -> Range<Int> {
+    func visibleRowRange(in near: NSRect, count: Int) -> Range<Int> {
         guard count > 0 else { return 0..<0 }
         var low = 0
         var high = count
@@ -161,7 +163,7 @@ extension ChannelPane {
         while first > 0, scroll.contentView.bounds.minY < scroll.contentSize.height {
             paged = true
             let anchors = inSight
-            layOutPageAbove(scroll.contentView.bounds.minY > 0 ? Self.pageWhileScrolling : Self.page)
+            layOutPageAbove(isShowing || scroll.contentView.bounds.minY > 0 ? Self.pageWhileScrolling : Self.page)
             keep(anchors)
         }
         if paged { attach() }
@@ -177,12 +179,62 @@ extension ChannelPane {
     func layOutPageAbove(_ rows: Int = page) {
         guard let book else { return }
         let start = max(first - rows, 0)
-        views = items[start..<first].map { view(for: $0, in: book, among: items) } + views
-        attachedRange = 0..<0
+        guard start < first else { return }
+        let isLoneChannelRow = shown.count == 1
+        let primary = primarySpeaker(in: book)
+        var lookCache: [Speaker: ChannelSpeakerLook] = [:]
+        let prepended = items[start..<first].map {
+            view(for: $0, in: book, isLoneChannelRow: isLoneChannelRow, primarySpeaker: primary, lookCache: &lookCache)
+        }
+        let hadReply = views.reversed().contains { ($0 as? MessageRowView)?.isYours == false }
+        let hadIntro = intro != nil
+        let hadLoneNote = isLoneNote
         first = start
-        updateConversationRows(in: book)
-        updateIntro(in: book)
-        stack()
+        views = prepended + views
+        if start == 0 {
+            updateIntro(in: book)
+        }
+        if !hadReply {
+            updateConversationRows(in: book)
+        }
+        let canShiftIncrementally = !isResizing
+            && !hadIntro
+            && intro == nil
+            && !hadLoneNote
+            && sentAnchorMessageID == nil
+            && stackedSize == scroll.contentSize
+            && frames.count == views.count - prepended.count
+            && !frames.isEmpty
+        guard canShiftIncrementally else {
+            attachedRange = 0..<0
+            if hadReply { updateConversationRows(in: book) }
+            stack()
+            return
+        }
+        let width = stackedSize.width
+        let topPad = followsLatest ? Opal.Space.row : Self.topPad
+        var newFrames: [NSRect] = []
+        newFrames.reserveCapacity(prepended.count)
+        var y = topPad
+        for view in prepended {
+            let height = view.fit(width: width)
+            newFrames.append(NSRect(x: 0, y: y, width: width, height: height))
+            y += height
+        }
+        let addedHeight = y - topPad
+        for index in frames.indices {
+            frames[index].origin.y += addedHeight
+        }
+        for subview in document.subviews where subview !== intro {
+            subview.frame.origin.y += addedHeight
+        }
+        frames = newFrames + frames
+        if !attachedRange.isEmpty {
+            let delta = prepended.count
+            attachedRange = (attachedRange.lowerBound + delta)..<(attachedRange.upperBound + delta)
+        }
+        rawContentHeight += addedHeight
+        document.frame = NSRect(x: 0, y: 0, width: width, height: max(rawContentHeight + tailRoom, stackedSize.height))
     }
 
     var isLoneNote: Bool {

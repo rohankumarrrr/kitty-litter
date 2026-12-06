@@ -32,7 +32,7 @@ MainActor.assumeIsolated {
         let parts = Demo.make()
         controller = AppController(dependencies: parts.dependencies, stage: stage)
         driver = DemoDriver(parts: parts, controller: controller, stage: stage)
-        stage.channels.view.readPriorities = DemoChannels.priorities
+        stage.channelsReadPriorities = DemoChannels.priorities
         controller.readPriorities = DemoChannels.priorities
     } else {
         let keepsToItself = !DevFlags.isInstalledApp()
@@ -121,8 +121,8 @@ MainActor.assumeIsolated {
         controller = real
         macPresence.onLeave = { [weak real] in real?.macLeft() }
         macPresence.onWake = { [weak real] in real?.macWoke() }
-        stage.channels.view.readPriorities = { Priorities.read(for: $0) }
-        if !keepsToItself { stage.channels.view.draftStore = DraftStore.live() }
+        stage.channelsReadPriorities = { Priorities.read(for: $0) }
+        if !keepsToItself { stage.channelsDraftStore = DraftStore.live() }
         real.readPriorities = { Priorities.read(for: $0) }
         notifications?.onClick = { [weak real] in real?.showInMessages($0) }
         keys.onCancel = { [weak real] _ in

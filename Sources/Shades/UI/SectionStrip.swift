@@ -142,27 +142,47 @@ final class SectionStrip: QuietView {
 
         let lockedDown = book.waiting.lockdown != nil
         let activityBadge = book.waiting.count
-        let kittensNeedsYou = book.statuses.filter { !$0.kitten.planned }.reduce(0) { $0 + book.badge(of: .of($1.kitten)) }
-        let kittensUnread = book.unreadThreads(in: .channel(.shades)).count
-            + book.statuses.filter { !$0.kitten.planned }.reduce(0) { $0 + book.unreadThreads(in: .channel(.of($1.kitten))).count }
-        let threadsUnread = book.unreadThreads.count
+        var kittensNeedsYou = 0
+        var activeKittenIDs: Set<String> = []
+        activeKittenIDs.reserveCapacity(book.statuses.count)
+        for status in book.statuses where !status.kitten.planned {
+            activeKittenIDs.insert(status.kitten.id)
+            kittensNeedsYou += book.badge(of: .of(status.kitten))
+        }
+        var hasKittensUnread = false
+        if kittensNeedsYou == 0 && !book.unreadThreads.isEmpty {
+            for thread in book.unreadThreads {
+                switch book.home(ofThread: thread) {
+                case .shades:
+                    hasKittensUnread = true
+                case .kitten(let id) where activeKittenIDs.contains(id):
+                    hasKittensUnread = true
+                default:
+                    break
+                }
+                if hasKittensUnread { break }
+            }
+        }
+        let hasThreadsUnread = !book.unreadThreads.isEmpty
 
         update(.activity, badge: activityBadge, hasUnread: false, isOpen: activeCustomID == nil && activeSection == .activity, isDimmed: lockedDown && activeSection != .activity)
-        update(.kittens, badge: kittensNeedsYou, hasUnread: kittensNeedsYou == 0 && kittensUnread > 0, isOpen: activeCustomID == nil && activeSection == .kittens && panelVisible, isDimmed: lockedDown && activeSection != .kittens)
-        update(.threads, badge: 0, hasUnread: threadsUnread > 0, isOpen: activeCustomID == nil && activeSection == .threads && panelVisible, isDimmed: lockedDown && activeSection != .threads)
+        update(.kittens, badge: kittensNeedsYou, hasUnread: hasKittensUnread, isOpen: activeCustomID == nil && activeSection == .kittens && panelVisible, isDimmed: lockedDown && activeSection != .kittens)
+        update(.threads, badge: 0, hasUnread: hasThreadsUnread, isOpen: activeCustomID == nil && activeSection == .threads && panelVisible, isDimmed: lockedDown && activeSection != .threads)
 
         for section in extraSections {
             guard let button = customButtons[section.id] else { continue }
             button.badge = section.badge
             button.hasUnread = section.hasUnread
             button.isOpen = activeCustomID == section.id && (!section.hasPanel || panelVisible)
-            button.alphaValue = lockedDown && activeCustomID != section.id ? 0.5 : 1
-            button.toolTip = section.tooltip
+            let targetAlpha: CGFloat = lockedDown && activeCustomID != section.id ? 0.5 : 1
+            if button.alphaValue != targetAlpha { button.alphaValue = targetAlpha }
+            if button.toolTip != section.tooltip { button.toolTip = section.tooltip }
         }
 
-        positionOpenBar(animated: hasPlacedBar && changed)
-        hasPlacedBar = true
-        needsDisplay = true
+        if !hasPlacedBar || changed {
+            positionOpenBar(animated: hasPlacedBar && changed)
+            hasPlacedBar = true
+        }
     }
 
     func restyle() {
@@ -264,7 +284,8 @@ final class SectionStrip: QuietView {
         button.badge = badge
         button.hasUnread = hasUnread
         button.isOpen = isOpen
-        button.alphaValue = isDimmed ? 0.5 : 1
+        let targetAlpha: CGFloat = isDimmed ? 0.5 : 1
+        if button.alphaValue != targetAlpha { button.alphaValue = targetAlpha }
     }
 
     private func rebuildExtraButtons() {

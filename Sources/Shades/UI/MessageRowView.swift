@@ -150,7 +150,17 @@ final class MessageRowView: ChannelRowView {
         needsDisplay = true
     }
 
-    private var time: String { message.isSending ? CatWords.sending : message.at.formatted(date: .omitted, time: .shortened) }
+    private static let timeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
+        return formatter
+    }()
+
+    private lazy var formattedTime: String = Self.timeFormatter.string(from: message.at)
+    private var hasNotesToolTip = false
+
+    private var time: String { message.isSending ? CatWords.sending : formattedTime }
 
     private var keepsToolbarVisible: Bool {
         isNewestFinishedReply && !look.isYou && !message.isStillGoing && !message.isSending
@@ -563,9 +573,8 @@ final class MessageRowView: ChannelRowView {
         let cardWidth = min(SentFileCardView.maxWidth, room)
         var y = top
         for card in fileCards {
-            card.frame = NSRect(x: left, y: y, width: cardWidth, height: SentFileCardView.height)
-            card.needsLayout = true
-            card.layoutSubtreeIfNeeded()
+            let nextFrame = NSRect(x: left, y: y, width: cardWidth, height: SentFileCardView.height)
+            if card.frame != nextFrame { card.frame = nextFrame }
             y += SentFileCardView.height + Self.fileGap
         }
     }
@@ -621,7 +630,10 @@ final class MessageRowView: ChannelRowView {
     }
 
     private func placeNotes(width: CGFloat) {
-        removeAllToolTips()
+        if hasNotesToolTip {
+            removeAllToolTips()
+            hasNotesToolTip = false
+        }
         notesFrame = nil
         guard message.earlierNotes > 0, onOpen != nil, width > 0 else { return }
         let col = Self.column(in: width)
@@ -636,6 +648,7 @@ final class MessageRowView: ChannelRowView {
         guard notes.maxX <= frame.maxX + Opal.line else { return }
         notesFrame = notes
         addToolTip(notes, owner: CatWords.seeEarlierNotes as NSString, userData: nil)
+        hasNotesToolTip = true
         window?.invalidateCursorRects(for: self)
     }
 

@@ -38,7 +38,8 @@ extension ChannelPane {
 
     private func rebuild(_ row: ChannelRow) {
         guard let book, let index = items.firstIndex(of: .channel(row)), index >= first else { return }
-        let fresh = view(for: .channel(row), in: book, among: items)
+        var lookCache: [Speaker: ChannelSpeakerLook] = [:]
+        let fresh = view(for: .channel(row), in: book, isLoneChannelRow: shown.count == 1, primarySpeaker: primarySpeaker(in: book), lookCache: &lookCache)
         views[index - first].removeFromSuperview()
         views[index - first] = fresh
         stack()
