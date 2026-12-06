@@ -1013,13 +1013,37 @@ final class PressPhoneTests: XCTestCase {
         try await shows(PhonePlace.backlog(of: steve.id))
     }
 
-    func testOpenInT3OpensAKittensThreadInT3sOwnPage() async throws {
+    func testOpenInT3OpensAKittensThreadInTheT3App() async throws {
         try await open(at: threadKey)
         try await phone.tap("#t3")
-        try await phone.until("the page opens T3's own page for the thread") { phone.followed.count == 1 }
-        XCTAssertEqual(phone.followed.last?.absoluteString, "https://mac/env%201/a", "at this page's address, on the usual port")
+        try await phone.until("the page opens the thread in the T3 app") { phone.followed.count == 1 }
+        XCTAssertEqual(phone.followed.last?.absoluteString, "t3code://threads/env%201/a")
+        XCTAssertEqual(phone.popups, [], "never opens an in-app browser popup")
         try await phone.press(.returnKey, on: "#t3")
         try await phone.until("and from the keyboard") { phone.followed.count == 2 }
+        XCTAssertEqual(phone.followed.last?.absoluteString, "t3code://threads/env%201/a")
+        XCTAssertEqual(phone.popups, [])
+        try await phone.tap(".card.approval button", "Open in T3")
+        try await phone.until("inline decision card Open in T3 uses the native scheme too") { phone.followed.count == 3 }
+        XCTAssertEqual(phone.followed.last?.absoluteString, "t3code://threads/env%201/a")
+        XCTAssertEqual(phone.popups, [])
+
+        var remote = thread("remote:1", of: steve)
+        remote.machine = .server
+        let remoteBook = ChannelBook.build(
+            kittens: [steve, pepper],
+            threads: [thread("a", of: steve), remote],
+            transcripts: ["remote:1": [Exchange(id: "er", asker: .you, askedAt: noon, ask: "Check", reply: "Done.", repliedAt: noon)]],
+            isReading: false, unreadable: 0, cantReachT3: false
+        )
+        let remoteKey = PhonePlace.key(.thread("remote:1", in: .channel(.of(steve))))
+        phone = Phone(book: remoteBook, now: noon, paired: true)
+        phone.open(remoteKey)
+        try await shows(remoteKey)
+        try await phone.tap("#t3")
+        try await phone.until("a server thread opens with the server environment ID") { phone.followed.count == 1 }
+        XCTAssertEqual(phone.followed.last?.absoluteString, "t3code://threads/srv%201/remote%3A1")
+        XCTAssertEqual(phone.popups, [])
     }
 
     func testAnActivityCardOpensItsThreadInAppAndItsHeaderStillOpensInT3() async throws {
@@ -1030,7 +1054,8 @@ final class PressPhoneTests: XCTestCase {
         XCTAssertEqual(phone.followed, [], "tapping View thread stays inside The Kitty Litter")
         try await phone.tap("#t3")
         try await phone.until("Open in T3 in the thread header still opens T3") { phone.followed.count == 1 }
-        XCTAssertEqual(phone.followed.last?.absoluteString, "https://mac/env%201/a")
+        XCTAssertEqual(phone.followed.last?.absoluteString, "t3code://threads/env%201/a")
+        XCTAssertEqual(phone.popups, [])
     }
 
     func testTappingAWorkerIssueAndActivityCardsOpensThreadsInAppOnPhone() async throws {
@@ -2294,6 +2319,7 @@ private final class Phone: NSObject, WKNavigationDelegate, WKUIDelegate {
     private(set) var stoppedUploads = 0
     private(set) var watched: [String] = []
     private(set) var followed: [URL] = []
+    private(set) var popups: [URL] = []
     private(set) var panels = 0
     var picks: [URL] = []
     private let now: Date
@@ -2541,7 +2567,7 @@ private final class Phone: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     private func send(_ task: WKURLSchemeTask, key: String) {
-        let view = PhoneView(PhonePlace(key, in: book), in: book, now: now, newFrom: book.newFrom, t3: "env 1", priorities: priorities)
+        let view = PhoneView(PhonePlace(key, in: book), in: book, now: now, newFrom: book.newFrom, t3: [.mac: "env 1", .server: "srv 1"], priorities: priorities)
         guard let json = try? JSONEncoder().encode(view.since(shown[ObjectIdentifier(task)])) else { return }
         shown[ObjectIdentifier(task)] = view
         lastSent = String(decoding: json, as: UTF8.self)
@@ -2575,7 +2601,10 @@ private final class Phone: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let url = action.request.url { followed.append(url) }
+        if let url = action.request.url {
+            popups.append(url)
+            followed.append(url)
+        }
         return nil
     }
 

@@ -386,6 +386,7 @@ enum PhoneScriptWorld {
               setTimeout(() => globalThis.window.dispatchEvent(new Event('hashchange')), 0);
             },
             get href() { return 'https://mac.example' + place.pathname + place.search + place.hash; },
+            set href(address) { native.followed(String(address), ''); },
           };
           const move = (address) => {
             const next = parseAddress(address);

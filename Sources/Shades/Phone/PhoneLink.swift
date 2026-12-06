@@ -36,7 +36,7 @@ final class PhoneLink {
     var onPaired: (() -> Void)?
     var onWatching: ((Set<String>) -> Void)?
     var textSize = TextSize.standard
-    var t3: String?
+    var t3: [Machine: String] = [:]
     var readPriorities: ([Kitten]) -> Priorities = { _ in Priorities() }
     var takesFiles: (MessageTarget) -> Bool = { $0.takesFiles }
     var usageLine: () -> String? = { nil }
