@@ -1,0 +1,1379 @@
+import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { writePrivateFileAtomic } from './config.mjs';
+import { connectWebSocket } from './ws.mjs';
+
+const execFileAsync = promisify(execFile);
+
+export const T3_PROTOCOL_VERSION = 2;
+export const T3_SCOPES = ['orchestration:read', 'orchestration:operate', 'filesystem:read', 'access:write'];
+const RENEW_BEFORE_MS = 7 * 24 * 60 * 60 * 1000;
+const CALL_TIMEOUT_MS = 30_000;
+const PING_INTERVAL_MS = 10_000;
+const SILENCE_LIMIT_MS = 25_000;
+const QUICKEST_RETRY_MS = 200;
+const SLOWEST_RETRY_MS = 5_000;
+const TRANSCRIPT_LIMIT = 8_000;
+const CUT_ENDING = '\n\nThe rest is in T3.';
+const BOOKKEEPING_TOOLS = new Set(['todowrite', 'taskcreate', 'taskupdate', 'tasklist', 'taskget', 'toolsearch']);
+const TOOL_BLOCK_NAMES = [
+  'system-reminder', 'task-notification', 'scheduled-task', 'ci-monitor-event', 'side-sessions-event',
+  'bash-input', 'bash-stdout', 'bash-stderr', 'command-name', 'command-message', 'command-args',
+  'local-command-[a-z]+', 'artifact-view-context', 'cross-session-message', 'sandbox_violations',
+].join('|');
+
+export function parseVersionNumbers(version) {
+  if (typeof version !== 'string') return null;
+  const parts = version.split('.');
+  if (parts.length === 0) return null;
+  const nums = [];
+  for (const part of parts) {
+    const match = /^(\d+)/.exec(part);
+    if (!match) return null;
+    nums.push(Number.parseInt(match[1], 10));
+  }
+  return nums;
+}
+
+export function antigravityEffortOptionId(serverVersion) {
+  const nums = parseVersionNumbers(serverVersion);
+  if (!nums) return 'thought_level';
+  const target = [0, 1, 13];
+  for (let i = 0; i < Math.max(nums.length, target.length); i += 1) {
+    const a = nums[i] || 0;
+    const b = target[i] || 0;
+    if (a < b) return 'thinking_level';
+    if (a > b) return 'thought_level';
+  }
+  return 'thought_level';
+}
+
+export function defaultEffortOptionId(provider, serverVersion = null) {
+  if (typeof provider === 'string' && provider.startsWith('codex')) return 'reasoningEffort';
+  if (provider === 'antigravity') return antigravityEffortOptionId(serverVersion);
+  return 'effort';
+}
+
+export function buildModelSelection(choice, serverVersion = null, overrideOptionId = null) {
+  const optionId = overrideOptionId || defaultEffortOptionId(choice.provider, serverVersion);
+  const result = {
+    instanceId: choice.provider,
+    model: choice.model,
+  };
+  if (choice.effort) {
+    result.options = [{ id: optionId, value: choice.effort }];
+  }
+  return result;
+}
+
+export function sessionIdFromToken(token) {
+  if (typeof token !== 'string') return null;
+  const dot = token.indexOf('.');
+  if (dot <= 0) return null;
+  try {
+    const claims = JSON.parse(Buffer.from(token.slice(0, dot), 'base64url').toString('utf8'));
+    if (claims && claims.kind === 'session' && typeof claims.sid === 'string') return claims.sid;
+  } catch {
+  }
+  return null;
+}
+
+export function sameOriginUrl(baseOrigin, relativeUrl) {
+  const base = new URL(baseOrigin);
+  const resolved = new URL(relativeUrl, base);
+  if (resolved.origin !== base.origin) {
+    throw new Error('Refused cross-origin T3 asset or upload URL');
+  }
+  return resolved.toString();
+}
+
+export function stripXmlBlocks(namesPattern, text) {
+  if (typeof text !== 'string' || text.length === 0) return '';
+  const regex = new RegExp(
+    `\`<\\s{0,8}/?\\s{0,8}(?:${namesPattern})(?![\\w-])[^<>\`\\n]{0,200}>\`|<\\s{0,8}(/?)\\s{0,8}(${namesPattern})(?![\\w-])(?:[^<>]{0,200}>)?`,
+    'gi',
+  );
+  let kept = '';
+  let cursor = 0;
+  let inside = null;
+  for (const match of text.matchAll(regex)) {
+    if (!match[2]) continue;
+    const name = match[2].toLowerCase();
+    const closes = match[1].length > 0;
+    const start = match.index;
+    const end = start + match[0].length;
+    if (inside) {
+      if (name !== inside.name) continue;
+      inside.depth += closes ? -1 : 1;
+      if (inside.depth === 0) {
+        inside = null;
+        cursor = end;
+      }
+    } else if (!closes) {
+      kept += text.slice(cursor, start);
+      inside = { name, depth: 1 };
+    } else if (cursor > 0) {
+      cursor = end;
+    }
+  }
+  if (!inside) kept += text.slice(cursor);
+  return kept.trim();
+}
+
+export function stripScreenBlocks(text) {
+  return stripXmlBlocks('screen|attached', text);
+}
+
+export function stripToolBlocks(text) {
+  return stripXmlBlocks(TOOL_BLOCK_NAMES, text);
+}
+
+export function extractOwnWords(text) {
+  if (typeof text !== 'string') return null;
+  const lines = text.split(/\r?\n/);
+  const above = [];
+  for (const line of lines) {
+    if (/^---\s*$/.test(line)) break;
+    above.push(line);
+  }
+  const joined = above.join('\n').trim();
+  if (!joined || stripScreenBlocks(joined) !== joined) return null;
+  const cleaned = stripToolBlocks(joined);
+  if (!cleaned || cleaned === '[User attached one or more files without additional text. Respond using the conversation context and the attached files.]') {
+    return null;
+  }
+  const stripped = cleaned.startsWith('Ultrathink:') ? cleaned.slice('Ultrathink:'.length).trim() : cleaned;
+  if (!stripped) return null;
+  return stripped.length > TRANSCRIPT_LIMIT
+    ? stripped.slice(0, TRANSCRIPT_LIMIT - CUT_ENDING.length) + CUT_ENDING
+    : stripped;
+}
+
+export function runCarriedOnBy(messageId) {
+  if (typeof messageId !== 'string') return null;
+  if (messageId.startsWith('shades-carry-on:')) return messageId.slice('shades-carry-on:'.length) || null;
+  if (!messageId.startsWith('shades-continue:')) return null;
+  const rest = messageId.slice('shades-continue:'.length);
+  const sep = rest.lastIndexOf(':');
+  if (sep < 0) return rest || null;
+  return rest.slice(0, sep) || null;
+}
+
+function stepKindForItem(item) {
+  switch (item.type) {
+    case 'command_execution':
+      return item.nativeItemRef ? 'command' : null;
+    case 'file_change':
+      return 'edit';
+    case 'file_search':
+    case 'web_search':
+      return 'search';
+    case 'subagent':
+      return 'subtask';
+    case 'dynamic_tool': {
+      const tool = String(item.toolName || '').toLowerCase();
+      if (BOOKKEEPING_TOOLS.has(tool)) return null;
+      if (tool === 'read' || tool === 'notebookread') return 'read';
+      if (tool === 'grep' || tool === 'glob' || tool === 'ls') return 'search';
+      return 'tool';
+    }
+    default:
+      return null;
+  }
+}
+
+function parseTimestamp(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value);
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+  return 0;
+}
+
+export function parseRunsWork(items, runs, plans, exchangeForRun) {
+  const ownItems = (items || [])
+    .filter((i) => i && !i.parentItemId && i.runId && i.type !== 'user_message')
+    .sort((a, b) => parseTimestamp(a.startedAt || a.updatedAt) - parseTimestamp(b.startedAt || b.updatedAt));
+  const byRun = new Map();
+  for (const item of ownItems) {
+    if (!byRun.has(item.runId)) byRun.set(item.runId, []);
+    byRun.get(item.runId).push(item);
+  }
+  const checklists = new Map();
+  for (const plan of plans || []) {
+    if (plan && plan.kind === 'todo_list' && plan.status !== 'superseded' && plan.runId) {
+      checklists.set(plan.runId, (plan.steps || []).map((step) => ({
+        text: stripToolBlocks(stripScreenBlocks(step.text || '')),
+        state: step.status === 'completed' ? 'done' : step.status === 'running' ? 'underWay' : 'waiting',
+        since: step.durationAnchorAt ? parseTimestamp(step.durationAnchorAt) : null,
+      })));
+    }
+  }
+
+  const out = [];
+  for (const run of runs || []) {
+    if (!run || !run.startedAt) continue;
+    const startedAt = parseTimestamp(run.startedAt);
+    const runItems = byRun.get(run.id) || [];
+    let movedAt = startedAt;
+    const taken = {};
+    const stepEntries = [];
+    let lastWentOn = -1;
+    for (let idx = 0; idx < runItems.length; idx += 1) {
+      const item = runItems[idx];
+      const ts = Math.max(parseTimestamp(item.startedAt), parseTimestamp(item.completedAt), parseTimestamp(item.updatedAt));
+      if (ts > movedAt) movedAt = ts;
+      if (item.type === 'assistant_message' || item.type === 'reasoning') lastWentOn = idx;
+      const kind = stepKindForItem(item);
+      if (kind) {
+        taken[kind] = (taken[kind] || 0) + 1;
+        stepEntries.push({ kind, idx, item });
+      }
+    }
+    const isOver = ['completed', 'failed', 'interrupted', 'cancelled', 'rolled_back'].includes(run.status);
+    let latest = null;
+    if (stepEntries.length > 0) {
+      let currentPos = -1;
+      for (let i = stepEntries.length - 1; i >= 0; i -= 1) {
+        if (stepEntries[i].idx > lastWentOn && stepEntries[i].item.status === 'running') {
+          currentPos = i;
+          break;
+        }
+      }
+      if (currentPos < 0) currentPos = stepEntries.length - 1;
+      const current = stepEntries[currentPos];
+      let firstPos = currentPos;
+      while (firstPos > 0 && stepEntries[firstPos - 1].kind === current.kind) firstPos -= 1;
+      latest = {
+        kind: current.kind,
+        inARow: currentPos - firstPos + 1,
+        since: parseTimestamp(stepEntries[firstPos].item.startedAt || stepEntries[firstPos].item.updatedAt),
+        endedAt: current.item.status === 'running' && !isOver
+          ? null
+          : parseTimestamp(current.item.completedAt || current.item.updatedAt || current.item.startedAt),
+      };
+    }
+    const runningSubtasks = runItems.filter((i) => stepKindForItem(i) === 'subtask' && i.status === 'running');
+    const subtasks = !isOver && runningSubtasks.length > 0
+      ? {
+          kind: 'subtask',
+          inARow: runningSubtasks.length,
+          since: parseTimestamp(runningSubtasks[0].startedAt || runningSubtasks[0].updatedAt),
+        }
+      : null;
+
+    out.push({
+      id: run.id,
+      exchangeID: exchangeForRun ? exchangeForRun(run.id) : null,
+      startedAt,
+      endedAt: isOver ? (run.completedAt ? parseTimestamp(run.completedAt) : movedAt) : null,
+      movedAt,
+      taken,
+      latest,
+      subtasks,
+      checklist: checklists.get(run.id) || [],
+    });
+  }
+  return out;
+}
+
+export function parseTranscript(projection) {
+  const runs = Array.isArray(projection?.runs) ? projection.runs : [];
+  const items = Array.isArray(projection?.turnItems) ? projection.turnItems : [];
+  const plans = Array.isArray(projection?.plans) ? projection.plans : [];
+  const askedInRun = new Map();
+  for (const run of runs) {
+    if (run && run.id && run.userMessageId) askedInRun.set(run.id, run.userMessageId);
+  }
+
+  const ownItems = items
+    .filter((i) => i && !i.parentItemId)
+    .sort((a, b) => parseTimestamp(a.startedAt || a.updatedAt) - parseTimestamp(b.startedAt || b.updatedAt));
+
+  const exchanges = [];
+  const byMessage = new Map();
+  const steered = new Map();
+  const woken = new Map();
+
+  const exchangeForRun = (runId) => {
+    if (steered.has(runId)) return steered.get(runId);
+    const msgId = askedInRun.get(runId);
+    return msgId !== undefined && byMessage.has(msgId) ? byMessage.get(msgId) : null;
+  };
+
+  const ensureExchange = (item) => {
+    const idx = item.runId ? exchangeForRun(item.runId) : null;
+    if (idx !== null && idx !== undefined) return idx;
+    if (exchanges.length > 0) return exchanges.length - 1;
+    exchanges.push({
+      id: item.id,
+      asker: 'you',
+      askedAt: parseTimestamp(item.startedAt || item.updatedAt),
+      ask: null,
+      reply: null,
+      repliedAt: null,
+      failure: null,
+      earlierNotes: 0,
+      files: [],
+    });
+    return 0;
+  };
+
+  for (const item of ownItems) {
+    const when = parseTimestamp(item.startedAt || item.updatedAt);
+    if (item.type === 'user_message') {
+      if (item.idleCompaction || item.workflowScript) continue;
+      const carried = !item.senderThreadId ? runCarriedOnBy(item.messageId) : null;
+      if (carried) {
+        const opened = askedInRun.has(carried) ? byMessage.get(askedInRun.get(carried)) : null;
+        const answered = steered.has(carried) ? steered.get(carried) : (opened ?? (exchanges.length > 0 ? exchanges.length - 1 : null));
+        if (answered !== null && answered !== undefined) exchanges[answered].failure = null;
+        if (item.messageId) byMessage.set(item.messageId, opened ?? answered);
+        if (item.runId) {
+          if (steered.has(carried)) steered.set(item.runId, steered.get(carried));
+          if (opened !== null && opened !== undefined) exchanges[opened].opensRun = item.runId;
+        }
+        continue;
+      }
+      if (item.messageId) byMessage.set(item.messageId, exchanges.length);
+      if (item.runId && askedInRun.has(item.runId) && askedInRun.get(item.runId) !== item.messageId) {
+        steered.set(item.runId, exchanges.length);
+      }
+      const isFromPerson = item.createdBy === undefined || item.createdBy === null || item.createdBy === 'user';
+      const isRelay = !item.senderThreadId && typeof item.messageId === 'string' && item.messageId.startsWith('shades-relay:');
+      const asker = item.scheduledTaskId ? 'schedule' : (isFromPerson || isRelay ? 'you' : 'agent');
+      const ask = isFromPerson || isRelay ? extractOwnWords(item.text) : (item.text ? stripScreenBlocks(item.text) : null);
+      const files = isFromPerson && Array.isArray(item.attachments)
+        ? item.attachments.filter((a) => a && a.name).map((a) => ({ name: a.name, attachmentID: a.id, mimeType: a.mimeType || null }))
+        : [];
+      exchanges.push({
+        id: item.id,
+        asker,
+        askedAt: when,
+        ask,
+        reply: null,
+        repliedAt: null,
+        failure: null,
+        earlierNotes: 0,
+        files,
+        opensRun: item.runId && askedInRun.get(item.runId) === item.messageId ? item.runId : null,
+      });
+    } else if (item.type === 'assistant_message' && !String(item.id || '').includes('thinking') && typeof item.text === 'string' && item.text.trim().length > 0) {
+      const idx = ensureExchange(item);
+      const words = stripScreenBlocks(item.text);
+      const capped = words.length > TRANSCRIPT_LIMIT
+        ? words.slice(0, TRANSCRIPT_LIMIT - CUT_ENDING.length) + CUT_ENDING
+        : words;
+      if (exchanges[idx].reply !== null) exchanges[idx].earlierNotes += 1;
+      exchanges[idx].reply = capped;
+      exchanges[idx].repliedAt = parseTimestamp(item.updatedAt || item.startedAt);
+      exchanges[idx].failure = null;
+    } else if (item.type === 'error') {
+      const idx = ensureExchange(item);
+      const msg = item.failure?.message ? stripScreenBlocks(item.failure.message) : 'Something went wrong.';
+      exchanges[idx].failure = msg;
+    }
+    if (item.runId && exchangeForRun(item.runId) === null && exchanges.length > 0) {
+      woken.set(item.runId, exchanges.length - 1);
+    }
+  }
+
+  const runsWork = parseRunsWork(items, runs, plans, (runId) => {
+    const idx = exchangeForRun(runId) ?? woken.get(runId);
+    return idx !== undefined && idx !== null && exchanges[idx] ? exchanges[idx].id : null;
+  });
+
+  return { exchanges, runs: runsWork };
+}
+
+export function deriveAgentStatus(shell) {
+  const pending = shell?.pendingRuntimeRequest;
+  if (pending && pending.blocking !== false) {
+    if (pending.kind === 'user_input') return 'waitingForAnswer';
+    if (['command', 'file-read', 'file-change', 'mcp-elicitation', 'permission'].includes(pending.kind)) {
+      return 'waitingForApproval';
+    }
+  }
+  switch (shell?.status) {
+    case 'preparing':
+    case 'queued':
+    case 'starting':
+      return 'starting';
+    case 'running':
+    case 'waiting':
+      return 'running';
+    case 'completed':
+      return 'completed';
+    case 'failed':
+      return 'failed';
+    case 'interrupted':
+    case 'cancelled':
+    case 'rolled_back':
+      return 'interrupted';
+    default:
+      return 'idle';
+  }
+}
+
+export function approvalSummary(kind, item, related = null) {
+  const said = item?.prompt || item?.title || item?.reason || '';
+  const shorten = (text) => {
+    const line = String(text || '').trim().split(/\r?\n/)[0] || '';
+    if (!line) return null;
+    return line.length > 180 ? `${line.slice(0, 179)}…` : line;
+  };
+  switch (kind) {
+    case 'command': {
+      const cmd = typeof related?.input === 'string' ? related.input : said;
+      return shorten(cmd) ? `Run: ${shorten(cmd)}` : 'Run a command';
+    }
+    case 'file-change':
+      return shorten(related?.fileName || said) ? `Change: ${shorten(related?.fileName || said)}` : 'Change some files';
+    case 'file-read':
+      return shorten(said) ? `Read: ${shorten(said)}` : 'Read a file';
+    case 'mcp-elicitation': {
+      const asker = item?.appName || 'A tool';
+      return shorten(said) ? `${asker} asks: ${shorten(said)}` : `${asker} has a question`;
+    }
+    case 'permission':
+      return shorten(said) || 'Get more permissions';
+    default:
+      return shorten(said) || 'Needs approval';
+  }
+}
+
+export function parseAnswerForm(questions) {
+  if (!Array.isArray(questions) || questions.length === 0) return null;
+  const parts = [];
+  for (const q of questions) {
+    if (!q || typeof q.id !== 'string' || !q.id) return null;
+    const options = Array.isArray(q.options) ? q.options : [];
+    const part = {
+      key: q.id,
+      text: String(q.question || ''),
+      options: options.map((o) => String(o.label || '')),
+      values: options.map((o) => String(o.value ?? o.label ?? '')),
+      takesOwnWords: q.allowCustomAnswer !== false,
+      picksSeveral: q.multiSelect === true,
+    };
+    const existingIndex = parts.findIndex((p) => p.key === q.id);
+    if (existingIndex < 0) {
+      parts.push(part);
+    } else if (JSON.stringify(parts[existingIndex]) !== JSON.stringify(part)) {
+      parts[existingIndex] = {
+        key: q.id,
+        text: `${parts[existingIndex].text}\n${part.text}`,
+        options: [],
+        values: [],
+        takesOwnWords: true,
+        picksSeveral: false,
+      };
+    }
+  }
+  return { parts };
+}
+
+export class T3AuthClient {
+  constructor({ origin, stateDir, t3Bin = 't3', label = 'Shades Hub', fetchImpl = null, execFileImpl = null, now = () => Date.now() }) {
+    this.origin = origin.replace(/\/+$/, '');
+    this.sessionPath = path.join(stateDir, 't3-session.json');
+    this.t3Bin = t3Bin;
+    this.label = label;
+    this.fetchImpl = fetchImpl || fetch;
+    this.execFileImpl = execFileImpl || execFileAsync;
+    this.now = now;
+    this.credential = null;
+    this.environment = null;
+  }
+
+  async checkEnvironment() {
+    const res = await this.fetchImpl(`${this.origin}/.well-known/t3/environment`, { redirect: 'manual' });
+    if (res.status !== 200) throw new Error(`T3 environment probe failed: HTTP ${res.status}`);
+    const env = await res.json();
+    if (env.orchestrationProtocolVersion !== T3_PROTOCOL_VERSION) {
+      throw new Error(`Incompatible T3 protocol version: ${env.orchestrationProtocolVersion}`);
+    }
+    this.environment = env;
+    return env;
+  }
+
+  #loadSaved() {
+    if (this.credential) return this.credential;
+    if (!fs.existsSync(this.sessionPath)) return null;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(this.sessionPath, 'utf8'));
+      if (parsed && typeof parsed.token === 'string' && typeof parsed.sessionId === 'string') {
+        this.credential = parsed;
+        return parsed;
+      }
+    } catch {
+    }
+    return null;
+  }
+
+  #saveCredential(cred) {
+    this.credential = cred;
+    writePrivateFileAtomic(this.sessionPath, JSON.stringify(cred), 0o600);
+  }
+
+  async #validateSaved(saved) {
+    const res = await this.fetchImpl(`${this.origin}/api/auth/session`, {
+      headers: { Authorization: `Bearer ${saved.token}` },
+      redirect: 'manual',
+    });
+    if (res.status === 401) return null;
+    if (res.status !== 200) throw new Error(`T3 session check failed: HTTP ${res.status}`);
+    const state = await res.json();
+    if (!state.authenticated) return null;
+    const granted = new Set(state.permissions || state.scopes || []);
+    for (const scope of T3_SCOPES) {
+      if (!granted.has(scope)) return null;
+    }
+    const expiresAt = state.expiresAt ? Date.parse(state.expiresAt) : null;
+    const dueForRenewal = expiresAt !== null && !Number.isNaN(expiresAt) && (expiresAt - this.now()) < RENEW_BEFORE_MS;
+    return { credential: saved, dueForRenewal, expiresAt };
+  }
+
+  async #renewOverHttp(saved) {
+    const pairRes = await this.fetchImpl(`${this.origin}/api/auth/pairing-token`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${saved.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ label: this.label, scopes: T3_SCOPES }),
+      redirect: 'manual',
+    });
+    if (pairRes.status !== 200) return null;
+    const paired = await pairRes.json();
+    if (!paired || typeof paired.credential !== 'string') return null;
+
+    const form = new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange',
+      subject_token: paired.credential,
+      subject_token_type: 'urn:t3:params:oauth:token-type:environment-bootstrap',
+      requested_token_type: 'urn:ietf:params:oauth:token-type:access_token',
+      scope: T3_SCOPES.join(' '),
+      client_label: this.label,
+      client_device_type: 'bot',
+    });
+    const tokRes = await this.fetchImpl(`${this.origin}/oauth/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: form.toString(),
+      redirect: 'manual',
+    });
+    if (tokRes.status !== 200) return null;
+    const issued = await tokRes.json();
+    if (!issued || typeof issued.access_token !== 'string') return null;
+    const sessionId = sessionIdFromToken(issued.access_token);
+    if (!sessionId) return null;
+    const next = {
+      sessionId,
+      token: issued.access_token,
+      expiresAt: typeof issued.expires_in === 'number' ? new Date(this.now() + issued.expires_in * 1000).toISOString() : null,
+    };
+    this.#saveCredential(next);
+    if (saved.sessionId && saved.sessionId !== sessionId) {
+      this.fetchImpl(`${this.origin}/api/auth/clients/revoke`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${next.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ sessionId: saved.sessionId }),
+        redirect: 'manual',
+      }).catch(() => {});
+    }
+    return next;
+  }
+
+  async #revokeSession(sessionId, activeToken) {
+    if (!sessionId || !activeToken) return;
+    try {
+      await this.fetchImpl(`${this.origin}/api/auth/clients/revoke`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${activeToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ sessionId }),
+        redirect: 'manual',
+      });
+    } catch {
+    }
+  }
+
+  async #issueViaCli(previousSessionId = null) {
+    const args = [
+      'auth', 'session', 'issue',
+      '--scope', 'orchestration:read',
+      '--scope', 'orchestration:operate',
+      '--scope', 'filesystem:read',
+      '--scope', 'access:write',
+      '--ttl', '30d',
+      '--label', this.label,
+      '--json',
+    ];
+    const { stdout } = await this.execFileImpl(this.t3Bin, args, { timeout: 20_000 });
+    const raw = String(stdout || '');
+    const open = raw.indexOf('{');
+    const close = raw.lastIndexOf('}');
+    if (open < 0 || close <= open) throw new Error('T3 CLI returned invalid session JSON');
+    const parsed = JSON.parse(raw.slice(open, close + 1));
+    if (!parsed || typeof parsed.token !== 'string' || typeof parsed.sessionId !== 'string') {
+      throw new Error('T3 CLI session missing token or sessionId');
+    }
+    const next = {
+      sessionId: parsed.sessionId,
+      token: parsed.token,
+      expiresAt: parsed.expiresAt || null,
+    };
+    this.#saveCredential(next);
+    if (previousSessionId && previousSessionId !== next.sessionId) {
+      this.#revokeSession(previousSessionId, next.token).catch(() => {});
+    }
+    return next;
+  }
+
+  async getToken({ forceNew = false } = {}) {
+    await this.checkEnvironment();
+    const existing = this.#loadSaved();
+    const saved = forceNew ? null : existing;
+    if (saved) {
+      const checked = await this.#validateSaved(saved);
+      if (checked && !checked.dueForRenewal) return checked.credential.token;
+      if (checked && checked.dueForRenewal) {
+        const renewed = await this.#renewOverHttp(checked.credential);
+        if (renewed) return renewed.token;
+        try {
+          const fresh = await this.#issueViaCli(checked.credential.sessionId);
+          return fresh.token;
+        } catch {
+          return checked.credential.token;
+        }
+      }
+    }
+    const fresh = await this.#issueViaCli(existing?.sessionId || null);
+    return fresh.token;
+  }
+
+  wsUrl() {
+    const parsed = new URL(this.origin);
+    parsed.protocol = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
+    parsed.pathname = '/ws';
+    parsed.search = `?orchestrationProtocol=${T3_PROTOCOL_VERSION}`;
+    return parsed.toString();
+  }
+}
+
+export class T3Client extends EventEmitter {
+  constructor({ origin, stateDir, t3Bin = 't3', fetchImpl = null, execFileImpl = null, connectWsImpl = null, now = () => Date.now() }) {
+    super();
+    this.origin = origin.replace(/\/+$/, '');
+    this.auth = new T3AuthClient({ origin: this.origin, stateDir, t3Bin, fetchImpl, execFileImpl, now });
+    this.fetchImpl = fetchImpl || fetch;
+    this.connectWsImpl = connectWsImpl || connectWebSocket;
+    this.now = now;
+
+    this.ws = null;
+    this.connected = false;
+    this.stopped = false;
+    this.reconnectTimer = null;
+    this.pingTimer = null;
+    this.retryDelayMs = QUICKEST_RETRY_MS;
+    this.lastFrameAt = 0;
+    this.nextRequestId = 0;
+
+    this.pendingCalls = new Map();
+    this.subscriptions = new Map();
+    this.subByRequestId = new Map();
+
+    this.projects = new Map();
+    this.threads = new Map();
+    this.scheduledTasks = new Map();
+    this.projections = new Map();
+    this.pendingRequestDetails = new Map();
+    this.scratchProjectId = null;
+    this.usageLimits = null;
+    this.usageLimitResetAt = null;
+  }
+
+  get environmentId() {
+    return this.auth.environment?.environmentId || null;
+  }
+
+  get serverVersion() {
+    return this.auth.environment?.serverVersion || null;
+  }
+
+  start() {
+    if (this.stopped) return;
+    this.#ensureShellSubscription();
+    this.#ensureSchedulesSubscription();
+    this.#connectLoop(false);
+  }
+
+  stop() {
+    this.stopped = true;
+    clearTimeout(this.reconnectTimer);
+    clearInterval(this.pingTimer);
+    this.reconnectTimer = null;
+    this.pingTimer = null;
+    for (const [, call] of this.pendingCalls) {
+      clearTimeout(call.timer);
+      call.reject(new Error('T3 client stopped'));
+    }
+    this.pendingCalls.clear();
+    if (this.ws) {
+      this.ws.close(1000, 'shutdown');
+      this.ws = null;
+    }
+    this.connected = false;
+  }
+
+  async #connectLoop(forceNew) {
+    if (this.stopped) return;
+    try {
+      const token = await this.auth.getToken({ forceNew });
+      if (this.stopped) return;
+      const ws = await this.connectWsImpl(this.auth.wsUrl(), {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (this.stopped) {
+        ws.close();
+        return;
+      }
+      this.ws = ws;
+      this.connected = true;
+      this.retryDelayMs = QUICKEST_RETRY_MS;
+      this.lastFrameAt = this.now();
+
+      ws.on('message', (data) => this.#onMessage(data));
+      ws.on('error', () => {});
+      ws.on('close', () => this.#onDisconnect(ws, false));
+
+      this.#startKeepAlive(ws);
+      for (const subId of this.subscriptions.keys()) {
+        this.#openSubscription(subId);
+      }
+      this.emit('connection', true);
+      this.refreshServerConfig().catch(() => {});
+    } catch (error) {
+      const unauthorized = error && error.statusCode === 401;
+      this.#scheduleReconnect(unauthorized);
+    }
+  }
+
+  #startKeepAlive(ws) {
+    clearInterval(this.pingTimer);
+    this.pingTimer = setInterval(() => {
+      if (this.ws !== ws || !ws.isOpen) return;
+      if (this.now() - this.lastFrameAt > SILENCE_LIMIT_MS) {
+        ws.terminate();
+        return;
+      }
+      ws.sendJson({ _tag: 'Ping' });
+    }, PING_INTERVAL_MS);
+  }
+
+  #onDisconnect(ws, forceNew) {
+    if (this.ws !== ws) return;
+    clearInterval(this.pingTimer);
+    this.pingTimer = null;
+    this.ws = null;
+    const wasConnected = this.connected;
+    this.connected = false;
+    for (const [reqId, call] of this.pendingCalls) {
+      clearTimeout(call.timer);
+      call.reject(new Error('T3 connection lost'));
+      this.pendingCalls.delete(reqId);
+    }
+    this.subByRequestId.clear();
+    for (const sub of this.subscriptions.values()) {
+      sub.requestId = null;
+    }
+    if (wasConnected) this.emit('connection', false);
+    this.#scheduleReconnect(forceNew);
+  }
+
+  #scheduleReconnect(forceNew) {
+    if (this.stopped || this.reconnectTimer) return;
+    const delay = this.retryDelayMs;
+    this.retryDelayMs = Math.min(this.retryDelayMs * 2, SLOWEST_RETRY_MS);
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      this.#connectLoop(forceNew);
+    }, delay);
+  }
+
+  #nextId() {
+    this.nextRequestId += 1;
+    return String(this.nextRequestId);
+  }
+
+  #onMessage(raw) {
+    this.lastFrameAt = this.now();
+    const text = Buffer.isBuffer(raw) ? raw.toString('utf8') : String(raw);
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      return;
+    }
+    const frames = Array.isArray(parsed) ? parsed : [parsed];
+    for (const frame of frames) {
+      if (!frame || typeof frame !== 'object') continue;
+      if (frame._tag === 'Pong') continue;
+      const reqId = frame.requestId;
+      if (!reqId) continue;
+
+      if (frame._tag === 'Chunk') {
+        const subId = this.subByRequestId.get(reqId);
+        if (subId) {
+          const sub = this.subscriptions.get(subId);
+          if (sub) {
+            const values = Array.isArray(frame.values) ? frame.values : [];
+            Promise.resolve(sub.onChunk(values))
+              .catch(() => {})
+              .finally(() => {
+                if (this.ws && this.ws.isOpen && this.subByRequestId.get(reqId) === subId) {
+                  this.ws.sendJson({ _tag: 'Ack', requestId: reqId });
+                }
+              });
+          }
+        }
+        continue;
+      }
+
+      if (frame._tag === 'Exit') {
+        const call = this.pendingCalls.get(reqId);
+        if (call) {
+          this.pendingCalls.delete(reqId);
+          clearTimeout(call.timer);
+          const exit = frame.exit;
+          if (exit && exit._tag === 'Success') {
+            call.resolve(exit.value);
+          } else {
+            const cause = Array.isArray(exit?.cause) ? exit.cause : [];
+            const msg = cause.map((c) => c?.error?.detail || c?.error?.message || c?.error?._tag || c?.defect).find(Boolean)
+              || 'T3 Code turned that down.';
+            call.reject(new Error(msg));
+          }
+          continue;
+        }
+        const subId = this.subByRequestId.get(reqId);
+        if (subId) {
+          this.subByRequestId.delete(reqId);
+          const sub = this.subscriptions.get(subId);
+          if (sub) {
+            sub.requestId = null;
+            if (sub.retriesOnFailure && !this.stopped) {
+              setTimeout(() => {
+                if (this.ws && this.ws.isOpen && this.subscriptions.has(subId) && !sub.requestId) {
+                  this.#openSubscription(subId);
+                }
+              }, 1000);
+            } else {
+              this.subscriptions.delete(subId);
+              if (sub.onEnd) sub.onEnd(frame.exit);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  call(method, payload = {}) {
+    return new Promise((resolve, reject) => {
+      if (!this.ws || !this.ws.isOpen) {
+        reject(new Error('T3 Code is not connected'));
+        return;
+      }
+      const id = this.#nextId();
+      const timer = setTimeout(() => {
+        this.pendingCalls.delete(id);
+        reject(new Error(`T3 RPC timed out: ${method}`));
+      }, CALL_TIMEOUT_MS);
+      this.pendingCalls.set(id, { resolve, reject, timer });
+      this.ws.sendJson({ _tag: 'Request', id, tag: method, payload, headers: [] });
+    });
+  }
+
+  subscribe(method, payloadFn, { onChunk, onEnd = null, retriesOnFailure = false } = {}) {
+    const id = crypto.randomUUID();
+    this.subscriptions.set(id, { method, payloadFn, onChunk, onEnd, retriesOnFailure, requestId: null });
+    if (this.ws && this.ws.isOpen) {
+      this.#openSubscription(id);
+    }
+    return id;
+  }
+
+  unsubscribe(subId) {
+    const sub = this.subscriptions.get(subId);
+    if (!sub) return;
+    this.subscriptions.delete(subId);
+    if (sub.requestId) {
+      this.subByRequestId.delete(sub.requestId);
+      if (this.ws && this.ws.isOpen) {
+        this.ws.sendJson({ _tag: 'Interrupt', requestId: sub.requestId });
+      }
+    }
+  }
+
+  #openSubscription(subId) {
+    const sub = this.subscriptions.get(subId);
+    if (!sub || sub.requestId || !this.ws || !this.ws.isOpen) return;
+    const reqId = this.#nextId();
+    sub.requestId = reqId;
+    this.subByRequestId.set(reqId, subId);
+    const payload = typeof sub.payloadFn === 'function' ? sub.payloadFn() : (sub.payloadFn || {});
+    this.ws.sendJson({ _tag: 'Request', id: reqId, tag: sub.method, payload, headers: [] });
+  }
+
+  #ensureShellSubscription() {
+    if (this.shellSubId) return;
+    this.shellSubId = this.subscribe(
+      'orchestration.subscribeShell',
+      () => ({ requestCompletionMarker: true, omitIdleSubagents: true, omitOlderSettled: true }),
+      {
+        retriesOnFailure: true,
+        onChunk: (items) => {
+          let changed = false;
+          for (const item of items) {
+            if (!item || typeof item !== 'object') continue;
+            if (item.kind === 'snapshot' && item.snapshot) {
+              if (Array.isArray(item.snapshot.projects)) {
+                this.projects.clear();
+                for (const p of item.snapshot.projects) {
+                  if (p && p.id) this.projects.set(p.id, p);
+                }
+              }
+              if (!item.resolvedRepositoryIdentityRoots && Array.isArray(item.snapshot.threads)) {
+                this.threads.clear();
+                for (const t of item.snapshot.threads) {
+                  if (t && t.id) this.#upsertThreadShell(t);
+                }
+              }
+              changed = true;
+            } else if (item.kind === 'thread.updated' && item.thread) {
+              if (item.location === 'archive') {
+                this.threads.delete(item.thread.id);
+              } else {
+                this.#upsertThreadShell(item.thread);
+              }
+              changed = true;
+            } else if (item.kind === 'thread.removed' && item.threadId) {
+              this.threads.delete(item.threadId);
+              changed = true;
+            } else if (item.kind === 'project.updated' && item.project) {
+              this.projects.set(item.project.id, item.project);
+              changed = true;
+            } else if (item.kind === 'project.removed' && item.projectId) {
+              this.projects.delete(item.projectId);
+              changed = true;
+            }
+          }
+          if (changed) this.emit('shell');
+        },
+      },
+    );
+  }
+
+  #upsertThreadShell(shell) {
+    const prev = this.threads.get(shell.id);
+    this.threads.set(shell.id, shell);
+    if (shell.lastErrorClass === 'usage_limit' && shell.providerInstanceId === 'claudeAgent') {
+      const resetMs = shell.usageLimitResetAt ? parseTimestamp(shell.usageLimitResetAt) : this.now() + 15 * 60 * 1000;
+      if (resetMs > this.now() && resetMs - this.now() <= 8 * 24 * 60 * 60 * 1000) {
+        if (!this.usageLimitResetAt || resetMs > this.usageLimitResetAt) {
+          this.usageLimitResetAt = resetMs;
+        }
+      }
+    }
+    const pending = shell.pendingRuntimeRequest;
+    if (pending && pending.id && !this.pendingRequestDetails.has(pending.id)) {
+      this.#fetchPendingRequestDetail(shell.id, pending).catch(() => {});
+    }
+    const prevStatus = prev ? deriveAgentStatus(prev) : null;
+    const nextStatus = deriveAgentStatus(shell);
+    if (prev && prevStatus !== nextStatus) {
+      this.emit('threadTransition', { thread: shell, prevStatus, nextStatus });
+    }
+  }
+
+  async #fetchPendingRequestDetail(threadId, pending) {
+    const itemId = `turn-item:runtime-request:${encodeURIComponent(pending.id)}`;
+    try {
+      const res = await this.call('orchestration.getTurnItem', { threadId, itemId });
+      if (res && res.item) {
+        this.pendingRequestDetails.set(pending.id, res.item);
+        this.emit('shell');
+      }
+    } catch {
+    }
+  }
+
+  #ensureSchedulesSubscription() {
+    if (this.schedulesSubId) return;
+    this.schedulesSubId = this.subscribe(
+      'scheduledTasks.subscribe',
+      () => ({}),
+      {
+        retriesOnFailure: true,
+        onChunk: (items) => {
+          for (const item of items) {
+            if (!item || !Array.isArray(item.tasks)) continue;
+            this.scheduledTasks.clear();
+            for (const task of item.tasks) {
+              if (task && task.id) this.scheduledTasks.set(task.id, task);
+            }
+            this.emit('schedules');
+          }
+        },
+      },
+    );
+  }
+
+  async refreshServerConfig() {
+    const cfg = await this.call('server.getConfig', {});
+    if (cfg && Array.isArray(cfg.providers)) {
+      const claude = cfg.providers.find((p) => p && (p.id === 'claudeAgent' || p.provider === 'claudeAgent'));
+      if (claude && claude.usageLimits) {
+        this.usageLimits = claude.usageLimits;
+        this.emit('usage');
+      }
+    }
+    return cfg;
+  }
+
+  projectForRepository(canonicalKey) {
+    if (!canonicalKey) return null;
+    const matches = [];
+    for (const p of this.projects.values()) {
+      if (p?.repositoryIdentity?.canonicalKey === canonicalKey) matches.push(p);
+    }
+    return matches.length === 1 ? matches[0] : null;
+  }
+
+  projectAtPath(workspaceRoot) {
+    if (!workspaceRoot) return null;
+    const normalized = path.resolve(workspaceRoot);
+    for (const p of this.projects.values()) {
+      if (p?.workspaceRoot && path.resolve(p.workspaceRoot) === normalized) return p;
+    }
+    return null;
+  }
+
+  async ensureProject(workspaceRoot, title) {
+    const existing = this.projectAtPath(workspaceRoot);
+    if (existing) return existing.id;
+    try {
+      const created = await this.call('projects.mutate', {
+        type: 'project.create',
+        commandId: crypto.randomUUID(),
+        projectId: crypto.randomUUID(),
+        title,
+        workspaceRoot,
+      });
+      if (created && created.id) return created.id;
+    } catch (error) {
+      const retry = this.projectAtPath(workspaceRoot);
+      if (retry) return retry.id;
+      throw error;
+    }
+    const retry = this.projectAtPath(workspaceRoot);
+    if (retry) return retry.id;
+    throw new Error('Could not register project in T3');
+  }
+
+  async ensureScratchProject() {
+    if (this.scratchProjectId) return this.scratchProjectId;
+    const res = await this.call('projects.ensureScratch', {});
+    this.scratchProjectId = res.projectId;
+    return this.scratchProjectId;
+  }
+
+  async launchThread({ projectId, title = '', generateTitle = true, modelChoice, runtimeMode = 'full-access', text, attachments = [] }) {
+    const threadId = crypto.randomUUID();
+    const messageId = crypto.randomUUID();
+    const result = await this.call('orchestration.launchThread', {
+      commandId: crypto.randomUUID(),
+      threadId,
+      projectId,
+      title,
+      generateTitle,
+      modelSelection: buildModelSelection(modelChoice, this.serverVersion),
+      runtimeMode,
+      interactionMode: 'default',
+      workspaceStrategy: { type: 'root' },
+      initialMessage: { messageId, text, attachments },
+    });
+    if (result?.projection) {
+      this.projections.set(result.threadId || threadId, result.projection);
+    }
+    return result;
+  }
+
+  async dispatchMessage({ threadId, text, attachments = [], deliveryIntent = null, modelChoice = null, createdBy = 'user', messageId = null, commandId = null, manualContinuationOfRunId = null }) {
+    const payload = {
+      type: 'message.dispatch',
+      commandId: commandId || crypto.randomUUID(),
+      threadId,
+      messageId: messageId || crypto.randomUUID(),
+      text,
+      attachments,
+      dispatchMode: { type: 'start_immediately' },
+      createdBy,
+      creationSource: 'web',
+    };
+    if (deliveryIntent) payload.deliveryIntent = deliveryIntent;
+    if (modelChoice) payload.modelSelection = buildModelSelection(modelChoice, this.serverVersion);
+    if (manualContinuationOfRunId) payload.manualContinuationOfRunId = manualContinuationOfRunId;
+    return this.call('orchestration.dispatchCommand', payload);
+  }
+
+  async interruptRun({ threadId, runId }) {
+    return this.call('orchestration.dispatchCommand', {
+      type: 'run.interrupt',
+      commandId: crypto.randomUUID(),
+      threadId,
+      runId,
+      holdQueue: true,
+    });
+  }
+
+  async respondToRequest({ threadId, requestId, decision = null, answers = null }) {
+    const payload = {
+      type: 'runtime-request.respond',
+      commandId: crypto.randomUUID(),
+      threadId,
+      requestId,
+    };
+    if (decision) payload.decision = decision;
+    if (answers) payload.answers = answers;
+    return this.call('orchestration.dispatchCommand', payload);
+  }
+
+  async settleThread(threadId) {
+    return this.call('orchestration.dispatchCommand', {
+      type: 'thread.settle',
+      commandId: crypto.randomUUID(),
+      threadId,
+    });
+  }
+
+  async archiveThread(threadId) {
+    return this.call('orchestration.dispatchCommand', {
+      type: 'thread.archive',
+      commandId: crypto.randomUUID(),
+      threadId,
+    });
+  }
+
+  async setRuntimeMode(threadId, runtimeMode) {
+    return this.call('orchestration.dispatchCommand', {
+      type: 'thread.runtime-mode.set',
+      commandId: crypto.randomUUID(),
+      threadId,
+      runtimeMode,
+    });
+  }
+
+  async switchModel(threadId, modelChoice) {
+    return this.call('orchestration.dispatchCommand', {
+      type: 'provider.switch',
+      commandId: crypto.randomUUID(),
+      threadId,
+      modelSelection: buildModelSelection(modelChoice, this.serverVersion),
+    });
+  }
+
+  async getThreadProjection(threadId) {
+    const projection = await this.call('orchestration.getThreadProjection', { threadId });
+    if (projection) {
+      this.projections.set(threadId, projection);
+      this.emit('projection', { threadId, projection });
+    }
+    return projection;
+  }
+
+  async searchThreads(query, limit = 50) {
+    const result = await this.call('orchestration.searchThreads', { query, limit });
+    return Array.isArray(result?.matches) ? result.matches.map((m) => m.threadId) : [];
+  }
+
+  async setScheduledTaskEnabled(id, enabled) {
+    const res = await this.call('scheduledTasks.setEnabled', { id, enabled });
+    if (res?.task?.id) {
+      this.scheduledTasks.set(res.task.id, res.task);
+      this.emit('schedules');
+    }
+    return res;
+  }
+
+  async runScheduledTaskNow(id) {
+    const res = await this.call('scheduledTasks.runNow', { id });
+    if (res?.task?.id) {
+      this.scheduledTasks.set(res.task.id, res.task);
+      this.emit('schedules');
+    }
+    return res;
+  }
+
+  async uploadAttachment({ name, mimeType, data }) {
+    const safeMime = String(mimeType || 'application/octet-stream').slice(0, 100);
+    const kind = ['image/gif', 'image/jpeg', 'image/png', 'image/webp'].includes(safeMime.toLowerCase()) ? 'image' : 'file';
+    const ticket = await this.call('attachments.createUploadUrl', {
+      type: kind,
+      name,
+      mimeType: safeMime,
+      sizeBytes: data.length,
+    });
+    const uploadUrl = sameOriginUrl(this.origin, ticket.relativeUrl);
+    const token = await this.auth.getToken();
+    const res = await this.fetchImpl(uploadUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': safeMime,
+      },
+      body: data,
+      redirect: 'manual',
+    });
+    if (res.status < 200 || res.status >= 300) {
+      throw new Error(`T3 attachment upload failed: HTTP ${res.status}`);
+    }
+    return {
+      type: kind,
+      id: ticket.attachmentId,
+      name,
+      mimeType: safeMime,
+      sizeBytes: data.length,
+    };
+  }
+
+  async readWorkspaceFile(threadId, ref) {
+    const thread = this.threads.get(threadId);
+    const project = thread ? this.projects.get(thread.projectId) : null;
+    const cwd = thread?.worktreePath || project?.workspaceRoot;
+    if (ref.kind === 'pdf') {
+      const asset = await this.call('assets.createUrl', {
+        resource: { _tag: 'workspace-file', threadId, path: ref.path },
+      });
+      const url = sameOriginUrl(this.origin, asset.relativeUrl);
+      const token = await this.auth.getToken();
+      const res = await this.fetchImpl(url, {
+        headers: { Authorization: `Bearer ${token}` },
+        redirect: 'manual',
+      });
+      if (res.status !== 200) return null;
+      const contentLen = Number.parseInt(res.headers.get('content-length') || '', 10);
+      if (Number.isFinite(contentLen) && contentLen > ref.maxBytes) {
+        if (res.body && typeof res.body.cancel === 'function') res.body.cancel().catch(() => {});
+        return null;
+      }
+      if (!res.body || typeof res.body.getReader !== 'function') {
+        const buf = Buffer.from(await res.arrayBuffer());
+        return buf.length <= ref.maxBytes ? buf : null;
+      }
+      const reader = res.body.getReader();
+      const chunks = [];
+      let total = 0;
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const piece = Buffer.from(value);
+        total += piece.length;
+        if (total > ref.maxBytes) {
+          reader.cancel().catch(() => {});
+          return null;
+        }
+        chunks.push(piece);
+      }
+      return Buffer.concat(chunks);
+    }
+    if (!cwd) return null;
+    const res = await this.call('projects.readFile', {
+      cwd,
+      relativePath: ref.path,
+      allowMissing: true,
+    });
+    if (!res || res.exists === false || res.truncated === true || typeof res.contents !== 'string') return null;
+    return Buffer.from(res.contents, 'utf8');
+  }
+
+  followThreadOnce(threadId, { timeoutMs = 90_000 } = {}) {
+    return new Promise((resolve, reject) => {
+      let lastSpoken = '';
+      let lastError = null;
+      let usageLimited = null;
+      let done = false;
+      let subId = null;
+
+      const finish = (err, result) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        if (subId) this.unsubscribe(subId);
+        if (err) reject(err);
+        else resolve(result);
+      };
+
+      const timer = setTimeout(() => finish(new Error('Router turn timed out')), timeoutMs);
+
+      const handleItem = (item) => {
+        if (!item || item.parentItemId) return;
+        if (item.type === 'assistant_message' && !String(item.id || '').includes('thinking') && typeof item.text === 'string') {
+          if (item.text.trim()) lastSpoken = item.text;
+        } else if (item.type === 'error') {
+          lastError = item.failure?.message || 'Something went wrong.';
+          if (item.failure?.class === 'usage_limit') {
+            usageLimited = {
+              message: lastError,
+              resetAt: item.failure.resetAt ? parseTimestamp(item.failure.resetAt) : null,
+            };
+          }
+        }
+      };
+
+      subId = this.subscribe(
+        'orchestration.subscribeThread',
+        () => ({ threadId, afterSequence: null, acceptBoundedSnapshot: false }),
+        {
+          onChunk: (chunks) => {
+            for (const entry of chunks) {
+              if (!entry || typeof entry !== 'object') continue;
+              if (entry.kind === 'snapshot' && entry.projection) {
+                for (const item of entry.projection.turnItems || []) handleItem(item);
+                const latestRun = (entry.projection.runs || []).slice(-1)[0];
+                if (latestRun && ['completed', 'failed', 'interrupted', 'cancelled', 'rolled_back'].includes(latestRun.status)) {
+                  finish(null, { text: lastSpoken, error: lastError, usageLimited, status: latestRun.status });
+                  return;
+                }
+              } else if (entry.kind === 'event' && entry.event) {
+                if (entry.event.type === 'turn-item.updated') {
+                  handleItem(entry.event.payload);
+                } else if (entry.event.type === 'run.updated' || entry.event.type === 'run.created') {
+                  const run = entry.event.payload;
+                  if (run && ['completed', 'failed', 'interrupted', 'cancelled', 'rolled_back'].includes(run.status)) {
+                    finish(null, { text: lastSpoken, error: lastError, usageLimited, status: run.status });
+                    return;
+                  }
+                }
+              }
+            }
+          },
+          onEnd: () => {
+            finish(null, { text: lastSpoken, error: lastError, usageLimited, status: 'ended' });
+          },
+        },
+      );
+    });
+  }
+}

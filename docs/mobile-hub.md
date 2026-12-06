@@ -1,0 +1,109 @@
+# Always-On Mobile Hub
+
+The Always-On Mobile Hub (`hub/`) lets you keep using The Kitty Litter on your phone even when your Mac's lid is closed. It runs 24/7 on a Linux server alongside headless [T3 Code](https://t3.codes) using Node.js 22+ and zero runtime npm dependencies.
+
+## How it works
+
+The hub runs in two modes and switches between them automatically without dropping your phone's open stream:
+
+1. **Mac-Awake Proxy Mode.** While `Shades.app` on your Mac holds an authenticated WebSocket connection to `GET /bridge`, every phone request (`/events`, `/act`, `/file`, `/voice`, `/workspace-file`, `/search`, `/pair`, `/push`, `/hello`) proxies transparently to your Mac. The Mac also syncs static assets (`/`, `/app.js`, `/app.css`, `/manifest.json`, `/sw.js`, `/icon.png`, `/cat/*`), paired phone key hashes, the VAPID signing key and push subscriptions, and a privacy-filtered snapshot of your kittens, threads, backlogs, Waiting on you, Ideas, and Mac routines. Everything synced is saved atomically under `--state-dir` (`0700` directory, `0600` files) so the hub keeps working across restarts even if the Mac is already asleep.
+2. **Standby-Live Mode.** When the Mac sends `mac_sleeping`, disconnects, or misses heartbeat pings, the hub keeps every open phone SSE stream alive and immediately emits a Standby-Live `PhoneView`:
+   - Sets `macAsleep: true` and `macNotice: "Mac asleep · server kittens active"`.
+   - Connects directly to your local server T3 Code over Effect-RPC v2 (`/ws?orchestrationProtocol=2`) for live server kittens, server threads, transcripts, working steps, approvals, questions, `shades-request` cards, and server routines.
+   - Serves cached Mac threads, backlogs, Waiting on you, and Ideas read-only so you can still read everything as normal.
+   - Marks Mac routines (`machine: "mac"`) as `text: "offline"` with `detail: "Paused · Mac asleep · Mac"`, while server routines (`machine: "server"`) stay live and controllable (pause/resume and Run now).
+   - Marks Mac-only kittens (`runsOn !== "server"`) with `state: "Mac asleep"` and `dot: "offline"` on Home and disables their composer with `Paused · Mac asleep`.
+   - Runs a text-only Shades router on the server for the `shades` channel, routing `@kitten` mentions and server work directly to local T3 and telling you plainly when an ask belongs to a paused Mac-only kitten or thread.
+   - Sends RFC 8291 (`aes128gcm`) + RFC 8292 (VAPID ES256) Web Push notifications when a server thread needs approval/answer or finishes while the Mac is asleep.
+   - Returns `503 {"error":"unavailable"}` on `POST /voice` while the Mac is asleep.
+   - Records read marks, dismissed cards, server Shades routes, and new push subscriptions into `reconcile.json` and sends them back to `Shades.app` when the Mac wakes and reconnects.
+
+## Security boundaries
+
+- **Exact phone HTTP contract.** Every response carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, and the strict `Content-Security-Policy` matching `PhoneServer.swift`. JSON POST routes require `X-Shades: 1` and `Content-Type: application/json`. Static assets support `ETag` / `304 Not Modified` and `gzip`.
+- **Timing-safe auth and instant revocation.** Paired phone tokens are verified by timing-safe comparison of SHA-256 hashes (`Authorization: Bearer <token>`). When `auth_sync` removes a phone's key hash, any open `/events` stream using that token is closed immediately. The Mac bridge at `GET /bridge` requires a dedicated 32-byte base64url token stored at `<state-dir>/bridge-token` (`0600`).
+- **Router isolation and screen boundaries.** The server-side Shades router prepares `<state-dir>/router/.claude/settings.json` with `RouterBlock`'s exact WebSearch-only rules (denying `Bash`, `Read`, `Edit`, `Write`, `Glob`, `Grep`, `NotebookEdit`, `Monitor`, and `mcp__t3-code`, plus a `PreToolUse` hook allowing only `WebSearch` and `ToolSearch`). When Claude hits its usage limit, the front door switches to `fallbackModel` (`antigravity` / `gemini-4-neon`) in `approval-required` mode with the off-Claude tool-limit reminder. Threads in `privateFolders` have their `Last said` omitted from the router roster, and delegated/internal helper threads stay off the roster. Attached files follow `serverSendsScreen` (off by default) and conservative kitten-union + lineage checks, so files never reach a screenless kitten's thread.
+- **No settings edits on the hub.** Settings-file `change` cards from server threads never accept `Allow` — only `Ignore` or `Deny`.
+- **Workspace file validation.** `POST /workspace-file` rejects absolute paths, `~`, `..`, dotfiles, and unsupported extensions, checks that the thread belongs to a kitten and referenced the path in a reply, refuses truncated `projects.readFile` responses, bounds PDF downloads to 25 MiB while streaming, verifies `%PDF-` headers, and serves downloads with `Content-Security-Policy: default-src 'none'; sandbox` and `Content-Disposition: attachment`.
+- **Origin pinning.** Local T3 uploads and asset fetches verify that every signed `relativeUrl` stays on the configured `--t3-origin` and never follow redirects.
+- **Minimal `/healthz`.** `GET /healthz` returns only `{ok, macAwake, t3Connected, cachedSnapshotAt, version}` and never exposes tokens, paths, or private thread data.
+
+## Bridge protocol (`GET /bridge`)
+
+Authenticated WebSocket endpoint (`Authorization: Bearer <bridge-token>`, single active Mac connection):
+
+| Direction | `type` | Purpose |
+| --- | --- | --- |
+| Mac → Hub | `assets_sync` | Sync static mobile web assets (`/`, `/app.js`, `/app.css`, `/manifest.json`, `/sw.js`, `/icon.png`, `/cat/*`) |
+| Mac → Hub | `auth_sync` | Sync paired phone SHA-256 key hashes, VAPID private/public key, and push subscriptions |
+| Mac → Hub | `snapshot_sync` | Sync privacy-filtered Mac snapshot (kittens, Mac threads, Mac schedules, Waiting on you, Ideas, backlogs, usage line) |
+| Mac → Hub | `mac_sleeping` / `mac_awake` | Trigger immediate transition to Standby-Live mode before the Mac sleeps, or restore Mac-Awake mode on a cancelled sleep |
+| Mac → Hub | `http_res` | Response for a multiplexed `http_req` |
+| Mac → Hub | `sse_event` / `sse_end` | Live `PhoneView` SSE event or stream end for a proxied phone watcher |
+| Mac → Hub | `reconcile_ack` | Acknowledge applied standby reconcile action IDs |
+| Hub → Mac | `http_req` | Proxy an incoming phone HTTP request while the Mac is awake |
+| Hub → Mac | `sse_open` / `sse_close` | Open or close a proxied phone SSE watcher |
+| Hub → Mac | `reconcile` | Deliver queued actions taken while the Mac slept (read marks, Shades routes, cleared items, push subscriptions) |
+| Both | `ping` / `pong` | Keepalive heartbeat (10 s interval, 25 s timeout) |
+
+## Running on Linux with systemd and Tailscale Serve
+
+Requirements: Node.js 22+ and headless T3 Code running locally (default `http://127.0.0.1:3773`).
+
+### CLI options
+
+```bash
+node hub/bin/shades-hub.mjs \
+  --host 127.0.0.1 \
+  --port 4798 \
+  --state-dir ~/.local/state/shades-hub \
+  --t3-origin http://127.0.0.1:3773 \
+  --t3-bin t3 \
+  --kittens-dir ~/kittens
+```
+
+Every option also accepts an environment variable: `SHADES_HUB_HOST`, `SHADES_HUB_PORT`, `SHADES_HUB_STATE_DIR`, `SHADES_HUB_T3_ORIGIN`, `SHADES_HUB_T3_BIN`, `SHADES_HUB_BRIDGE_TOKEN_FILE`, and `SHADES_HUB_KITTENS_DIR`.
+
+On first start, the hub generates a random 32-byte bridge token at `<state-dir>/bridge-token` (`0600`) and signs in to local T3 via `t3 auth session issue` (storing its session in `<state-dir>/t3-session.json` with `0600` permissions and auto-renewing over HTTP with 7 days left).
+
+### systemd user service
+
+Create `~/.config/systemd/user/shades-hub.service`:
+
+```ini
+[Unit]
+Description=The Kitty Litter Always-On Mobile Hub
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/node /opt/kitty-litter/hub/bin/shades-hub.mjs --host 127.0.0.1 --port 4798
+Restart=on-failure
+RestartSec=3
+Environment=PATH=%h/.local/bin:%h/.t3/bin:/usr/local/bin:/usr/bin:/bin
+
+[Install]
+WantedBy=default.target
+```
+
+Enable and start it:
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now shades-hub.service
+curl -s http://127.0.0.1:4798/healthz
+```
+
+### Tailscale Serve
+
+Expose the loopback hub privately over HTTPS on your tailnet (for example `https://box.example.ts.net:4798`):
+
+```bash
+tailscale serve --bg --https=4798 http://127.0.0.1:4798
+```
+
+## Testing
+
+```bash
+node --test hub/test/*.test.mjs
+```

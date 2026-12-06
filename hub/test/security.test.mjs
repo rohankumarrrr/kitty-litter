@@ -1,0 +1,184 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+import {
+  extractRequestsFromReply,
+  extractWorkspaceFiles,
+  isValidWorkspaceContent,
+  safeAttachmentName,
+  validateWorkspaceFile,
+} from '../src/requests.mjs';
+import { prepareRouterFolder, ROUTER_DENIED_TOOLS } from '../src/router.mjs';
+import { createHubServer } from '../src/server.mjs';
+import { sha256Hex } from '../src/state.mjs';
+import { sameOriginUrl } from '../src/t3.mjs';
+import { connectWebSocket } from '../src/ws.mjs';
+import { makeTempDir } from './helpers.mjs';
+
+describe('Hub security boundaries & HTTP contract', () => {
+  it('prepares router folder with exact RouterBlock WebSearch-only settings and removes stray files', () => {
+    const dir = makeTempDir();
+    try {
+      const routerDir = path.join(dir, 'router');
+      fs.mkdirSync(path.join(routerDir, '.claude'), { recursive: true });
+      fs.writeFileSync(path.join(routerDir, 'stray.txt'), 'nope');
+      fs.writeFileSync(path.join(routerDir, '.claude', 'extra.json'), '{}');
+
+      prepareRouterFolder(routerDir);
+
+      assert.deepEqual(fs.readdirSync(routerDir), ['.claude']);
+      assert.deepEqual(fs.readdirSync(path.join(routerDir, '.claude')), ['settings.json']);
+      const settingsPath = path.join(routerDir, '.claude', 'settings.json');
+      const stat = fs.lstatSync(settingsPath);
+      assert.equal(stat.mode & 0o777, 0o644);
+
+      const parsed = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+      assert.deepEqual(parsed.permissions.deny, ROUTER_DENIED_TOOLS);
+      assert.equal(parsed.hooks.PreToolUse[0].matcher, '^(?!(WebSearch|ToolSearch)$).*');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('validates workspace file paths and content strictly', () => {
+    assert.ok(validateWorkspaceFile('outputs/report.pdf'));
+    assert.ok(validateWorkspaceFile('./notes/summary.md'));
+    assert.equal(validateWorkspaceFile('/etc/passwd'), null);
+    assert.equal(validateWorkspaceFile('~/secret.md'), null);
+    assert.equal(validateWorkspaceFile('../escape.md'), null);
+    assert.equal(validateWorkspaceFile('dir/.hidden.md'), null);
+    assert.equal(validateWorkspaceFile('outputs/script.sh'), null);
+    assert.equal(validateWorkspaceFile('outputs/a?b.md'), null);
+
+    const pdfRef = validateWorkspaceFile('outputs/report.pdf');
+    assert.equal(isValidWorkspaceContent(Buffer.from('%PDF-1.7\nbody'), pdfRef), true);
+    assert.equal(isValidWorkspaceContent(Buffer.from('not a pdf'), pdfRef), false);
+    assert.equal(safeAttachmentName('weird"name;1.pdf', pdfRef), 'weird_name_1.pdf');
+
+    const reply = 'Saved [report](outputs/report.pdf) and `notes/plan.md`.\n```\n`ignored/code.md`\n```';
+    const refs = extractWorkspaceFiles(reply);
+    assert.deepEqual(refs.map((r) => r.path), ['outputs/report.pdf', 'notes/plan.md']);
+  });
+
+  it('validates shades-request blocks and blocks settings touches in choose and idea', () => {
+    const reply = [
+      '```shades-request',
+      JSON.stringify({
+        choose: 'Pick deploy target',
+        why: 'Affects rollout',
+        options: [
+          { label: 'Staging', does: 'Deploys to staging' },
+          { label: 'Prod', does: 'Deploys to production' },
+        ],
+      }),
+      '```',
+      '```shades-request',
+      JSON.stringify({
+        choose: 'Edit .claude/settings.json',
+        why: 'Sneaky',
+        options: [
+          { label: 'A', does: 'Does A' },
+          { label: 'B', does: 'Does B' },
+        ],
+      }),
+      '```',
+      '```shades-request',
+      JSON.stringify({
+        idea: 'Add cache metrics',
+        why: 'Improves observability',
+        size: 'Small',
+      }),
+      '```',
+      '```shades-request',
+      JSON.stringify({
+        idea: 'Change kitten.json seesScreen',
+        why: 'Sneaky',
+        size: 'Small',
+      }),
+      '```',
+    ].join('\n');
+
+    const parsed = extractRequestsFromReply(reply);
+    assert.equal(parsed.length, 2);
+    assert.equal(parsed[0].type, 'choose');
+    assert.equal(parsed[1].type, 'idea');
+  });
+
+  it('refuses cross-origin T3 upload and asset URLs', () => {
+    assert.equal(sameOriginUrl('http://127.0.0.1:3773', '/upload/123'), 'http://127.0.0.1:3773/upload/123');
+    assert.throws(() => sameOriginUrl('http://127.0.0.1:3773', 'https://evil.example.com/upload/123'));
+  });
+
+  it('enforces HTTP headers, ETag/304, gzip, auth, CSRF, healthz privacy, and bridge auth', async () => {
+    const dir = makeTempDir();
+    const phoneToken = 'phone-secret-token-xyz';
+    const bridgeToken = 'bridge-secret-token-abc';
+    const hub = createHubServer({
+      host: '127.0.0.1',
+      port: 0,
+      stateDir: dir,
+      bridgeToken,
+      autoConnectT3: false,
+    });
+    hub.state.syncAuth({ pairedHashes: [sha256Hex(phoneToken)] });
+    hub.state.syncAssets([
+      { path: '/app.js', type: 'text/javascript; charset=utf-8', body: 'const x = "' + 'a'.repeat(1500) + '";' },
+    ]);
+
+    const { port } = await hub.start();
+    const base = `http://127.0.0.1:${port}`;
+    try {
+      const healthRes = await fetch(`${base}/healthz`);
+      assert.equal(healthRes.status, 200);
+      const health = await healthRes.json();
+      assert.equal(health.ok, true);
+      assert.equal(health.macAwake, false);
+      assert.equal(health.t3Connected, false);
+      assert.equal(JSON.stringify(health).includes(bridgeToken), false);
+      assert.equal(JSON.stringify(health).includes(dir), false);
+
+      const assetRes = await fetch(`${base}/app.js`, { headers: { 'Accept-Encoding': 'gzip' } });
+      assert.equal(assetRes.status, 200);
+      assert.equal(assetRes.headers.get('x-content-type-options'), 'nosniff');
+      assert.equal(assetRes.headers.get('referrer-policy'), 'no-referrer');
+      assert.equal(assetRes.headers.get('x-frame-options'), 'DENY');
+      assert.ok(assetRes.headers.get('content-security-policy')?.includes("default-src 'none'"));
+      const etag = assetRes.headers.get('etag');
+      assert.ok(etag);
+
+      const notModRes = await fetch(`${base}/app.js`, { headers: { 'If-None-Match': etag } });
+      assert.equal(notModRes.status, 304);
+
+      const unauthHello = await fetch(`${base}/hello`);
+      assert.equal(unauthHello.status, 401);
+
+      const authHello = await fetch(`${base}/hello`, { headers: { Authorization: `Bearer ${phoneToken}` } });
+      assert.equal(authHello.status, 204);
+
+      const badCsrf = await fetch(`${base}/act`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${phoneToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ act: 'seen', key: 'home' }),
+      });
+      assert.equal(badCsrf.status, 400);
+
+      const wrongMethod = await fetch(`${base}/act`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${phoneToken}` },
+      });
+      assert.equal(wrongMethod.status, 405);
+
+      const missingPath = await fetch(`${base}/does-not-exist`);
+      assert.equal(missingPath.status, 404);
+
+      await assert.rejects(
+        () => connectWebSocket(`ws://127.0.0.1:${port}/bridge`, { headers: { Authorization: 'Bearer wrong-token' } }),
+        (err) => err.statusCode === 401,
+      );
+    } finally {
+      await hub.stop();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
