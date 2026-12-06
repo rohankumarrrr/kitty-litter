@@ -1,0 +1,1575 @@
+import path from 'node:path';
+import { extractRequestsFromReply, extractWorkspaceFiles } from './requests.mjs';
+import { slugOf } from './router.mjs';
+import { approvalSummary, deriveAgentStatus, parseAnswerForm, parseTranscript } from './t3.mjs';
+
+export const REACTION_MARKS = [
+  { label: '👍', value: 'thumbsUp' },
+  { label: '✅', value: 'check' },
+  { label: '👀', value: 'eyes' },
+  { label: '❤️', value: 'heart' },
+  { label: '😂', value: 'laugh' },
+  { label: '🎉', value: 'celebrate' },
+];
+
+const COLOR_WORKING = '#a57cff';
+const COLOR_NEEDS_YOU = '#ff5c72';
+const COLOR_IDLE = '#3dd68c';
+const COLOR_STALLED = '#f5a524';
+const CARRY_ON_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+export function escapePlacePart(text) {
+  if (/^[A-Za-z0-9\-_]+$/.test(text)) return text;
+  return encodeURIComponent(text).replace(/[!'.()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+
+export function unescapePlacePart(text) {
+  try {
+    const decoded = decodeURIComponent(text);
+    return decoded.length > 0 ? decoded : null;
+  } catch {
+    return null;
+  }
+}
+
+export function placeKeyOfThread(threadId, placeKey) {
+  return `t:${escapePlacePart(threadId)}@${placeKey}`;
+}
+
+export function placeKeyOfKitten(kittenId) {
+  return `c:${escapePlacePart(kittenId)}`;
+}
+
+export function parsePlaceKey(rawKey) {
+  const key = typeof rawKey === 'string' && rawKey.length > 0 ? rawKey : 'home';
+  if (key === 'home') return { kind: 'home', key: 'home' };
+  if (key === 'routines') return { kind: 'routines', kittenId: null, key: 'routines' };
+  if (key.startsWith('rt:')) {
+    const kittenId = unescapePlacePart(key.slice(3));
+    if (kittenId) return { kind: 'routines', kittenId, key };
+  }
+  if (key.startsWith('b:')) {
+    const kittenId = unescapePlacePart(key.slice(2));
+    if (kittenId) return { kind: 'backlog', kittenId, key };
+  }
+  if (key.startsWith('r:')) {
+    const atIdx = key.indexOf('@');
+    if (atIdx > 2) {
+      const reportId = unescapePlacePart(key.slice(2, atIdx));
+      const threadId = unescapePlacePart(key.slice(atIdx + 1));
+      if (reportId && threadId) return { kind: 'reply', reportId, threadId, key };
+    }
+  }
+  if (key.startsWith('t:')) {
+    const atIdx = key.lastIndexOf('@');
+    if (atIdx > 2) {
+      const threadId = unescapePlacePart(key.slice(2, atIdx));
+      const parent = key.slice(atIdx + 1);
+      if (threadId && parent) return { kind: 'thread', threadId, parent, key };
+    }
+  }
+  if (key === 'activity' || key === 'needs') return { kind: 'activity', key: 'activity' };
+  if (key === 'threads') return { kind: 'threads', key: 'threads' };
+  if (key === 'shades' || key === 'general' || key === 'everyone') return { kind: 'shades', key: 'shades' };
+  if (key.startsWith('c:')) {
+    const kittenId = unescapePlacePart(key.slice(2));
+    if (kittenId) return { kind: 'kitten', kittenId, key };
+  }
+  return { kind: 'home', key: 'home' };
+}
+
+function catKeyFor(pose, colorHex) {
+  if (!colorHex) return `${pose}/shades`;
+  const clean = String(colorHex).replace(/^#/, '').toLowerCase();
+  if (/^[0-9a-f]{6}$/.test(clean)) return `${pose}/${clean}`;
+  return `${pose}/shades`;
+}
+
+function stripOwnerPrefix(title, kitten) {
+  if (!title || !kitten) return title || '';
+  const prefix = `${kitten.name}:`;
+  if (title.toLowerCase().startsWith(prefix.toLowerCase())) {
+    return title.slice(prefix.length).trim() || title;
+  }
+  return title;
+}
+
+function parseMs(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value);
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+  return 0;
+}
+
+function relativePast(ms, nowMs) {
+  const mins = Math.floor(Math.max(0, nowMs - ms) / 60_000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 14) return `${days}d ago`;
+  return new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+function relativeFuture(ms, nowMs) {
+  const diffSec = (ms - nowMs) / 1000;
+  if (diffSec <= 0) return 'due now';
+  const mins = Math.ceil(diffSec / 60);
+  if (mins < 1) return 'in <1m';
+  if (mins < 60) return `in ${mins}m`;
+  const hours = Math.floor(mins / 60);
+  const rem = mins % 60;
+  if (hours < 6 && rem > 0) return `in ${hours}h ${rem}m`;
+  if (hours < 24) return `in ${hours}h`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `in ${days}d`;
+  return new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+function formatDayHeading(ms, nowMs) {
+  const date = new Date(ms);
+  const now = new Date(nowMs);
+  if (date.toDateString() === now.toDateString()) return 'Today';
+  const yesterday = new Date(nowMs - 86_400_000);
+  if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
+  const opts = { weekday: 'long', month: 'short', day: 'numeric' };
+  if (date.getFullYear() !== now.getFullYear()) opts.year = 'numeric';
+  return date.toLocaleDateString('en-US', opts);
+}
+
+function formatScheduleLabel(schedule, nowMs) {
+  if (!schedule || typeof schedule !== 'object') return null;
+  if (schedule.type === 'interval' && typeof schedule.everyMs === 'number') {
+    const mins = Math.max(1, Math.floor(schedule.everyMs / 60_000));
+    if (mins % 1440 === 0) {
+      const days = mins / 1440;
+      return days === 1 ? 'Every day' : `Every ${days}d`;
+    }
+    if (mins % 60 === 0) {
+      const hours = mins / 60;
+      return hours === 1 ? 'Every hour' : `Every ${hours}h`;
+    }
+    return mins === 1 ? 'Every minute' : `Every ${mins}m`;
+  }
+  if (schedule.type === 'fixed_time') {
+    const raw = schedule.timeOfDay || '';
+    const parts = raw.split(':');
+    let timeText = raw;
+    if (parts.length === 2) {
+      const h = Number.parseInt(parts[0], 10);
+      const m = Number.parseInt(parts[1], 10);
+      if (Number.isInteger(h) && Number.isInteger(m)) {
+        const suffix = h < 12 ? 'AM' : 'PM';
+        const dh = h % 12 === 0 ? 12 : h % 12;
+        timeText = `${dh}:${String(m).padStart(2, '0')} ${suffix}`;
+      }
+    }
+    const weekdays = Array.isArray(schedule.weekdays) ? [...new Set(schedule.weekdays)].sort((a, b) => a - b) : [];
+    let days = 'Every day';
+    if (weekdays.length > 0 && weekdays.length < 7) {
+      const key = weekdays.join(',');
+      if (key === '1,2,3,4,5') days = 'Every weekday';
+      else if (key === '0,6') days = 'Weekends';
+      else {
+        const names = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+        days = weekdays.map((d) => names[d]).filter(Boolean).join(', ') || 'Every day';
+      }
+    }
+    return timeText ? `${days} at ${timeText}` : days;
+  }
+  if (schedule.type === 'once') {
+    const runAt = parseMs(schedule.runAt);
+    if (!runAt) return 'Once';
+    const d = new Date(runAt);
+    const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    if (d.toDateString() === new Date(nowMs).toDateString()) return `Once at ${time}`;
+    return `Once · ${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}, ${time}`;
+  }
+  if (schedule.type === 'webhook') return 'Webhook';
+  return null;
+}
+
+function formatRunSteps(run) {
+  if (!run || !run.taken) return null;
+  const order = [
+    ['read', 'Read 1 file', (n) => `Read ${n} files`],
+    ['search', '1 search', (n) => `${n} searches`],
+    ['edit', '1 edit', (n) => `${n} edits`],
+    ['command', '1 command', (n) => `${n} commands`],
+    ['subtask', '1 subtask', (n) => `${n} subtasks`],
+    ['tool', '1 tool', (n) => `${n} tools`],
+  ];
+  const lines = [];
+  for (const [key, one, many] of order) {
+    const count = run.taken[key] || 0;
+    if (count > 0) lines.push(count === 1 ? one : many(count));
+  }
+  return lines.length > 0 ? lines : null;
+}
+
+function formatWorkingPhrase(run, nowMs) {
+  if (!run) return 'Working on it';
+  const latest = run.subtasks || run.latest;
+  const labels = {
+    command: ['Running a command', 'Running commands'],
+    edit: ['Editing a file', 'Editing files'],
+    search: ['Searching', 'Searching'],
+    read: ['Reading a file', 'Reading files'],
+    subtask: ['Running a subtask', 'Running subtasks'],
+    tool: ['Using a tool', 'Using its tools'],
+  };
+  const quietMs = nowMs - (run.movedAt || run.startedAt || nowMs);
+  if (!run.subtasks && quietMs >= 3 * 60_000) {
+    const mins = Math.floor(quietMs / 60_000);
+    return `Nothing new for ${mins === 1 ? '1 minute' : `${mins} minutes`}`;
+  }
+  if (latest && labels[latest.kind]) {
+    const phrase = latest.inARow === 1 ? labels[latest.kind][0] : labels[latest.kind][1];
+    const mins = Math.floor(Math.max(0, nowMs - (latest.since || nowMs)) / 60_000);
+    return mins > 0 ? `${phrase}, ${mins === 1 ? '1 minute' : `${mins} minutes`}` : phrase;
+  }
+  return 'Thinking';
+}
+
+function encodeT3Path(envId, threadId) {
+  if (!envId || !threadId) return null;
+  return `/${encodeURIComponent(envId)}/${encodeURIComponent(threadId)}`;
+}
+
+export function matchOwnerOfThread({ title, projectPath, repositoryKey }, kittens) {
+  const normalizedPath = projectPath ? path.resolve(projectPath) : null;
+  for (const k of kittens) {
+    if (k.folderRepositoryKey && repositoryKey && k.folderRepositoryKey === repositoryKey) return k;
+    if (normalizedPath && k.folder && path.resolve(k.folder) === normalizedPath) return k;
+  }
+  const cleanTitle = String(title || '');
+  for (const k of kittens) {
+    if (cleanTitle.toLowerCase().startsWith(`${k.name.toLowerCase()}:`)) return k;
+  }
+  for (const k of kittens) {
+    if (k.projectRepositoryKey && repositoryKey && k.projectRepositoryKey === repositoryKey) return k;
+    if (normalizedPath && k.project && path.resolve(k.project) === normalizedPath) return k;
+  }
+  return null;
+}
+
+export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.now() }) {
+  const snap = state.snapshot;
+  const snapKittens = Array.isArray(snap.kittens) ? snap.kittens : [];
+  const kittens = snapKittens.length > 0 ? snapKittens : localKittens;
+  const kittenById = new Map(kittens.map((k) => [k.id, k]));
+
+  const listed = new Map();
+  for (const [id, entry] of Object.entries(snap.listed || {})) {
+    if (!entry) continue;
+    listed.set(id, { ...entry, id, machine: entry.machine || 'mac' });
+  }
+
+  const threads = new Map();
+  for (const [id, thread] of Object.entries(snap.threads || {})) {
+    if (!thread) continue;
+    threads.set(id, {
+      ...thread,
+      id,
+      machine: thread.machine || listed.get(id)?.machine || 'mac',
+      messages: Array.isArray(thread.messages) ? thread.messages : [],
+    });
+  }
+
+  for (const [topicId, startedThreadId] of state.localStartedTopics.entries()) {
+    if (!threads.has(startedThreadId) && state.localStartingThreads.has(topicId)) {
+      const starting = state.localStartingThreads.get(topicId);
+      threads.set(startedThreadId, { ...starting, id: startedThreadId, isStarting: false });
+    }
+  }
+  for (const [topicId, starting] of state.localStartingThreads.entries()) {
+    if (!state.localStartedTopics.has(topicId)) {
+      threads.set(topicId, starting);
+    }
+  }
+
+  const liveServerApprovals = [];
+  const liveServerQuestions = [];
+  const liveServerReports = [];
+  const liveServerIdeas = [];
+
+  for (const shell of t3.threads.values()) {
+    if (!shell || shell.archivedAt || shell.deletedAt) continue;
+    if (shell.lineage?.relationshipToParent === 'subagent' || shell.lineage?.sideChat === true) continue;
+    const project = t3.projects.get(shell.projectId) || null;
+    if (project?.title === 'Shades router') continue;
+
+    const repoKey = project?.repositoryIdentity?.canonicalKey || null;
+    const owner = matchOwnerOfThread(
+      { title: shell.title, projectPath: project?.workspaceRoot || null, repositoryKey: repoKey },
+      kittens,
+    );
+    const status = deriveAgentStatus(shell);
+    const updatedAt = parseMs(shell.updatedAt) || nowMs;
+    const latestRunEndedAt = parseMs(shell.latestRunCompletedAt) || null;
+    const isWorking = status === 'starting' || status === 'running';
+    const hasPendingBg = Array.isArray(shell.pendingBackgroundTasks) && shell.pendingBackgroundTasks.some((b) => b?.awaited);
+    const latestPr = Array.isArray(shell.pullRequests) && shell.pullRequests.length > 0
+      ? shell.pullRequests[shell.pullRequests.length - 1]
+      : null;
+
+    const listedEntry = {
+      id: shell.id,
+      title: shell.title || 'New thread',
+      projectTitle: project?.title || null,
+      projectPath: project?.workspaceRoot || null,
+      repositoryKey: repoKey,
+      status,
+      isWorking: isWorking || hasPendingBg,
+      turnEnded: status === 'completed' && hasPendingBg,
+      machine: 'server',
+      updatedAt,
+      lastRunID: shell.latestRunId || shell.activeRunId || null,
+      activeRunID: shell.activeRunId || null,
+      lastRunEndedAt: latestRunEndedAt,
+      createdBy: shell.createdBy || 'user',
+      ownerId: owner ? owner.id : null,
+      home: owner ? `c:${owner.id}` : 'threads',
+      model: shell.modelSelection?.model || '',
+      provider: shell.providerInstanceId || shell.modelSelection?.instanceId || '',
+      stoppedByUsageLimit: shell.lastErrorClass === 'usage_limit',
+      pullRequest: latestPr
+        ? {
+            number: latestPr.number,
+            state: latestPr.snapshot?.state,
+            checks: latestPr.snapshot?.checksState,
+            review: latestPr.snapshot?.reviewDecision,
+            watched: Boolean(latestPr.watch),
+          }
+        : null,
+    };
+    listed.set(shell.id, listedEntry);
+
+    const pending = shell.pendingRuntimeRequest;
+    if (pending && pending.blocking !== false && !state.localIgnoredApprovals.has(pending.id)) {
+      const detailItem = t3.pendingRequestDetails.get(pending.id) || null;
+      if (pending.kind === 'user_input') {
+        const form = parseAnswerForm(detailItem?.questions);
+        liveServerQuestions.push({
+          id: pending.id,
+          threadID: shell.id,
+          threadTitle: shell.title || 'Question',
+          kittenID: owner?.id || null,
+          text: detailItem?.prompt || detailItem?.title || (form?.parts?.[0]?.text || 'They asked a question.'),
+          form,
+          machine: 'server',
+        });
+      } else if (['command', 'file-read', 'file-change', 'mcp-elicitation', 'permission'].includes(pending.kind)) {
+        liveServerApprovals.push({
+          id: pending.id,
+          threadID: shell.id,
+          threadTitle: shell.title || 'Approval',
+          kittenID: owner?.id || null,
+          kind: pending.kind,
+          summary: approvalSummary(pending.kind, detailItem),
+          createdAt: parseMs(pending.createdAt) || nowMs,
+          machine: 'server',
+        });
+      }
+    }
+
+    const projection = t3.projections.get(shell.id);
+    if (projection) {
+      const parsed = parseTranscript(projection);
+      const msgs = [];
+      for (const ex of parsed.exchanges) {
+        if (ex.ask || (ex.files && ex.files.length > 0)) {
+          msgs.push({
+            id: `${ex.id}:ask`,
+            exchangeID: ex.id,
+            kind: 'ask',
+            speaker: ex.asker === 'you' ? 'you' : (owner ? `kitten:${owner.id}` : 'agent'),
+            text: ex.ask,
+            at: ex.askedAt || updatedAt,
+            files: ex.files || [],
+            workspaceFiles: [],
+          });
+        }
+        if (ex.reply || ex.failure || (isWorking && ex === parsed.exchanges[parsed.exchanges.length - 1])) {
+          const isLastWorking = isWorking && ex === parsed.exchanges[parsed.exchanges.length - 1] && !ex.reply && !ex.failure;
+          const run = parsed.runs.find((r) => r.exchangeID === ex.id) || (isLastWorking ? parsed.runs.find((r) => !r.endedAt) : null);
+          msgs.push({
+            id: `${ex.id}:reply`,
+            exchangeID: ex.id,
+            kind: 'reply',
+            speaker: owner ? `kitten:${owner.id}` : 'agent',
+            text: ex.reply,
+            failure: ex.failure,
+            at: ex.repliedAt || updatedAt,
+            isStillGoing: isLastWorking,
+            working: isLastWorking ? formatWorkingPhrase(run, nowMs) : null,
+            steps: formatRunSteps(run),
+            earlierNotes: ex.earlierNotes || 0,
+            files: [],
+            workspaceFiles: ex.reply ? extractWorkspaceFiles(ex.reply) : [],
+          });
+        }
+      }
+
+      const lastReplyMsg = [...msgs].reverse().find((m) => m.kind === 'reply' && m.text);
+      if (lastReplyMsg && !isWorking) {
+        const requests = extractRequestsFromReply(lastReplyMsg.text);
+        let reqIdx = 0;
+        for (const req of requests) {
+          reqIdx += 1;
+          const cardId = `server:${shell.id}:${shell.latestRunId || 'latest'}:${reqIdx}`;
+          if (state.localAnsweredCards.has(cardId) || state.localDismissedReports.has(cardId)) continue;
+          if (req.type === 'ask') {
+            liveServerReports.push({
+              id: cardId,
+              threadID: shell.id,
+              threadTitle: shell.title || 'Request',
+              kittenID: owner?.id || null,
+              kind: 'decision',
+              text: req.ask.ask,
+              ask: req.ask,
+              at: lastReplyMsg.at,
+              machine: 'server',
+            });
+          } else if (req.type === 'choose') {
+            liveServerReports.push({
+              id: cardId,
+              threadID: shell.id,
+              threadTitle: shell.title || 'Choice',
+              kittenID: owner?.id || null,
+              kind: 'decision',
+              text: req.choice.why,
+              choice: req.choice,
+              at: lastReplyMsg.at,
+              machine: 'server',
+            });
+          } else if (req.type === 'change') {
+            liveServerReports.push({
+              id: cardId,
+              threadID: shell.id,
+              threadTitle: shell.title || 'Settings request',
+              kittenID: owner?.id || null,
+              kind: 'decision',
+              text: `Requested change to ${req.change.file}${req.change.why ? `: ${req.change.why}` : ''}`,
+              change: req.change,
+              at: lastReplyMsg.at,
+              machine: 'server',
+            });
+          } else if (req.type === 'idea' && !state.localDismissedIdeas.has(cardId)) {
+            liveServerIdeas.push({
+              id: cardId,
+              threadID: shell.id,
+              threadTitle: shell.title || 'Idea',
+              kittenID: owner?.id || null,
+              idea: req.idea,
+              at: lastReplyMsg.at,
+              machine: 'server',
+            });
+          }
+        }
+      }
+
+      threads.set(shell.id, {
+        id: shell.id,
+        title: shell.title || 'New thread',
+        home: owner ? `c:${owner.id}` : 'threads',
+        ownerId: owner?.id || null,
+        machine: 'server',
+        hasYou: msgs.some((m) => m.speaker === 'you'),
+        messages: msgs,
+        updatedAt,
+        runs: parsed.runs,
+      });
+    } else if (!threads.has(shell.id)) {
+      threads.set(shell.id, {
+        id: shell.id,
+        title: shell.title || 'New thread',
+        home: owner ? `c:${owner.id}` : 'threads',
+        ownerId: owner?.id || null,
+        machine: 'server',
+        hasYou: shell.createdBy === 'user',
+        messages: [],
+        updatedAt,
+        runs: [],
+      });
+    } else {
+      const existing = threads.get(shell.id);
+      threads.set(shell.id, { ...existing, machine: 'server', updatedAt });
+    }
+  }
+
+  const unreadSet = new Set(snap.unreadThreads || []);
+  for (const id of state.localReadThreads) unreadSet.delete(id);
+  for (const id of state.localUnreadFrom.keys()) unreadSet.add(id);
+
+  const serverSchedules = [];
+  for (const task of t3.scheduledTasks.values()) {
+    const project = t3.projects.get(task.projectId) || null;
+    serverSchedules.push({
+      id: task.id,
+      title: task.title || 'Routine',
+      projectID: task.projectId,
+      projectPath: project?.workspaceRoot || null,
+      repositoryKey: project?.repositoryIdentity?.canonicalKey || null,
+      enabled: task.enabled !== false,
+      schedule: task.schedule || { type: 'other' },
+      threadID: task.threadId || null,
+      nextRunAt: parseMs(task.nextRunAt) || null,
+      lastRunAt: parseMs(task.lastRunAt) || null,
+      lastRunStatus: task.lastRunStatus || 'never',
+      lastRunError: task.lastRunError || null,
+      blockedByPolicy: task.blockedByPolicy || null,
+      machine: 'server',
+    });
+  }
+
+  const macSchedules = (snap.schedules || [])
+    .filter((s) => s && (s.machine || 'mac') === 'mac')
+    .map((s) => ({ ...s, machine: 'mac' }));
+
+  const schedules = [...serverSchedules, ...macSchedules];
+
+  const seenApprovalIds = new Set(liveServerApprovals.map((a) => a.id));
+  const approvals = [
+    ...liveServerApprovals,
+    ...(snap.waiting?.approvals || []).filter((a) => a && !seenApprovalIds.has(a.id) && !state.localIgnoredApprovals.has(a.id)),
+  ];
+
+  const seenQuestionIds = new Set(liveServerQuestions.map((q) => q.id));
+  const questions = [
+    ...liveServerQuestions,
+    ...(snap.waiting?.questions || []).filter((q) => q && !seenQuestionIds.has(q.id)),
+  ];
+
+  const seenReportIds = new Set(liveServerReports.map((r) => r.id));
+  const reports = [
+    ...liveServerReports,
+    ...(snap.waiting?.reports || []).filter((r) => {
+      if (!r || seenReportIds.has(r.id)) return false;
+      if (state.localDismissedReports.has(r.id) || state.localAnsweredCards.has(r.id)) return false;
+      if (r.kind !== 'decision' && state.localClearedKinds.has(r.kind)) return false;
+      return true;
+    }),
+  ];
+
+  const seenIdeaIds = new Set(liveServerIdeas.map((i) => i.id));
+  const ideas = [
+    ...liveServerIdeas,
+    ...(snap.waiting?.ideas || []).filter((i) => i && !seenIdeaIds.has(i.id) && !state.localDismissedIdeas.has(i.id)),
+  ];
+
+  const mergedRoutes = [...(snap.shadesRoutes || []), ...state.localRoutes];
+
+  return {
+    kittens,
+    kittenById,
+    listed,
+    threads,
+    schedules,
+    approvals,
+    questions,
+    reports,
+    ideas,
+    shadesRoutes: mergedRoutes,
+    unreadSet,
+    snap,
+    t3,
+    state,
+    nowMs,
+  };
+}
+
+function buildRoutineGroups(model) {
+  const { kittens, listed, schedules, nowMs } = model;
+  const grouped = new Map();
+
+  for (const task of schedules) {
+    const thread = task.threadID ? listed.get(task.threadID) : null;
+    const owner = (thread?.ownerId ? model.kittenById.get(thread.ownerId) : null)
+      || matchOwnerOfThread({ title: task.title, projectPath: task.projectPath, repositoryKey: task.repositoryKey }, kittens);
+    if (!owner || owner.planned) continue;
+
+    let stateText;
+    let detail;
+    if (task.machine === 'mac') {
+      stateText = 'offline';
+      detail = 'Paused · Mac asleep · Mac';
+    } else {
+      const machineLabel = 'server';
+      const lastRan = thread?.lastRunEndedAt || task.lastRunAt;
+      const scheduleText = formatScheduleLabel(task.schedule, nowMs);
+      const threadRunning = thread && thread.isWorking && thread.status !== 'waitingForApproval' && thread.status !== 'waitingForAnswer';
+      const taskRunning = !thread && task.lastRunStatus === 'running';
+      if (threadRunning || taskRunning) {
+        stateText = 'running';
+        detail = `Running now · ${machineLabel}`;
+      } else if (!task.enabled) {
+        const failed = thread?.status === 'failed' || (!thread && task.lastRunStatus === 'failed');
+        const parts = ['Paused'];
+        if (failed && lastRan) parts.push(`last run failed ${relativePast(lastRan, nowMs)}`);
+        else if (lastRan) parts.push(`last ran ${relativePast(lastRan, nowMs)}`);
+        else if (scheduleText) parts.push(scheduleText);
+        else parts.push('never ran');
+        parts.push(machineLabel);
+        stateText = 'paused';
+        detail = parts.join(' · ');
+      } else if (task.blockedByPolicy) {
+        stateText = 'warning';
+        detail = `Blocked: ${task.blockedByPolicy} · ${machineLabel}`;
+      } else if (thread && (thread.status === 'waitingForApproval' || thread.status === 'waitingForAnswer')) {
+        stateText = 'warning';
+        detail = `Needs you · ${machineLabel}`;
+      } else if (thread?.status === 'failed') {
+        const reason = thread.stoppedByUsageLimit ? 'Stopped by Claude limit' : 'Last run failed';
+        detail = [reason, lastRan ? relativePast(lastRan, nowMs) : null, machineLabel].filter(Boolean).join(' · ');
+        stateText = 'warning';
+      } else if (thread?.status === 'interrupted') {
+        detail = ['Last run stopped', lastRan ? relativePast(lastRan, nowMs) : null, machineLabel].filter(Boolean).join(' · ');
+        stateText = 'warning';
+      } else if (task.lastRunStatus === 'failed' || task.lastRunError) {
+        detail = ['Last run failed', lastRan ? relativePast(lastRan, nowMs) : null, machineLabel].filter(Boolean).join(' · ');
+        stateText = 'warning';
+      } else {
+        const parts = [];
+        if (scheduleText) parts.push(scheduleText);
+        if (task.nextRunAt) parts.push(`next ${relativeFuture(task.nextRunAt, nowMs)}`);
+        else if (lastRan) parts.push(`last ran ${relativePast(lastRan, nowMs)}`);
+        parts.push(machineLabel);
+        stateText = 'scheduled';
+        detail = parts.join(' · ');
+      }
+    }
+
+    const entryId = `${task.machine}:${task.id || task.title}`;
+    const entry = {
+      id: entryId,
+      routineId: task.id,
+      machine: task.machine,
+      enabled: task.enabled,
+      title: stripOwnerPrefix(task.title, owner),
+      state: stateText,
+      detail,
+      threadID: task.threadID || null,
+      owner,
+    };
+    if (!grouped.has(owner.id)) grouped.set(owner.id, []);
+    grouped.get(owner.id).push(entry);
+  }
+
+  const groups = [];
+  for (const kitten of kittens) {
+    const items = grouped.get(kitten.id);
+    if (!items || items.length === 0) continue;
+    items.sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id));
+    groups.push({ id: kitten.id, kitten, title: kitten.name, entries: items });
+  }
+  return groups;
+}
+
+function summarizeRoutines(groups) {
+  const all = groups.flatMap((g) => g.entries);
+  const running = all.filter((e) => e.state === 'running').length;
+  const warnings = all.filter((e) => e.state === 'warning').length;
+  const paused = all.filter((e) => e.state === 'paused' || e.state === 'offline').length;
+  const parts = [all.length === 1 ? '1 routine' : `${all.length} routines`];
+  if (running > 0) parts.push(`${running} running`);
+  if (warnings > 0) parts.push(warnings === 1 ? '1 warning' : `${warnings} warnings`);
+  if (paused > 0) parts.push(`${paused} paused`);
+  return parts.join(' · ');
+}
+
+function routineRowsFromGroups(groups, includeGroupHeaders, model) {
+  if (groups.length === 0) {
+    return [
+      { kind: 'note', text: 'Ask a kitten to set up a scheduled task and it will appear here.' },
+      { kind: 'note', text: "System timers such as cron, systemd timers, and git sync aren't T3 tasks and don't appear here. Pausing and resuming an interval routine can shift its next run until it re-aims itself." },
+    ];
+  }
+  const rows = [];
+  for (const group of groups) {
+    if (includeGroupHeaders) {
+      const countLabel = group.entries.length === 1 ? '1 routine' : `${group.entries.length} routines`;
+      rows.push({ kind: 'section', title: `${group.title} · ${countLabel}` });
+    }
+    for (const entry of group.entries) {
+      const openKey = entry.threadID && model.threads.has(entry.threadID)
+        ? placeKeyOfThread(entry.threadID, placeKeyOfKitten(group.kitten.id))
+        : null;
+      const row = {
+        kind: 'routine',
+        id: entry.id,
+        title: entry.title,
+        detail: entry.detail,
+        text: entry.state,
+      };
+      if (entry.state === 'running') row.working = entry.detail;
+      if (openKey) row.open = openKey;
+      if (entry.state === 'warning') row.stalled = true;
+      rows.push(row);
+    }
+  }
+  rows.push({ kind: 'note', text: "System timers such as cron, systemd timers, and git sync aren't T3 tasks and don't appear here. Pausing and resuming an interval routine can shift its next run until it re-aims itself." });
+  return rows;
+}
+
+function canStopThread(threadId, model) {
+  const entry = model.listed.get(threadId);
+  if (!entry || entry.machine !== 'server') return false;
+  return entry.status === 'starting' || entry.status === 'running';
+}
+
+function canCarryOnThread(threadId, model) {
+  const entry = model.listed.get(threadId);
+  if (!entry || entry.machine !== 'server') return false;
+  if (entry.status !== 'failed' && entry.status !== 'interrupted') return false;
+  if (entry.stoppedByUsageLimit) return false;
+  return (model.nowMs - entry.updatedAt) < CARRY_ON_WINDOW_MS;
+}
+
+function isUserStopped(threadId, model) {
+  const entry = model.listed.get(threadId);
+  if (!entry) return false;
+  const runId = entry.lastRunID || '';
+  if (model.state.localUserStopped.get(threadId) === runId) return true;
+  if (model.snap.userStopped && model.snap.userStopped[threadId] === runId) return true;
+  return false;
+}
+
+function t3LinkForThread(threadId, model) {
+  const entry = model.listed.get(threadId);
+  if (!entry) return null;
+  const envId = entry.machine === 'server' ? model.t3.environmentId : model.snap.macEnvironmentId;
+  return encodeT3Path(envId, threadId);
+}
+
+function buildMessageRow(msg, thread, model) {
+  const isYou = msg.speaker === 'you';
+  const owner = thread.ownerId ? model.kittenById.get(thread.ownerId) : null;
+  const name = isYou ? 'You' : (msg.speaker === 'cat' ? 'Shades' : (owner?.name || 'Agent'));
+  const cat = isYou ? null : catKeyFor(msg.isStillGoing ? 'work' : 'sit', owner?.color);
+  const row = {
+    kind: 'message',
+    id: msg.id,
+    name,
+    at: Math.round(msg.at || thread.updatedAt || model.nowMs),
+  };
+  if (msg.text != null) row.text = msg.text;
+  if (isYou) row.mine = true;
+  if (cat) row.cat = cat;
+  if (msg.earlierNotes > 0) row.detail = msg.earlierNotes === 1 ? '1 earlier note' : `${msg.earlierNotes} earlier notes`;
+  if (msg.isStillGoing || msg.isSending) row.faded = true;
+  if (msg.isSending) row.sending = true;
+  if (msg.working) row.working = msg.working;
+  if (Array.isArray(msg.steps) && msg.steps.length > 0) row.steps = msg.steps;
+  if (msg.failure) row.failure = msg.failure;
+  if (msg.retryable) row.retry = true;
+  if (Array.isArray(msg.files) && msg.files.length > 0) {
+    row.files = msg.files.map((f) => ({
+      name: f.name,
+      ...(f.picture ? { picture: f.picture } : {}),
+      ...(f.web ? { web: f.web } : {}),
+      ...(f.failed ? { failed: true } : {}),
+    }));
+  }
+  if (msg.kind === 'reply' && Array.isArray(msg.workspaceFiles) && msg.workspaceFiles.length > 0 && owner) {
+    row.workspaceFiles = msg.workspaceFiles.map((f) => ({
+      thread: thread.id,
+      path: f.path,
+      name: f.name,
+      kind: f.label || f.kind,
+      ...(f.folder ? { folder: f.folder } : {}),
+      mime: f.mediaType || f.mime || 'application/octet-stream',
+    }));
+  }
+  return row;
+}
+
+function buildCardRow(kind, item, model, extra = {}) {
+  const kitten = item.kittenID ? model.kittenById.get(item.kittenID) : null;
+  const title = kitten
+    ? `${kitten.name} · ${stripOwnerPrefix(item.threadTitle || item.title || '', kitten)}`
+    : (item.threadTitle || item.title || 'Shades');
+  const row = {
+    kind,
+    id: item.id,
+    title,
+    name: kitten?.name || 'Someone else',
+    text: item.text || item.summary || '',
+    cat: catKeyFor('alert', kitten?.color),
+    ...extra,
+  };
+  if (item.at || item.createdAt) row.at = Math.round(item.at || item.createdAt);
+  if (item.threadID && model.threads.has(item.threadID)) {
+    row.thread = placeKeyOfThread(item.threadID, 'activity');
+  }
+  const link = item.threadID ? t3LinkForThread(item.threadID, model) : null;
+  if (link) row.t3 = link;
+  return row;
+}
+
+function buildActivityRows(model) {
+  const rows = [];
+  const waitingRows = [];
+
+  for (const req of model.approvals) {
+    const choices = [
+      { label: 'Deny', value: 'decline' },
+      { label: 'Allow', value: 'accept' },
+      ...(req.kind !== 'permission' && req.kind !== 'mcp-elicitation'
+        ? [{ label: 'Allow for this session', value: 'acceptForSession' }]
+        : []),
+      { label: 'Ignore', value: 'ignore' },
+    ];
+    waitingRows.push(buildCardRow('approval', req, model, {
+      choices,
+      footer: 'Ignore leaves it waiting in T3.',
+    }));
+  }
+
+  for (const q of model.questions) {
+    const parts = (q.form?.parts || []).map((p) => ({
+      text: p.text,
+      choices: p.options.map((label, idx) => ({ label, value: p.values[idx] ?? label })),
+      words: Boolean(p.takesOwnWords),
+      several: Boolean(p.picksSeveral),
+    }));
+    waitingRows.push(buildCardRow('question', q, model, {
+      parts,
+      ...(q.form ? {} : { footer: "This one's answered in T3." }),
+    }));
+  }
+
+  const decisionReports = model.reports.filter((r) => r.kind === 'decision');
+  for (const entry of decisionReports) {
+    if (entry.choice) {
+      waitingRows.push(buildCardRow('choose', { ...entry, threadTitle: entry.choice.choose }, model, {
+        title: entry.choice.choose,
+        text: entry.choice.why,
+        ...(entry.choice.review ? { answer: entry.choice.review } : {}),
+        open: `r:${escapePlacePart(entry.id)}@${escapePlacePart(entry.threadID)}`,
+        choices: entry.choice.options.map((opt, idx) => ({
+          label: opt.label,
+          value: String(idx),
+          does: opt.does,
+        })),
+      }));
+    } else if (entry.change) {
+      waitingRows.push(buildCardRow('change', entry, model, {
+        ...(entry.change.review ? { answer: entry.change.review } : {}),
+        footer: 'Settings changes can only be allowed on your Mac.',
+        choices: [{ label: 'Ignore', value: 'ignore' }],
+      }));
+    } else if (entry.ask) {
+      const choices = [
+        { label: 'Deny', value: 'decline' },
+        { label: 'Allow', value: 'accept' },
+        ...(entry.ask.readFromWords ? [{ label: 'Reply', value: 'reply' }] : []),
+        { label: 'Ignore', value: 'ignore' },
+      ];
+      waitingRows.push(buildCardRow('ask', entry, model, {
+        ...(entry.ask.review ? { answer: entry.ask.review } : {}),
+        ...(entry.ask.readFromWords ? { open: `r:${escapePlacePart(entry.id)}@${escapePlacePart(entry.threadID)}` } : {}),
+        choices,
+      }));
+    } else {
+      waitingRows.push(buildCardRow('report', entry, model, {
+        ...(entry.answer ? { answer: entry.answer } : {}),
+        done: true,
+        open: `r:${escapePlacePart(entry.id)}@${escapePlacePart(entry.threadID)}`,
+        choices: [{ label: 'Reply', value: 'reply' }],
+      }));
+    }
+  }
+
+  rows.push({ kind: 'section', title: 'Waiting on you' });
+  if (waitingRows.length === 0) {
+    rows.push({ kind: 'note', text: 'Nothing needs you.' });
+  } else {
+    rows.push(...waitingRows);
+  }
+
+  const shipped = model.reports.filter((r) => r.kind === 'shipped');
+  if (shipped.length > 0) {
+    rows.push({ kind: 'section', title: 'Shipped', clear: 'shipped' });
+    for (const entry of shipped) {
+      rows.push(buildCardRow('report', entry, model, {
+        ...(entry.answer ? { answer: entry.answer } : {}),
+        open: `r:${escapePlacePart(entry.id)}@${escapePlacePart(entry.threadID)}`,
+        choices: [{ label: 'Ask', value: 'reply' }],
+      }));
+    }
+  }
+
+  const notes = model.reports.filter((r) => r.kind === 'note');
+  if (notes.length > 0) {
+    rows.push({ kind: 'section', title: 'Also', clear: 'note' });
+    for (const entry of notes) {
+      rows.push(buildCardRow('report', entry, model, {
+        ...(entry.answer ? { answer: entry.answer } : {}),
+        open: `r:${escapePlacePart(entry.id)}@${escapePlacePart(entry.threadID)}`,
+        choices: [{ label: 'Ask', value: 'reply' }],
+      }));
+    }
+  }
+
+  const activeThreads = [...model.listed.values()].filter((t) => t.isWorking || canCarryOnThread(t.id, model));
+  if (activeThreads.length > 0) {
+    const eligibleCarryOn = activeThreads.filter((t) => canCarryOnThread(t.id, model));
+    const section = { kind: 'section', title: 'In progress' };
+    if (eligibleCarryOn.length >= 2) section.carryOnAll = eligibleCarryOn.length;
+    rows.push(section);
+    for (const t of activeThreads.sort((a, b) => b.updatedAt - a.updatedAt)) {
+      const stopped = isUserStopped(t.id, model);
+      const stop = canStopThread(t.id, model) ? t.id : null;
+      const carryOn = !stop && canCarryOnThread(t.id, model) ? t.id : null;
+      const dotColor = t.machine === 'mac'
+        ? 'offline'
+        : stopped
+          ? null
+          : t.status === 'waitingForApproval' || t.status === 'waitingForAnswer'
+            ? COLOR_NEEDS_YOU
+            : t.isWorking
+              ? COLOR_WORKING
+              : COLOR_STALLED;
+      const row = {
+        kind: 'issue',
+        id: `issue:${t.id}`,
+        title: t.title,
+        detail: `${relativePast(t.updatedAt, model.nowMs)} · ${t.machine === 'mac' ? 'Paused · Mac asleep' : t.status}`,
+      };
+      if (stopped) row.text = 'Stopped';
+      else if (t.machine === 'mac') row.text = 'Paused · Mac asleep';
+      else if (t.isWorking) row.text = 'Working on it';
+      if (dotColor) row.dot = dotColor;
+      if (model.threads.has(t.id)) row.open = placeKeyOfThread(t.id, 'activity');
+      if (stop) row.stop = stop;
+      if (carryOn) row.carryOn = carryOn;
+      const link = t3LinkForThread(t.id, model);
+      if (link) row.t3 = link;
+      rows.push(row);
+    }
+  }
+
+  if (model.ideas.length > 0) {
+    rows.push({ kind: 'section', title: 'Ideas' });
+    for (const entry of model.ideas) {
+      const kitten = entry.kittenID ? model.kittenById.get(entry.kittenID) : null;
+      const cleanTitle = stripOwnerPrefix(entry.threadTitle || '', kitten);
+      const detail = [kitten?.name, entry.idea.size, cleanTitle].filter(Boolean).join(' · ');
+      const row = {
+        kind: 'idea',
+        id: entry.id,
+        title: entry.idea.idea,
+        name: kitten?.name || 'Shades',
+        detail,
+        text: entry.idea.why,
+        cat: catKeyFor('sit', kitten?.color),
+        at: Math.round(entry.at || model.nowMs),
+        group: kitten?.id || 'shades',
+      };
+      if (entry.idea.review) row.answer = entry.idea.review;
+      if (entry.threadID && model.threads.has(entry.threadID)) {
+        row.thread = placeKeyOfThread(entry.threadID, 'activity');
+      }
+      const link = entry.threadID ? t3LinkForThread(entry.threadID, model) : null;
+      if (link) row.t3 = link;
+      rows.push(row);
+    }
+  }
+
+  return rows;
+}
+
+function buildShadesRows(model) {
+  const routes = [...model.shadesRoutes].sort((a, b) => (a.at || 0) - (b.at || 0));
+  if (routes.length === 0) {
+    return [{ kind: 'note', text: 'Ask Shades anything — it answers quickly or routes to the right kitten.' }];
+  }
+  const rows = [];
+  let lastDay = '';
+  for (const route of routes) {
+    const day = formatDayHeading(route.at || model.nowMs, model.nowMs);
+    if (day !== lastDay) {
+      rows.push({ kind: 'day', text: day });
+      lastDay = day;
+    }
+    const askRow = {
+      kind: 'message',
+      id: `route-ask:${route.id}:ask`,
+      name: 'You',
+      text: route.asked,
+      mine: true,
+      at: Math.round(route.at || model.nowMs),
+    };
+    if (route.kind === 'routing') {
+      askRow.sending = true;
+      askRow.faded = true;
+    } else if (route.kind === 'failed') {
+      askRow.failure = route.note || 'Hm, nothing came back. Try again?';
+      if (!route.hasFiles) askRow.retry = true;
+    }
+    rows.push(askRow);
+
+    if (route.kind === 'routing') {
+      rows.push({
+        kind: 'message',
+        id: `route-state:${route.id}:reply`,
+        name: 'Shades',
+        cat: 'work/shades',
+        faded: true,
+        working: 'Routing…',
+        at: Math.round(route.updatedAt || route.at || model.nowMs),
+      });
+    } else if (route.kind === 'answered') {
+      rows.push({
+        kind: 'message',
+        id: `route-reply:${route.id}:reply`,
+        name: 'Shades',
+        text: route.answer || '',
+        cat: 'sit/shades',
+        at: Math.round(route.updatedAt || route.at || model.nowMs),
+      });
+    } else if (route.kind !== 'failed') {
+      const kitten = route.kittenID ? model.kittenById.get(route.kittenID) : null;
+      const kittenName = kitten?.name || route.kittenName;
+      const actionLabels = {
+        kitten: kittenName ? `Routed to ${kittenName}` : 'Routed to a kitten',
+        directMention: kittenName ? `Sent to ${kittenName}` : 'Sent to a kitten',
+        session: kittenName ? `Forwarded to ${kittenName}` : 'Forwarded to thread',
+        busySession: kittenName ? `Forwarded to ${kittenName}` : 'Forwarded to thread',
+        correction: kittenName ? `Correction to ${kittenName}` : 'Sent correction',
+        handoff: 'Started work',
+        lockdown: kittenName ? `Locked to ${kittenName}` : 'Sent in lockdown',
+      };
+      const homeKey = kitten ? placeKeyOfKitten(kitten.id) : 'threads';
+      const openKey = route.threadID && model.threads.has(route.threadID)
+        ? placeKeyOfThread(route.threadID, homeKey)
+        : null;
+      const card = {
+        kind: 'routed',
+        id: `route-card:${route.id}`,
+        name: actionLabels[route.kind] || 'Routed',
+        title: route.threadTitle || route.asked,
+        cat: catKeyFor('sit', kitten?.color),
+        at: Math.round(route.updatedAt || route.at || model.nowMs),
+      };
+      if (route.note) card.detail = route.note;
+      if (openKey) card.open = openKey;
+      rows.push(card);
+    }
+  }
+  return rows;
+}
+
+function buildKittenChannelRows(kitten, model) {
+  const channelKey = placeKeyOfKitten(kitten.id);
+  const owned = [...model.threads.values()]
+    .filter((t) => t.ownerId === kitten.id || t.home === channelKey)
+    .sort((a, b) => (a.updatedAt || 0) - (b.updatedAt || 0));
+
+  if (owned.length === 0) {
+    return [{ kind: 'note', text: `You and ${kitten.name} haven't started a thread yet.` }];
+  }
+
+  const rows = [];
+  let lastDay = '';
+  for (const thread of owned) {
+    const msgs = thread.messages || [];
+    const parentMsg = msgs[0] || {
+      id: `${thread.id}:parent`,
+      speaker: 'you',
+      text: thread.title,
+      at: thread.updatedAt,
+    };
+    const day = formatDayHeading(parentMsg.at || thread.updatedAt || model.nowMs, model.nowMs);
+    if (day !== lastDay) {
+      rows.push({ kind: 'day', text: day });
+      lastDay = day;
+    }
+    const row = buildMessageRow(parentMsg, thread, model);
+    row.kind = 'parent';
+    row.open = placeKeyOfThread(thread.id, channelKey);
+    const repliesCount = Math.max(0, msgs.length - 1);
+    if (repliesCount > 0) {
+      row.replies = repliesCount;
+      const last = msgs[msgs.length - 1];
+      if (last?.at) row.lastReply = `Last reply ${relativePast(last.at, model.nowMs)}`;
+    }
+    const entry = model.listed.get(thread.id);
+    if (entry?.isWorking && entry.machine === 'server') {
+      row.working = 'Working on it';
+    }
+    if (model.unreadSet.has(thread.id)) row.unread = true;
+    const needsYou = model.approvals.some((a) => a.threadID === thread.id)
+      || model.questions.some((q) => q.threadID === thread.id)
+      || model.reports.some((r) => r.threadID === thread.id && r.kind === 'decision');
+    if (needsYou) row.waiting = true;
+    rows.push(row);
+  }
+  return rows;
+}
+
+function buildThreadsTabRows(model) {
+  const list = [...model.threads.values()]
+    .filter((t) => t.hasYou || model.listed.get(t.id)?.createdBy === 'user')
+    .sort((a, b) => {
+      const aUnread = model.unreadSet.has(a.id) ? 1 : 0;
+      const bUnread = model.unreadSet.has(b.id) ? 1 : 0;
+      if (aUnread !== bUnread) return bUnread - aUnread;
+      return (b.updatedAt || 0) - (a.updatedAt || 0);
+    });
+
+  if (list.length === 0) {
+    return [{ kind: 'note', text: 'Threads you write in show up here.' }];
+  }
+
+  return list.map((thread) => {
+    const owner = thread.ownerId ? model.kittenById.get(thread.ownerId) : null;
+    const msgs = thread.messages || [];
+    const first = msgs[0];
+    const last = msgs.length > 1 ? msgs[msgs.length - 1] : null;
+    const row = {
+      kind: 'digest',
+      id: thread.id,
+      title: owner?.name || thread.title || 'Thread',
+      name: first?.speaker === 'you' ? 'You' : (owner?.name || 'Agent'),
+      text: first?.text || thread.title,
+      cat: catKeyFor('sit', owner?.color),
+      at: Math.round(first?.at || thread.updatedAt || model.nowMs),
+      open: placeKeyOfThread(thread.id, 'threads'),
+      unread: model.unreadSet.has(thread.id),
+    };
+    if (last) {
+      row.reply = {
+        name: last.speaker === 'you' ? 'You' : (owner?.name || 'Agent'),
+        text: last.text || last.failure || '',
+        cat: last.speaker === 'you' ? null : catKeyFor('sit', owner?.color),
+        at: Math.round(last.at || thread.updatedAt || model.nowMs),
+      };
+    }
+    if (msgs.length > 2) row.more = msgs.length - 2;
+    return row;
+  });
+}
+
+function buildThreadRows(thread, model) {
+  const msgs = thread.messages || [];
+  const rows = [];
+  if (msgs.length === 0) {
+    rows.push({ kind: 'note', text: thread.machine === 'mac' ? 'Cached from your Mac.' : 'Reading their messages…' });
+  } else {
+    rows.push(buildMessageRow(msgs[0], thread, model));
+    if (msgs.length > 1) {
+      rows.push({ kind: 'replies', text: msgs.length === 2 ? '1 reply' : `${msgs.length - 1} replies` });
+      for (let i = 1; i < msgs.length; i += 1) {
+        rows.push(buildMessageRow(msgs[i], thread, model));
+      }
+    }
+  }
+
+  for (const req of model.approvals.filter((a) => a.threadID === thread.id)) {
+    const choices = [
+      { label: 'Deny', value: 'decline' },
+      { label: 'Allow', value: 'accept' },
+      ...(req.kind !== 'permission' && req.kind !== 'mcp-elicitation'
+        ? [{ label: 'Allow for this session', value: 'acceptForSession' }]
+        : []),
+      { label: 'Ignore', value: 'ignore' },
+    ];
+    rows.push(buildCardRow('approval', req, model, { choices, footer: 'Ignore leaves it waiting in T3.' }));
+  }
+
+  for (const q of model.questions.filter((item) => item.threadID === thread.id)) {
+    const parts = (q.form?.parts || []).map((p) => ({
+      text: p.text,
+      choices: p.options.map((label, idx) => ({ label, value: p.values[idx] ?? label })),
+      words: Boolean(p.takesOwnWords),
+      several: Boolean(p.picksSeveral),
+    }));
+    rows.push(buildCardRow('question', q, model, { parts }));
+  }
+
+  for (const entry of model.reports.filter((r) => r.threadID === thread.id && r.kind === 'decision')) {
+    if (entry.choice) {
+      rows.push(buildCardRow('choose', { ...entry, threadTitle: entry.choice.choose }, model, {
+        title: entry.choice.choose,
+        text: entry.choice.why,
+        choices: entry.choice.options.map((opt, idx) => ({ label: opt.label, value: String(idx), does: opt.does })),
+      }));
+    } else if (entry.change) {
+      rows.push(buildCardRow('change', entry, model, {
+        footer: 'Settings changes can only be allowed on your Mac.',
+        choices: [{ label: 'Ignore', value: 'ignore' }],
+      }));
+    } else if (entry.ask) {
+      rows.push(buildCardRow('ask', entry, model, {
+        choices: [
+          { label: 'Deny', value: 'decline' },
+          { label: 'Allow', value: 'accept' },
+          { label: 'Ignore', value: 'ignore' },
+        ],
+      }));
+    }
+  }
+
+  if (canCarryOnThread(thread.id, model)) {
+    const stopped = isUserStopped(thread.id, model);
+    rows.push({
+      kind: 'stopped',
+      id: `stopped:${thread.id}:${model.listed.get(thread.id)?.lastRunID || ''}`,
+      text: stopped ? 'Stopped' : 'It stopped before it could say why.',
+      carryOn: thread.id,
+      ...(stopped ? { quiet: true } : {}),
+    });
+  }
+
+  return rows;
+}
+
+function buildPlaces(model, routineGroups) {
+  const { kittens, listed, approvals, questions, reports, unreadSet } = model;
+  const activityBadge = approvals.length + questions.length + reports.filter((r) => r.kind === 'decision').length;
+
+  let threadsUnread = 0;
+  const channelUnread = new Map();
+  for (const id of unreadSet) {
+    const t = model.threads.get(id);
+    if (!t) continue;
+    if (t.hasYou) threadsUnread += 1;
+    if (t.ownerId) channelUnread.set(t.ownerId, (channelUnread.get(t.ownerId) || 0) + 1);
+  }
+
+  const places = [
+    {
+      key: 'activity',
+      title: 'Activity',
+      ...(activityBadge > 0 ? { count: activityBadge } : {}),
+      icon: 'activity',
+    },
+    {
+      key: 'threads',
+      title: 'Threads',
+      ...(threadsUnread > 0 ? { unread: threadsUnread } : {}),
+      icon: 'threads',
+    },
+    {
+      key: 'shades',
+      title: 'Shades',
+      group: 'Kittens',
+      cat: 'sit/shades',
+      state: 'Routes to the right kitten',
+      featured: true,
+    },
+  ];
+
+  if (routineGroups.length > 0) {
+    places.push({
+      key: 'routines',
+      title: 'Routines',
+      state: summarizeRoutines(routineGroups),
+      icon: 'routines',
+    });
+  }
+
+  for (const kitten of kittens) {
+    if (kitten.planned) continue;
+    const isServer = kitten.runsOn === 'server';
+    const badge = approvals.filter((a) => a.kittenID === kitten.id).length
+      + questions.filter((q) => q.kittenID === kitten.id).length
+      + reports.filter((r) => r.kittenID === kitten.id && r.kind === 'decision').length;
+    const unread = channelUnread.get(kitten.id) || 0;
+
+    if (!isServer) {
+      places.push({
+        key: placeKeyOfKitten(kitten.id),
+        title: kitten.name,
+        group: 'Kittens',
+        ...(badge > 0 ? { count: badge } : {}),
+        ...(unread > 0 ? { unread } : {}),
+        cat: catKeyFor('sleep', kitten.color),
+        state: 'Mac asleep',
+        dot: 'offline',
+      });
+      continue;
+    }
+
+    const workingCount = [...listed.values()].filter((t) => t.ownerId === kitten.id && t.machine === 'server' && t.isWorking).length;
+    let pose = 'sleep';
+    let stateText = 'Idle';
+    let dot = COLOR_IDLE;
+    if (badge > 0) {
+      pose = 'alert';
+      stateText = 'Needs you';
+      dot = null;
+    } else if (workingCount > 0) {
+      pose = 'work';
+      stateText = workingCount === 1 ? 'Working' : `Working on ${workingCount} things`;
+      dot = COLOR_WORKING;
+    }
+    places.push({
+      key: placeKeyOfKitten(kitten.id),
+      title: kitten.name,
+      group: 'Kittens',
+      ...(badge > 0 ? { count: badge } : {}),
+      ...(unread > 0 ? { unread } : {}),
+      cat: catKeyFor(pose, kitten.color),
+      state: stateText,
+      ...(dot ? { dot } : {}),
+    });
+  }
+
+  return places;
+}
+
+export function buildStandbyPhoneView({ key, state, t3, localKittens = [], nowMs = Date.now() }) {
+  const model = buildMergedModel({ state, t3, localKittens, nowMs });
+  const parsed = parsePlaceKey(key);
+  const routineGroups = buildRoutineGroups(model);
+  const places = buildPlaces(model, routineGroups);
+  const newThreads = {};
+  for (const [topicId, startedId] of state.localStartedTopics.entries()) {
+    newThreads[`t:${escapePlacePart(topicId)}`] = `t:${escapePlacePart(startedId)}`;
+  }
+
+  const base = {
+    key: parsed.key,
+    ...(Object.keys(newThreads).length > 0 ? { newThreads } : {}),
+    title: 'The Kitty Litter',
+    places,
+    rows: [],
+    cantReachT3: !t3.connected,
+    marks: REACTION_MARKS,
+    macAsleep: true,
+    macNotice: 'Mac asleep · server kittens active',
+  };
+  if (model.snap.usageLine) base.usage = model.snap.usageLine;
+  if (model.snap.you) base.you = model.snap.you;
+
+  if (parsed.kind === 'routines') {
+    if (parsed.kittenId) {
+      const kitten = model.kittenById.get(parsed.kittenId);
+      if (kitten && !kitten.planned) {
+        const groups = routineGroups.filter((g) => g.kitten.id === kitten.id);
+        return {
+          ...base,
+          key: `rt:${escapePlacePart(kitten.id)}`,
+          title: 'Routines',
+          subtitle: kitten.name,
+          cat: catKeyFor('sit', kitten.color),
+          back: placeKeyOfKitten(kitten.id),
+          backTitle: kitten.name,
+          rows: routineRowsFromGroups(groups, false, model),
+        };
+      }
+    }
+    return {
+      ...base,
+      key: 'routines',
+      title: 'Routines',
+      subtitle: 'Scheduled tasks across this Mac and your server',
+      back: 'home',
+      backTitle: 'The Kitty Litter',
+      rows: routineRowsFromGroups(routineGroups, true, model),
+    };
+  }
+
+  if (parsed.kind === 'backlog') {
+    const kitten = model.kittenById.get(parsed.kittenId);
+    if (kitten && !kitten.planned) {
+      const backlog = model.snap.priorities?.backlogs?.[kitten.id] || { items: [] };
+      const levels = ['Doing', 'Next', 'Later'];
+      const rows = [];
+      for (const level of levels) {
+        rows.push({ kind: 'section', title: level });
+        const items = (backlog.items || []).filter((i) => i.level === level);
+        if (items.length === 0) {
+          rows.push({ kind: 'note', text: 'Nothing waiting.' });
+        } else {
+          for (const item of items) {
+            const detail = [item.date, item.words ? `“${item.words}”` : null].filter(Boolean).join(' · ');
+            rows.push({ kind: 'backlog', title: item.what, ...(detail ? { detail } : {}) });
+          }
+        }
+      }
+      return {
+        ...base,
+        key: `b:${escapePlacePart(kitten.id)}`,
+        title: 'Backlog',
+        subtitle: `${kitten.name} keeps this. To change it, ask ${kitten.name}.`,
+        cat: catKeyFor('sit', kitten.color),
+        back: placeKeyOfKitten(kitten.id),
+        backTitle: kitten.name,
+        rows,
+      };
+    }
+  }
+
+  if (parsed.kind === 'activity') {
+    return {
+      ...base,
+      key: 'activity',
+      title: 'Activity',
+      subtitle: "What's waiting on you, and what each kitten is on",
+      back: 'home',
+      backTitle: 'The Kitty Litter',
+      rows: buildActivityRows(model),
+    };
+  }
+
+  if (parsed.kind === 'threads') {
+    return {
+      ...base,
+      key: 'threads',
+      title: 'Threads',
+      subtitle: "Every thread you've written in",
+      back: 'home',
+      backTitle: 'The Kitty Litter',
+      rows: buildThreadsTabRows(model),
+    };
+  }
+
+  if (parsed.kind === 'shades') {
+    const chips = model.kittens
+      .filter((k) => !k.planned)
+      .map((k) => ({
+        slug: slugOf(k.name),
+        name: k.name,
+        cat: catKeyFor('sit', k.color),
+      }));
+    return {
+      ...base,
+      key: 'shades',
+      title: 'Shades',
+      subtitle: "Ask anything, and I'll answer or route to the right kitten",
+      cat: 'sit/shades',
+      back: 'home',
+      backTitle: 'The Kitty Litter',
+      ...(chips.length > 0 ? { kittens: chips } : {}),
+      box: {
+        label: 'To me, without looking at your screen',
+        placeholder: 'Message Shades',
+        ready: true,
+        files: true,
+      },
+      rows: buildShadesRows(model),
+    };
+  }
+
+  if (parsed.kind === 'kitten') {
+    const kitten = model.kittenById.get(parsed.kittenId);
+    if (kitten) {
+      const isServer = kitten.runsOn === 'server';
+      const channelKey = placeKeyOfKitten(kitten.id);
+      const group = routineGroups.find((g) => g.kitten.id === kitten.id);
+      const backlogItems = model.snap.priorities?.backlogs?.[kitten.id]?.items || [];
+      const view = {
+        ...base,
+        key: channelKey,
+        title: kitten.name,
+        subtitle: isServer ? kitten.role : `${kitten.role} · Paused · Mac asleep`,
+        cat: catKeyFor(isServer ? 'sit' : 'sleep', kitten.color),
+        back: 'home',
+        backTitle: 'The Kitty Litter',
+        box: isServer
+          ? {
+              label: `Starts a new thread with ${kitten.name}`,
+              placeholder: `Message ${kitten.name}`,
+              ready: true,
+              files: !kitten.refusesAttachedFiles,
+            }
+          : {
+              label: 'Paused · Mac asleep',
+              placeholder: 'Paused · Mac asleep',
+              ready: false,
+              files: false,
+            },
+        rows: buildKittenChannelRows(kitten, model),
+      };
+      if (backlogItems.length > 0) {
+        view.backlog = { label: `${backlogItems.length} in backlog`, open: `b:${escapePlacePart(kitten.id)}` };
+      }
+      if (group && group.entries.length > 0) {
+        const countLabel = group.entries.length === 1 ? '1 routine' : `${group.entries.length} routines`;
+        view.routines = { label: countLabel, open: `rt:${escapePlacePart(kitten.id)}` };
+      }
+      return view;
+    }
+  }
+
+  if (parsed.kind === 'thread' || parsed.kind === 'reply') {
+    const resolvedId = state.localStartedTopics.get(parsed.threadId) || parsed.threadId;
+    const thread = model.threads.get(resolvedId);
+    if (thread) {
+      const owner = thread.ownerId ? model.kittenById.get(thread.ownerId) : null;
+      const isServerThread = thread.machine === 'server';
+      const backKey = parsed.kind === 'reply' ? 'activity' : parsed.parent;
+      const backTitle = backKey === 'activity'
+        ? 'Activity'
+        : backKey === 'threads'
+          ? 'Threads'
+          : owner?.name || 'The Kitty Litter';
+      const stoppable = canStopThread(thread.id, model);
+      const box = isServerThread
+        ? {
+            label: thread.title ? `Replies in ${thread.title}` : 'Replies in this thread',
+            placeholder: 'Reply…',
+            ready: true,
+            files: owner ? !owner.refusesAttachedFiles : true,
+            ...(stoppable ? { stoppable: true, threadID: thread.id } : {}),
+          }
+        : {
+            label: 'Paused · Mac asleep',
+            placeholder: 'Paused · Mac asleep',
+            ready: false,
+            files: false,
+          };
+      const link = t3LinkForThread(thread.id, model);
+      const msgs = thread.messages || [];
+      const lastUnreadId = msgs.length > 0 ? msgs[msgs.length - 1].id : null;
+      return {
+        ...base,
+        key: parsed.kind === 'reply' ? parsed.key : placeKeyOfThread(thread.id, parsed.parent),
+        title: thread.title || owner?.name || 'Thread',
+        subtitle: isServerThread ? (owner?.name || 'server') : `${owner?.name || 'Mac'} · Paused · Mac asleep`,
+        cat: catKeyFor(isServerThread ? 'sit' : 'sleep', owner?.color),
+        back: backKey,
+        backTitle,
+        ...(link ? { t3: link } : {}),
+        ...(lastUnreadId ? { unread: lastUnreadId } : {}),
+        box,
+        rows: buildThreadRows(thread, model),
+      };
+    }
+  }
+
+  return {
+    ...base,
+    key: 'home',
+    title: 'The Kitty Litter',
+    ...(model.snap.priorities?.focus ? { subtitle: model.snap.priorities.focus } : {}),
+    rows: [],
+  };
+}
+
+export function diffPhoneView(nextView, prevView) {
+  if (!prevView) return nextView;
+  const prevById = new Map();
+  const duplicateIds = new Set();
+  for (const row of prevView.rows || []) {
+    if (!row || !row.id) continue;
+    if (prevById.has(row.id)) duplicateIds.add(row.id);
+    else prevById.set(row.id, JSON.stringify(row));
+  }
+  const rows = (nextView.rows || []).map((row) => {
+    if (!row || !row.id || duplicateIds.has(row.id)) return row;
+    const prevJson = prevById.get(row.id);
+    if (prevJson && prevJson === JSON.stringify(row)) {
+      return { id: row.id, kind: 'same' };
+    }
+    return row;
+  });
+  return { ...nextView, rows };
+}

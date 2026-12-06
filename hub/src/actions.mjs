@@ -1,0 +1,669 @@
+import crypto from 'node:crypto';
+import {
+  formatAskAnswerNote,
+  formatChoiceAnswerNote,
+  formatIdeaAnswerNote,
+  formatManualCarryOnNote,
+  isValidWorkspaceContent,
+  safeAttachmentName,
+  validateWorkspaceFile,
+} from './requests.mjs';
+import {
+  buildMergedModel,
+  escapePlacePart,
+  parsePlaceKey,
+  placeKeyOfKitten,
+  placeKeyOfThread,
+} from './view.mjs';
+
+const VALID_APPROVAL_DECISIONS = new Set(['accept', 'acceptForSession', 'decline']);
+const VALID_CLEAR_KINDS = new Set(['shipped', 'note']);
+
+function validateAnswerParts(form, answers) {
+  if (!form || !Array.isArray(form.parts) || !Array.isArray(answers) || answers.length !== form.parts.length) {
+    return null;
+  }
+  const result = {};
+  for (let i = 0; i < form.parts.length; i += 1) {
+    const part = form.parts[i];
+    const given = answers[i];
+    if (!Array.isArray(given) || given.length === 0) return null;
+    const cleaned = given.map((v) => String(v || '').trim()).filter(Boolean);
+    if (cleaned.length === 0) return null;
+    if (part.picksSeveral && cleaned.every((v) => part.values.includes(v))) {
+      result[part.key] = cleaned;
+    } else if (part.values.includes(cleaned[0]) || part.takesOwnWords) {
+      result[part.key] = cleaned[0];
+    } else {
+      return null;
+    }
+  }
+  return result;
+}
+
+function makeSessionBriefs(model) {
+  const active = [...model.listed.values()]
+    .filter((t) => t.createdBy === 'user' || t.isWorking)
+    .sort((a, b) => {
+      if (Boolean(a.isWorking) !== Boolean(b.isWorking)) return a.isWorking ? -1 : 1;
+      return (b.updatedAt || 0) - (a.updatedAt || 0);
+    })
+    .slice(0, 10);
+
+  return active.map((t, idx) => {
+    const owner = t.ownerId ? model.kittenById.get(t.ownerId) : null;
+    const thread = model.threads.get(t.id);
+    const lastReply = thread ? [...(thread.messages || [])].reverse().find((m) => m.kind === 'reply' && m.text) : null;
+    return {
+      number: idx + 1,
+      id: t.id,
+      title: t.title,
+      project: t.projectTitle || owner?.name || null,
+      status: t.status,
+      model: t.model || 'Claude',
+      machine: t.machine,
+      isActive: Boolean(t.isWorking),
+      kittenID: owner?.id || null,
+      kittenName: owner?.name || null,
+      lastSaid: lastReply ? lastReply.text.slice(0, 240) : null,
+    };
+  });
+}
+
+export class StandbyActions {
+  constructor({ state, t3, router, localKittens = [], onChange = () => {}, now = () => Date.now() }) {
+    this.state = state;
+    this.t3 = t3;
+    this.router = router;
+    this.localKittens = localKittens;
+    this.onChange = onChange;
+    this.now = now;
+  }
+
+  async perform(ask) {
+    if (!ask || typeof ask !== 'object' || typeof ask.act !== 'string') {
+      return { status: 400 };
+    }
+    if (ask.act === 'unattach') {
+      if (ask.id) this.state.removeUploadedFile(ask.id);
+      return { status: 204 };
+    }
+
+    const model = buildMergedModel({
+      state: this.state,
+      t3: this.t3,
+      localKittens: this.localKittens,
+      nowMs: this.now(),
+    });
+
+    switch (ask.act) {
+      case 'send':
+        return this.#handleSend(ask, model);
+      case 'approval':
+        return this.#handleApproval(ask, model);
+      case 'answer':
+        return this.#handleAnswer(ask, model);
+      case 'ask':
+        return this.#handleAskCard(ask, model);
+      case 'choose':
+        return this.#handleChooseCard(ask, model);
+      case 'idea':
+        return this.#handleIdeaCard(ask, model);
+      case 'done':
+        return this.#handleDone(ask, model);
+      case 'clear':
+        return this.#handleClear(ask);
+      case 'seen':
+        return this.#handleSeen(ask);
+      case 'read':
+        return this.#handleRead(ask, model);
+      case 'unread':
+        return this.#handleUnread(ask, model);
+      case 'stop':
+        return this.#handleStop(ask, model);
+      case 'stopChildren':
+        return this.#handleStopChildren(ask, model);
+      case 'dismissStoppedChildren':
+        return this.#handleDismissStoppedChildren(ask);
+      case 'carryOn':
+        return this.#handleCarryOn(ask, model);
+      case 'carryOnAll':
+        return this.#handleCarryOnAll(model);
+      case 'routineToggle':
+        return this.#handleRoutineToggle(ask, model);
+      case 'routineRun':
+        return this.#handleRoutineRun(ask, model);
+      case 'retry':
+        return this.#handleRetry(ask, model);
+      default:
+        return { status: 409 };
+    }
+  }
+
+  async #handleSend(ask, model) {
+    const words = typeof ask.text === 'string' ? ask.text.trim() : '';
+    const fileIds = Array.isArray(ask.files) ? ask.files : [];
+    if (!words && fileIds.length === 0) return { status: 409 };
+    if (fileIds.length > 10) return { status: 409 };
+    if (typeof ask.key !== 'string' || !ask.key) return { status: 409 };
+
+    const parsed = parsePlaceKey(ask.key);
+
+    if (parsed.kind === 'shades') {
+      const files = this.state.takeUploadedFiles(fileIds);
+      if (files === null) return { status: 409 };
+      const sessions = makeSessionBriefs(model);
+      this.router.routeMessage({ words, files, kittens: model.kittens, sessions }).catch(() => {});
+      return { status: 200, json: {} };
+    }
+
+    if (parsed.kind === 'kitten') {
+      const kitten = model.kittenById.get(parsed.kittenId);
+      if (!kitten || kitten.planned || kitten.runsOn !== 'server') return { status: 409 };
+      if (fileIds.length > 0 && kitten.refusesAttachedFiles) return { status: 409 };
+      const files = this.state.takeUploadedFiles(fileIds);
+      if (files === null) return { status: 409 };
+
+      const topicId = `sent-${crypto.randomUUID()}`;
+      const channelKey = placeKeyOfKitten(kitten.id);
+      this.state.localStartingThreads.set(topicId, {
+        id: topicId,
+        title: words.slice(0, 60) || kitten.name,
+        home: channelKey,
+        ownerId: kitten.id,
+        machine: 'server',
+        hasYou: true,
+        isStarting: true,
+        updatedAt: this.now(),
+        messages: [
+          {
+            id: `${topicId}:ask`,
+            exchangeID: topicId,
+            kind: 'ask',
+            speaker: 'you',
+            text: words,
+            at: this.now(),
+            isSending: true,
+            files: files.map((f) => ({ name: f.name })),
+          },
+        ],
+      });
+      this.onChange();
+
+      try {
+        const started = await this.router.startServerKittenThread({ kitten, words, files });
+        this.state.localStartedTopics.set(topicId, started.threadId);
+        this.onChange();
+        return { status: 200, json: { open: placeKeyOfThread(started.threadId, channelKey) } };
+      } catch {
+        this.state.localStartingThreads.delete(topicId);
+        this.onChange();
+        return { status: 409 };
+      }
+    }
+
+    if (parsed.kind === 'thread' || parsed.kind === 'reply') {
+      const threadId = this.state.localStartedTopics.get(parsed.threadId) || parsed.threadId;
+      const thread = model.threads.get(threadId);
+      const listed = model.listed.get(threadId);
+      if ((!thread && !listed) || (thread?.machine || listed?.machine) !== 'server') {
+        return { status: 409 };
+      }
+      const owner = (thread?.ownerId || listed?.ownerId) ? model.kittenById.get(thread?.ownerId || listed?.ownerId) : null;
+      if (fileIds.length > 0 && owner?.refusesAttachedFiles) return { status: 409 };
+      const files = this.state.takeUploadedFiles(fileIds);
+      if (files === null) return { status: 409 };
+
+      const uploaded = [];
+      for (const file of files) {
+        uploaded.push(await this.t3.uploadAttachment(file));
+      }
+      const deliveryIntent = model.snap.followUpBehavior === 'queue' ? null : 'steer';
+      try {
+        await this.t3.dispatchMessage({ threadId, text: words, attachments: uploaded, deliveryIntent });
+      } catch (error) {
+        if (deliveryIntent === 'steer' && /cannot be steered|starting/i.test(String(error?.message || ''))) {
+          await this.t3.dispatchMessage({ threadId, text: words, attachments: uploaded, deliveryIntent: null });
+        } else {
+          return { status: 409 };
+        }
+      }
+      if (parsed.kind === 'reply') {
+        this.state.localDismissedReports.add(parsed.reportId);
+        this.state.recordReconcileAction({ kind: 'repliedReport', id: parsed.reportId, threadId });
+      }
+      this.t3.getThreadProjection(threadId).catch(() => {});
+      this.onChange();
+      return { status: 200, json: {} };
+    }
+
+    return { status: 409 };
+  }
+
+  async #handleApproval(ask, model) {
+    const req = model.approvals.find((a) => a.id === ask.id);
+    if (!req) return { status: 409 };
+    if (ask.value === 'ignore') {
+      this.state.localIgnoredApprovals.add(req.id);
+      this.state.recordReconcileAction({ kind: 'ignoreApproval', id: req.id, threadId: req.threadID });
+      this.onChange();
+      return { status: 200, json: {} };
+    }
+    if (req.machine !== 'server') return { status: 409 };
+    if (!VALID_APPROVAL_DECISIONS.has(ask.value)) return { status: 409 };
+    if (ask.value === 'acceptForSession' && (req.kind === 'permission' || req.kind === 'mcp-elicitation')) {
+      return { status: 409 };
+    }
+    await this.t3.respondToRequest({ threadId: req.threadID, requestId: req.id, decision: ask.value });
+    this.state.localIgnoredApprovals.add(req.id);
+    this.onChange();
+    return { status: 200, json: {} };
+  }
+
+  async #handleAnswer(ask, model) {
+    const q = model.questions.find((item) => item.id === ask.id);
+    if (!q || q.machine !== 'server') return { status: 409 };
+    const mapped = validateAnswerParts(q.form, ask.answers);
+    if (!mapped) return { status: 409 };
+    await this.t3.respondToRequest({ threadId: q.threadID, requestId: q.id, answers: mapped });
+    this.onChange();
+    return { status: 200, json: {} };
+  }
+
+  async #handleAskCard(ask, model) {
+    const entry = model.reports.find((r) => r.id === ask.id && (r.change || r.ask));
+    if (!entry) return { status: 409 };
+
+    if (entry.change) {
+      if (ask.value !== 'ignore' && ask.value !== 'decline') {
+        return { status: 409 };
+      }
+      this.state.localAnsweredCards.add(entry.id);
+      this.state.recordReconcileAction({ kind: 'dismissChange', id: entry.id, value: ask.value });
+      this.onChange();
+      return { status: 200, json: {} };
+    }
+
+    if (ask.value === 'ignore') {
+      this.state.localAnsweredCards.add(entry.id);
+      this.state.recordReconcileAction({ kind: 'ignoreAsk', id: entry.id });
+      this.onChange();
+      return { status: 200, json: {} };
+    }
+
+    if (entry.machine !== 'server') return { status: 409 };
+    if (ask.value !== 'accept' && ask.value !== 'decline') return { status: 409 };
+
+    const note = formatAskAnswerNote(entry.ask, ask.value === 'accept');
+    await this.t3.dispatchMessage({
+      threadId: entry.threadID,
+      text: note,
+      createdBy: 'agent',
+    });
+    this.state.localAnsweredCards.add(entry.id);
+    this.onChange();
+    return { status: 200, json: {} };
+  }
+
+  async #handleChooseCard(ask, model) {
+    const entry = model.reports.find((r) => r.id === ask.id && r.choice);
+    if (!entry) return { status: 409 };
+    if (ask.value === 'ignore') {
+      this.state.localAnsweredCards.add(entry.id);
+      this.state.recordReconcileAction({ kind: 'ignoreChoose', id: entry.id });
+      this.onChange();
+      return { status: 200, json: {} };
+    }
+    if (entry.machine !== 'server') return { status: 409 };
+    const idx = Number.parseInt(String(ask.value), 10);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= entry.choice.options.length) return { status: 409 };
+    const note = formatChoiceAnswerNote(entry.choice, idx);
+    await this.t3.dispatchMessage({
+      threadId: entry.threadID,
+      text: note,
+      createdBy: 'agent',
+    });
+    this.state.localAnsweredCards.add(entry.id);
+    this.onChange();
+    return { status: 200, json: {} };
+  }
+
+  async #handleIdeaCard(ask, model) {
+    const entry = model.ideas.find((i) => i.id === ask.id);
+    if (!entry) return { status: 409 };
+    if (!['do', 'later', 'no'].includes(ask.value)) return { status: 409 };
+    if (entry.machine !== 'server') return { status: 409 };
+
+    const note = formatIdeaAnswerNote(entry.idea, ask.value);
+    await this.t3.dispatchMessage({
+      threadId: entry.threadID,
+      text: note,
+      createdBy: 'agent',
+    });
+    this.state.localDismissedIdeas.add(entry.id);
+    this.state.recordReconcileAction({ kind: 'ideaAction', id: entry.id, value: ask.value, threadId: entry.threadID });
+    this.onChange();
+    return { status: 200, json: {} };
+  }
+
+  async #handleDone(ask, model) {
+    const entry = model.reports.find((r) => r.id === ask.id && r.kind === 'decision' && !r.change && !r.ask && !r.choice);
+    if (!entry) return { status: 409 };
+    this.state.localDismissedReports.add(entry.id);
+    this.state.recordReconcileAction({ kind: 'doneReport', id: entry.id });
+    this.onChange();
+    return { status: 200, json: {} };
+  }
+
+  async #handleClear(ask) {
+    if (!VALID_CLEAR_KINDS.has(ask.kind)) return { status: 409 };
+    this.state.localClearedKinds.add(ask.kind);
+    this.state.recordReconcileAction({ kind: 'clearInbox', inboxKind: ask.kind });
+    this.onChange();
+    return { status: 200, json: {} };
+  }
+
+  async #handleSeen(ask) {
+    if (typeof ask.key !== 'string') return { status: 409 };
+    const parsed = parsePlaceKey(ask.key);
+    if (parsed.kind === 'thread' || parsed.kind === 'reply') {
+      const threadId = this.state.localStartedTopics.get(parsed.threadId) || parsed.threadId;
+      this.state.localReadThreads.add(threadId);
+      this.state.localUnreadFrom.delete(threadId);
+      this.state.recordReconcileAction({ kind: 'seen', threadId });
+      this.onChange();
+      return { status: 200, json: {} };
+    }
+    return { status: 200, json: {} };
+  }
+
+  async #handleRead(ask, model) {
+    if (typeof ask.key !== 'string') return { status: 409 };
+    const parsed = parsePlaceKey(ask.key);
+    let ids = [];
+    if (parsed.kind === 'kitten') {
+      ids = [...model.unreadSet].filter((id) => model.threads.get(id)?.ownerId === parsed.kittenId);
+    } else if (parsed.kind === 'threads') {
+      ids = [...model.unreadSet].filter((id) => model.threads.get(id)?.hasYou);
+    } else {
+      return { status: 409 };
+    }
+    if (ids.length === 0) return { status: 409 };
+    for (const id of ids) {
+      this.state.localReadThreads.add(id);
+      this.state.localUnreadFrom.delete(id);
+    }
+    this.state.recordReconcileAction({ kind: 'markRead', threadIds: ids });
+    this.onChange();
+    return { status: 200, json: {} };
+  }
+
+  async #handleUnread(ask, model) {
+    if (typeof ask.key !== 'string' || typeof ask.id !== 'string') return { status: 409 };
+    const parsed = parsePlaceKey(ask.key);
+    if (parsed.kind !== 'thread' && parsed.kind !== 'reply') return { status: 409 };
+    const threadId = this.state.localStartedTopics.get(parsed.threadId) || parsed.threadId;
+    const thread = model.threads.get(threadId);
+    if (!thread || !(thread.messages || []).some((m) => m.id === ask.id)) return { status: 409 };
+    this.state.localReadThreads.delete(threadId);
+    this.state.localUnreadFrom.set(threadId, ask.id);
+    this.state.recordReconcileAction({ kind: 'markUnread', threadId, fromId: ask.id });
+    this.onChange();
+    return { status: 200, json: {} };
+  }
+
+  async #handleStop(ask, model) {
+    const parsed = typeof ask.key === 'string' ? parsePlaceKey(ask.key) : null;
+    const threadId = ask.id || parsed?.threadId;
+    if (!threadId) return { status: 409 };
+    const entry = model.listed.get(threadId);
+    if (!entry || entry.machine !== 'server') return { status: 409 };
+    const runId = entry.activeRunID || entry.lastRunID;
+    if (!runId) return { status: 409 };
+    this.state.localUserStopped.set(threadId, runId);
+    try {
+      await this.t3.interruptRun({ threadId, runId });
+      this.onChange();
+      return { status: 200, json: {} };
+    } catch {
+      this.state.localUserStopped.delete(threadId);
+      return { status: 409 };
+    }
+  }
+
+  async #handleStopChildren(ask, model) {
+    const ids = Array.isArray(ask.ids) ? ask.ids : [];
+    const valid = ids.filter((id) => {
+      const entry = model.listed.get(id);
+      return entry && entry.machine === 'server' && (entry.activeRunID || entry.lastRunID);
+    });
+    if (valid.length === 0) return { status: 409 };
+    for (const id of valid) {
+      const entry = model.listed.get(id);
+      const runId = entry.activeRunID || entry.lastRunID;
+      this.state.localUserStopped.set(id, runId);
+      await this.t3.interruptRun({ threadId: id, runId }).catch(() => {});
+    }
+    this.onChange();
+    return { status: 200, json: {} };
+  }
+
+  async #handleDismissStoppedChildren(ask) {
+    if (!ask.id) return { status: 409 };
+    this.state.localDismissedStoppedChildren.add(ask.id);
+    this.onChange();
+    return { status: 200, json: {} };
+  }
+
+  async #carryOnOne(threadId, model) {
+    const entry = model.listed.get(threadId);
+    if (!entry || entry.machine !== 'server') return false;
+    const runId = entry.lastRunID || 'latest';
+    const messageId = `shades-continue:${runId}:${crypto.randomUUID()}`;
+    const note = formatManualCarryOnNote();
+    try {
+      await this.t3.dispatchMessage({
+        threadId,
+        text: note,
+        createdBy: 'agent',
+        messageId,
+        commandId: messageId,
+        manualContinuationOfRunId: entry.lastRunID || null,
+      });
+      return true;
+    } catch {
+      try {
+        await this.t3.dispatchMessage({
+          threadId,
+          text: note,
+          createdBy: 'agent',
+          messageId: `shades-continue:${runId}:${crypto.randomUUID()}`,
+        });
+        return true;
+      } catch {
+        return false;
+      }
+    }
+  }
+
+  async #handleCarryOn(ask, model) {
+    const parsed = typeof ask.key === 'string' ? parsePlaceKey(ask.key) : null;
+    const threadId = ask.id || parsed?.threadId;
+    if (!threadId) return { status: 409 };
+    const ok = await this.#carryOnOne(threadId, model);
+    if (!ok) return { status: 409 };
+    this.onChange();
+    return { status: 200, json: {} };
+  }
+
+  async #handleCarryOnAll(model) {
+    const eligible = [...model.listed.values()].filter(
+      (t) => t.machine === 'server' && (t.status === 'failed' || t.status === 'interrupted') && !t.stoppedByUsageLimit,
+    );
+    if (eligible.length < 2) return { status: 409 };
+    for (const t of eligible) {
+      await this.#carryOnOne(t.id, model);
+    }
+    this.onChange();
+    return { status: 200, json: {} };
+  }
+
+  async #handleRoutineToggle(ask, model) {
+    if (typeof ask.id !== 'string' || typeof ask.enabled !== 'boolean') return { status: 409 };
+    const rawId = ask.id.startsWith('server:') ? ask.id.slice('server:'.length) : ask.id;
+    if (ask.id.startsWith('mac:')) return { status: 409 };
+    const task = model.schedules.find((s) => s.machine === 'server' && s.id === rawId);
+    if (!task) return { status: 409 };
+    await this.t3.setScheduledTaskEnabled(task.id, ask.enabled);
+    this.onChange();
+    return { status: 200, json: {} };
+  }
+
+  async #handleRoutineRun(ask, model) {
+    if (typeof ask.id !== 'string') return { status: 409 };
+    const rawId = ask.id.startsWith('server:') ? ask.id.slice('server:'.length) : ask.id;
+    if (ask.id.startsWith('mac:')) return { status: 409 };
+    const task = model.schedules.find((s) => s.machine === 'server' && s.id === rawId);
+    if (!task) return { status: 409 };
+    await this.t3.runScheduledTaskNow(task.id);
+    this.onChange();
+    return { status: 200, json: {} };
+  }
+
+  async #handleRetry(ask, model) {
+    if (typeof ask.id !== 'string') return { status: 409 };
+    if (ask.id.startsWith('route-ask:') && ask.id.endsWith(':ask')) {
+      const routeId = ask.id.slice('route-ask:'.length, -':ask'.length);
+      const route = model.shadesRoutes.find((r) => r.id === routeId && r.kind === 'failed' && !r.hasFiles);
+      if (!route) return { status: 409 };
+      const sessions = makeSessionBriefs(model);
+      this.router.routeMessage({ words: route.asked, files: [], kittens: model.kittens, sessions }).catch(() => {});
+      return { status: 200, json: {} };
+    }
+    return { status: 409 };
+  }
+
+  async search(wordsRaw) {
+    const query = String(wordsRaw || '').trim();
+    if (query.length < 2) return { found: [], more: false };
+    const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const model = buildMergedModel({
+      state: this.state,
+      t3: this.t3,
+      localKittens: this.localKittens,
+      nowMs: this.now(),
+    });
+
+    let serverHitIds = [];
+    if (this.t3.connected) {
+      try {
+        serverHitIds = await this.t3.searchThreads(query, 30);
+      } catch {
+      }
+    }
+
+    const found = [];
+    const seenKeys = new Set();
+
+    const addHit = (thread, msg, text) => {
+      const lower = text.toLowerCase();
+      if (!terms.every((t) => lower.includes(t))) return;
+      const firstPos = lower.indexOf(terms[0]);
+      const start = Math.max(0, firstPos - 40);
+      const snippet = text.slice(start, start + 180);
+      const marks = [];
+      const snippetLower = snippet.toLowerCase();
+      for (const term of terms) {
+        const idx = snippetLower.indexOf(term);
+        if (idx >= 0) marks.push([idx, term.length]);
+      }
+      marks.sort((a, b) => a[0] - b[0]);
+
+      const owner = thread.ownerId ? model.kittenById.get(thread.ownerId) : null;
+      const home = owner ? placeKeyOfKitten(owner.id) : 'threads';
+      const open = placeKeyOfThread(thread.id, home);
+      const hitId = msg ? msg.id : `${thread.id}:title`;
+      const dedupeKey = `${open}:${hitId}`;
+      if (seenKeys.has(dedupeKey)) return;
+      seenKeys.add(dedupeKey);
+      found.push({
+        id: hitId,
+        open,
+        name: owner?.name || thread.title || 'Thread',
+        detail: thread.title || '',
+        text: snippet,
+        marks,
+        at: msg?.at || thread.updatedAt || 0,
+      });
+    };
+
+    for (const thread of model.threads.values()) {
+      for (const msg of thread.messages || []) {
+        if (msg.text) addHit(thread, msg, msg.text);
+      }
+      if (thread.title) addHit(thread, null, thread.title);
+    }
+
+    for (const hitThreadId of serverHitIds) {
+      const thread = model.threads.get(hitThreadId);
+      const listed = model.listed.get(hitThreadId);
+      if (!thread && !listed) continue;
+      const owner = (thread?.ownerId || listed?.ownerId)
+        ? model.kittenById.get(thread?.ownerId || listed?.ownerId)
+        : null;
+      const home = owner ? placeKeyOfKitten(owner.id) : 'threads';
+      const open = placeKeyOfThread(hitThreadId, home);
+      if ([...seenKeys].some((k) => k.startsWith(`${open}:`))) continue;
+      found.push({
+        id: `${hitThreadId}:match`,
+        open,
+        name: owner?.name || listed?.title || 'Thread',
+        detail: listed?.title || '',
+        text: listed?.title || query,
+        marks: [],
+        at: listed?.updatedAt || 0,
+      });
+    }
+
+    found.sort((a, b) => b.at - a.at);
+    const limit = 20;
+    const more = found.length > limit;
+    return {
+      found: found.slice(0, limit).map(({ id, open, name, detail, text, marks }) => ({ id, open, name, detail, text, marks })),
+      more,
+    };
+  }
+
+  async workspaceFile({ thread: threadId, path: rawPath }) {
+    if (typeof threadId !== 'string' || !threadId) return { status: 400 };
+    const ref = validateWorkspaceFile(rawPath);
+    if (!ref) return { status: 400 };
+
+    const model = buildMergedModel({
+      state: this.state,
+      t3: this.t3,
+      localKittens: this.localKittens,
+      nowMs: this.now(),
+    });
+    const thread = model.threads.get(threadId);
+    if (!thread || !thread.ownerId || !model.kittenById.has(thread.ownerId)) {
+      return { status: 403 };
+    }
+    if (thread.machine !== 'server') {
+      return { status: 404 };
+    }
+    const referenced = (thread.messages || []).some(
+      (m) => m.kind === 'reply' && (m.workspaceFiles || []).some((f) => f.path === ref.path),
+    );
+    if (!referenced) return { status: 404 };
+
+    const data = await this.t3.readWorkspaceFile(threadId, ref);
+    if (!data || !isValidWorkspaceContent(data, ref)) return { status: 404 };
+    return {
+      status: 200,
+      contentType: ref.contentType,
+      body: data,
+      filename: safeAttachmentName(ref.name, ref),
+    };
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "shades-hub",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "bin": {
+    "shades-hub": "./bin/shades-hub.mjs"
+  },
+  "scripts": {
+    "start": "node ./bin/shades-hub.mjs",
+    "test": "node --test test/*.test.mjs"
+  }
+}

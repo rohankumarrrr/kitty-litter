@@ -139,6 +139,7 @@ Choose **Check Myself** from the cat's menu, and it goes through its signature, 
 | `ShadesContext` | Screen capture, selected text, browser pages, what the cat can point at, the region picker |
 | `ShadesT3` | The T3 Code client. See [docs/t3-integration.md](docs/t3-integration.md) |
 | `ShadesVoice` | Hold keys, the microphone, speech and cleanup. See [docs/voice.md](docs/voice.md) |
+| `hub/` | Always-on Node.js 22+ mobile hub for 24/7 phone access while your Mac sleeps. See [docs/mobile-hub.md](docs/mobile-hub.md) |
 
 T3 Code's server API is internal and still in beta, so a T3 update can break The Kitty Litter. If it does, the cat says so, and `swift run probe-t3` shows which part stopped working.
 

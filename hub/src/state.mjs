@@ -1,0 +1,334 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { ensurePrivateDir, writePrivateFileAtomic } from './config.mjs';
+
+export const MAX_UPLOAD_FILES = 10;
+export const MAX_FILE_BYTES = 50 * 1024 * 1024;
+export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+export const UPLOAD_TTL_MS = 10 * 60 * 1000;
+
+export function sha256Hex(value) {
+  return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+export function timingSafeStringEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+export function makeStaticAsset(type, body) {
+  const buf = Buffer.isBuffer(body) ? body : Buffer.from(body);
+  const digest = crypto.createHash('sha256').update(buf).digest();
+  const etag = `"${digest.subarray(0, 8).toString('hex')}"`;
+  const gzipped = buf.length > 1024 && type.startsWith('text/') ? zlib.gzipSync(buf) : null;
+  return { type, body: buf, gzipped, etag };
+}
+
+function assetDiskKey(urlPath) {
+  return crypto.createHash('sha256').update(urlPath).digest('hex');
+}
+
+function defaultSnapshot() {
+  return {
+    syncedAt: null,
+    macEnvironmentId: null,
+    kittens: [],
+    threads: {},
+    listed: {},
+    schedules: [],
+    waiting: {
+      approvals: [],
+      questions: [],
+      reports: [],
+      ideas: [],
+      lockdown: null,
+      sendingIdeas: [],
+    },
+    shadesRoutes: [],
+    priorities: { focus: null, backlogs: {} },
+    usageLine: null,
+    claudeFallback: null,
+    channelNotifications: {},
+    notifyFinished: 'off',
+    doNotDisturb: false,
+    followUpBehavior: 'steer',
+    you: null,
+    unreadThreads: [],
+    newFrom: {},
+    pulls: {},
+    talks: [],
+    catsWork: [],
+    onPhone: [],
+    started: {},
+    stoppedChildren: {},
+    userStopped: {},
+  };
+}
+
+function defaultAuth() {
+  return {
+    pairedHashes: [],
+    vapidPrivateKey: null,
+    vapidPublicKey: null,
+    pushSubscriptions: [],
+  };
+}
+
+function defaultReconcile() {
+  return {
+    actions: [],
+  };
+}
+
+export class HubState {
+  constructor({ stateDir, bridgeToken, now = () => Date.now() }) {
+    this.stateDir = stateDir;
+    this.assetsDir = path.join(stateDir, 'assets');
+    this.authPath = path.join(stateDir, 'auth.json');
+    this.snapshotPath = path.join(stateDir, 'snapshot.json');
+    this.reconcilePath = path.join(stateDir, 'reconcile.json');
+    this.bridgeToken = bridgeToken;
+    this.now = now;
+
+    ensurePrivateDir(this.stateDir, 0o700);
+    ensurePrivateDir(this.assetsDir, 0o700);
+
+    this.assets = new Map();
+    this.auth = this.#readJson(this.authPath, defaultAuth());
+    this.snapshot = { ...defaultSnapshot(), ...this.#readJson(this.snapshotPath, defaultSnapshot()) };
+    this.reconcile = this.#readJson(this.reconcilePath, defaultReconcile());
+    this.uploadedFiles = new Map();
+    this.localRoutes = [];
+    this.localReadThreads = new Set();
+    this.localUnreadFrom = new Map();
+    this.localDismissedReports = new Set();
+    this.localClearedKinds = new Set();
+    this.localDismissedIdeas = new Set();
+    this.localDismissedStoppedChildren = new Set();
+    this.localUserStopped = new Map();
+    this.localStartedTopics = new Map();
+    this.localStartingThreads = new Map();
+    this.localIgnoredApprovals = new Set();
+    this.localAnsweredCards = new Set();
+
+    this.#loadAssetsFromDisk();
+  }
+
+  #readJson(filePath, fallback) {
+    if (!fs.existsSync(filePath)) return fallback;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      return parsed && typeof parsed === 'object' ? parsed : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  #loadAssetsFromDisk() {
+    const manifestPath = path.join(this.assetsDir, 'index.json');
+    if (!fs.existsSync(manifestPath)) return;
+    try {
+      const index = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+      for (const [urlPath, meta] of Object.entries(index)) {
+        if (!meta || typeof meta.type !== 'string' || typeof meta.file !== 'string') continue;
+        const binPath = path.join(this.assetsDir, path.basename(meta.file));
+        if (!fs.existsSync(binPath)) continue;
+        const body = fs.readFileSync(binPath);
+        this.assets.set(urlPath, makeStaticAsset(meta.type, body));
+      }
+    } catch {
+    }
+  }
+
+  #saveAssetsManifest() {
+    const index = {};
+    for (const [urlPath, asset] of this.assets.entries()) {
+      index[urlPath] = { type: asset.type, file: `${assetDiskKey(urlPath)}.bin` };
+    }
+    writePrivateFileAtomic(path.join(this.assetsDir, 'index.json'), JSON.stringify(index), 0o600);
+  }
+
+  syncAssets(entries) {
+    if (!entries || typeof entries !== 'object') return;
+    const list = Array.isArray(entries)
+      ? entries
+      : Object.entries(entries).map(([urlPath, val]) => ({ path: urlPath, ...val }));
+    let changed = false;
+    for (const entry of list) {
+      if (!entry || typeof entry.path !== 'string' || typeof entry.type !== 'string') continue;
+      if (!entry.path.startsWith('/')) continue;
+      const body = Buffer.isBuffer(entry.body)
+        ? entry.body
+        : typeof entry.bodyBase64 === 'string'
+          ? Buffer.from(entry.bodyBase64, 'base64')
+          : typeof entry.body === 'string'
+            ? Buffer.from(entry.body, 'utf8')
+            : null;
+      if (!body) continue;
+      const asset = makeStaticAsset(entry.type, body);
+      const prev = this.assets.get(entry.path);
+      if (prev && prev.etag === asset.etag && prev.type === asset.type) continue;
+      this.assets.set(entry.path, asset);
+      writePrivateFileAtomic(path.join(this.assetsDir, `${assetDiskKey(entry.path)}.bin`), body, 0o600);
+      changed = true;
+    }
+    if (changed) this.#saveAssetsManifest();
+  }
+
+  getAsset(urlPath) {
+    return this.assets.get(urlPath) || null;
+  }
+
+  syncAuth(payload) {
+    if (!payload || typeof payload !== 'object') return;
+    const next = {
+      pairedHashes: Array.isArray(payload.pairedHashes)
+        ? [...new Set(payload.pairedHashes.filter((h) => typeof h === 'string' && h.length === 64))]
+        : this.auth.pairedHashes,
+      vapidPrivateKey: typeof payload.vapidPrivateKey === 'string' ? payload.vapidPrivateKey : this.auth.vapidPrivateKey,
+      vapidPublicKey: typeof payload.vapidPublicKey === 'string' ? payload.vapidPublicKey : this.auth.vapidPublicKey,
+      pushSubscriptions: Array.isArray(payload.pushSubscriptions)
+        ? payload.pushSubscriptions.filter((s) => s && typeof s.endpoint === 'string')
+        : this.auth.pushSubscriptions,
+    };
+    this.auth = next;
+    writePrivateFileAtomic(this.authPath, JSON.stringify(next), 0o600);
+  }
+
+  addPushSubscription(subscription) {
+    const filtered = this.auth.pushSubscriptions.filter((s) => s.endpoint !== subscription.endpoint);
+    const updated = [...filtered, subscription].slice(-8);
+    this.auth = { ...this.auth, pushSubscriptions: updated };
+    writePrivateFileAtomic(this.authPath, JSON.stringify(this.auth), 0o600);
+  }
+
+  removePushSubscription(endpoint) {
+    const updated = this.auth.pushSubscriptions.filter((s) => s.endpoint !== endpoint);
+    if (updated.length === this.auth.pushSubscriptions.length) return;
+    this.auth = { ...this.auth, pushSubscriptions: updated };
+    writePrivateFileAtomic(this.authPath, JSON.stringify(this.auth), 0o600);
+  }
+
+  syncSnapshot(payload) {
+    if (!payload || typeof payload !== 'object') return;
+    const merged = {
+      ...defaultSnapshot(),
+      ...payload,
+      syncedAt: typeof payload.syncedAt === 'number' ? payload.syncedAt : this.now(),
+    };
+    this.snapshot = merged;
+    writePrivateFileAtomic(this.snapshotPath, JSON.stringify(merged), 0o600);
+  }
+
+  recordReconcileAction(action) {
+    const entry = {
+      id: crypto.randomUUID(),
+      at: this.now(),
+      ...action,
+    };
+    this.reconcile.actions.push(entry);
+    if (this.reconcile.actions.length > 500) {
+      this.reconcile.actions = this.reconcile.actions.slice(-500);
+    }
+    writePrivateFileAtomic(this.reconcilePath, JSON.stringify(this.reconcile), 0o600);
+    return entry;
+  }
+
+  ackReconcileActions(ids) {
+    if (!Array.isArray(ids) || ids.length === 0) return;
+    const acked = new Set(ids);
+    this.reconcile.actions = this.reconcile.actions.filter((a) => !acked.has(a.id));
+    writePrivateFileAtomic(this.reconcilePath, JSON.stringify(this.reconcile), 0o600);
+  }
+
+  pendingReconcileActions() {
+    return [...this.reconcile.actions];
+  }
+
+  verifyBridgeBearer(authHeader) {
+    if (typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) return false;
+    const token = authHeader.slice(7);
+    return timingSafeStringEqual(token, this.bridgeToken);
+  }
+
+  verifyPhoneBearer(authHeader) {
+    if (typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) return false;
+    const token = authHeader.slice(7);
+    if (!token) return false;
+    const candidateHash = sha256Hex(token);
+    let matched = false;
+    for (const storedHash of this.auth.pairedHashes) {
+      if (timingSafeStringEqual(candidateHash, storedHash)) {
+        matched = true;
+      }
+    }
+    return matched;
+  }
+
+  keepUploadedFile(buffer, name, mimeType) {
+    const nowMs = this.now();
+    for (const [id, entry] of this.uploadedFiles.entries()) {
+      if (nowMs - entry.at >= UPLOAD_TTL_MS) this.uploadedFiles.delete(id);
+    }
+    while (this.uploadedFiles.size >= MAX_UPLOAD_FILES) {
+      let oldestId = null;
+      let oldestAt = Infinity;
+      for (const [id, entry] of this.uploadedFiles.entries()) {
+        if (entry.at < oldestAt) {
+          oldestAt = entry.at;
+          oldestId = id;
+        }
+      }
+      if (!oldestId) break;
+      this.uploadedFiles.delete(oldestId);
+    }
+    const id = crypto.randomUUID();
+    this.uploadedFiles.set(id, {
+      id,
+      data: buffer,
+      name,
+      mimeType: mimeType || 'application/octet-stream',
+      at: nowMs,
+    });
+    return id;
+  }
+
+  takeUploadedFiles(ids) {
+    if (!Array.isArray(ids) || ids.length === 0) return [];
+    const seen = new Set();
+    const files = [];
+    for (const id of ids) {
+      if (typeof id !== 'string' || seen.has(id)) return null;
+      seen.add(id);
+      const entry = this.uploadedFiles.get(id);
+      if (!entry) return null;
+      files.push(entry);
+    }
+    for (const id of ids) this.uploadedFiles.delete(id);
+    return files;
+  }
+
+  removeUploadedFile(id) {
+    if (typeof id === 'string') this.uploadedFiles.delete(id);
+  }
+
+  clearStandbyOverlay() {
+    this.localRoutes = [];
+    this.localReadThreads.clear();
+    this.localUnreadFrom.clear();
+    this.localDismissedReports.clear();
+    this.localClearedKinds.clear();
+    this.localDismissedIdeas.clear();
+    this.localDismissedStoppedChildren.clear();
+    this.localUserStopped.clear();
+    this.localStartedTopics.clear();
+    this.localStartingThreads.clear();
+    this.localIgnoredApprovals.clear();
+    this.localAnsweredCards.clear();
+  }
+}
