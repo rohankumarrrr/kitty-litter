@@ -65,9 +65,13 @@ final class ShadesChannelView: QuietView, SpeechComposerTarget {
             guard isResizing != oldValue else { return }
             for row in recentRows { row.drawsQuickly = isResizing }
             if isResizing {
-                attachVisibleSections()
+                if !isHidden { attachVisibleSections() }
             } else {
-                layoutDocument(forceMeasure: true)
+                if !isHidden {
+                    layoutDocument(forceMeasure: true)
+                } else {
+                    lastColumnWidth = -1
+                }
             }
         }
     }
@@ -82,6 +86,7 @@ final class ShadesChannelView: QuietView, SpeechComposerTarget {
     private var sectionViews: [NSView] = []
     private var sectionFrames: [NSRect] = []
     private var lastComposerHeight: CGFloat = -1
+    private var rowCache: [String: PageFlatRow] = [:]
     private var lastLayoutWidth: CGFloat = -1
     private var lastColumnWidth: CGFloat = -1
     private var lastContentHeight: CGFloat = 0
@@ -176,6 +181,7 @@ final class ShadesChannelView: QuietView, SpeechComposerTarget {
     func restyle() {
         composer.restyle()
         snapshot = nil
+        rowCache = [:]
         if let book { show(in: book, isNewSelection: false) }
         needsDisplay = true
     }
@@ -245,6 +251,20 @@ final class ShadesChannelView: QuietView, SpeechComposerTarget {
 
     func show(in book: ChannelBook, isNewSelection: Bool) {
         let fresh = self.book == nil
+        if !fresh, self.book == book, snapshot != nil {
+            if isNewSelection {
+                shell.scroll.contentView.scroll(to: .zero)
+                shell.scroll.reflectScrolledClipView(shell.scroll.contentView)
+            }
+            let targetComposerHeight = composer.target != nil ? composer.height : 0
+            if abs(bounds.width - lastLayoutWidth) >= 0.5
+                || abs(targetComposerHeight - lastComposerHeight) >= 0.5
+                || lastColumnWidth < 0
+            {
+                layoutDocument()
+            }
+            return
+        }
         isShowing = true
         self.book = book
 
@@ -387,12 +407,8 @@ final class ShadesChannelView: QuietView, SpeechComposerTarget {
 
         let coveredTalks = Set(book.shadesRoutes.compactMap(\.talkThreadID))
         let coveredThreads = Set(book.shadesRoutes.compactMap(\.threadID))
-        let allForShades = SidebarThreadEntry.all(in: book)
-            .filter { $0.home == .shades && !coveredTalks.contains($0.id) && !coveredThreads.contains($0.id) }
-            .sorted { lhs, rhs in
-                if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
-                return (lhs.updatedAt, lhs.id) > (rhs.updatedAt, rhs.id)
-            }
+        let allForShades = SidebarThreadEntry.forChannel(.shades, in: book)
+            .filter { !coveredTalks.contains($0.id) && !coveredThreads.contains($0.id) }
         var recent: [PageFlatRow.Content] = allForShades.map { entry in
             PageFlatRow.Content(
                 id: entry.id,
@@ -451,11 +467,18 @@ final class ShadesChannelView: QuietView, SpeechComposerTarget {
             }
         }
 
+        var nextRowCache: [String: PageFlatRow] = [:]
         if !snap.recent.isEmpty {
             let header = PageSectionHeader(title: "Recent", count: snap.recent.count)
             sectionViews.append(header)
             for item in snap.recent {
-                let row = PageFlatRow(content: item)
+                let row: PageFlatRow
+                if let cached = rowCache[item.id] {
+                    cached.update(content: item)
+                    row = cached
+                } else {
+                    row = PageFlatRow(content: item)
+                }
                 row.menuHost = menuHost
                 row.onOpen = { [weak self] in self?.onOpenThread?(item.id, .shades) }
                 row.onTogglePin = { [weak self] in self?.onTogglePin?(item.id) }
@@ -463,6 +486,7 @@ final class ShadesChannelView: QuietView, SpeechComposerTarget {
                 row.onMarkUnread = { [weak self] in self?.onMarkThreadUnread?(item.id) }
                 row.onMarkAllRead = { [weak self] in self?.onMarkAllRead?() }
                 row.onOpenInT3 = { [weak self] in self?.onOpenInT3?(item.id) }
+                nextRowCache[item.id] = row
                 recentRows.append(row)
                 sectionViews.append(row)
             }
@@ -481,6 +505,7 @@ final class ShadesChannelView: QuietView, SpeechComposerTarget {
             )
             sectionViews.append(empty)
         }
+        rowCache = nextRowCache
     }
 
     @objc private func scrolled(_ notification: Notification) {

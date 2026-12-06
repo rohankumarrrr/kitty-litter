@@ -8,7 +8,7 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
     }
 
     static let page = 60
-    static let pageWhileScrolling = page / 4
+    static let pageWhileScrolling = 8
     private var firstPage: Int { role == .thread ? Self.page / 2 : Self.page }
     static let reuseReach = 64
     private static let wordsKept = 2_000
@@ -289,24 +289,39 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
     var isResizing = false {
         didSet {
             guard isResizing != oldValue else { return }
-            views.compactMap { $0 as? MessageRowView }.forEach { $0.drawsQuickly = isResizing }
+            if isResizing {
+                stackedFrames = Dictionary(uniqueKeysWithValues: zip(views.map(ObjectIdentifier.init), frames))
+            } else {
+                stackedFrames = [:]
+            }
+            for view in views {
+                (view as? MessageRowView)?.drawsQuickly = isResizing
+            }
             if !isResizing {
                 stackedSize = .zero
-                arrange()
+                if !isHidden { arrange() }
             }
         }
     }
 
-    func arrange(force: Bool = false) {
+    func layoutChrome(force: Bool = false) {
         let box = composer.height
         let bar = min(linkBar.height(for: bounds.width), max(bounds.height - ChannelHeader.height - box, 0))
-        header.frame = NSRect(x: 0, y: 0, width: bounds.width, height: ChannelHeader.height)
-        scroll.frame = NSRect(x: 0, y: ChannelHeader.height, width: bounds.width, height: max(bounds.height - ChannelHeader.height - box - bar, 0))
-        linkBar.frame = NSRect(x: 0, y: bounds.height - box - bar, width: bounds.width, height: bar)
-        composer.frame = NSRect(x: 0, y: bounds.height - box, width: bounds.width, height: box)
-        skeletonView?.frame = scroll.frame
-        lightbox?.frame = bounds
+        let headerFrame = NSRect(x: 0, y: 0, width: bounds.width, height: ChannelHeader.height)
+        let scrollFrame = NSRect(x: 0, y: ChannelHeader.height, width: bounds.width, height: max(bounds.height - ChannelHeader.height - box - bar, 0))
+        let linkBarFrame = NSRect(x: 0, y: bounds.height - box - bar, width: bounds.width, height: bar)
+        let composerFrame = NSRect(x: 0, y: bounds.height - box, width: bounds.width, height: box)
+        if header.frame != headerFrame { header.frame = headerFrame }
+        if scroll.frame != scrollFrame { scroll.frame = scrollFrame }
+        if linkBar.frame != linkBarFrame { linkBar.frame = linkBarFrame }
+        if composer.frame != composerFrame { composer.frame = composerFrame }
+        if let skeletonView, skeletonView.frame != scrollFrame { skeletonView.frame = scrollFrame }
+        if let lightbox, lightbox.frame != bounds { lightbox.frame = bounds }
         if force { composer.needsLayout = true }
+    }
+
+    func arrange(force: Bool = false) {
+        layoutChrome(force: force)
         guard stackedSize != scroll.contentSize else {
             updateScrollToBottom()
             updateTranscriptRail()
@@ -324,12 +339,17 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
     func show(_ selection: ChannelSelection, in book: ChannelBook, isNewSelection: Bool) {
         isShowing = true
         defer { isShowing = false }
-        let isNewSelection = isNewSelection || shows(selection) != shows(self.selection)
+        let sameSelection = shows(selection) == shows(self.selection)
+        let isNewSelection = isNewSelection || !sameSelection
         let selectionKey = shows(selection)
         let wasCached = isConversationCached(selectionKey)
         if let thread = selection.thread, thread == replyingTo?.threadID {} else { replyingTo = nil }
-        parts.answers = parts.answers.filter { id, _ in book.waiting.questions.contains { $0.id == id } }
-        parts.picked = parts.picked.filter { id, _ in book.waiting.questions.contains { $0.id == id } }
+        if !parts.answers.isEmpty {
+            parts.answers = parts.answers.filter { id, _ in book.waiting.questions.contains { $0.id == id } }
+        }
+        if !parts.picked.isEmpty {
+            parts.picked = parts.picked.filter { id, _ in book.waiting.questions.contains { $0.id == id } }
+        }
         for (topic, thread) in book.started {
             if let draft = drafts.removeValue(forKey: .thread(topic)) { drafts[.thread(thread)] = draft }
         }
@@ -348,7 +368,7 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
             awaitingFirstLoad = false
         }
         updateComposer(keepingDraft: !isNewBox, typedFor: restored)
-        arrange()
+        layoutChrome()
         newFrom = isNewSelection ? book.newFrom : newFrom.merging(book.newFrom) { _, now in now }
         let rows: [ChannelRow]
         switch role {
@@ -374,15 +394,39 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
         let showSkeleton = isReadingPlaceholder && !wasCached
         if showSkeleton { awaitingFirstLoad = true }
         updateOpeningSkeleton(shown: showSkeleton)
+        if !followsLatest, sameSelection, nextItems == items, !views.isEmpty, first == 0 {
+            shown = rows
+            if pullsChanged {
+                restyle()
+                return
+            }
+            if stackedSize != scroll.contentSize {
+                arrange()
+            } else if isNewSelection {
+                isProgrammaticScroll = true
+                scrollOffset = 0
+                isProgrammaticScroll = false
+                lastScrollOffset = 0
+                attach()
+                updateScrollToBottom()
+                updateTranscriptRail()
+            }
+            fadeSeenNewLine(in: book)
+            return
+        }
         if pullsChanged, !isNewSelection, nextItems == items {
             shown = rows
             return restyle()
         }
         guard isNewSelection || nextItems != items else {
             shown = rows
+            if stackedSize != scroll.contentSize {
+                arrange()
+            } else {
+                updateScrollToBottom()
+                updateTranscriptRail()
+            }
             fadeSeenNewLine(in: book)
-            updateScrollToBottom()
-            updateTranscriptRail()
             return
         }
 
@@ -394,17 +438,25 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
         var old: [(row: PaneRow, view: ChannelRowView?)] = isNewSelection ? [] : zip(items[first...], views).map { ($0, $1) }
         var cursor = nextItems.indices.contains(start) ? old.firstIndex { $0.row == nextItems[start] } ?? 0 : 0
         let previous = views
+        let isLoneChannelRow = rows.count == 1
+        let primary = primarySpeaker(in: book)
+        var lookCache: [Speaker: ChannelSpeakerLook] = [:]
         views = nextItems[start...].map { row in
             if let match = old[cursor..<min(cursor + Self.reuseReach, old.count)].firstIndex(where: { $0.row == row }), let kept = old[match].view {
                 old[match].view = nil
                 cursor = match + 1
                 return kept
             }
-            return view(for: row, in: book, among: nextItems)
+            return view(for: row, in: book, isLoneChannelRow: isLoneChannelRow, primarySpeaker: primary, lookCache: &lookCache)
         }
-        let kept = Set(views.map(ObjectIdentifier.init))
-        let replaced = previous.filter { !kept.contains(ObjectIdentifier($0)) }
-        let arriving = replaced.compactMap { $0 as? MessageRowView }.map { ($0.message, Motion.flight(of: $0)) }.filter { !$0.1.isEmpty }
+        let replaced: [ChannelRowView]
+        if isNewSelection {
+            replaced = previous
+        } else {
+            let kept = Set(views.map(ObjectIdentifier.init))
+            replaced = previous.filter { !kept.contains(ObjectIdentifier($0)) }
+        }
+        let arriving = isNewSelection ? [] : replaced.compactMap { $0 as? MessageRowView }.map { ($0.message, Motion.flight(of: $0)) }.filter { !$0.1.isEmpty }
         replaced.forEach { $0.removeFromSuperview() }
         attachedRange = 0..<0
         attachedTyping = nil
@@ -662,7 +714,10 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
         views.forEach { $0.removeFromSuperview() }
         attachedRange = 0..<0
         attachedTyping = nil
-        views = items[first...].map { view(for: $0, in: book, among: items) }
+        let isLoneChannelRow = shown.count == 1
+        let primary = primarySpeaker(in: book)
+        var lookCache: [Speaker: ChannelSpeakerLook] = [:]
+        views = items[first...].map { view(for: $0, in: book, isLoneChannelRow: isLoneChannelRow, primarySpeaker: primary, lookCache: &lookCache) }
         updateConversationRows(in: book)
         updateIntro(in: book)
         stack()

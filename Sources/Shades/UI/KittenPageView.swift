@@ -59,7 +59,9 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
 
     var backlogs: [String: Backlog] = [:] {
         didSet {
-            guard backlogs != oldValue, let book else { return }
+            guard backlogs != oldValue else { return }
+            snapshot = nil
+            guard let book else { return }
             show(channelID, in: book, isNewSelection: false)
         }
     }
@@ -93,9 +95,13 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
             for row in inProgressRows { row.drawsQuickly = isResizing }
             for row in recentRows { row.drawsQuickly = isResizing }
             if isResizing {
-                attachVisibleSections()
+                if !isHidden { attachVisibleSections() }
             } else {
-                layoutDocument(forceMeasure: true)
+                if !isHidden {
+                    layoutDocument(forceMeasure: true)
+                } else {
+                    lastColumnWidth = -1
+                }
             }
         }
     }
@@ -110,6 +116,8 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
     private var sectionViews: [NSView] = []
     private var sectionFrames: [NSRect] = []
     private var lastComposerHeight: CGFloat = -1
+    private var rowCache: [String: PageFlatRow] = [:]
+    private var routineRowCache: [String: (entry: RoutineEntry, showsDivider: Bool, row: RoutineRowView)] = [:]
     private var lastLayoutWidth: CGFloat = -1
     private var lastColumnWidth: CGFloat = -1
     private var lastContentHeight: CGFloat = 0
@@ -203,6 +211,8 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
     func restyle() {
         composer.restyle()
         snapshot = nil
+        rowCache = [:]
+        routineRowCache = [:]
         if let book { show(channelID, in: book, isNewSelection: false) }
         needsDisplay = true
     }
@@ -281,6 +291,21 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
 
     func show(_ id: ChannelID, in book: ChannelBook, isNewSelection: Bool) {
         let switching = id != channelID || self.book == nil
+        let sameBook = !switching && self.book == book && snapshot != nil
+        if sameBook {
+            if isNewSelection {
+                shell.scroll.contentView.scroll(to: .zero)
+                shell.scroll.reflectScrolledClipView(shell.scroll.contentView)
+            }
+            let targetComposerHeight = composer.target != nil ? composer.height : 0
+            if abs(bounds.width - lastLayoutWidth) >= 0.5
+                || abs(targetComposerHeight - lastComposerHeight) >= 0.5
+                || lastColumnWidth < 0
+            {
+                layoutDocument(knownComposerHeight: targetComposerHeight)
+            }
+            return
+        }
         isShowing = true
         if switching, self.book != nil {
             saveCurrentDraft(for: channelID, flush: true)
@@ -377,15 +402,44 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
         draftStore?.set(nil, for: .place(.channel(id)), flush: true)
     }
 
+    private struct PreviewKey: Hashable {
+        var threadID: String
+        var latestID: String
+        var latestLength: Int
+        var replyCount: Int
+    }
+
+    private static var previewCache: [PreviewKey: String?] = [:]
+    private static let previewCacheLimit = 2_000
+
     static func newestPreview(for threadID: String, in book: ChannelBook) -> String? {
         guard let thread = book.threads[threadID] else { return nil }
-        let candidates = thread.replies.reversed() + [thread.parent]
-        for message in candidates {
+        let latest = thread.latest
+        let key = PreviewKey(
+            threadID: threadID,
+            latestID: latest.id,
+            latestLength: latest.text?.count ?? -1,
+            replyCount: thread.replies.count
+        )
+        if let cached = previewCache[key] { return cached }
+        var found: String?
+        for message in thread.replies.reversed() {
             guard let raw = message.text else { continue }
             let cleaned = cleanPreview(raw)
-            if !cleaned.isEmpty { return cleaned }
+            if !cleaned.isEmpty {
+                found = cleaned
+                break
+            }
         }
-        return nil
+        if found == nil, let raw = thread.parent.text {
+            let cleaned = cleanPreview(raw)
+            if !cleaned.isEmpty { found = cleaned }
+        }
+        if previewCache.count >= previewCacheLimit {
+            previewCache.removeAll(keepingCapacity: true)
+        }
+        previewCache[key] = found
+        return found
     }
 
     private static func cleanPreview(_ text: String) -> String {
@@ -444,12 +498,7 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
         }
 
         let currentNow = now()
-        let allForKitten = SidebarThreadEntry.all(in: book)
-            .filter { $0.home == id }
-            .sorted { lhs, rhs in
-                if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
-                return (lhs.updatedAt, lhs.id) > (rhs.updatedAt, rhs.id)
-            }
+        let allForKitten = SidebarThreadEntry.forChannel(id, in: book)
 
         var inProgress: [PageFlatRow.Content] = []
         var recent: [PageFlatRow.Content] = []
@@ -541,12 +590,14 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
         recentRows = []
         backlogRows = []
         loadOlderButton = nil
+        var nextRowCache: [String: PageFlatRow] = [:]
+        var nextRoutineCache: [String: (entry: RoutineEntry, showsDivider: Bool, row: RoutineRowView)] = [:]
 
         if !snap.inProgress.isEmpty {
             let header = PageSectionHeader(title: "In progress", count: snap.inProgress.count)
             addSectionView(header)
             for item in snap.inProgress {
-                let row = makeThreadRow(item, home: snap.channelID)
+                let row = reuseOrMakeThreadRow(item, home: snap.channelID, nextCache: &nextRowCache)
                 inProgressRows.append(row)
                 addSectionView(row)
             }
@@ -556,15 +607,23 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
             let routinesHeader = PageSectionHeader(title: CatWords.routinesTitle, count: snap.totalRoutines)
             addSectionView(routinesHeader)
             for (index, entry) in snap.routines.enumerated() {
-                let row = RoutineRowView(entry: entry, showsDivider: index + 1 < snap.routines.count)
-                row.onOpenThread = { [weak self] threadID, home in
-                    self?.onOpenThread?(threadID, home ?? snap.channelID)
-                }
-                row.onToggleEnabled = { [weak self] enabled in
-                    self?.onAction?(.setRoutineEnabled(id: entry.task.id, enabled: enabled, machine: entry.task.machine))
-                }
-                row.onRunNow = { [weak self] in
-                    self?.onAction?(.runRoutineNow(id: entry.task.id, machine: entry.task.machine))
+                let showsDivider = index + 1 < snap.routines.count
+                let row: RoutineRowView
+                if let cached = routineRowCache[entry.id], cached.entry == entry, cached.showsDivider == showsDivider {
+                    row = cached.row
+                    nextRoutineCache[entry.id] = cached
+                } else {
+                    row = RoutineRowView(entry: entry, showsDivider: showsDivider)
+                    row.onOpenThread = { [weak self] threadID, home in
+                        self?.onOpenThread?(threadID, home ?? snap.channelID)
+                    }
+                    row.onToggleEnabled = { [weak self] enabled in
+                        self?.onAction?(.setRoutineEnabled(id: entry.task.id, enabled: enabled, machine: entry.task.machine))
+                    }
+                    row.onRunNow = { [weak self] in
+                        self?.onAction?(.runRoutineNow(id: entry.task.id, machine: entry.task.machine))
+                    }
+                    nextRoutineCache[entry.id] = (entry, showsDivider, row)
                 }
                 routineRows.append(row)
                 addSectionView(row)
@@ -596,7 +655,7 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
             addSectionView(empty)
         } else {
             for item in snap.recent {
-                let row = makeThreadRow(item, home: snap.channelID)
+                let row = reuseOrMakeThreadRow(item, home: snap.channelID, nextCache: &nextRowCache)
                 recentRows.append(row)
                 addSectionView(row)
             }
@@ -624,14 +683,22 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
                 }
             }
         }
+        rowCache = nextRowCache
+        routineRowCache = nextRoutineCache
     }
 
     private func addSectionView(_ view: NSView) {
         sectionViews.append(view)
     }
 
-    private func makeThreadRow(_ content: PageFlatRow.Content, home: ChannelID) -> PageFlatRow {
-        let row = PageFlatRow(content: content)
+    private func reuseOrMakeThreadRow(_ content: PageFlatRow.Content, home: ChannelID, nextCache: inout [String: PageFlatRow]) -> PageFlatRow {
+        let row: PageFlatRow
+        if let cached = rowCache[content.id] {
+            cached.update(content: content)
+            row = cached
+        } else {
+            row = PageFlatRow(content: content)
+        }
         row.menuHost = menuHost
         row.onOpen = { [weak self] in self?.onOpenThread?(content.id, home) }
         row.onTogglePin = { [weak self] in self?.onTogglePin?(content.id) }
@@ -639,6 +706,7 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
         row.onMarkUnread = { [weak self] in self?.onMarkThreadUnread?(content.id) }
         row.onMarkAllRead = { [weak self] in self?.onMarkAllRead?() }
         row.onOpenInT3 = { [weak self] in self?.onOpenInT3?(content.id) }
+        nextCache[content.id] = row
         return row
     }
 

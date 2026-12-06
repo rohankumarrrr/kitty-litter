@@ -241,17 +241,13 @@ final class ChannelFeed {
 
     func threads(in selection: ChannelSelection) -> [AgentThread] {
         guard let book = published else { return [] }
+        guard selection.thread != nil || selection.channelID != nil else { return [] }
         var shown: Set<String> = []
         if let open = selection.thread, book.threads[open] != nil { shown.insert(open) }
-        var quiet: (AgentThread) -> Bool = { _ in false }
+        var hasQuietCandidates = false
         if let id = selection.channelID, let channel = book.channel(id) {
-            let owners = KittenBoard.Owners(kittens())
-            quiet = { thread in
-                guard book.threads[thread.id] == nil, self.transcripts[thread.id] != nil else { return false }
-                switch id {
-                case .kitten(let kitten): return owners.of(thread)?.id == kitten
-                case .shades: return false
-                }
+            if case .kitten = id {
+                hasQuietCandidates = transcripts.keys.contains { book.threads[$0] == nil }
             }
             for post in channel.posts {
                 switch post {
@@ -264,7 +260,24 @@ final class ChannelFeed {
                 }
             }
         }
-        return threads.filter { readStamps[$0.id] == $0.updatedAt && !isWithShades($0) && (shown.contains($0.id) || quiet($0)) }
+        if !hasQuietCandidates {
+            guard !shown.isEmpty else { return [] }
+            var result: [AgentThread] = []
+            result.reserveCapacity(shown.count)
+            for id in shown {
+                guard let thread = book.listed[id], readStamps[id] == thread.updatedAt, !isWithShades(thread) else { continue }
+                result.append(thread)
+            }
+            return result
+        }
+        let owners = KittenBoard.Owners(kittens())
+        let kittenID: String? = if case .kitten(let kitten)? = selection.channelID { kitten } else { nil }
+        return threads.filter { thread in
+            guard readStamps[thread.id] == thread.updatedAt, !isWithShades(thread) else { return false }
+            if shown.contains(thread.id) { return true }
+            guard let kittenID, book.threads[thread.id] == nil, transcripts[thread.id] != nil else { return false }
+            return owners.of(thread)?.id == kittenID
+        }
     }
 
     func messages(in thread: String) -> [ChannelMessage] {

@@ -32,6 +32,7 @@ enum PaneRow: Equatable {
 extension ChannelPane {
     func paneRows(from rows: [ChannelRow], in book: ChannelBook) -> [PaneRow] {
         var result: [PaneRow] = []
+        result.reserveCapacity(rows.count)
         guard role == .thread, let threadID = selection.thread else {
             for row in rows {
                 if case .message(let message) = row {
@@ -53,28 +54,35 @@ extension ChannelPane {
         }
 
         let runs = book.runs[threadID] ?? []
+        var runsByExchange: [String: [RunWork]] = [:]
+        if !runs.isEmpty {
+            result.reserveCapacity(rows.count + runs.count)
+            for run in runs {
+                if let exchangeID = run.exchangeID {
+                    runsByExchange[exchangeID, default: []].append(run)
+                }
+            }
+        }
         let isThreadGoing = book.threads[threadID]?.isGoing == true
         let defaultSpeaker = primarySpeaker(in: book) ?? .cat
-        let replyExchanges = Set(rows.compactMap { row -> String? in
-            if case .message(let message) = row, message.kind == .reply { return message.exchangeID }
-            return nil
-        })
+        var replyExchanges: Set<String> = []
+        var lastFailedReplyID: String?
+        for row in rows {
+            if case .message(let message) = row, message.kind == .reply {
+                replyExchanges.insert(message.exchangeID)
+                if message.failure != nil, message.text == nil, message.files.isEmpty {
+                    lastFailedReplyID = message.id
+                }
+            }
+        }
         let currentNow = now()
         let isUserStopped = book.isUserStopped(thread: threadID)
         let canCarryOnThread = book.canCarryOn(thread: threadID, at: currentNow)
-        let lastFailedReplyID = rows.reversed().compactMap { row -> String? in
-            guard case .message(let message) = row,
-                  message.kind == .reply,
-                  message.failure != nil,
-                  message.text == nil,
-                  message.files.isEmpty
-            else { return nil }
-            return message.id
-        }.first
         var placedThreadStoppedNotice = false
         var placedRuns: Set<String> = []
 
         func flushUnplacedRuns() {
+            guard placedRuns.count < runs.count else { return }
             for run in runs where !placedRuns.contains(run.id) {
                 let runIsGoing = run.endedAt == nil && isThreadGoing
                 guard WorkStepRow.isWorthShowing(run, isGoing: runIsGoing, now: currentNow) else { continue }
@@ -88,7 +96,7 @@ extension ChannelPane {
             case .message(let message):
                 if message.kind == .reply {
                     var placedGoingRun = false
-                    if let run = runs.first(where: { $0.exchangeID == message.exchangeID && !placedRuns.contains($0.id) }) {
+                    if let run = runsByExchange[message.exchangeID]?.first(where: { !placedRuns.contains($0.id) }) {
                         let runIsGoing = run.endedAt == nil && (isThreadGoing || message.isStillGoing)
                         if WorkStepRow.isWorthShowing(run, isGoing: runIsGoing, now: currentNow) {
                             placedRuns.insert(run.id)
@@ -128,7 +136,7 @@ extension ChannelPane {
                         result.append(.channel(row))
                     }
                     if !replyExchanges.contains(message.exchangeID),
-                       let run = runs.first(where: { $0.exchangeID == message.exchangeID && !placedRuns.contains($0.id) }) {
+                       let run = runsByExchange[message.exchangeID]?.first(where: { !placedRuns.contains($0.id) }) {
                         let runIsGoing = run.endedAt == nil && isThreadGoing
                         if WorkStepRow.isWorthShowing(run, isGoing: runIsGoing, now: currentNow) {
                             placedRuns.insert(run.id)
@@ -158,26 +166,34 @@ extension ChannelPane {
             let noticeID = "stopped-children:\(threadID):\(children.joined(separator: ","))"
             result.append(.stopped(id: noticeID, text: lead + suffix, action: .stopChildren(parentID: threadID, childIDs: children), isQuiet: true))
         }
-        let activeDecisionIDs = Set(rows.compactMap { row -> String? in
-            switch row {
-            case .approval(let request): return request.id
-            case .question(let question): return question.id
-            case .report(let entry): return entry.id
-            default: return nil
+        if let records = answeredDecisions[threadID], !records.isEmpty {
+            let activeDecisionIDs = Set(rows.compactMap { row -> String? in
+                switch row {
+                case .approval(let request): return request.id
+                case .question(let question): return question.id
+                case .report(let entry): return entry.id
+                default: return nil
+                }
+            })
+            for record in records where !activeDecisionIDs.contains(record.answered.id) {
+                result.append(.answeredDecision(record))
             }
-        })
-        for record in answeredDecisions[threadID] ?? [] where !activeDecisionIDs.contains(record.answered.id) {
-            result.append(.answeredDecision(record))
         }
         return result
     }
 
-    func view(for item: PaneRow, in book: ChannelBook, among rows: [PaneRow]) -> ChannelRowView {
+    func view(
+        for item: PaneRow,
+        in book: ChannelBook,
+        isLoneChannelRow: Bool,
+        primarySpeaker: Speaker?,
+        lookCache: inout [Speaker: ChannelSpeakerLook]
+    ) -> ChannelRowView {
         switch item {
         case .channel(let row):
-            return view(for: row, in: book, among: rows.compactMap(\.channelRow))
+            return view(for: row, in: book, isLoneChannelRow: isLoneChannelRow, primarySpeaker: primarySpeaker, lookCache: &lookCache)
         case .work(let run, let speaker, let isGoing):
-            let look = ChannelSpeakerLook(speaker, in: book)
+            let look = speakerLook(for: speaker, in: book, cache: &lookCache)
             let row = WorkStepRow(run: run, look: look, isGoing: isGoing, isExpanded: expandedRuns.contains(run.id), now: now())
             row.onToggle = { [weak self, weak row] in
                 guard let self, let row else { return }
@@ -193,7 +209,7 @@ extension ChannelPane {
             }
             return row
         case .thinking(let id, let speaker, let since):
-            let look = ChannelSpeakerLook(speaker, in: book)
+            let look = speakerLook(for: speaker, in: book, cache: &lookCache)
             let placeholder = RunWork(id: id, startedAt: since, movedAt: since)
             return WorkStepRow(run: placeholder, look: look, isGoing: true, now: now())
         case .stopped(let id, let text, let action, let isQuiet):
@@ -234,12 +250,25 @@ extension ChannelPane {
         }
     }
 
-    func view(for row: ChannelRow, in book: ChannelBook, among rows: [ChannelRow]) -> ChannelRowView {
+    private func speakerLook(for speaker: Speaker, in book: ChannelBook, cache: inout [Speaker: ChannelSpeakerLook]) -> ChannelSpeakerLook {
+        if let cached = cache[speaker] { return cached }
+        let look = ChannelSpeakerLook(speaker, in: book)
+        cache[speaker] = look
+        return look
+    }
+
+    func view(
+        for row: ChannelRow,
+        in book: ChannelBook,
+        isLoneChannelRow: Bool,
+        primarySpeaker: Speaker?,
+        lookCache: inout [Speaker: ChannelSpeakerLook]
+    ) -> ChannelRowView {
         switch row {
         case .day(let date):
             return DayRowView(date: date, now: now)
         case .parent(let post):
-            let view = messageView(post.parent, in: book)
+            let view = messageView(post.parent, in: book, primarySpeaker: primarySpeaker, lookCache: &lookCache)
             view.replyBar = ReplyBar(post, in: book)
             view.onPress = { [weak self] in self?.onOpen?(post.threadID, nil, false, nil) }
             if MessageTarget.reply(in: post.threadID, of: book) != nil {
@@ -250,7 +279,7 @@ extension ChannelPane {
             offerMarkUnread(on: view, post.parent, in: post.threadID, of: book)
             return view
         case .message(let message):
-            let view = messageView(message, in: book)
+            let view = messageView(message, in: book, primarySpeaker: primarySpeaker, lookCache: &lookCache)
             let thread = book.started[message.threadID] ?? message.threadID
             if !thread.isEmpty, book.knows(thread: thread) {
                 view.onOpen = { [weak self] in self?.onOpenThread?(thread) }
@@ -258,7 +287,7 @@ extension ChannelPane {
             offerMarkUnread(on: view, message, in: message.threadID, of: book)
             return view
         case .alsoSent(let message, let threadID, let parent):
-            let view = messageView(message, in: book)
+            let view = messageView(message, in: book, primarySpeaker: primarySpeaker, lookCache: &lookCache)
             view.context = CatWords.repliedToThread(parent)
             view.onPress = { [weak self] in self?.onOpen?(threadID, nil, false, nil) }
             offerMarkUnread(on: view, message, in: threadID, of: book)
@@ -303,21 +332,26 @@ extension ChannelPane {
             let text = [action, title].compactMap { $0 }.joined(separator: " · ")
             return NoteRowView(text: text, isCentered: false)
         case .note(let text):
-            return NoteRowView(text: text, isCentered: followsLatest || rows.count == 1)
+            return NoteRowView(text: text, isCentered: followsLatest || isLoneChannelRow)
         case .older(let isLoading):
             return OlderRowView(isLoading: isLoading) { [weak self] in self?.loadOlder() }
         }
     }
 
-    private func messageView(_ message: ChannelMessage, in book: ChannelBook) -> MessageRowView {
-        let look = ChannelSpeakerLook(message.speaker, in: book)
+    private func messageView(
+        _ message: ChannelMessage,
+        in book: ChannelBook,
+        primarySpeaker: Speaker?,
+        lookCache: inout [Speaker: ChannelSpeakerLook]
+    ) -> MessageRowView {
+        let look = speakerLook(for: message.speaker, in: book, cache: &lookCache)
         let laidOut = words[message.id].flatMap { $0.message == message && $0.pulls == pulls ? $0 : nil } ?? MessageWords(message, look: look, pulls: pulls)
         laidOut.paint(for: look)
         words[message.id] = laidOut
         let view = MessageRowView(message: message, look: look, words: laidOut)
         view.isExpanded = expanded.contains(message.id)
         view.isFailureDismissed = dismissedFailures.contains(message.id)
-        view.showsSpeaker = showsSpeaker(for: message, in: book)
+        view.showsSpeaker = showsSpeaker(for: message, primarySpeaker: primarySpeaker)
         view.onCopy = { [weak self] in self?.onCopy?($0) }
         if message.canTryAgain { view.onTryAgain = { [weak self] in self?.onAction?(.tryAgain(message.exchangeID)) } }
         if message.failure != nil {
@@ -352,19 +386,26 @@ extension ChannelPane {
     }
 
     func showsSpeaker(for message: ChannelMessage, in book: ChannelBook) -> Bool {
+        showsSpeaker(for: message, primarySpeaker: primarySpeaker(in: book))
+    }
+
+    func showsSpeaker(for message: ChannelMessage, primarySpeaker: Speaker?) -> Bool {
         guard message.speaker != .you else { return false }
-        guard let primary = primarySpeaker(in: book) else { return true }
+        guard let primary = primarySpeaker else { return true }
         return message.speaker != primary
     }
 
     func updateConversationRows(in book: ChannelBook) {
-        let messages = views.compactMap { $0 as? MessageRowView }
-        for row in messages {
-            row.showsSpeaker = showsSpeaker(for: row.message, in: book)
+        let primary = primarySpeaker(in: book)
+        var newestReply: MessageRowView?
+        for view in views {
+            guard let row = view as? MessageRowView else { continue }
+            row.showsSpeaker = showsSpeaker(for: row.message, primarySpeaker: primary)
+            if !row.isYours { newestReply = row }
         }
-        let newestReply = messages.last { !$0.isYours }
         let newestFinished = newestReply.flatMap { !$0.message.isStillGoing && !$0.message.isSending ? $0 : nil }
-        for row in messages {
+        for view in views {
+            guard let row = view as? MessageRowView else { continue }
             row.isNewestFinishedReply = (row === newestFinished)
         }
     }

@@ -46,7 +46,7 @@ final class KittensPanel: QuietView {
             guard isResizing != oldValue else { return }
             if !isResizing {
                 listNeedsLayout = true
-                layoutList()
+                if !isHidden { layoutList() }
             }
         }
     }
@@ -136,6 +136,7 @@ final class KittensPanel: QuietView {
     }
 
     func show(_ book: ChannelBook, selection: ChannelSelection) {
+        let sameBook = currentBook == book
         currentBook = book
         selectedPlace = selection.place
         selectedThread = selection.thread
@@ -143,6 +144,10 @@ final class KittensPanel: QuietView {
             let ordered = orderedIDs(in: book)
             expandedKeys = Set(ordered.prefix(Self.defaultExpandedCount).map(\.settingsKey))
             hasInitializedExpansion = true
+        }
+        if sameBook, snapshot != nil {
+            updateSelection()
+            return
         }
         rebuild(force: false)
     }
@@ -157,36 +162,48 @@ final class KittensPanel: QuietView {
 
     private func entries(in book: ChannelBook) -> [KittenEntry] {
         let terms = MessageSearch.words(in: query).map { $0.lowercased() }
-        let allThreads = SidebarThreadEntry.all(in: book)
-        let byHome = Dictionary(grouping: allThreads, by: \.home)
+        let ordered = orderedIDs(in: book)
+        let neededHomes: Set<ChannelID>? = terms.isEmpty
+            ? Set(ordered.filter { expandedKeys.contains($0.settingsKey) })
+            : nil
+        let byHome = SidebarThreadEntry.byHome(in: book, onlyHomes: neededHomes)
         let anyUnread = !book.unreadThreads.isEmpty
+        var unreadByHome: [ChannelID: Int] = [:]
+        if anyUnread {
+            for id in book.unreadThreads {
+                if let thread = book.threads[id], thread.isPosted {
+                    unreadByHome[thread.home, default: 0] += 1
+                }
+            }
+        }
+        var statusByKitten: [String: KittenStatus] = [:]
+        statusByKitten.reserveCapacity(book.statuses.count)
+        for status in book.statuses { statusByKitten[status.kitten.id] = status }
 
-        return orderedIDs(in: book).compactMap { id in
+        return ordered.compactMap { id in
             let title = book.name(of: id)
             let status: KittenStatus? = switch id {
             case .shades: nil
-            case .kitten(let kittenID): book.statuses.first { $0.kitten.id == kittenID }
+            case .kitten(let kittenID): statusByKitten[kittenID]
             }
             let jacket: UInt32? = status.flatMap { ChannelSpeakerLook.color(of: $0.kitten) }
             let needsYou = id == .shades ? 0 : book.badge(of: id)
-            let unread = book.unreadThreads(in: .channel(id)).count
-            let raw = (byHome[id] ?? []).sorted { lhs, rhs in
-                if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
-                return (lhs.updatedAt, lhs.id) > (rhs.updatedAt, rhs.id)
-            }
+            let unread = unreadByHome[id] ?? 0
+            let expanded = !terms.isEmpty || expandedKeys.contains(id.settingsKey)
+            let raw = expanded ? (byHome[id] ?? []) : []
             let matchingThreads: [SidebarThreadEntry]
             if terms.isEmpty {
                 matchingThreads = raw
             } else {
                 let nameMatches = terms.allSatisfy { title.lowercased().contains($0) }
                 matchingThreads = nameMatches ? raw : raw.filter { entry in
-                    terms.allSatisfy { entry.title.lowercased().contains($0) }
+                    let lower = entry.title.lowercased()
+                    return terms.allSatisfy { lower.contains($0) }
                 }
                 if !nameMatches && matchingThreads.isEmpty { return nil }
             }
             let limit = visibleLimits[id] ?? Self.defaultVisibleThreads
             let shown = Array(matchingThreads.prefix(limit))
-            let expanded = !terms.isEmpty || expandedKeys.contains(id.settingsKey)
             return KittenEntry(
                 id: id,
                 key: id.settingsKey,

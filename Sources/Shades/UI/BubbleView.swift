@@ -38,6 +38,9 @@ final class BubbleView: BalloonView {
     private var renderedText = ""
     private var renderedRole: TypeRole?
     private var renderedSoft = false
+    private var renderedCaption: String?
+    private var renderedCounter: String?
+    private var renderedHeading: String?
     private lazy var shimmer = Shimmer(on: scroll)
 
     override init(frame: NSRect) {
@@ -111,9 +114,18 @@ final class BubbleView: BalloonView {
         let body = words.body
         let code = words.isCode
 
-        setLabel(caption, words.caption.map { TypeRole.time.words($0, MessagesInk.soft, cut: .byTruncatingTail) })
-        setLabel(counter, words.counter.map { TypeRole.time.words($0, MessagesInk.soft, cut: .byTruncatingTail) })
-        setLabel(heading, words.heading.map { TypeRole.name.words($0, MessagesInk.strong) })
+        if renderedCaption != words.caption {
+            renderedCaption = words.caption
+            setLabel(caption, words.caption.map { TypeRole.time.words($0, MessagesInk.soft, cut: .byTruncatingTail) })
+        }
+        if renderedCounter != words.counter {
+            renderedCounter = words.counter
+            setLabel(counter, words.counter.map { TypeRole.time.words($0, MessagesInk.soft, cut: .byTruncatingTail) })
+        }
+        if renderedHeading != words.heading {
+            renderedHeading = words.heading
+            setLabel(heading, words.heading.map { TypeRole.name.words($0, MessagesInk.strong) })
+        }
         waitingBadge.isHidden = !content.isUrgent
         errorDot.isHidden = !content.isError
         if rebuild {
@@ -170,15 +182,30 @@ final class BubbleView: BalloonView {
         let buttonsWidth = buttons.reduce(0) { $0 + $1.frame.width } + CGFloat(max(0, buttons.count - 1)) * Self.buttonGap + groupGap
         let inner = Self.maxWidth - inset.left - inset.right
 
+        let container = textView.textContainer!
+        let manager = textView.layoutManager!
+        let maxTextWidth = inner - codeRoom - dotRoom
+
         let innerWidth: CGFloat
+        let textHeight: CGFloat
         if content.fixedWidth || grownWidth >= inner {
             innerWidth = inner
+            let targetSize = NSSize(width: maxTextWidth, height: .greatestFiniteMagnitude)
+            if container.size != targetSize { container.size = targetSize }
+            manager.ensureLayout(for: container)
+            textHeight = ceil(manager.usedRect(for: container).height)
         } else {
-            // Outside the repo: once NSLayoutManager has laid the same words out before, its usedRect comes back as wide as its container.
-            let natural = ceil(textView.attributedString().boundingRect(
-                with: NSSize(width: inner - codeRoom - dotRoom, height: .greatestFiniteMagnitude),
-                options: [.usesLineFragmentOrigin, .usesFontLeading]
-            ).width) + codeRoom + dotRoom
+            let targetSize = NSSize(width: maxTextWidth, height: .greatestFiniteMagnitude)
+            if container.size != targetSize { container.size = targetSize }
+            manager.ensureLayout(for: container)
+            let range = manager.glyphRange(for: container)
+            var widestLine: CGFloat = 0
+            if range.length > 0 {
+                manager.enumerateLineFragments(forGlyphRange: range) { _, usedRect, _, _, _ in
+                    if usedRect.width > widestLine { widestLine = usedRect.width }
+                }
+            }
+            let natural = ceil(widestLine) + codeRoom + dotRoom
             var extras: CGFloat = 0
             if !caption.isHidden || !waitingBadge.isHidden || !counter.isHidden {
                 var headerWidth: CGFloat = 0
@@ -189,16 +216,17 @@ final class BubbleView: BalloonView {
             }
             if !heading.isHidden { extras = max(extras, ceil(heading.attributedStringValue.size().width)) }
             innerWidth = max(min(inner, max(natural + 1, buttonsWidth, extras, Self.minWidth - inset.left - inset.right)), grownWidth)
+            let finalTextWidth = innerWidth - codeRoom - dotRoom
+            if finalTextWidth < widestLine {
+                let shrunkSize = NSSize(width: finalTextWidth, height: .greatestFiniteMagnitude)
+                if container.size != shrunkSize { container.size = shrunkSize }
+                manager.ensureLayout(for: container)
+            }
+            textHeight = ceil(manager.usedRect(for: container).height)
         }
         grownWidth = innerWidth
         let width = innerWidth + inset.left + inset.right
         let textWidth = innerWidth - codeRoom - dotRoom
-
-        let container = textView.textContainer!
-        let manager = textView.layoutManager!
-        container.size = NSSize(width: textWidth, height: .greatestFiniteMagnitude)
-        manager.ensureLayout(for: container)
-        let textHeight = ceil(manager.usedRect(for: container).height)
 
         var chrome = inset.top + inset.bottom + codeRoom
         let hasHeader = !caption.isHidden || !counter.isHidden || !waitingBadge.isHidden
@@ -384,6 +412,8 @@ final class BubbleScroller: OverlayScroller {
 
 final class BubbleTextView: NSTextView {
     private static let fadeHeight = Opal.Space.block
+    private static let topFadeGradient = NSGradient(starting: Ink.hex(Opal.black), ending: Ink.hex(Opal.black).withAlphaComponent(0))
+    private static let bottomFadeGradient = NSGradient(starting: Ink.hex(Opal.black).withAlphaComponent(0), ending: Ink.hex(Opal.black))
 
     var onScrollByUser: (() -> Void)?
     var fades = (top: false, bottom: false) {
@@ -400,13 +430,11 @@ final class BubbleTextView: NSTextView {
         super.draw(dirtyRect)
         context.setBlendMode(.destinationOut)
         let shown = visibleRect
-        let solid = Ink.hex(Opal.black)
-        let clear = solid.withAlphaComponent(0)
         if fades.top {
-            NSGradient(starting: solid, ending: clear)?.draw(in: NSRect(x: shown.minX, y: shown.minY, width: shown.width, height: Self.fadeHeight), angle: 90)
+            Self.topFadeGradient?.draw(in: NSRect(x: shown.minX, y: shown.minY, width: shown.width, height: Self.fadeHeight), angle: 90)
         }
         if fades.bottom {
-            NSGradient(starting: clear, ending: solid)?.draw(in: NSRect(x: shown.minX, y: shown.maxY - Self.fadeHeight, width: shown.width, height: Self.fadeHeight), angle: 90)
+            Self.bottomFadeGradient?.draw(in: NSRect(x: shown.minX, y: shown.maxY - Self.fadeHeight, width: shown.width, height: Self.fadeHeight), angle: 90)
         }
         context.endTransparencyLayer()
     }

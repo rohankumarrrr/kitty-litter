@@ -27,12 +27,13 @@ final class WindowBanners: QuietView {
         CGFloat(banners.count) * OpalBanner.height
     }
 
+    @discardableResult
     func setUsageLine(
         _ message: String?,
         symbol: String = "gauge.with.needle",
         tone: OpalBanner.Tone = .neutral,
         action: (title: String, run: () -> Void)? = nil
-    ) {
+    ) -> Bool {
         if let message, !message.isEmpty {
             usageEntry = Entry(
                 id: "usage",
@@ -46,16 +47,17 @@ final class WindowBanners: QuietView {
             usageEntry = nil
             usageAction = nil
         }
-        apply(book: lastBook, focus: lastFocus)
+        return apply(book: lastBook, focus: lastFocus)
     }
 
     func show(book: ChannelBook, focus: String?) {
         lastBook = book
         lastFocus = focus
-        apply(book: book, focus: focus)
+        _ = apply(book: book, focus: focus)
     }
 
-    private func apply(book: ChannelBook?, focus: String?) {
+    @discardableResult
+    private func apply(book: ChannelBook?, focus: String?) -> Bool {
         var next: [Entry] = []
         if let book {
             if book.cantReachT3 {
@@ -97,9 +99,10 @@ final class WindowBanners: QuietView {
         if let usageEntry {
             next.append(usageEntry)
         }
-        guard next != entries else { return }
+        guard next != entries else { return false }
         entries = next
         rebuild()
+        return true
     }
 
     func restyle() {

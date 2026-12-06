@@ -323,6 +323,7 @@ final class SettingsFlatRow: QuietView {
     let valueText: String?
     let isStacked: Bool
     var showsDivider = true { didSet { if showsDivider != oldValue { needsDisplay = true } } }
+    private var cachedTextHeight: (width: CGFloat, textSize: TextSize, fontFamily: String?, height: CGFloat)?
 
     init(title: String, note: String? = nil, control: NSView? = nil, valueText: String? = nil, stacked: Bool = false) {
         self.title = title
@@ -362,12 +363,20 @@ final class SettingsFlatRow: QuietView {
     }
 
     private func textHeight(for width: CGFloat) -> CGFloat {
+        if let cached = cachedTextHeight,
+           abs(cached.width - width) < 0.5,
+           cached.textSize == MessagesInk.textSize,
+           cached.fontFamily == MessagesInk.fontFamily
+        {
+            return cached.height
+        }
         var h = TypeRole.name.line
         if let note, !note.isEmpty {
             let w = textWidth(for: width)
             let noteH = max(ceil(TypeRole.body.words(note, MessagesInk.soft).boundingRect(with: NSSize(width: w, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin]).height), TypeRole.body.line)
             h += Opal.Space.hair + noteH
         }
+        cachedTextHeight = (width, MessagesInk.textSize, MessagesInk.fontFamily, h)
         return h
     }
 
@@ -504,6 +513,7 @@ final class SettingsPageView: QuietView {
     private(set) var section: SettingsSection = .general
     private(set) var form: SettingsForm?
     private(set) var kittens: [Kitten] = []
+    private var renderedKey: (form: SettingsForm, section: SettingsSection, kittens: [Kitten], textSize: TextSize, fontFamily: String?, permissions: [SettingsPermissionItem]?)?
     private var entries: [Entry] = []
     private var handlers: [InWindowSettingsHandler] = []
     private let notificationsMenu = NotificationsMenu()
@@ -547,27 +557,51 @@ final class SettingsPageView: QuietView {
 
     override var wantsUpdateLayer: Bool { true }
 
-    func show(_ form: SettingsForm, section: SettingsSection, kittens: [Kitten] = []) {
+    func show(_ form: SettingsForm, section: SettingsSection, kittens: [Kitten] = [], cachedPermissions: [SettingsPermissionItem]? = nil) {
         self.form = form
         self.section = section
         self.kittens = kittens
-        rebuild()
-        layoutDocument()
+        let effectivePermissions = section == .health ? (permissionsProvider?() ?? cachedPermissions ?? Self.cachedLivePermissions) : nil
+        let isSame = renderedKey.map {
+            $0.form == form
+                && $0.section == section
+                && $0.kittens == kittens
+                && $0.textSize == MessagesInk.textSize
+                && $0.fontFamily == MessagesInk.fontFamily
+                && $0.permissions == effectivePermissions
+        } == true
+        if !isSame {
+            rebuild(permissions: effectivePermissions)
+            renderedKey = (form, section, kittens, MessagesInk.textSize, MessagesInk.fontFamily, effectivePermissions)
+            layoutDocument()
+        }
         shell.scroll.contentView.scroll(to: .zero)
         shell.scroll.reflectScrolledClipView(shell.scroll.contentView)
     }
 
-    func update(_ form: SettingsForm, kittens: [Kitten] = []) {
+    func update(_ form: SettingsForm, kittens: [Kitten] = [], cachedPermissions: [SettingsPermissionItem]? = nil) {
         self.form = form
         if !kittens.isEmpty { self.kittens = kittens }
+        let effectivePermissions = section == .health ? (permissionsProvider?() ?? cachedPermissions ?? Self.cachedLivePermissions) : nil
+        let isSame = renderedKey.map {
+            $0.form == form
+                && $0.section == section
+                && $0.kittens == self.kittens
+                && $0.textSize == MessagesInk.textSize
+                && $0.fontFamily == MessagesInk.fontFamily
+                && $0.permissions == effectivePermissions
+        } == true
+        guard !isSame else { return }
         let offset = shell.scroll.contentView.bounds.origin
-        rebuild()
+        rebuild(permissions: effectivePermissions)
+        renderedKey = (form, section, self.kittens, MessagesInk.textSize, MessagesInk.fontFamily, effectivePermissions)
         layoutDocument()
         shell.scroll.contentView.scroll(to: offset)
         shell.scroll.reflectScrolledClipView(shell.scroll.contentView)
     }
 
     func restyle() {
+        renderedKey = nil
         guard let form else { return }
         update(form)
     }
@@ -594,7 +628,7 @@ final class SettingsPageView: QuietView {
         }
     }
 
-    private func rebuild() {
+    private func rebuild(permissions: [SettingsPermissionItem]? = nil) {
         activeMenu?.dismiss()
         activeMenu = nil
         columnView.subviews.forEach { $0.removeFromSuperview() }
@@ -748,7 +782,7 @@ final class SettingsPageView: QuietView {
             addGroup(title: "Mobile", rows: phoneRows, isFirst: true)
 
         case .health:
-            let items = permissionsProvider?() ?? Self.livePermissions()
+            let items = permissions ?? permissionsProvider?() ?? Self.cachedLivePermissions ?? Self.livePermissions()
             let permissionRows = items.map { item -> SettingsFlatRow in
                 if item.granted {
                     return SettingsFlatRow(title: item.title, note: item.note, valueText: "Granted")
@@ -788,13 +822,27 @@ final class SettingsPageView: QuietView {
         }
     }
 
-    static func livePermissions() -> [SettingsPermissionItem] {
+    private static var cachedLivePermissions: [SettingsPermissionItem]?
+
+    nonisolated static func livePermissions() -> [SettingsPermissionItem] {
         [
             SettingsPermissionItem(title: "Screen Recording", note: "Lets Shades see your screen when you ask.", pane: .screenRecording, granted: Permissions.hasScreenRecording),
             SettingsPermissionItem(title: "Accessibility", note: "Lets Shades read selected text and insert dictation.", pane: .accessibility, granted: Permissions.hasAccessibility),
             SettingsPermissionItem(title: "Input Monitoring", note: "Lets hold-to-talk and dictation keys listen globally.", pane: .inputMonitoring, granted: CGPreflightListenEventAccess()),
             SettingsPermissionItem(title: "Microphone", note: "Lets Shades hear hold-to-talk and dictation.", pane: .microphone, granted: true),
         ]
+    }
+
+    static func refreshLivePermissions(completion: @escaping @MainActor ([SettingsPermissionItem]) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let items = Self.livePermissions()
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    Self.cachedLivePermissions = items
+                    completion(items)
+                }
+            }
+        }
     }
 
     private func presentMenu(_ entries: [OpalMenu.Entry], from anchor: NSView) {
@@ -984,9 +1032,18 @@ final class InWindowSettingsController {
     }
 
     func updateHealthBadge() {
-        let items = page.permissionsProvider?() ?? SettingsPageView.livePermissions()
-        let missing = items.filter { !$0.granted }.count
-        sidebar.setIssueCount(missing, for: .health)
+        if let provider = page.permissionsProvider {
+            let items = provider()
+            sidebar.setIssueCount(items.filter { !$0.granted }.count, for: .health)
+            return
+        }
+        SettingsPageView.refreshLivePermissions { [weak self] items in
+            guard let self else { return }
+            self.sidebar.setIssueCount(items.filter { !$0.granted }.count, for: .health)
+            if self.section == .health, let form = self.form {
+                self.page.update(form, kittens: self.kittens, cachedPermissions: items)
+            }
+        }
     }
 
     func restyle() {

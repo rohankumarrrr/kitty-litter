@@ -46,15 +46,114 @@ struct SidebarThreadEntry: Equatable {
         return nil
     }
 
-    static func all(in book: ChannelBook) -> [SidebarThreadEntry] {
+    private static func jacketsByKitten(in book: ChannelBook) -> [String: UInt32] {
+        var jackets: [String: UInt32] = [:]
+        jackets.reserveCapacity(book.statuses.count)
+        for status in book.statuses {
+            jackets[status.kitten.id] = ChannelSpeakerLook.color(of: status.kitten)
+        }
+        return jackets
+    }
+
+    static func forChannel(_ target: ChannelID, in book: ChannelBook) -> [SidebarThreadEntry] {
         let anyUnread = !book.unreadThreads.isEmpty
+        let jacket: UInt32? = switch target {
+        case .kitten(let kitten): book.kitten(kitten).flatMap(ChannelSpeakerLook.color(of:))
+        case .shades: nil
+        }
         var seen: Set<String> = []
         var items: [SidebarThreadEntry] = []
+
+        func append(_ id: String, title: String, updatedAt: Date) {
+            guard seen.insert(id).inserted else { return }
+            let cleanTitle = title.isEmpty ? CatWords.newThread : title
+            items.append(SidebarThreadEntry(
+                id: id,
+                title: cleanTitle,
+                home: target,
+                jacket: jacket,
+                updatedAt: updatedAt,
+                isUnread: book.unreadThreads.contains(id),
+                isPinned: book.pinnedThreads.contains(id),
+                statusText: status(of: id, in: book),
+                canOpenInT3: book.knows(thread: id),
+                anyUnread: anyUnread
+            ))
+        }
+
+        for thread in book.threads.values where thread.isPosted && thread.home == target {
+            let updatedAt = max(thread.latest.at, book.listed[thread.id]?.updatedAt ?? .distantPast)
+            append(thread.id, title: thread.title, updatedAt: updatedAt)
+        }
+        for (id, home) in book.listedHomes where home == target && !seen.contains(id) {
+            guard let listed = book.listed[id], !listed.isLiveTest else { continue }
+            append(id, title: listed.title, updatedAt: listed.updatedAt)
+        }
+        return items.sorted { lhs, rhs in
+            if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
+            return (lhs.updatedAt, lhs.id) > (rhs.updatedAt, rhs.id)
+        }
+    }
+
+    static func byHome(in book: ChannelBook, onlyHomes: Set<ChannelID>?) -> [ChannelID: [SidebarThreadEntry]] {
+        let anyUnread = !book.unreadThreads.isEmpty
+        let jackets = jacketsByKitten(in: book)
+        var seen: Set<String> = []
+        var grouped: [ChannelID: [SidebarThreadEntry]] = [:]
+
+        func append(_ id: String, title: String, home: ChannelID, updatedAt: Date) {
+            if let onlyHomes, !onlyHomes.contains(home) { return }
+            guard seen.insert(id).inserted else { return }
+            let jacket: UInt32? = switch home {
+            case .kitten(let kitten): jackets[kitten]
+            case .shades: nil
+            }
+            let cleanTitle = title.isEmpty ? CatWords.newThread : title
+            grouped[home, default: []].append(SidebarThreadEntry(
+                id: id,
+                title: cleanTitle,
+                home: home,
+                jacket: jacket,
+                updatedAt: updatedAt,
+                isUnread: book.unreadThreads.contains(id),
+                isPinned: book.pinnedThreads.contains(id),
+                statusText: status(of: id, in: book),
+                canOpenInT3: book.knows(thread: id),
+                anyUnread: anyUnread
+            ))
+        }
+
+        for thread in book.threads.values where thread.isPosted {
+            let updatedAt = max(thread.latest.at, book.listed[thread.id]?.updatedAt ?? .distantPast)
+            append(thread.id, title: thread.title, home: thread.home, updatedAt: updatedAt)
+        }
+        for (id, home) in book.listedHomes where !seen.contains(id) {
+            if let onlyHomes, !onlyHomes.contains(home) { continue }
+            guard let listed = book.listed[id], !listed.isLiveTest else { continue }
+            append(id, title: listed.title, home: home, updatedAt: listed.updatedAt)
+        }
+        for home in grouped.keys {
+            grouped[home]?.sort { lhs, rhs in
+                if lhs.isPinned != rhs.isPinned { return lhs.isPinned }
+                return (lhs.updatedAt, lhs.id) > (rhs.updatedAt, rhs.id)
+            }
+        }
+        return grouped
+    }
+
+    static func all(in book: ChannelBook) -> [SidebarThreadEntry] {
+        let anyUnread = !book.unreadThreads.isEmpty
+        let jackets = jacketsByKitten(in: book)
+        let estimated = book.threads.count + book.listedHomes.count
+        var seen: Set<String> = []
+        seen.reserveCapacity(estimated)
+        var items: [SidebarThreadEntry] = []
+        items.reserveCapacity(estimated)
 
         func append(_ id: String, title: String, home: ChannelID, updatedAt: Date) {
             guard seen.insert(id).inserted else { return }
             let jacket: UInt32? = switch home {
-            case .kitten(let kitten): ChannelSpeakerLook(.kitten(kitten), in: book).jacket
+            case .kitten(let kitten): jackets[kitten]
             case .shades: nil
             }
             let cleanTitle = title.isEmpty ? CatWords.newThread : title
@@ -76,8 +175,7 @@ struct SidebarThreadEntry: Equatable {
             let updatedAt = max(thread.latest.at, book.listed[thread.id]?.updatedAt ?? .distantPast)
             append(thread.id, title: thread.title, home: thread.home, updatedAt: updatedAt)
         }
-        for (id, home) in book.listedHomes where seen.insert(id).inserted {
-            seen.remove(id)
+        for (id, home) in book.listedHomes where !seen.contains(id) {
             guard let listed = book.listed[id], !listed.isLiveTest else { continue }
             append(id, title: listed.title, home: home, updatedAt: listed.updatedAt)
         }
@@ -91,7 +189,7 @@ final class SidebarThreadRow: SettingsControl {
     private static let catSide = Opal.Space.large
     private static let statusShare: CGFloat = 0.4
 
-    let entry: SidebarThreadEntry
+    private(set) var entry: SidebarThreadEntry
     let showsAvatar: Bool
     var now: () -> Date = Date.init
     var isSelected = false {
@@ -122,6 +220,13 @@ final class SidebarThreadRow: SettingsControl {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    func update(entry next: SidebarThreadEntry) {
+        guard next != entry else { return }
+        entry = next
+        updateAccessibility()
+        needsDisplay = true
+    }
 
     private var showsUnread: Bool { entry.isUnread && !isSelected }
 
@@ -346,6 +451,7 @@ final class SectionPanelTitleBar: QuietView {
 final class ThreadsPanel: QuietView {
     static let topClearance = Opal.Space.block
     private static let groupLabelHeight = Opal.Space.block
+    private static let overscan: CGFloat = 200
 
     var onOpenThread: ((String, ChannelID) -> Void)?
     var onNewThread: (() -> Void)?
@@ -371,11 +477,30 @@ final class ThreadsPanel: QuietView {
     private var selectedThread: String?
     private var query = ""
     private var renderedEntries: [SidebarThreadEntry] = []
+    private var orderedEntries: [SidebarThreadEntry] = []
+    private var rowYs: [CGFloat] = []
+    private var pinnedHeader: SidebarGroupLabel?
+    private var recentsHeader: SidebarGroupLabel?
+    private var emptyView: OpalEmptyState?
+    private var attachedRows: [Int: SidebarThreadRow] = [:]
+    private var rowPool: [SidebarThreadRow] = []
     private var renderedHasOlder = false
     private var renderedQuery = ""
     private var renderedEmpty = false
     private var lastLayoutWidth: CGFloat = -1
     private var listNeedsLayout = true
+    private var isLayingOut = false
+    private var cachedBookKey: BookKey?
+    private var cachedAllEntries: [SidebarThreadEntry] = []
+
+    private struct BookKey: Equatable {
+        var threadCount: Int
+        var listedHomesCount: Int
+        var unreadCount: Int
+        var pinnedCount: Int
+        var waitingOnCount: Int
+        var latestAt: Date?
+    }
 
     override init(frame: NSRect) {
         newButton = QuietButton("", style: .quiet, size: .icon, leadingSymbol: "square.and.pencil")
@@ -400,6 +525,13 @@ final class ThreadsPanel: QuietView {
             self.window?.makeFirstResponder(nil)
         }
         scroll.documentView = list
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(scrolled),
+            name: NSView.boundsDidChangeNotification,
+            object: scroll.contentView
+        )
         addSubview(titleBar)
         addSubview(searchField)
         addSubview(scroll)
@@ -408,22 +540,45 @@ final class ThreadsPanel: QuietView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
     func row(for threadID: String) -> SidebarThreadRow? {
-        rows.first { $0.entry.id == threadID }
+        if let found = rows.first(where: { $0.entry.id == threadID }) { return found }
+        guard let index = orderedEntries.firstIndex(where: { $0.id == threadID }) else { return nil }
+        let row = makeOrReuseRow(for: orderedEntries[index])
+        if rowYs.indices.contains(index) {
+            let rowWidth = max(bounds.width - Opal.Space.small * 2, 0)
+            row.frame = NSRect(x: Opal.Space.small, y: rowYs[index], width: rowWidth, height: SidebarThreadRow.height)
+        }
+        list.addSubview(row)
+        attachedRows[index] = row
+        syncRowsArray()
+        return row
     }
 
     func select(thread: String?) {
         selectedThread = thread
-        rows.forEach { $0.isSelected = $0.entry.id == thread }
+        for row in attachedRows.values {
+            row.isSelected = row.entry.id == thread
+        }
     }
 
     func show(_ book: ChannelBook, selectedThread: String?) {
+        let sameBook = currentBook == book
         currentBook = book
         self.selectedThread = selectedThread
+        if sameBook, !renderedEntries.isEmpty || renderedEmpty, query == renderedQuery {
+            select(thread: selectedThread)
+            return
+        }
         rebuild(force: false)
     }
 
     func restyle() {
+        for row in attachedRows.values { row.needsDisplay = true }
+        rowPool.removeAll()
         rebuild(force: true)
     }
 
@@ -431,8 +586,14 @@ final class ThreadsPanel: QuietView {
         let all = SidebarThreadEntry.all(in: book)
         let terms = MessageSearch.words(in: query).map { $0.lowercased() }
         guard !terms.isEmpty else { return all }
+        var nameCache: [ChannelID: String] = [:]
         return all.filter { entry in
-            let haystack = "\(entry.title) \(book.name(of: entry.home))".lowercased()
+            let homeName = nameCache[entry.home] ?? {
+                let n = book.name(of: entry.home).lowercased()
+                nameCache[entry.home] = n
+                return n
+            }()
+            let haystack = "\(entry.title.lowercased()) \(homeName)"
             return terms.allSatisfy { haystack.contains($0) }
         }
     }
@@ -442,7 +603,7 @@ final class ThreadsPanel: QuietView {
         let entries = filteredEntries(in: book)
         let hasOlder = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && book.channels.contains(where: \.isCut)
         if !force, entries == renderedEntries, hasOlder == renderedHasOlder, query == renderedQuery, entries.isEmpty == renderedEmpty {
-            rows.forEach { $0.isSelected = $0.entry.id == selectedThread }
+            select(thread: selectedThread)
             return
         }
         renderedEntries = entries
@@ -450,13 +611,26 @@ final class ThreadsPanel: QuietView {
         renderedQuery = query
         renderedEmpty = entries.isEmpty
 
-        list.subviews.forEach { $0.removeFromSuperview() }
-        rows = []
-        loadOlderButton = nil
-
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let pinned = entries.filter(\.isPinned)
         let recents = entries.filter { !$0.isPinned }
+        orderedEntries = pinned + recents
+
+        for row in attachedRows.values {
+            row.removeFromSuperview()
+            if rowPool.count < 64 { rowPool.append(row) }
+        }
+        attachedRows.removeAll(keepingCapacity: true)
+        rows = []
+
+        pinnedHeader?.removeFromSuperview()
+        pinnedHeader = nil
+        recentsHeader?.removeFromSuperview()
+        recentsHeader = nil
+        emptyView?.removeFromSuperview()
+        emptyView = nil
+        loadOlderButton?.removeFromSuperview()
+        loadOlderButton = nil
 
         if entries.isEmpty {
             let empty = OpalEmptyState(
@@ -464,15 +638,18 @@ final class ThreadsPanel: QuietView {
                 title: trimmed.isEmpty ? "No threads yet" : "No matches",
                 message: trimmed.isEmpty ? CatWords.threadsEmpty : "No threads match \"\(trimmed)\"."
             )
+            emptyView = empty
             list.addSubview(empty)
         } else {
             if !pinned.isEmpty {
-                list.addSubview(SidebarGroupLabel("Pinned"))
-                for entry in pinned { appendRow(entry) }
+                let header = SidebarGroupLabel("Pinned")
+                pinnedHeader = header
+                list.addSubview(header)
             }
             if !recents.isEmpty {
-                list.addSubview(SidebarGroupLabel("Recents"))
-                for entry in recents { appendRow(entry) }
+                let header = SidebarGroupLabel("Recents")
+                recentsHeader = header
+                list.addSubview(header)
             }
             if hasOlder {
                 let button = QuietButton("Load older", style: .text, size: .small) { [weak self] in self?.onLoadOlder?() }
@@ -484,8 +661,15 @@ final class ThreadsPanel: QuietView {
         layoutList()
     }
 
-    private func appendRow(_ entry: SidebarThreadEntry) {
-        let row = SidebarThreadRow(entry: entry, showsAvatar: true, now: now)
+    private func makeOrReuseRow(for entry: SidebarThreadEntry) -> SidebarThreadRow {
+        let row: SidebarThreadRow
+        if let reused = rowPool.popLast() {
+            row = reused
+            row.update(entry: entry)
+            row.now = now
+        } else {
+            row = SidebarThreadRow(entry: entry, showsAvatar: true, now: now)
+        }
         row.isSelected = entry.id == selectedThread
         row.menuHost = menuHost
         row.onOpen = { [weak self] in self?.onOpenThread?(entry.id, entry.home) }
@@ -494,8 +678,7 @@ final class ThreadsPanel: QuietView {
         row.onMarkUnread = { [weak self] in self?.onMarkUnread?(entry.id) }
         row.onMarkAllRead = { [weak self] in self?.onMarkAllRead?() }
         row.onOpenInT3 = { [weak self] in self?.onOpenInT3?(entry.id) }
-        list.addSubview(row)
-        rows.append(row)
+        return row
     }
 
     private func layoutList() {
@@ -504,23 +687,124 @@ final class ThreadsPanel: QuietView {
         listNeedsLayout = false
         let rowWidth = max(width - Opal.Space.small * 2, 0)
         var y: CGFloat = 0
-        for subview in list.subviews {
-            if let empty = subview as? OpalEmptyState {
-                let height = empty.naturalHeight(width: rowWidth)
-                empty.frame = NSRect(x: Opal.Space.small, y: Opal.Space.small, width: rowWidth, height: height)
-                y = empty.frame.maxY + Opal.Space.large
-            } else if let label = subview as? SidebarGroupLabel {
-                label.frame = NSRect(x: Opal.Space.small, y: y, width: rowWidth, height: Self.groupLabelHeight)
+
+        if let empty = emptyView {
+            rowYs = []
+            let height = empty.naturalHeight(width: rowWidth)
+            empty.frame = NSRect(x: Opal.Space.small, y: Opal.Space.small, width: rowWidth, height: height)
+            y = empty.frame.maxY + Opal.Space.large
+        } else {
+            var ys: [CGFloat] = []
+            ys.reserveCapacity(orderedEntries.count)
+            let rowStride = SidebarThreadRow.height + Opal.line
+            var pinnedCount = 0
+            for entry in orderedEntries where entry.isPinned { pinnedCount += 1 }
+            let recentsCount = orderedEntries.count - pinnedCount
+
+            if let header = pinnedHeader {
+                header.frame = NSRect(x: Opal.Space.small, y: y, width: rowWidth, height: Self.groupLabelHeight)
                 y += Self.groupLabelHeight
-            } else if let row = subview as? SidebarThreadRow {
-                row.frame = NSRect(x: Opal.Space.small, y: y, width: rowWidth, height: SidebarThreadRow.height)
-                y += SidebarThreadRow.height + Opal.line
-            } else if let button = subview as? QuietButton {
+                for _ in 0..<pinnedCount {
+                    ys.append(y)
+                    y += rowStride
+                }
+            }
+            if let header = recentsHeader {
+                header.frame = NSRect(x: Opal.Space.small, y: y, width: rowWidth, height: Self.groupLabelHeight)
+                y += Self.groupLabelHeight
+                for _ in 0..<recentsCount {
+                    ys.append(y)
+                    y += rowStride
+                }
+            }
+            rowYs = ys
+            if let button = loadOlderButton {
                 button.frame.origin = NSPoint(x: Opal.Space.large, y: y + Opal.Space.small)
                 y = button.frame.maxY + Opal.Space.large
             }
         }
-        list.frame = NSRect(x: 0, y: 0, width: width, height: max(y + Opal.Space.medium, scroll.bounds.height))
+
+        let nextListFrame = NSRect(x: 0, y: 0, width: width, height: max(y + Opal.Space.medium, scroll.bounds.height))
+        if list.frame != nextListFrame { list.frame = nextListFrame }
+        attachVisibleRows()
+    }
+
+    private func attachVisibleRows() {
+        let count = min(orderedEntries.count, rowYs.count)
+        guard count > 0 else {
+            if !attachedRows.isEmpty {
+                for row in attachedRows.values {
+                    row.removeFromSuperview()
+                    if rowPool.count < 64 { rowPool.append(row) }
+                }
+                attachedRows.removeAll(keepingCapacity: true)
+                rows = []
+            }
+            return
+        }
+
+        let rowWidth = max(bounds.width - Opal.Space.small * 2, 0)
+        let rowHeight = SidebarThreadRow.height
+        let clip = scroll.contentView.bounds
+        let range: Range<Int>
+        if clip.height <= 0 {
+            range = 0..<min(count, 40)
+        } else {
+            let minY = clip.minY - Self.overscan
+            let maxY = clip.maxY + Self.overscan
+            var low = 0
+            var high = count
+            while low < high {
+                let mid = (low + high) / 2
+                if rowYs[mid] + rowHeight < minY {
+                    low = mid + 1
+                } else {
+                    high = mid
+                }
+            }
+            let start = low
+            low = start
+            high = count
+            while low < high {
+                let mid = (low + high) / 2
+                if rowYs[mid] <= maxY {
+                    low = mid + 1
+                } else {
+                    high = mid
+                }
+            }
+            range = start..<low
+        }
+
+        var detached: [Int] = []
+        for (index, row) in attachedRows where !range.contains(index) {
+            row.removeFromSuperview()
+            if rowPool.count < 64 { rowPool.append(row) }
+            detached.append(index)
+        }
+        for index in detached { attachedRows.removeValue(forKey: index) }
+
+        for index in range {
+            let targetFrame = NSRect(x: Opal.Space.small, y: rowYs[index], width: rowWidth, height: rowHeight)
+            if let existing = attachedRows[index] {
+                if existing.frame != targetFrame { existing.frame = targetFrame }
+            } else {
+                let row = makeOrReuseRow(for: orderedEntries[index])
+                row.frame = targetFrame
+                list.addSubview(row)
+                attachedRows[index] = row
+            }
+        }
+        syncRowsArray()
+    }
+
+    private func syncRowsArray() {
+        rows = attachedRows.keys.sorted().compactMap { attachedRows[$0] }
+    }
+
+    @objc private func scrolled(_ notification: Notification) {
+        guard !isLayingOut else { return }
+        attachVisibleRows()
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -531,20 +815,28 @@ final class ThreadsPanel: QuietView {
     }
 
     override func layout() {
+        isLayingOut = true
+        defer { isLayingOut = false }
         super.layout()
-        titleBar.frame = NSRect(x: 0, y: Self.topClearance, width: bounds.width, height: SectionPanelTitleBar.height)
-        searchField.frame = NSRect(
+        let nextTitle = NSRect(x: 0, y: Self.topClearance, width: bounds.width, height: SectionPanelTitleBar.height)
+        if titleBar.frame != nextTitle { titleBar.frame = nextTitle }
+        let nextSearch = NSRect(
             x: Opal.Space.small,
             y: titleBar.frame.maxY,
             width: max(bounds.width - Opal.Space.small * 2, 0),
             height: OpalSearchField.height
         )
+        if searchField.frame != nextSearch { searchField.frame = nextSearch }
         let scrollTop = searchField.frame.maxY + Opal.Space.small
-        scroll.frame = NSRect(x: 0, y: scrollTop, width: bounds.width, height: max(bounds.height - scrollTop, 0))
+        let nextScroll = NSRect(x: 0, y: scrollTop, width: bounds.width, height: max(bounds.height - scrollTop, 0))
+        if scroll.frame != nextScroll { scroll.frame = nextScroll }
         if listNeedsLayout || bounds.width != lastLayoutWidth {
             layoutList()
-        } else if list.frame.height < scroll.bounds.height {
-            list.frame.size.height = scroll.bounds.height
+        } else {
+            if list.frame.height < scroll.bounds.height {
+                list.frame.size.height = scroll.bounds.height
+            }
+            attachVisibleRows()
         }
     }
 }

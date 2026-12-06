@@ -77,7 +77,27 @@ extension TypeRole {
         var lift: CGFloat
     }
 
+    private struct ParagraphKey: Hashable {
+        var line: CGFloat
+        var align: NSTextAlignment
+        var cut: NSLineBreakMode
+    }
+
     private static var cuts: [Setting: Cut] = [:]
+    private static var paragraphs: [ParagraphKey: NSParagraphStyle] = [:]
+
+    private static func sharedParagraph(line: CGFloat, align: NSTextAlignment, cut: NSLineBreakMode) -> NSParagraphStyle {
+        let key = ParagraphKey(line: line, align: align, cut: cut)
+        if let existing = paragraphs[key] { return existing }
+        let style = NSMutableParagraphStyle()
+        style.minimumLineHeight = line
+        style.maximumLineHeight = line
+        style.alignment = align
+        style.lineBreakMode = cut
+        let immutable = style.copy() as! NSParagraphStyle
+        paragraphs[key] = immutable
+        return immutable
+    }
 
     private var cut: Cut {
         let setting = Setting(role: self, textSize: MessagesInk.textSize, family: MessagesInk.fontFamily)
@@ -144,6 +164,7 @@ extension TypeRole {
     }
 
     func paragraph(align: NSTextAlignment = .natural, cut: NSLineBreakMode = .byWordWrapping) -> NSMutableParagraphStyle {
+        let line = self.line
         let style = NSMutableParagraphStyle()
         style.minimumLineHeight = line
         style.maximumLineHeight = line
@@ -153,21 +174,33 @@ extension TypeRole {
     }
 
     func attributes(_ color: NSColor, align: NSTextAlignment = .natural, cut: NSLineBreakMode = .byWordWrapping) -> [NSAttributedString.Key: Any] {
-        attributes(color, paragraph: paragraph(align: align, cut: cut))
+        let myCut = self.cut
+        let style = Self.sharedParagraph(line: myCut.line, align: align, cut: cut)
+        var attributes: [NSAttributedString.Key: Any] = [.font: myCut.font, .foregroundColor: color, .paragraphStyle: style, .baselineOffset: myCut.lift]
+        if tracking != 0 { attributes[.kern] = myCut.font.pointSize * tracking }
+        return attributes
     }
 
     func attributes(_ color: NSColor, paragraph: NSParagraphStyle, as span: TypeRole? = nil) -> [NSAttributedString.Key: Any] {
-        let span = span ?? self
-        var attributes: [NSAttributedString.Key: Any] = [.font: span.font, .foregroundColor: color, .paragraphStyle: paragraph, .baselineOffset: cut.lift]
-        if span.tracking != 0 { attributes[.kern] = span.font.pointSize * span.tracking }
+        let myCut = self.cut
+        let spanRole = span ?? self
+        let spanCut = span.map(\.cut) ?? myCut
+        var attributes: [NSAttributedString.Key: Any] = [.font: spanCut.font, .foregroundColor: color, .paragraphStyle: paragraph, .baselineOffset: myCut.lift]
+        if spanRole.tracking != 0 { attributes[.kern] = spanCut.font.pointSize * spanRole.tracking }
         return attributes
     }
 
     func line(_ parts: [(text: String, role: TypeRole, color: NSColor)], cut: NSLineBreakMode = .byTruncatingTail) -> NSAttributedString {
-        let paragraph = paragraph(cut: cut)
-        return parts.reduce(into: NSMutableAttributedString()) { line, part in
-            line.append(NSAttributedString(string: part.text, attributes: attributes(part.color, paragraph: paragraph, as: part.role)))
+        let myCut = self.cut
+        let paragraph = Self.sharedParagraph(line: myCut.line, align: .natural, cut: cut)
+        let result = NSMutableAttributedString()
+        for part in parts {
+            let spanCut = part.role == self ? myCut : part.role.cut
+            var attrs: [NSAttributedString.Key: Any] = [.font: spanCut.font, .foregroundColor: part.color, .paragraphStyle: paragraph, .baselineOffset: myCut.lift]
+            if part.role.tracking != 0 { attrs[.kern] = spanCut.font.pointSize * part.role.tracking }
+            result.append(NSAttributedString(string: part.text, attributes: attrs))
         }
+        return result
     }
 
     func words(_ text: String, _ color: NSColor, align: NSTextAlignment = .natural, cut: NSLineBreakMode = .byWordWrapping) -> NSAttributedString {
