@@ -298,7 +298,7 @@ enum PageRows {
               const node = el('button', 'note older', item.text);
               node.type = 'button';
               node.disabled = !!item.done;
-              node.onclick = () => act({ act: 'older', key }, true);
+              node.onclick = () => { olderAsked = view; act({ act: 'older', key }, true); };
               return node;
             }
             case 'message': return message(item, showSpeaker);

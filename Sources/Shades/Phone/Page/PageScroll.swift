@@ -33,7 +33,10 @@ enum PageScroll {
           if (!older || older.disabled || olderAsked === view) return;
           olderAsked = view;
           older.disabled = true;
-          act({ act: 'older', key }, true);
+          act({ act: 'older', key }, true).then((done) => {
+            older.disabled = false;
+            if (!done && olderAsked === view) olderAsked = null;
+          });
         }
 
         function settle() {

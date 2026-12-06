@@ -1017,7 +1017,18 @@ final class PhonePageTests: XCTestCase {
         channel.run("document.body.scrollHeight = 3000; window.scrollY = 600; window.dispatchEvent(new Event('scroll')); window.scrollY = 100; window.dispatchEvent(new Event('scroll'));")
         channel.settle()
         XCTAssertEqual(cutMac.acts.filter { $0.act == "older" }.count, 1, "upward scroll within half a screen of top loads older")
+        XCTAssertEqual(channel.read("document.querySelector('.older').disabled") as? Bool, false, "Load older re-enables once the request finishes")
         XCTAssertEqual(channel.errors, [])
+
+        let tapMac = Mac(cutBook)
+        let tappedChannel = open(steveKey, tapMac)
+        tappedChannel.run("document.body.scrollHeight = 3000; window.scrollY = 600; window.dispatchEvent(new Event('scroll'));")
+        tappedChannel.tap(".older")
+        tappedChannel.run("window.scrollY = 100; window.dispatchEvent(new Event('scroll'));")
+        tappedChannel.settle()
+        XCTAssertEqual(tapMac.acts.filter { $0.act == "older" }.count, 1, "tapping Load older prevents the accompanying scroll from firing a duplicate request")
+        XCTAssertEqual(tappedChannel.read("document.querySelector('.older').disabled") as? Bool, false, "tapping Load older keeps the button enabled for keyboard activation")
+        XCTAssertEqual(tappedChannel.errors, [])
     }
 
     func testOpenInT3OpensNativeSchemeForHeaderCardsAndUnlistedIssuesAndRejectsInvalidPaths() {
