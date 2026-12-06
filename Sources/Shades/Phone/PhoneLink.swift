@@ -58,7 +58,7 @@ final class PhoneLink {
     private var letting: Task<Void, Never>?
     private var clock: Task<Void, Never>?
     private var files: [String: (file: Drop, at: Date)] = [:]
-    private var plainWords = PlainWords()
+    private let plainWords: PlainWords
     private static let filesKept = Drop.mostAtOnce
     private static let fileMinutes: TimeInterval = 10
 
@@ -69,7 +69,8 @@ final class PhoneLink {
         release: @escaping () -> Void,
         act: @escaping (MessagesAction) -> Void,
         sendPush: @escaping (URLRequest) async -> Int?,
-        now: @escaping () -> Date
+        now: @escaping () -> Date,
+        plainWords: PlainWords = PlainWords()
     ) {
         door = PhoneDoor(keys: keys)
         pushes = PhonePushes(keys: keys, send: sendPush)
@@ -78,6 +79,7 @@ final class PhoneLink {
         self.release = release
         self.act = act
         self.now = now
+        self.plainWords = plainWords
         server.respond = { [weak self] in self?.respond(to: $0) ?? .status(404) }
     }
 
@@ -256,7 +258,6 @@ final class PhoneLink {
     private func forget() {
         guard book != nil else { return }
         book = nil
-        plainWords = PlainWords()
         priorities = Priorities()
         prioritiesRead = nil
         release()

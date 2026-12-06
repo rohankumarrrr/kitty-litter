@@ -510,7 +510,7 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
     private var cachedKittens: [JumpItem] = []
     private var cachedThreads: [JumpItem] = []
     private var asking: Timer?
-    private let plainWords = PlainWords()
+    var plainWords = PlainWords()
     private var listHeight: CGFloat = Opal.Space.section
 
     override init(frame: NSRect) {

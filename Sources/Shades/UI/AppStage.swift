@@ -23,7 +23,13 @@ final class AppStage: CatStage {
     let recentFiles = RecentFiles()
     let pairing = PairingPanel()
     let menuBar = MenuBar()
-    weak var controller: AppController?
+    weak var controller: AppController? {
+        didSet {
+            if let plainWords = controller?.plainWords {
+                channels.view.jumpBox.plainWords = plainWords
+            }
+        }
+    }
     var escapeClock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
 
     private var escape: UInt32?

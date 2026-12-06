@@ -183,7 +183,8 @@ final class ActivityNavigationTests: XCTestCase {
         feed.onChange = { latest = $0 }
 
         let a = thread("a")
-        let workers = (1...5).map { thread("w\($0)", project: "/code/billing", title: "Worker \($0)", status: .running) }
+        let queuedIndex = ChannelFeed.readsAtOnce + 1
+        let workers = (1...queuedIndex).map { thread("w\($0)", project: "/code/billing", title: "Worker \($0)", status: .running) }
         backend.threads = [a] + workers
         backend.say("Steve ask", in: "a")
         for worker in workers { backend.say("Words of \(worker.id)", in: worker.id) }
@@ -191,7 +192,7 @@ final class ActivityNavigationTests: XCTestCase {
         feed.waiting = { Waiting(shadesWork: workers) }
 
         _ = feed.open(threads: [])
-        let loaded = await until { latest?.isReading == false && backend.heldReads == 4 }
+        let loaded = await until { latest?.isReading == false && backend.heldReads == ChannelFeed.readsAtOnce }
         XCTAssertTrue(loaded)
 
         feed.lookingAt = .thread("w1", in: .activity)
@@ -199,10 +200,11 @@ final class ActivityNavigationTests: XCTestCase {
         XCTAssertTrue(bookForInFlight.readingThreads.contains("w1"))
         XCTAssertEqual(ChannelRows.thread("w1", in: bookForInFlight), [.note(CatWords.readingMessages)])
 
-        feed.lookingAt = .thread("w5", in: .activity)
+        let queuedID = "w\(queuedIndex)"
+        feed.lookingAt = .thread(queuedID, in: .activity)
         let bookForQueued = try XCTUnwrap(latest)
-        XCTAssertTrue(bookForQueued.readingThreads.contains("w5"))
-        XCTAssertEqual(ChannelRows.thread("w5", in: bookForQueued), [.note(CatWords.readingMessages)])
+        XCTAssertTrue(bookForQueued.readingThreads.contains(queuedID))
+        XCTAssertEqual(ChannelRows.thread(queuedID, in: bookForQueued), [.note(CatWords.readingMessages)])
 
         backend.releaseAll()
     }
@@ -283,7 +285,9 @@ final class ActivityNavigationTests: XCTestCase {
         feed.onChange = { latest = $0 }
 
         let a = thread("a")
-        let workers = (1...5).map { thread("w\($0)", project: "/code/billing", title: "W\($0)", status: .running) }
+        let queuedIndex = ChannelFeed.readsAtOnce + 1
+        let queuedID = "w\(queuedIndex)"
+        let workers = (1...queuedIndex).map { thread("w\($0)", project: "/code/billing", title: "W\($0)", status: .running) }
         var activeWaiting = Waiting(shadesWork: workers)
         feed.waiting = { activeWaiting }
         backend.threads = [a] + workers
@@ -292,7 +296,7 @@ final class ActivityNavigationTests: XCTestCase {
         backend.heldIDs = Set(workers.map(\.id))
 
         _ = feed.open(threads: [])
-        let started = await until { latest?.isReading == false && backend.heldReads == 4 }
+        let started = await until { latest?.isReading == false && backend.heldReads == ChannelFeed.readsAtOnce }
         XCTAssertTrue(started)
 
         activeWaiting = Waiting()
@@ -303,11 +307,11 @@ final class ActivityNavigationTests: XCTestCase {
         XCTAssertTrue(pruned)
 
         backend.releaseAll()
-        let drained = await until { backend.reads.contains("w5") || feed.threadsHeld > 1 }
+        let drained = await until { backend.reads.contains(queuedID) || feed.threadsHeld > 1 }
         if drained {
             _ = await until { backend.heldReads == 0 }
         }
-        XCTAssertFalse(backend.reads.contains("w5"))
+        XCTAssertFalse(backend.reads.contains(queuedID))
         XCTAssertEqual(feed.threadsHeld, 1)
     }
 

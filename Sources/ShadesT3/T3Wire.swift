@@ -224,6 +224,64 @@ enum T3Wire {
         return [try decoder.decode(Frame.self, from: data)]
     }
 
+    static func frameHeaders(in data: Data) -> [FrameHeader]? {
+        if let fast = fastSingleFrameHeader(in: data) { return [fast] }
+        return try? frames(FrameHeader.self, in: data)
+    }
+
+    private static func fastSingleFrameHeader(in data: Data) -> FrameHeader? {
+        data.withUnsafeBytes { raw -> FrameHeader? in
+            let bytes = raw.bindMemory(to: UInt8.self)
+            let count = bytes.count
+            let limit = min(count, 256)
+            var index = 0
+            func skipWhitespace() {
+                while index < limit {
+                    let byte = bytes[index]
+                    if byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D { index += 1 } else { break }
+                }
+            }
+            func readPlainString() -> String? {
+                guard index < limit, bytes[index] == UInt8(ascii: "\"") else { return nil }
+                index += 1
+                let start = index
+                while index < limit {
+                    let byte = bytes[index]
+                    if byte == UInt8(ascii: "\\") { return nil }
+                    if byte == UInt8(ascii: "\"") {
+                        let slice = UnsafeBufferPointer(start: bytes.baseAddress?.advanced(by: start), count: index - start)
+                        index += 1
+                        return String(decoding: slice, as: UTF8.self)
+                    }
+                    index += 1
+                }
+                return nil
+            }
+            skipWhitespace()
+            guard index < limit, bytes[index] == UInt8(ascii: "{") else { return nil }
+            index += 1
+            var tag: String?
+            var requestId: String?
+            while index < limit {
+                skipWhitespace()
+                guard let key = readPlainString() else { return nil }
+                skipWhitespace()
+                guard index < limit, bytes[index] == UInt8(ascii: ":") else { return nil }
+                index += 1
+                skipWhitespace()
+                guard let value = readPlainString() else { return nil }
+                if key == "_tag" { tag = value } else if key == "requestId" { requestId = value }
+                if let tag, requestId != nil || tag == "Pong" {
+                    return FrameHeader(_tag: tag, requestId: requestId)
+                }
+                skipWhitespace()
+                guard index < limit, bytes[index] == UInt8(ascii: ",") else { return nil }
+                index += 1
+            }
+            return nil
+        }
+    }
+
     struct ChunkFrame<Item: Decodable>: Decodable {
         let _tag: String
         let requestId: String?

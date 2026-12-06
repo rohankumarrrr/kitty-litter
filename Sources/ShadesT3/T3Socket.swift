@@ -3,6 +3,11 @@ import Foundation
 actor T3Socket {
     typealias ChunkHandler = @Sendable (Data) async -> Void
 
+    private enum Delivery: Sendable {
+        case chunk(Data, requestID: String, socket: URLSessionWebSocketTask)
+        case exit(Data, requestID: String, socket: URLSessionWebSocketTask)
+    }
+
     private struct Subscription {
         let method: String
         let payload: @Sendable () -> Data
@@ -10,6 +15,8 @@ actor T3Socket {
         let onEnd: @Sendable (Error?) -> Void
         let onConnectionChange: (@Sendable (Bool) -> Void)?
         let retriesOnFailure: Bool
+        let delivery: AsyncStream<Delivery>.Continuation
+        let deliveryTask: Task<Void, Never>
         var requestID: String?
     }
 
@@ -95,13 +102,28 @@ actor T3Socket {
         onChunk: @escaping ChunkHandler
     ) -> UUID {
         let id = UUID()
+        let (stream, delivery) = AsyncStream<Delivery>.makeStream()
+        let deliveryTask = Task.detached { [weak self] in
+            for await item in stream {
+                if Task.isCancelled { break }
+                switch item {
+                case let .chunk(data, requestID, socket):
+                    await onChunk(data)
+                    await self?.acknowledge(requestID, on: socket)
+                case let .exit(data, requestID, socket):
+                    await self?.streamEnded(id, frame: data, requestID: requestID, on: socket)
+                }
+            }
+        }
         subscriptions[id] = Subscription(
             method: method,
             payload: payload,
             onChunk: onChunk,
             onEnd: onEnd,
             onConnectionChange: onConnectionChange,
-            retriesOnFailure: retriesOnFailure
+            retriesOnFailure: retriesOnFailure,
+            delivery: delivery,
+            deliveryTask: deliveryTask
         )
         startRunning()
         if socket != nil { open(subscription: id) }
@@ -109,7 +131,10 @@ actor T3Socket {
     }
 
     func unsubscribe(_ id: UUID) {
-        guard let subscription = subscriptions.removeValue(forKey: id), let requestID = subscription.requestID else { return }
+        guard let subscription = subscriptions.removeValue(forKey: id) else { return }
+        subscription.delivery.finish()
+        subscription.deliveryTask.cancel()
+        guard let requestID = subscription.requestID else { return }
         subscriptionByRequest[requestID] = nil
         if let socket { send(T3Wire.interrupt(requestID: requestID), on: socket) }
     }
@@ -127,7 +152,11 @@ actor T3Socket {
         let ended = subscriptions.values
         subscriptions = [:]
         subscriptionByRequest = [:]
-        for subscription in ended { subscription.onEnd(nil) }
+        for subscription in ended {
+            subscription.delivery.finish()
+            subscription.deliveryTask.cancel()
+            subscription.onEnd(nil)
+        }
         session.invalidateAndCancel()
     }
 
@@ -254,37 +283,33 @@ actor T3Socket {
             @unknown default: continue
             }
 
-            guard let headers = try? T3Wire.frames(T3Wire.FrameHeader.self, in: data) else { continue }
-            for header in headers {
-                guard let handler = await route(header, data) else { continue }
-                await handler(data)
-                if header.isChunk, let requestID = header.requestId {
-                    await acknowledge(requestID, on: socket)
+            guard let headers = T3Wire.frameHeaders(in: data) else { continue }
+            await route(headers, data, on: socket)
+        }
+    }
+
+    private func route(_ headers: [T3Wire.FrameHeader], _ data: Data, on socket: URLSessionWebSocketTask) {
+        lastFrameAt = Date()
+        for header in headers {
+            guard let requestID = header.requestId else { continue }
+            if header.isChunk {
+                if let id = subscriptionByRequest[requestID] {
+                    subscriptions[id]?.delivery.yield(.chunk(data, requestID: requestID, socket: socket))
                 }
+                continue
+            }
+            guard header.isExit else { continue }
+            if let call = calls.removeValue(forKey: requestID) {
+                call.resume(returning: data)
+            } else if let id = subscriptionByRequest.removeValue(forKey: requestID) {
+                subscriptions[id]?.requestID = nil
+                subscriptions[id]?.delivery.yield(.exit(data, requestID: requestID, socket: socket))
             }
         }
     }
 
-    private func route(_ header: T3Wire.FrameHeader, _ data: Data) -> ChunkHandler? {
-        lastFrameAt = Date()
-        guard let requestID = header.requestId else { return nil }
-
-        if header.isChunk {
-            return subscriptionByRequest[requestID].flatMap { subscriptions[$0]?.onChunk }
-        }
-        guard header.isExit else { return nil }
-
-        if let call = calls.removeValue(forKey: requestID) {
-            call.resume(returning: data)
-        } else if let id = subscriptionByRequest.removeValue(forKey: requestID) {
-            subscriptions[id]?.requestID = nil
-            return { [weak self] frame in await self?.streamEnded(id, frame: frame, requestID: requestID) }
-        }
-        return nil
-    }
-
-    private func streamEnded(_ id: UUID, frame: Data, requestID: String) {
-        guard let subscription = subscriptions[id] else { return }
+    private func streamEnded(_ id: UUID, frame: Data, requestID: String, on socket: URLSessionWebSocketTask) {
+        guard let subscription = subscriptions[id], subscription.requestID == nil else { return }
         let exit = (try? T3Wire.frames(T3Wire.ExitFrame<T3Wire.Ignored>.self, in: frame))?
             .first { $0.requestId == requestID }?.exit
 
@@ -296,6 +321,7 @@ actor T3Socket {
             return
         }
         subscriptions[id] = nil
+        subscription.delivery.finish()
         subscription.onEnd(exit?.isSuccess == false ? T3Error.rejected(exit?.failureMessage ?? "") : nil)
     }
 
@@ -312,6 +338,7 @@ actor T3Socket {
     }
 
     private func acknowledge(_ requestID: String, on socket: URLSessionWebSocketTask) {
+        guard self.socket === socket else { return }
         send(T3Wire.ack(requestID: requestID), on: socket)
     }
 

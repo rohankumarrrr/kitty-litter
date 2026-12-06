@@ -29,7 +29,8 @@ extension AppController {
             },
             act: { [weak self] in self?.messagesAction($0) },
             sendPush: sendPush,
-            now: now
+            now: now,
+            plainWords: plainWords
         )
         link.onPaired = { [weak self] in
             self?.stage.showPairing(nil)

@@ -30,15 +30,118 @@ struct Markup: Equatable {
         var rows: [[[Span]]]?
     }
 
+    private struct CachedMarkup {
+        let blocks: [Block]
+        let hasPullChips: Bool
+    }
+
+    private final class Cache: @unchecked Sendable {
+        private static let capacity = 2_048
+        private static let maxCachedBytes = 65_536
+        private let lock = NSLock()
+        private var entries: [String: CachedMarkup] = [:]
+        private var order: [String] = []
+
+        func get(_ text: String) -> CachedMarkup? {
+            lock.withLock { entries[text] }
+        }
+
+        func set(_ value: CachedMarkup, for text: String) {
+            guard text.utf8.count <= Self.maxCachedBytes else { return }
+            lock.withLock {
+                if entries[text] == nil {
+                    order.append(text)
+                    if order.count > Self.capacity {
+                        let evictCount = Self.capacity / 4
+                        for key in order.prefix(evictCount) { entries.removeValue(forKey: key) }
+                        order.removeFirst(evictCount)
+                    }
+                }
+                entries[text] = value
+            }
+        }
+    }
+
+    private static let cache = Cache()
+
     var blocks: [Block]
 
     init(_ text: String, pulls: [String: String] = [:]) {
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .full, failurePolicy: .returnPartiallyParsedIfPossible)
-        guard let parsed = try? AttributedString(markdown: text, options: options) else {
+        if Self.isPlainText(text) {
             blocks = [Block(kind: .paragraph, spans: [Span(text: text)])]
             return
         }
+        if let cached = Self.cache.get(text) {
+            blocks = cached.hasPullChips && !pulls.isEmpty ? Self.applying(pulls: pulls, to: cached.blocks) : cached.blocks
+            return
+        }
+        let parsed = Self.parse(text)
+        Self.cache.set(parsed, for: text)
+        blocks = parsed.hasPullChips && !pulls.isEmpty ? Self.applying(pulls: pulls, to: parsed.blocks) : parsed.blocks
+    }
+
+    static func isPlainText(_ text: String) -> Bool {
+        guard !text.isEmpty else { return false }
+        return text.utf8.withContiguousStorageIfAvailable { bytes -> Bool in
+            guard let first = bytes.first, let last = bytes.last, first > 0x20, last > 0x20 else { return false }
+            if first == UInt8(ascii: "-") || first == UInt8(ascii: "+") || (first >= UInt8(ascii: "0") && first <= UInt8(ascii: "9")) {
+                return false
+            }
+            var prevSpace = false
+            var prevW = 0
+            for byte in bytes {
+                switch byte {
+                case 0x09, 0x0A, 0x0D,
+                     UInt8(ascii: "*"), UInt8(ascii: "_"), UInt8(ascii: "`"), UInt8(ascii: "~"),
+                     UInt8(ascii: "["), UInt8(ascii: "]"), UInt8(ascii: "<"), UInt8(ascii: ">"),
+                     UInt8(ascii: "\\"), UInt8(ascii: "&"), UInt8(ascii: "!"), UInt8(ascii: "#"),
+                     UInt8(ascii: "|"), UInt8(ascii: ":"), UInt8(ascii: "@"), UInt8(ascii: "="),
+                     UInt8(ascii: "^"):
+                    return false
+                case 0x20:
+                    if prevSpace { return false }
+                    prevSpace = true
+                    prevW = 0
+                case UInt8(ascii: "w"), UInt8(ascii: "W"):
+                    prevSpace = false
+                    prevW += 1
+                case UInt8(ascii: "."):
+                    if prevW >= 3 { return false }
+                    prevSpace = false
+                    prevW = 0
+                default:
+                    prevSpace = false
+                    prevW = 0
+                }
+            }
+            return true
+        } ?? false
+    }
+
+    private static func applying(pulls: [String: String], to blocks: [Block]) -> [Block] {
+        func update(_ spans: [Span]) -> [Span] {
+            spans.map { span in
+                guard span.pull != nil, let link = span.link, let info = pull(link) else { return span }
+                var updated = span
+                updated.pull = Pull(state: pulls[info.key])
+                return updated
+            }
+        }
+        return blocks.map { block in
+            var updated = block
+            if let spans = block.spans { updated.spans = update(spans) }
+            if let rows = block.rows { updated.rows = rows.map { $0.map(update) } }
+            return updated
+        }
+    }
+
+    private static func parse(_ text: String) -> CachedMarkup {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .full, failurePolicy: .returnPartiallyParsedIfPossible)
+        guard let parsed = try? AttributedString(markdown: text, options: options) else {
+            return CachedMarkup(blocks: [Block(kind: .paragraph, spans: [Span(text: text)])], hasPullChips: false)
+        }
         var blocks: [Block] = []
+        var hasPullChips = false
         var inner: Int?
         var item: Int?
         var table: Int?
@@ -50,7 +153,8 @@ struct Markup: Equatable {
             rows = []
         }
         for run in parsed.runs {
-            let span = Self.span(run, String(parsed[run.range].characters), pulls: pulls)
+            let span = Self.span(run, String(parsed[run.range].characters))
+            if span.pull != nil { hasPullChips = true }
             let intents = run.presentationIntent?.components ?? []
             if let tableIntent = intents.first(where: { if case .table = $0.kind { true } else { false } }) {
                 if table != tableIntent.identity { endTable() }
@@ -102,12 +206,13 @@ struct Markup: Equatable {
             }
         }
         endTable()
-        self.blocks = blocks.map { block in
+        let cleaned = blocks.map { block in
             var block = block
             // Outside the repo: Foundation's markdown parser keeps the newline that ends a code block.
             if block.kind == .code, block.code?.hasSuffix("\n") == true { block.code?.removeLast() }
             return block
         }
+        return CachedMarkup(blocks: cleaned, hasPullChips: hasPullChips)
     }
 
     struct Picture: Equatable {
@@ -126,7 +231,7 @@ struct Markup: Equatable {
         return Array(pictures.prefix(10))
     }
 
-    private static func span(_ run: AttributedString.Runs.Run, _ text: String, pulls: [String: String]) -> Span {
+    private static func span(_ run: AttributedString.Runs.Run, _ text: String) -> Span {
         let intent = run.inlinePresentationIntent ?? []
         // Outside the repo: Foundation's markdown parser gives a picture with no description the text U+FFFC.
         let text = run.imageURL != nil ? text.replacingOccurrences(of: "\u{FFFC}", with: "") : text
@@ -138,7 +243,7 @@ struct Markup: Equatable {
         guard let link = run.link, opens(link) else { return span }
         span.link = link
         if text == link.absoluteString, let pull = pull(link) {
-            span.pull = Pull(state: pulls[pull.key])
+            span.pull = Pull(state: nil)
             span.text = pull.label
         }
         return span
@@ -152,8 +257,15 @@ struct Markup: Equatable {
         guard url.host?.lowercased() == "github.com" else { return nil }
         let parts = url.pathComponents.filter { $0 != "/" }
         guard parts.count == 4, parts[2] == "pull", let number = Int(parts[3]),
-              parts[0...1].allSatisfy({ $0.range(of: "^[A-Za-z0-9_.-]+$", options: .regularExpression) != nil && $0 != "." && $0 != ".." })
+              isGitHubSlug(parts[0]), isGitHubSlug(parts[1])
         else { return nil }
         return ("\(parts[0])/\(parts[1])#\(number)".lowercased(), "\(parts[0])/\(parts[1]) #\(number)")
+    }
+
+    private static func isGitHubSlug(_ part: String) -> Bool {
+        guard !part.isEmpty, part != ".", part != ".." else { return false }
+        return part.utf8.allSatisfy { byte in
+            (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57) || byte == 95 || byte == 46 || byte == 45
+        }
     }
 }

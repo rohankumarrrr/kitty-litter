@@ -398,14 +398,15 @@ final class ChannelFeedTests: XCTestCase {
     }
 
     func testReadsShowAsTheyLand() async {
-        backend.threads = (0..<8).map { thread("t\($0)", age: TimeInterval($0)) }
-        for index in 0..<8 { backend.say("Words \(index)", in: "t\(index)") }
+        let count = ChannelFeed.readsAtOnce * 2
+        backend.threads = (0..<count).map { thread("t\($0)", age: TimeInterval($0)) }
+        for index in 0..<count { backend.say("Words \(index)", in: "t\(index)") }
         backend.readDuration = .milliseconds(200)
         _ = feed.open(threads: [])
         await eventually { !self.words(in: self.latest).isEmpty }
         XCTAssertEqual(latest?.isReading, true, "the first words show before the pass is over")
         await eventually { self.latest?.isReading == false }
-        XCTAssertEqual(words(in: latest).count, 8)
+        XCTAssertEqual(words(in: latest).count, count)
     }
 
     func testANewThreadStillBeingReadDoesntLookCutShort() async {
@@ -425,12 +426,12 @@ final class ChannelFeedTests: XCTestCase {
         await eventually { self.words(in: self.latest) == ["First", "Second"] }
     }
 
-    func testNeverMoreThanFourAtOnce() async {
-        backend.threads = (0..<12).map { thread("t\($0)") }
+    func testNeverMoreThanReadsAtOnce() async {
+        backend.threads = (0..<(ChannelFeed.readsAtOnce * 2)).map { thread("t\($0)") }
         backend.readDuration = .milliseconds(10)
         await openAndRead()
-        XCTAssertEqual(backend.reads.count, 12)
-        XCTAssertEqual(backend.mostAtOnce, 4)
+        XCTAssertEqual(backend.reads.count, ChannelFeed.readsAtOnce * 2)
+        XCTAssertEqual(backend.mostAtOnce, ChannelFeed.readsAtOnce)
     }
 
     func testEachKittensNewestThreadsAreRead() async {
@@ -443,13 +444,13 @@ final class ChannelFeedTests: XCTestCase {
     }
 
     func testClosingMidPassFinishesThatPassAndStops() async {
-        backend.threads = (0..<12).map { thread("t\($0)", age: TimeInterval($0)) }
+        backend.threads = (0..<(ChannelFeed.readsAtOnce + 4)).map { thread("t\($0)", age: TimeInterval($0)) }
         backend.holdsReads = true
         _ = feed.open(threads: [])
-        await eventually { self.backend.heldReads == 4 }
+        await eventually { self.backend.heldReads == ChannelFeed.readsAtOnce }
         feed.close()
         backend.releaseReads()
-        await eventually { self.feed.threadsHeld == 12 }
+        await eventually { self.feed.threadsHeld == ChannelFeed.readsAtOnce + 4 }
         let listings = backend.listings
         feed.threadsChanged([])
         await holdOn()
