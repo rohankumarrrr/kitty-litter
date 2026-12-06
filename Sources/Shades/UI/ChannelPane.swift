@@ -26,6 +26,9 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
     var onShowOnPhone: ((String) -> Void)?
     var onAttach: ((ChannelComposer, NSView) -> Void)?
     var onBacklog: ((String) -> Void)?
+    var fetchWorkspaceFile: ((_ threadID: String, _ path: String) async -> WorkspaceFileData?)?
+    var fetchAttachment: ((_ threadID: String, _ attachmentID: String, _ maxBytes: Int) async -> DownloadedAttachment?)?
+    var onOpenExternalAttachment: ((_ name: String, _ data: Data, _ mimeType: String?) -> Void)?
     var onShowSidebar: (() -> Void)? {
         didSet { header.onShowSidebar = onShowSidebar }
     }
@@ -77,6 +80,9 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
     var intro: ConversationIntroRow?
     var introFrame = NSRect.zero
     private(set) var lightbox: ImageLightbox?
+    private(set) var filePreview: FilePreviewOverlay?
+    private var filePreviewTask: Task<Void, Never>?
+    private weak var filePreviewReturnFocus: NSResponder?
     var first = 0
     var words: [String: MessageWords] = [:]
     private(set) var pulls: [String: String] = [:]
@@ -208,6 +214,8 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
         if newWindow == nil {
             revealTimer?.invalidate()
             revealTimer = nil
+            filePreviewTask?.cancel()
+            filePreviewTask = nil
         }
     }
 
@@ -226,6 +234,10 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
     }
 
     override func cancelOperation(_ sender: Any?) {
+        if filePreview != nil {
+            dismissFilePreview()
+            return
+        }
         if lightbox != nil {
             dismissLightbox()
             return
@@ -267,6 +279,7 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
     }
 
     func showLightbox(picture: NSImage, name: String) {
+        dismissFilePreview()
         dismissLightbox()
         let overlay = ImageLightbox(picture: picture, name: name) { [weak self] in
             self?.dismissLightbox()
@@ -284,6 +297,113 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
         let hadFocus = (window?.firstResponder as? NSView)?.isDescendant(of: overlay) == true
         Motion.remove(overlay, .dialog)
         if hadFocus { window?.makeFirstResponder(list) }
+    }
+
+    func showFilePreview(_ request: FilePreviewRequest) {
+        let previousFocus = window?.firstResponder
+        dismissLightbox()
+        dismissFilePreview(restoreFocus: false)
+        filePreviewReturnFocus = previousFocus
+
+        let overlay = FilePreviewOverlay(request: request) { [weak self] in
+            self?.dismissFilePreview()
+        }
+        overlay.onCopy = { [weak self] in self?.onCopy?($0) }
+        overlay.onOpenLink = { [weak self] url in
+            self?.dismissFilePreview()
+            self?.ask(toOpen: url)
+        }
+        overlay.onRetry = { [weak self, weak overlay] in
+            guard let self, let overlay else { return }
+            self.loadFilePreview(request, into: overlay)
+        }
+        overlay.onOpenExternal = { [weak self] data, name, workspaceFile, mimeType in
+            guard let self else { return }
+            if let workspaceFile {
+                self.onAction?(.openWorkspaceFile(threadID: request.threadID, file: workspaceFile))
+            } else {
+                self.onOpenExternalAttachment?(name, data, mimeType)
+            }
+        }
+        overlay.frame = bounds
+        addSubview(overlay)
+        filePreview = overlay
+        Motion.show(overlay, .dialog)
+        window?.makeFirstResponder(overlay)
+        loadFilePreview(request, into: overlay)
+    }
+
+    private func loadFilePreview(_ request: FilePreviewRequest, into overlay: FilePreviewOverlay) {
+        filePreviewTask?.cancel()
+        filePreviewTask = Task { @MainActor [weak self, weak overlay] in
+            guard let self, let overlay else { return }
+            switch request {
+            case .workspace(let threadID, let file):
+                guard let fetch = self.fetchWorkspaceFile else {
+                    overlay.showError(CatWords.couldntPreviewFile)
+                    return
+                }
+                let fetched = await fetch(threadID, file.path)
+                guard !Task.isCancelled, self.filePreview === overlay else { return }
+                guard let fetched else {
+                    overlay.showError(CatWords.couldntPreviewFile)
+                    return
+                }
+                let loaded = await Task.detached(priority: .userInitiated) {
+                    FilePreviewOverlay.Loaded(
+                        name: fetched.ref.name,
+                        data: fetched.data,
+                        mimeType: fetched.ref.kind.mediaType,
+                        folder: fetched.ref.folder,
+                        workspaceFile: fetched.ref
+                    )
+                }.value
+                guard !Task.isCancelled, self.filePreview === overlay else { return }
+                overlay.showLoaded(loaded)
+            case .attachment(let threadID, let file):
+                guard let attachmentID = file.attachmentID, let fetch = self.fetchAttachment else {
+                    overlay.showError(CatWords.couldntPreviewFile)
+                    return
+                }
+                let kind = FilePreviewKind.classify(name: file.name, mimeType: file.mimeType)
+                let fetched = await fetch(threadID, attachmentID, kind.maxPreviewBytes)
+                guard !Task.isCancelled, self.filePreview === overlay else { return }
+                guard let fetched else {
+                    overlay.showError(CatWords.couldntPreviewFile)
+                    return
+                }
+                let fileName = file.name
+                let resolvedMime = fetched.mimeType ?? file.mimeType
+                let loaded = await Task.detached(priority: .userInitiated) {
+                    FilePreviewOverlay.Loaded(
+                        name: fileName,
+                        data: fetched.data,
+                        mimeType: resolvedMime,
+                        folder: nil,
+                        workspaceFile: nil
+                    )
+                }.value
+                guard !Task.isCancelled, self.filePreview === overlay else { return }
+                overlay.showLoaded(loaded)
+            }
+        }
+    }
+
+    func dismissFilePreview(restoreFocus: Bool = true) {
+        filePreviewTask?.cancel()
+        filePreviewTask = nil
+        guard let overlay = filePreview else { return }
+        filePreview = nil
+        let previousFocus = filePreviewReturnFocus
+        filePreviewReturnFocus = nil
+        let hadFocus = (window?.firstResponder as? NSView)?.isDescendant(of: overlay) == true
+        Motion.remove(overlay, .dialog)
+        guard restoreFocus, hadFocus else { return }
+        if let previousView = previousFocus as? NSView, previousView.window === window, !previousView.isHiddenOrHasHiddenAncestor {
+            window?.makeFirstResponder(previousView)
+        } else {
+            window?.makeFirstResponder(list)
+        }
     }
 
     var isResizing = false {
@@ -317,6 +437,7 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
         if composer.frame != composerFrame { composer.frame = composerFrame }
         if let skeletonView, skeletonView.frame != scrollFrame { skeletonView.frame = scrollFrame }
         if let lightbox, lightbox.frame != bounds { lightbox.frame = bounds }
+        if let filePreview, filePreview.frame != bounds { filePreview.frame = bounds }
         if force { composer.needsLayout = true }
     }
 
@@ -360,6 +481,7 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
         if isNewSelection {
             linkBar.show(nil)
             dismissLightbox()
+            dismissFilePreview(restoreFocus: false)
             isFollowing = true
             sentAnchorMessageID = nil
             tailRoom = 0

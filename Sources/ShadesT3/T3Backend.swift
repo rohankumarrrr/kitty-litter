@@ -755,8 +755,28 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         await asset(.attachment(id: attachmentID))
     }
 
+    public func picture(threadID: String, attachmentID: String) async -> Data? {
+        await picture(attachmentID: attachmentID)
+    }
+
     public func picture(threadID: String, path: String) async -> Data? {
         await asset(.workspaceFile(threadID: threadID, path: path))
+    }
+
+    public func attachment(threadID: String, id: String, maxBytes: Int) async -> DownloadedAttachment? {
+        guard !id.isEmpty, maxBytes > 0 else { return nil }
+        guard (try? await connect()) != nil else { return nil }
+        let limit = min(maxBytes, T3Wire.maxFileBytes)
+        guard let link: T3Wire.AssetURL = try? await socket.call(
+                T3Wire.Method.createAssetURL,
+                T3Wire.CreateAssetURL(resource: .attachment(id: id))
+              ),
+              let origin = try? await auth.currentOrigin(),
+              let url = URL(string: link.relativeUrl, relativeTo: origin)?.absoluteURL,
+              url.scheme == origin.scheme, url.host == origin.host, url.port == origin.port,
+              let downloaded = await BoundedDownload.fetchResponse(url: url, expectedMediaType: nil, maxBytes: limit)
+        else { return nil }
+        return DownloadedAttachment(id: id, mimeType: downloaded.mimeType, data: downloaded.data)
     }
 
     public func workspaceFile(threadID: String, path: String) async -> WorkspaceFileData? {
@@ -1077,21 +1097,31 @@ private final class OutageTimer: @unchecked Sendable {
 }
 
 private final class BoundedDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-    private let expectedMediaType: String
+    struct Outcome: Sendable {
+        var data: Data
+        var mimeType: String?
+    }
+
+    private let expectedMediaType: String?
     private let maxBytes: Int
     private let lock = NSLock()
     private var buffer = Data()
+    private var responseMimeType: String?
     private var rejected = false
-    private var continuation: CheckedContinuation<Data?, Never>?
+    private var continuation: CheckedContinuation<Outcome?, Never>?
     private var session: URLSession?
     private var task: URLSessionDataTask?
 
-    private init(expectedMediaType: String, maxBytes: Int) {
-        self.expectedMediaType = expectedMediaType.lowercased()
+    private init(expectedMediaType: String?, maxBytes: Int) {
+        self.expectedMediaType = expectedMediaType?.lowercased()
         self.maxBytes = maxBytes
     }
 
     static func fetch(url: URL, expectedMediaType: String, maxBytes: Int) async -> Data? {
+        await fetchResponse(url: url, expectedMediaType: expectedMediaType, maxBytes: maxBytes)?.data
+    }
+
+    static func fetchResponse(url: URL, expectedMediaType: String?, maxBytes: Int) async -> Outcome? {
         let download = BoundedDownload(expectedMediaType: expectedMediaType, maxBytes: maxBytes)
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
@@ -1102,7 +1132,7 @@ private final class BoundedDownload: NSObject, URLSessionDataDelegate, @unchecke
         }
     }
 
-    private func start(url: URL, continuation: CheckedContinuation<Data?, Never>) {
+    private func start(url: URL, continuation: CheckedContinuation<Outcome?, Never>) {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 15
         config.timeoutIntervalForResource = 30
@@ -1124,7 +1154,7 @@ private final class BoundedDownload: NSObject, URLSessionDataDelegate, @unchecke
     }
 
     private func abort() {
-        let toCancel = lock.withLock { () -> (URLSessionDataTask?, URLSession?, CheckedContinuation<Data?, Never>?) in
+        let toCancel = lock.withLock { () -> (URLSessionDataTask?, URLSession?, CheckedContinuation<Outcome?, Never>?) in
             rejected = true
             let pair = (task, session, continuation)
             task = nil
@@ -1155,13 +1185,14 @@ private final class BoundedDownload: NSObject, URLSessionDataDelegate, @unchecke
     ) {
         guard let http = response as? HTTPURLResponse,
               (200..<300).contains(http.statusCode),
-              http.mimeType?.lowercased() == expectedMediaType,
+              expectedMediaType == nil || http.mimeType?.lowercased() == expectedMediaType,
               http.expectedContentLength <= Int64(maxBytes)
         else {
             lock.withLock { rejected = true }
             completionHandler(.cancel)
             return
         }
+        lock.withLock { responseMimeType = http.mimeType }
         completionHandler(.allow)
     }
 
@@ -1178,14 +1209,14 @@ private final class BoundedDownload: NSObject, URLSessionDataDelegate, @unchecke
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        let outcome = lock.withLock { () -> (CheckedContinuation<Data?, Never>?, Data?, URLSession?) in
+        let outcome = lock.withLock { () -> (CheckedContinuation<Outcome?, Never>?, Outcome?, URLSession?) in
             let next = continuation
             let finishedSession = self.session
             continuation = nil
             self.task = nil
             self.session = nil
             if error != nil || rejected { return (next, nil, finishedSession) }
-            return (next, buffer, finishedSession)
+            return (next, Outcome(data: buffer, mimeType: responseMimeType), finishedSession)
         }
         outcome.2?.finishTasksAndInvalidate()
         outcome.0?.resume(returning: outcome.1)

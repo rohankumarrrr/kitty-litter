@@ -223,6 +223,21 @@ enum PhoneWorkspaceFiles {
     }
 }
 
+enum PhoneAttachments {
+    static func allowedFile(threadID: String, attachmentID: String, in book: ChannelBook) -> ChannelFile? {
+        guard PhoneWorkspaceFiles.mayShow(threadID: threadID, in: book),
+              !attachmentID.isEmpty,
+              let thread = book.threads[threadID]
+        else { return nil }
+        for message in thread.messages {
+            if let found = message.files.first(where: { $0.attachmentID == attachmentID }) {
+                return found
+            }
+        }
+        return nil
+    }
+}
+
 struct PhoneView: Encodable, Equatable {
     struct Place: Encodable, Equatable {
         var key: String
@@ -258,6 +273,10 @@ struct PhoneView: Encodable, Equatable {
         var picture: String?
         var web: String?
         var failed: Bool?
+        var id: String?
+        var thread: String?
+        var mime: String?
+        var size: Int?
     }
 
     struct WorkspaceFileItem: Encodable, Equatable {
@@ -1011,6 +1030,7 @@ struct PhoneView: Encodable, Equatable {
             return built
         }
 
+        let canPreviewAttachments = context.mayShowWorkspaceFiles(message.threadID, in: book)
         let workspaceFiles = mayShowFiles ? message.workspaceFiles : []
         return Row(
             kind: "message",
@@ -1029,11 +1049,16 @@ struct PhoneView: Encodable, Equatable {
             retry: message.canTryAgain ? true : nil,
             at: atMillis,
             files: files.isEmpty ? nil : files.map { file in
-                File(
+                let exposeID = canPreviewAttachments ? file.attachmentID : nil
+                return File(
                     name: file.name,
                     picture: file.thumbnail.map { "data:image/jpeg;base64,\($0.base64EncodedString())" },
                     web: file.thumbnail == nil ? file.source?.webAddress?.absoluteString : nil,
-                    failed: file.couldntShow ? true : nil
+                    failed: file.couldntShow ? true : nil,
+                    id: exposeID,
+                    thread: exposeID != nil ? message.threadID : nil,
+                    mime: exposeID != nil ? file.mimeType : nil,
+                    size: exposeID != nil ? file.byteCount : nil
                 )
             },
             workspaceFiles: workspaceFiles.isEmpty ? nil : workspaceFiles.map { file in

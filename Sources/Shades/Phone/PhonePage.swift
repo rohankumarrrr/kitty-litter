@@ -26,6 +26,7 @@ enum PhonePage {
         PageVoice.style,
         PageMessage.picturesStyle,
         PageSheets.style,
+        PageFilePreview.style,
         PagePairing.style,
     ]
     static let style = styleParts.joined(separator: "\n\n") + "\n"
@@ -78,6 +79,7 @@ enum PhonePage {
         PageCards.script,
         PageHeader.script,
         PageSheets.script,
+        PageFilePreview.script,
         PageBox.script,
         PageVoice.script,
         PagePairing.codeScript,

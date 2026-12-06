@@ -272,6 +272,21 @@ extension AppController {
         }
     }
 
+    func openExternalAttachment(name: String, data: Data, mimeType: String?) {
+        guard !data.isEmpty else {
+            say(CatWords.couldntOpenFile, fades: true)
+            return
+        }
+        Task { [weak self, opener = workspaceFileOpener, openFile = openAttachmentFile] in
+            guard let tempURL = await Task.detached(operation: { opener.writeAttachment(name: name, data: data, mimeType: mimeType) }).value,
+                  await openFile(tempURL, name, mimeType)
+            else {
+                self?.say(CatWords.couldntOpenFile, fades: true)
+                return
+            }
+        }
+    }
+
     private func markRead(_ threads: [AgentThread]) {
         let lastSaid = { [channels] in channels.messages(in: $0).last { !$0.isStillGoing && !$0.isSending }?.id }
         guard inbox.markRead(threads, upTo: lastSaid) else { return }

@@ -46,4 +46,5 @@ struct AppDependencies {
     var recentFiles: @Sendable () -> [URL] = { [] }
     var webPicture: @Sendable (URL) async -> Data? = { _ in nil }
     var openWorkspaceFile: @Sendable (URL, WorkspaceFileKind) async -> Bool = WorkspaceFileOpener.openInViewer
+    var openAttachmentFile: @Sendable (URL, String, String?) async -> Bool = WorkspaceFileOpener.openAttachmentInViewer
 }

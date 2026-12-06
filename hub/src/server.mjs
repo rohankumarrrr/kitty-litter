@@ -38,7 +38,7 @@ const DYNAMIC_SECURITY_HEADERS = {
 
 const KNOWN_PATHS = new Set([
   '/', '/app.js', '/app.css', '/manifest.json', '/sw.js', '/icon.png',
-  '/hello', '/pair', '/events', '/act', '/file', '/voice', '/workspace-file', '/search', '/push', '/healthz',
+  '/hello', '/pair', '/events', '/act', '/file', '/voice', '/workspace-file', '/file-preview', '/attachment', '/search', '/push', '/healthz',
 ]);
 
 function acceptsGzip(headerValue) {
@@ -400,6 +400,8 @@ export function createHubServer(options = {}) {
       || urlPath === '/file'
       || urlPath === '/voice'
       || urlPath === '/workspace-file'
+      || urlPath === '/file-preview'
+      || urlPath === '/attachment'
       || urlPath === '/search'
       || urlPath === '/push';
 
@@ -653,6 +655,11 @@ export function createHubServer(options = {}) {
         }
         const result = await actions.search(parsedBody.words);
         sendJson(res, result, 200);
+        return;
+      }
+
+      if (urlPath === '/file-preview' || urlPath === '/attachment') {
+        sendStatus(res, 503);
         return;
       }
 

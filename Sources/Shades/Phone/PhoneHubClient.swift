@@ -451,11 +451,12 @@ final class PhoneHubClient {
             headers["ETag"] = asset.etag
             headers["Cache-Control"] = "no-cache"
             body = asset.body
-        case .download(let code, let type, let data, let filename, let kind):
+        case .download(let code, let type, let data, let safeFilename):
             status = code
-            let safe = WorkspaceFile.safeAttachmentName(filename, kind: kind)
             headers["Content-Type"] = type
-            headers["Content-Disposition"] = "attachment; filename=\"\(safe)\""
+            headers["Content-Disposition"] = "attachment; filename=\"\(safeFilename)\""
+            headers["X-Content-Type-Options"] = "nosniff"
+            headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
             body = data
         case .stream, .async:
             status = 500

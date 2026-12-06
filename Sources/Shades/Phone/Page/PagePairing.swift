@@ -164,6 +164,7 @@ enum PagePairing {
           openIdeaGroups.clear();
           $('macstatus').hidden = true;
           $('macstatus').textContent = '';
+          clearFilePreview();
           $('usage').textContent = '';
           if (navigator.standalone || matchMedia('(display-mode: standalone)').matches) $('pairhow').textContent = words.pairHomeScreen;
           $('pair').hidden = false;

@@ -132,12 +132,35 @@ final class T3WireTests: XCTestCase {
         XCTAssertEqual(T3Wire.attachmentKind(for: "application/pdf"), "file")
         XCTAssertEqual(T3Wire.attachmentKind(for: "text/plain"), "file")
 
-        let item = try turnItem(#"{"id":"u","type":"user_message","status":"completed","runId":"r","text":"Look\n\n<screen>\nDropped onto the cat instead of a look at the screen: shot.png\nDropped onto the cat instead of a look at the screen: clip.mp4\n</screen>","attachments":[{"type":"image","id":"i1","name":"shot.png","mimeType":"image/png"},{"type":"file","id":"f1","name":"clip.mp4","mimeType":"video/mp4"}]}"#)
+        let item = try turnItem(#"{"id":"u","type":"user_message","status":"completed","runId":"r","text":"Look\n\n<screen>\nDropped onto the cat instead of a look at the screen: shot.png\nDropped onto the cat instead of a look at the screen: clip.mp4\n</screen>","attachments":[{"type":"image","id":"i1","name":"shot.png","mimeType":"image/png","sizeBytes":2048},{"type":"file","id":"f1","name":"clip.mp4","mimeType":"video/mp4","sizeBytes":9001}]}"#)
         let files = T3Wire.files(of: item)
         XCTAssertEqual(files.map(\.name), ["shot.png", "clip.mp4"])
+        XCTAssertEqual(files.map(\.attachmentID), ["i1", "f1"])
         XCTAssertEqual(files.map(\.mimeType), ["image/png", "video/mp4"])
+        XCTAssertEqual(files.map(\.byteCount), [2048, 9001])
         XCTAssertEqual(files.map(\.isImage), [true, false])
         XCTAssertEqual(files.map(\.isVideo), [false, true])
+    }
+
+    func testT3NativeAttachmentsArePreservedAndAutomaticScreenCapturesStayHidden() throws {
+        let native = try turnItem(#"{"id":"u1","type":"user_message","status":"completed","runId":"r1","text":"Please inspect these","attachments":[{"type":"file","id":"a-json","name":"config.json","mimeType":"application/json","sizeBytes":512},{"type":"file","id":"a-md","name":"notes.md","mimeType":"text/markdown","sizeBytes":1024},{"type":"image","id":"a-img","name":"diagram.png","mimeType":"image/png","sizeBytes":4096}]}"#)
+        let nativeFiles = T3Wire.files(of: native)
+        XCTAssertEqual(nativeFiles.map(\.name), ["config.json", "notes.md", "diagram.png"])
+        XCTAssertEqual(nativeFiles.map(\.attachmentID), ["a-json", "a-md", "a-img"])
+        XCTAssertEqual(nativeFiles.map(\.byteCount), [512, 1024, 4096])
+        XCTAssertEqual(nativeFiles.map(\.isImage), [false, false, true])
+
+        let attachmentOnly = try turnItem(#"{"id":"u2","type":"user_message","status":"completed","runId":"r2","text":"\#(T3Wire.attachmentsOnly)","attachments":[{"type":"file","id":"a-pdf","name":"spec.pdf","mimeType":"application/pdf","sizeBytes":12000}]}"#)
+        let exchanges = T3Transcript.exchanges(in: [attachmentOnly], runs: [], sender: { $0 })
+        XCTAssertEqual(exchanges.count, 1)
+        XCTAssertNil(exchanges[0].ask)
+        XCTAssertEqual(exchanges[0].files.map(\.attachmentID), ["a-pdf"])
+
+        let automaticScreen = try turnItem(#"{"id":"u3","type":"user_message","status":"completed","runId":"r3","text":"What is this?\n\n<screen>\nApp: Safari\nWindow: Pricing\n</screen>","attachments":[{"type":"image","id":"screen-1","name":"screen.jpg","mimeType":"image/jpeg","sizeBytes":80000}]}"#)
+        XCTAssertTrue(T3Wire.files(of: automaticScreen).isEmpty, "automatic Shades screen captures must stay hidden")
+
+        let backtickMention = try turnItem(#"{"id":"u4","type":"user_message","status":"completed","runId":"r4","text":"Check why `<screen>` appears in this file","attachments":[{"type":"file","id":"a-swift","name":"Prompts.swift","mimeType":"text/plain","sizeBytes":900}]}"#)
+        XCTAssertEqual(T3Wire.files(of: backtickMention).map(\.attachmentID), ["a-swift"])
     }
 
     func testFollowUpGetsItsOwnRun() throws {

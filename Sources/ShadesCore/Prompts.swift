@@ -180,6 +180,18 @@ public enum Prompts {
         return words
     }
 
+    public static func containsScreenBlock(_ text: String) -> Bool {
+        let mention = "`<\\s{0,8}/?\\s{0,8}screen(?![\\w-])[^<>`\\n]{0,200}>`"
+        let tag = "<\\s{0,8}screen(?![\\w-])(?:[^<>]{0,200}>)?"
+        guard let scanner = try? NSRegularExpression(pattern: "\(mention)|(\(tag))", options: .caseInsensitive) else {
+            return text.localizedCaseInsensitiveContains("<screen")
+        }
+        let whole = text as NSString
+        return scanner.matches(in: text, range: NSRange(location: 0, length: whole.length)).contains {
+            $0.range(at: 1).location != NSNotFound
+        }
+    }
+
     public static func withoutScreenBlocks(_ text: String) -> String {
         withoutBlocks(named: "screen|attached", in: text)
     }

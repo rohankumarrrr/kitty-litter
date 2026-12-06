@@ -202,6 +202,35 @@ final class DemoDriver {
         print("no message shows [\(words)]")
     }
 
+    private func previewFile(_ query: String) {
+        let view = stage.channels.view
+        let pane = view.threadPane.isHidden ? view.pane : view.threadPane
+        if query == "close" {
+            pane.dismissFilePreview()
+            print("preview closed")
+            return
+        }
+        if query == "mode", let segments = pane.filePreview?.modeControl, !segments.isHidden, segments.titles.count > 1 {
+            let nextIndex = segments.selected == 0 ? 1 : 0
+            segments.pick(segments.titles[nextIndex])
+            print("preview mode \(segments.titles[segments.selected])")
+            return
+        }
+        for row in pane.shownMessageRows {
+            if let tile = row.fileTiles.first(where: { query.isEmpty || $0.file.name.localizedCaseInsensitiveContains(query) }) {
+                tile.onPress?()
+                print("previewing attachment \(tile.file.name)")
+                return
+            }
+            if let card = row.fileCards.first(where: { query.isEmpty || $0.file.name.localizedCaseInsensitiveContains(query) }) {
+                card.onOpen?()
+                print("previewing workspace \(card.file.path)")
+                return
+            }
+        }
+        print("no file matches [\(query)]")
+    }
+
     private func pressLink(_ words: String) {
         for view in allSubviews(of: stage.channels.window.contentView) {
             guard let text = view as? ChannelTextView, let storage = text.textStorage else { continue }
@@ -825,6 +854,8 @@ final class DemoDriver {
             print("picture \(MessagesInk.picture == nil ? "off" : "on")")
         case "highlight":
             highlight(rest)
+        case "preview":
+            previewFile(rest)
         case "link":
             pressLink(rest)
         case "webpicture":

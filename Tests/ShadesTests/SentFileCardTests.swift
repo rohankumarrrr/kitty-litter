@@ -83,9 +83,16 @@ final class SentFileCardTests: XCTestCase {
         }
     }
 
-    func testClickAndKeyboardOpenWorkspaceFileCardAndLeaveWebLinksUntouched() throws {
+    func testClickAndKeyboardOpenWorkspaceFileCardInAppAndExternalButtonEmitsAction() async throws {
         let reply = "Done. See [report.pdf](outputs/report.pdf), `outputs/data.csv`, and https://example.com/guide."
         let shown = host(book(reply: reply))
+        shown.view.fetchWorkspaceFile = { _, path in
+            guard let ref = WorkspaceFile.validate(path) else { return nil }
+            let data = ref.kind == .pdf
+                ? (Demo.samplePDF().flatMap { try? Data(contentsOf: $0) } ?? Data("%PDF-1.4\nhello".utf8))
+                : Data("a,b\n1,2\n".utf8)
+            return WorkspaceFileData(ref: ref, data: data)
+        }
         let row = try XCTUnwrap(shown.view.threadPane.shownMessageRows.first { $0.message.id == "e1:reply" })
 
         XCTAssertEqual(row.fileCards.count, 2)
@@ -97,7 +104,14 @@ final class SentFileCardTests: XCTestCase {
         XCTAssertTrue(yourRow.fileCards.isEmpty)
 
         try clickCenter(of: row.fileCards[0].openButton)
+        XCTAssertTrue(shown.box.actions.isEmpty, "clicking a workspace file card previews in-app first")
+        let pdfPreview = try XCTUnwrap(shown.view.threadPane.filePreview)
+        XCTAssertEqual(pdfPreview.request, .workspace(threadID: "t1", file: row.fileCards[0].file))
+        await until { !pdfPreview.openExternalButton.isHidden }
+        try clickCenter(of: pdfPreview.openExternalButton)
         XCTAssertEqual(shown.box.actions.last, .openWorkspaceFile(threadID: "t1", file: row.fileCards[0].file))
+        shown.view.threadPane.dismissFilePreview()
+        XCTAssertNil(shown.view.threadPane.filePreview)
 
         let bodyPoint = NSPoint(x: row.fileCards[1].bounds.minX + 20, y: row.fileCards[1].bounds.midY)
         let root = try XCTUnwrap(shown.window.contentView?.superview ?? shown.window.contentView)
@@ -107,7 +121,9 @@ final class SentFileCardTests: XCTestCase {
             let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: spot, modifierFlags: [], timestamp: 0, windowNumber: shown.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
             if type == .leftMouseDown { hit.mouseDown(with: event) } else { hit.mouseUp(with: event) }
         }
-        XCTAssertEqual(shown.box.actions.last, .openWorkspaceFile(threadID: "t1", file: row.fileCards[1].file))
+        let csvPreview = try XCTUnwrap(shown.view.threadPane.filePreview)
+        XCTAssertEqual(csvPreview.request, .workspace(threadID: "t1", file: row.fileCards[1].file))
+        shown.view.threadPane.dismissFilePreview()
 
         shown.box.actions = []
         XCTAssertTrue(shown.window.makeFirstResponder(row.fileCards[0].openButton))
@@ -115,7 +131,8 @@ final class SentFileCardTests: XCTestCase {
         let spaceUp = try XCTUnwrap(NSEvent.keyEvent(with: .keyUp, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: shown.window.windowNumber, context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49))
         row.fileCards[0].openButton.keyDown(with: spaceDown)
         row.fileCards[0].openButton.keyUp(with: spaceUp)
-        XCTAssertEqual(shown.box.actions, [.openWorkspaceFile(threadID: "t1", file: row.fileCards[0].file)])
+        XCTAssertEqual(shown.view.threadPane.filePreview?.request, .workspace(threadID: "t1", file: row.fileCards[0].file))
+        XCTAssertTrue(shown.box.actions.isEmpty)
 
         let links = Markup(reply).blocks.compactMap(\.spans).flatMap { $0 }.compactMap(\.link).map(\.absoluteString)
         XCTAssertEqual(links, ["https://example.com/guide"])

@@ -399,21 +399,37 @@ public struct ExchangeFile: Sendable, Equatable {
     public var name: String
     public var attachmentID: String?
     public var mimeType: String?
+    public var byteCount: Int?
 
-    public init(name: String, attachmentID: String? = nil, mimeType: String? = nil) {
+    public init(name: String, attachmentID: String? = nil, mimeType: String? = nil, byteCount: Int? = nil) {
         self.name = name
         self.attachmentID = attachmentID
         self.mimeType = mimeType
+        self.byteCount = byteCount
     }
 
     public var isImage: Bool {
         if let mimeType { return AgentAttachment.imageTypes.contains(mimeType.lowercased()) }
+        let ext = URL(fileURLWithPath: name).pathExtension.lowercased()
+        if !ext.isEmpty { return FilePreviewKind.classify(name: name, mimeType: nil) == .image }
         return attachmentID != nil
     }
 
     public var isVideo: Bool {
         if let mimeType { return mimeType.lowercased().hasPrefix("video/") }
         return Self.videoExtensions.contains(URL(fileURLWithPath: name).pathExtension.lowercased())
+    }
+}
+
+public struct DownloadedAttachment: Sendable, Equatable {
+    public var id: String
+    public var mimeType: String?
+    public var data: Data
+
+    public init(id: String, mimeType: String? = nil, data: Data) {
+        self.id = id
+        self.mimeType = mimeType
+        self.data = data
     }
 }
 
@@ -490,7 +506,9 @@ public protocol AgentBackend: AnyObject, Sendable {
     func setMode(_ mode: RuntimeMode, of threadID: String, from expected: RuntimeMode?) async throws -> Bool
     func threads(matching words: String) async -> [String]?
     func picture(attachmentID: String) async -> Data?
+    func picture(threadID: String, attachmentID: String) async -> Data?
     func picture(threadID: String, path: String) async -> Data?
+    func attachment(threadID: String, id: String, maxBytes: Int) async -> DownloadedAttachment?
     func workspaceFile(threadID: String, path: String) async -> WorkspaceFileData?
     func scheduledTasks() async -> [ScheduledTask]?
     func setScheduledTaskEnabled(id: String, enabled: Bool, on machine: Machine) async throws -> ScheduledTask
@@ -570,7 +588,9 @@ public extension AgentBackend {
     func setMode(_ mode: RuntimeMode, of threadID: String, from expected: RuntimeMode?) async throws -> Bool { false }
     func threads(matching words: String) async -> [String]? { nil }
     func picture(attachmentID: String) async -> Data? { nil }
+    func picture(threadID: String, attachmentID: String) async -> Data? { await picture(attachmentID: attachmentID) }
     func picture(threadID: String, path: String) async -> Data? { nil }
+    func attachment(threadID: String, id: String, maxBytes: Int) async -> DownloadedAttachment? { nil }
     func workspaceFile(threadID: String, path: String) async -> WorkspaceFileData? { nil }
     func scheduledTasks() async -> [ScheduledTask]? { nil }
     func setScheduledTaskEnabled(id: String, enabled: Bool, on machine: Machine) async throws -> ScheduledTask { throw CocoaError(.featureUnsupported) }

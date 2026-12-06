@@ -337,6 +337,14 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
 
     func picture(threadID: String, path: String) async -> Data? { await home(of: threadID).picture(threadID: threadID, path: path) }
 
+    func picture(threadID: String, attachmentID: String) async -> Data? {
+        await home(of: threadID).picture(threadID: threadID, attachmentID: attachmentID)
+    }
+
+    func attachment(threadID: String, id: String, maxBytes: Int) async -> DownloadedAttachment? {
+        await home(of: threadID).attachment(threadID: threadID, id: id, maxBytes: maxBytes)
+    }
+
     func workspaceFile(threadID: String, path: String) async -> WorkspaceFileData? {
         await home(of: threadID).workspaceFile(threadID: threadID, path: path)
     }

@@ -231,7 +231,7 @@ private extension NSTextBlock {
     }
 }
 
-private final class ChipLayoutManager: NSLayoutManager {
+final class ChipLayoutManager: NSLayoutManager {
     // Outside the repo: AppKit fills a selection with these greys while its window isn't key.
     private static let systemSelection: [NSColor] = [.unemphasizedSelectedContentBackgroundColor, .unemphasizedSelectedTextBackgroundColor]
 

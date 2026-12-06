@@ -3,7 +3,7 @@ import ShadesContext
 import ShadesCore
 
 enum PictureSource: Hashable {
-    case sent(attachmentID: String)
+    case sent(threadID: String = "", attachmentID: String)
     case workspace(threadID: String, path: String)
     case web(URL)
 
@@ -50,7 +50,8 @@ final class PictureShelf {
         self.init { source in
             let data: Data?
             switch source {
-            case .sent(let id): data = await backend.picture(attachmentID: id)
+            case .sent(let threadID, let id):
+                data = threadID.isEmpty ? await backend.picture(attachmentID: id) : await backend.picture(threadID: threadID, attachmentID: id)
             case .workspace(let threadID, let path): data = await backend.picture(threadID: threadID, path: path)
             case .web(let url): data = await web(url)
             }

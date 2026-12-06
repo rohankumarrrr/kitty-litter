@@ -474,4 +474,26 @@ final class BothMachinesTests: XCTestCase {
         let loadedMac = await until { macOnlyReady.phone?.t3 == [.mac: "mac-env"] }
         XCTAssertTrue(loadedMac, "Mac environment ID loads even if the server never answers")
     }
+
+    func testAttachmentsAndPicturesRouteToTheMachineTheirThreadLivesOn() async {
+        _ = await listed()
+        mac.attachments["here:a-mac"] = DownloadedAttachment(id: "a-mac", mimeType: "application/json", data: Data("{\"on\":\"mac\"}".utf8))
+        server.attachments["there:a-srv"] = DownloadedAttachment(id: "a-srv", mimeType: "application/json", data: Data("{\"on\":\"server\"}".utf8))
+        mac.keptPictures["here:p-mac"] = Data("mac-img".utf8)
+        server.keptPictures["there:p-srv"] = Data("srv-img".utf8)
+
+        let macAtt = await both.attachment(threadID: "here", id: "a-mac", maxBytes: 1024)
+        let srvAtt = await both.attachment(threadID: "there", id: "a-srv", maxBytes: 1024)
+        XCTAssertEqual(macAtt?.data, Data("{\"on\":\"mac\"}".utf8))
+        XCTAssertEqual(srvAtt?.data, Data("{\"on\":\"server\"}".utf8))
+        XCTAssertEqual(mac.attachmentsRequested.map(\.id), ["a-mac"])
+        XCTAssertEqual(server.attachmentsRequested.map(\.id), ["a-srv"])
+
+        let macPic = await both.picture(threadID: "here", attachmentID: "p-mac")
+        let srvPic = await both.picture(threadID: "there", attachmentID: "p-srv")
+        XCTAssertEqual(macPic, Data("mac-img".utf8))
+        XCTAssertEqual(srvPic, Data("srv-img".utf8))
+        XCTAssertEqual(mac.picturesRequested.map(\.attachmentID), ["p-mac"])
+        XCTAssertEqual(server.picturesRequested.map(\.attachmentID), ["p-srv"])
+    }
 }

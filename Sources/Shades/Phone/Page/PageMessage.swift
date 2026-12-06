@@ -73,7 +73,7 @@ enum PageMessage {
         .file.web:active { background: var(--control); }
         .sent-files { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; width: 100%; max-width: 384px; }
         .sent-file { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: var(--corner-control);
-          background: color-mix(in srgb, var(--control) 40%, var(--page)); box-shadow: inset 0 0 0 1px var(--border); }
+          background: color-mix(in srgb, var(--control) 40%, var(--page)); box-shadow: inset 0 0 0 1px var(--border); cursor: pointer; }
         .sent-file-tile { flex: none; width: 40px; height: 40px; border-radius: var(--corner-tight); background: var(--raised);
           box-shadow: inset 0 0 0 1px var(--border); display: grid; place-items: center; color: var(--secondary);
           font-size: calc(11em / 17); font-weight: 600; letter-spacing: .02em; }
@@ -260,15 +260,28 @@ enum PageMessage {
             const pictures = el('div', 'pictures' + (item.files.filter((file) => file.picture).length > 1 ? ' several' : ''));
             item.files.forEach((file) => {
               if (file.picture) {
+                const wrap = el('button', 'picture-btn');
+                wrap.type = 'button';
+                wrap.setAttribute('aria-label', file.name);
                 const picture = el('img', 'picture');
                 picture.onload = settle;
                 picture.src = file.picture;
                 picture.alt = file.name;
-                pictures.append(picture);
+                wrap.append(picture);
+                wrap.onclick = () => previewImageFile(file);
+                pictures.append(wrap);
               } else if (file.web) {
                 const host = new URL(file.web).host;
                 const label = file.failed ? file.name + ' \u00b7 ' + words.couldntShow : words.pictureFrom(host);
                 pictures.append(button(label, () => ask(file.web, () => act({ act: 'picture', id: item.id, value: file.web })), 'file web'));
+              } else if (file.id && file.thread) {
+                const chip = el('button', 'file file-btn');
+                chip.type = 'button';
+                chip.append(el('span', null, '\ud83d\udcc4 ' + file.name));
+                const meta = formatFileBytes(file.size);
+                if (meta) chip.append(el('span', 'file-btn-meta', meta));
+                chip.onclick = () => previewAttachmentFile(file);
+                pictures.append(chip);
               } else {
                 pictures.append(el('div', 'file', '\ud83d\udcc4 ' + file.name));
               }
@@ -279,14 +292,18 @@ enum PageMessage {
             const list = el('div', 'sent-files');
             item.workspaceFiles.forEach((file) => {
               const card = el('div', 'sent-file');
-              const badge = file.kind === 'Markdown' ? 'MD' : file.kind === 'Text' ? 'TXT' : file.kind;
+              const badge = file.kind === 'Markdown' ? 'MD' : file.kind === 'Text' ? 'TXT' : file.kind.slice(0, 4).toUpperCase();
               card.append(el('div', 'sent-file-tile', badge));
               const info = el('div', 'sent-file-info');
               info.append(el('div', 'sent-file-name', file.name));
               const detail = [file.kind, file.folder].filter(Boolean).join(' \u00b7 ');
               info.append(el('div', 'sent-file-meta', detail));
               card.append(info);
-              const openBtn = button(words.openFile, (event) => openWorkspaceFile(file, event.currentTarget), 'sent-file-open');
+              card.onclick = () => previewWorkspaceFile(file);
+              const openBtn = button(words.openFile, (event) => {
+                event.stopPropagation();
+                previewWorkspaceFile(file);
+              }, 'sent-file-open');
               openBtn.setAttribute('aria-label', words.openFile + ' ' + file.name);
               card.append(openBtn);
               list.append(card);

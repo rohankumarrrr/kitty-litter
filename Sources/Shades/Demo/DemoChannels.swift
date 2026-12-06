@@ -255,6 +255,7 @@ enum DemoChannels {
     ]
 
     static let sentPicture = "demo-attachment-logo"
+    static let sentJSON = "demo-attachment-tokens"
     static let folderPicture = (thread: "demo-steve-yesterday", path: "screenshots/logo-480.png")
 
     static let alsoSent = "Keep the FAQ as it is for now."
@@ -306,7 +307,8 @@ enum DemoChannels {
                 minutes: 220,
                 ask: "Which pixel font should the headings use?",
                 reply: "I'd use **Silkscreen**. It stays readable at 12 points, and it has a bold cut. *Press Start 2P* is wider than the column.",
-                repliedMinutes: 200
+                repliedMinutes: 200,
+                files: [ExchangeFile(name: "theme-tokens.json", attachmentID: sentJSON, mimeType: "application/json", byteCount: 256)]
             ),
             exchange(
                 "fonts-2",
@@ -315,7 +317,7 @@ enum DemoChannels {
                 reply: """
                 Keep the system font there. Pixel fonts are hard to read in paragraphs.
 
-                Saved the full specimen in [font-spec.pdf](outputs/font-spec.pdf) and the metrics table in `outputs/metrics.csv`.
+                Saved the full specimen in [font-spec.pdf](outputs/font-spec.pdf), the metrics table in `outputs/metrics.csv`, and the rationale in `outputs/notes.md`.
                 """,
                 repliedMinutes: 196
             ),

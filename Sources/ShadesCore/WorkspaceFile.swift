@@ -5,15 +5,41 @@ public enum WorkspaceFileKind: String, Codable, Sendable, Hashable, CaseIterable
     case markdown
     case text
     case csv
+    case tsv
     case json
+    case yaml
+    case toml
+    case xml
+    case html
+    case css
+    case javascript
+    case typescript
+    case python
+    case swift
+    case shell
+    case sql
+    case log
 
     public init?(fileExtension: String) {
         switch fileExtension.lowercased() {
         case "pdf": self = .pdf
-        case "md": self = .markdown
+        case "md", "markdown": self = .markdown
         case "txt": self = .text
         case "csv": self = .csv
+        case "tsv": self = .tsv
         case "json": self = .json
+        case "yaml", "yml": self = .yaml
+        case "toml": self = .toml
+        case "xml": self = .xml
+        case "html": self = .html
+        case "css": self = .css
+        case "js", "jsx": self = .javascript
+        case "ts", "tsx": self = .typescript
+        case "py": self = .python
+        case "swift": self = .swift
+        case "sh": self = .shell
+        case "sql": self = .sql
+        case "log": self = .log
         default: return nil
         }
     }
@@ -24,7 +50,20 @@ public enum WorkspaceFileKind: String, Codable, Sendable, Hashable, CaseIterable
         case .markdown: "md"
         case .text: "txt"
         case .csv: "csv"
+        case .tsv: "tsv"
         case .json: "json"
+        case .yaml: "yaml"
+        case .toml: "toml"
+        case .xml: "xml"
+        case .html: "html"
+        case .css: "css"
+        case .javascript: "js"
+        case .typescript: "ts"
+        case .python: "py"
+        case .swift: "swift"
+        case .shell: "sh"
+        case .sql: "sql"
+        case .log: "log"
         }
     }
 
@@ -34,7 +73,20 @@ public enum WorkspaceFileKind: String, Codable, Sendable, Hashable, CaseIterable
         case .markdown: "Markdown"
         case .text: "Text"
         case .csv: "CSV"
+        case .tsv: "TSV"
         case .json: "JSON"
+        case .yaml: "YAML"
+        case .toml: "TOML"
+        case .xml: "XML"
+        case .html: "HTML"
+        case .css: "CSS"
+        case .javascript: "JavaScript"
+        case .typescript: "TypeScript"
+        case .python: "Python"
+        case .swift: "Swift"
+        case .shell: "Shell"
+        case .sql: "SQL"
+        case .log: "Log"
         }
     }
 
@@ -42,9 +94,11 @@ public enum WorkspaceFileKind: String, Codable, Sendable, Hashable, CaseIterable
         switch self {
         case .pdf: "application/pdf"
         case .markdown: "text/markdown"
-        case .text: "text/plain"
         case .csv: "text/csv"
+        case .tsv: "text/tab-separated-values"
         case .json: "application/json"
+        case .text, .yaml, .toml, .xml, .html, .css, .javascript, .typescript, .python, .swift, .shell, .sql, .log:
+            "text/plain"
         }
     }
 
@@ -56,9 +110,11 @@ public enum WorkspaceFileKind: String, Codable, Sendable, Hashable, CaseIterable
         switch self {
         case .pdf: "doc.richtext"
         case .markdown: "doc.text"
-        case .text: "doc.plaintext"
-        case .csv: "tablecells"
+        case .text, .log: "doc.plaintext"
+        case .csv, .tsv: "tablecells"
         case .json: "curlybraces"
+        case .yaml, .toml, .xml, .html, .css, .javascript, .typescript, .python, .swift, .shell, .sql:
+            "chevron.left.forwardslash.chevron.right"
         }
     }
 
@@ -68,6 +124,27 @@ public enum WorkspaceFileKind: String, Codable, Sendable, Hashable, CaseIterable
 
     public var usesAssetURL: Bool {
         self == .pdf
+    }
+
+    public var opensInTextEditorOnly: Bool {
+        switch self {
+        case .html, .xml, .javascript, .typescript, .python, .shell:
+            return true
+        case .pdf, .markdown, .text, .csv, .tsv, .json, .yaml, .toml, .css, .swift, .sql, .log:
+            return false
+        }
+    }
+
+    public var previewKind: FilePreviewKind {
+        switch self {
+        case .pdf: .pdf
+        case .markdown: .markdown
+        case .json: .json
+        case .csv: .csv
+        case .tsv: .tsv
+        case .text, .log: .text
+        case .yaml, .toml, .xml, .html, .css, .javascript, .typescript, .python, .swift, .shell, .sql: .code
+        }
     }
 }
 
@@ -153,12 +230,19 @@ public enum WorkspaceFile {
     }
 
     public static func safeAttachmentName(_ name: String, kind: WorkspaceFileKind) -> String {
-        let ext = kind.fileExtension
+        let ext: String
         let stripped: String
         if let dot = name.lastIndex(of: "."), dot > name.startIndex {
-            let suffix = String(name[name.index(after: dot)...])
-            stripped = WorkspaceFileKind(fileExtension: suffix) == kind ? String(name[..<dot]) : name
+            let suffix = String(name[name.index(after: dot)...]).lowercased()
+            if WorkspaceFileKind(fileExtension: suffix) == kind {
+                ext = suffix
+                stripped = String(name[..<dot])
+            } else {
+                ext = kind.fileExtension
+                stripped = name
+            }
         } else {
+            ext = kind.fileExtension
             stripped = name
         }
         let filtered = stripped.unicodeScalars.map { scalar -> Character in

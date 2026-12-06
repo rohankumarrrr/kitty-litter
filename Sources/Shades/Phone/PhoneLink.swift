@@ -1,4 +1,5 @@
 import AppKit
+import PDFKit
 import ShadesContext
 import ShadesCore
 
@@ -42,6 +43,7 @@ final class PhoneLink {
     var takesFiles: (MessageTarget) -> Bool = { $0.takesFiles }
     var usageLine: () -> String? = { nil }
     var fetchWorkspaceFile: (String, String) async -> WorkspaceFileData? = { _, _ in nil }
+    var fetchAttachment: (String, String, Int) async -> DownloadedAttachment? = { _, _, _ in nil }
     var transcribeVoice: (Data, String?) async -> VoiceResult = { _, _ in .unavailable }
     var voiceTimeout: TimeInterval = 30
     var refreshEvery: TimeInterval = 60
@@ -185,13 +187,17 @@ final class PhoneLink {
             return door.admits(request) ? transcribe(request) : .status(401)
         case ("POST", "/workspace-file"):
             return door.admits(request) ? workspaceFile(request) : .status(401)
+        case ("POST", "/attachment"):
+            return door.admits(request) ? attachment(request) : .status(401)
+        case ("POST", "/file-preview"):
+            return door.admits(request) ? filePreview(request) : .status(401)
         case ("POST", "/search"):
             return door.admits(request) ? search(request) : .status(401)
         case ("GET", "/push"):
             return door.admits(request) ? .json(["key": pushes.publicKey]) : .status(401)
         case ("POST", "/push"):
             return door.admits(request) ? subscribe(request) : .status(401)
-        case (_, "/"), (_, "/hello"), (_, "/pair"), (_, "/events"), (_, "/act"), (_, "/file"), (_, "/voice"), (_, "/workspace-file"), (_, "/push"), (_, "/search"):
+        case (_, "/"), (_, "/hello"), (_, "/pair"), (_, "/events"), (_, "/act"), (_, "/file"), (_, "/voice"), (_, "/workspace-file"), (_, "/attachment"), (_, "/file-preview"), (_, "/push"), (_, "/search"):
             return .status(405)
         default:
             return .status(404)
@@ -395,6 +401,239 @@ final class PhoneLink {
             else { return .status(404) }
             return .download(status: 200, type: ref.kind.contentType, body: fetched.data, filename: ref.name, kind: ref.kind)
         }
+    }
+
+    private struct AttachmentRequest: Decodable {
+        var thread: String
+        var id: String
+    }
+
+    private func attachment(_ request: PhoneServer.Request) -> PhoneServer.Response {
+        guard Self.isFromPage(request),
+              let ask = try? JSONDecoder().decode(AttachmentRequest.self, from: request.body),
+              !ask.thread.isEmpty,
+              !ask.id.isEmpty
+        else { return .status(400) }
+        guard let book else { return .status(503) }
+        guard PhoneWorkspaceFiles.mayShow(threadID: ask.thread, in: book) else { return .status(403) }
+        guard let file = PhoneAttachments.allowedFile(threadID: ask.thread, attachmentID: ask.id, in: book) else { return .status(404) }
+        let fetch = fetchAttachment
+        let threadID = ask.thread
+        let attachmentID = ask.id
+        return .async {
+            guard let downloaded = await fetch(threadID, attachmentID, AgentAttachment.maxFileBytes),
+                  !downloaded.data.isEmpty
+            else { return .status(404) }
+            let mime = downloaded.mimeType ?? file.mimeType
+            let kind = FilePreviewKind.classify(name: file.name, mimeType: mime)
+            let safeName = FilePreviewFormat.safeDownloadName(file.name)
+            let safeType = FilePreviewFormat.safeDownloadContentType(for: file.name, mimeType: mime, kind: kind)
+            return .download(status: 200, type: safeType, body: downloaded.data, safeFilename: safeName)
+        }
+    }
+
+    private struct FilePreviewRequestBody: Decodable {
+        var source: String
+        var thread: String
+        var path: String?
+        var id: String?
+        var page: Int?
+    }
+
+    private struct FilePreviewResponseBody: Encodable {
+        var name: String
+        var kind: String
+        var label: String
+        var mime: String
+        var size: Int
+        var folder: String?
+        var text: String?
+        var truncated: Bool?
+        var markup: [Markup.Block]?
+        var image: String?
+        var pages: [String]?
+        var pageStart: Int?
+        var pageCount: Int?
+    }
+
+    nonisolated private static let pdfPageBatch = 8
+
+    private func filePreview(_ request: PhoneServer.Request) -> PhoneServer.Response {
+        guard Self.isFromPage(request),
+              let ask = try? JSONDecoder().decode(FilePreviewRequestBody.self, from: request.body),
+              !ask.thread.isEmpty
+        else { return .status(400) }
+        guard let book else { return .status(503) }
+        guard PhoneWorkspaceFiles.mayShow(threadID: ask.thread, in: book) else { return .status(403) }
+
+        let pageStart = max(ask.page ?? 0, 0)
+        switch ask.source {
+        case "workspace":
+            guard let path = ask.path, WorkspaceFile.validate(path) != nil else { return .status(400) }
+            guard let ref = PhoneWorkspaceFiles.allowedRef(threadID: ask.thread, path: path, in: book) else { return .status(404) }
+            let fetch = fetchWorkspaceFile
+            let threadID = ask.thread
+            let pulls = book.pulls
+            return .async {
+                guard let fetched = await fetch(threadID, ref.path),
+                      WorkspaceFile.isValidContent(fetched.data, for: ref.kind)
+                else { return .status(404) }
+                let body = await Task.detached {
+                    Self.buildPreview(
+                        name: WorkspaceFile.safeAttachmentName(ref.name, kind: ref.kind),
+                        data: fetched.data,
+                        mimeType: ref.kind.mediaType,
+                        folder: ref.folder,
+                        explicitKind: ref.kind.previewKind,
+                        explicitLabel: ref.kind.label,
+                        pulls: pulls,
+                        pageStart: pageStart
+                    )
+                }.value
+                return .json(body)
+            }
+        case "attachment":
+            guard let id = ask.id, !id.isEmpty else { return .status(400) }
+            guard let file = PhoneAttachments.allowedFile(threadID: ask.thread, attachmentID: id, in: book) else { return .status(404) }
+            let fetch = fetchAttachment
+            let threadID = ask.thread
+            let pulls = book.pulls
+            let classified = FilePreviewKind.classify(name: file.name, mimeType: file.mimeType)
+            return .async {
+                guard let downloaded = await fetch(threadID, id, classified.maxPreviewBytes),
+                      !downloaded.data.isEmpty
+                else { return .status(404) }
+                let mime = downloaded.mimeType ?? file.mimeType
+                let body = await Task.detached {
+                    Self.buildPreview(
+                        name: FilePreviewFormat.safeDownloadName(file.name),
+                        data: downloaded.data,
+                        mimeType: mime,
+                        folder: nil,
+                        explicitKind: nil,
+                        explicitLabel: nil,
+                        pulls: pulls,
+                        pageStart: pageStart
+                    )
+                }.value
+                return .json(body)
+            }
+        default:
+            return .status(400)
+        }
+    }
+
+    private nonisolated static func buildPreview(
+        name: String,
+        data: Data,
+        mimeType: String?,
+        folder: String?,
+        explicitKind: FilePreviewKind?,
+        explicitLabel: String?,
+        pulls: [String: String],
+        pageStart: Int
+    ) -> FilePreviewResponseBody {
+        let detected = explicitKind ?? FilePreviewKind.classify(name: name, mimeType: mimeType)
+        let label = explicitLabel ?? FilePreviewKind.displayLabel(for: name, mimeType: mimeType)
+        let safeMime = FilePreviewFormat.safeDownloadContentType(for: name, mimeType: mimeType, kind: detected)
+
+        switch detected {
+        case .pdf:
+            if data.count <= detected.maxPreviewBytes,
+               let rendered = renderPDFPages(data: data, start: pageStart, maxPages: pdfPageBatch) {
+                return FilePreviewResponseBody(
+                    name: name,
+                    kind: FilePreviewKind.pdf.rawValue,
+                    label: label,
+                    mime: safeMime,
+                    size: data.count,
+                    folder: folder,
+                    pages: rendered.pages,
+                    pageStart: rendered.pageStart,
+                    pageCount: rendered.pageCount
+                )
+            }
+            return FilePreviewResponseBody(name: name, kind: FilePreviewKind.binary.rawValue, label: label, mime: safeMime, size: data.count, folder: folder)
+        case .image:
+            let encoded: String?
+            if data.count <= detected.maxPreviewBytes,
+               let thumb = Drop.thumbnail(of: data, side: 1400) {
+                encoded = "data:image/jpeg;base64,\(thumb.base64EncodedString())"
+            } else {
+                encoded = nil
+            }
+            return FilePreviewResponseBody(
+                name: name,
+                kind: encoded != nil ? FilePreviewKind.image.rawValue : FilePreviewKind.binary.rawValue,
+                label: label,
+                mime: safeMime,
+                size: data.count,
+                folder: folder,
+                image: encoded
+            )
+        case .markdown, .json, .csv, .tsv, .code, .text:
+            guard data.count <= detected.maxPreviewBytes,
+                  let decoded = FilePreviewFormat.decodeText(data)
+            else {
+                return FilePreviewResponseBody(name: name, kind: FilePreviewKind.binary.rawValue, label: label, mime: safeMime, size: data.count, folder: folder)
+            }
+            let blocks = detected == .markdown ? Markup(decoded.text, pulls: pulls).blocks : nil
+            return FilePreviewResponseBody(
+                name: name,
+                kind: detected.rawValue,
+                label: label,
+                mime: safeMime,
+                size: data.count,
+                folder: folder,
+                text: decoded.text,
+                truncated: decoded.truncated ? true : nil,
+                markup: blocks
+            )
+        case .binary:
+            return FilePreviewResponseBody(name: name, kind: FilePreviewKind.binary.rawValue, label: label, mime: safeMime, size: data.count, folder: folder)
+        }
+    }
+
+    private nonisolated static let pdfMaxWidth: CGFloat = 1080
+    private nonisolated static let pdfMaxHeight: CGFloat = 1600
+    private nonisolated static let pdfBatchMaxBytes = 4 * 1024 * 1024
+
+    private nonisolated static func renderPDFPages(data: Data, start: Int, maxPages: Int) -> (pages: [String], pageStart: Int, pageCount: Int)? {
+        guard let document = PDFDocument(data: data), document.pageCount > 0 else { return nil }
+        let total = document.pageCount
+        let from = min(max(start, 0), total)
+        let end = min(from + maxPages, total)
+        var pages: [String] = []
+        pages.reserveCapacity(max(end - from, 0))
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        var accumulatedBytes = 0
+        for index in from..<end {
+            let encoded: String? = autoreleasepool {
+                guard let page = document.page(at: index) else { return nil }
+                let box = page.bounds(for: .mediaBox)
+                guard box.width.isFinite, box.height.isFinite, box.width > 0, box.height > 0 else { return nil }
+                let scale = min(pdfMaxWidth / box.width, pdfMaxHeight / box.height, 2.0)
+                guard scale.isFinite, scale > 0 else { return nil }
+                let width = min(max(1, Int((box.width * scale).rounded())), Int(pdfMaxWidth))
+                let height = min(max(1, Int((box.height * scale).rounded())), Int(pdfMaxHeight))
+                guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: colorSpace, bitmapInfo: bitmapInfo) else { return nil }
+                context.setFillColor(gray: 1, alpha: 1)
+                context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+                context.scaleBy(x: scale, y: scale)
+                context.translateBy(x: -box.origin.x, y: -box.origin.y)
+                page.draw(with: .mediaBox, to: context)
+                guard let image = context.makeImage(),
+                      let jpeg = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.82])
+                else { return nil }
+                return "data:image/jpeg;base64,\(jpeg.base64EncodedString())"
+            }
+            guard let encoded else { continue }
+            if !pages.isEmpty, accumulatedBytes + encoded.utf8.count > pdfBatchMaxBytes { break }
+            accumulatedBytes += encoded.utf8.count
+            pages.append(encoded)
+        }
+        return (pages, from, total)
     }
 
     private struct Spoken: Encodable {
