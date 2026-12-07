@@ -205,6 +205,168 @@ final class ScreenBoundaryTests: XCTestCase {
         XCTAssertFalse(serverSide.sent.contains { Self.carriesScreen($0.prompt) }, "a seesScreen:false kitten thread on the server still never receives attached files")
     }
 
+    func testAKittenWithSeesAppWindowGetsOnlyTheAppWindowAndNeverOtherAppsOrRefusingKittens() async throws {
+        let hookRegex = try NSRegularExpression(pattern: #"^[ \t]*<\s*screen\b|^Screenshot file:"#, options: [.caseInsensitive, .anchorsMatchLines])
+        let appWindowBytes = Data("app-window-only-jpeg".utf8)
+        var screenWithAppWindow = Self.screen
+        screenWithAppWindow.isViewingAppWindow = true
+        screenWithAppWindow.appWindowJPEG = appWindowBytes
+
+        let askRoutes: Set<Give> = [.askKitten, .lockdownAsk, .lockdownAskAgain]
+        var clawdeGotAppWindow = 0
+        var steveInClawdesFolderGotAppWindow = 0
+        var steveInOwnFolderGotScreenOnly = 0
+
+        for frontierMode in [RuntimeMode.autoAcceptEdits, .fullAccess] {
+            for steveProject in [nil, "/k/clawde", "/k/pepper"] {
+                for route in askRoutes {
+                    for target in ["Clawde", "Pepper", "Steve Pawsniak"] {
+                        let clawde = Kitten(name: "Clawde", role: "The system", covers: "Shades itself", folder: "/k/clawde", project: "/code/shades", seesScreen: false, runsOn: .server, seesAppWindow: true)
+                        let pepper = Kitten(name: "Pepper", role: "Finance", covers: "Their money", folder: "/k/pepper", seesScreen: false)
+                        let steve = Kitten(name: "Steve Pawsniak", role: "Professional", covers: "their career", folder: "/k/steve", project: steveProject, seesScreen: true)
+                        let server = FakeServerBackend()
+                        let world = World(kittens: [clawde, pepper, steve], frontierMode: frontierMode, server: server, sendsScreen: true)
+                        world.context.snapshotValue = screenWithAppWindow
+                        await world.run(route, to: target)
+                        let scene = "\(route) to \(target), Steve in \(steve.project), frontier \(frontierMode)"
+
+                        for prompt in server.started {
+                            XCTAssertNotEqual(prompt.projectID, "server:\(clawde.folder)", "\(scene): seesAppWindow kitten still never starts on the server")
+                            XCTAssertNotEqual(prompt.projectID, "server:\(clawde.project)", "\(scene): seesAppWindow kitten still never starts on the server")
+                            XCTAssertFalse(prompt.attachments.contains { $0.data == appWindowBytes }, "\(scene): app window screenshot never goes to server")
+                        }
+
+                        for send in world.sends where send.place != .router {
+                            let isPepper = send.place == .project(pepper.folder) || send.title.hasPrefix("Pepper:")
+                            let isClawde = send.place == .project(clawde.folder) || send.place == .project(clawde.project) || send.title.hasPrefix("Clawde:")
+                            let hasAppAttachment = send.prompt.attachments.contains { $0.name == ScreenSnapshot.appWindowAttachmentName && $0.data == appWindowBytes }
+
+                            if isPepper {
+                                XCTAssertFalse(Self.carriesScreen(send.prompt), "\(scene): Pepper refuses screen")
+                                XCTAssertFalse(hasAppAttachment, "\(scene): Pepper refuses app window")
+                                continue
+                            }
+
+                            if isClawde {
+                                XCTAssertFalse(Self.carriesScreen(send.prompt), "\(scene): other-app screen leaked to Clawde")
+                                XCTAssertFalse(send.prompt.text.lowercased().contains("<screen"), "\(scene): emitted <screen>")
+                                XCTAssertFalse(send.prompt.text.contains("Screenshot file:"), "\(scene): emitted Screenshot file:")
+                                XCTAssertFalse(send.prompt.text.contains(FakeContext.savedPath), "\(scene): saved to captures/")
+                                XCTAssertEqual(hookRegex.numberOfMatches(in: send.prompt.text, range: NSRange(send.prompt.text.startIndex..., in: send.prompt.text)), 0)
+                                if send.starts {
+                                    XCTAssertTrue(send.prompt.text.contains("<attached>\n"), "\(scene): expected <attached> block")
+                                    XCTAssertFalse(send.prompt.text.contains("Their screen was left out on purpose."), "\(scene): should not say left out when app window attached")
+                                    XCTAssertEqual(send.prompt.attachments, [AgentAttachment(name: ScreenSnapshot.appWindowAttachmentName, mimeType: "image/jpeg", data: appWindowBytes)], scene)
+                                    if target == "Clawde" { clawdeGotAppWindow += 1 }
+                                    if target == "Steve Pawsniak", steveProject == "/k/clawde" { steveInClawdesFolderGotAppWindow += 1 }
+                                } else {
+                                    XCTAssertTrue(send.prompt.attachments.isEmpty, "\(scene): unverified follow-up thread must not receive app window")
+                                }
+                            } else {
+                                XCTAssertFalse(hasAppAttachment, "\(scene): general kitten must not receive app window capture")
+                                if target == "Steve Pawsniak", steveProject == nil, Self.carriesScreen(send.prompt) {
+                                    steveInOwnFolderGotScreenOnly += 1
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan(clawdeGotAppWindow, 0)
+        XCTAssertGreaterThan(steveInClawdesFolderGotAppWindow, 0)
+        XCTAssertGreaterThan(steveInOwnFolderGotScreenOnly, 0)
+
+        let clawde = Kitten(name: "Clawde", role: "The system", covers: "Shades itself", folder: "/k/clawde", seesScreen: false, seesAppWindow: true)
+        let pepper = Kitten(name: "Pepper", role: "Finance", covers: "Their money", folder: "/k/pepper", seesScreen: false)
+
+        for words in ["Pepper: fix this", " Pepper: fix this", "\nPepper: fix this"] {
+            let titleWorld = World(kittens: [clawde, pepper])
+            titleWorld.controller.give(words, to: clawde, snapshot: screenWithAppWindow)
+            await titleWorld.settle()
+            for send in titleWorld.sends {
+                XCTAssertTrue(send.prompt.attachments.isEmpty, "words=\(words.debugDescription) titled for Pepper must refuse app window")
+                XCTAssertTrue(send.prompt.text.contains("Their screen was left out on purpose."))
+            }
+        }
+
+        let noWindowWorld = World(kittens: [clawde])
+        noWindowWorld.context.snapshotValue = Self.screen
+        await noWindowWorld.ask("fix this", routerSays: "KITTEN: 1")
+        let toClawde = noWindowWorld.sends.filter { $0.place == .project(clawde.folder) }
+        XCTAssertEqual(toClawde.count, 1)
+        XCTAssertTrue(toClawde[0].prompt.attachments.isEmpty)
+        XCTAssertTrue(toClawde[0].prompt.text.contains("Their screen was left out on purpose."))
+    }
+
+    func testExistingThreadsWithSeesAppWindowFollowLineageAndRefuseOtherAppsAndRefusingKittens() async throws {
+        let hookRegex = try NSRegularExpression(pattern: #"^[ \t]*<\s*screen\b|^Screenshot file:"#, options: [.caseInsensitive, .anchorsMatchLines])
+        let appWindowBytes = Data("app-window-only-jpeg".utf8)
+        var screenWithAppWindow = Self.screen
+        screenWithAppWindow.isViewingAppWindow = true
+        screenWithAppWindow.appWindowJPEG = appWindowBytes
+
+        let clawde = Kitten(name: "Clawde", role: "The system", covers: "Shades itself", folder: "/k/clawde", project: "/code/shades", seesScreen: false, seesAppWindow: true)
+        let pepper = Kitten(name: "Pepper", role: "Finance", covers: "Their money", folder: "/k/pepper", seesScreen: false)
+        var clawdeThreadGotAppWindow = 0
+
+        let cases: [(name: String, kittens: [Kitten], folder: String?, title: String, mode: RuntimeMode?, origins: [String: ThreadOrigin], allowsAppWindow: Bool)] = [
+            ("Clawde thread started by you in auto", [clawde, pepper], clawde.folder, "Fix UI", .auto, ["w": ThreadOrigin(title: "Fix UI", projectPath: clawde.folder, startedBy: .person)], true),
+            ("Clawde thread started by you in full access", [clawde, pepper], clawde.folder, "Fix UI", .fullAccess, ["w": ThreadOrigin(title: "Fix UI", projectPath: clawde.folder, startedBy: .person)], true),
+            ("Clawde project thread started by Clawde", [clawde, pepper], clawde.project, "Fix UI", .auto, [
+                "w": ThreadOrigin(title: "Fix UI", projectPath: clawde.project, startedBy: .thread("c")),
+                "c": ThreadOrigin(title: "Parent", projectPath: clawde.folder, startedBy: .person),
+            ], true),
+            ("Clawde thread with unknown mode", [clawde, pepper], clawde.folder, "Fix UI", nil, ["w": ThreadOrigin(title: "Fix UI", projectPath: clawde.folder, startedBy: .person)], false),
+            ("Pepper thread", [clawde, pepper], pepper.folder, "Budget", .auto, ["w": ThreadOrigin(title: "Budget", projectPath: pepper.folder, startedBy: .person)], false),
+            ("Clawde thread started by Pepper", [clawde, pepper], clawde.folder, "Fix UI", .auto, [
+                "w": ThreadOrigin(title: "Fix UI", projectPath: clawde.folder, startedBy: .thread("p")),
+                "p": ThreadOrigin(title: "Budget", projectPath: pepper.folder, startedBy: .person),
+            ], false),
+            ("Clawde thread titled for Pepper", [clawde, pepper], clawde.folder, "Pepper: Budget", .auto, ["w": ThreadOrigin(title: "Pepper: Budget", projectPath: clawde.folder, startedBy: .person)], false),
+            ("Clawde thread with unknown starter while Pepper exists", [clawde, pepper], clawde.folder, "Fix UI", .auto, ["w": ThreadOrigin(title: "Fix UI", projectPath: clawde.folder, startedBy: .unknown)], false),
+            ("Clawde thread with unknown starter without Pepper", [clawde], clawde.folder, "Fix UI", .auto, ["w": ThreadOrigin(title: "Fix UI", projectPath: clawde.folder, startedBy: .unknown)], false),
+            ("Unrelated thread with unknown starter without Pepper", [clawde], "/code/other", "Other", .auto, ["w": ThreadOrigin(title: "Other", projectPath: "/code/other", startedBy: .unknown)], false),
+        ]
+
+        for test in cases {
+            for route in [Pass.askThread, .lockdownThread] {
+                let world = World(kittens: test.kittens)
+                world.context.snapshotValue = screenWithAppWindow
+                world.backend.origins = test.origins
+                world.add(AgentThread(id: "w", title: test.title, projectTitle: nil, status: .completed, model: "m", updatedAt: world.clock, runtimeMode: test.mode, projectPath: test.folder))
+                await world.run(route)
+                let toThread = world.sends.filter { $0.place == .thread("w") }
+                XCTAssertEqual(toThread.count, 1, "\(test.name) / \(route)")
+                for send in toThread {
+                    XCTAssertFalse(Self.carriesScreen(send.prompt), "\(test.name) / \(route): other-app screen leaked")
+                    let hasAppAttachment = send.prompt.attachments.contains { $0.name == ScreenSnapshot.appWindowAttachmentName && $0.data == appWindowBytes }
+                    if test.allowsAppWindow {
+                        XCTAssertTrue(hasAppAttachment, "\(test.name) / \(route): expected app window attachment")
+                        XCTAssertEqual(send.prompt.attachments.count, 1)
+                        XCTAssertTrue(send.prompt.text.contains("<attached>\n"))
+                        XCTAssertFalse(send.prompt.text.lowercased().contains("<screen"))
+                        XCTAssertFalse(send.prompt.text.contains("Screenshot file:"))
+                        XCTAssertFalse(send.prompt.text.contains(FakeContext.savedPath))
+                        XCTAssertEqual(hookRegex.numberOfMatches(in: send.prompt.text, range: NSRange(send.prompt.text.startIndex..., in: send.prompt.text)), 0)
+                        clawdeThreadGotAppWindow += 1
+                    } else {
+                        XCTAssertFalse(hasAppAttachment, "\(test.name) / \(route): app window must be refused")
+                        XCTAssertTrue(send.prompt.attachments.isEmpty)
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan(clawdeThreadGotAppWindow, 0)
+
+        let serverSide = FakeBackend()
+        let serverWorld = World(kittens: [clawde, pepper], serverSide: serverSide, sendsScreen: true)
+        serverWorld.context.snapshotValue = screenWithAppWindow
+        await serverWorld.addOnTheServer(mode: .fullAccess, in: clawde.folder)
+        await serverWorld.run(.askThread)
+        XCTAssertFalse(serverSide.sent.contains { $0.prompt.attachments.contains { $0.data == appWindowBytes } }, "server thread of seesAppWindow kitten still never receives app window")
+    }
+
     private static func carriesScreen(_ prompt: ServerPrompt) -> Bool {
         carriesScreen(AgentPrompt(text: prompt.text, attachments: prompt.attachments, model: prompt.model, runtimeMode: prompt.runtimeMode))
     }

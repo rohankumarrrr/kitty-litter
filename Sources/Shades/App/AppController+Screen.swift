@@ -3,11 +3,17 @@ import ShadesCore
 
 extension AppController {
     func startLook(_ options: CaptureOptions) -> Task<Capture, Never> {
+        var resolved = options
+        if resolved.includeScreenshot, resolved.appWindowID == nil {
+            resolved.appWindowID = stage.visibleChannelsWindowID
+            resolved.isViewingAppWindow = resolved.appWindowID != nil && stage.isViewingChannelsWindow
+        }
+        let chosen = resolved
         let context = self.context
         return Task {
             let result = await firstOf(seconds: Self.captureTimeout) { () -> Capture in
                 do {
-                    return Capture(snapshot: try await context.snapshot(options), error: nil)
+                    return Capture(snapshot: try await context.snapshot(chosen), error: nil)
                 } catch {
                     return Capture(snapshot: nil, error: error)
                 }

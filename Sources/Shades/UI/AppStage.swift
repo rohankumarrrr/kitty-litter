@@ -372,6 +372,11 @@ final class AppStage: CatStage {
 
     var isChannelsOpen: Bool { _channels?.isOpen == true }
     var isChannelsInFront: Bool { _channels?.isInFront == true }
+    var visibleChannelsWindowID: CGWindowID? { _channels?.visibleWindowID }
+    var isViewingChannelsWindow: Bool {
+        guard let channels = _channels, channels.visibleWindowID != nil else { return false }
+        return isFrontmost && (channels.window.isMainWindow || channels.window.isKeyWindow || channels.isInFront)
+    }
     var isChannelsSeen: Bool {
         guard let channels = _channels else { return false }
         return NeverInFront.isKept ? channels.isOpen : (isFrontmost && channels.window.isKeyWindow && channels.isInFront)

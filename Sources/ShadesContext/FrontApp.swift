@@ -64,6 +64,14 @@ public enum FrontWindow {
         NSRunningApplication(processIdentifier: pid).map { $0.activationPolicy != .prohibited } ?? false
     }
 
+    public static func isOnScreen(_ id: Int) -> Bool {
+        isOnScreen(id, among: windows())
+    }
+
+    static func isOnScreen(_ id: Int, among windows: [[String: Any]]) -> Bool {
+        windows.contains { ($0[kCGWindowNumber as String] as? Int) == id && isNormal($0) }
+    }
+
     public static func isOnTop(_ id: Int) -> Bool {
         let options: CGWindowListOption = [.optionOnScreenAboveWindow, .optionIncludingWindow]
         let above = CGWindowListCopyWindowInfo(options, CGWindowID(id)) as? [[String: Any]] ?? []

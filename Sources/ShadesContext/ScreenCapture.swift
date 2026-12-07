@@ -7,17 +7,20 @@ public enum ScreenCapture {
         public var frontmostPID: pid_t?
         public var hiddenBundleIDs: [String]
         public var onlyWindows: [CGWindowID]?
+        public var singleOwnWindow: CGWindowID?
 
         public init(
             focusRegion: CGRect? = nil,
             frontmostPID: pid_t? = nil,
             hiddenBundleIDs: [String] = [],
-            onlyWindows: [CGWindowID]? = nil
+            onlyWindows: [CGWindowID]? = nil,
+            singleOwnWindow: CGWindowID? = nil
         ) {
             self.focusRegion = focusRegion
             self.frontmostPID = frontmostPID
             self.hiddenBundleIDs = hiddenBundleIDs
             self.onlyWindows = onlyWindows
+            self.singleOwnWindow = singleOwnWindow
         }
     }
 
@@ -32,12 +35,16 @@ public enum ScreenCapture {
     }
 
     public enum Failure: Error {
-        case noDisplay, encodingFailed
+        case noDisplay, noWindow, encodingFailed
     }
 
     public static func capture(_ request: Request) async throws -> Result {
         let clock = ContinuousClock()
         let started = clock.now
+
+        if let windowID = request.singleOwnWindow {
+            return try await captureSingleOwnWindow(windowID, focusRegion: request.focusRegion, started: started, clock: clock)
+        }
 
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         let displays = content.displays
@@ -101,6 +108,67 @@ public enum ScreenCapture {
             shouldHide(pid: $0.processID, bundleID: $0.bundleIdentifier, me: me, hidden: request.hiddenBundleIDs)
         }
         return SCContentFilter(display: display, excludingApplications: hidden, exceptingWindows: [])
+    }
+
+    private static func captureSingleOwnWindow(
+        _ windowID: CGWindowID,
+        focusRegion: CGRect?,
+        started: ContinuousClock.Instant,
+        clock: ContinuousClock
+    ) async throws -> Result {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let me = ProcessInfo.processInfo.processIdentifier
+        guard let window = content.windows.first(where: {
+            isCapturableOwnWindow(
+                id: $0.windowID,
+                ownerPID: $0.owningApplication?.processID,
+                layer: $0.windowLayer,
+                target: windowID,
+                me: me
+            )
+        }) else { throw Failure.noWindow }
+
+        let primaryHeight = CGDisplayBounds(CGMainDisplayID()).height
+        let focus = focusRegion.map { ScreenGeometry.flipped($0, primaryHeight: primaryHeight) }
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+        let configuration = SCStreamConfiguration()
+        let scale = filter.pointPixelScale > 0 ? CGFloat(filter.pointPixelScale) : 1
+        let size = ScreenGeometry.cappedPixelSize(
+            points: window.frame.size,
+            scale: scale,
+            longSide: ScreenshotImage.longSide
+        )
+        configuration.width = max(1, Int(size.width))
+        configuration.height = max(1, Int(size.height))
+        configuration.showsCursor = false
+        configuration.ignoreShadowsSingleWindow = true
+        let listed = clock.now
+
+        var image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+        let grabbed = clock.now
+
+        var region: CGRect?
+        if let focus {
+            let imageSize = CGSize(width: image.width, height: image.height)
+            region = ScreenGeometry.pixelRect(of: focus, onDisplay: window.frame, imageSize: imageSize)
+            if let region, let marked = ScreenshotImage.marked(image, region: region) { image = marked }
+        }
+        guard let jpeg = ScreenshotImage.jpeg(image) else { throw Failure.encodingFailed }
+        let encoded = clock.now
+
+        return Result(
+            jpeg: jpeg,
+            pixelSize: CGSize(width: image.width, height: image.height),
+            focusRegion: region,
+            area: ScreenGeometry.flipped(window.frame, primaryHeight: primaryHeight),
+            listSeconds: seconds(listed - started),
+            grabSeconds: seconds(grabbed - listed),
+            encodeSeconds: seconds(encoded - grabbed)
+        )
+    }
+
+    static func isCapturableOwnWindow(id: CGWindowID, ownerPID: pid_t?, layer: Int, target: CGWindowID, me: pid_t) -> Bool {
+        id == target && ownerPID == me && layer == 0
     }
 
     static func shouldHide(pid: pid_t, bundleID: String, me: pid_t, hidden: [String]) -> Bool {

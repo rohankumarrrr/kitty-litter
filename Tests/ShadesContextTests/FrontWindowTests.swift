@@ -38,4 +38,14 @@ final class FrontWindowTests: XCTestCase {
     func testAWindowTheListDoesntHaveIsntOnTop() {
         XCTAssertFalse(FrontWindow.isOnTop(1, among: []) { _ in true })
     }
+
+    func testOnlyNormalLayerOnScreenWindowsCountAsOnScreen() {
+        let windows = [
+            window(10, of: shades, layer: 0, messages),
+            window(11, of: shades, layer: 25, messages),
+        ]
+        XCTAssertTrue(FrontWindow.isOnScreen(10, among: windows))
+        XCTAssertFalse(FrontWindow.isOnScreen(11, among: windows))
+        XCTAssertFalse(FrontWindow.isOnScreen(99, among: windows))
+    }
 }

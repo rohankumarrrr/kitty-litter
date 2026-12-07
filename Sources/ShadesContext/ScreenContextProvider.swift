@@ -45,11 +45,30 @@ public final class ScreenContextProvider: ScreenContextProviding, @unchecked Sen
             }
         }
 
-        guard let app = sources.frontApp() else { return ScreenSnapshot() }
+        let wantsAppWindow = options.includeScreenshot && hasScreenRecording && options.appWindowID != nil
+        let appWindowRequest = options.appWindowID.map {
+            ScreenCapture.Request(focusRegion: options.focusRegion, singleOwnWindow: $0)
+        }
+
+        guard let app = sources.frontApp() else {
+            let appShot = wantsAppWindow && appWindowRequest != nil ? await sources.screenshot(appWindowRequest!) : nil
+            return ScreenSnapshot(
+                isViewingAppWindow: options.isViewingAppWindow,
+                appWindowJPEG: appShot?.jpeg
+            )
+        }
         let privateApps = sources.privateApps()
         if let id = app.bundleID, privateApps.contains(where: { $0.caseInsensitiveCompare(id) == .orderedSame }) {
             report.wasPrivate = true
-            return ScreenSnapshot(isPrivate: true)
+            guard options.isViewingAppWindow, wantsAppWindow, let appWindowRequest else {
+                return ScreenSnapshot(isPrivate: true, isViewingAppWindow: options.isViewingAppWindow)
+            }
+            let appShot = await sources.screenshot(appWindowRequest)
+            return ScreenSnapshot(
+                isPrivate: true,
+                isViewingAppWindow: true,
+                appWindowJPEG: appShot?.jpeg
+            )
         }
 
         let frontBrowser = app.bundleID.flatMap(Browser.init(bundleID:))
@@ -63,7 +82,15 @@ public final class ScreenContextProvider: ScreenContextProviding, @unchecked Sen
 
         if location?.isPrivateWindow == true || PrivateWindows.looksPrivate(bundleID: app.bundleID, title: focus.windowTitle) {
             report.wasPrivate = true
-            return ScreenSnapshot(isPrivate: true)
+            guard options.isViewingAppWindow, wantsAppWindow, let appWindowRequest else {
+                return ScreenSnapshot(isPrivate: true, isViewingAppWindow: options.isViewingAppWindow)
+            }
+            let appShot = await sources.screenshot(appWindowRequest)
+            return ScreenSnapshot(
+                isPrivate: true,
+                isViewingAppWindow: true,
+                appWindowJPEG: appShot?.jpeg
+            )
         }
 
         let wantsScreenshot = options.includeScreenshot && hasScreenRecording
@@ -76,9 +103,13 @@ public final class ScreenContextProvider: ScreenContextProviding, @unchecked Sen
             await Self.page(of: frontBrowser, location: location, pid: app.pid, wantsText: options.includePageText, from: sources)
         }
         async let timedShot = Self.timed { wantsScreenshot ? await sources.screenshot(request) : nil }
+        async let timedAppShot = Self.timed {
+            wantsAppWindow && appWindowRequest != nil ? await sources.screenshot(appWindowRequest!) : nil
+        }
         async let timedElements = Self.timed { options.includeElements ? await sources.elements(pid: app.pid) : [] }
         let (page, pageTime) = await timedPage
         let (shot, shotTime) = await timedShot
+        let (appShot, _) = await timedAppShot
         let (elements, elementsTime) = await timedElements
         report.timings.elements = options.includeElements ? elementsTime : nil
 
@@ -104,7 +135,9 @@ public final class ScreenContextProvider: ScreenContextProviding, @unchecked Sen
             focusRegion: shot?.focusRegion,
             screenshotArea: shot?.area,
             elements: elements,
-            isPrivate: false
+            isPrivate: false,
+            isViewingAppWindow: options.isViewingAppWindow,
+            appWindowJPEG: appShot?.jpeg
         )
     }
 

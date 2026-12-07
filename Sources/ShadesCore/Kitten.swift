@@ -17,12 +17,14 @@ public struct Kitten: Sendable, Equatable, Identifiable {
     public var runsOn: Machine
     public var usesFallback: Bool
     public var takesAttachedFiles: Bool
+    public var seesAppWindow: Bool
 
     public var id: String { folder }
 
     public var workspace: String { seesScreen ? project : folder }
     public var waitsForClaude: Bool { !seesScreen && !usesFallback }
     public var refusesAttachedFiles: Bool { !seesScreen && !takesAttachedFiles }
+    public var refusesAppWindow: Bool { !seesScreen && !seesAppWindow }
 
     public init(
         name: String,
@@ -36,7 +38,8 @@ public struct Kitten: Sendable, Equatable, Identifiable {
         usesInbox: Bool = false,
         runsOn: Machine = .mac,
         usesFallback: Bool = false,
-        takesAttachedFiles: Bool = false
+        takesAttachedFiles: Bool = false,
+        seesAppWindow: Bool = false
     ) {
         self.name = name
         self.role = role
@@ -50,6 +53,7 @@ public struct Kitten: Sendable, Equatable, Identifiable {
         self.runsOn = runsOn
         self.usesFallback = usesFallback
         self.takesAttachedFiles = takesAttachedFiles
+        self.seesAppWindow = seesAppWindow
     }
 }
 
@@ -132,6 +136,7 @@ public enum Kittens {
         var runsOn: String?
         var usesFallback: Flag?
         var takesAttachedFiles: Flag?
+        var seesAppWindow: Flag?
     }
 
     struct ProfileSummary: Equatable {
@@ -202,7 +207,8 @@ public enum Kittens {
                 usesInbox: profile.inbox?.isOn ?? false,
                 runsOn: profile.runsOn.flatMap(Machine.init) ?? .mac,
                 usesFallback: profile.usesFallback?.isOn ?? false,
-                takesAttachedFiles: profile.takesAttachedFiles?.isOn ?? false
+                takesAttachedFiles: profile.takesAttachedFiles?.isOn ?? false,
+                seesAppWindow: profile.seesAppWindow?.isOn ?? false
             ))
         }
         loaded.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }

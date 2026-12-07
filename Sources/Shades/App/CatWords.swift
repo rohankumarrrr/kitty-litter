@@ -40,7 +40,9 @@ enum CatWords {
     static func shortcutTaken(_ label: String) -> String { "Another app has \(label), so use the menu bar for that one." }
 
     static func looking(at snapshot: ScreenSnapshot) -> String? {
-        guard let app = snapshot.droppedNames.first ?? snapshot.appName else { return nil }
+        if let dropped = snapshot.droppedNames.first { return "Looking at \(dropped)" }
+        if snapshot.isViewingAppWindow { return "Looking at \(appName)" }
+        guard let app = snapshot.appName else { return nil }
         return "Looking at \(app)"
     }
 

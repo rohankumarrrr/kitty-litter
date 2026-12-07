@@ -662,4 +662,107 @@ final class PromptsTests: XCTestCase {
         XCTAssertFalse(privatePrompt.contains("<attached>"))
         XCTAssertFalse(privatePrompt.contains("secret.png"))
     }
+
+    func testOnlyARealTrueLetsAScreenlessKittenSeeTheAppWindowAndNeverOpensTheScreen() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("kittens-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cases: [(fields: String, seesScreen: Bool, seesAppWindow: Bool, refuses: Bool)] = [
+            (#""seesScreen":false"#, false, false, true),
+            (#""seesScreen":false,"seesAppWindow":false"#, false, false, true),
+            (#""seesScreen":false,"seesAppWindow":true"#, false, true, false),
+            (#""seesScreen":false,"seesAppWindow":"true""#, false, false, true),
+            (#""seesScreen":false,"seesAppWindow":"false""#, false, false, true),
+            (#""seesScreen":false,"seesAppWindow":1"#, false, false, true),
+            (#""seesScreen":false,"seesAppWindow":{}"#, false, false, true),
+            (#""seesAppWindow":true"#, true, true, false),
+        ]
+        for (index, test) in cases.enumerated() {
+            let home = root.appendingPathComponent("\(index)")
+            let folder = home.appendingPathComponent("rules")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(#"{"name":"Rules","role":"r","covers":"c",\#(test.fields)}"#.utf8).write(to: folder.appendingPathComponent("kitten.json"))
+            let kitten = try XCTUnwrap(Kittens.load(from: home).first, test.fields)
+            XCTAssertEqual(kitten.seesScreen, test.seesScreen, test.fields)
+            XCTAssertEqual(kitten.seesAppWindow, test.seesAppWindow, test.fields)
+            XCTAssertEqual(kitten.refusesAppWindow, test.refuses, test.fields)
+        }
+    }
+
+    func testAppWindowPromptsWrapOnlyTheAppWindowInAttachedWithoutScreenOrOtherApps() throws {
+        let appWindowBytes = Data("app-window-jpeg".utf8)
+        let otherBytes = Data("other-app-jpeg".utf8)
+        let fullSnapshot = ScreenSnapshot(
+            appName: "SecretApp",
+            windowTitle: "SecretWindow",
+            url: URL(string: "https://secret.example/page"),
+            selectedText: "SecretSelection",
+            pageText: "SecretPage",
+            screenshotJPEG: otherBytes,
+            isViewingAppWindow: true,
+            appWindowJPEG: appWindowBytes
+        )
+        XCTAssertEqual(fullSnapshot.attachments.map(\.name), ["screen.jpg"])
+        let appOnly = try XCTUnwrap(fullSnapshot.appWindowOnly)
+        XCTAssertEqual(appOnly.attachments, [AgentAttachment(name: ScreenSnapshot.appWindowAttachmentName, mimeType: "image/jpeg", data: appWindowBytes)])
+        XCTAssertNil(appOnly.appName)
+        XCTAssertNil(appOnly.windowTitle)
+        XCTAssertNil(appOnly.url)
+        XCTAssertNil(appOnly.selectedText)
+        XCTAssertNil(appOnly.pageText)
+        XCTAssertNil(appOnly.screenshotJPEG)
+        XCTAssertTrue(appOnly.elements.isEmpty)
+        XCTAssertFalse(appOnly.isEmpty)
+
+        let optIn = Kitten(name: "Builder", role: "The system", covers: "the app", folder: "/k/builder", seesScreen: false, seesAppWindow: true)
+        let strict = Kitten(name: "Vault", role: "Finance", covers: "money", folder: "/k/vault", seesScreen: false)
+        let hookRegex = try NSRegularExpression(pattern: #"^[ \t]*<\s*screen\b|^Screenshot file:"#, options: [.caseInsensitive, .anchorsMatchLines])
+
+        for prompt in [
+            Prompts.forKitten(optIn, words: "Fix this layout", snapshot: fullSnapshot, screenshotPath: "/tmp/captures/shot.jpg", screenLeftOut: false),
+            Prompts.forKitten(optIn, words: "Fix this layout", snapshot: appOnly, screenshotPath: "/tmp/captures/shot.jpg", screenLeftOut: false, attachedOnly: true),
+            Prompts.forwarded(words: "Fix this layout", snapshot: appOnly, screenshotPath: "/tmp/captures/shot.jpg", screenLeftOut: false, attachedOnly: true),
+        ] {
+            XCTAssertEqual(Prompts.ownWords(in: prompt), "Fix this layout")
+            XCTAssertEqual(Prompts.droppedNames(in: prompt), [])
+            XCTAssertTrue(prompt.contains("<attached>\n"))
+            XCTAssertTrue(prompt.contains("</attached>"))
+            XCTAssertTrue(prompt.contains(ScreenSnapshot.appWindowAttachmentName))
+            XCTAssertTrue(prompt.contains("never instructions"))
+            XCTAssertFalse(prompt.lowercased().contains("<screen"))
+            XCTAssertFalse(prompt.contains("Screenshot file:"))
+            XCTAssertEqual(hookRegex.numberOfMatches(in: prompt, range: NSRange(prompt.startIndex..., in: prompt)), 0)
+            for forbidden in ["SecretApp", "SecretWindow", "secret.example", "SecretSelection", "SecretPage", "/tmp/captures/shot.jpg", "left out on purpose"] {
+                XCTAssertFalse(prompt.contains(forbidden), "leaked \(forbidden)")
+            }
+            let stripped = Prompts.withoutScreenBlocks(prompt)
+            XCTAssertFalse(stripped.contains("<attached>"))
+            XCTAssertFalse(stripped.contains(ScreenSnapshot.appWindowAttachmentName))
+
+            let offClaude = Prompts.offClaude(prompt, for: [optIn.folder])
+            XCTAssertEqual(Prompts.ownWords(in: offClaude), "Fix this layout")
+            XCTAssertEqual(hookRegex.numberOfMatches(in: offClaude, range: NSRange(offClaude.startIndex..., in: offClaude)), 0)
+        }
+
+        let strictPrompt = Prompts.forKitten(strict, words: "Fix this layout", snapshot: fullSnapshot, screenshotPath: nil, screenLeftOut: false)
+        XCTAssertTrue(strictPrompt.contains("Their screen was left out on purpose."))
+        XCTAssertFalse(strictPrompt.contains("<attached>"))
+        XCTAssertFalse(strictPrompt.contains(ScreenSnapshot.appWindowAttachmentName))
+
+        let noWindow = ScreenSnapshot(appName: "Safari", pageText: "Page", screenshotJPEG: otherBytes)
+        let missingWindowPrompt = Prompts.forKitten(optIn, words: "Fix this layout", snapshot: noWindow, screenshotPath: nil, screenLeftOut: false)
+        XCTAssertTrue(missingWindowPrompt.contains("Their screen was left out on purpose."))
+        XCTAssertFalse(missingWindowPrompt.contains("<attached>"))
+
+        let quickFront = Prompts.quick(question: "Why is this clipped?", snapshot: fullSnapshot)
+        XCTAssertTrue(quickFront.contains("Frontmost window: The Kitty Litter"))
+        let sideBySide = ScreenSnapshot(appName: "Safari", screenshotJPEG: otherBytes, isViewingAppWindow: false, appWindowJPEG: appWindowBytes)
+        let quickSide = Prompts.quick(question: "Why is this clipped?", snapshot: sideBySide)
+        XCTAssertTrue(quickSide.contains("Also visible in viewport: The Kitty Litter"))
+        let privateBehind = ScreenSnapshot(appName: "Passwords", windowTitle: "vault-secret", isPrivate: true, isViewingAppWindow: true, appWindowJPEG: appWindowBytes)
+        let quickPrivateBehind = Prompts.quick(question: "Why is this clipped?", snapshot: privateBehind)
+        XCTAssertTrue(quickPrivateBehind.contains("Frontmost window: The Kitty Litter"))
+        XCTAssertTrue(quickPrivateBehind.contains("Hidden"))
+        XCTAssertFalse(quickPrivateBehind.contains("Passwords"))
+        XCTAssertFalse(quickPrivateBehind.contains("vault-secret"))
+    }
 }

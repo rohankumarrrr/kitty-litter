@@ -39,9 +39,15 @@ final class ChannelsWindowTests: XCTestCase {
     func testMainWindowAllowsOSScreenshotsWhilePairingAndOwnCapturesStayHidden() {
         for window in [ChannelsMainWindow(), ChannelsPanel(), ChannelsWindow().window] {
             XCTAssertNotEqual(window.sharingType, .none, "\(type(of: window)): normal macOS screenshots can capture The Kitty Litter")
+            XCTAssertEqual(window.level, .normal)
         }
-        XCTAssertEqual(PairingPanel().panel.sharingType, .none, "the phone pairing code stays hidden from screen capture")
+        let channels = ChannelsWindow()
+        XCTAssertNil(channels.visibleWindowID, "closed main window has no visibleWindowID")
+        let pairing = PairingPanel()
+        XCTAssertEqual(pairing.panel.sharingType, .none, "the phone pairing code stays hidden from screen capture")
+        XCTAssertNotEqual(pairing.panel.level, .normal, "pairing panel stays off normal window layer")
         XCTAssertTrue(ScreenCapture.shouldHide(pid: 42, bundleID: "dev.shades", me: 42, hidden: []), "Shades' own captures still exclude its own PID")
+        XCTAssertFalse(ScreenCapture.isCapturableOwnWindow(id: CGWindowID(max(1, pairing.panel.windowNumber)), ownerPID: 42, layer: pairing.panel.level.rawValue, target: CGWindowID(max(1, pairing.panel.windowNumber)), me: 42))
     }
 
     func testEveryViewTakesClicksAndOnlyTheBoxesAndWordsYouPressInTakeTheKeyboard() throws {

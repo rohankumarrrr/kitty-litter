@@ -1912,6 +1912,18 @@ final class ChannelsWindow: NSObject, NSWindowDelegate {
         window.isVisible && window.isOnActiveSpace && FrontWindow.isOnTop(window.windowNumber)
     }
 
+    var visibleWindowID: CGWindowID? {
+        guard isOpen,
+              window.isVisible,
+              !window.isMiniaturized,
+              window.isOnActiveSpace,
+              window.occlusionState.contains(.visible),
+              window.windowNumber > 0,
+              FrontWindow.isOnScreen(window.windowNumber)
+        else { return nil }
+        return CGWindowID(window.windowNumber)
+    }
+
     func apply(_ size: TextSize, font: String?) {
         guard size != MessagesInk.textSize || font != MessagesInk.fontFamily else { return }
         MessagesInk.textSize = size
