@@ -64,8 +64,8 @@ struct PictureResponse: Equatable {
 enum PinnedHTTP {
     static let headroom = 64 * 1024
 
-    static func get(_ request: PictureRequest, biggest: Int, timeout: TimeInterval = 60) async -> PictureResponse? {
-        guard let host = request.url.host, let message = message(for: request.url) else { return nil }
+    static func get(_ request: PictureRequest, biggest: Int, accept: String = "image/*", timeout: TimeInterval = 60) async -> PictureResponse? {
+        guard let host = request.url.host, let message = message(for: request.url, accept: accept) else { return nil }
         let secure = request.url.scheme?.lowercased() == "https"
         guard let number = UInt16(exactly: request.url.port ?? (secure ? 443 : 80)), let port = NWEndpoint.Port(rawValue: number),
               let address = endpoint(request.address)
@@ -84,7 +84,7 @@ enum PinnedHTTP {
         return await exchange.run(timeout: timeout)
     }
 
-    static func message(for url: URL) -> Data? {
+    static func message(for url: URL, accept: String = "image/*") -> Data? {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: true), let host = parts.host else { return nil }
         let path = parts.percentEncodedPath.isEmpty ? "/" : parts.percentEncodedPath
         let target = path + (parts.percentEncodedQuery.map { "?" + $0 } ?? "")
@@ -94,7 +94,7 @@ enum PinnedHTTP {
         GET \(target) HTTP/1.1\r
         Host: \(hostField)\r
         User-Agent: Shades\r
-        Accept: image/*\r
+        Accept: \(accept)\r
         Accept-Encoding: identity\r
         Connection: close\r
         \r

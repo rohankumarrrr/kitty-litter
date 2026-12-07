@@ -12,8 +12,9 @@ public enum FilePreviewKind: String, Codable, Sendable, Hashable, CaseIterable {
     case binary
 
     private static let codeExtensions: Set<String> = [
-        "swift", "ts", "tsx", "js", "jsx", "py", "rb", "go", "rs", "c", "h", "cpp", "cc",
-        "java", "kt", "sh", "zsh", "bash", "yaml", "yml", "toml", "xml", "html", "htm", "css", "sql",
+        "swift", "ts", "tsx", "js", "jsx", "py", "rb", "go", "rs", "c", "h", "cpp", "cc", "hpp",
+        "java", "kt", "m", "mm", "sh", "zsh", "bash", "yaml", "yml", "toml", "xml", "html", "htm",
+        "css", "sql", "tex", "bib", "jsonl", "ndjson", "plist", "ini", "cfg", "conf", "diff", "patch",
     ]
     private static let imageExtensions: Set<String> = [
         "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tif", "tiff", "bmp",
@@ -27,7 +28,7 @@ public enum FilePreviewKind: String, Codable, Sendable, Hashable, CaseIterable {
         case "csv": return .csv
         case "tsv": return .tsv
         case "pdf": return .pdf
-        case "txt", "log": return .text
+        case "txt", "log", "rtf", "rst": return .text
         case "svg": return .binary
         default:
             if imageExtensions.contains(ext) { return .image }

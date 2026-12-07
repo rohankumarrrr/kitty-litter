@@ -81,9 +81,7 @@ enum PageFilePreview {
 
         function openFileSheet() {
           const sheet = $('filesheet');
-          sheet.classList.remove('going');
-          sheet.style.translate = '';
-          sheet.style.transition = '';
+          cancelSheetClose(sheet);
           if (!sheet.open) sheet.showModal();
         }
 
@@ -150,6 +148,29 @@ enum PageFilePreview {
           if (file.thread && file.id) loadFilePreview(0, false, true);
         }
 
+        function previewRemoteFile(thread, url) {
+          let name = 'file';
+          let host = '';
+          try {
+            const parsed = new URL(url);
+            host = parsed.host || '';
+            const last = parsed.pathname.split('/').pop();
+            if (last) name = decodeURIComponent(last);
+          } catch (error) {}
+          activeFilePreview = { source: 'remote', thread, url, name, folder: host };
+          activePreviewData = null;
+          previewMode = 'formatted';
+          previewWrap = false;
+          setPreviewHeader(name, host);
+          setPreviewNotice('');
+          $('filemodes').hidden = true;
+          $('filecopy').hidden = true;
+          $('fileshare').hidden = true;
+          showPreviewLoading();
+          openFileSheet();
+          loadFilePreview(0, false);
+        }
+
         function clearFilePreview() {
           previewSeq += 1;
           activeFilePreview = null;
@@ -182,7 +203,9 @@ enum PageFilePreview {
           const holding = pass;
           const payload = activeFilePreview.source === 'workspace'
             ? { source: 'workspace', thread: activeFilePreview.thread, path: activeFilePreview.path, page }
-            : { source: 'attachment', thread: activeFilePreview.thread, id: activeFilePreview.id, page };
+            : activeFilePreview.source === 'remote'
+              ? { source: 'remote', thread: activeFilePreview.thread, url: activeFilePreview.url, page }
+              : { source: 'attachment', thread: activeFilePreview.thread, id: activeFilePreview.id, page };
           const response = await request('/file-preview', payload);
           if (seq !== previewSeq || !pass || pass !== holding) return;
           if (response && response.status === 401) { refused(holding); return; }
@@ -440,7 +463,7 @@ enum PageFilePreview {
           const box = el('div', 'file-state');
           box.append(el('div', 'file-state-title', data.name || (activeFilePreview && activeFilePreview.name) || ''));
           box.append(el('div', null, words.previewUnsupported));
-          if (activeFilePreview && activeFilePreview.source !== 'inline') {
+          if (activeFilePreview && activeFilePreview.source !== 'inline' && activeFilePreview.source !== 'remote') {
             box.append(button(words.shareSave, () => sharePreviewFile(), 'file-act primary'));
           }
           body.replaceChildren(box);
@@ -456,7 +479,7 @@ enum PageFilePreview {
         }
 
         async function sharePreviewFile() {
-          if (!activeFilePreview || activeFilePreview.source === 'inline') return;
+          if (!activeFilePreview || activeFilePreview.source === 'inline' || activeFilePreview.source === 'remote') return;
           const btn = $('fileshare');
           if (btn.disabled) return;
           const seq = previewSeq;

@@ -1262,7 +1262,7 @@ export class T3Client extends EventEmitter {
     const thread = this.threads.get(threadId);
     const project = thread ? this.projects.get(thread.projectId) : null;
     const cwd = thread?.worktreePath || project?.workspaceRoot;
-    if (ref.kind === 'pdf') {
+    if (ref.kind === 'pdf' || ref.kind === 'image') {
       const asset = await this.call('assets.createUrl', {
         resource: { _tag: 'workspace-file', threadId, path: ref.path },
       });

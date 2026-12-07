@@ -306,8 +306,8 @@ enum PhoneHubSnapshot {
                 var dict: [String: Any] = [
                     "path": ref.path,
                     "name": ref.name,
-                    "label": ref.kind.label,
-                    "mediaType": ref.kind.contentType,
+                    "label": ref.displayLabel,
+                    "mediaType": ref.contentType,
                 ]
                 if let folder = ref.folder { dict["folder"] = folder }
                 return dict

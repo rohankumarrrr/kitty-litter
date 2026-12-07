@@ -1,15 +1,90 @@
 import { stripScreenBlocks } from './t3.mjs';
 
+const TEXT_MAX_BYTES = 5 * 1024 * 1024;
+const IMAGE_MAX_BYTES = 10 * 1024 * 1024;
+
 const WORKSPACE_KINDS = {
   pdf: { kind: 'pdf', ext: 'pdf', label: 'PDF', mediaType: 'application/pdf', contentType: 'application/pdf', maxBytes: 25 * 1024 * 1024 },
-  md: { kind: 'markdown', ext: 'md', label: 'Markdown', mediaType: 'text/markdown', contentType: 'text/markdown; charset=utf-8', maxBytes: 5 * 1024 * 1024 },
-  txt: { kind: 'text', ext: 'txt', label: 'Text', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: 5 * 1024 * 1024 },
-  csv: { kind: 'csv', ext: 'csv', label: 'CSV', mediaType: 'text/csv', contentType: 'text/csv; charset=utf-8', maxBytes: 5 * 1024 * 1024 },
-  json: { kind: 'json', ext: 'json', label: 'JSON', mediaType: 'application/json', contentType: 'application/json; charset=utf-8', maxBytes: 5 * 1024 * 1024 },
+  md: { kind: 'markdown', ext: 'md', label: 'Markdown', mediaType: 'text/markdown', contentType: 'text/markdown; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  markdown: { kind: 'markdown', ext: 'markdown', label: 'Markdown', mediaType: 'text/markdown', contentType: 'text/markdown; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  txt: { kind: 'text', ext: 'txt', label: 'Text', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  csv: { kind: 'csv', ext: 'csv', label: 'CSV', mediaType: 'text/csv', contentType: 'text/csv; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  tsv: { kind: 'tsv', ext: 'tsv', label: 'TSV', mediaType: 'text/tab-separated-values', contentType: 'text/tab-separated-values; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  json: { kind: 'json', ext: 'json', label: 'JSON', mediaType: 'application/json', contentType: 'application/json; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  jsonl: { kind: 'jsonl', ext: 'jsonl', label: 'JSONL', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  ndjson: { kind: 'jsonl', ext: 'ndjson', label: 'JSONL', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  yaml: { kind: 'yaml', ext: 'yaml', label: 'YAML', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  yml: { kind: 'yaml', ext: 'yml', label: 'YAML', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  toml: { kind: 'toml', ext: 'toml', label: 'TOML', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  xml: { kind: 'xml', ext: 'xml', label: 'XML', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  html: { kind: 'html', ext: 'html', label: 'HTML', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  htm: { kind: 'html', ext: 'htm', label: 'HTML', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  css: { kind: 'css', ext: 'css', label: 'CSS', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  js: { kind: 'javascript', ext: 'js', label: 'JavaScript', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  jsx: { kind: 'javascript', ext: 'jsx', label: 'JavaScript', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  ts: { kind: 'typescript', ext: 'ts', label: 'TypeScript', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  tsx: { kind: 'typescript', ext: 'tsx', label: 'TypeScript', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  py: { kind: 'python', ext: 'py', label: 'Python', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  swift: { kind: 'swift', ext: 'swift', label: 'Swift', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  sh: { kind: 'shell', ext: 'sh', label: 'Shell', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  zsh: { kind: 'shell', ext: 'zsh', label: 'Shell', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  bash: { kind: 'shell', ext: 'bash', label: 'Shell', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  sql: { kind: 'sql', ext: 'sql', label: 'SQL', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  log: { kind: 'log', ext: 'log', label: 'Log', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  tex: { kind: 'latex', ext: 'tex', label: 'LaTeX', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  bib: { kind: 'bibtex', ext: 'bib', label: 'BibTeX', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  rtf: { kind: 'rtf', ext: 'rtf', label: 'RTF', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  rst: { kind: 'rst', ext: 'rst', label: 'reST', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  plist: { kind: 'plist', ext: 'plist', label: 'Plist', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  ini: { kind: 'config', ext: 'ini', label: 'Config', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  cfg: { kind: 'config', ext: 'cfg', label: 'Config', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  conf: { kind: 'config', ext: 'conf', label: 'Config', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  diff: { kind: 'diff', ext: 'diff', label: 'Diff', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  patch: { kind: 'diff', ext: 'patch', label: 'Diff', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  c: { kind: 'c', ext: 'c', label: 'C', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  h: { kind: 'c', ext: 'h', label: 'C', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  cpp: { kind: 'cpp', ext: 'cpp', label: 'C++', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  cc: { kind: 'cpp', ext: 'cc', label: 'C++', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  hpp: { kind: 'cpp', ext: 'hpp', label: 'C++', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  go: { kind: 'go', ext: 'go', label: 'Go', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  rs: { kind: 'rust', ext: 'rs', label: 'Rust', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  rb: { kind: 'ruby', ext: 'rb', label: 'Ruby', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  java: { kind: 'java', ext: 'java', label: 'Java', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  kt: { kind: 'kotlin', ext: 'kt', label: 'Kotlin', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  m: { kind: 'objc', ext: 'm', label: 'Objective-C', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  mm: { kind: 'objc', ext: 'mm', label: 'Objective-C', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  svg: { kind: 'svg', ext: 'svg', label: 'SVG', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  png: { kind: 'image', ext: 'png', label: 'Image', mediaType: 'image/png', contentType: 'image/png', maxBytes: IMAGE_MAX_BYTES },
+  jpg: { kind: 'image', ext: 'jpg', label: 'Image', mediaType: 'image/jpeg', contentType: 'image/jpeg', maxBytes: IMAGE_MAX_BYTES },
+  jpeg: { kind: 'image', ext: 'jpeg', label: 'Image', mediaType: 'image/jpeg', contentType: 'image/jpeg', maxBytes: IMAGE_MAX_BYTES },
+  gif: { kind: 'image', ext: 'gif', label: 'Image', mediaType: 'image/gif', contentType: 'image/gif', maxBytes: IMAGE_MAX_BYTES },
+  webp: { kind: 'image', ext: 'webp', label: 'Image', mediaType: 'image/webp', contentType: 'image/webp', maxBytes: IMAGE_MAX_BYTES },
+  heic: { kind: 'image', ext: 'heic', label: 'Image', mediaType: 'image/heic', contentType: 'image/heic', maxBytes: IMAGE_MAX_BYTES },
 };
 
+const BLOCKED_EXTENSIONS = new Set([
+  'action', 'app', 'applescript', 'bat', 'cmd', 'com', 'command', 'cpl',
+  'desktop', 'dmg', 'exe', 'fileloc', 'hta', 'img', 'inetloc', 'iso',
+  'jar', 'jnlp', 'kext', 'lnk', 'mobileconfig', 'mpkg', 'msi', 'pif',
+  'pkg', 'plugin', 'prefpane', 'qlgenerator', 'reg', 'scpt', 'scptd',
+  'scr', 'sparsebundle', 'sparseimage', 'terminal', 'tool', 'url',
+  'vbe', 'vbs', 'webloc', 'workflow', 'xip',
+]);
+
+const BARE_DOC_EXTENSIONS = new Set(['pdf', 'md', 'markdown', 'csv', 'tsv', 'tex', 'bib', 'rtf']);
+const DOMAIN_TLDS = new Set(['ai', 'app', 'cloud', 'co', 'codes', 'com', 'dev', 'edu', 'gov', 'io', 'net', 'org', 'sh', 'so', 'tech', 'xyz']);
+const SHELL_COMMANDS = new Set([
+  'awk', 'bash', 'cat', 'cd', 'chmod', 'chown', 'code', 'cp', 'curl',
+  'diff', 'echo', 'find', 'git', 'grep', 'head', 'less', 'ln', 'ls',
+  'lualatex', 'make', 'mkdir', 'mv', 'nano', 'node', 'npm', 'open',
+  'pandoc', 'pdflatex', 'pip', 'pip3', 'pnpm', 'python', 'python3',
+  'rg', 'rm', 'sed', 'sh', 'swift', 'tail', 'tar', 'touch', 'unzip',
+  'vi', 'vim', 'wget', 'xelatex', 'yarn', 'zip', 'zsh',
+]);
+
 const MAX_PATH_BYTES = 1024;
-const MAX_FILES_PER_MESSAGE = 10;
+const MAX_RAW_PATH_BYTES = 2048;
+const MAX_FILES_PER_MESSAGE = 32;
 const MAX_BLOCK_BYTES = 64_000;
 const ALLOWED_REQUEST_KEYS = new Set([
   'file', 'replace', 'with', 'create', 'ask', 'choose', 'options', 'idea', 'size', 'why', 'withdraw', 'needs',
@@ -53,8 +128,15 @@ export function validateWorkspaceFile(raw) {
   const dot = name.lastIndexOf('.');
   if (dot <= 0 || dot === name.length - 1) return null;
   const ext = name.slice(dot + 1).toLowerCase();
-  const info = WORKSPACE_KINDS[ext];
-  if (!info) return null;
+  if (!/^[a-z0-9]{1,16}$/.test(ext) || BLOCKED_EXTENSIONS.has(ext)) return null;
+  const info = WORKSPACE_KINDS[ext] || {
+    kind: 'other',
+    ext,
+    label: ext.toUpperCase(),
+    mediaType: 'application/octet-stream',
+    contentType: 'application/octet-stream',
+    maxBytes: IMAGE_MAX_BYTES,
+  };
   const slash = normalized.lastIndexOf('/');
   return {
     path: normalized,
@@ -64,10 +146,124 @@ export function validateWorkspaceFile(raw) {
   };
 }
 
+function safePercentDecode(raw) {
+  if (!raw.includes('%')) return raw;
+  const bytes = [];
+  const src = Buffer.from(raw, 'utf8');
+  for (let i = 0; i < src.length; i += 1) {
+    if (src[i] === 0x25) {
+      if (i + 2 >= src.length) return null;
+      const hex = src.subarray(i + 1, i + 3).toString('ascii');
+      if (!/^[0-9a-fA-F]{2}$/.test(hex)) return null;
+      const val = Number.parseInt(hex, 16);
+      if (val < 0x20 || val === 0x7f || val === 0x2f || val === 0x5c) return null;
+      bytes.push(val);
+      i += 2;
+    } else {
+      bytes.push(src[i]);
+    }
+  }
+  return Buffer.from(bytes).toString('utf8');
+}
+
+function stripLineColumnSuffix(path) {
+  const m = /^(.*?)(?::\d+(?::\d+|-\d+)?)$/.exec(path);
+  return m && m[1] ? m[1] : path;
+}
+
+function homeRelativeSuffix(absPath) {
+  const parts = absPath.slice(1).split('/');
+  if (parts.length < 2) return null;
+  if (parts[0] !== 'Users' && parts[0] !== 'home') return null;
+  if (!parts[1] || parts[1].startsWith('.')) return null;
+  return { suffix: parts.slice(2).join('/'), isLinuxHome: parts[0] === 'home' };
+}
+
+function prepareWorkspaceRoots(roots) {
+  const seen = new Set();
+  const out = [];
+  for (const raw of roots || []) {
+    if (typeof raw !== 'string') continue;
+    let root = raw.trim();
+    while (root.length > 1 && root.endsWith('/')) root = root.slice(0, -1);
+    if (!root.startsWith('/') || root.length <= 1) continue;
+    const segs = root.slice(1).split('/');
+    if (segs.some((s) => !s || s === '.' || s === '..')) continue;
+    if (seen.has(root)) continue;
+    seen.add(root);
+    const home = homeRelativeSuffix(root);
+    if (home && !home.suffix) continue;
+    out.push({ exact: root, homeSuffix: home ? home.suffix : null, isLinuxHome: home ? home.isLinuxHome : false });
+  }
+  out.sort((a, b) => b.exact.length - a.exact.length);
+  return out;
+}
+
+function normalizeWorkspaceFile(raw, preparedRoots, isServer) {
+  if (typeof raw !== 'string') return null;
+  let working = raw.trim();
+  if (!working || Buffer.byteLength(working, 'utf8') > MAX_RAW_PATH_BYTES) return null;
+  for (const ch of working) {
+    const code = ch.codePointAt(0);
+    if (code < 0x20 || code === 0x7f || ch === '\\') return null;
+  }
+  const schemeIdx = working.indexOf('://');
+  if (schemeIdx >= 0) {
+    const scheme = working.slice(0, schemeIdx).toLowerCase();
+    if (scheme !== 'file') return null;
+    const after = working.slice(schemeIdx + 3);
+    if (after.startsWith('/')) working = after;
+    else if (after.toLowerCase().startsWith('localhost/')) working = after.slice('localhost'.length);
+    else return null;
+  }
+  const hashIdx = working.indexOf('#');
+  if (hashIdx >= 0) {
+    working = working.slice(0, hashIdx);
+    if (!working) return null;
+  }
+  if (working.includes('?')) return null;
+  working = stripLineColumnSuffix(working);
+  const decoded = safePercentDecode(working);
+  if (!decoded) return null;
+  if (decoded.startsWith('/') || decoded.startsWith('~/')) {
+    const body = decoded.startsWith('~/') ? decoded.slice(2) : decoded.slice(1);
+    if (!body || body.split('/').some((s) => !s || s === '.' || s === '..')) return null;
+    let stripped = null;
+    if (decoded.startsWith('~/')) {
+      const suffixes = preparedRoots.map((r) => r.homeSuffix).filter(Boolean).sort((a, b) => b.length - a.length);
+      for (const s of suffixes) {
+        if (body.startsWith(`${s}/`)) { stripped = body.slice(s.length + 1); break; }
+      }
+    } else {
+      for (const r of preparedRoots) {
+        if (decoded.startsWith(`${r.exact}/`)) { stripped = decoded.slice(r.exact.length + 1); break; }
+      }
+      if (stripped == null) {
+        const cand = homeRelativeSuffix(decoded);
+        if (cand && cand.suffix && ((isServer && cand.isLinuxHome) || (cand.isLinuxHome && preparedRoots.some((r) => r.isLinuxHome)))) {
+          const suffixes = preparedRoots.map((r) => r.homeSuffix).filter(Boolean).sort((a, b) => b.length - a.length);
+          for (const s of suffixes) {
+            if (cand.suffix.startsWith(`${s}/`)) { stripped = cand.suffix.slice(s.length + 1); break; }
+          }
+        }
+      }
+    }
+    return stripped ? validateWorkspaceFile(stripped) : null;
+  }
+  if (decoded.startsWith('~')) return null;
+  return validateWorkspaceFile(decoded);
+}
+
 export function isValidWorkspaceContent(buffer, ref) {
   if (!Buffer.isBuffer(buffer) || buffer.length === 0 || buffer.length > ref.maxBytes) return false;
   if (ref.kind === 'pdf') {
     return buffer.length >= 5 && buffer.subarray(0, 5).toString('ascii') === '%PDF-';
+  }
+  if (ref.kind === 'image') {
+    const head = buffer.subarray(0, 64).toString('utf8').trim().toLowerCase();
+    if (head.startsWith('<svg') || head.startsWith('<?xml') || head.startsWith('<html') || head.startsWith('<!doctype')) {
+      return false;
+    }
   }
   return true;
 }
@@ -128,35 +324,84 @@ function stripFencedCodeBlocks(text) {
   return kept.join('\n');
 }
 
-export function extractWorkspaceFiles(reply) {
+function isLikelyInlineCodePath(text) {
+  if (!text || /[\r\n\t]/.test(text)) return false;
+  if (!text.includes(' ')) return true;
+  if (/(&&|\|\||[|;><$=]| --| -)/.test(text)) return false;
+  const firstWord = text.slice(0, text.indexOf(' ')).toLowerCase();
+  return !SHELL_COMMANDS.has(firstWord);
+}
+
+export function extractWorkspaceFiles(reply, roots = [], isServer = false) {
   if (typeof reply !== 'string' || !reply) return [];
   const stripped = stripFencedCodeBlocks(reply);
+  const preparedRoots = prepareWorkspaceRoots(roots);
   const candidates = [];
+  const occupied = [];
 
-  const mdLinkRe = /(!)?\[[^\]\n]*\]\(([^)\n]+)\)/g;
+  const mdLinkRe = /(!)?\[[^\]\n]*\]\(([^)\n]+(?:\([^)\n]*\)[^)\n]*)*)\)/g;
   for (const match of stripped.matchAll(mdLinkRe)) {
+    occupied.push([match.index, match.index + match[0].length]);
     if (match[1]) continue;
     let target = match[2].trim();
     if (target.startsWith('<') && target.includes('>')) {
       target = target.slice(1, target.indexOf('>'));
     } else {
-      const ws = target.search(/[ \t]/);
-      if (ws > 0) {
-        const rest = target.slice(ws).trim();
-        if (rest.startsWith('"') || rest.startsWith("'")) target = target.slice(0, ws);
-      }
+      const titleMatch = /^(.*?)[ \t]+(["'])[^"']*\2$/.exec(target);
+      if (titleMatch) target = titleMatch[1].trim();
     }
-    if (target.includes('://')) continue;
-    const ref = validateWorkspaceFile(target.replace(/%20/g, ' '));
+    const schemeIdx = target.indexOf('://');
+    if (schemeIdx >= 0 && target.slice(0, schemeIdx).toLowerCase() !== 'file') continue;
+    const ref = normalizeWorkspaceFile(target, preparedRoots, isServer);
     if (ref) candidates.push({ pos: match.index, ref });
   }
 
   const codeRe = /(`+)([^`\n]+)\1/g;
   for (const match of stripped.matchAll(codeRe)) {
+    const start = match.index;
+    const end = start + match[0].length;
+    if (occupied.some(([a, b]) => a <= start && end <= b)) continue;
+    occupied.push([start, end]);
     const inner = match[2].trim();
-    if (!inner || /\s/.test(inner)) continue;
-    const ref = validateWorkspaceFile(inner);
-    if (ref) candidates.push({ pos: match.index, ref });
+    if (!isLikelyInlineCodePath(inner)) continue;
+    const ref = normalizeWorkspaceFile(inner, preparedRoots, isServer);
+    if (ref) candidates.push({ pos: start, ref });
+  }
+
+  occupied.sort((a, b) => a[0] - b[0]);
+  const gaps = [];
+  let cursor = 0;
+  for (const [a, b] of occupied) {
+    if (cursor < a) gaps.push([cursor, a]);
+    if (b > cursor) cursor = b;
+  }
+  if (cursor < stripped.length) gaps.push([cursor, stripped.length]);
+
+  for (const [start, end] of gaps) {
+    const chunk = stripped.slice(start, end);
+    const tokenRe = /\S+/g;
+    for (const m of chunk.matchAll(tokenRe)) {
+      let token = m[0].replace(/^[([<"'“‘]+/, '').replace(/[.,;:!?)\]>"'”’]+$/, '');
+      if (!token || !token.includes('.') || token.includes('@')) continue;
+      const lower = token.toLowerCase();
+      if (lower.startsWith('http://') || lower.startsWith('https://') || lower.startsWith('mailto:') || lower.startsWith('www.')) continue;
+      let ref = null;
+      if (lower.startsWith('file://') || token.startsWith('/') || token.startsWith('~/')) {
+        ref = normalizeWorkspaceFile(token, preparedRoots, isServer);
+      } else if (!token.includes('://')) {
+        if (token.includes('/')) {
+          const first = (token.startsWith('./') ? token.slice(2) : token).split('/')[0];
+          const dot = first.lastIndexOf('.');
+          if (dot > 0 && DOMAIN_TLDS.has(first.slice(dot + 1).toLowerCase())) continue;
+          const candidate = normalizeWorkspaceFile(token, preparedRoots, isServer);
+          if (candidate && candidate.kind !== 'other') ref = candidate;
+        } else {
+          const candidate = normalizeWorkspaceFile(token, preparedRoots, isServer);
+          if (candidate && BARE_DOC_EXTENSIONS.has(candidate.ext)) ref = candidate;
+        }
+      }
+      if (ref) candidates.push({ pos: start + m.index, ref });
+    }
   }
 
   candidates.sort((a, b) => a.pos - b.pos);

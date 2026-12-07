@@ -243,11 +243,12 @@ enum PageMessage {
             node.append(...stepsLine(item));
           }
           let bubble = null;
+          const fileContext = item.thread ? { thread: item.thread, files: item.workspaceFiles || [] } : null;
           if (item.text || item.markup) {
             const said = el('div', 'said');
             bubble = el('div', 'bubble' + (item.faded ? ' faded' : ''));
             if (item.markup) {
-              if (fillMarkup(bubble, item.markup)) node._hasCode = true;
+              if (fillMarkup(bubble, item.markup, false, fileContext)) node._hasCode = true;
             } else {
               bubble.textContent = item.text;
             }
@@ -292,7 +293,7 @@ enum PageMessage {
             const list = el('div', 'sent-files');
             item.workspaceFiles.forEach((file) => {
               const card = el('div', 'sent-file');
-              const badge = file.kind === 'Markdown' ? 'MD' : file.kind === 'Text' ? 'TXT' : file.kind.slice(0, 4).toUpperCase();
+              const badge = file.kind === 'Markdown' ? 'MD' : file.kind === 'Text' ? 'TXT' : file.kind === 'Image' ? 'IMG' : file.kind.slice(0, 4).toUpperCase();
               card.append(el('div', 'sent-file-tile', badge));
               const info = el('div', 'sent-file-info');
               info.append(el('div', 'sent-file-name', file.name));
@@ -331,7 +332,7 @@ enum PageMessage {
         """#
 
     static let markupScript = #"""
-        function fillMarkup(target, blocks, noCopy) {
+        function fillMarkup(target, blocks, noCopy, fileContext) {
           let hasCode = false;
           for (let i = 0; i < blocks.length; i++) {
             const block = blocks[i];
@@ -347,7 +348,7 @@ enum PageMessage {
               continue;
             }
             if (block.kind === 'table') {
-              target.appendChild(table(block.rows));
+              target.appendChild(table(block.rows, fileContext));
               continue;
             }
             if (block.kind === 'rule') {
@@ -365,20 +366,20 @@ enum PageMessage {
             const spans = block.spans;
             if (spans && spans.length === 1) {
               const first = spans[0];
-              if (!first.code && !first.strike && !first.italic && !first.bold && !first.pull && !first.link) {
+              if (!first.code && !first.strike && !first.italic && !first.bold && !first.pull && !first.link && !first.file) {
                 wordsNode.textContent = first.text;
               } else {
-                wordsNode.appendChild(span(first));
+                wordsNode.appendChild(span(first, fileContext));
               }
             } else if (spans) {
-              for (let j = 0; j < spans.length; j++) wordsNode.appendChild(span(spans[j]));
+              for (let j = 0; j < spans.length; j++) wordsNode.appendChild(span(spans[j], fileContext));
             }
             target.appendChild(node);
           }
           return hasCode;
         }
 
-        function span(part) {
+        function span(part, fileContext) {
           let node = document.createTextNode(part.text);
           if (part.code) { const wrap = document.createElement('code'); wrap.appendChild(node); node = wrap; }
           if (part.strike) { const wrap = document.createElement('s'); wrap.appendChild(node); node = wrap; }
@@ -388,15 +389,37 @@ enum PageMessage {
             node = el('span', 'chip', part.pull.state ? part.text + ' · ' + part.pull.state : part.text);
             node.dataset.state = part.pull.state || '';
           }
+          if (part.file && fileContext && fileContext.thread) {
+            const link = el('span', 'link file-link');
+            link.setAttribute('role', 'link');
+            link.tabIndex = 0;
+            link.dataset.file = part.file;
+            link.appendChild(node);
+            const openFile = () => {
+              const matched = fileContext.files && fileContext.files.find((f) => f.path === part.file);
+              if (matched) {
+                previewWorkspaceFile(matched);
+              } else {
+                const segments = part.file.split('/');
+                const name = segments[segments.length - 1] || part.file;
+                const folder = segments.length > 1 ? segments.slice(0, -1).join('/') : '';
+                previewWorkspaceFile({ thread: fileContext.thread, path: part.file, name, kind: '', folder, mime: '' });
+              }
+            };
+            link.onclick = openFile;
+            link.onkeydown = (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openFile(); } };
+            return link;
+          }
           if (!part.link || !/^https?:\/\//i.test(part.link)) return node;
           // Outside the repo: a browser lets a long press, a middle click or a new window follow any href.
           const link = el('span', 'link');
           link.setAttribute('role', 'link');
           link.tabIndex = 0;
           link.appendChild(node);
-          link.onclick = () => ask(part.link);
+          const thread = fileContext && fileContext.thread ? fileContext.thread : null;
+          link.onclick = () => ask(part.link, null, thread);
           // Outside the repo: an Enter that isn't held back goes on to press whatever the sheet just put the keyboard on.
-          link.onkeydown = (event) => { if (event.key === 'Enter') { event.preventDefault(); ask(part.link); } };
+          link.onkeydown = (event) => { if (event.key === 'Enter') { event.preventDefault(); ask(part.link, null, thread); } };
           return link;
         }
 
@@ -411,14 +434,14 @@ enum PageMessage {
           return node;
         }
 
-        function table(rows) {
+        function table(rows, fileContext) {
           const node = el('div', 'table');
           const grid = el('table');
           rows.forEach((row, index) => {
             const line = el('tr');
             for (const cell of row) {
               const box = el(index ? 'td' : 'th');
-              box.append(...cell.map(span));
+              box.append(...cell.map((part) => span(part, fileContext)));
               line.append(box);
             }
             grid.append(line);

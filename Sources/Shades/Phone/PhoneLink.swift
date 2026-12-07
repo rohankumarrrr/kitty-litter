@@ -45,6 +45,7 @@ final class PhoneLink {
     var usageLine: () -> String? = { nil }
     var fetchWorkspaceFile: (String, String) async -> WorkspaceFileData? = { _, _ in nil }
     var fetchAttachment: (String, String, Int) async -> DownloadedAttachment? = { _, _, _ in nil }
+    var fetchRemoteFile: (URL) async -> RemoteFilePreview.Downloaded? = { await RemoteFilePreview.fetch($0) }
     var transcribeVoice: (Data, String?) async -> VoiceResult = { _, _ in .unavailable }
     var voiceTimeout: TimeInterval = 30
     var refreshEvery: TimeInterval = 60
@@ -410,7 +411,7 @@ final class PhoneLink {
             guard let fetched = await fetch(threadID, ref.path),
                   WorkspaceFile.isValidContent(fetched.data, for: ref.kind)
             else { return .status(404) }
-            return .download(status: 200, type: ref.kind.contentType, body: fetched.data, filename: ref.name, kind: ref.kind)
+            return .download(status: 200, type: ref.contentType, body: fetched.data, filename: ref.name, kind: ref.kind)
         }
     }
 
@@ -448,6 +449,7 @@ final class PhoneLink {
         var thread: String
         var path: String?
         var id: String?
+        var url: String?
         var page: Int?
     }
 
@@ -493,10 +495,11 @@ final class PhoneLink {
                     Self.buildPreview(
                         name: WorkspaceFile.safeAttachmentName(ref.name, kind: ref.kind),
                         data: fetched.data,
-                        mimeType: ref.kind.mediaType,
+                        mimeType: ref.mediaType,
                         folder: ref.folder,
                         explicitKind: ref.kind.previewKind,
-                        explicitLabel: ref.kind.label,
+                        explicitLabel: ref.displayLabel,
+                        allowTextFallback: ref.kind == .other,
                         pulls: pulls,
                         pageStart: pageStart
                     )
@@ -523,6 +526,34 @@ final class PhoneLink {
                         folder: nil,
                         explicitKind: nil,
                         explicitLabel: nil,
+                        allowTextFallback: false,
+                        pulls: pulls,
+                        pageStart: pageStart
+                    )
+                }.value
+                return .json(body)
+            }
+        case "remote":
+            guard let rawURL = ask.url,
+                  let parsedURL = URL(string: rawURL),
+                  RemoteFilePreview.previewableKind(for: parsedURL) != nil
+            else { return .status(400) }
+            guard let allowed = PhoneRemoteFiles.allowedURL(threadID: ask.thread, url: parsedURL, in: book) else {
+                return .status(404)
+            }
+            let fetch = fetchRemoteFile
+            let pulls = book.pulls
+            return .async {
+                guard let fetched = await fetch(allowed) else { return .status(404) }
+                let body = await Task.detached {
+                    Self.buildPreview(
+                        name: fetched.name,
+                        data: fetched.data,
+                        mimeType: fetched.mimeType,
+                        folder: fetched.url.host,
+                        explicitKind: fetched.kind,
+                        explicitLabel: nil,
+                        allowTextFallback: false,
                         pulls: pulls,
                         pageStart: pageStart
                     )
@@ -541,6 +572,7 @@ final class PhoneLink {
         folder: String?,
         explicitKind: FilePreviewKind?,
         explicitLabel: String?,
+        allowTextFallback: Bool,
         pulls: [String: String],
         pageStart: Int
     ) -> FilePreviewResponseBody {
@@ -601,6 +633,20 @@ final class PhoneLink {
                 markup: blocks
             )
         case .binary:
+            if allowTextFallback,
+               data.count <= FilePreviewKind.text.maxPreviewBytes,
+               let decoded = FilePreviewFormat.decodeText(data) {
+                return FilePreviewResponseBody(
+                    name: name,
+                    kind: FilePreviewKind.text.rawValue,
+                    label: label,
+                    mime: "text/plain; charset=utf-8",
+                    size: data.count,
+                    folder: folder,
+                    text: decoded.text,
+                    truncated: decoded.truncated ? true : nil
+                )
+            }
             return FilePreviewResponseBody(name: name, kind: FilePreviewKind.binary.rawValue, label: label, mime: safeMime, size: data.count, folder: folder)
         }
     }

@@ -14,7 +14,16 @@ final class MessageWords {
         self.pulls = pulls
         paint = (look.bubble, MessagesInk.textSize, MessagesInk.fontFamily)
         let said = message.text ?? (message.isStillGoing ? CatWords.stillGoing : nil)
-        markup = said.map { Markup($0, pulls: pulls) }
+        let allowWorkspaceFiles = message.kind == .reply && !message.isStillGoing
+        markup = said.map {
+            Markup(
+                $0,
+                pulls: pulls,
+                workspaceRoots: message.workspaceRoots,
+                isServer: message.isOnServer,
+                allowWorkspaceFiles: allowWorkspaceFiles
+            )
+        }
         words = markup.map { ChannelTextBlock(ChannelMarkdown.attributed($0, as: Self.role(of: look), color: Self.color(of: message, look: look))) }
         words?.isAtWork = Self.isAtWork(message)
         failure = message.failure.map { ChannelTextBlock(ChannelMarkdown.attributed($0, as: .body, color: MessagesInk.text)) }

@@ -170,7 +170,10 @@ enum WebPicture {
     private static func isPublic(v4 parts: [UInt8]) -> Bool {
         switch (parts[0], parts[1]) {
         case (0, _), (10, _), (127, _), (169, 254), (192, 168): return false
-        case (172, 16...31), (100, 64...127), (224...255, _): return false
+        case (172, 16...31), (100, 64...127), (198, 18...19), (224...255, _): return false
+        case (192, 0) where parts[2] == 0 || parts[2] == 2: return false
+        case (198, 51) where parts[2] == 100: return false
+        case (203, 0) where parts[2] == 113: return false
         default: return true
         }
     }
@@ -179,13 +182,16 @@ enum WebPicture {
         if address.count == 4 { return isPublic(v4: address) }
         guard address.count == 16 else { return false }
         if address.allSatisfy({ $0 == 0 }) || address == Array(repeating: 0, count: 15) + [1] { return false }
-        if address[0] == 0xfe && address[1] & 0xc0 == 0x80 { return false }
+        if address[0] == 0xfe && (address[1] & 0xc0 == 0x80 || address[1] & 0xc0 == 0xc0) { return false }
         if address[0] & 0xfe == 0xfc || address[0] == 0xff { return false }
+        if address[0] == 0x00 && address[1] == 0x64 && address[2] == 0xff && address[3] == 0x9b { return false }
+        if address[0] == 0x01 && address[1] == 0x00 && address[2..<8].allSatisfy({ $0 == 0 }) { return false }
+        if address[0] == 0x20 && address[1] == 0x01 && address[2] == 0x0d && address[3] == 0xb8 { return false }
         if address[0..<10].allSatisfy({ $0 == 0 }) { return address[10] == 0xff && address[11] == 0xff && isPublic(v4: Array(address[12...])) }
         return true
     }
 
-    private static func addresses(of host: String) -> [[UInt8]]? {
+    static func addresses(of host: String) -> [[UInt8]]? {
         var hints = addrinfo()
         hints.ai_socktype = SOCK_STREAM
         var found: UnsafeMutablePointer<addrinfo>?

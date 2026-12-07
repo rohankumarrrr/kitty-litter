@@ -44,11 +44,17 @@ describe('Hub security boundaries & HTTP contract', () => {
   it('validates workspace file paths and content strictly', () => {
     assert.ok(validateWorkspaceFile('outputs/report.pdf'));
     assert.ok(validateWorkspaceFile('./notes/summary.md'));
+    assert.ok(validateWorkspaceFile('outputs/script.sh'));
+    assert.ok(validateWorkspaceFile('outputs/paper.tex'));
+    assert.ok(validateWorkspaceFile('outputs/diagram.png'));
+    assert.ok(validateWorkspaceFile('schema/api.proto'));
     assert.equal(validateWorkspaceFile('/etc/passwd'), null);
     assert.equal(validateWorkspaceFile('~/secret.md'), null);
     assert.equal(validateWorkspaceFile('../escape.md'), null);
     assert.equal(validateWorkspaceFile('dir/.hidden.md'), null);
-    assert.equal(validateWorkspaceFile('outputs/script.sh'), null);
+    assert.equal(validateWorkspaceFile('outputs/tool.command'), null);
+    assert.equal(validateWorkspaceFile('outputs/Bundle.app'), null);
+    assert.equal(validateWorkspaceFile('outputs/app.dmg'), null);
     assert.equal(validateWorkspaceFile('outputs/a?b.md'), null);
 
     const pdfRef = validateWorkspaceFile('outputs/report.pdf');
@@ -56,9 +62,13 @@ describe('Hub security boundaries & HTTP contract', () => {
     assert.equal(isValidWorkspaceContent(Buffer.from('not a pdf'), pdfRef), false);
     assert.equal(safeAttachmentName('weird"name;1.pdf', pdfRef), 'weird_name_1.pdf');
 
-    const reply = 'Saved [report](outputs/report.pdf) and `notes/plan.md`.\n```\n`ignored/code.md`\n```';
-    const refs = extractWorkspaceFiles(reply);
-    assert.deepEqual(refs.map((r) => r.path), ['outputs/report.pdf', 'notes/plan.md']);
+    const imgRef = validateWorkspaceFile('outputs/diagram.png');
+    assert.equal(isValidWorkspaceContent(Buffer.from('<svg></svg>'), imgRef), false);
+    assert.equal(isValidWorkspaceContent(Buffer.from([0x89, 0x50, 0x4e, 0x47]), imgRef), true);
+
+    const reply = 'Saved [report](file:///home/srv/kittens/alpha/outputs/My%20Report.pdf#page=2), [doc](~/kittens/alpha/notes/plan.md:12), and `outputs/data.json`.\n```\n`ignored/code.md`\n```\nBad: [escape](file:///etc/passwd.txt) and [out](/home/srv/other/secret.md).';
+    const refs = extractWorkspaceFiles(reply, ['/home/srv/kittens/alpha'], true);
+    assert.deepEqual(refs.map((r) => r.path), ['outputs/My Report.pdf', 'notes/plan.md', 'outputs/data.json']);
   });
 
   it('validates shades-request blocks and blocks settings touches in choose and idea', () => {

@@ -398,6 +398,7 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
         if (ex.reply || ex.failure || (isWorking && ex === parsed.exchanges[parsed.exchanges.length - 1])) {
           const isLastWorking = isWorking && ex === parsed.exchanges[parsed.exchanges.length - 1] && !ex.reply && !ex.failure;
           const run = parsed.runs.find((r) => r.exchangeID === ex.id) || (isLastWorking ? parsed.runs.find((r) => !r.endedAt) : null);
+          const threadRoots = [shell.worktreePath, project?.workspaceRoot, owner?.folder, owner?.project].filter(Boolean);
           msgs.push({
             id: `${ex.id}:reply`,
             exchangeID: ex.id,
@@ -411,7 +412,7 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
             steps: formatRunSteps(run),
             earlierNotes: ex.earlierNotes || 0,
             files: [],
-            workspaceFiles: ex.reply ? extractWorkspaceFiles(ex.reply) : [],
+            workspaceFiles: ex.reply ? extractWorkspaceFiles(ex.reply, threadRoots, true) : [],
           });
         }
       }

@@ -207,4 +207,28 @@ final class MarkupTests: XCTestCase {
         let code = try XCTUnwrap(text.attribute(.channelCode, at: string.range(of: "let n = 1").location, effectiveRange: nil) as? ChannelCode)
         XCTAssertEqual(code.language, "swift")
     }
+
+    func testInlineWorkspaceFileLinksResolveSafelyOnlyWhenAllowedAndKeepWebLinksSeparate() {
+        let roots = ["/Users/alice/kittens/helper"]
+        let source = "Open [Resume](file:///Users/alice/kittens/helper/outputs/My%20Resume.pdf#page=2), [Notes](/Users/alice/kittens/helper/notes/doc.md), [Spaced](outputs/My Notes.md), `outputs/data.json`, [Outside](file:///etc/hosts), [Evil](javascript:alert(1)), and [Web](https://example.com/a.pdf)."
+
+        let disallowed = Markup(source, workspaceRoots: roots, allowWorkspaceFiles: false)
+        let disallowedSpans = disallowed.blocks.flatMap { $0.spans ?? [] }
+        XCTAssertTrue(disallowedSpans.allSatisfy { $0.file == nil })
+        XCTAssertEqual(disallowedSpans.compactMap(\.link).map(\.absoluteString), ["https://example.com/a.pdf"])
+
+        let allowed = Markup(source, workspaceRoots: roots, allowWorkspaceFiles: true)
+        let spans = allowed.blocks.flatMap { $0.spans ?? [] }
+        XCTAssertEqual(spans.first { $0.text == "Resume" }?.file, "outputs/My Resume.pdf")
+        XCTAssertNil(spans.first { $0.text == "Resume" }?.link)
+        XCTAssertEqual(spans.first { $0.text == "Notes" }?.file, "notes/doc.md")
+        XCTAssertEqual(spans.first { $0.text == "Spaced" }?.file, "outputs/My Notes.md")
+        XCTAssertEqual(spans.first { $0.text == "outputs/data.json" }?.file, "outputs/data.json")
+        XCTAssertNil(spans.first { $0.text == "Outside" }?.file)
+        XCTAssertNil(spans.first { $0.text == "Outside" }?.link)
+        XCTAssertNil(spans.first { $0.text == "Evil" }?.file)
+        XCTAssertNil(spans.first { $0.text == "Evil" }?.link)
+        XCTAssertEqual(spans.first { $0.text == "Web" }?.link?.absoluteString, "https://example.com/a.pdf")
+        XCTAssertNil(spans.first { $0.text == "Web" }?.file)
+    }
 }

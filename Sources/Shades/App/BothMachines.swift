@@ -59,11 +59,13 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
         for path in Set(threads.compactMap(\.projectPath)) { folders[path] = await pathHere(forServerPath: path, asksTheServer: asksTheServer) }
         let here = threads.map { thread in
             var thread = thread
+            let originalFolders = thread.folders.isEmpty ? [thread.projectPath].compactMap { $0 } : thread.folders
             let folderHere = thread.projectPath.flatMap { folders[$0] }
             thread.machine = .server
             thread.mayBeSentScreen = sendsScreen && folderHere != nil
             if let folderHere { thread.projectPath = folderHere }
             thread.folders = folderHere.map { [$0] } ?? []
+            thread.remoteFolders = originalFolders
             return thread
         }
         lock.withLock {

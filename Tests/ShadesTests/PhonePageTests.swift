@@ -670,12 +670,16 @@ final class PhonePageTests: XCTestCase {
     }
 
     func testTheSheetsSayWhatTheyAreAndAKeyboardMeetsCancelBeforeOpen() {
-        let phone = open(threadKey, Mac(book(reply: "See https://example.com/docs")))
+        let phone = open(threadKey, Mac(book(reply: "See https://example.com/docs and https://example.com/spec.pdf")))
         XCTAssertEqual(phone.read("document.getElementById('linksheet').getAttribute('aria-labelledby')") as? String, "linktitle", "VoiceOver reads the link sheet's question as its name")
         XCTAssertEqual(phone.read("document.getElementById('reactsheet').getAttribute('aria-label')") as? String, "React")
-        XCTAssertEqual(phone.read("[...document.getElementById('linksheet').querySelectorAll('button, a')].map((node) => node.id)") as? [String], ["linkcancel", "linkopen", "linkshow"], "Tab meets Cancel before Open")
+        XCTAssertEqual(phone.read("[...document.getElementById('linksheet').querySelectorAll('button, a')].map((node) => node.id)") as? [String], ["linkcancel", "linkpreview", "linkopen", "linkshow"], "Tab meets Cancel before Preview and Open")
         phone.tap(".bubble .link")
         XCTAssertEqual(phone.read("document.activeElement.id") as? String, "linkcancel", "and the keyboard starts there")
+        XCTAssertEqual(phone.read("document.getElementById('linkpreview').hidden") as? Bool, true, "non-file link keeps Preview hidden")
+        phone.tap("#linkcancel")
+        phone.tap(".bubble .link", "https://example.com/spec.pdf")
+        XCTAssertEqual(phone.read("document.getElementById('linkpreview').hidden") as? Bool, false, "direct HTTPS file link reveals Preview")
     }
 
     func testWorkingLinesShowInActivityAndReplyBarsAsPlainText() {

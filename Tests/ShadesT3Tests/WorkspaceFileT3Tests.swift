@@ -183,7 +183,7 @@ final class WorkspaceFileT3Tests: XCTestCase {
         let backend = makeBackend(yours: yours)
         defer { Task { await backend.disconnect() } }
 
-        for bad in ["../secret.pdf", "/etc/passwd.txt", ".env", "outputs/vector.svg", "outputs/tool.command", "outputs/%2e%2e/a.pdf"] {
+        for bad in ["../secret.pdf", "/etc/passwd.txt", ".env", "outputs/tool.command", "outputs/Bundle.app", "outputs/%2e%2e/a.pdf"] {
             let result = await backend.workspaceFile(threadID: "t-1", path: bad)
             XCTAssertNil(result)
         }
@@ -272,5 +272,69 @@ final class WorkspaceFileT3Tests: XCTestCase {
         await fulfillment(of: [sawProjection, sawShell], timeout: 3)
         fetchTask.cancel()
         await fulfillment(of: [finished], timeout: 2)
+    }
+
+    func testFetchesImageViaAssetURLRejectingSVGAndSupportsDynamicOtherFallback() async throws {
+        let pngBody = "PNG-DATA-BYTES"
+        let binaryBody = "PK\u{03}\u{04}\u{00}\u{14}"
+        let yours = try await baseServer { asked in
+            switch asked.path {
+            case "/api/assets/img-png":
+                return (200, ["Content-Type": "image/png"], pngBody)
+            case "/api/assets/img-svg":
+                return (200, ["Content-Type": "image/svg+xml"], "<svg></svg>")
+            case "/api/assets/doc-bin":
+                return (200, ["Content-Type": "application/octet-stream"], binaryBody)
+            default:
+                return (404, [:], "")
+            }
+        }
+        yours.reply = { frame in
+            if frame.contains("Ping") { return #"{"_tag":"Pong"}"# }
+            guard let request = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any],
+                  let id = request["id"] as? String,
+                  let tag = request["tag"] as? String
+            else { return nil }
+            if tag == "orchestration.getThreadProjection" {
+                return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Success","value":{"thread":{"title":"Work","projectId":"p1","worktreePath":"/worktrees/t-1"},"runs":[],"turnItems":[]}}}"#
+            }
+            if tag == "projects.readFile", let payload = request["payload"] as? [String: Any] {
+                let rel = payload["relativePath"] as? String ?? ""
+                if rel == "schema/api.proto" {
+                    return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Success","value":{"relativePath":"schema/api.proto","contents":"syntax = \"proto3\";","byteLength":18,"truncated":false,"exists":true}}}"#
+                }
+                return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Failure","cause":{"_tag":"Fail","error":{"message":"binary"}}}}"#
+            }
+            if tag == "assets.createUrl" {
+                if frame.contains("diagram.png") {
+                    return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Success","value":{"relativeUrl":"/api/assets/img-png"}}}"#
+                }
+                if frame.contains("disguised.png") {
+                    return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Success","value":{"relativeUrl":"/api/assets/img-svg"}}}"#
+                }
+                if frame.contains("report.docx") {
+                    return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Success","value":{"relativeUrl":"/api/assets/doc-bin"}}}"#
+                }
+            }
+            return nil
+        }
+        defer { yours.stop() }
+        let backend = makeBackend(yours: yours)
+        defer { Task { await backend.disconnect() } }
+
+        let img = await backend.workspaceFile(threadID: "t-1", path: "images/diagram.png")
+        XCTAssertEqual(img?.ref.kind, .image)
+        XCTAssertEqual(img?.data, Data(pngBody.utf8))
+
+        let svgDisguised = await backend.workspaceFile(threadID: "t-1", path: "images/disguised.png")
+        XCTAssertNil(svgDisguised)
+
+        let proto = await backend.workspaceFile(threadID: "t-1", path: "schema/api.proto")
+        XCTAssertEqual(proto?.ref.kind, .other)
+        XCTAssertEqual(proto?.data, Data(#"syntax = "proto3";"#.utf8))
+
+        let docx = await backend.workspaceFile(threadID: "t-1", path: "outputs/report.docx")
+        XCTAssertEqual(docx?.ref.kind, .other)
+        XCTAssertEqual(docx?.data, Data(binaryBody.utf8))
     }
 }
