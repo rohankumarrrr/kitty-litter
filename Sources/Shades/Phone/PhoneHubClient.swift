@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Network
 import ShadesCore
@@ -138,7 +139,7 @@ final class PhoneHubClient {
     }
     var heartbeatInterval: TimeInterval = 10
     var heartbeatTimeout: TimeInterval = 25
-    var snapshotDebounce: TimeInterval = 1.0
+    var snapshotDebounce: TimeInterval = 5.0
 
     var onStatusChange: ((Status) -> Void)?
     var readToken: () -> String?
@@ -167,6 +168,7 @@ final class PhoneHubClient {
     private var retryTask: Task<Void, Never>?
     private var heartbeatTask: Task<Void, Never>?
     private var snapshotTask: Task<Void, Never>?
+    private var lastSnapshotDigest: Data?
     private var lastFrameAt = Date()
     private var bridgeStreams: [String: PhoneStream] = [:]
     private var httpTasks: [String: Task<Void, Never>] = [:]
@@ -243,6 +245,7 @@ final class PhoneHubClient {
         }
         sockets.removeAll()
         earlyFrames.removeAll()
+        lastSnapshotDigest = nil
 
         let finalFrame: [String: Any]? = if revokingAuth {
             [
@@ -274,7 +277,7 @@ final class PhoneHubClient {
 
     func willSleep() {
         if snapshotTask != nil {
-            syncSnapshotNow()
+            syncSnapshot(force: false)
         }
         apply(lifecycle.willSleep())
     }
@@ -324,16 +327,53 @@ final class PhoneHubClient {
                 try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             }
             guard !Task.isCancelled else { return }
-            self?.syncSnapshotNow()
+            self?.syncSnapshot(force: false)
         }
     }
 
     func syncSnapshotNow() {
+        syncSnapshot(force: true)
+    }
+
+    private func syncSnapshot(force: Bool) {
         snapshotTask?.cancel()
         snapshotTask = nil
         guard let socket = activeSocket else { return }
-        guard let snapshot = buildSnapshot() else { return }
-        sendJSON(["type": "snapshot_sync", "snapshot": snapshot], on: socket)
+        autoreleasepool {
+            guard let snapshot = buildSnapshot() else { return }
+            guard let encoded = encodeSnapshotFrame(snapshot, force: force) else { return }
+            lastSnapshotDigest = encoded.digest
+            socket.send(encoded.frame) { _ in }
+        }
+    }
+
+    private func encodeSnapshotFrame(_ snapshot: [String: Any], force: Bool) -> (frame: String, digest: Data)? {
+        var comparable = snapshot
+        let syncedAt = comparable.removeValue(forKey: "syncedAt")
+        guard JSONSerialization.isValidJSONObject(comparable),
+              let contentData = try? JSONSerialization.data(withJSONObject: comparable, options: [.sortedKeys])
+        else { return nil }
+        let digest = Data(SHA256.hash(data: contentData))
+        if !force, digest == lastSnapshotDigest { return nil }
+
+        var payload = Data(#"{"type":"snapshot_sync","snapshot":"#.utf8)
+        if let syncedAt {
+            let stamped = ["syncedAt": syncedAt]
+            guard JSONSerialization.isValidJSONObject(stamped),
+                  let syncedAtData = try? JSONSerialization.data(withJSONObject: stamped)
+            else { return nil }
+            if contentData.count == 2 {
+                payload.append(syncedAtData)
+            } else {
+                payload.append(syncedAtData.dropLast())
+                payload.append(UInt8(ascii: ","))
+                payload.append(contentData.dropFirst())
+            }
+        } else {
+            payload.append(contentData)
+        }
+        payload.append(UInt8(ascii: "}"))
+        return (String(decoding: payload, as: UTF8.self), digest)
     }
 
     private func apply(_ effects: [PhoneHubLifecycle.Effect]) {
@@ -378,6 +418,7 @@ final class PhoneHubClient {
         case .syncAwake(let gen):
             guard lifecycle.activeGeneration == gen, let socket = sockets[gen] else { return }
             lastFrameAt = now()
+            lastSnapshotDigest = nil
             sendJSON(["type": "mac_awake"], on: socket)
             syncAssetsNow()
             syncAuthNow()
@@ -385,6 +426,7 @@ final class PhoneHubClient {
         case .clearLiveSessions:
             snapshotTask?.cancel()
             snapshotTask = nil
+            lastSnapshotDigest = nil
             earlyFrames.removeAll()
             closeAllStreams()
             cancelAllHTTPTasks()

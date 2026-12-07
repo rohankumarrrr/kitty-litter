@@ -765,4 +765,27 @@ final class PromptsTests: XCTestCase {
         XCTAssertFalse(quickPrivateBehind.contains("Passwords"))
         XCTAssertFalse(quickPrivateBehind.contains("vault-secret"))
     }
+
+    func testBlockScannersPreserveTrimmingInvalidNamesAndStayFastAcrossRepeatedCalls() {
+        XCTAssertEqual(Prompts.withoutBlocks(named: "screen", in: "  plain text  \n"), "plain text")
+        XCTAssertEqual(Prompts.withoutBlocks(named: "screen", in: "  a < b  \n"), "a < b")
+        XCTAssertEqual(Prompts.withoutBlocks(named: "[", in: "  untrimmed  "), "  untrimmed  ")
+
+        XCTAssertFalse(Prompts.containsScreenBlock("plain text without tags"))
+        XCTAssertFalse(Prompts.containsScreenBlock("use `<screen>` in docs"))
+        XCTAssertTrue(Prompts.containsScreenBlock("before `<screen>` then <screen>secret</screen>"))
+        XCTAssertTrue(Prompts.containsScreenBlock("x < SCREEN >y"))
+
+        let plain = "Regular message with no angle brackets at all."
+        let withAngle = "Compare a < b and see `<screen>` in docs."
+        let started = SuspendingClock.now
+        for _ in 0..<2_000 {
+            XCTAssertEqual(Prompts.withoutBlocks(named: "screen", in: plain), plain)
+            XCTAssertEqual(Prompts.withoutBlocks(named: "screen", in: withAngle), withAngle)
+            XCTAssertFalse(Prompts.containsScreenBlock(plain))
+            XCTAssertFalse(Prompts.containsScreenBlock(withAngle))
+        }
+        let elapsed = SuspendingClock.now - started
+        XCTAssertLessThan(elapsed, .milliseconds(250), "cached block scanning took \(elapsed)")
+    }
 }

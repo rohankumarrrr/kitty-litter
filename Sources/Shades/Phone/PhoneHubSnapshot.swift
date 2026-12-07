@@ -6,10 +6,8 @@ enum PhoneHubSnapshot {
     private static let maxThreads = 200
     private static let maxMessagesPerThread = 80
     private static let maxRoutes = 50
-    private static let capturesPattern = try! NSRegularExpression(
-        pattern: #"(?:~|(?:/[^\s"'`<>|]+)*)/?(?:Library/Application Support/)?shades/captures(?:/[^\s"'`<>|]*)?"#,
-        options: [.caseInsensitive]
-    )
+    private static let capturesMarker = "shades/captures"
+    private static let appSupportSuffix = "Library/Application Support/"
 
     struct Config {
         var macEnvironmentID: String?
@@ -75,7 +73,7 @@ enum PhoneHubSnapshot {
 
         let waitingIDs = book.waiting.threadIDs.union(book.waiting.ideas.map(\.threadID))
         var listedEntries: [String: [String: Any]] = [:]
-        let sortedListed = book.listed.values.sorted { $0.updatedAt > $1.updatedAt }
+        let sortedListed = book.listed.values.sorted { ($0.updatedAt, $0.id) > ($1.updatedAt, $1.id) }
         for thread in sortedListed {
             if staysOnMac(threadID: thread.id, thread: thread, in: book) { continue }
             let owner = owners.of(thread)
@@ -139,8 +137,64 @@ enum PhoneHubSnapshot {
 
     static func sanitize(_ text: String) -> String {
         let withoutScreen = Prompts.withoutBlocks(named: "screen", in: text)
-        let range = NSRange(withoutScreen.startIndex..., in: withoutScreen)
-        return capturesPattern.stringByReplacingMatches(in: withoutScreen, range: range, withTemplate: "[capture]")
+        return redactCapturePaths(in: withoutScreen)
+    }
+
+    private static func isCapturePathDelimiter(_ character: Character) -> Bool {
+        character.isWhitespace || "\"'`<>|".contains(character)
+    }
+
+    private static func redactCapturePaths(in text: String) -> String {
+        guard var match = text.range(of: capturesMarker, options: .caseInsensitive) else {
+            return text
+        }
+        var result = ""
+        result.reserveCapacity(text.utf8.count)
+        var copiedUpTo = text.startIndex
+        while true {
+            let prefixEnd: String.Index
+            if let support = text.range(
+                of: appSupportSuffix,
+                options: [.caseInsensitive, .anchored, .backwards],
+                range: copiedUpTo..<match.lowerBound
+            ) {
+                prefixEnd = support.lowerBound
+            } else {
+                prefixEnd = match.lowerBound
+            }
+            var runStart = prefixEnd
+            var firstSlash: String.Index?
+            while runStart > copiedUpTo {
+                let prev = text.index(before: runStart)
+                let ch = text[prev]
+                if isCapturePathDelimiter(ch) { break }
+                if ch == "/" { firstSlash = prev }
+                runStart = prev
+            }
+            let slashOrEnd = firstSlash ?? prefixEnd
+            let captureStart: String.Index
+            if slashOrEnd > copiedUpTo {
+                let before = text.index(before: slashOrEnd)
+                captureStart = text[before] == "~" ? before : slashOrEnd
+            } else {
+                captureStart = slashOrEnd
+            }
+            var captureEnd = match.upperBound
+            if captureEnd < text.endIndex, text[captureEnd] == "/" {
+                while captureEnd < text.endIndex, !isCapturePathDelimiter(text[captureEnd]) {
+                    captureEnd = text.index(after: captureEnd)
+                }
+            }
+            result += text[copiedUpTo..<captureStart]
+            result += "[capture]"
+            copiedUpTo = captureEnd
+            guard copiedUpTo < text.endIndex,
+                  let next = text.range(of: capturesMarker, options: .caseInsensitive, range: copiedUpTo..<text.endIndex)
+            else { break }
+            match = next
+        }
+        result += text[copiedUpTo...]
+        return result
     }
 
     private static func encodeKitten(_ kitten: Kitten, repositoryByPath: [String: String]) -> [String: Any] {
