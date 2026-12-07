@@ -1,9 +1,10 @@
 import Foundation
+import Network
 import ShadesCore
 
 @MainActor
 final class PhoneHubClient {
-    enum Status: Equatable, Sendable {
+    enum Status: Equatable, Hashable, Sendable {
         case disconnected(String?)
         case connecting
         case connected
@@ -34,12 +35,107 @@ final class PhoneHubClient {
         }
     }
 
+    private final class URLSessionPhoneHubSocket: PhoneHubSocket, @unchecked Sendable {
+        private let session: URLSession
+        private let task: URLSessionWebSocketTask
+        private let lock = NSLock()
+        private var closed = false
+
+        init(request: URLRequest, maxFrameBytes: Int) {
+            let delegate = RedirectRefusingDelegate()
+            let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+            let task = session.webSocketTask(with: request)
+            task.maximumMessageSize = maxFrameBytes
+            self.session = session
+            self.task = task
+        }
+
+        deinit {
+            close(code: .goingAway)
+        }
+
+        var httpStatusCode: Int? {
+            (task.response as? HTTPURLResponse)?.statusCode
+        }
+
+        func resume() {
+            task.resume()
+        }
+
+        func send(_ text: String, completion: @escaping @Sendable (Error?) -> Void) {
+            task.send(.string(text), completionHandler: completion)
+        }
+
+        func receive(completion: @escaping @Sendable (Result<PhoneHubSocketMessage, Error>) -> Void) {
+            task.receive { result in
+                switch result {
+                case .success(.string(let text)):
+                    completion(.success(.string(text)))
+                case .success(.data(let data)):
+                    completion(.success(.data(data)))
+                case .success:
+                    completion(.success(.string("")))
+                case .failure(let error):
+                    completion(.failure(error))
+                }
+            }
+        }
+
+        func close(code: URLSessionWebSocketTask.CloseCode) {
+            let shouldClose = lock.withLock { () -> Bool in
+                if closed { return false }
+                closed = true
+                return true
+            }
+            guard shouldClose else { return }
+            task.cancel(with: code, reason: nil)
+            session.invalidateAndCancel()
+        }
+    }
+
+    private final class SystemPhoneHubPathMonitor: PhoneHubPathMonitoring, @unchecked Sendable {
+        private let queue = DispatchQueue(label: "dev.shades.phone-hub.path-monitor")
+        private let lock = NSLock()
+        private var monitor: NWPathMonitor?
+
+        deinit {
+            stop()
+        }
+
+        func start(onChange: @escaping @Sendable (PhoneHubNetworkPath) -> Void) {
+            stop()
+            let monitor = NWPathMonitor()
+            monitor.pathUpdateHandler = { path in
+                let interfaces = path.availableInterfaces.map(\.name).sorted()
+                onChange(PhoneHubNetworkPath(isSatisfied: path.status == .satisfied, interfaces: interfaces))
+            }
+            lock.withLock { self.monitor = monitor }
+            monitor.start(queue: queue)
+        }
+
+        func stop() {
+            let current = lock.withLock { () -> NWPathMonitor? in
+                let old = monitor
+                monitor = nil
+                return old
+            }
+            current?.cancel()
+        }
+    }
+
     static let maxFrameBytes = 80 * 1024 * 1024
 
     let settings: PhoneHubSettings
     let allowsLoopbackHTTP: Bool
-    var quickestRetry: TimeInterval = 0.5
-    var slowestRetry: TimeInterval = 30
+    var quickestRetry: TimeInterval = 0.5 {
+        didSet { lifecycle.quickestRetryMs = Self.milliseconds(quickestRetry) }
+    }
+    var slowestRetry: TimeInterval = 30 {
+        didSet { lifecycle.slowestRetryMs = Self.milliseconds(slowestRetry) }
+    }
+    var wakeMaxRetry: TimeInterval = 2 {
+        didSet { lifecycle.wakeMaxRetryMs = Self.milliseconds(wakeMaxRetry) }
+    }
     var heartbeatInterval: TimeInterval = 10
     var heartbeatTimeout: TimeInterval = 25
     var snapshotDebounce: TimeInterval = 1.0
@@ -60,17 +156,18 @@ final class PhoneHubClient {
         }
     }
 
-    private var session: URLSession?
-    private let delegate = RedirectRefusingDelegate()
-    private var runner: Task<Void, Never>?
-    private var retryDelay: Task<Void, Never>?
+    private var lifecycle: PhoneHubLifecycle
+    private let makeSocket: (URLRequest) -> PhoneHubSocket
+    private let pathMonitor: PhoneHubPathMonitoring
+    private var sockets: [Int: PhoneHubSocket] = [:]
+    private var earlyFrames: [[String: Any]] = []
+    private var pendingEffects: [PhoneHubLifecycle.Effect] = []
+    private var isApplyingEffects = false
+    private var verifyTask: Task<Void, Never>?
+    private var retryTask: Task<Void, Never>?
     private var heartbeatTask: Task<Void, Never>?
     private var snapshotTask: Task<Void, Never>?
-    private var connectingSocket: URLSessionWebSocketTask?
-    private var activeSocket: URLSessionWebSocketTask?
     private var lastFrameAt = Date()
-    private var isStopped = false
-    private var isSleeping = false
     private var bridgeStreams: [String: PhoneStream] = [:]
     private var httpTasks: [String: Task<Void, Never>] = [:]
 
@@ -84,7 +181,9 @@ final class PhoneHubClient {
         buildAuth: @escaping () -> AuthPayload,
         buildSnapshot: @escaping () -> [String: Any]?,
         applyReconcile: @escaping ([[String: Any]]) -> [String],
-        now: @escaping () -> Date = Date.init
+        now: @escaping () -> Date = Date.init,
+        makeSocket: ((URLRequest) -> PhoneHubSocket)? = nil,
+        pathMonitor: PhoneHubPathMonitoring? = nil
     ) {
         self.settings = settings
         self.allowsLoopbackHTTP = allowsLoopbackHTTP
@@ -96,37 +195,54 @@ final class PhoneHubClient {
         self.buildSnapshot = buildSnapshot
         self.applyReconcile = applyReconcile
         self.now = now
-        session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+        self.lifecycle = PhoneHubLifecycle(
+            quickestRetryMs: Self.milliseconds(quickestRetry),
+            slowestRetryMs: Self.milliseconds(slowestRetry),
+            wakeMaxRetryMs: Self.milliseconds(wakeMaxRetry)
+        )
+        self.makeSocket = makeSocket ?? { request in
+            URLSessionPhoneHubSocket(request: request, maxFrameBytes: Self.maxFrameBytes)
+        }
+        self.pathMonitor = pathMonitor ?? SystemPhoneHubPathMonitor()
     }
 
     var isConnected: Bool { status == .connected }
+    var lastNetworkPath: PhoneHubNetworkPath? { lifecycle.lastNetworkPath }
+
+    private var activeSocket: PhoneHubSocket? {
+        guard let gen = lifecycle.activeGeneration else { return nil }
+        return sockets[gen]
+    }
 
     func start() {
-        guard runner == nil else { return }
-        isStopped = false
-        runner = Task { [weak self] in await self?.run() }
+        guard lifecycle.isStopped else { return }
+        guard settings.bridgeURL(allowsLoopbackHTTP: allowsLoopbackHTTP) != nil else {
+            status = .disconnected("Hub address must use https.")
+            return
+        }
+        pathMonitor.start { [weak self] path in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self?.networkPathChanged(path)
+                }
+            }
+        }
+        apply(lifecycle.start())
     }
 
     func stop(revokingAuth: Bool = false, sendingSleep: Bool = false) {
-        isStopped = true
-        let socket = activeSocket
-        let connecting = connectingSocket
-        let closingSession = session
-        activeSocket = nil
-        connectingSocket = nil
-        session = nil
-        snapshotTask?.cancel()
-        snapshotTask = nil
-        heartbeatTask?.cancel()
-        heartbeatTask = nil
-        retryDelay?.cancel()
-        retryDelay = nil
-        runner?.cancel()
-        runner = nil
-        closeAllStreams()
-        cancelAllHTTPTasks()
-        connecting?.cancel(with: .normalClosure, reason: nil)
-        status = .disconnected(nil)
+        let activeForFinal: PhoneHubSocket? = if let gen = lifecycle.activeGeneration {
+            sockets.removeValue(forKey: gen)
+        } else {
+            nil
+        }
+        pathMonitor.stop()
+        apply(lifecycle.stop(deferClosingActive: activeForFinal != nil))
+        for (_, socket) in sockets {
+            socket.close(code: .normalClosure)
+        }
+        sockets.removeAll()
+        earlyFrames.removeAll()
 
         let finalFrame: [String: Any]? = if revokingAuth {
             [
@@ -140,22 +256,19 @@ final class PhoneHubClient {
             nil
         }
 
-        if let socket, let finalFrame {
+        if let socket = activeForFinal, let finalFrame {
             let text = encodeJSON(finalFrame)
-            Task {
-                let timeout = Task {
-                    try? await Task.sleep(nanoseconds: 2_000_000_000)
-                    guard !Task.isCancelled else { return }
-                    socket.cancel(with: .normalClosure, reason: nil)
-                }
-                try? await socket.send(.string(text))
+            let timeout = Task {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard !Task.isCancelled else { return }
+                socket.close(code: .normalClosure)
+            }
+            socket.send(text) { _ in
                 timeout.cancel()
-                socket.cancel(with: .normalClosure, reason: nil)
-                closingSession?.invalidateAndCancel()
+                socket.close(code: .normalClosure)
             }
         } else {
-            socket?.cancel(with: .normalClosure, reason: nil)
-            closingSession?.invalidateAndCancel()
+            activeForFinal?.close(code: .normalClosure)
         }
     }
 
@@ -163,28 +276,19 @@ final class PhoneHubClient {
         if snapshotTask != nil {
             syncSnapshotNow()
         }
-        isSleeping = true
-        if let socket = activeSocket {
-            sendJSON(["type": "mac_sleeping"], on: socket)
-        }
-        closeAllStreams()
-        cancelAllHTTPTasks()
+        apply(lifecycle.willSleep())
     }
 
     func didWake() {
-        isSleeping = false
-        if let socket = activeSocket {
-            sendJSON(["type": "mac_awake"], on: socket)
-            syncAuthNow()
-            syncSnapshotNow()
-        } else {
-            connectingSocket?.cancel(with: .goingAway, reason: nil)
-            retryDelay?.cancel()
-        }
+        apply(lifecycle.didWake())
+    }
+
+    func networkPathChanged(_ path: PhoneHubNetworkPath) {
+        apply(lifecycle.networkPathChanged(path))
     }
 
     func syncAuthNow() {
-        guard let socket = activeSocket, !isStopped else { return }
+        guard let socket = activeSocket else { return }
         let auth = buildAuth()
         let subscriptions: [[String: String]] = auth.pushSubscriptions.map {
             ["endpoint": $0.endpoint, "p256dh": $0.p256dh, "auth": $0.auth]
@@ -199,7 +303,7 @@ final class PhoneHubClient {
     }
 
     func syncAssetsNow() {
-        guard let socket = activeSocket, !isStopped else { return }
+        guard let socket = activeSocket else { return }
         let entries: [[String: Any]] = buildAssets().map { entry in
             [
                 "path": entry.path,
@@ -212,7 +316,7 @@ final class PhoneHubClient {
     }
 
     func scheduleSnapshotSync() {
-        guard activeSocket != nil, !isStopped, !isSleeping else { return }
+        guard activeSocket != nil else { return }
         snapshotTask?.cancel()
         let delay = snapshotDebounce
         snapshotTask = Task { [weak self] in
@@ -227,159 +331,217 @@ final class PhoneHubClient {
     func syncSnapshotNow() {
         snapshotTask?.cancel()
         snapshotTask = nil
-        guard let socket = activeSocket, !isStopped, !isSleeping else { return }
+        guard let socket = activeSocket else { return }
         guard let snapshot = buildSnapshot() else { return }
         sendJSON(["type": "snapshot_sync", "snapshot": snapshot], on: socket)
     }
 
-    private func run() async {
-        var delay = quickestRetry
-
-        while !Task.isCancelled && !isStopped {
-            guard let bridgeURL = settings.bridgeURL(allowsLoopbackHTTP: allowsLoopbackHTTP) else {
-                status = .disconnected("Hub address must use https.")
-                return
-            }
-            guard let token = readToken(), !token.isEmpty else {
-                status = .disconnected("Missing bridge token.")
-                await waitBeforeRetrying(delay)
-                delay = min(delay * 2, slowestRetry)
-                continue
-            }
-
-            status = .connecting
-            var request = URLRequest(url: bridgeURL)
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            let activeSession = session ?? URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
-            session = activeSession
-            let socket = activeSession.webSocketTask(with: request)
-            socket.maximumMessageSize = Self.maxFrameBytes
-            connectingSocket = socket
-            socket.resume()
-
-            do {
-                let earlyFrames = try await verifyOpen(socket)
-                if connectingSocket === socket { connectingSocket = nil }
-                delay = quickestRetry
-                didConnect(socket)
-                for frame in earlyFrames {
-                    handleFrame(frame, on: socket)
-                }
-                let heartbeat = Task<Void, Never> { [weak self] in await self?.runHeartbeat(socket) }
-                heartbeatTask = heartbeat
-                defer {
-                    heartbeat.cancel()
-                    if heartbeatTask == heartbeat { heartbeatTask = nil }
-                }
-                try await pump(socket)
-                didDisconnect(socket, reason: nil)
-            } catch {
-                if connectingSocket === socket { connectingSocket = nil }
-                let code = (socket.response as? HTTPURLResponse)?.statusCode
-                let reason = code == 401 ? "Bridge token was rejected." : error.localizedDescription
-                socket.cancel(with: .goingAway, reason: nil)
-                didDisconnect(socket, reason: reason)
-            }
-
-            if Task.isCancelled || isStopped { return }
-            await waitBeforeRetrying(delay)
-            delay = min(delay * 2, slowestRetry)
+    private func apply(_ effects: [PhoneHubLifecycle.Effect]) {
+        pendingEffects.append(contentsOf: effects)
+        guard !isApplyingEffects else { return }
+        isApplyingEffects = true
+        defer { isApplyingEffects = false }
+        while !pendingEffects.isEmpty {
+            let effect = pendingEffects.removeFirst()
+            execute(effect)
         }
     }
 
-    // Outside the repo: URLSession only reports WebSocket handshake success or HTTP rejection once the first frame exchange runs.
-    private func verifyOpen(_ socket: URLSessionWebSocketTask) async throws -> [[String: Any]] {
-        let timeoutSeconds = max(heartbeatTimeout, 0.05)
-        let timeout = Task<Void, Never> {
-            try? await Task.sleep(nanoseconds: UInt64(timeoutSeconds * 1_000_000_000))
-            guard !Task.isCancelled else { return }
-            socket.cancel(with: .goingAway, reason: nil)
-        }
-        defer { timeout.cancel() }
-        let pingText = encodeJSON(["type": "ping", "ts": millis(now())])
-        try await socket.send(.string(pingText))
-        var earlyFrames: [[String: Any]] = []
-        while true {
-            let message = try await socket.receive()
+    private func execute(_ effect: PhoneHubLifecycle.Effect) {
+        switch effect {
+        case .openSocket(let gen):
+            openSocket(generation: gen)
+        case .closeSocket(let gen, let reason):
+            if let socket = sockets.removeValue(forKey: gen) {
+                let closeCode: URLSessionWebSocketTask.CloseCode = reason == .normal ? .normalClosure : .goingAway
+                socket.close(code: closeCode)
+            }
+        case .startVerifyTimer(let gen):
+            startVerifyTimer(generation: gen)
+        case .cancelVerifyTimer:
+            verifyTask?.cancel()
+            verifyTask = nil
+        case .startHeartbeat(let gen):
+            startHeartbeat(generation: gen)
+        case .cancelHeartbeat:
+            heartbeatTask?.cancel()
+            heartbeatTask = nil
+        case .scheduleRetry(let delayMs):
+            scheduleRetry(delayMs: delayMs)
+        case .cancelRetry:
+            retryTask?.cancel()
+            retryTask = nil
+        case .sendSleeping(let gen):
+            if let socket = sockets[gen] {
+                sendJSON(["type": "mac_sleeping"], on: socket)
+            }
+        case .syncAwake(let gen):
+            guard lifecycle.activeGeneration == gen, let socket = sockets[gen] else { return }
             lastFrameAt = now()
-            let text: String
-            switch message {
-            case .string(let s): text = s
-            case .data(let d): text = String(decoding: d, as: UTF8.self)
-            @unknown default: continue
-            }
-            guard let object = parseJSON(text) else { continue }
-            if object["type"] as? String == "pong" {
-                return earlyFrames
-            }
-            earlyFrames.append(object)
-        }
-    }
-
-    private func didConnect(_ socket: URLSessionWebSocketTask) {
-        activeSocket = socket
-        lastFrameAt = now()
-        status = .connected
-        syncAssetsNow()
-        syncAuthNow()
-        if isSleeping {
-            sendJSON(["type": "mac_sleeping"], on: socket)
-        } else {
+            sendJSON(["type": "mac_awake"], on: socket)
+            syncAssetsNow()
+            syncAuthNow()
             syncSnapshotNow()
+        case .clearLiveSessions:
+            snapshotTask?.cancel()
+            snapshotTask = nil
+            earlyFrames.removeAll()
+            closeAllStreams()
+            cancelAllHTTPTasks()
+        case .setStatus(let next):
+            status = next
         }
     }
 
-    private func didDisconnect(_ socket: URLSessionWebSocketTask, reason: String?) {
-        if activeSocket === socket {
-            activeSocket = nil
+    // Outside the repo: URLSession only reports WebSocket handshake success or HTTP rejection once the first frame exchange runs, and its async send/receive continuations can hang forever across sleep or cancel.
+    private func openSocket(generation gen: Int) {
+        guard case .handshaking(gen) = lifecycle.phase else { return }
+        guard let bridgeURL = settings.bridgeURL(allowsLoopbackHTTP: allowsLoopbackHTTP) else {
+            apply(lifecycle.invalidAddress(generation: gen, reason: "Hub address must use https."))
+            return
         }
-        snapshotTask?.cancel()
-        snapshotTask = nil
-        closeAllStreams()
-        cancelAllHTTPTasks()
-        if !isStopped {
-            status = .disconnected(reason)
+        guard let token = readToken(), !token.isEmpty else {
+            apply(lifecycle.attemptFailed(generation: gen, reason: "Missing bridge token."))
+            return
         }
-    }
 
-    private func waitBeforeRetrying(_ delay: TimeInterval) async {
-        let wait = Task<Void, Never> {
-            try? await Task.sleep(nanoseconds: UInt64(max(delay, 0) * 1_000_000_000))
-        }
-        retryDelay = wait
-        await wait.value
-        retryDelay = nil
-    }
+        var request = URLRequest(url: bridgeURL)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let socket = makeSocket(request)
+        sockets[gen] = socket
+        earlyFrames.removeAll()
+        socket.resume()
 
-    private func runHeartbeat(_ socket: URLSessionWebSocketTask) async {
-        while !Task.isCancelled && !isStopped {
-            try? await Task.sleep(nanoseconds: UInt64(max(heartbeatInterval, 0.05) * 1_000_000_000))
-            guard !Task.isCancelled, !isStopped, activeSocket === socket else { return }
-            if now().timeIntervalSince(lastFrameAt) > heartbeatTimeout {
-                socket.cancel(with: .goingAway, reason: nil)
-                return
+        let pingText = encodeJSON(["type": "ping", "ts": millis(now())])
+        socket.send(pingText) { [weak self] error in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self?.handleVerifySend(generation: gen, socket: socket, error: error)
+                }
             }
-            sendJSON(["type": "ping", "ts": millis(now())], on: socket)
         }
     }
 
-    private func pump(_ socket: URLSessionWebSocketTask) async throws {
-        while !Task.isCancelled && !isStopped {
-            let message = try await socket.receive()
+    private func handleVerifySend(generation gen: Int, socket: PhoneHubSocket, error: Error?) {
+        guard case .handshaking(gen) = lifecycle.phase, sockets[gen] === socket else { return }
+        if let error {
+            let reason = socket.httpStatusCode == 401 ? "Bridge token was rejected." : error.localizedDescription
+            apply(lifecycle.attemptFailed(generation: gen, reason: reason))
+            return
+        }
+        apply(lifecycle.verifySendSucceeded(generation: gen))
+        receiveNext(generation: gen, socket: socket)
+    }
+
+    private func receiveNext(generation gen: Int, socket: PhoneHubSocket) {
+        guard sockets[gen] === socket, isReceiving(generation: gen) else { return }
+        socket.receive { [weak self] result in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self?.handleReceive(generation: gen, socket: socket, result: result)
+                }
+            }
+        }
+    }
+
+    private func handleReceive(generation gen: Int, socket: PhoneHubSocket, result: Result<PhoneHubSocketMessage, Error>) {
+        guard sockets[gen] === socket, isReceiving(generation: gen) else { return }
+        switch result {
+        case .failure(let error):
+            let reason = socket.httpStatusCode == 401 ? "Bridge token was rejected." : error.localizedDescription
+            apply(lifecycle.attemptFailed(generation: gen, reason: reason))
+        case .success(let message):
             lastFrameAt = now()
             let text: String
             switch message {
             case .string(let s): text = s
             case .data(let d): text = String(decoding: d, as: UTF8.self)
-            @unknown default: continue
             }
-            if let object = parseJSON(text) {
-                handleFrame(object, on: socket)
+            let parsed = parseJSON(text)
+            switch lifecycle.phase {
+            case .awaitingPong(gen):
+                if let object = parsed {
+                    if object["type"] as? String == "pong" {
+                        let buffered = earlyFrames
+                        earlyFrames.removeAll()
+                        apply(lifecycle.pongReceived(generation: gen))
+                        for frame in buffered where lifecycle.activeGeneration == gen {
+                            handleFrame(frame, on: socket, generation: gen)
+                        }
+                    } else {
+                        earlyFrames.append(object)
+                    }
+                }
+                receiveNext(generation: gen, socket: socket)
+            case .connected(gen):
+                if let object = parsed {
+                    handleFrame(object, on: socket, generation: gen)
+                }
+                receiveNext(generation: gen, socket: socket)
+            case .sleeping(holdingGeneration: gen):
+                if let object = parsed, object["type"] as? String == "ping" {
+                    let ts = object["ts"] ?? millis(now())
+                    sendJSON(["type": "pong", "ts": ts], on: socket)
+                }
+                receiveNext(generation: gen, socket: socket)
+            default:
+                break
             }
         }
     }
 
-    private func handleFrame(_ msg: [String: Any], on socket: URLSessionWebSocketTask) {
+    private func isReceiving(generation gen: Int) -> Bool {
+        switch lifecycle.phase {
+        case .awaitingPong(gen), .connected(gen), .sleeping(holdingGeneration: gen):
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func startVerifyTimer(generation gen: Int) {
+        verifyTask?.cancel()
+        guard case .handshaking(gen) = lifecycle.phase else { return }
+        let timeoutSeconds = max(heartbeatTimeout, 0.05)
+        verifyTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(timeoutSeconds * 1_000_000_000))
+            guard let self, !Task.isCancelled else { return }
+            self.verifyTask = nil
+            self.apply(self.lifecycle.attemptFailed(generation: gen, reason: "Connection timed out."))
+        }
+    }
+
+    private func scheduleRetry(delayMs: Int) {
+        retryTask?.cancel()
+        guard case .waitingToRetry = lifecycle.phase else { return }
+        retryTask = Task { [weak self] in
+            if delayMs > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(delayMs) * 1_000_000)
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.retryTask = nil
+            self.apply(self.lifecycle.retryTimerFired())
+        }
+    }
+
+    private func startHeartbeat(generation gen: Int) {
+        heartbeatTask?.cancel()
+        guard lifecycle.activeGeneration == gen else { return }
+        heartbeatTask = Task { [weak self] in
+            while let self, !Task.isCancelled {
+                let interval = max(self.heartbeatInterval, 0.05)
+                try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+                guard !Task.isCancelled, self.lifecycle.activeGeneration == gen, let socket = self.sockets[gen] else { return }
+                if self.now().timeIntervalSince(self.lastFrameAt) > self.heartbeatTimeout {
+                    self.apply(self.lifecycle.attemptFailed(generation: gen, reason: "Heartbeat timed out."))
+                    return
+                }
+                self.sendJSON(["type": "ping", "ts": self.millis(self.now())], on: socket)
+            }
+        }
+    }
+
+    private func handleFrame(_ msg: [String: Any], on socket: PhoneHubSocket, generation gen: Int) {
         guard let type = msg["type"] as? String else { return }
         switch type {
         case "ping":
@@ -388,9 +550,9 @@ final class PhoneHubClient {
         case "pong":
             break
         case "http_req":
-            handleHTTPRequest(msg, on: socket)
+            handleHTTPRequest(msg, on: socket, generation: gen)
         case "sse_open":
-            handleSSEOpen(msg, on: socket)
+            handleSSEOpen(msg, on: socket, generation: gen)
         case "sse_close":
             if let id = msg["id"] as? String, let stream = bridgeStreams.removeValue(forKey: id) {
                 stream.close()
@@ -408,7 +570,7 @@ final class PhoneHubClient {
         }
     }
 
-    private func handleHTTPRequest(_ msg: [String: Any], on socket: URLSessionWebSocketTask) {
+    private func handleHTTPRequest(_ msg: [String: Any], on socket: PhoneHubSocket, generation gen: Int) {
         guard let id = msg["id"] as? String,
               let method = msg["method"] as? String,
               let path = msg["path"] as? String
@@ -428,7 +590,7 @@ final class PhoneHubClient {
                 let resolved = await produce()
                 guard let self, !Task.isCancelled else { return }
                 self.httpTasks[id] = nil
-                guard self.activeSocket === socket else { return }
+                guard self.lifecycle.activeGeneration == gen, self.sockets[gen] === socket else { return }
                 self.sendHTTPResponse(id: id, response: resolved, on: socket)
             }
         default:
@@ -436,7 +598,7 @@ final class PhoneHubClient {
         }
     }
 
-    private func sendHTTPResponse(id: String, response: PhoneServer.Response, on socket: URLSessionWebSocketTask) {
+    private func sendHTTPResponse(id: String, response: PhoneServer.Response, on socket: PhoneHubSocket) {
         let status: Int
         var headers: [String: String] = [:]
         let body: Data
@@ -472,7 +634,7 @@ final class PhoneHubClient {
         ], on: socket)
     }
 
-    private func handleSSEOpen(_ msg: [String: Any], on socket: URLSessionWebSocketTask) {
+    private func handleSSEOpen(_ msg: [String: Any], on socket: PhoneHubSocket, generation gen: Int) {
         guard let id = msg["id"] as? String else { return }
         let key = msg["key"] as? String ?? PhonePlace.home
         let page = msg["page"] as? String
@@ -483,7 +645,7 @@ final class PhoneHubClient {
         bridgeStreams[id] = stream
         stream.attach(
             sink: { [weak self] data in
-                guard let self, self.activeSocket === socket, self.bridgeStreams[id] === stream else { return }
+                guard let self, self.lifecycle.activeGeneration == gen, self.sockets[gen] === socket, self.bridgeStreams[id] === stream else { return }
                 self.sendJSON(["type": "sse_event", "id": id, "data": data], on: socket)
             },
             onEnd: { [weak self] in
@@ -491,7 +653,7 @@ final class PhoneHubClient {
                 let wasTracked = self.bridgeStreams[id] === stream
                 if wasTracked {
                     self.bridgeStreams.removeValue(forKey: id)
-                    if self.activeSocket === socket {
+                    if self.lifecycle.activeGeneration == gen, self.sockets[gen] === socket {
                         self.sendJSON(["type": "sse_end", "id": id], on: socket)
                     }
                 }
@@ -515,9 +677,9 @@ final class PhoneHubClient {
         }
     }
 
-    private func sendJSON(_ object: [String: Any], on socket: URLSessionWebSocketTask) {
+    private func sendJSON(_ object: [String: Any], on socket: PhoneHubSocket) {
         let text = encodeJSON(object)
-        socket.send(.string(text)) { _ in }
+        socket.send(text) { _ in }
     }
 
     private func encodeJSON(_ object: [String: Any]) -> String {
@@ -536,5 +698,9 @@ final class PhoneHubClient {
 
     private func millis(_ date: Date) -> Double {
         (date.timeIntervalSince1970 * 1000).rounded()
+    }
+
+    private static func milliseconds(_ seconds: TimeInterval) -> Int {
+        Int((max(seconds, 0) * 1000).rounded())
     }
 }

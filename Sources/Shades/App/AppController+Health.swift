@@ -220,7 +220,7 @@ extension AppController {
         health?.first { $0 == HealthCheck.badSignature }.map(CatWords.finding)
     }
 
-    private func currentPhoneHubHealth() -> PhoneHubHealth? {
+    func currentPhoneHubHealth() -> PhoneHubHealth? {
         guard settings.phone, let hub = settings.phoneHub else { return nil }
         if phoneHubStatus == .connected {
             return .connected(hub.publicAddress)

@@ -181,7 +181,7 @@ extension AppController {
             now: now
         )
         client.onStatusChange = { [weak self] next in
-            self?.phoneHubStatus = next
+            self?.phoneHubStatusChanged(next)
         }
         phoneHub = client
         phoneHubStatus = client.status
@@ -228,7 +228,39 @@ extension AppController {
         }
     }
 
+    func phoneHubStatusChanged(_ next: PhoneHubClient.Status) {
+        phoneHubStatus = next
+        guard let currentHealth = health else { return }
+        let existing = currentHealth.first { $0.check == HealthCheck.phoneHub }
+        if case .connecting = next, existing?.ok == false {
+            return
+        }
+        let expected = currentPhoneHubHealth().map(HealthCheck.phoneHubFinding)
+        if existing == expected {
+            phoneHubHealthTask?.cancel()
+            phoneHubHealthTask = nil
+            return
+        }
+        schedulePhoneHubHealthRefresh(immediate: next == .connected)
+    }
+
+    private func schedulePhoneHubHealthRefresh(immediate: Bool) {
+        phoneHubHealthTask?.cancel()
+        let delay = immediate ? 0 : phoneHubHealthDebounce
+        phoneHubHealthTask = Task { [weak self] in
+            if delay > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.phoneHubHealthTask = nil
+            guard self.health != nil else { return }
+            await self.runHealthCheck(asksServer: false)
+        }
+    }
+
     func stopPhoneHub(revokingAuth: Bool) {
+        phoneHubHealthTask?.cancel()
+        phoneHubHealthTask = nil
         phoneHubRepoTask?.cancel()
         phoneHubRepoTask = nil
         phoneHub?.stop(revokingAuth: revokingAuth)

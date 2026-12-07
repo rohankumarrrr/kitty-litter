@@ -326,7 +326,7 @@ enum HealthCheck {
     static let server = "server"
     static let phoneHub = "phone hub"
 
-    private static func phoneHubFinding(_ health: PhoneHubHealth) -> HealthFinding {
+    static func phoneHubFinding(_ health: PhoneHubHealth) -> HealthFinding {
         switch health {
         case .connected(let address):
             return HealthFinding(check: phoneHub, ok: true, advice: true, note: "Connected to your phone hub at \(address).")
