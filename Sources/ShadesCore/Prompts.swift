@@ -193,7 +193,10 @@ public enum Prompts {
             let warning = hasAttached && hasAppWindow ? untrustedAttachedAndAppWindow
                 : hasAppWindow ? untrustedAppWindow
                 : untrustedAttached
-            return "\(words)\n\n---\n\(intro)\n\n\(warning)\n\n\(attachedBlock(snapshot))"
+            let leftOutNote = hasAppWindow && !hasAttached && !snapshot.isViewingAppWindow
+                ? " Their screen was left out on purpose."
+                : ""
+            return "\(words)\n\n---\n\(intro)\(leftOutNote)\n\n\(warning)\n\n\(attachedBlock(snapshot))"
         }
         return "\(words)\n\n---\n\(intro)\n\n\(untrusted)\n\n\(screenBlock(snapshot, screenshotPath: screenshotPath))"
     }

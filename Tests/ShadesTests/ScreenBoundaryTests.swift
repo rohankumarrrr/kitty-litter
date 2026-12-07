@@ -367,6 +367,35 @@ final class ScreenBoundaryTests: XCTestCase {
         XCTAssertFalse(serverSide.sent.contains { $0.prompt.attachments.contains { $0.data == appWindowBytes } }, "server thread of seesAppWindow kitten still never receives app window")
     }
 
+    func testAppWindowNeverReachesAnythingWhenNoKittenOptsIn() async {
+        let appWindowBytes = Data("app-window-no-opt-in".utf8)
+        var screenWithAppWindow = Self.screen
+        screenWithAppWindow.isViewingAppWindow = true
+        screenWithAppWindow.appWindowJPEG = appWindowBytes
+        var sendsSeen = 0
+        for viewing in [true, false] {
+            var snapshot = screenWithAppWindow
+            snapshot.isViewingAppWindow = viewing
+            for steveProject in [nil, "/k/clawde", "/code/shades"] {
+                for route in Give.allCases {
+                    for target in ["Clawde", "Pepper", "Steve Pawsniak"] where route.picksAKitten || target == "Clawde" {
+                        let clawde = Kitten(name: "Clawde", role: "The system", covers: "Shades itself", folder: "/k/clawde", project: "/code/shades", seesScreen: false, takesAttachedFiles: true)
+                        let pepper = Kitten(name: "Pepper", role: "Finance", covers: "Their money", folder: "/k/pepper", seesScreen: false)
+                        let steve = Kitten(name: "Steve Pawsniak", role: "Professional", covers: "their career", folder: "/k/steve", project: steveProject, seesScreen: true)
+                        let world = World(kittens: [clawde, pepper, steve], frontierMode: .fullAccess)
+                        world.context.snapshotValue = snapshot
+                        await world.run(route, to: target)
+                        for send in world.sends {
+                            sendsSeen += 1
+                            XCTAssertFalse(send.prompt.attachments.contains { $0.data == appWindowBytes }, "viewing \(viewing) \(route) to \(target), Steve in \(steveProject ?? "own"): app window reached \(send.place)")
+                        }
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan(sendsSeen, 0)
+    }
+
     private static func carriesScreen(_ prompt: ServerPrompt) -> Bool {
         carriesScreen(AgentPrompt(text: prompt.text, attachments: prompt.attachments, model: prompt.model, runtimeMode: prompt.runtimeMode))
     }

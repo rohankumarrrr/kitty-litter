@@ -377,6 +377,10 @@ final class AppStage: CatStage {
         guard let channels = _channels, channels.visibleWindowID != nil else { return false }
         return isFrontmost && (channels.window.isMainWindow || channels.window.isKeyWindow || channels.isInFront)
     }
+    var channelsSelection: ChannelSelection? { _channels?.view.selection }
+    var isChannelsOnSettingsOrCustomSection: Bool {
+        _channels?.view.isSettingsOpen == true || _channels?.view.activeCustomSection != nil
+    }
     var isChannelsSeen: Bool {
         guard let channels = _channels else { return false }
         return NeverInFront.isKept ? channels.isOpen : (isFrontmost && channels.window.isKeyWindow && channels.isInFront)

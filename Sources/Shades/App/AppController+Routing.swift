@@ -219,7 +219,7 @@ extension AppController {
         let seesScreen = mayHaveScreen(kitten)
         let title = words.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty } ?? ""
         let takesAttached = !seesScreen && snapshot?.hasAttachedFiles == true && mayHaveAttachedFiles(kitten, title: title)
-        let takesAppWindow = !seesScreen && snapshot?.hasAppWindow == true && mayHaveAppWindow(kitten, title: title)
+        let takesAppWindow = !seesScreen && snapshot?.hasAppWindow == true && mayCaptureChannelsWindow() && mayHaveAppWindow(kitten, title: title)
         if !seesScreen && !takesAttached, snapshot?.isDropped == true {
             if let refused { refused() } else { onStarted?(.stopped(CatWords.cantTakeFiles(kitten.name))) }
             say(CatWords.cantTakeFiles(kitten.name))
@@ -228,7 +228,11 @@ extension AppController {
         }
         let shared = seesScreen ? snapshot : snapshot?.restricted(attached: takesAttached, appWindow: takesAppWindow)
         let attachedOnly = takesAttached || takesAppWindow
-        let missesScreen = errand != .correctionCopy && !carriesScreen(shared) && ScreenWords.pointAtScreen(words)
+        let hasLookedAtTarget = seesScreen ? carriesScreen(shared)
+            : takesAttached ? carriesScreen(shared)
+            : takesAppWindow ? (shared?.isViewingAppWindow == true && carriesScreen(shared))
+            : false
+        let missesScreen = errand != .correctionCopy && !hasLookedAtTarget && ScreenWords.pointAtScreen(words)
         let asked = asked ?? questionsAsked
         flow = Task {
             guard let projectID = await backend.projectID(atPath: kitten.workspace) else {
@@ -428,7 +432,7 @@ extension AppController {
                 takesAttached = await isClearOfFileRefusingKittens(thread)
             }
             var takesAppWindow = false
-            if !seesScreen, thread.machine == .mac, thread.takesScreen, snapshot?.hasAppWindow == true {
+            if !seesScreen, thread.machine == .mac, thread.takesScreen, snapshot?.hasAppWindow == true, mayCaptureChannelsWindow() {
                 takesAppWindow = await isClearOfAppWindowRefusingKittens(thread)
             }
             var landedAt: Landing?
@@ -461,7 +465,11 @@ extension AppController {
                 correction: correction,
                 attachedOnly: attachedOnly
             )
-            let missesScreen = !carriesScreen(shared) && ScreenWords.pointAtScreen(words, isFollowUp: true)
+            let hasLookedAtTarget = seesScreen ? carriesScreen(shared)
+                : takesAttached ? carriesScreen(shared)
+                : takesAppWindow ? (shared?.isViewingAppWindow == true && carriesScreen(shared))
+                : false
+            let missesScreen = !hasLookedAtTarget && ScreenWords.pointAtScreen(words, isFollowUp: true)
             var warning: Int?
             var heardBack = false
             var reached = true

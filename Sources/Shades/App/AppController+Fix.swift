@@ -21,7 +21,7 @@ extension AppController {
         let snapshot = capture.snapshot ?? ScreenSnapshot(focusRegion: region)
 
         let leftOut = lockdownLeavesScreenOut
-        let appWindowCanSee = leftOut && onOwnWindow && snapshot.hasAppWindow && lockedDownKitten.map { mayHaveAppWindow($0) } == true
+        let appWindowCanSee = leftOut && onOwnWindow && snapshot.hasAppWindow && mayCaptureChannelsWindow() && lockedDownKitten.map { mayHaveAppWindow($0) } == true
         let canSee = (!leftOut && !snapshot.isPrivate && snapshot.screenshotJPEG != nil) || appWindowCanSee
         let caption: String
         if let error = capture.error {
@@ -66,8 +66,10 @@ extension AppController {
             let shared: ScreenSnapshot?
             if !lockdownLeavesScreenOut {
                 shared = snapshot.isEmpty ? nil : snapshot
-            } else if onOwnWindow, snapshot.hasAppWindow {
-                shared = snapshot.appWindowOnly
+            } else if onOwnWindow, snapshot.hasAppWindow, mayCaptureChannelsWindow() {
+                var appOnly = snapshot.appWindowOnly
+                appOnly?.isViewingAppWindow = true
+                shared = appOnly
             } else {
                 shared = nil
             }
