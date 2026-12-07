@@ -120,14 +120,15 @@ shades --phone-hub off
 
 When `phone` and `phoneHub` are both configured:
 
-- `Shades.app` connects outbound over `wss://<hub>/bridge` with `Authorization: Bearer <bridge-token>`, refusing HTTP redirects, reconnecting with exponential backoff (0.5 s to 30 s), and keeping a 10 s / 25 s heartbeat.
+- `Shades.app` connects outbound over `wss://<hub>/bridge` with `Authorization: Bearer <bridge-token>`, refusing HTTP redirects, isolating each attempt in its own ephemeral `URLSession` (invalidated on close) driven by generation-tagged callbacks through `PhoneHubLifecycle` so a dropped `URLSessionWebSocketTask` completion handler can never wedge the bridge, reconnecting with exponential backoff (0.5 s to 30 s, capped at 2 s during initial post-wake retries), and keeping a 10 s / 25 s heartbeat.
 - On connect and state changes it syncs static mobile assets (`assets_sync`), paired phone key hashes and Web Push VAPID keys/subscriptions (`auth_sync`), and a debounced privacy-filtered snapshot (`snapshot_sync`) that excludes `PhonePlace.staysOnMac` desktop talks, redacts `privateFolders` transcripts, strips `<screen>` blocks and `captures/` paths, and omits checklist step words.
-- On macOS `willSleepNotification` it sends `mac_sleeping` immediately so open phones switch to Standby-Live (`Paused · Mac asleep`) in under a second; on `didWakeNotification` it sends `mac_awake` (or reconnects immediately) and applies any queued `reconcile` actions before returning `reconcile_ack`.
-- The pairing card displays the hub's permanent HTTPS address while local `TailscaleServe` continues as fallback, and `health.json` reports an advice-only `phone hub` finding that never makes `ok` false.
+- On macOS `willSleepNotification` it flushes any pending snapshot and sends `mac_sleeping` immediately so open phones switch to Standby-Live (`Paused · Mac asleep`) in under a second, and pauses reconnect attempts during DarkWakes while asleep. On `didWakeNotification` it unconditionally tears down any stale pre-sleep or wedged socket and its `URLSession`, resets backoff, reconnects immediately (retrying right away via `NWPathMonitor` as Wi-Fi and Tailscale interfaces come back up), sends `mac_awake` + fresh sync frames, and applies any queued `reconcile` actions before returning `reconcile_ack`.
+- The pairing card displays the hub's permanent HTTPS address while local `TailscaleServe` continues as fallback, and `health.json` refreshes automatically (non-blocking, without waiting on the server) whenever hub connectivity changes, reporting an advice-only `phone hub` finding that never makes `ok` false.
 
 ## Testing
 
 ```bash
 node --test hub/test/*.test.mjs
 swift test --filter PhoneHubTests
+swift test --filter PhoneHubWakeModelTests
 ```

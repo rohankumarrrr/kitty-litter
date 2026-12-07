@@ -844,6 +844,422 @@ final class PhoneHubTests: XCTestCase {
         XCTAssertEqual((revokedResp as? HTTPURLResponse)?.statusCode, 401)
     }
 
+    private final class FakePhoneHubSocket: PhoneHubSocket, @unchecked Sendable {
+        enum Behavior {
+            case healthy
+            case wedgedSend
+            case wedgedReceive
+            case connectThenWedgeReceive
+            case failSend(Error)
+        }
+
+        private let lock = NSLock()
+        let behavior: Behavior
+        var httpStatusCode: Int?
+        private(set) var resumed = false
+        private(set) var closedCodes: [URLSessionWebSocketTask.CloseCode] = []
+        private(set) var sentFrames: [[String: Any]] = []
+        private var queuedReceives: [Result<PhoneHubSocketMessage, Error>] = []
+        private var pendingReceive: (@Sendable (Result<PhoneHubSocketMessage, Error>) -> Void)?
+        private var deliveredInitialPong = false
+
+        init(behavior: Behavior) {
+            self.behavior = behavior
+        }
+
+        var isClosed: Bool {
+            lock.withLock { !closedCodes.isEmpty }
+        }
+
+        var sentTypes: [String] {
+            lock.withLock { sentFrames.compactMap { $0["type"] as? String } }
+        }
+
+        func resume() {
+            lock.withLock { resumed = true }
+        }
+
+        func send(_ text: String, completion: @escaping @Sendable (Error?) -> Void) {
+            if let data = text.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                lock.withLock { sentFrames.append(obj) }
+            }
+            switch behavior {
+            case .wedgedSend:
+                return
+            case .failSend(let error):
+                completion(error)
+            case .healthy, .wedgedReceive, .connectThenWedgeReceive:
+                completion(nil)
+            }
+        }
+
+        func receive(completion: @escaping @Sendable (Result<PhoneHubSocketMessage, Error>) -> Void) {
+            let immediate: Result<PhoneHubSocketMessage, Error>? = lock.withLock {
+                if !queuedReceives.isEmpty {
+                    return queuedReceives.removeFirst()
+                }
+                switch behavior {
+                case .wedgedReceive, .wedgedSend, .failSend:
+                    return nil
+                case .healthy:
+                    if !deliveredInitialPong {
+                        deliveredInitialPong = true
+                        return .success(.string("{\"type\":\"pong\"}"))
+                    }
+                    pendingReceive = completion
+                    return nil
+                case .connectThenWedgeReceive:
+                    if !deliveredInitialPong {
+                        deliveredInitialPong = true
+                        return .success(.string("{\"type\":\"pong\"}"))
+                    }
+                    return nil
+                }
+            }
+            if let immediate {
+                completion(immediate)
+            }
+        }
+
+        func drop(_ error: Error = URLError(.networkConnectionLost)) {
+            let waiter: (@Sendable (Result<PhoneHubSocketMessage, Error>) -> Void)? = lock.withLock {
+                let current = pendingReceive
+                pendingReceive = nil
+                if current == nil {
+                    queuedReceives.append(.failure(error))
+                }
+                return current
+            }
+            waiter?(.failure(error))
+        }
+
+        func close(code: URLSessionWebSocketTask.CloseCode) {
+            let waiter: (@Sendable (Result<PhoneHubSocketMessage, Error>) -> Void)? = lock.withLock {
+                closedCodes.append(code)
+                switch behavior {
+                case .wedgedSend, .wedgedReceive, .connectThenWedgeReceive:
+                    return nil
+                case .healthy, .failSend:
+                    let current = pendingReceive
+                    pendingReceive = nil
+                    return current
+                }
+            }
+            waiter?(.failure(URLError(.cancelled)))
+        }
+    }
+
+    private final class FakePathMonitor: PhoneHubPathMonitoring, @unchecked Sendable {
+        private let lock = NSLock()
+        private var handler: (@Sendable (PhoneHubNetworkPath) -> Void)?
+        private(set) var started = false
+        private(set) var stopped = false
+
+        func start(onChange: @escaping @Sendable (PhoneHubNetworkPath) -> Void) {
+            lock.withLock {
+                started = true
+                handler = onChange
+            }
+        }
+
+        func stop() {
+            lock.withLock {
+                stopped = true
+                handler = nil
+            }
+        }
+
+        func emit(isSatisfied: Bool, interfaces: [String]) {
+            let current = lock.withLock { handler }
+            current?(PhoneHubNetworkPath(isSatisfied: isSatisfied, interfaces: interfaces))
+        }
+    }
+
+    private final class HeldServer: ServerBackend, @unchecked Sendable {
+        var asks = 0
+
+        func signedInUntil(tryingAgain: Bool) async throws -> Date? {
+            asks += 1
+            return await withCheckedContinuation { (_: CheckedContinuation<Date?, Never>) in }
+        }
+
+        func projectID(forRepository repository: String) async throws -> String? { nil }
+        func folder(forRepository repository: String) async throws -> String? { nil }
+        func start(_ prompt: ServerPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> { AsyncThrowingStream { $0.finish() } }
+    }
+
+    private func makeScriptedClient(
+        sockets: [FakePhoneHubSocket],
+        pathMonitor: FakePathMonitor = FakePathMonitor(),
+        now: @escaping () -> Date = Date.init
+    ) throws -> (PhoneHubClient, () -> [FakePhoneHubSocket]) {
+        var remaining = sockets
+        var opened: [FakePhoneHubSocket] = []
+        let client = PhoneHubClient(
+            settings: PhoneHubSettings(address: try XCTUnwrap(URL(string: "https://hub.example.ts.net:4798"))),
+            readToken: { "test-bridge-token" },
+            respondHTTP: { _ in .status(200) },
+            openSSE: { _, _ in PhoneStream() },
+            buildAssets: { [] },
+            buildAuth: { PhoneHubClient.AuthPayload(pairedHashes: [], vapidPrivateKey: "", vapidPublicKey: "", pushSubscriptions: []) },
+            buildSnapshot: { ["version": 1] },
+            applyReconcile: { _ in [] },
+            now: now,
+            makeSocket: { _ in
+                let next = remaining.isEmpty ? FakePhoneHubSocket(behavior: .healthy) : remaining.removeFirst()
+                opened.append(next)
+                return next
+            },
+            pathMonitor: pathMonitor
+        )
+        client.quickestRetry = 0.02
+        client.slowestRetry = 0.2
+        client.wakeMaxRetry = 0.05
+        client.heartbeatInterval = 0.05
+        client.heartbeatTimeout = 0.08
+        client.snapshotDebounce = 0.02
+        return (client, { opened })
+    }
+
+    func testWedgedSendContinuationDoesNotBlockVerifyTimeoutOrDidWakeRecovery() async throws {
+        let wedged1 = FakePhoneHubSocket(behavior: .wedgedSend)
+        let healthy = FakePhoneHubSocket(behavior: .healthy)
+        let (client, opened) = try makeScriptedClient(sockets: [wedged1, healthy])
+        defer { client.stop() }
+
+        client.start()
+
+        let recoveredByVerifyTimeout = await until(seconds: 2) {
+            client.isConnected && opened().count == 2
+        }
+        XCTAssertTrue(recoveredByVerifyTimeout, "verifyOpen timeout must break out of a hung send continuation and open a fresh socket")
+        XCTAssertTrue(wedged1.isClosed)
+        XCTAssertTrue(healthy.sentTypes.contains("mac_awake"))
+        XCTAssertTrue(healthy.sentTypes.contains("snapshot_sync"))
+
+        let wedged2 = FakePhoneHubSocket(behavior: .wedgedSend)
+        let recovered = FakePhoneHubSocket(behavior: .healthy)
+        let (wakeClient, wakeOpened) = try makeScriptedClient(sockets: [wedged2, recovered])
+        wakeClient.heartbeatTimeout = 30
+        defer { wakeClient.stop() }
+
+        wakeClient.start()
+        let firstAttemptStarted = await until(seconds: 2) { wedged2.resumed }
+        XCTAssertTrue(firstAttemptStarted)
+
+        wakeClient.didWake()
+
+        let recoveredImmediatelyOnWake = await until(seconds: 2) {
+            wakeClient.isConnected && wakeOpened().count == 2
+        }
+        XCTAssertTrue(recoveredImmediatelyOnWake, "didWake must break out of a hung send continuation immediately without waiting for verifyOpen timeout")
+        XCTAssertTrue(wedged2.isClosed)
+        XCTAssertTrue(recovered.sentTypes.contains("mac_awake"))
+        XCTAssertTrue(recovered.sentTypes.contains("snapshot_sync"))
+    }
+
+    func testWedgedReceiveContinuationDuringHandshakeAndHeartbeatRecoversCleanly() async throws {
+        var clock = Date(timeIntervalSince1970: 1_750_000_000)
+        let wedgedHandshake = FakePhoneHubSocket(behavior: .wedgedReceive)
+        let wedgedPump = FakePhoneHubSocket(behavior: .connectThenWedgeReceive)
+        let healthy = FakePhoneHubSocket(behavior: .healthy)
+        let (client, opened) = try makeScriptedClient(sockets: [wedgedHandshake, wedgedPump, healthy], now: { clock })
+        defer { client.stop() }
+
+        client.start()
+
+        let reachedSecondSocket = await until(seconds: 2) {
+            opened().count == 2 && client.isConnected
+        }
+        XCTAssertTrue(reachedSecondSocket, "verifyOpen timeout must break out of a hung receive continuation")
+        XCTAssertTrue(wedgedHandshake.isClosed)
+
+        clock = clock.addingTimeInterval(60)
+
+        let recoveredFromWedgedPump = await until(seconds: 2) {
+            opened().count == 3 && client.isConnected
+        }
+        XCTAssertTrue(recoveredFromWedgedPump, "heartbeat timeout must break out of a hung receive continuation and reconnect cleanly")
+        XCTAssertTrue(wedgedPump.isClosed)
+        XCTAssertTrue(healthy.sentTypes.contains("mac_awake"))
+        XCTAssertTrue(healthy.sentTypes.contains("snapshot_sync"))
+    }
+
+    func testDarkWakeDropDoesNotReconnectWhileSleepingAndLidWakeReconnectsWhenNetworkReturns() async throws {
+        let initial = FakePhoneHubSocket(behavior: .healthy)
+        let wakeNoRoute = FakePhoneHubSocket(behavior: .failSend(URLError(.notConnectedToInternet)))
+        let wakeWifiOnly = FakePhoneHubSocket(behavior: .wedgedSend)
+        let wakeTailscaleUp = FakePhoneHubSocket(behavior: .healthy)
+        let pathMonitor = FakePathMonitor()
+        let (client, opened) = try makeScriptedClient(
+            sockets: [initial, wakeNoRoute, wakeWifiOnly, wakeTailscaleUp],
+            pathMonitor: pathMonitor
+        )
+        client.quickestRetry = 20
+        client.slowestRetry = 30
+        client.wakeMaxRetry = 20
+        client.heartbeatTimeout = 30
+        defer { client.stop() }
+
+        client.start()
+        let initiallyConnected = await until(seconds: 2) { client.isConnected }
+        XCTAssertTrue(initiallyConnected)
+        pathMonitor.emit(isSatisfied: true, interfaces: ["en0", "utun4"])
+        let sawInitialPath = await until(seconds: 2) { client.lastNetworkPath == PhoneHubNetworkPath(isSatisfied: true, interfaces: ["en0", "utun4"]) }
+        XCTAssertTrue(sawInitialPath)
+
+        client.willSleep()
+        XCTAssertTrue(initial.sentTypes.contains("mac_sleeping"))
+
+        pathMonitor.emit(isSatisfied: false, interfaces: [])
+        initial.drop(URLError(.networkConnectionLost))
+        let dropped = await until(seconds: 2) {
+            !client.isConnected && client.lastNetworkPath == PhoneHubNetworkPath(isSatisfied: false, interfaces: [])
+        }
+        XCTAssertTrue(dropped)
+
+        pathMonitor.emit(isSatisfied: true, interfaces: ["en0"])
+        let sawDarkWakeWifi = await until(seconds: 2) {
+            client.lastNetworkPath == PhoneHubNetworkPath(isSatisfied: true, interfaces: ["en0"])
+        }
+        XCTAssertTrue(sawDarkWakeWifi)
+        XCTAssertEqual(opened().count, 1, "DarkWake socket drop and path changes while sleeping must never open a reconnect socket")
+
+        pathMonitor.emit(isSatisfied: false, interfaces: [])
+        let sawSleepPathDown = await until(seconds: 2) {
+            client.lastNetworkPath == PhoneHubNetworkPath(isSatisfied: false, interfaces: [])
+        }
+        XCTAssertTrue(sawSleepPathDown)
+        client.didWake()
+
+        let wakeFailedAndWaiting = await until(seconds: 2) {
+            opened().count == 2 && !client.isConnected && client.status != .connecting
+        }
+        XCTAssertTrue(wakeFailedAndWaiting)
+
+        pathMonitor.emit(isSatisfied: true, interfaces: ["en0"])
+        let retriedOnWifi = await until(seconds: 2) {
+            opened().count == 3 && wakeWifiOnly.resumed && client.lastNetworkPath == PhoneHubNetworkPath(isSatisfied: true, interfaces: ["en0"])
+        }
+        XCTAssertTrue(retriedOnWifi, "path becoming satisfied must cancel long retry backoff and reconnect immediately")
+
+        pathMonitor.emit(isSatisfied: true, interfaces: ["en0", "utun4"])
+        let reconnectedOnTailscale = await until(seconds: 2) { client.isConnected && opened().count == 4 }
+        XCTAssertTrue(reconnectedOnTailscale, "new Tailscale interface appearing during stuck handshake must immediately reconnect")
+        XCTAssertTrue(wakeWifiOnly.isClosed)
+        XCTAssertTrue(wakeTailscaleUp.sentTypes.contains("mac_awake"))
+        XCTAssertTrue(wakeTailscaleUp.sentTypes.contains("snapshot_sync"))
+    }
+
+    func testDidWakeTearsDownStalePreSleepActiveSocketAndReconnectsFresh() async throws {
+        let preSleep = FakePhoneHubSocket(behavior: .connectThenWedgeReceive)
+        let fresh = FakePhoneHubSocket(behavior: .healthy)
+        let (client, opened) = try makeScriptedClient(sockets: [preSleep, fresh])
+        client.heartbeatTimeout = 30
+        defer { client.stop() }
+
+        client.start()
+        let connected = await until(seconds: 2) { client.isConnected }
+        XCTAssertTrue(connected)
+
+        client.willSleep()
+        XCTAssertTrue(preSleep.sentTypes.contains("mac_sleeping"))
+
+        client.didWake()
+
+        let reconnectedFresh = await until(seconds: 2) {
+            opened().count == 2 && client.isConnected
+        }
+        XCTAssertTrue(reconnectedFresh, "didWake must tear down any stale pre-sleep socket and reconnect with a fresh session")
+        XCTAssertTrue(preSleep.isClosed)
+        XCTAssertTrue(fresh.sentTypes.contains("mac_awake"))
+        XCTAssertTrue(fresh.sentTypes.contains("snapshot_sync"))
+    }
+
+    func testPhoneHubStatusChangesRefreshHealthWithoutWaitingOnServer() async throws {
+        let noon = Date(timeIntervalSince1970: 1_750_000_000)
+        let log = Log()
+        let stage = FakeStage(log: log)
+        let heldServer = HeldServer()
+        var reported: [[HealthFinding]] = []
+        var settings = Settings()
+        settings.phone = true
+        settings.phoneHub = PhoneHubSettings(address: try XCTUnwrap(URL(string: "https://hub.example.ts.net:4798")))
+
+        let controller = AppController(
+            dependencies: AppDependencies(
+                backend: FakeBackend(),
+                server: heldServer,
+                context: FakeContext(log: log),
+                voice: FakeVoice(),
+                inserter: FakeInserter(),
+                keys: FakeKeys(),
+                settings: settings,
+                saveSettings: { _ in },
+                routerFolder: { "/shades/router" },
+                reportHealth: { findings, _ in reported.append(findings) },
+                phoneKeys: MemoryPhoneKeys(),
+                phoneHubTokens: MemoryPhoneHubTokens(token: "tok")
+            ),
+            stage: stage,
+            now: { noon }
+        )
+        controller.threadListWait = 0
+        controller.threadListArrived = true
+
+        let s1 = FakePhoneHubSocket(behavior: .healthy)
+        let s2 = FakePhoneHubSocket(behavior: .healthy)
+        var queue = [s1, s2]
+        let pathMonitor = FakePathMonitor()
+        let client = PhoneHubClient(
+            settings: try XCTUnwrap(settings.phoneHub),
+            readToken: { "tok" },
+            respondHTTP: { _ in .status(200) },
+            openSSE: { _, _ in PhoneStream() },
+            buildAssets: { [] },
+            buildAuth: { PhoneHubClient.AuthPayload(pairedHashes: [], vapidPrivateKey: "", vapidPublicKey: "", pushSubscriptions: []) },
+            buildSnapshot: { ["version": 1] },
+            applyReconcile: { _ in [] },
+            now: { noon },
+            makeSocket: { _ in queue.isEmpty ? FakePhoneHubSocket(behavior: .healthy) : queue.removeFirst() },
+            pathMonitor: pathMonitor
+        )
+        client.quickestRetry = 20
+        client.slowestRetry = 30
+        controller.phoneHubHealthDebounce = 0.02
+        client.onStatusChange = { [weak controller] next in
+            controller?.phoneHubStatusChanged(next)
+        }
+        controller.phoneHub = client
+        defer { client.stop() }
+
+        await controller.runHealthCheck(asksServer: false)
+        XCTAssertEqual(reported.last?.first(where: { $0.check == HealthCheck.phoneHub })?.ok, false)
+        let asksBeforeStatusChange = heldServer.asks
+
+        client.start()
+        let reportedConnected = await until(seconds: 2) {
+            reported.last?.first(where: { $0.check == HealthCheck.phoneHub })?.ok == true
+        }
+        XCTAssertTrue(reportedConnected, "connecting to the phone hub must refresh health.json")
+        XCTAssertEqual(heldServer.asks, asksBeforeStatusChange, "phone hub health refresh must never wait on or query the server")
+
+        s1.drop(URLError(.networkConnectionLost))
+        let reportedDisconnected = await until(seconds: 2) {
+            reported.last?.first(where: { $0.check == HealthCheck.phoneHub })?.ok == false
+        }
+        XCTAssertTrue(reportedDisconnected, "disconnecting from the phone hub must refresh health.json")
+        XCTAssertTrue(HealthCheck.report(try XCTUnwrap(reported.last), pid: 1, version: "v", at: noon).ok)
+
+        client.didWake()
+        let reportedReconnected = await until(seconds: 2) {
+            reported.last?.first(where: { $0.check == HealthCheck.phoneHub })?.ok == true
+        }
+        XCTAssertTrue(reportedReconnected, "reconnecting to the phone hub must refresh health.json back to ok")
+        XCTAssertEqual(heldServer.asks, asksBeforeStatusChange)
+    }
+
     private func findFreeLoopbackPort() throws -> UInt16 {
         let sock = socket(AF_INET, SOCK_STREAM, 0)
         guard sock >= 0 else { throw URLError(.cannotOpenFile) }

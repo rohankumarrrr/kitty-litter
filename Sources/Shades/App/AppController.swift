@@ -205,6 +205,8 @@ final class AppController {
     var phone: PhoneLink?
     var phoneHub: PhoneHubClient?
     var phoneHubStatus: PhoneHubClient.Status?
+    var phoneHubHealthTask: Task<Void, Never>?
+    var phoneHubHealthDebounce: TimeInterval = 1
     var phoneHubRepositories: [String: String] = [:]
     var phoneHubRepoTask: Task<Void, Never>?
     var pendingPhoneHubReadAt: [String: PendingHubRead] = [:]
