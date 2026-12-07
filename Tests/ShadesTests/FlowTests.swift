@@ -7068,4 +7068,172 @@ extension FlowTests {
         XCTAssertNil(stage.listeningIn)
         XCTAssertNil(controller.voiceMode)
     }
+
+    func testAskCapturesAppWindowWhenVisibleAndRoutesItOnlyToSeesAppWindowKittenWithoutScreenWarning() async throws {
+        let clawde = Kitten(name: "Clawde", role: "The system", covers: "The Kitty Litter itself", folder: "/k/clawde", seesScreen: false, seesAppWindow: true)
+        let appWindowBytes = Data("kitty-litter-shot".utf8)
+        let safariBytes = Data("safari-shot".utf8)
+        kittens = [clawde]
+        backend.projects[clawde.folder] = "p-clawde"
+        backend.routerSays["why is this screen card clipped?"] = "KITTEN: 1"
+        stage.visibleChannelsWindowID = 777
+        stage.isViewingChannelsWindow = true
+        context.snapshotValue = ScreenSnapshot(
+            appName: "Safari",
+            windowTitle: "Docs",
+            pageText: "Secret safari page",
+            screenshotJPEG: safariBytes,
+            isViewingAppWindow: true,
+            appWindowJPEG: appWindowBytes
+        )
+
+        await controller.beginAsk()
+        XCTAssertEqual(context.options.last?.appWindowID, 777)
+        XCTAssertEqual(context.options.last?.isViewingAppWindow, true)
+        XCTAssertEqual(stage.input?.caption, "Looking at The Kitty Litter")
+
+        stage.type("why is this screen card clipped?")
+        await settle()
+
+        let toClawde = try XCTUnwrap(backend.sent.last { $0.prompt.projectID == "p-clawde" })
+        XCTAssertEqual(toClawde.prompt.attachments, [AgentAttachment(name: ScreenSnapshot.appWindowAttachmentName, mimeType: "image/jpeg", data: appWindowBytes)])
+        XCTAssertTrue(toClawde.prompt.text.contains("<attached>\n"))
+        XCTAssertFalse(toClawde.prompt.text.contains("Safari"))
+        XCTAssertFalse(toClawde.prompt.text.contains("Secret safari page"))
+        XCTAssertFalse(toClawde.prompt.text.contains("Their screen was left out on purpose."))
+        XCTAssertFalse(stage.bubbles.contains {
+            if case .notice(_, let text, _, _) = $0 { return text == CatWords.sendTheLink }
+            return false
+        }, "no screen-left-out warning when app window was delivered")
+
+        stage.visibleChannelsWindowID = nil
+        stage.isViewingChannelsWindow = false
+        context.snapshotValue = ScreenSnapshot(appName: "Safari", screenshotJPEG: safariBytes)
+        backend.routerSays["look at this screen"] = "KITTEN: 1"
+        await controller.beginAsk()
+        XCTAssertNil(context.options.last?.appWindowID)
+        XCTAssertEqual(stage.input?.caption, "Looking at Safari")
+        stage.type("look at this screen")
+        await settle()
+
+        let withoutWindow = try XCTUnwrap(backend.sent.last { $0.prompt.projectID == "p-clawde" })
+        XCTAssertTrue(withoutWindow.prompt.attachments.isEmpty)
+        XCTAssertTrue(withoutWindow.prompt.text.contains("Their screen was left out on purpose."))
+
+        controller.lockdownPicked(clawde)
+        let beforeFix = backend.sent.count
+        controller.sendFix("header overlaps", snapshot: ScreenSnapshot(appName: "Safari", screenshotJPEG: safariBytes, isViewingAppWindow: true, appWindowJPEG: appWindowBytes), onOwnWindow: true)
+        await settle()
+        let ownFix = try XCTUnwrap(backend.sent.dropFirst(beforeFix).last)
+        XCTAssertEqual(ownFix.prompt.attachments, [AgentAttachment(name: ScreenSnapshot.appWindowAttachmentName, mimeType: "image/jpeg", data: appWindowBytes)])
+        XCTAssertFalse(ownFix.prompt.text.contains("Safari"))
+
+        let beforeOtherFix = backend.sent.count
+        controller.sendFix("safari bug", snapshot: ScreenSnapshot(appName: "Safari", screenshotJPEG: safariBytes, isViewingAppWindow: false, appWindowJPEG: appWindowBytes), onOwnWindow: false)
+        await settle()
+        let otherFix = try XCTUnwrap(backend.sent.dropFirst(beforeOtherFix).last)
+        XCTAssertTrue(otherFix.prompt.attachments.isEmpty)
+        XCTAssertFalse(otherFix.prompt.text.contains("Safari"))
+    }
+
+    func testPointingAtAnotherAppWhileKittyLitterIsOnlyVisibleStillWarnsAndMarksScreenLeftOut() async throws {
+        let clawde = Kitten(name: "Clawde", role: "The system", covers: "The Kitty Litter itself", folder: "/k/clawde", seesScreen: false, seesAppWindow: true)
+        kittens = [clawde]
+        backend.projects[clawde.folder] = "p-clawde"
+        for visible in [false, true] {
+            backend.routerSays["what does this page say?"] = "KITTEN: 1"
+            stage.visibleChannelsWindowID = visible ? 777 : nil
+            stage.isViewingChannelsWindow = false
+            context.snapshotValue = ScreenSnapshot(
+                appName: "Safari",
+                windowTitle: "Docs",
+                pageText: "Secret safari page",
+                screenshotJPEG: Data("safari-shot".utf8),
+                isViewingAppWindow: false,
+                appWindowJPEG: visible ? Data("kitty-litter-shot".utf8) : nil
+            )
+            let before = backend.sent.count
+            stage.bubbles.removeAll()
+            await controller.beginAsk()
+            stage.type("what does this page say?")
+            await settle()
+            let toClawde = try XCTUnwrap(backend.sent.dropFirst(before).last { $0.prompt.projectID == "p-clawde" })
+            let warned = stage.bubbles.contains {
+                if case .notice(_, let text, _, _) = $0 { return text == CatWords.sendTheLink }
+                return false
+            }
+            XCTAssertTrue(warned, "visible=\(visible): pointing at another frontmost app still shows send-the-link warning")
+            XCTAssertTrue(toClawde.prompt.text.contains("Their screen was left out on purpose."), "visible=\(visible): prompt still states screen was left out")
+            if visible {
+                XCTAssertEqual(toClawde.prompt.attachments.map(\.name), [ScreenSnapshot.appWindowAttachmentName])
+                XCTAssertTrue(toClawde.prompt.text.contains("<attached>\n"))
+            } else {
+                XCTAssertTrue(toClawde.prompt.attachments.isEmpty)
+            }
+        }
+    }
+
+    func testAppWindowCaptureIsSuppressedWhenWindowShowsSensitiveChannelOrThread() async throws {
+        let clawde = Kitten(name: "Clawde", role: "The system", covers: "The Kitty Litter itself", folder: "/k/clawde", seesScreen: false, seesAppWindow: true)
+        let pepper = Kitten(name: "Pepper", role: "Finance", covers: "Their money", folder: "/k/pepper", seesScreen: false)
+        kittens = [clawde, pepper]
+        backend.projects[clawde.folder] = "p-clawde"
+        backend.projects[pepper.folder] = "p-pepper"
+
+        let pepperThread = AgentThread(id: "pep", title: "Budget", projectTitle: nil, status: .completed, model: "m", updatedAt: clock, runtimeMode: .fullAccess, projectPath: pepper.folder)
+        let talkThread = AgentThread(id: "talk-1", title: "Pricing question", projectTitle: "Shades router", status: .completed, model: "m", updatedAt: clock, runtimeMode: .approvalRequired, projectPath: "/shades/router")
+        let privateThread = AgentThread(id: "priv", title: "Private notes", projectTitle: nil, status: .completed, model: "m", updatedAt: clock, runtimeMode: .fullAccess, projectPath: "/private/vault")
+        let clawdeThread = AgentThread(id: "clw", title: "Fix sidebar", projectTitle: nil, status: .completed, model: "m", updatedAt: clock, runtimeMode: .fullAccess, projectPath: clawde.folder)
+        var settings = controller.settings
+        settings.privateFolders = PrivateFolders(["/private/vault"])
+        controller.apply(settings)
+        backend.listed = [pepperThread, talkThread, privateThread, clawdeThread]
+        controller.threadsChanged([pepperThread, talkThread, privateThread, clawdeThread])
+
+        let blockedSelections: [(String, ChannelSelection)] = [
+            ("Pepper thread", .thread("pep", in: .channel(.of(pepper)))),
+            ("Pepper channel", .channel(.of(pepper))),
+            ("Pepper thread in Activity", .thread("pep", in: .activity)),
+            ("Shades channel", .channel(.shades)),
+            ("Shades talk thread", .thread("talk-1", in: .activity)),
+            ("Private folder thread", .thread("priv", in: .threads)),
+            ("Unlisted thread", .thread("unknown-thread", in: .activity)),
+        ]
+
+        for (label, selection) in blockedSelections {
+            controller.channelsPressed(selecting: selection)
+            stage.visibleChannelsWindowID = 777
+            stage.isViewingChannelsWindow = true
+            stage.isChannelsOnSettingsOrCustomSection = false
+            context.snapshotValue = ScreenSnapshot(appName: "Safari", screenshotJPEG: Data("safari-shot".utf8), isViewingAppWindow: true, appWindowJPEG: Data("sensitive-window".utf8))
+            backend.routerSays["why is this card clipped?"] = "KITTEN: 1"
+            let before = backend.sent.count
+            await controller.beginAsk()
+            XCTAssertNil(context.options.last?.appWindowID, "\(label): must not request appWindowID")
+            stage.type("why is this card clipped?")
+            await settle()
+            let toClawde = try XCTUnwrap(backend.sent.dropFirst(before).last { $0.prompt.projectID == "p-clawde" })
+            XCTAssertTrue(toClawde.prompt.attachments.isEmpty, "\(label): window screenshot must not reach Clawde")
+        }
+
+        for (label, selection, custom) in [
+            ("Clawde thread", ChannelSelection.thread("clw", in: .channel(.of(clawde))), false),
+            ("Activity page", ChannelSelection.activity, false),
+            ("Settings over Pepper", ChannelSelection.channel(.of(pepper)), true),
+        ] {
+            controller.channelsPressed(selecting: selection)
+            stage.visibleChannelsWindowID = 777
+            stage.isViewingChannelsWindow = true
+            stage.isChannelsOnSettingsOrCustomSection = custom
+            context.snapshotValue = ScreenSnapshot(appName: "Safari", screenshotJPEG: Data("safari-shot".utf8), isViewingAppWindow: true, appWindowJPEG: Data("safe-window".utf8))
+            backend.routerSays["why is this card clipped?"] = "KITTEN: 1"
+            let before = backend.sent.count
+            await controller.beginAsk()
+            XCTAssertEqual(context.options.last?.appWindowID, 777, "\(label): should capture appWindowID")
+            stage.type("why is this card clipped?")
+            await settle()
+            let toClawde = try XCTUnwrap(backend.sent.dropFirst(before).last { $0.prompt.projectID == "p-clawde" })
+            XCTAssertEqual(toClawde.prompt.attachments.map(\.name), [ScreenSnapshot.appWindowAttachmentName], "\(label): should deliver appWindow")
+        }
+    }
 }

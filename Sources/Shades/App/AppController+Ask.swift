@@ -82,6 +82,12 @@ extension AppController {
     func askCaption(_ capture: Capture) -> String? {
         if let error = capture.error { return CatWords.problem(error, while: .seeing) }
         guard let snapshot = capture.snapshot else { return CatWords.cantSeeScreen }
+        if snapshot.isViewingAppWindow {
+            if snapshot.appWindowJPEG == nil && snapshot.screenshotJPEG == nil {
+                return screenBlockedBy ?? CatWords.needsScreenRecording
+            }
+            return CatWords.looking(at: snapshot)
+        }
         if snapshot.isPrivate { return CatWords.privateApp }
         if snapshot.screenshotJPEG == nil { return screenBlockedBy ?? CatWords.needsScreenRecording }
         return CatWords.looking(at: snapshot)
@@ -102,7 +108,7 @@ extension AppController {
         replyTask = Task {
             let snapshot = await capture?.value.snapshot
             if generation == replyGeneration {
-                reply?.note = snapshot?.isPrivate == true ? CatWords.privateApp : screenTip()
+                reply?.note = (snapshot?.isPrivate == true && snapshot?.isViewingAppWindow != true) ? CatWords.privateApp : screenTip()
                 if reply?.note != nil { renderBubble() }
             }
             await runQuickTurn(question, snapshot: snapshot, generation: generation)

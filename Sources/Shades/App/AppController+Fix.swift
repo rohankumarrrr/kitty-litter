@@ -21,13 +21,14 @@ extension AppController {
         let snapshot = capture.snapshot ?? ScreenSnapshot(focusRegion: region)
 
         let leftOut = lockdownLeavesScreenOut
-        let canSee = !leftOut && !snapshot.isPrivate && snapshot.screenshotJPEG != nil
+        let appWindowCanSee = leftOut && onOwnWindow && snapshot.hasAppWindow && mayCaptureChannelsWindow() && lockedDownKitten.map { mayHaveAppWindow($0) } == true
+        let canSee = (!leftOut && !snapshot.isPrivate && snapshot.screenshotJPEG != nil) || appWindowCanSee
         let caption: String
         if let error = capture.error {
             caption = CatWords.problem(error, while: .seeing)
-        } else if snapshot.isPrivate {
+        } else if snapshot.isPrivate && !appWindowCanSee {
             caption = CatWords.privateApp
-        } else if leftOut {
+        } else if leftOut && !appWindowCanSee {
             caption = CatWords.cantSeeYourScreen(lockedDownKitten?.name ?? frontierName)
         } else if !canSee {
             caption = screenBlockedBy ?? CatWords.needsScreenRecording
@@ -61,8 +62,20 @@ extension AppController {
 
     func sendFix(_ description: String, snapshot: ScreenSnapshot, onOwnWindow: Bool = false) {
         defer { catGoesHomeSoon() }
-        let shared = lockdownLeavesScreenOut || snapshot.isEmpty ? nil : snapshot
-        guard settings.lockdown == nil else { return sendLockedDown(description.isEmpty ? CatWords.fixThis : description, snapshot: shared) }
+        if settings.lockdown != nil {
+            let shared: ScreenSnapshot?
+            if !lockdownLeavesScreenOut {
+                shared = snapshot.isEmpty ? nil : snapshot
+            } else if onOwnWindow, snapshot.hasAppWindow, mayCaptureChannelsWindow() {
+                var appOnly = snapshot.appWindowOnly
+                appOnly?.isViewingAppWindow = true
+                shared = appOnly
+            } else {
+                shared = nil
+            }
+            return sendLockedDown(description.isEmpty ? CatWords.fixThis : description, snapshot: shared)
+        }
+        let shared = snapshot.isEmpty ? nil : snapshot
         let said = description.isEmpty ? nil : description
         let path = saveScreenshot(of: shared)
         let what = said ?? shared?.appName.map { "Something in \($0)" } ?? "Something on screen"

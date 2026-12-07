@@ -405,19 +405,33 @@ final class ChangeRequestTests: XCTestCase {
           "role": "Helper",
           "covers": "Builds",
           "takesAttachedFiles": true,
+          "seesAppWindow": true,
           "usesFallback": true
         }
         """
         try Data(openProfile.utf8).write(to: kittenProfile)
         let tighten = files.check(try asked(encoded([
             "file": kittenProfile.path,
-            "replace": "  \"takesAttachedFiles\": true,\n  \"usesFallback\": true\n}",
-            "with": "  \"seesScreen\": false,\n  \"takesAttachedFiles\": false,\n  \"usesFallback\": false,\n  \"planned\": true\n}",
+            "replace": "  \"takesAttachedFiles\": true,\n  \"seesAppWindow\": true,\n  \"usesFallback\": true\n}",
+            "with": "  \"seesScreen\": false,\n  \"takesAttachedFiles\": false,\n  \"seesAppWindow\": false,\n  \"usesFallback\": false,\n  \"planned\": true\n}",
         ])))
         XCTAssertNil(tighten.problem)
         XCTAssertEqual(tighten.opensScreenBlock, [])
         XCTAssertEqual(tighten.widens, [])
         XCTAssertFalse(tighten.isLoosening)
+
+        try Data(screenlessProfile.utf8).write(to: kittenProfile)
+        let enableAppWindow = files.check(try asked(encoded([
+            "file": kittenProfile.path,
+            "replace": "  \"seesScreen\": false\n}",
+            "with": "  \"seesScreen\": false,\n  \"seesAppWindow\": true\n}",
+        ])))
+        XCTAssertNil(enableAppWindow.problem)
+        XCTAssertEqual(enableAppWindow.opensScreenBlock, [])
+        XCTAssertEqual(enableAppWindow.widens, ["Sets `seesAppWindow` to `true`."])
+        XCTAssertTrue(enableAppWindow.isLoosening)
+        try files.apply(enableAppWindow)
+        XCTAssertEqual(Kittens.load(from: home.appendingPathComponent("kittens")).first?.seesAppWindow, true)
 
         let plannedProfile = """
         {

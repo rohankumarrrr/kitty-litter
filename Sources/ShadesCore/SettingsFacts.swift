@@ -82,7 +82,7 @@ enum SettingsFacts {
         switch key {
         case "seesScreen":
             return will[key] as? Bool == false
-        case "takesAttachedFiles", "usesFallback":
+        case "takesAttachedFiles", "seesAppWindow", "usesFallback":
             return will[key] == nil || will[key] as? Bool == false
         case "planned":
             return will[key] as? Bool == true

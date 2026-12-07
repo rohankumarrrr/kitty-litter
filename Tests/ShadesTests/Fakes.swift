@@ -119,10 +119,15 @@ final class FakeStage: CatStage {
     var isChannelsOpen = false
     var isChannelsCovered = false
     var isChannelsInFront: Bool { isChannelsOpen && !isChannelsCovered }
+    var visibleChannelsWindowID: CGWindowID? = nil
+    var isViewingChannelsWindow = false
+    var channelsSelection: ChannelSelection? = nil
+    var isChannelsOnSettingsOrCustomSection = false
     var selections: [ChannelSelection?] = []
     func showChannels(_ book: ChannelBook, selecting selection: ChannelSelection?) {
         channelsShown.append(book)
         selections.append(selection)
+        if let selection { channelsSelection = selection }
         isChannelsOpen = true
         isChannelsCovered = false
     }

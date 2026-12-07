@@ -158,6 +158,7 @@ enum PhoneHubSnapshot {
             "runsOn": kitten.runsOn.rawValue,
             "usesFallback": kitten.usesFallback,
             "takesAttachedFiles": kitten.takesAttachedFiles,
+            "seesAppWindow": kitten.seesAppWindow,
         ]
         if let color = ChannelSpeakerLook.color(of: kitten) {
             entry["color"] = Opal.hex(color)

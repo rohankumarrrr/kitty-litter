@@ -24,6 +24,16 @@ final class FakeSources: ContextSources, @unchecked Sendable {
         encodeSeconds: 0
     )
     private(set) var lastRequest: ScreenCapture.Request?
+    private(set) var requests: [ScreenCapture.Request] = []
+    var appWindowShot: ScreenCapture.Result? = ScreenCapture.Result(
+        jpeg: Data([9, 8, 7]),
+        pixelSize: CGSize(width: 20, height: 20),
+        focusRegion: nil,
+        area: CGRect(x: 0, y: 0, width: 1120, height: 860),
+        listSeconds: 0,
+        grabSeconds: 0,
+        encodeSeconds: 0
+    )
 
     var called: [String] { lock.withLock { calls } }
 
@@ -58,8 +68,11 @@ final class FakeSources: ContextSources, @unchecked Sendable {
 
     func screenshot(_ request: ScreenCapture.Request) async -> ScreenCapture.Result? {
         note("screenshot")
-        lock.withLock { lastRequest = request }
-        return shot
+        lock.withLock {
+            lastRequest = request
+            requests.append(request)
+        }
+        return request.singleOwnWindow != nil ? appWindowShot : shot
     }
 }
 
@@ -222,6 +235,75 @@ final class PrivacyTests: XCTestCase {
         XCTAssertEqual(ScreenText.clean(String(repeating: "a", count: 30_000))?.count, ScreenText.pageLimit)
         XCTAssertNil(ScreenText.clean("  \n "))
         XCTAssertNil(ScreenText.clean(nil))
+    }
+
+    func testOnlyOwnNormalLayerTargetWindowIsCapturable() {
+        XCTAssertTrue(ScreenCapture.isCapturableOwnWindow(id: 100, ownerPID: 42, layer: 0, target: 100, me: 42))
+        XCTAssertFalse(ScreenCapture.isCapturableOwnWindow(id: 100, ownerPID: 99, layer: 0, target: 100, me: 42))
+        XCTAssertFalse(ScreenCapture.isCapturableOwnWindow(id: 100, ownerPID: 42, layer: 25, target: 100, me: 42))
+        XCTAssertFalse(ScreenCapture.isCapturableOwnWindow(id: 101, ownerPID: 42, layer: 0, target: 100, me: 42))
+        XCTAssertFalse(ScreenCapture.isCapturableOwnWindow(id: 100, ownerPID: nil, layer: 0, target: 100, me: 42))
+    }
+
+    func testAppWindowCaptureStaysSeparateFromGeneralScreenAndRespectsPrivateApps() async throws {
+        let sources = FakeSources()
+        let p = provider(sources)
+        let both = try await p.snapshot(CaptureOptions(appWindowID: 55, isViewingAppWindow: false))
+        XCTAssertEqual(both.screenshotJPEG, Data([1, 2, 3]))
+        XCTAssertEqual(both.appWindowJPEG, Data([9, 8, 7]))
+        XCTAssertFalse(both.isViewingAppWindow)
+        XCTAssertEqual(both.attachments.map(\.name), ["screen.jpg"])
+        XCTAssertEqual(both.appWindowOnly?.attachments.map(\.name), [ScreenSnapshot.appWindowAttachmentName])
+        XCTAssertEqual(both.appWindowOnly?.attachments.first?.data, Data([9, 8, 7]))
+        XCTAssertNil(both.appWindowOnly?.appName)
+        XCTAssertNil(both.appWindowOnly?.screenshotJPEG)
+        XCTAssertNil(try p.saveScreenshot(of: XCTUnwrap(both.appWindowOnly)))
+        XCTAssertTrue(sources.requests.contains { $0.singleOwnWindow == 55 })
+        XCTAssertTrue(sources.requests.contains { $0.singleOwnWindow == nil && $0.hiddenBundleIDs == ["com.example.vault"] })
+
+        let privateInFront = FakeSources()
+        privateInFront.front = FrontApp(pid: 9, bundleID: "com.example.vault", name: "Vault")
+        let hidden = try await provider(privateInFront).snapshot(CaptureOptions(appWindowID: 55, isViewingAppWindow: false))
+        assertHidesEverything(hidden)
+        XCTAssertNil(hidden.appWindowJPEG)
+        XCTAssertNil(hidden.appWindowOnly)
+        XCTAssertEqual(privateInFront.called, [])
+
+        let privateBehind = FakeSources()
+        privateBehind.front = FrontApp(pid: 9, bundleID: "com.example.vault", name: "Vault")
+        let viewingOverPrivate = try await provider(privateBehind).snapshot(CaptureOptions(appWindowID: 55, isViewingAppWindow: true))
+        assertHidesEverything(viewingOverPrivate)
+        XCTAssertTrue(viewingOverPrivate.isViewingAppWindow)
+        XCTAssertEqual(viewingOverPrivate.appWindowJPEG, Data([9, 8, 7]))
+        XCTAssertEqual(viewingOverPrivate.attachments, [])
+        XCTAssertEqual(viewingOverPrivate.appWindowOnly?.attachments.map(\.name), [ScreenSnapshot.appWindowAttachmentName])
+        XCTAssertEqual(privateBehind.requests.map(\.singleOwnWindow), [55])
+        XCTAssertEqual(privateBehind.called, ["screenshot"])
+
+        let incognitoBehind = FakeSources()
+        incognitoBehind.front = helium
+        incognitoBehind.browserLocation = BrowserLocation(isPrivateWindow: true, url: URL(string: "https://secret.example"))
+        let viewingOverIncognito = try await provider(incognitoBehind).snapshot(CaptureOptions(appWindowID: 55, isViewingAppWindow: true))
+        assertHidesEverything(viewingOverIncognito)
+        XCTAssertTrue(viewingOverIncognito.isViewingAppWindow)
+        XCTAssertEqual(viewingOverIncognito.appWindowJPEG, Data([9, 8, 7]))
+        XCTAssertEqual(incognitoBehind.requests.map(\.singleOwnWindow), [55])
+
+        let noOtherApp = FakeSources()
+        noOtherApp.front = nil
+        let alone = try await provider(noOtherApp).snapshot(CaptureOptions(appWindowID: 55, isViewingAppWindow: true))
+        XCTAssertNil(alone.appName)
+        XCTAssertNil(alone.screenshotJPEG)
+        XCTAssertTrue(alone.isViewingAppWindow)
+        XCTAssertEqual(alone.appWindowJPEG, Data([9, 8, 7]))
+        XCTAssertEqual(alone.attachments, [])
+        XCTAssertEqual(alone.appWindowOnly?.attachments.map(\.name), [ScreenSnapshot.appWindowAttachmentName])
+
+        let noPermission = FakeSources()
+        noPermission.screenRecording = false
+        let denied = try await provider(noPermission).snapshot(CaptureOptions(appWindowID: 55, isViewingAppWindow: true))
+        XCTAssertNil(denied.appWindowJPEG)
+        XCTAssertFalse(noPermission.called.contains("screenshot"))
     }
 }
 

@@ -219,14 +219,20 @@ extension AppController {
         let seesScreen = mayHaveScreen(kitten)
         let title = words.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty } ?? ""
         let takesAttached = !seesScreen && snapshot?.hasAttachedFiles == true && mayHaveAttachedFiles(kitten, title: title)
+        let takesAppWindow = !seesScreen && snapshot?.hasAppWindow == true && mayCaptureChannelsWindow() && mayHaveAppWindow(kitten, title: title)
         if !seesScreen && !takesAttached, snapshot?.isDropped == true {
             if let refused { refused() } else { onStarted?(.stopped(CatWords.cantTakeFiles(kitten.name))) }
             say(CatWords.cantTakeFiles(kitten.name))
             if errand == .correction { give(words, to: kitten, snapshot: nil, as: .correctionCopy) }
             return
         }
-        let shared = seesScreen ? snapshot : takesAttached ? snapshot?.attachedOnly : nil
-        let missesScreen = errand != .correctionCopy && !carriesScreen(shared) && ScreenWords.pointAtScreen(words)
+        let shared = seesScreen ? snapshot : snapshot?.restricted(attached: takesAttached, appWindow: takesAppWindow)
+        let attachedOnly = takesAttached || takesAppWindow
+        let hasLookedAtTarget = seesScreen ? carriesScreen(shared)
+            : takesAttached ? carriesScreen(shared)
+            : takesAppWindow ? (shared?.isViewingAppWindow == true && carriesScreen(shared))
+            : false
+        let missesScreen = errand != .correctionCopy && !hasLookedAtTarget && ScreenWords.pointAtScreen(words)
         let asked = asked ?? questionsAsked
         flow = Task {
             guard let projectID = await backend.projectID(atPath: kitten.workspace) else {
@@ -243,9 +249,9 @@ extension AppController {
                     words: words,
                     snapshot: shared,
                     screenshotPath: seesScreen ? saveScreenshot(of: shared) : nil,
-                    screenLeftOut: !seesScreen && !takesAttached && snapshot != nil,
+                    screenLeftOut: !seesScreen && !attachedOnly && snapshot != nil,
                     correction: errand != .work,
-                    attachedOnly: takesAttached
+                    attachedOnly: attachedOnly
                 ),
                 snapshot: shared,
                 projectID: projectID,
@@ -370,6 +376,13 @@ extension AppController {
         return !kitten.refusesAttachedFiles && !sharesWithRefusing
     }
 
+    func mayHaveAppWindow(_ kitten: Kitten, title: String = "") -> Bool {
+        let sharesWithRefusing = loadKittens().contains {
+            $0.refusesAppWindow && KittenBoard.belongs(title: title, projectPath: kitten.workspace, to: $0)
+        }
+        return !kitten.refusesAppWindow && !sharesWithRefusing
+    }
+
     func kittens(behind kitten: Kitten?, title: String = "") -> [Kitten] {
         let others = loadKittens().filter { $0 != kitten && KittenBoard.belongs(title: title, projectPath: kitten?.workspace, to: $0) }
         return (kitten.map { [$0] } ?? []) + others
@@ -418,6 +431,10 @@ extension AppController {
             if !seesScreen, thread.machine == .mac, thread.takesScreen, snapshot?.hasAttachedFiles == true {
                 takesAttached = await isClearOfFileRefusingKittens(thread)
             }
+            var takesAppWindow = false
+            if !seesScreen, thread.machine == .mac, thread.takesScreen, snapshot?.hasAppWindow == true, mayCaptureChannelsWindow() {
+                takesAppWindow = await isClearOfAppWindowRefusingKittens(thread)
+            }
             var landedAt: Landing?
             func land(_ landing: Landing) {
                 guard landedAt == nil else { return }
@@ -438,16 +455,21 @@ extension AppController {
             }
             let waits = behavior == .queue && thread.status.isActive
             if !youPicked { say(leavesOutFile ? CatWords.sentWithoutFile(thread) : waits ? CatWords.sentToBusy(thread) : CatWords.sentTo(thread), threadID: thread.id, fades: !leavesOutFile) }
-            let shared = seesScreen ? snapshot : takesAttached ? snapshot?.attachedOnly : nil
+            let shared = seesScreen ? snapshot : snapshot?.restricted(attached: takesAttached, appWindow: takesAppWindow)
+            let attachedOnly = takesAttached || takesAppWindow
             let text = Prompts.forwarded(
                 words: words,
                 snapshot: thread.machine == .server ? shared?.withoutPathsOnThisMac : shared,
                 screenshotPath: (!seesScreen || thread.machine == .server) ? nil : saveScreenshot(of: shared),
-                screenLeftOut: !seesScreen && !takesAttached && snapshot != nil,
+                screenLeftOut: !seesScreen && !attachedOnly && snapshot != nil,
                 correction: correction,
-                attachedOnly: takesAttached
+                attachedOnly: attachedOnly
             )
-            let missesScreen = !carriesScreen(shared) && ScreenWords.pointAtScreen(words, isFollowUp: true)
+            let hasLookedAtTarget = seesScreen ? carriesScreen(shared)
+                : takesAttached ? carriesScreen(shared)
+                : takesAppWindow ? (shared?.isViewingAppWindow == true && carriesScreen(shared))
+                : false
+            let missesScreen = !hasLookedAtTarget && ScreenWords.pointAtScreen(words, isFollowUp: true)
             var warning: Int?
             var heardBack = false
             var reached = true
@@ -510,6 +532,24 @@ extension AppController {
 
     func isClearOfFileRefusingKittens(_ thread: AgentThread) async -> Bool {
         await isClear(thread, of: loadKittens().filter(\.refusesAttachedFiles))
+    }
+
+    func isClearOfAppWindowRefusingKittens(_ thread: AgentThread) async -> Bool {
+        let all = loadKittens()
+        let allowed = all.filter { !$0.seesScreen && $0.seesAppWindow }
+        guard !allowed.isEmpty else { return false }
+        let refusing = all.filter(\.refusesAppWindow)
+        if refusing.contains(where: { KittenBoard.belongs(thread, to: $0) }) { return false }
+        let backend = self.backend
+        let id = thread.id
+        guard let origins = await firstOf(seconds: Self.rosterWait, {
+            await Self.trace(from: id, backend: backend)
+        }) ?? nil else { return false }
+        guard Self.areClear(origins, of: refusing) else { return false }
+        return allowed.contains { kitten in
+            KittenBoard.belongs(thread, to: kitten)
+                || origins.contains { KittenBoard.belongs(title: $0.title, projectPath: $0.projectPath, to: kitten) }
+        }
     }
 
     private func isClear(_ thread: AgentThread, of excluded: [Kitten]) async -> Bool {

@@ -164,7 +164,7 @@ final class PhoneHubTests: XCTestCase {
 
         let noon = Date(timeIntervalSince1970: 1_750_000_000)
         let steve = Kitten(name: "Steve", role: "Helper", covers: "general", folder: steveDir.path, color: 0x7FD6FF, seesScreen: true, usesInbox: true, runsOn: .server)
-        let mochi = Kitten(name: "Mochi", role: "Builder", covers: "app", folder: mochiDir.path, color: 0xB9A6FF, seesScreen: false, usesInbox: true, runsOn: .mac, usesFallback: true, takesAttachedFiles: true)
+        let mochi = Kitten(name: "Mochi", role: "Builder", covers: "app", folder: mochiDir.path, color: 0xB9A6FF, seesScreen: false, usesInbox: true, runsOn: .mac, usesFallback: true, takesAttachedFiles: true, seesAppWindow: true)
 
         let talkThread = AgentThread(id: "talk-1", title: "Desktop ask", projectTitle: "Shades router", status: .completed, model: "m", updatedAt: noon, projectPath: "/tmp/router")
         let catsWorkThread = AgentThread(id: "cats-1", title: "Cats work", projectTitle: "Scratch", status: .completed, model: "m", updatedAt: noon, projectPath: publicDir.path)
@@ -247,6 +247,12 @@ final class PhoneHubTests: XCTestCase {
         XCTAssertFalse(serialized.contains("shot-123.png"))
         XCTAssertTrue(serialized.contains("notes.pdf"))
         XCTAssertTrue(serialized.contains("Checked it."))
+
+        let encodedKittens = try XCTUnwrap(snapshot["kittens"] as? [[String: Any]])
+        let encodedMochi = try XCTUnwrap(encodedKittens.first { $0["name"] as? String == "Mochi" })
+        XCTAssertEqual(encodedMochi["seesAppWindow"] as? Bool, true)
+        let encodedSteve = try XCTUnwrap(encodedKittens.first { $0["name"] as? String == "Steve" })
+        XCTAssertEqual(encodedSteve["seesAppWindow"] as? Bool, false)
 
         let listed = try XCTUnwrap(snapshot["listed"] as? [String: [String: Any]])
         XCTAssertNil(listed["talk-1"])
