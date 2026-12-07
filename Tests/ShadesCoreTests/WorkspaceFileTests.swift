@@ -361,6 +361,59 @@ final class WorkspaceFileTests: XCTestCase {
         XCTAssertEqual(WorkspaceFile.validate("shot.png")?.mediaType, "image/png")
         XCTAssertEqual(WorkspaceFile.validate("photo.jpeg")?.mediaType, "image/jpeg")
         XCTAssertFalse(WorkspaceFile.isValidContent(Data("<svg><script>alert(1)</script></svg>".utf8), for: .image))
-        XCTAssertTrue(WorkspaceFile.isValidContent(Data([0x89, 0x50, 0x4E, 0x47]), for: .image))
+        XCTAssertFalse(WorkspaceFile.isValidContent(Data("<!-- comment --><svg></svg>".utf8), for: .image))
+        XCTAssertFalse(WorkspaceFile.isValidContent(Data([0xEF, 0xBB, 0xBF]) + Data("<svg></svg>".utf8), for: .image))
+        XCTAssertTrue(WorkspaceFile.isValidContent(Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]), for: .image))
+        XCTAssertTrue(WorkspaceFile.isValidContent(Data([0xFF, 0xD8, 0xFF, 0xE0]), for: .image))
+        XCTAssertTrue(WorkspaceFile.isValidContent(Data("GIF89a".utf8), for: .image))
+    }
+
+    func testGuardrailsRejectCrossUserHomeNestedRootTruncationAndHandleComplexMarkdown() {
+        XCTAssertNil(WorkspaceFile.normalize("/home/bob/kittens/helper/secret.md", roots: ["/home/alice/kittens/helper"], isServer: false))
+        XCTAssertNil(WorkspaceFile.normalize("/home/bob/kittens/helper/secret.md", roots: ["/home/alice/kittens/helper"], isServer: true))
+        XCTAssertEqual(
+            WorkspaceFile.normalize("/Users/alice/work/sub/README.md", roots: ["/Users/alice/work", "/Users/alice/work/sub"])?.path,
+            "sub/README.md"
+        )
+
+        XCTAssertEqual(
+            WorkspaceFile.references(in: "[Draft [v2]](outputs/My%20Report.pdf)").map(\.path),
+            ["outputs/My Report.pdf"]
+        )
+        XCTAssertEqual(
+            WorkspaceFile.references(in: "[Draft [v2]](outputs/My Report.pdf)").map(\.path),
+            ["outputs/My Report.pdf"]
+        )
+        XCTAssertEqual(
+            WorkspaceFile.references(in: "[Spec][1]\n\n[1]: <outputs/My Report.pdf>").map(\.path),
+            ["outputs/My Report.pdf"]
+        )
+        XCTAssertEqual(
+            WorkspaceFile.references(in: "[Spec][1]\n\n[1]: schema/api.proto").map(\.path),
+            ["schema/api.proto"]
+        )
+        XCTAssertEqual(
+            WorkspaceFile.references(in: "[See\nschema](schema/api.proto)").map(\.path),
+            ["schema/api.proto"]
+        )
+        XCTAssertEqual(
+            WorkspaceFile.references(in: "See **outputs/report.pdf** and **outputs/plan.md is ready**.").map(\.path),
+            ["outputs/report.pdf", "outputs/plan.md"]
+        )
+        let rewritten = WorkspaceFile.prepareSpacedMarkdownFileLinks(in: "[I](outputs/a>b c.md)")
+        XCTAssertEqual(rewritten, "[I](outputs/a%3Eb%20c.md)")
+        XCTAssertEqual(WorkspaceFile.normalize("outputs/a%3Eb%20c.md")?.path, "outputs/a>b c.md")
+        XCTAssertEqual(
+            WorkspaceFile.references(in: "Saved `outputs/Q1 - Final Report.pdf` and [fix `a]b`](outputs/code-label.pdf).").map(\.path),
+            ["outputs/Q1 - Final Report.pdf", "outputs/code-label.pdf"]
+        )
+        XCTAssertEqual(
+            WorkspaceFile.references(in: "Status [pending: see `outputs/swallowed.pdf` and [b](outputs/b.pdf)").map(\.path),
+            ["outputs/swallowed.pdf", "outputs/b.pdf"]
+        )
+        XCTAssertEqual(
+            WorkspaceFile.references(in: "[bad](unclosed and [Report](outputs/My Report.pdf)").map(\.path),
+            ["outputs/My Report.pdf"]
+        )
     }
 }

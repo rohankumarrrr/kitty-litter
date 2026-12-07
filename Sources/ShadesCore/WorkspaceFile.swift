@@ -460,10 +460,11 @@ public enum WorkspaceFile {
                 continue
             }
             let isImage = index > line.startIndex && line[line.index(before: index)] == "!"
-            let bracketScan = findClosing("]", in: line, from: line.index(after: index))
+            let bracketScan = findClosingBracket(in: line, from: line.index(after: index), allowNewline: false)
             guard let closeBracket = bracketScan.match else {
-                out.append(contentsOf: line[index..<bracketScan.nextLine])
-                index = bracketScan.nextLine
+                let next = bracketScan.retryAt ?? bracketScan.nextLine
+                out.append(contentsOf: line[index..<next])
+                index = next
                 continue
             }
             let afterBracket = line.index(after: closeBracket)
@@ -474,8 +475,9 @@ public enum WorkspaceFile {
             }
             let parenScan = findClosingLinkParen(in: line, from: line.index(after: afterBracket))
             guard let closeParen = parenScan.match else {
-                out.append(contentsOf: line[index..<parenScan.nextLine])
-                index = parenScan.nextLine
+                let next = parenScan.retryAt ?? parenScan.nextLine
+                out.append(contentsOf: line[index..<next])
+                index = next
                 continue
             }
             let rangeEnd = line.index(after: closeParen)
@@ -488,10 +490,12 @@ public enum WorkspaceFile {
                normalize(pathOnly, preparedRoots: preparedRoots, isServer: isServer) != nil
             {
                 let suffix = String(rawTarget.dropFirst(pathOnly.count))
+                let encodedPath = pathOnly
+                    .replacingOccurrences(of: " ", with: "%20")
+                    .replacingOccurrences(of: "<", with: "%3C")
+                    .replacingOccurrences(of: ">", with: "%3E")
                 out.append(contentsOf: line[index...afterBracket])
-                out.append("<")
-                out.append(pathOnly)
-                out.append(">")
+                out.append(encodedPath)
                 out.append(suffix)
                 out.append(")")
             } else {
@@ -559,6 +563,10 @@ public enum WorkspaceFile {
         if stripped.contains("](") {
             collectMarkdownLinks(in: stripped, skippingCodeSpans: codeSpans, preparedRoots: preparedRoots, isServer: isServer, into: &candidates, occupied: &linkRanges)
         }
+        if stripped.contains("]:") {
+            collectReferenceDefinitions(in: stripped, skippingCodeSpans: codeSpans, preparedRoots: preparedRoots, isServer: isServer, into: &candidates, occupied: &linkRanges)
+            linkRanges.sort { $0.lowerBound < $1.lowerBound }
+        }
         var occupied = linkRanges
         var linkCursor = 0
         for span in codeSpans {
@@ -589,13 +597,38 @@ public enum WorkspaceFile {
     public static func isValidContent(_ data: Data, for kind: WorkspaceFileKind) -> Bool {
         guard !data.isEmpty, data.count <= kind.maxBytes else { return false }
         if kind == .pdf { return data.starts(with: pdfHeader) }
-        if kind == .image {
-            let head = String(decoding: data.prefix(64), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if head.hasPrefix("<svg") || head.hasPrefix("<?xml") || head.hasPrefix("<html") || head.hasPrefix("<!doctype") {
-                return false
+        if kind == .image { return isRasterImage(data) }
+        return true
+    }
+
+    public static func isRasterImage(_ data: Data) -> Bool {
+        let bytes = Array(data.prefix(16))
+        if bytes.count >= 8,
+           bytes[0] == 0x89, bytes[1] == 0x50, bytes[2] == 0x4E, bytes[3] == 0x47,
+           bytes[4] == 0x0D, bytes[5] == 0x0A, bytes[6] == 0x1A, bytes[7] == 0x0A {
+            return true
+        }
+        if bytes.count >= 3, bytes[0] == 0xFF, bytes[1] == 0xD8, bytes[2] == 0xFF {
+            return true
+        }
+        if bytes.count >= 6,
+           bytes[0] == 0x47, bytes[1] == 0x49, bytes[2] == 0x46, bytes[3] == 0x38,
+           (bytes[4] == 0x37 || bytes[4] == 0x39), bytes[5] == 0x61 {
+            return true
+        }
+        if bytes.count >= 12,
+           bytes[0] == 0x52, bytes[1] == 0x49, bytes[2] == 0x46, bytes[3] == 0x46,
+           bytes[8] == 0x57, bytes[9] == 0x45, bytes[10] == 0x42, bytes[11] == 0x50 {
+            return true
+        }
+        if bytes.count >= 12,
+           bytes[4] == 0x66, bytes[5] == 0x74, bytes[6] == 0x79, bytes[7] == 0x70 {
+            let brand = String(bytes: bytes[8..<12], encoding: .ascii)?.lowercased() ?? ""
+            if ["heic", "heix", "hevc", "hevx", "mif1", "msf1", "avif"].contains(brand) {
+                return true
             }
         }
-        return true
+        return false
     }
 
     public static func safeAttachmentName(_ name: String, kind: WorkspaceFileKind) -> String {
@@ -681,11 +714,11 @@ public enum WorkspaceFile {
             guard root.hasPrefix("/"), root.count > 1 else { continue }
             guard !containsTraversalOrEmptySegment(root, isRelative: false) else { continue }
             guard seen.insert(root).inserted else { continue }
+            if prepared.contains(where: { root.hasPrefix($0.exact + "/") }) { continue }
             let suffixInfo = homeRelativeSuffix(of: root)
             if let suffixInfo, suffixInfo.suffix.isEmpty { continue }
             prepared.append(NormalizedRoot(exact: root, homeSuffix: suffixInfo?.suffix, isLinuxHome: suffixInfo?.isLinuxHome ?? false))
         }
-        prepared.sort { $0.exact.count > $1.exact.count }
         return prepared
     }
 
@@ -720,9 +753,9 @@ public enum WorkspaceFile {
             }
         }
         if let candidateHome = homeRelativeSuffix(of: path), !candidateHome.suffix.isEmpty {
-            let allowCrossHome = (isServer && candidateHome.isLinuxHome) || (candidateHome.isLinuxHome && roots.contains(where: \.isLinuxHome))
+            let allowCrossHome = isServer && candidateHome.isLinuxHome && !roots.contains(where: \.isLinuxHome)
             if allowCrossHome {
-                let withSuffix = roots.compactMap { $0.homeSuffix }.filter { !$0.isEmpty }.sorted { $0.count > $1.count }
+                let withSuffix = roots.compactMap { $0.homeSuffix }.filter { !$0.isEmpty }
                 for suffix in withSuffix {
                     let prefix = suffix + "/"
                     if candidateHome.suffix.hasPrefix(prefix) {
@@ -868,9 +901,9 @@ public enum WorkspaceFile {
                 continue
             }
             let isImage = index > text.startIndex && text[text.index(before: index)] == "!"
-            let bracketScan = findClosing("]", in: text, from: text.index(after: index))
+            let bracketScan = findClosingBracket(in: text, from: text.index(after: index), allowNewline: true)
             guard let closeBracket = bracketScan.match else {
-                index = bracketScan.nextLine
+                index = bracketScan.retryAt ?? bracketScan.nextLine
                 continue
             }
             let afterBracket = text.index(after: closeBracket)
@@ -880,7 +913,9 @@ public enum WorkspaceFile {
             }
             let parenScan = findClosingLinkParen(in: text, from: text.index(after: afterBracket))
             guard let closeParen = parenScan.match else {
-                if let brokenEnd = brokenMultilineLinkEnd(in: text, from: parenScan.nextLine) {
+                if let retry = parenScan.retryAt {
+                    index = retry
+                } else if let brokenEnd = brokenMultilineLinkEnd(in: text, from: parenScan.nextLine) {
                     let rangeStart = isImage ? text.index(before: index) : index
                     occupied.append(rangeStart..<brokenEnd)
                     index = brokenEnd
@@ -900,6 +935,45 @@ public enum WorkspaceFile {
                 }
             }
             index = rangeEnd
+        }
+    }
+
+    private static func collectReferenceDefinitions(
+        in text: String,
+        skippingCodeSpans codeSpans: [CodeSpan],
+        preparedRoots: [NormalizedRoot],
+        isServer: Bool,
+        into results: inout [(position: String.Index, ref: WorkspaceFileRef)],
+        occupied: inout [Range<String.Index>]
+    ) {
+        var lineStart = text.startIndex
+        while lineStart < text.endIndex {
+            let lineEnd = text[lineStart...].firstIndex(of: "\n") ?? text.endIndex
+            let nextLine = lineEnd < text.endIndex ? text.index(after: lineEnd) : text.endIndex
+            var index = lineStart
+            var indent = 0
+            while index < lineEnd && text[index] == " " && indent < 3 {
+                index = text.index(after: index)
+                indent += 1
+            }
+            if index < lineEnd, text[index] == "[",
+               !codeSpans.contains(where: { $0.range.lowerBound <= index && index < $0.range.upperBound }) {
+                let bracketScan = findClosingBracket(in: text, from: text.index(after: index), allowNewline: false)
+                if let closeBracket = bracketScan.match, closeBracket < lineEnd {
+                    let afterBracket = text.index(after: closeBracket)
+                    if afterBracket < lineEnd, text[afterBracket] == ":" {
+                        let rawDest = String(text[text.index(after: afterBracket)..<lineEnd]).trimmingCharacters(in: .whitespaces)
+                        if !rawDest.isEmpty {
+                            occupied.append(lineStart..<lineEnd)
+                            if let target = markdownLinkPath(rawDest),
+                               let ref = normalize(target, preparedRoots: preparedRoots, isServer: isServer) {
+                                results.append((lineStart, ref))
+                            }
+                        }
+                    }
+                }
+            }
+            lineStart = nextLine
         }
     }
 
@@ -981,15 +1055,35 @@ public enum WorkspaceFile {
         if text.contains("\n") || text.contains("\r") || text.contains("\t") { return false }
         guard text.contains(" ") else { return true }
         if text.contains("&&") || text.contains("||") || text.contains("|") || text.contains(";")
-            || text.contains(">") || text.contains("<") || text.contains("$") || text.contains("=")
-            || text.contains(" --") || text.contains(" -") {
+            || text.contains(">") || text.contains("<") || text.contains("$") || text.contains("=") {
             return false
         }
+        if containsCLIFlag(text) { return false }
         if let space = text.firstIndex(of: " ") {
             let firstWord = text[..<space].lowercased()
             if shellCommands.contains(firstWord) { return false }
         }
         return true
+    }
+
+    private static func containsCLIFlag(_ text: String) -> Bool {
+        var idx = text.startIndex
+        while idx < text.endIndex {
+            if text[idx] == " " {
+                let next = text.index(after: idx)
+                if next < text.endIndex, text[next] == "-" {
+                    let afterDash = text.index(after: next)
+                    if afterDash < text.endIndex {
+                        let ch = text[afterDash]
+                        if ch == "-" || ch.isLetter || ch.isNumber {
+                            return true
+                        }
+                    }
+                }
+            }
+            idx = text.index(after: idx)
+        }
+        return false
     }
 
     private static func collectBareProsePaths(
@@ -1053,6 +1147,9 @@ public enum WorkspaceFile {
             while tokenStart < end && isLeadingWrapper(text[tokenStart]) {
                 tokenStart = text.index(after: tokenStart)
             }
+            while text[tokenStart..<end].hasPrefix("~~") {
+                tokenStart = text.index(tokenStart, offsetBy: 2)
+            }
             while end > tokenStart {
                 let prev = text.index(before: end)
                 if isTrailingPunctuation(text[prev]) {
@@ -1104,11 +1201,77 @@ public enum WorkspaceFile {
 
     private static func isLeadingWrapper(_ ch: Character) -> Bool {
         ch == "(" || ch == "[" || ch == "<" || ch == "\"" || ch == "'" || ch == "\u{201C}" || ch == "\u{2018}"
+            || ch == "*" || ch == "_"
     }
 
     private static func isTrailingPunctuation(_ ch: Character) -> Bool {
         ch == "." || ch == "," || ch == ";" || ch == ":" || ch == "!" || ch == "?"
             || ch == ")" || ch == "]" || ch == ">" || ch == "\"" || ch == "'" || ch == "\u{201D}" || ch == "\u{2019}"
+            || ch == "*" || ch == "_" || ch == "~"
+    }
+
+    private static func findClosingBracket(in text: String, from start: String.Index, allowNewline: Bool) -> (match: String.Index?, retryAt: String.Index?, nextLine: String.Index) {
+        var index = start
+        var depth = 0
+        var sawNewline = false
+        var firstInnerBracket: String.Index?
+        var sawCloseBracket = false
+        while index < text.endIndex {
+            let ch = text[index]
+            if ch == "\n" {
+                let after = text.index(after: index)
+                if !allowNewline || sawNewline || (after < text.endIndex && text[after] == "\n") {
+                    return (nil, sawCloseBracket ? firstInnerBracket : nil, after)
+                }
+                sawNewline = true
+                index = after
+                continue
+            }
+            if ch == "\\" {
+                let next = text.index(after: index)
+                index = next < text.endIndex ? text.index(after: next) : next
+                continue
+            }
+            if ch == "`" {
+                var tickEnd = index
+                var ticks = 0
+                while tickEnd < text.endIndex && text[tickEnd] == "`" {
+                    tickEnd = text.index(after: tickEnd)
+                    ticks += 1
+                }
+                var scan = tickEnd
+                var matchedCode: String.Index?
+                while scan < text.endIndex && text[scan] != "\n" {
+                    if text[scan] == "`" {
+                        var closeEnd = scan
+                        var closeTicks = 0
+                        while closeEnd < text.endIndex && text[closeEnd] == "`" {
+                            closeEnd = text.index(after: closeEnd)
+                            closeTicks += 1
+                        }
+                        if closeTicks == ticks {
+                            matchedCode = closeEnd
+                            break
+                        }
+                        scan = closeEnd
+                    } else {
+                        scan = text.index(after: scan)
+                    }
+                }
+                index = matchedCode ?? tickEnd
+                continue
+            }
+            if ch == "[" {
+                if firstInnerBracket == nil { firstInnerBracket = index }
+                depth += 1
+            } else if ch == "]" {
+                sawCloseBracket = true
+                if depth == 0 { return (index, nil, text.index(after: index)) }
+                depth -= 1
+            }
+            index = text.index(after: index)
+        }
+        return (nil, sawCloseBracket ? firstInnerBracket : nil, text.endIndex)
     }
 
     private static func findClosing(_ closing: Character, in text: String, from start: String.Index) -> (match: String.Index?, nextLine: String.Index) {
@@ -1138,34 +1301,41 @@ public enum WorkspaceFile {
         return nil
     }
 
-    private static func findClosingLinkParen(in text: String, from start: String.Index) -> (match: String.Index?, nextLine: String.Index) {
+    private static func findClosingLinkParen(in text: String, from start: String.Index) -> (match: String.Index?, retryAt: String.Index?, nextLine: String.Index) {
         var index = start
         while index < text.endIndex && (text[index] == " " || text[index] == "\t") {
             index = text.index(after: index)
         }
         if index < text.endIndex && text[index] == "<" {
             let angle = findClosing(">", in: text, from: text.index(after: index))
-            guard let closeAngle = angle.match else { return (nil, angle.nextLine) }
-            return findClosing(")", in: text, from: text.index(after: closeAngle))
+            guard let closeAngle = angle.match else { return (nil, nil, angle.nextLine) }
+            let closeParen = findClosing(")", in: text, from: text.index(after: closeAngle))
+            return (closeParen.match, nil, closeParen.nextLine)
         }
         var depth = 0
         var scan = start
+        var firstInnerBracket: String.Index?
+        var sawCloseParen = false
         while scan < text.endIndex {
             let ch = text[scan]
-            if ch == "\n" { return (nil, text.index(after: scan)) }
+            if ch == "\n" { return (nil, sawCloseParen ? firstInnerBracket : nil, text.index(after: scan)) }
             if ch == "\\" {
                 let next = text.index(after: scan)
                 scan = next < text.endIndex ? text.index(after: next) : next
                 continue
             }
+            if ch == "[" && firstInnerBracket == nil {
+                firstInnerBracket = scan
+            }
             if ch == "(" {
                 depth += 1
             } else if ch == ")" {
-                if depth == 0 { return (scan, text.index(after: scan)) }
+                sawCloseParen = true
+                if depth == 0 { return (scan, nil, text.index(after: scan)) }
                 depth -= 1
             }
             scan = text.index(after: scan)
         }
-        return (nil, text.endIndex)
+        return (nil, sawCloseParen ? firstInnerBracket : nil, text.endIndex)
     }
 }

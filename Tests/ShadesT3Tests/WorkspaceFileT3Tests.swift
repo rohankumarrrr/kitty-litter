@@ -275,7 +275,7 @@ final class WorkspaceFileT3Tests: XCTestCase {
     }
 
     func testFetchesImageViaAssetURLRejectingSVGAndSupportsDynamicOtherFallback() async throws {
-        let pngBody = "PNG-DATA-BYTES"
+        let pngBody = "GIF89a-RASTER-IMG"
         let binaryBody = "PK\u{03}\u{04}\u{00}\u{14}"
         let yours = try await baseServer { asked in
             switch asked.path {

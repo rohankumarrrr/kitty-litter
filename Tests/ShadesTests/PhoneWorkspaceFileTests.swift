@@ -548,6 +548,82 @@ final class PhoneWorkspaceFileTests: XCTestCase {
         XCTAssertEqual(texJSON["text"] as? String, "\\section{Intro}\nBody")
     }
 
+    func testCrossRootAuthorizationBlockedAndHubSnapshotScrubsScreenAndCapturesAndUppercaseHTTPSWorks() async throws {
+        let extThread = AgentThread(id: "t-ext", title: "App work", projectTitle: "App", status: .completed, model: "m", updatedAt: noon, projectPath: "/projects/app")
+        let pennyWithProject = Kitten(name: "Penny", role: "Finance", covers: "reports", folder: "/k/penny", project: "/projects/app")
+        let crossExchange = Exchange(
+            id: "e-ext",
+            asker: .you,
+            askedAt: noon,
+            ask: "Check",
+            reply: "Read `/k/penny/secret.md` and [Draft [v2]](outputs/My%20Report.pdf) and [Upper](HTTPS://docs.example/files/spec.pdf).",
+            repliedAt: noon
+        )
+        let book = ChannelBook.build(
+            kittens: [pennyWithProject],
+            threads: [extThread],
+            transcripts: ["t-ext": [crossExchange]],
+            isReading: false,
+            unreadable: 0,
+            cantReachT3: false
+        )
+        XCTAssertNil(PhoneWorkspaceFiles.allowedRef(threadID: "t-ext", path: "secret.md", in: book), "owner.folder must not authorize unmentioned file in thread's /projects/app workspace")
+        XCTAssertEqual(PhoneWorkspaceFiles.allowedRef(threadID: "t-ext", path: "outputs/My Report.pdf", in: book)?.path, "outputs/My Report.pdf")
+
+        let place = PhonePlace(PhonePlace.key(.thread("t-ext", in: .channel(.of(pennyWithProject)))), in: book)
+        let view = PhoneView(place, in: book, now: noon)
+        let row = try XCTUnwrap(view.rows.first { $0.id == "e-ext:reply" })
+        XCTAssertEqual(row.thread, "t-ext", "uppercase HTTPS:// link must preserve row.thread for mobile remote preview")
+
+        let screenThread = AgentThread(id: "t-scr", title: "Monthly summary", projectTitle: "Penny", status: .completed, model: "m", updatedAt: noon, projectPath: penny.folder)
+        let screenExchange = Exchange(
+            id: "e-scr",
+            asker: .you,
+            askedAt: noon,
+            ask: "Check",
+            reply: "Saw this:\n<screen>Check `outputs/screen-secret.pdf`</screen>\nAnd shades/captures/shot-123.png",
+            repliedAt: noon
+        )
+        let screenBook = ChannelBook.build(
+            kittens: [penny],
+            threads: [screenThread],
+            transcripts: ["t-scr": [screenExchange]],
+            isReading: false,
+            unreadable: 0,
+            cantReachT3: false
+        )
+        let defaults = Settings()
+        let payload = PhoneHubSnapshot.build(
+            book: screenBook,
+            kittens: [penny],
+            priorities: Priorities(),
+            config: PhoneHubSnapshot.Config(
+                macEnvironmentID: nil,
+                serverSendsScreen: false,
+                privateFolders: nil,
+                quickModel: defaults.quickModel,
+                frontierModel: defaults.frontierModel,
+                fallbackModel: defaults.fallbackModel,
+                workMode: defaults.frontierMode,
+                channelNotifications: [:],
+                notifyFinished: .off,
+                doNotDisturb: false,
+                followUpBehavior: .steer,
+                lockdown: nil,
+                usageLine: nil,
+                claudeFallbackResetAt: nil,
+                you: nil,
+                userStoppedRuns: [:],
+                repositoryByPath: [:],
+                now: noon
+            )
+        )
+        let threadsDict = try XCTUnwrap(payload["threads"] as? [String: [String: Any]])
+        let threadDict = try XCTUnwrap(threadsDict["t-scr"])
+        let msgs = try XCTUnwrap(threadDict["messages"] as? [[String: Any]])
+        XCTAssertNil(msgs.last?["workspaceFiles"], "PhoneHubSnapshot must not leak <screen> or shades/captures paths in workspaceFiles")
+    }
+
     func testPhonePageOpensInlineFileLinksAndRemoteLinkSheetPreviewInApp() async throws {
         let publicMD = URL(string: "https://docs.example/files/readme.md")!
         let extra = (1...35).map { "`outputs/f\($0).md`" }.joined(separator: ", ")

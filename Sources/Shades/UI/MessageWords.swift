@@ -14,7 +14,7 @@ final class MessageWords {
         self.pulls = pulls
         paint = (look.bubble, MessagesInk.textSize, MessagesInk.fontFamily)
         let said = message.text ?? (message.isStillGoing ? CatWords.stillGoing : nil)
-        let allowWorkspaceFiles = message.kind == .reply && !message.isStillGoing
+        let allowWorkspaceFiles = message.kind == .reply && message.allowsWorkspaceFiles && !message.isStillGoing
         markup = said.map {
             Markup(
                 $0,

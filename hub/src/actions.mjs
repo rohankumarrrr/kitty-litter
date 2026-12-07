@@ -693,7 +693,7 @@ export class StandbyActions {
       return { status: 404 };
     }
     const referenced = (thread.messages || []).some(
-      (m) => m.kind === 'reply' && (m.workspaceFiles || []).some((f) => f.path === ref.path),
+      (m) => m.kind === 'reply' && (m.allWorkspaceFiles || m.workspaceFiles || []).some((f) => f.path === ref.path),
     );
     if (!referenced) return { status: 404 };
 

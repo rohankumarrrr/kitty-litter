@@ -160,7 +160,7 @@ final class MessageRowView: ChannelRowView {
                 pulls: pulls,
                 workspaceRoots: message.workspaceRoots,
                 isServer: message.isOnServer,
-                allowWorkspaceFiles: message.kind == .reply
+                allowWorkspaceFiles: message.kind == .reply && message.allowsWorkspaceFiles
             )
         )
         fitted = nil

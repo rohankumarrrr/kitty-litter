@@ -115,7 +115,7 @@ enum RemoteFilePreview {
         case .pdf:
             return data.starts(with: WorkspaceFile.pdfHeader)
         case .image:
-            return mime.hasPrefix("image/") && mime != "image/svg+xml"
+            return mime.hasPrefix("image/") && mime != "image/svg+xml" && WorkspaceFile.isRasterImage(data)
         case .markdown, .json, .csv, .tsv, .text, .code:
             return !data.contains(0)
         case .binary:

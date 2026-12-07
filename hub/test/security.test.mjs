@@ -64,11 +64,53 @@ describe('Hub security boundaries & HTTP contract', () => {
 
     const imgRef = validateWorkspaceFile('outputs/diagram.png');
     assert.equal(isValidWorkspaceContent(Buffer.from('<svg></svg>'), imgRef), false);
-    assert.equal(isValidWorkspaceContent(Buffer.from([0x89, 0x50, 0x4e, 0x47]), imgRef), true);
+    assert.equal(isValidWorkspaceContent(Buffer.from('<!-- comment --><svg></svg>'), imgRef), false);
+    assert.equal(isValidWorkspaceContent(Buffer.from([0xef, 0xbb, 0xbf, 0x3c, 0x73, 0x76, 0x67, 0x3e]), imgRef), false);
+    assert.equal(isValidWorkspaceContent(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), imgRef), true);
 
     const reply = 'Saved [report](file:///home/srv/kittens/alpha/outputs/My%20Report.pdf#page=2), [doc](~/kittens/alpha/notes/plan.md:12), and `outputs/data.json`.\n```\n`ignored/code.md`\n```\nBad: [escape](file:///etc/passwd.txt) and [out](/home/srv/other/secret.md).';
     const refs = extractWorkspaceFiles(reply, ['/home/srv/kittens/alpha'], true);
     assert.deepEqual(refs.map((r) => r.path), ['outputs/My Report.pdf', 'notes/plan.md', 'outputs/data.json']);
+
+    assert.deepEqual(
+      extractWorkspaceFiles('[other](/home/bob/kittens/alpha/secret.md)', ['/home/alice/kittens/alpha'], false),
+      [],
+    );
+    assert.deepEqual(
+      extractWorkspaceFiles('[other](/home/bob/kittens/alpha/secret.md)', ['/home/alice/kittens/alpha'], true),
+      [],
+    );
+    assert.deepEqual(
+      extractWorkspaceFiles('[nested](/Users/alice/work/sub/README.md)', ['/Users/alice/work', '/Users/alice/work/sub'], false).map((r) => r.path),
+      ['sub/README.md'],
+    );
+    assert.deepEqual(
+      extractWorkspaceFiles('`[click](outputs/secret.pdf)`', [], false),
+      [],
+    );
+    assert.deepEqual(
+      extractWorkspaceFiles('[bad](outputs/%ff%fe.md)', [], false),
+      [],
+    );
+    assert.deepEqual(
+      extractWorkspaceFiles('[doc](<outputs/file(1)x)y.pdf>)', [], false).map((r) => r.path),
+      ['outputs/file(1)x)y.pdf'],
+    );
+    assert.deepEqual(
+      extractWorkspaceFiles('See **outputs/report.pdf** and **outputs/plan.md is ready**.', [], false).map((r) => r.path),
+      ['outputs/report.pdf', 'outputs/plan.md'],
+    );
+    assert.deepEqual(
+      extractWorkspaceFiles('See [Report](outputs/report.pdf "Bob\'s Report") and `outputs/Q1 - Final Report.pdf` and [fix `a]b`](outputs/code-label.pdf).', [], false).map((r) => r.path),
+      ['outputs/report.pdf', 'outputs/Q1 - Final Report.pdf', 'outputs/code-label.pdf'],
+    );
+    assert.deepEqual(
+      extractWorkspaceFiles('Run ``echo `date` outputs/secret.md`` to print.', [], false),
+      [],
+    );
+    const many = Array.from({ length: 35 }, (_, i) => `\`outputs/f${i + 1}.md\``).join(', ');
+    assert.equal(extractWorkspaceFiles(many, [], false).length, 32);
+    assert.equal(extractWorkspaceFiles(many, [], false, null).length, 35);
   });
 
   it('validates shades-request blocks and blocks settings touches in choose and idea', () => {

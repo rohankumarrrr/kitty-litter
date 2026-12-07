@@ -1015,7 +1015,7 @@ struct PhoneView: Encodable, Equatable {
         let colorHex = speaker.colorHex
         let mineFlag: Bool? = look.isYou ? true : nil
 
-        let hasRemoteHTTPS = text?.contains("https://") == true
+        let hasRemoteHTTPS = text?.range(of: "https://", options: .caseInsensitive) != nil
         if !message.isStillGoing, !message.isSending, !message.canTryAgain, working == nil, message.failure == nil, files.isEmpty, message.workspaceFiles.isEmpty, !hasRemoteHTTPS, let text {
             let relevantPulls = !book.pulls.isEmpty && Self.containsPullPath(text) ? book.pulls : [:]
             let cacheKey = PhoneRowCache.Key(

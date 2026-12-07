@@ -163,7 +163,11 @@ function safePercentDecode(raw) {
       bytes.push(src[i]);
     }
   }
-  return Buffer.from(bytes).toString('utf8');
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(bytes));
+  } catch {
+    return null;
+  }
 }
 
 function stripLineColumnSuffix(path) {
@@ -191,11 +195,11 @@ function prepareWorkspaceRoots(roots) {
     if (segs.some((s) => !s || s === '.' || s === '..')) continue;
     if (seen.has(root)) continue;
     seen.add(root);
+    if (out.some((earlier) => root.startsWith(`${earlier.exact}/`))) continue;
     const home = homeRelativeSuffix(root);
     if (home && !home.suffix) continue;
     out.push({ exact: root, homeSuffix: home ? home.suffix : null, isLinuxHome: home ? home.isLinuxHome : false });
   }
-  out.sort((a, b) => b.exact.length - a.exact.length);
   return out;
 }
 
@@ -240,8 +244,8 @@ function normalizeWorkspaceFile(raw, preparedRoots, isServer) {
       }
       if (stripped == null) {
         const cand = homeRelativeSuffix(decoded);
-        if (cand && cand.suffix && ((isServer && cand.isLinuxHome) || (cand.isLinuxHome && preparedRoots.some((r) => r.isLinuxHome)))) {
-          const suffixes = preparedRoots.map((r) => r.homeSuffix).filter(Boolean).sort((a, b) => b.length - a.length);
+        if (cand && cand.suffix && isServer && cand.isLinuxHome && !preparedRoots.some((r) => r.isLinuxHome)) {
+          const suffixes = preparedRoots.map((r) => r.homeSuffix).filter(Boolean);
           for (const s of suffixes) {
             if (cand.suffix.startsWith(`${s}/`)) { stripped = cand.suffix.slice(s.length + 1); break; }
           }
@@ -254,16 +258,40 @@ function normalizeWorkspaceFile(raw, preparedRoots, isServer) {
   return validateWorkspaceFile(decoded);
 }
 
+function isRasterImageBuffer(buffer) {
+  if (buffer.length >= 8 &&
+      buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47 &&
+      buffer[4] === 0x0d && buffer[5] === 0x0a && buffer[6] === 0x1a && buffer[7] === 0x0a) {
+    return true;
+  }
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return true;
+  }
+  if (buffer.length >= 6 &&
+      buffer[0] === 0x47 && buffer[1] === 0x49 && buffer[2] === 0x46 && buffer[3] === 0x38 &&
+      (buffer[4] === 0x37 || buffer[4] === 0x39) && buffer[5] === 0x61) {
+    return true;
+  }
+  if (buffer.length >= 12 &&
+      buffer[0] === 0x52 && buffer[1] === 0x49 && buffer[2] === 0x46 && buffer[3] === 0x46 &&
+      buffer[8] === 0x57 && buffer[9] === 0x45 && buffer[10] === 0x42 && buffer[11] === 0x50) {
+    return true;
+  }
+  if (buffer.length >= 12 &&
+      buffer[4] === 0x66 && buffer[5] === 0x74 && buffer[6] === 0x79 && buffer[7] === 0x70) {
+    const brand = buffer.subarray(8, 12).toString('ascii').toLowerCase();
+    if (['heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1', 'avif'].includes(brand)) return true;
+  }
+  return false;
+}
+
 export function isValidWorkspaceContent(buffer, ref) {
   if (!Buffer.isBuffer(buffer) || buffer.length === 0 || buffer.length > ref.maxBytes) return false;
   if (ref.kind === 'pdf') {
     return buffer.length >= 5 && buffer.subarray(0, 5).toString('ascii') === '%PDF-';
   }
   if (ref.kind === 'image') {
-    const head = buffer.subarray(0, 64).toString('utf8').trim().toLowerCase();
-    if (head.startsWith('<svg') || head.startsWith('<?xml') || head.startsWith('<html') || head.startsWith('<!doctype')) {
-      return false;
-    }
+    return isRasterImageBuffer(buffer);
   }
   return true;
 }
@@ -327,45 +355,220 @@ function stripFencedCodeBlocks(text) {
 function isLikelyInlineCodePath(text) {
   if (!text || /[\r\n\t]/.test(text)) return false;
   if (!text.includes(' ')) return true;
-  if (/(&&|\|\||[|;><$=]| --| -)/.test(text)) return false;
+  if (/(&&|\|\||[|;><$=]| -[a-zA-Z0-9-])/.test(text)) return false;
   const firstWord = text.slice(0, text.indexOf(' ')).toLowerCase();
   return !SHELL_COMMANDS.has(firstWord);
 }
 
-export function extractWorkspaceFiles(reply, roots = [], isServer = false) {
+function scanHubInlineCodeSpans(text) {
+  const runs = [];
+  const byCount = new Map();
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === '`') {
+      let end = i;
+      while (end < text.length && text[end] === '`') end += 1;
+      const count = end - i;
+      const runIdx = runs.length;
+      runs.push({ start: i, end, count });
+      if (!byCount.has(count)) byCount.set(count, []);
+      byCount.get(count).push(runIdx);
+      i = end;
+    } else {
+      i += 1;
+    }
+  }
+  const spans = [];
+  const cursor = new Map();
+  let runIdx = 0;
+  while (runIdx < runs.length) {
+    const open = runs[runIdx];
+    const list = byCount.get(open.count) || [];
+    let pos = cursor.get(open.count) || 0;
+    while (pos < list.length && list[pos] <= runIdx) pos += 1;
+    cursor.set(open.count, pos);
+    if (pos >= list.length) {
+      runIdx += 1;
+      continue;
+    }
+    const closeRunIdx = list[pos];
+    const close = runs[closeRunIdx];
+    spans.push({ start: open.start, end: close.end, inner: text.slice(open.end, close.start).trim() });
+    runIdx = closeRunIdx + 1;
+  }
+  return spans;
+}
+
+function findHubClosingBracket(text, start, allowNewline) {
+  let i = start;
+  let depth = 0;
+  let sawNewline = false;
+  let firstInner = -1;
+  let sawClose = false;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === '\n') {
+      if (!allowNewline || sawNewline || text[i + 1] === '\n') {
+        return { match: -1, retry: sawClose ? firstInner : -1, next: i + 1 };
+      }
+      sawNewline = true;
+      i += 1;
+      continue;
+    }
+    if (ch === '\\') {
+      i = Math.min(text.length, i + 2);
+      continue;
+    }
+    if (ch === '`') {
+      let tickEnd = i;
+      while (tickEnd < text.length && text[tickEnd] === '`') tickEnd += 1;
+      const ticks = tickEnd - i;
+      let scan = tickEnd;
+      let matched = -1;
+      while (scan < text.length && text[scan] !== '\n') {
+        if (text[scan] === '`') {
+          let closeEnd = scan;
+          while (closeEnd < text.length && text[closeEnd] === '`') closeEnd += 1;
+          if (closeEnd - scan === ticks) { matched = closeEnd; break; }
+          scan = closeEnd;
+        } else {
+          scan += 1;
+        }
+      }
+      i = matched >= 0 ? matched : tickEnd;
+      continue;
+    }
+    if (ch === '[') {
+      if (firstInner < 0) firstInner = i;
+      depth += 1;
+    } else if (ch === ']') {
+      sawClose = true;
+      if (depth === 0) return { match: i, retry: -1, next: i + 1 };
+      depth -= 1;
+    }
+    i += 1;
+  }
+  return { match: -1, retry: sawClose ? firstInner : -1, next: text.length };
+}
+
+function findHubClosingLinkParen(text, start) {
+  let i = start;
+  while (i < text.length && (text[i] === ' ' || text[i] === '\t')) i += 1;
+  if (i < text.length && text[i] === '<') {
+    i += 1;
+    while (i < text.length && text[i] !== '>' && text[i] !== '\n') {
+      if (text[i] === '\\') i += 2; else i += 1;
+    }
+    if (i >= text.length || text[i] !== '>') return { match: -1, retry: -1, next: Math.min(text.length, i + 1) };
+    i += 1;
+    while (i < text.length && text[i] !== ')' && text[i] !== '\n') {
+      if (text[i] === '\\') i += 2; else i += 1;
+    }
+    if (i < text.length && text[i] === ')') return { match: i, retry: -1, next: i + 1 };
+    return { match: -1, retry: -1, next: Math.min(text.length, i + 1) };
+  }
+  let depth = 0;
+  let scan = start;
+  let firstInner = -1;
+  let sawClose = false;
+  while (scan < text.length) {
+    const ch = text[scan];
+    if (ch === '\n') return { match: -1, retry: sawClose ? firstInner : -1, next: scan + 1 };
+    if (ch === '\\') { scan = Math.min(text.length, scan + 2); continue; }
+    if (ch === '[' && firstInner < 0) firstInner = scan;
+    if (ch === '(') depth += 1;
+    else if (ch === ')') {
+      sawClose = true;
+      if (depth === 0) return { match: scan, retry: -1, next: scan + 1 };
+      depth -= 1;
+    }
+    scan += 1;
+  }
+  return { match: -1, retry: sawClose ? firstInner : -1, next: text.length };
+}
+
+function hubMarkdownTarget(raw) {
+  let target = raw.trim();
+  if (!target) return null;
+  if (target.startsWith('<') && target.includes('>')) {
+    target = target.slice(1, target.indexOf('>'));
+  } else {
+    const titleMatch = /^(.*?)[ \t]+(?:"[^"]*"|'[^']*')$/.exec(target);
+    if (titleMatch) target = titleMatch[1].trim();
+  }
+  const schemeIdx = target.indexOf('://');
+  if (schemeIdx >= 0 && target.slice(0, schemeIdx).toLowerCase() !== 'file') return null;
+  return target;
+}
+
+export function extractWorkspaceFiles(reply, roots = [], isServer = false, limit = MAX_FILES_PER_MESSAGE) {
   if (typeof reply !== 'string' || !reply) return [];
   const stripped = stripFencedCodeBlocks(reply);
   const preparedRoots = prepareWorkspaceRoots(roots);
   const candidates = [];
-  const occupied = [];
+  const codeSpans = scanHubInlineCodeSpans(stripped);
+  const linkRanges = [];
 
-  const mdLinkRe = /(!)?\[[^\]\n]*\]\(([^)\n]+(?:\([^)\n]*\)[^)\n]*)*)\)/g;
-  for (const match of stripped.matchAll(mdLinkRe)) {
-    occupied.push([match.index, match.index + match[0].length]);
-    if (match[1]) continue;
-    let target = match[2].trim();
-    if (target.startsWith('<') && target.includes('>')) {
-      target = target.slice(1, target.indexOf('>'));
-    } else {
-      const titleMatch = /^(.*?)[ \t]+(["'])[^"']*\2$/.exec(target);
-      if (titleMatch) target = titleMatch[1].trim();
+  let i = 0;
+  let codeCursor = 0;
+  while (i < stripped.length) {
+    while (codeCursor < codeSpans.length && codeSpans[codeCursor].end <= i) codeCursor += 1;
+    if (codeCursor < codeSpans.length && codeSpans[codeCursor].start <= i && i < codeSpans[codeCursor].end) {
+      i = codeSpans[codeCursor].end;
+      continue;
     }
-    const schemeIdx = target.indexOf('://');
-    if (schemeIdx >= 0 && target.slice(0, schemeIdx).toLowerCase() !== 'file') continue;
-    const ref = normalizeWorkspaceFile(target, preparedRoots, isServer);
-    if (ref) candidates.push({ pos: match.index, ref });
+    if (stripped[i] !== '[') { i += 1; continue; }
+    const isImage = i > 0 && stripped[i - 1] === '!';
+    const bracket = findHubClosingBracket(stripped, i + 1, true);
+    if (bracket.match < 0) { i = bracket.retry >= 0 ? bracket.retry : bracket.next; continue; }
+    const afterBracket = bracket.match + 1;
+    if (afterBracket >= stripped.length || stripped[afterBracket] !== '(') { i = afterBracket; continue; }
+    const paren = findHubClosingLinkParen(stripped, afterBracket + 1);
+    if (paren.match < 0) { i = paren.retry >= 0 ? paren.retry : paren.next; continue; }
+    const rangeStart = isImage ? i - 1 : i;
+    const rangeEnd = paren.match + 1;
+    linkRanges.push([rangeStart, rangeEnd]);
+    if (!isImage) {
+      const target = hubMarkdownTarget(stripped.slice(afterBracket + 1, paren.match));
+      if (target) {
+        const ref = normalizeWorkspaceFile(target, preparedRoots, isServer);
+        if (ref) candidates.push({ pos: i, ref });
+      }
+    }
+    i = rangeEnd;
   }
 
-  const codeRe = /(`+)([^`\n]+)\1/g;
-  for (const match of stripped.matchAll(codeRe)) {
-    const start = match.index;
-    const end = start + match[0].length;
-    if (occupied.some(([a, b]) => a <= start && end <= b)) continue;
-    occupied.push([start, end]);
-    const inner = match[2].trim();
-    if (!isLikelyInlineCodePath(inner)) continue;
-    const ref = normalizeWorkspaceFile(inner, preparedRoots, isServer);
-    if (ref) candidates.push({ pos: start, ref });
+  let lineStart = 0;
+  while (lineStart < stripped.length) {
+    const nl = stripped.indexOf('\n', lineStart);
+    const lineEnd = nl >= 0 ? nl : stripped.length;
+    let p = lineStart;
+    while (p < lineEnd && stripped[p] === ' ' && p - lineStart < 3) p += 1;
+    if (p < lineEnd && stripped[p] === '[' && !codeSpans.some((s) => s.start <= p && p < s.end)) {
+      const bracket = findHubClosingBracket(stripped, p + 1, false);
+      if (bracket.match >= 0 && bracket.match < lineEnd && stripped[bracket.match + 1] === ':') {
+        const rawDest = stripped.slice(bracket.match + 2, lineEnd).trim();
+        if (rawDest) {
+          linkRanges.push([lineStart, lineEnd]);
+          const target = hubMarkdownTarget(rawDest);
+          if (target) {
+            const ref = normalizeWorkspaceFile(target, preparedRoots, isServer);
+            if (ref) candidates.push({ pos: lineStart, ref });
+          }
+        }
+      }
+    }
+    lineStart = nl >= 0 ? nl + 1 : stripped.length;
+  }
+
+  linkRanges.sort((a, b) => a[0] - b[0]);
+  const occupied = [...linkRanges];
+  for (const span of codeSpans) {
+    if (linkRanges.some(([a, b]) => a <= span.start && span.end <= b)) continue;
+    occupied.push([span.start, span.end]);
+    if (!isLikelyInlineCodePath(span.inner)) continue;
+    const ref = normalizeWorkspaceFile(span.inner, preparedRoots, isServer);
+    if (ref) candidates.push({ pos: span.start, ref });
   }
 
   occupied.sort((a, b) => a[0] - b[0]);
@@ -381,7 +584,7 @@ export function extractWorkspaceFiles(reply, roots = [], isServer = false) {
     const chunk = stripped.slice(start, end);
     const tokenRe = /\S+/g;
     for (const m of chunk.matchAll(tokenRe)) {
-      let token = m[0].replace(/^[([<"'“‘]+/, '').replace(/[.,;:!?)\]>"'”’]+$/, '');
+      let token = m[0].replace(/^(?:[([<"'“‘*_]+|~~)+/, '').replace(/[.,;:!?)\]>"'”’*_~]+$/, '');
       if (!token || !token.includes('.') || token.includes('@')) continue;
       const lower = token.toLowerCase();
       if (lower.startsWith('http://') || lower.startsWith('https://') || lower.startsWith('mailto:') || lower.startsWith('www.')) continue;
@@ -411,7 +614,7 @@ export function extractWorkspaceFiles(reply, roots = [], isServer = false) {
     if (seen.has(c.ref.path)) continue;
     seen.add(c.ref.path);
     refs.push(c.ref);
-    if (refs.length >= MAX_FILES_PER_MESSAGE) break;
+    if (limit != null && refs.length >= limit) break;
   }
   return refs;
 }

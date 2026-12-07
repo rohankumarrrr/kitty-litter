@@ -36,14 +36,15 @@ struct ChannelMessage: Equatable, Identifiable {
     var reactions: [Reaction]?
     var workspaceRoots: [String] = []
     var isOnServer = false
+    var allowsWorkspaceFiles = true
 
     var workspaceFiles: [WorkspaceFileRef] {
-        guard kind == .reply, let text else { return [] }
+        guard kind == .reply, allowsWorkspaceFiles, let text else { return [] }
         return WorkspaceFile.references(in: text, roots: workspaceRoots, isServer: isOnServer)
     }
 
     var allWorkspaceFiles: [WorkspaceFileRef] {
-        guard kind == .reply, let text else { return [] }
+        guard kind == .reply, allowsWorkspaceFiles, let text else { return [] }
         return WorkspaceFile.references(in: text, roots: workspaceRoots, isServer: isOnServer, limit: nil)
     }
 
@@ -979,10 +980,10 @@ struct ChannelBook: Equatable {
             guard let path, !path.isEmpty, !roots.contains(path) else { return }
             roots.append(path)
         }
-        for folder in thread.folders { append(folder) }
         append(thread.projectPath)
+        for folder in thread.folders { append(folder) }
         for folder in thread.remoteFolders { append(folder) }
-        if let owner {
+        if roots.isEmpty, let owner {
             append(owner.folder)
             append(owner.project)
         }
@@ -1077,7 +1078,8 @@ struct ChannelBook: Equatable {
                     threadID: thread.id,
                     threadTitle: thread.title,
                     isStillGoing: isStillGoing && reply == nil,
-                    failure: exchange.failure
+                    failure: exchange.failure,
+                    allowsWorkspaceFiles: false
                 ))
             }
             return messages

@@ -558,5 +558,58 @@ final class FilePreviewOverlayTests: XCTestCase {
         )
         XCTAssertEqual(validPDF?.kind, .pdf)
         XCTAssertEqual(validPDF?.name, "spec.pdf")
+
+        let specialAddresses: [[UInt8]] = [
+            [192, 88, 99, 1],
+            [0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 127, 0, 0, 1],
+            [0x20, 0x02, 0x7f, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+            [0x20, 0x01, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+            [0x20, 0x01, 0x00, 0x02, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+            [0x20, 0x01, 0x00, 0x10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+        ]
+        for addr in specialAddresses {
+            XCTAssertFalse(WebPicture.isPublic(address: addr))
+            let fetched = await RemoteFilePreview.fetch(
+                publicURL,
+                resolve: { _ in [addr] },
+                get: { _ in XCTFail("must not connect to special non-public address"); return nil }
+            )
+            XCTAssertNil(fetched)
+        }
+
+        XCTAssertEqual(RemoteFilePreview.previewableKind(for: URL(string: "https://10.0.0.1.cdn.example.com/spec.pdf")!), .pdf)
+        XCTAssertNil(RemoteFilePreview.previewableKind(for: URL(string: "https://0x7f.0.0.1/spec.pdf")!))
+        XCTAssertNil(RemoteFilePreview.previewableKind(for: URL(string: "https://0177.0.0.1/spec.pdf")!))
+        XCTAssertNil(RemoteFilePreview.previewableKind(for: URL(string: "https://012.0.0.1/spec.pdf")!))
+
+        let svgAsPNG = await RemoteFilePreview.fetch(
+            URL(string: "https://docs.example/pic.png")!,
+            resolve: { _ in [[93, 184, 216, 34]] },
+            get: { _ in PictureResponse(status: 200, headers: ["content-type": "image/png"], body: Data("<!-- x --><svg></svg>".utf8)) }
+        )
+        XCTAssertNil(svgAsPNG, "SVG payload sent as image/png must be rejected by magic bytes")
+    }
+
+    func testShadesTalkOnMacProducesNoWorkspaceFileCardsOrInlineFileLinks() throws {
+        let talkThread = AgentThread(id: "t-talk", title: "Quick look", projectTitle: "Shades router", status: .completed, model: "m", updatedAt: at, projectPath: "/shades/router")
+        let exchange = Exchange(id: "e1", asker: .you, askedAt: at, ask: "What is this?", reply: "See [README.md](README.md) and `outputs/notes.pdf`.", repliedAt: at)
+        let book = ChannelBook.build(
+            kittens: [steve],
+            threads: [talkThread],
+            transcripts: ["t-talk": [exchange]],
+            isReading: false,
+            unreadable: 0,
+            cantReachT3: false,
+            withShades: ["t-talk"]
+        )
+        let reply = try XCTUnwrap(book.threads["t-talk"]?.messages.first { $0.kind == .reply })
+        XCTAssertEqual(reply.workspaceFiles, [])
+        let words = MessageWords(reply, look: ChannelSpeakerLook(.cat, in: book))
+        let storage = try XCTUnwrap(words.words?.view.textStorage)
+        var inlineFiles: [String] = []
+        storage.enumerateAttribute(.channelFile, in: NSRange(location: 0, length: storage.length)) { value, _, _ in
+            if let path = value as? String { inlineFiles.append(path) }
+        }
+        XCTAssertEqual(inlineFiles, [])
     }
 }

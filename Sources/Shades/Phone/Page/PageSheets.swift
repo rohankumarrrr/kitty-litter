@@ -67,11 +67,17 @@ enum PageSheets {
               if (host.endsWith(suffix)) return false;
             }
             const octets = host.split('.');
-            if (octets.length === 4 && octets.every((p) => /^\d+$/.test(p) && Number(p) <= 255)) {
+            if (octets.length === 4 && octets.every((p) => /^(?:0|[1-9]\d*)$/.test(p) && Number(p) <= 255)) {
               const a = Number(octets[0]);
               const b = Number(octets[1]);
+              const c = Number(octets[2]);
               if (a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 192 && b === 168) ||
-                  (a === 172 && b >= 16 && b <= 31) || (a === 100 && b >= 64 && b <= 127) || a >= 224) return false;
+                  (a === 172 && b >= 16 && b <= 31) || (a === 100 && b >= 64 && b <= 127) ||
+                  (a === 198 && (b === 18 || b === 19)) || (a === 192 && b === 0 && (c === 0 || c === 2)) ||
+                  (a === 192 && b === 88 && c === 99) || (a === 198 && b === 51 && c === 100) ||
+                  (a === 203 && b === 0 && c === 113) || a >= 224) return false;
+            } else if (octets.every((p) => /^(0x[0-9a-f]+|\d+)$/.test(p))) {
+              return false;
             }
             const last = parsed.pathname.split('/').pop() || '';
             const dot = last.lastIndexOf('.');
