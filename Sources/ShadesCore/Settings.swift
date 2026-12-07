@@ -213,6 +213,8 @@ public struct Settings: Codable, Sendable, Equatable {
         channelNotifications[channel] = notifications == ChannelNotifications() ? nil : notifications
     }
 
+    public static let defaultMessagesFont = "Avenir Next"
+
     public static let defaultPrivateApps = [
         "com.1password.1password",
         "com.agilebits.onepassword7",

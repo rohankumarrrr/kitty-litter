@@ -58,6 +58,36 @@ enum PhonePage {
         return "\n:root { --size: calc(100% * \(TypeRole.bodySize(at: size)) / \(TypeRole.bodySize(at: .standard))); }\n"
     }
 
+    static func font(_ family: String?) -> String {
+        guard let family, !family.isEmpty, family != Settings.defaultMessagesFont else { return "" }
+        let stack: String
+        switch family {
+        case "SF Pro":
+            stack = #"-apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif"#
+        case "New York":
+            stack = "ui-serif, Georgia, serif"
+        case "SF Pro Rounded":
+            stack = "ui-rounded, -apple-system, BlinkMacSystemFont, sans-serif"
+        case "SF Mono":
+            stack = "ui-monospace, Menlo, monospace"
+        default:
+            let safe = family
+                .unicodeScalars
+                .filter { $0.value >= 0x20 && $0.value != 0x7F }
+                .map { scalar -> String in
+                    switch scalar {
+                    case "\\": return #"\\"#
+                    case "\"": return #"\""#
+                    default: return String(scalar)
+                    }
+                }
+                .joined()
+            guard !safe.isEmpty else { return "" }
+            stack = #""\#(safe)", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif"#
+        }
+        return "\n:root { --font: \(stack); }\n"
+    }
+
     private static let scriptParts = [
         PageStart.script,
         PageAsks.script,

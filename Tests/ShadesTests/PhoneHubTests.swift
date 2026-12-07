@@ -659,7 +659,25 @@ final class PhoneHubTests: XCTestCase {
 
         let (cssData, cssResp) = try await session.data(from: baseURL.appendingPathComponent("app.css"))
         XCTAssertEqual((cssResp as? HTTPURLResponse)?.statusCode, 200)
-        XCTAssertTrue(String(decoding: cssData, as: UTF8.self).contains("#macstatus"))
+        let defaultHubCSS = String(decoding: cssData, as: UTF8.self)
+        XCTAssertTrue(defaultHubCSS.contains("#macstatus"))
+        XCTAssertTrue(defaultHubCSS.contains(#"--font: "Avenir Next", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;"#))
+
+        link.fontFamily = "SF Pro"
+        client.syncAssetsNow()
+        let updatedFont = await until(seconds: 5) {
+            guard let (data, _) = try? await session.data(from: baseURL.appendingPathComponent("app.css")) else { return false }
+            return String(decoding: data, as: UTF8.self).contains(#":root { --font: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; }"#)
+        }
+        XCTAssertTrue(updatedFont, "hub did not serve updated font in /app.css after syncAssetsNow")
+
+        link.fontFamily = nil
+        client.syncAssetsNow()
+        let restoredDefault = await until(seconds: 5) {
+            guard let (data, _) = try? await session.data(from: baseURL.appendingPathComponent("app.css")) else { return false }
+            return !String(decoding: data, as: UTF8.self).contains(#":root { --font: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; }"#)
+        }
+        XCTAssertTrue(restoredDefault, "hub did not restore default Avenir Next /app.css after syncAssetsNow")
 
         let pairing = link.door.openPairing(now: noon)
         var pairReq = URLRequest(url: baseURL.appendingPathComponent("pair"))

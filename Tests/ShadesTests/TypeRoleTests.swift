@@ -14,7 +14,7 @@ final class TypeRoleTests: XCTestCase {
     }
 
     func testWordsFillTheirLineAndSitInTheMiddleOfItAtEverySizeAndInEveryFace() throws {
-        for face in MessagesInk.systemFaces.map(\.name) {
+        for face in [MessagesInk.defaultFont] + MessagesInk.systemFaces.map(\.name) {
             for size in TextSize.allCases {
                 MessagesInk.fontFamily = face
                 MessagesInk.textSize = size
@@ -70,6 +70,22 @@ final class TypeRoleTests: XCTestCase {
             box.insertText("HH", replacementRange: NSRange(location: 0, length: 0))
             XCTAssertEqual(try XCTUnwrap(Self.ink(of: box)), typed, "\(size): and again once it's been sent")
         }
+    }
+
+    func testDefaultFaceIsAvenirNextWhileCodeStaysMonospaceAndSFProStillSwitches() {
+        MessagesInk.fontFamily = nil
+        let unsetBody = TypeRole.body.font
+        XCTAssertEqual(unsetBody.familyName, "Avenir Next")
+        XCTAssertEqual(TypeRole.code.font.fontName, NSFont.monospacedSystemFont(ofSize: TypeRole.code.font.pointSize, weight: .regular).fontName)
+        XCTAssertEqual(TypeRole.smallCode.font.fontName, NSFont.monospacedSystemFont(ofSize: TypeRole.smallCode.font.pointSize, weight: .regular).fontName)
+
+        MessagesInk.fontFamily = "Avenir Next"
+        XCTAssertEqual(TypeRole.body.font.fontName, unsetBody.fontName)
+
+        MessagesInk.fontFamily = "SF Pro"
+        let sfPro = TypeRole.body.font
+        XCTAssertNotEqual(sfPro.familyName, "Avenir Next")
+        XCTAssertEqual(sfPro.fontName, NSFont.systemFont(ofSize: sfPro.pointSize, weight: .regular).fontName)
     }
 
     func testAFaceTallerThanItsLineKeepsItsOwnSoNothingIsCut() {

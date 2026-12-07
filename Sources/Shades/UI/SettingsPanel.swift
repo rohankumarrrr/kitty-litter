@@ -133,7 +133,7 @@ final class SettingsPanel: NSObject, NSWindowDelegate {
                 Group(label: CatWords.kittensHeading, rows: channels),
             ]
         case .messages:
-            let font = menuButton(settings.messagesFont ?? MessagesInk.systemFaces[0].name) { [weak self] anchor in
+            let font = menuButton(settings.messagesFont ?? MessagesInk.defaultFont) { [weak self] anchor in
                 self?.fontMenu.show(current: settings.messagesFont, under: anchor) { [weak self] picked in
                     self?.edit { $0.messagesFont = picked }
                     self?.build()

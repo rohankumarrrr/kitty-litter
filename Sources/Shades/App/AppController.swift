@@ -584,6 +584,7 @@ final class AppController {
         if textChanged {
             stage.showText(size: updated.textSize, font: updated.messagesFont)
             phone?.textSize = updated.textSize
+            phone?.fontFamily = updated.messagesFont
             phoneHub?.syncAssetsNow()
         }
         if openChanged { renderBubble() }

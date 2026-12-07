@@ -2617,6 +2617,54 @@ final class PressPhoneTests: XCTestCase {
         try await expect("$('send').disabled", true)
         try await expect("$('words').placeholder", "Paused · Mac asleep")
     }
+
+    func testThePhonePageUsesAvenirNextByDefaultKeepsCodeMonospaceAndFollowsFontSetting() async throws {
+        try await open(at: threadKey)
+        let defaultFonts = try await phone.read("""
+            (() => {
+              const bubble = document.querySelector('.bubble');
+              const pre = document.querySelector('.bubble pre');
+              const words = $('words');
+              const send = $('send');
+              return {
+                body: getComputedStyle(document.body).fontFamily,
+                bubble: bubble ? getComputedStyle(bubble).fontFamily : '',
+                words: words ? getComputedStyle(words).fontFamily : '',
+                send: send ? getComputedStyle(send).fontFamily : '',
+                pre: pre ? getComputedStyle(pre).fontFamily : '',
+              };
+            })()
+            """) as? [String: String]
+        XCTAssertTrue(defaultFonts?["body"]?.contains("Avenir Next") == true, "\(String(describing: defaultFonts))")
+        XCTAssertTrue(defaultFonts?["bubble"]?.contains("Avenir Next") == true, "\(String(describing: defaultFonts))")
+        XCTAssertTrue(defaultFonts?["words"]?.contains("Avenir Next") == true, "\(String(describing: defaultFonts))")
+        XCTAssertTrue(defaultFonts?["send"]?.contains("Avenir Next") == true, "\(String(describing: defaultFonts))")
+        XCTAssertFalse(defaultFonts?["pre"]?.contains("Avenir Next") == true, "\(String(describing: defaultFonts))")
+        XCTAssertTrue(
+            defaultFonts?["pre"]?.contains("ui-monospace") == true || defaultFonts?["pre"]?.contains("Menlo") == true || defaultFonts?["pre"]?.contains("monospace") == true,
+            "\(String(describing: defaultFonts))"
+        )
+
+        phone.close()
+        phone = Phone(book: book(), now: noon, paired: true)
+        phone.fontFamily = "SF Pro"
+        phone.open(threadKey)
+        try await shows(threadKey)
+        let sfProFonts = try await phone.read("""
+            (() => {
+              const pre = document.querySelector('.bubble pre');
+              return {
+                body: getComputedStyle(document.body).fontFamily,
+                pre: pre ? getComputedStyle(pre).fontFamily : '',
+              };
+            })()
+            """) as? [String: String]
+        XCTAssertFalse(sfProFonts?["body"]?.contains("Avenir Next") == true, "\(String(describing: sfProFonts))")
+        XCTAssertTrue(
+            sfProFonts?["pre"]?.contains("ui-monospace") == true || sfProFonts?["pre"]?.contains("Menlo") == true || sfProFonts?["pre"]?.contains("monospace") == true,
+            "\(String(describing: sfProFonts))"
+        )
+    }
 }
 
 @MainActor
@@ -2647,6 +2695,7 @@ private final class Phone: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     var book: ChannelBook
     var priorities = Priorities()
+    var fontFamily: String?
     var patchView: ((PhoneView) -> PhoneView)?
     let view: WKWebView
     private(set) var acts: [(ask: PhoneAsk, action: MessagesAction?)] = []
@@ -2830,7 +2879,7 @@ private final class Phone: NSObject, WKNavigationDelegate, WKUIDelegate {
         case ("GET", "/app.js"):
             answer(task, 200, "text/javascript; charset=utf-8", Data(PhonePage.script.utf8))
         case ("GET", "/app.css"):
-            answer(task, 200, "text/css; charset=utf-8", Data((PhonePage.style + PhonePage.colors).utf8))
+            answer(task, 200, "text/css; charset=utf-8", Data((PhonePage.style + PhonePage.colors + PhonePage.font(fontFamily)).utf8))
         case ("GET", let path) where path.hasPrefix("/cat/"):
             if let drawn = PhoneCat.png(at: path) { answer(task, 200, "image/png", drawn) } else { answer(task, 404) }
         case ("GET", "/hello"):

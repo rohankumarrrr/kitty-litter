@@ -1,6 +1,6 @@
 # The Kitty Litter's design
 
-The Kitty Litter is laid out, built and animated the way [OpenBot](https://github.com/CopilotKit/OpenBot) is, in Opal Horizon's colours. From OpenBot come the layout, the components, the type steps, the spacing, the corners and the motion. From Opal come every colour, SF Pro, and light in the few places it means something. It's dark only, on the Mac and on the phone.
+The Kitty Litter is laid out, built and animated the way [OpenBot](https://github.com/CopilotKit/OpenBot) is, in Opal Horizon's colours. From OpenBot come the layout, the components, the type steps, the spacing, the corners and the motion. From Opal come every colour and light in the few places it means something. The default face is Avenir Next on both Mac and phone. It's dark only, on the Mac and on the phone.
 
 OpenBot is MIT licensed, copyright 2026 CopilotKit. Everything here is rebuilt in AppKit and CSS from its measurements, at commit `887e6d9`, and none of its code or drawings is copied. If that changes, its notice goes in a third-party notices file that ships with the app.
 
@@ -125,7 +125,7 @@ Why these:
 
 ## Type
 
-The face is SF Pro unless you pick another in Settings, which every role then uses, except code. Each role in `TypeRole.swift` carries its size, its line height, its weight and its tracking together, so nobody can set one without the others. Words are centred in their line, as CSS does it.
+The face is Avenir Next unless you pick another in Settings (including SF Pro and the other system faces), which every role then uses across both Mac and phone, except code (SF Mono / `ui-monospace`). Each role in `TypeRole.swift` carries its size, its line height, its weight and its tracking together, so nobody can set one without the others. Words are centred in their line, as CSS does it.
 
 | Role | Size/line | Weight | Tracking | For |
 |---|---|---|---|---|
@@ -451,7 +451,7 @@ The house curve is `cubic-bezier(.23, 1, .32, 1)`: 68% done at a fifth of the ti
 
 ## The phone
 
-The page in your phone's browser is the same design at a phone's sizes, on the phone's own black. Its stylesheet takes these as variables, and its type in `em`, so everything grows with the phone's own text size.
+The page in your phone's browser is the same design at a phone's sizes, on the phone's own black. Its stylesheet uses Avenir Next by default (`--font`, following Settings on your Mac, with code staying `ui-monospace`), takes these as variables, and sizes its type in `em`, so everything grows with the phone's own text size.
 
 | Variable | Value | For |
 |---|---|---|
