@@ -52,6 +52,7 @@ extension AppController {
             self?.channels.phoneLookingAt(threads)
         }
         link.textSize = settings.textSize
+        link.fontFamily = settings.messagesFont
         link.readPriorities = { [weak self] in self?.readPriorities($0) ?? Priorities() }
         link.takesFiles = { [weak self] in self?.takesFiles($0) ?? false }
         link.usageLine = { [weak self] in self?.claudeUsageLine }

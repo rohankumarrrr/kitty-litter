@@ -842,12 +842,12 @@ final class DemoDriver {
             }
         case "font":
             let items = FontMenu().items(current: controller.settings.messagesFont, families: NSFontManager.shared.availableFontFamilies)
-            let picked = (items + items.compactMap(\.submenu).flatMap(\.items)).first { $0.title == (rest.isEmpty ? MessagesInk.systemFaces[0].name : rest) && $0.isEnabled }
+            let picked = (items + items.compactMap(\.submenu).flatMap(\.items)).first { $0.title == (rest.isEmpty ? MessagesInk.defaultFont : rest) && $0.isEnabled }
             guard let picked else { return print("no font [\(rest)]") }
             var settings = controller.settings
             settings.messagesFont = picked.representedObject as? String
             controller.settingsEdited(settings)
-            print("font \(settings.messagesFont ?? "system")")
+            print("font \(settings.messagesFont ?? MessagesInk.defaultFont)")
         case "picture":
             MessagesInk.picture = rest == "off" ? nil : DemoPicture.jpeg
             stage.channels.view.restyle()

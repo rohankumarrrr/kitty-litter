@@ -68,7 +68,7 @@ extension TypeRole {
     private struct Setting: Hashable {
         var role: TypeRole
         var textSize: TextSize
-        var family: String?
+        var family: String
     }
 
     private struct Cut {
@@ -100,7 +100,7 @@ extension TypeRole {
     }
 
     private var cut: Cut {
-        let setting = Setting(role: self, textSize: MessagesInk.textSize, family: MessagesInk.fontFamily)
+        let setting = Setting(role: self, textSize: MessagesInk.textSize, family: MessagesInk.fontFamily ?? MessagesInk.defaultFont)
         if let cut = Self.cuts[setting] { return cut }
         let scale = CGFloat(Self.bodySize(at: setting.textSize)) / CGFloat(Self.bodySize(at: .standard))
         let toHalves = { (value: CGFloat) in (value * scale * 2).rounded() / 2 }
@@ -124,13 +124,20 @@ extension TypeRole {
     }
 
     private static func face(ofSize size: CGFloat, weight: NSFont.Weight, family: String?) -> NSFont {
-        let system = NSFont.systemFont(ofSize: size, weight: weight)
-        guard let family else { return system }
+        let resolved = family ?? MessagesInk.defaultFont
+        return namedFace(ofSize: size, weight: weight, family: resolved)
+            ?? namedFace(ofSize: size, weight: weight, family: MessagesInk.defaultFont)
+            ?? NSFont.systemFont(ofSize: size, weight: weight)
+    }
+
+    private static func namedFace(ofSize size: CGFloat, weight: NSFont.Weight, family: String) -> NSFont? {
         if let face = MessagesInk.systemFaces.first(where: { $0.name == family }) {
+            let system = NSFont.systemFont(ofSize: size, weight: weight)
+            if face.design == .default { return system }
             return system.fontDescriptor.withDesign(face.design).flatMap { NSFont(descriptor: $0, size: size) } ?? system
         }
         let descriptor = NSFontDescriptor(fontAttributes: [.family: family, .traits: [NSFontDescriptor.TraitKey.weight: weight.rawValue]])
-        guard let font = NSFont(descriptor: descriptor, size: size), font.familyName == family else { return system }
+        guard let font = NSFont(descriptor: descriptor, size: size), font.familyName == family else { return nil }
         return font
     }
 

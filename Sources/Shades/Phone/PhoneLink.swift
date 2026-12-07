@@ -38,6 +38,7 @@ final class PhoneLink {
     var onAuthChanged: (() -> Void)?
     var onWatching: ((Set<String>) -> Void)?
     var textSize = TextSize.standard
+    var fontFamily: String?
     var t3: [Machine: String] = [:]
     var readPriorities: ([Kitten]) -> Priorities = { _ in Priorities() }
     var takesFiles: (MessageTarget) -> Bool = { $0.takesFiles }
@@ -147,12 +148,21 @@ final class PhoneLink {
     private static let manifestAsset = PhoneServer.StaticAsset(type: "application/manifest+json", body: Data(PhonePage.manifest.utf8))
     private static let workerAsset = PhoneServer.StaticAsset(type: "text/javascript; charset=utf-8", body: Data(PhonePage.worker.utf8))
     private static let iconAsset = PhoneServer.StaticAsset(type: "image/png", body: PhoneLink.icon)
-    private static var styleAssets: [TextSize: PhoneServer.StaticAsset] = [:]
+    private struct StyleKey: Hashable {
+        var size: TextSize
+        var font: String?
+    }
 
-    private static func styleAsset(for size: TextSize) -> PhoneServer.StaticAsset {
-        if let cached = styleAssets[size] { return cached }
-        let built = PhoneServer.StaticAsset(type: "text/css; charset=utf-8", body: Data((PhonePage.style + PhonePage.colors + PhonePage.size(size)).utf8))
-        styleAssets[size] = built
+    private static var styleAssets: [StyleKey: PhoneServer.StaticAsset] = [:]
+
+    private static func styleAsset(for size: TextSize, font: String?) -> PhoneServer.StaticAsset {
+        let key = StyleKey(size: size, font: font == Settings.defaultMessagesFont ? nil : font)
+        if let cached = styleAssets[key] { return cached }
+        let built = PhoneServer.StaticAsset(
+            type: "text/css; charset=utf-8",
+            body: Data((PhonePage.style + PhonePage.colors + PhonePage.size(size) + PhonePage.font(font)).utf8)
+        )
+        styleAssets[key] = built
         return built
     }
 
@@ -163,7 +173,7 @@ final class PhoneLink {
         case ("GET", "/app.js"):
             return .asset(Self.scriptAsset)
         case ("GET", "/app.css"):
-            return .asset(Self.styleAsset(for: textSize))
+            return .asset(Self.styleAsset(for: textSize, font: fontFamily))
         case ("GET", "/manifest.json"):
             return .asset(Self.manifestAsset)
         case ("GET", "/sw.js"):
@@ -233,10 +243,11 @@ final class PhoneLink {
     }
 
     func staticAssets(for kittens: [Kitten]) -> [(path: String, type: String, body: Data)] {
+        let style = Self.styleAsset(for: textSize, font: fontFamily)
         var list: [(path: String, type: String, body: Data)] = [
             ("/", Self.htmlAsset.type, Self.htmlAsset.body),
             ("/app.js", Self.scriptAsset.type, Self.scriptAsset.body),
-            ("/app.css", Self.styleAsset(for: textSize).type, Self.styleAsset(for: textSize).body),
+            ("/app.css", style.type, style.body),
             ("/manifest.json", Self.manifestAsset.type, Self.manifestAsset.body),
             ("/sw.js", Self.workerAsset.type, Self.workerAsset.body),
             ("/icon.png", Self.iconAsset.type, Self.iconAsset.body),

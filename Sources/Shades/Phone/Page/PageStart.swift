@@ -6,12 +6,13 @@ enum PageStart {
           --ease: cubic-bezier(.23, 1, .32, 1); --ease-page: cubic-bezier(.32, .72, 0, 1);
           --time-press: 120ms; --time-bar: 200ms; --time-page: 280ms;
           --bar: 44px; --gutter: 16px; --foot: env(safe-area-inset-bottom, 0px); --tabs: 64px;
-          font: 106.25%/1.35 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+          --font: "Avenir Next", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+          font-size: 106.25%; line-height: 1.35; font-family: var(--font);
           -webkit-text-size-adjust: 100%;
         }
         /* Outside the repo: Safari on iPhone starts at 16px whatever its Text Size says, and only gives that setting through -apple-system-body. */
         @supports (-webkit-touch-callout: none) {
-          :root { font: -apple-system-body; line-height: 1.35; }
+          :root { font: -apple-system-body; font-family: var(--font); line-height: 1.35; }
         }
         * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
         html { background: var(--page); color: var(--body); height: 100%; overflow: hidden; overscroll-behavior: none; }

@@ -14,12 +14,13 @@ final class FontMenu: NSObject {
     }
 
     func items(current: String?, families: [String]) -> [NSMenuItem] {
-        let faces = MessagesInk.systemFaces.map(\.name)
-        var items = faces.enumerated().map { index, name in
-            let picks = index == 0 ? nil : name
-            return item(name, picks: picks, isOn: current == picks)
+        let resolved = current ?? MessagesInk.defaultFont
+        let featured = [MessagesInk.defaultFont] + MessagesInk.systemFaces.map(\.name)
+        var items = featured.enumerated().map { index, name in
+            let picks: String? = index == 0 ? nil : name
+            return item(name, picks: picks, isOn: resolved == name)
         }
-        if let current, !faces.contains(current), !families.contains(current) {
+        if let current, !featured.contains(current), !families.contains(current) {
             let missing = item(current, picks: current, isOn: true)
             missing.isEnabled = false
             items.append(missing)
@@ -29,10 +30,13 @@ final class FontMenu: NSObject {
         submenu.autoenablesItems = false
         // Outside the repo: macOS keeps font families whose names start with a dot for itself.
         let shown = families.filter { !$0.hasPrefix(".") }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-        shown.forEach { submenu.addItem(item($0, picks: $0, isOn: current == $0)) }
+        shown.forEach { family in
+            let picks: String? = family == MessagesInk.defaultFont ? nil : family
+            submenu.addItem(item(family, picks: picks, isOn: !featured.contains(resolved) && resolved == family))
+        }
         let all = NSMenuItem(title: CatWords.allFonts, action: nil, keyEquivalent: "")
         all.submenu = submenu
-        all.state = current.map(shown.contains) == true ? .on : .off
+        all.state = !featured.contains(resolved) && shown.contains(resolved) ? .on : .off
         items.append(all)
         return items
     }

@@ -169,6 +169,8 @@ final class CommandMenuAndSettingsTests: XCTestCase {
         let appearanceRow = try XCTUnwrap(view.inWindowSettings.sidebar.rows[.appearance])
         try Press.click(appearanceRow)
         XCTAssertEqual(view.inWindowSettings.section, .appearance)
+        let fontButton = try XCTUnwrap(allSubviews(of: view.inWindowSettings.page).first { $0.accessibilityIdentifier() == "Font" } as? QuietButton)
+        XCTAssertEqual(fontButton.accessibilityValue() as? String, "Avenir Next")
         let textSize = try XCTUnwrap(allSubviews(of: view.inWindowSettings.page).first { $0.accessibilityIdentifier() == "Text size" } as? QuietSegments)
         textSize.pick("Large")
         XCTAssertEqual(edited.last?.textSize, .large, "applies instantly without Save")

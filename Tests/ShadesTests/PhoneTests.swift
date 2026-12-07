@@ -1056,10 +1056,57 @@ extension PhoneTests {
         let fixed = try NSRegularExpression(pattern: "font(-size)?: [\\d.]+px").matches(in: style, range: NSRange(style.startIndex..., in: style))
         XCTAssertEqual(fixed.map { String(style[Range($0.range, in: style)!]) }, [], "every size in em, from the phone's own")
         XCTAssertTrue(style.contains("font: -apple-system-body"), "which on an iPhone is its Text Size")
+        XCTAssertTrue(style.contains("font: -apple-system-body; font-family: var(--font);"), "keep iOS Dynamic Type size while applying the default face")
+        XCTAssertTrue(style.contains(#"--font: "Avenir Next", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;"#))
         XCTAssertTrue(style.contains("font-size: var(--size, 100%)"))
         XCTAssertEqual(PhonePage.size(.standard), "")
         XCTAssertTrue(PhonePage.size(.small).contains("--size: calc(100% * 13 / 14)"))
         XCTAssertTrue(PhonePage.size(.larger).contains("--size: calc(100% * 18 / 14)"))
+        XCTAssertEqual(PhonePage.font(nil), "")
+        XCTAssertEqual(PhonePage.font("Avenir Next"), "")
+        XCTAssertTrue(PhonePage.font("SF Pro").contains(#"--font: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;"#))
+        XCTAssertTrue(PhonePage.font("New York").contains("--font: ui-serif, Georgia, serif;"))
+        XCTAssertTrue(PhonePage.font("SF Pro Rounded").contains("--font: ui-rounded, -apple-system, BlinkMacSystemFont, sans-serif;"))
+        XCTAssertTrue(PhonePage.font("SF Mono").contains("--font: ui-monospace, Menlo, monospace;"))
+        XCTAssertTrue(PhonePage.font("Georgia").contains(#"--font: "Georgia", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;"#))
+        let escaped = PhonePage.font("Evil\"; }\nbody { display: none; }")
+        XCTAssertTrue(escaped.contains(#"--font: "Evil\"; }body { display: none; }""#))
+        XCTAssertFalse(escaped.contains("Evil\"; }\n"))
+    }
+
+    func testPhoneLinkServesAppCSSWithDefaultAvenirNextAndFontSetting() throws {
+        let link = PhoneLink(
+            keys: MemoryPhoneKeys(),
+            grace: 10,
+            hold: { nil },
+            release: {},
+            act: { _ in },
+            sendPush: { _ in nil },
+            now: { self.noon }
+        )
+        let defaultCSS = try css(from: link)
+        XCTAssertTrue(defaultCSS.contains(#"--font: "Avenir Next", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;"#))
+        XCTAssertFalse(defaultCSS.contains("\n:root { --font: "))
+
+        let defaultAsset = try XCTUnwrap(link.staticAssets(for: []).first { $0.path == "/app.css" })
+        XCTAssertEqual(String(decoding: defaultAsset.body, as: UTF8.self), defaultCSS)
+
+        link.fontFamily = "SF Pro"
+        let sfProCSS = try css(from: link)
+        XCTAssertTrue(sfProCSS.contains(#":root { --font: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; }"#))
+        let sfProAsset = try XCTUnwrap(link.staticAssets(for: []).first { $0.path == "/app.css" })
+        XCTAssertEqual(String(decoding: sfProAsset.body, as: UTF8.self), sfProCSS)
+
+        link.fontFamily = "Avenir Next"
+        XCTAssertEqual(try css(from: link), defaultCSS)
+    }
+
+    private func css(from link: PhoneLink) throws -> String {
+        guard case .asset(let asset) = link.respond(to: PhoneServer.Request(method: "GET", path: "/app.css", query: [:], headers: [:], body: Data())) else {
+            XCTFail("expected /app.css asset")
+            return ""
+        }
+        return String(decoding: asset.body, as: UTF8.self)
     }
 
     func testEveryButtonIsBigEnoughToTap() throws {

@@ -214,7 +214,7 @@ enum OpalSections {
         let errorGroup = OpalFieldGroup(label: "Kitten name", value: "", placeholder: "Mittens", error: "Pick a name before saving.")
         errorGroup.frame = NSRect(x: 0, y: 56, width: 280, height: errorGroup.naturalHeight)
 
-        let select = OpalSelect(["SF Pro", "New York", "SF Mono"], selected: 0, size: .standard)
+        let select = OpalSelect(["Avenir Next", "SF Pro", "New York"], selected: 0, size: .standard)
         select.setFrameOrigin(NSPoint(x: 304, y: 80))
 
         let smallSelect = OpalSelect(["Ask before everything", "Accept edits", "Auto"], selected: 1, size: .small)

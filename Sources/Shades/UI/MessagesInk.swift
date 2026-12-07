@@ -4,6 +4,7 @@ import ShadesCore
 enum MessagesInk {
     static var textSize: TextSize = .standard
     static var fontFamily: String?
+    static let defaultFont = Settings.defaultMessagesFont
     // Outside the repo: no font family name reaches the system's own faces, so these go by design.
     static let systemFaces: [(name: String, design: NSFontDescriptor.SystemDesign)] = [
         ("SF Pro", .default), ("New York", .serif), ("SF Pro Rounded", .rounded), ("SF Mono", .monospaced),

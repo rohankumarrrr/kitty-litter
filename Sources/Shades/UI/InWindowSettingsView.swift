@@ -689,7 +689,7 @@ final class SettingsPageView: QuietView {
             }
 
         case .appearance:
-            let fontName = settings.messagesFont ?? MessagesInk.systemFaces[0].name
+            let fontName = settings.messagesFont ?? MessagesInk.defaultFont
             let fontButton = menuButton(fontName, id: "Font") { [weak self] anchor in
                 self?.fontMenu.show(current: settings.messagesFont, under: anchor) { [weak self] picked in
                     self?.edit { $0.messagesFont = picked }

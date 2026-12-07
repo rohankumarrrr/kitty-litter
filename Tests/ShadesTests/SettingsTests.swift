@@ -373,7 +373,7 @@ final class SettingsTests: XCTestCase {
         }
         XCTAssertEqual(menus, [
             "Front door mode: Auto", "Frontier mode: Full access", "Hold to talk: Right Option", "Hold to dictate: fn",
-            "When a session finishes: Off", "Shades: Everything", "Steve Pawsniak: Everything", "Font: SF Pro",
+            "When a session finishes: Off", "Shades: Everything", "Steve Pawsniak: Everything", "Font: Avenir Next",
         ])
     }
 
@@ -499,28 +499,52 @@ final class SettingsTests: XCTestCase {
         XCTAssertGreaterThan(block.fit(width: 240), usual)
     }
 
-    func testAFontGoesToMessages() {
-        var georgia = controller.settings
-        georgia.messagesFont = "Georgia"
-        controller.settingsEdited(georgia)
+    func testAFontGoesToMessagesAndPhone() {
+        let link = PhoneLink(keys: MemoryPhoneKeys(), grace: 0, hold: { nil }, release: {}, act: { _ in }, sendPush: { _ in nil }, now: { self.clock })
+        controller.phone = link
+
+        var updated = controller.settings
+        updated.messagesFont = "Georgia"
+        controller.settingsEdited(updated)
         XCTAssertEqual(stage.fonts, ["Georgia"])
-        georgia.messagesFont = nil
-        controller.settingsEdited(georgia)
-        XCTAssertEqual(stage.fonts, ["Georgia", nil], "back to the system's")
+        XCTAssertEqual(link.fontFamily, "Georgia")
+
+        updated.messagesFont = "SF Pro"
+        controller.settingsEdited(updated)
+        XCTAssertEqual(stage.fonts, ["Georgia", "SF Pro"])
+        XCTAssertEqual(link.fontFamily, "SF Pro")
+
+        updated.messagesFont = nil
+        controller.settingsEdited(updated)
+        XCTAssertEqual(stage.fonts, ["Georgia", "SF Pro", nil], "back to the default")
+        XCTAssertNil(link.fontFamily)
     }
 
-    func testMessagesDrawsInThePickedFontAndTheSystemsWhenItsNotHere() {
-        let system = TypeRole.body.font
+    func testMessagesDrawsInThePickedFontAndTheDefaultWhenItsNotHere() {
+        let fallback = TypeRole.body.font
+        XCTAssertEqual(fallback.familyName, "Avenir Next")
+
+        MessagesInk.fontFamily = "SF Pro"
+        let sfPro = TypeRole.body.font
+        XCTAssertNotEqual(sfPro.familyName, "Avenir Next")
+        XCTAssertEqual(sfPro.fontName, NSFont.systemFont(ofSize: sfPro.pointSize, weight: .regular).fontName)
+
         MessagesInk.fontFamily = "Georgia"
         XCTAssertEqual(TypeRole.body.font.familyName, "Georgia")
         XCTAssertEqual(TypeRole.body.strong.font.fontDescriptor.symbolicTraits.contains(.bold), true, "bold in Georgia too")
-        let words = ChannelMarkdown.attributed("Plain words")
+        let words = ChannelMarkdown.attributed("Plain `code` words")
         XCTAssertEqual((words.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.familyName, "Georgia")
+        let codeRange = (words.string as NSString).range(of: "code")
+        XCTAssertEqual(
+            (words.attribute(.font, at: codeRange.location, effectiveRange: nil) as? NSFont)?.fontName,
+            TypeRole.code.font.fontName
+        )
 
         MessagesInk.fontFamily = "New York"
-        XCTAssertNotEqual(TypeRole.body.font.fontName, system.fontName, "the system's serif")
+        XCTAssertNotEqual(TypeRole.body.font.fontName, sfPro.fontName, "the system's serif")
+        XCTAssertNotEqual(TypeRole.body.font.fontName, fallback.fontName)
         MessagesInk.fontFamily = "A Font Nobody Has"
-        XCTAssertEqual(TypeRole.body.font.fontName, system.fontName)
+        XCTAssertEqual(TypeRole.body.font.fontName, fallback.fontName)
     }
 
     func testWordsAlreadyLaidOutFollowANewFont() throws {
@@ -536,16 +560,29 @@ final class SettingsTests: XCTestCase {
         XCTAssertGreaterThan(try XCTUnwrap(words.words?.width), system, "Courier's letters are wider")
     }
 
-    func testTheFontMenuHasTheSystemsFacesThenEveryFamily() throws {
+    func testTheFontMenuHasTheDefaultThenSystemsFacesThenEveryFamily() throws {
         let menu = FontMenu()
         let families = ["Georgia", ".Hidden", "Avenir Next"]
         let items = menu.items(current: nil, families: families)
-        XCTAssertEqual(items.map(\.title), ["SF Pro", "New York", "SF Pro Rounded", "SF Mono", "", CatWords.allFonts])
+        XCTAssertEqual(items.map(\.title), ["Avenir Next", "SF Pro", "New York", "SF Pro Rounded", "SF Mono", "", CatWords.allFonts])
         XCTAssertEqual(items.first?.state, .on)
-        XCTAssertNil(items.first?.representedObject, "the system's is no font at all in the file")
-        XCTAssertEqual(items[1].representedObject as? String, "New York")
+        XCTAssertNil(items.first?.representedObject, "the default needs no override in the file")
+        XCTAssertEqual(items[1].representedObject as? String, "SF Pro")
+        XCTAssertEqual(items[2].representedObject as? String, "New York")
+        XCTAssertEqual(items.last?.state, .off)
         let all = try XCTUnwrap(items.last?.submenu)
         XCTAssertEqual(all.items.map(\.title), ["Avenir Next", "Georgia"], "sorted, without the ones macOS keeps for itself")
+        XCTAssertNil(all.items.first?.representedObject)
+        XCTAssertEqual(all.items.first?.state, .off)
+
+        let savedDefault = menu.items(current: "Avenir Next", families: families)
+        XCTAssertEqual(savedDefault.first?.state, .on)
+        XCTAssertEqual(savedDefault.last?.state, .off)
+
+        let pickedSFPro = menu.items(current: "SF Pro", families: families)
+        XCTAssertEqual(pickedSFPro.first?.state, .off)
+        XCTAssertEqual(pickedSFPro[1].state, .on)
+        XCTAssertEqual(pickedSFPro.last?.state, .off)
 
         let picked = menu.items(current: "Georgia", families: families)
         XCTAssertEqual(picked.first?.state, .off)
@@ -553,8 +590,8 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(picked.last?.submenu?.items.first { $0.state == .on }?.title, "Georgia")
 
         let gone = menu.items(current: "A Font Nobody Has", families: families)
-        XCTAssertEqual(gone[4].title, "A Font Nobody Has")
-        XCTAssertFalse(gone[4].isEnabled, "written by hand, and not on this Mac")
+        XCTAssertEqual(gone[5].title, "A Font Nobody Has")
+        XCTAssertFalse(gone[5].isEnabled, "written by hand, and not on this Mac")
     }
 
     func testFontIsFirstOnTheMessagesPage() {
