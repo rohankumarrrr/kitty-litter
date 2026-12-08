@@ -267,6 +267,8 @@ final class AppController {
     var scheduledTasksHadServer = false
     var scheduledTasksSawServer = false
     var scheduledTasksTask: Task<Void, Never>?
+    var workRecordSchedulesTTL: TimeInterval = 30
+    var cachedWorkRecordSchedules: (tasks: [ScheduledTask], at: Date, sawServer: Bool)?
     var modeReturns: [String: Task<Void, Never>] = [:]
     var modeUpgrades: [String: Task<Void, Never>] = [:]
     var stoppingThreads: Set<String> = []
@@ -352,6 +354,23 @@ final class AppController {
         channels.keepAlsoSent = { [weak self] in self?.keepAlsoSent($0) }
         channels.readRecord = { [weak self] in await self?.workRecord(of: $0) ?? WorkRecord() }
         channels.reactions = { [weak self] in self?.inbox.reactions ?? [:] }
+        if let both = dependencies.backend as? BothMachines {
+            both.onServerUpdate = { [weak self] update in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    switch update {
+                    case .threads:
+                        self.channels.wake()
+                    case .schedules:
+                        self.invalidateWorkRecordSchedules()
+                        self.channels.refreshSchedules()
+                        if self.scheduledTasksHadServer, !self.scheduledTasksSawServer {
+                            self.scheduledTasksNextRefreshAt = nil
+                        }
+                    }
+                }
+            }
+        }
         if inbox.failInterruptedRoutes(at: launchedAt, note: CatWords.noReply) { keepInbox() }
     }
 

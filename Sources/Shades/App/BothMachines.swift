@@ -15,9 +15,15 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
 
     static let longestWaitForTheServersList: TimeInterval = 1.5
 
+    enum ServerUpdate: Sendable, Equatable {
+        case threads
+        case schedules
+    }
+
     private let mac: AgentBackend
     private let server: ServerSide
     private let sendsScreen: Bool
+    private var _onServerUpdate: (@Sendable (ServerUpdate) -> Void)?
     private var takingScreen: Set<String> = []
     private var listsFromServer = 0
     private var toPlaceHere: ServerList?
@@ -39,6 +45,11 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
         self.mac = mac
         self.server = server
         self.sendsScreen = sendsScreen
+    }
+
+    var onServerUpdate: (@Sendable (ServerUpdate) -> Void)? {
+        get { lock.withLock { _onServerUpdate } }
+        set { lock.withLock { _onServerUpdate = newValue } }
     }
 
     private func mayGo(to threadID: String, text: String, attachments: [AgentAttachment]) -> Bool {
@@ -277,9 +288,16 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
             let asked = await server.allThreads()
             guard let self else { return }
             let here = await asked.asyncMap { await self.asOnThisMac($0) }
-            self.lock.withLock {
-                if let here { self.everyThreadThere = here }
-                self.isAskingTheServer = false
+            let changed = self.lock.withLock { () -> Bool in
+                defer { self.isAskingTheServer = false }
+                guard let here else { return false }
+                let changed = here != self.everyThreadThere
+                if changed { self.everyThreadThere = here }
+                return changed
+            }
+            if changed {
+                let notify = self.lock.withLock { self._onServerUpdate }
+                notify?(.threads)
             }
         }
     }
@@ -462,12 +480,17 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
             } else {
                 placed = nil
             }
-            self.lock.withLock {
-                if let placed {
-                    self.scheduledTasksThere = placed
-                    self.onServer.formUnion(placed.compactMap(\.threadID))
-                }
-                self.isAskingTheServerForSchedules = false
+            let changed = self.lock.withLock { () -> Bool in
+                defer { self.isAskingTheServerForSchedules = false }
+                guard let placed else { return false }
+                let changed = placed != self.scheduledTasksThere
+                self.scheduledTasksThere = placed
+                self.onServer.formUnion(placed.compactMap(\.threadID))
+                return changed
+            }
+            if changed {
+                let notify = self.lock.withLock { self._onServerUpdate }
+                notify?(.schedules)
             }
         }
     }

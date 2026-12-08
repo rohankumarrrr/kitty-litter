@@ -1,8 +1,11 @@
 import Foundation
+import os
 import ShadesCore
 
 @MainActor
 final class ChannelFeed {
+    private static let logger = Logger(subsystem: "dev.shades.app", category: "loading")
+    private static let slowPassThreshold: Duration = .milliseconds(500)
     private static let newestReadPerKitten = 30
     static let readsAtOnce = 8
     private static let quietGaps = 5
@@ -44,9 +47,11 @@ final class ChannelFeed {
     private var threads: [AgentThread] = []
     private var lastKnownThreads: [AgentThread] = []
     private var transcripts: [String: [Exchange]] = [:]
+    private var fullTranscripts: Set<String> = []
     private var runs: [String: [RunWork]] = [:]
-    private var readingActivity: Set<String> = []
-    private var pendingActivity: [AgentThread] = []
+    private var readingActivity: [String: (updatedAt: Date, isFull: Bool)] = [:]
+    private var readingMoved: Set<String> = []
+    private var pendingActivity: [(thread: AgentThread, full: Bool)] = []
     private var pendingConfirmations: Set<String> = []
     private var confirmingReads: Set<String> = []
     private var queuedConfirmThreads: [String: AgentThread] = [:]
@@ -196,7 +201,12 @@ final class ChannelFeed {
 
     func refreshSchedules() {
         isDirty = true
-        nap?.cancel()
+        if isOpen { nap?.cancel() }
+    }
+
+    func wake() {
+        isDirty = true
+        if isOpen { nap?.cancel() }
     }
 
     func updateScheduledTask(_ task: ScheduledTask) {
@@ -284,8 +294,8 @@ final class ChannelFeed {
                 .filter { self.transcripts[$0.id] == nil && shows($0) }
                 .prefix(Self.foundAtOnce))
             self.found = Array((self.found.filter { id in !new.contains { $0.id == id } } + new.map(\.id)).suffix(Self.foundKept))
-            _ = await self.read(new) { thread, transcript in
-                if let transcript { self.keep(transcript, of: thread) }
+            _ = await self.read(new, full: { _ in true }) { thread, transcript, isFull in
+                if let transcript { self.keep(transcript, of: thread, isFull: isFull) }
             }
             guard !Task.isCancelled else { return }
             self.searching = nil
@@ -376,15 +386,15 @@ final class ChannelFeed {
     }
 
     private func pass() async {
+        let passStart = ContinuousClock.now
         guard let listed = await backend.allThreads() else {
             cantReachT3 = true
             isDirty = true
             publish()
             return
         }
+        let listElapsed = ContinuousClock.now - passStart
         listedAt = now()
-        let readRecord = readRecord
-        let recordTask = Task { await readRecord(listed) }
 
         let listedKittens = kittens()
         let owners = KittenBoard.Owners(listedKittens)
@@ -412,9 +422,10 @@ final class ChannelFeed {
             if onScreen(thread) { return 1 }
             return 2
         }
-        let moved = (owned + viewedUnowned)
-            .filter { readStamps[$0.id] != $0.updatedAt }
+        let moved = owned
+            .filter { readStamps[$0.id] != $0.updatedAt || (viewing.contains($0.id) && !fullTranscripts.contains($0.id)) }
             .sorted { (priorityOf($0), $1.updatedAt) < (priorityOf($1), $0.updatedAt) }
+        let movedIDs = Set(moved.map(\.id))
 
         wantedThreads.formUnion(ownedIDs)
         wantedThreads.formUnion(viewedUnowned.map(\.id))
@@ -422,26 +433,63 @@ final class ChannelFeed {
         unreadNew = Set(moved.map(\.id)).subtracting(transcripts.keys)
         cantReachT3 = false
 
+        let readRecord = readRecord
+        let recordStart = ContinuousClock.now
+        let recordState = PassRecordState()
+        let recordTask = Task { @MainActor [weak self] in
+            let fresh = await readRecord(listed)
+            guard let self, !recordState.applied else { return }
+            recordState.applied = true
+            recordState.elapsed = ContinuousClock.now - recordStart
+            let recordChanged = fresh != self.record
+            self.record = fresh
+            let activityIDs = self.activityThreadIDs(in: listed, nonTalks: nonTalks, kittens: listedKittens, owners: owners, mine: mine)
+            recordState.activityIDs = activityIDs
+            self.wantedThreads.formUnion(activityIDs)
+            let currentViewing = self.viewingThreads
+            let onlyInActivity = listed
+                .filter { !ownedIDs.contains($0.id) && activityIDs.contains($0.id) }
+                .sorted { (currentViewing.contains($0.id) ? 0 : 1, $1.updatedAt) < (currentViewing.contains($0.id) ? 0 : 1, $0.updatedAt) }
+            recordState.onlyInActivity = onlyInActivity
+            let toReadActivity = onlyInActivity.filter {
+                !movedIDs.contains($0.id)
+                    && (self.readStamps[$0.id] != $0.updatedAt || (currentViewing.contains($0.id) && !self.fullTranscripts.contains($0.id)))
+                    && self.readingActivity[$0.id] == nil
+                    && !self.readingMoved.contains($0.id)
+            }
+            self.readActivity(of: toReadActivity)
+            if self.isOpen, recordChanged || !toReadActivity.isEmpty {
+                self.publish()
+            }
+        }
+
+        let readsStart = ContinuousClock.now
         var lastShown = Date()
-        let read = await read(moved) { thread, transcript in
+        let read = await read(moved, full: { [weak self] thread in
+            self?.viewingThreads.contains(thread.id) == true
+        }) { thread, transcript, isFull in
             unreadNew.remove(thread.id)
-            if let transcript { keep(transcript, of: thread) }
+            if let transcript { keep(transcript, of: thread, isFull: isFull) }
             if viewingThreads.contains(thread.id) || Date().timeIntervalSince(lastShown) >= Self.showEvery {
                 lastShown = Date()
                 publish()
             }
         }
-        record = await recordTask.value
-        let activityIDs = activityThreadIDs(in: listed, nonTalks: nonTalks, kittens: listedKittens, owners: owners, mine: mine)
+        let readsElapsed = ContinuousClock.now - readsStart
+        await recordTask.value
+        let activityIDs = recordState.applied ? recordState.activityIDs : activityThreadIDs(in: listed, nonTalks: nonTalks, kittens: listedKittens, owners: owners, mine: mine)
         let currentViewing = viewingThreads
         let allowedViewing = currentViewing.intersection(Set(listed.filter { !isWithShades($0) || !$0.isLiveTest }.map(\.id)))
         let wanted = ownedIDs.union(activityIDs).union(allowedViewing).union(pendingConfirmations).union(confirmingReads)
         wantedThreads = wanted
-        let onlyInActivity = listed
-            .filter { !ownedIDs.contains($0.id) && activityIDs.contains($0.id) }
-            .sorted { (currentViewing.contains($0.id) ? 0 : 1, $1.updatedAt) < (currentViewing.contains($0.id) ? 0 : 1, $0.updatedAt) }
-        pendingActivity.removeAll { !wanted.contains($0.id) }
+        let onlyInActivity: [AgentThread] = recordState.applied
+            ? recordState.onlyInActivity
+            : listed
+                .filter { !ownedIDs.contains($0.id) && activityIDs.contains($0.id) }
+                .sorted { (currentViewing.contains($0.id) ? 0 : 1, $1.updatedAt) < (currentViewing.contains($0.id) ? 0 : 1, $0.updatedAt) }
+        pendingActivity.removeAll { !wanted.contains($0.thread.id) }
         transcripts = transcripts.filter { wanted.contains($0.key) }
+        fullTranscripts = fullTranscripts.filter { wanted.contains($0) }
         runs = runs.filter { wanted.contains($0.key) }
         readStamps = readStamps.filter { wanted.contains($0.key) }
         threads = listed
@@ -452,8 +500,39 @@ final class ChannelFeed {
         unreadable = moved.count - read
         couldntRead = Set(moved.map(\.id)).subtracting(transcripts.keys)
         if unreadable > 0 { isDirty = true }
-        readActivity(of: onlyInActivity.filter { readStamps[$0.id] != $0.updatedAt && !readingActivity.contains($0.id) })
+        readActivity(of: onlyInActivity.filter {
+            (readStamps[$0.id] != $0.updatedAt || (currentViewing.contains($0.id) && !fullTranscripts.contains($0.id)))
+                && readingActivity[$0.id] == nil
+        })
+        let totalElapsed = ContinuousClock.now - passStart
+        if totalElapsed >= Self.slowPassThreshold {
+            let listMs = Self.milliseconds(listElapsed)
+            let recordMs = Self.milliseconds(recordState.elapsed ?? .zero)
+            let readsMs = Self.milliseconds(readsElapsed)
+            let totalMs = Self.milliseconds(totalElapsed)
+            let movedCount = moved.count
+            let activityCount = onlyInActivity.count
+            let listedCount = listed.count
+            let passNumber = passes
+            Self.logger.info(
+                "slow channel pass #\(passNumber, privacy: .public): total=\(totalMs, privacy: .public)ms list=\(listMs, privacy: .public)ms record=\(recordMs, privacy: .public)ms reads=\(readsMs, privacy: .public)ms moved=\(movedCount, privacy: .public) activity=\(activityCount, privacy: .public) listed=\(listedCount, privacy: .public)"
+            )
+        }
         publish()
+        readViewedIfNeeded()
+    }
+
+    @MainActor
+    private final class PassRecordState {
+        var applied = false
+        var elapsed: Duration?
+        var onlyInActivity: [AgentThread] = []
+        var activityIDs: Set<String> = []
+    }
+
+    private static func milliseconds(_ duration: Duration) -> Int {
+        let components = duration.components
+        return Int(components.seconds * 1_000 + components.attoseconds / 1_000_000_000_000_000)
     }
 
     private var viewingThreads: Set<String> {
@@ -486,51 +565,57 @@ final class ChannelFeed {
         guard isOpen else { return }
         let viewed = viewingThreads
         let needed = viewed.compactMap { id -> AgentThread? in
-            guard !readingActivity.contains(id), !unreadNew.contains(id),
+            guard readingActivity[id] == nil, !readingMoved.contains(id),
                   let thread = threads.first(where: { $0.id == id }),
                   !isWithShades(thread) || !thread.isLiveTest,
-                  readStamps[id] != thread.updatedAt
+                  readStamps[id] != thread.updatedAt || !fullTranscripts.contains(id)
             else { return nil }
             return thread
         }
         if !needed.isEmpty {
             wantedThreads.formUnion(needed.map(\.id))
-            startActivityReads(needed, priority: true)
+            startActivityReads(needed, priority: true, full: true)
             publish()
             return
         }
-        let queued = Set(pendingActivity.map(\.id))
-        let inFlight = viewed.intersection(readingActivity.union(queued))
+        let queued = Set(pendingActivity.map(\.thread.id))
+        let inFlight = viewed.intersection(Set(readingActivity.keys).union(queued))
         if !inFlight.isEmpty, published.map({ !inFlight.isSubset(of: $0.readingThreads) }) ?? true {
             publish()
         }
     }
 
     private func readActivity(of threads: [AgentThread]) {
-        let queued = Set(pendingActivity.map(\.id))
-        let fresh = threads.filter { !readingActivity.contains($0.id) && !queued.contains($0.id) }
+        let queued = Set(pendingActivity.map(\.thread.id))
+        let fresh = threads.filter { readingActivity[$0.id] == nil && !queued.contains($0.id) }
         guard !fresh.isEmpty else { return }
-        startActivityReads(fresh, priority: false)
+        startActivityReads(fresh, priority: false, full: false)
     }
 
-    private func startActivityReads(_ threads: [AgentThread], priority: Bool) {
+    private func startActivityReads(_ threads: [AgentThread], priority: Bool, full: Bool) {
+        let items = threads.map { (thread: $0, full: full || viewingThreads.contains($0.id)) }
         if priority {
             let ids = Set(threads.map(\.id))
-            pendingActivity = threads + pendingActivity.filter { !ids.contains($0.id) }
+            pendingActivity = items + pendingActivity.filter { !ids.contains($0.thread.id) }
         } else {
-            pendingActivity.append(contentsOf: threads)
+            pendingActivity.append(contentsOf: items)
         }
         drainActivityReads()
     }
 
     private func drainActivityReads() {
         while readingActivity.count < Self.readsAtOnce, !pendingActivity.isEmpty {
-            let thread = pendingActivity.removeFirst()
-            guard wantedThreads.contains(thread.id), !readingActivity.contains(thread.id), readStamps[thread.id] != thread.updatedAt else { continue }
-            readingActivity.insert(thread.id)
+            let item = pendingActivity.removeFirst()
+            let thread = item.thread
+            let needsFull = item.full || viewingThreads.contains(thread.id)
+            let isFresh = readStamps[thread.id] == thread.updatedAt && (!needsFull || fullTranscripts.contains(thread.id))
+            guard wantedThreads.contains(thread.id), readingActivity[thread.id] == nil, !isFresh else { continue }
+            readingActivity[thread.id] = (thread.updatedAt, needsFull)
             Task { [weak self, backend] in
-                let transcript = await backend.transcript(threadID: thread.id)
-                self?.finishActivityRead(transcript, of: thread)
+                let transcript = needsFull
+                    ? await backend.transcript(threadID: thread.id)
+                    : await backend.latestTranscript(threadID: thread.id)
+                self?.finishActivityRead(transcript, of: thread, isFull: needsFull)
             }
         }
     }
@@ -586,8 +671,14 @@ final class ChannelFeed {
         }
         if let transcript {
             if listedAt == nil { listedAt = now() }
-            let mergedExchanges = Self.mergeExchanges(existing: transcripts[threadID], latest: transcript.exchanges)
+            let existing = transcripts[threadID]
+            let keptFull = fullTranscripts.contains(threadID) && existing != nil && {
+                guard let firstLatest = transcript.exchanges.first else { return false }
+                return existing!.contains { $0.id == firstLatest.id }
+            }()
+            let mergedExchanges = Self.mergeExchanges(existing: existing, latest: transcript.exchanges)
             transcripts[threadID] = mergedExchanges
+            if !keptFull { fullTranscripts.remove(threadID) }
             if !transcript.runs.isEmpty {
                 runs[threadID] = transcript.runs.suffix(ChannelBook.keptExchanges)
             }
@@ -622,14 +713,19 @@ final class ChannelFeed {
             : combined
     }
 
-    private func finishActivityRead(_ transcript: ThreadTranscript?, of thread: AgentThread) {
-        readingActivity.remove(thread.id)
-        let isStale = readStamps[thread.id].map { $0 >= thread.updatedAt } == true && transcripts[thread.id] != nil
+    private func finishActivityRead(_ transcript: ThreadTranscript?, of thread: AgentThread, isFull: Bool) {
+        readingActivity.removeValue(forKey: thread.id)
+        let isStale = readStamps[thread.id].map { $0 > thread.updatedAt } == true
+            || (readStamps[thread.id] == thread.updatedAt && transcripts[thread.id] != nil && (!isFull || fullTranscripts.contains(thread.id)))
         if let transcript, wantedThreads.contains(thread.id), threads.contains(where: { $0.id == thread.id }), !isStale {
             if listedAt == nil { listedAt = now() }
-            keep(transcript, of: thread)
+            unreadNew.remove(thread.id)
+            keep(transcript, of: thread, isFull: isFull)
         }
         drainActivityReads()
+        if !isFull, wantedThreads.contains(thread.id), viewingThreads.contains(thread.id) {
+            readViewedIfNeeded()
+        }
         refresh()
     }
 
@@ -638,11 +734,23 @@ final class ChannelFeed {
         return now().timeIntervalSince(listedAt) < Self.workIsOldAfter && thread.updatedAt.timeIntervalSince(read) < Self.workIsOldAfter
     }
 
-    private func keep(_ transcript: ThreadTranscript, of thread: AgentThread) {
-        let exchanges = transcript.exchanges
-        transcripts[thread.id] = exchanges.count > ChannelBook.keptExchanges
-            ? Array(exchanges.prefix(1) + exchanges.suffix(ChannelBook.keptExchanges - 1))
-            : exchanges
+    private func keep(_ transcript: ThreadTranscript, of thread: AgentThread, isFull: Bool) {
+        let exchanges: [Exchange]
+        if isFull {
+            exchanges = transcript.exchanges.count > ChannelBook.keptExchanges
+                ? Array(transcript.exchanges.prefix(1) + transcript.exchanges.suffix(ChannelBook.keptExchanges - 1))
+                : transcript.exchanges
+            fullTranscripts.insert(thread.id)
+        } else {
+            let existing = transcripts[thread.id]
+            let keptFull = fullTranscripts.contains(thread.id) && existing != nil && {
+                guard let firstLatest = transcript.exchanges.first else { return false }
+                return existing!.contains { $0.id == firstLatest.id }
+            }()
+            exchanges = Self.mergeExchanges(existing: existing, latest: transcript.exchanges)
+            if !keptFull { fullTranscripts.remove(thread.id) }
+        }
+        transcripts[thread.id] = exchanges
         runs[thread.id] = transcript.runs.isEmpty ? nil : transcript.runs.suffix(ChannelBook.keptExchanges)
         readStamps[thread.id] = thread.updatedAt
     }
@@ -666,24 +774,45 @@ final class ChannelFeed {
         return { open.contains($0.id) || place($0) }
     }
 
-    private func read(_ threads: [AgentThread], landed: (AgentThread, ThreadTranscript?) -> Void) async -> Int {
+    private func read(_ threads: [AgentThread], full: (AgentThread) -> Bool, landed: (AgentThread, ThreadTranscript?, Bool) -> Void) async -> Int {
         let backend = backend
         let atOnce = isOpen ? Self.readsAtOnce : 1
-        return await withTaskGroup(of: (AgentThread, ThreadTranscript?).self) { group in
+        return await withTaskGroup(of: (AgentThread, ThreadTranscript?, Bool).self) { group in
             var waiting = threads.makeIterator()
-            func readNext() {
-                guard !Task.isCancelled, let thread = waiting.next() else { return }
-                group.addTask { (thread, await backend.transcript(threadID: thread.id)) }
+            var skippedAlreadyRead = 0
+            @MainActor func readNext() {
+                while !Task.isCancelled, let thread = waiting.next() {
+                    let wantsFull = full(thread)
+                    if readStamps[thread.id] == thread.updatedAt, (!wantsFull || fullTranscripts.contains(thread.id)) {
+                        skippedAlreadyRead += 1
+                        continue
+                    }
+                    if let inFlight = readingActivity[thread.id],
+                       inFlight.updatedAt >= thread.updatedAt,
+                       (!wantsFull || inFlight.isFull) {
+                        skippedAlreadyRead += 1
+                        continue
+                    }
+                    readingMoved.insert(thread.id)
+                    group.addTask {
+                        let transcript = wantsFull
+                            ? await backend.transcript(threadID: thread.id)
+                            : await backend.latestTranscript(threadID: thread.id)
+                        return (thread, transcript, wantsFull)
+                    }
+                    return
+                }
             }
             for _ in 0..<atOnce { readNext() }
 
             var read = 0
-            while let (thread, transcript) = await group.next() {
+            while let (thread, transcript, isFull) = await group.next() {
+                readingMoved.remove(thread.id)
                 if transcript != nil { read += 1 }
-                landed(thread, transcript)
+                landed(thread, transcript, isFull)
                 readNext()
             }
-            return read
+            return read + skippedAlreadyRead
         }
     }
 
@@ -710,7 +839,7 @@ final class ChannelFeed {
         let activeThreads = overrideThreads ?? threads
         let sources = ChannelBook.Sources(
             kittens: kittens(),
-            threads: (overrideThreads == nil && !unreadNew.isEmpty) ? activeThreads.filter { !unreadNew.contains($0.id) } : activeThreads,
+            threads: activeThreads,
             transcripts: transcripts,
             messagesThreads: messagesThreads(),
             withShades: Set(activeThreads.filter(isWithShades).map(\.id)),
@@ -718,7 +847,8 @@ final class ChannelFeed {
             couldntRead: couldntRead,
             reactions: reactions(),
             record: record,
-            activityThreads: waiting.threadIDs.union(macViewingThreads)
+            activityThreads: waiting.threadIDs.union(macViewingThreads),
+            pendingReads: overrideThreads == nil ? unreadNew : []
         )
         let gathering = gathering.flatMap { $0.sources == sources ? $0 : nil } ?? gather(sources)
         self.gathering = gathering
@@ -727,7 +857,7 @@ final class ChannelFeed {
             runs: runs,
             knowsWhatItsOn: knowsWhatItsOn,
             isReading: !hasRead,
-            readingThreads: unreadNew.union(readingActivity).union(pendingActivity.map(\.id)),
+            readingThreads: unreadNew.union(readingActivity.keys).union(pendingActivity.map(\.thread.id)),
             unreadable: unreadable,
             cantReachT3: cantReachT3,
             waiting: waiting,

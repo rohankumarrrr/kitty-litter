@@ -658,6 +658,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
             return entry.transcript
         }
         if let cached { return cached }
+        if !catalog.isLoaded { _ = await allThreads() }
         guard (try? await socket.connect()) != nil else { return nil }
         guard let projection: T3Wire.Projection = try? await socket.call(
             T3Wire.Method.getThreadProjection,
