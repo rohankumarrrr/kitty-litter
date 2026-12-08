@@ -6,10 +6,8 @@ enum PhoneHubSnapshot {
     private static let maxThreads = 200
     private static let maxMessagesPerThread = 80
     private static let maxRoutes = 50
-    private static let capturesPattern = try! NSRegularExpression(
-        pattern: #"(?:~|(?:/[^\s"'`<>|]+)*)/?(?:Library/Application Support/)?shades/captures(?:/[^\s"'`<>|]*)?"#,
-        options: [.caseInsensitive]
-    )
+    private static let capturesMarkerBytes = Array("shades/captures".utf8)
+    private static let appSupportSuffixBytes = Array("library/application support/".utf8)
 
     struct Config {
         var macEnvironmentID: String?
@@ -75,7 +73,7 @@ enum PhoneHubSnapshot {
 
         let waitingIDs = book.waiting.threadIDs.union(book.waiting.ideas.map(\.threadID))
         var listedEntries: [String: [String: Any]] = [:]
-        let sortedListed = book.listed.values.sorted { $0.updatedAt > $1.updatedAt }
+        let sortedListed = book.listed.values.sorted { ($0.updatedAt, $0.id) > ($1.updatedAt, $1.id) }
         for thread in sortedListed {
             if staysOnMac(threadID: thread.id, thread: thread, in: book) { continue }
             let owner = owners.of(thread)
@@ -139,8 +137,101 @@ enum PhoneHubSnapshot {
 
     static func sanitize(_ text: String) -> String {
         let withoutScreen = Prompts.withoutBlocks(named: "screen", in: text)
-        let range = NSRange(withoutScreen.startIndex..., in: withoutScreen)
-        return capturesPattern.stringByReplacingMatches(in: withoutScreen, range: range, withTemplate: "[capture]")
+        return redactCapturePaths(in: withoutScreen)
+    }
+
+    private static func lowercaseASCII(_ byte: UInt8) -> UInt8 {
+        (byte >= 65 && byte <= 90) ? byte + 32 : byte
+    }
+
+    private static func findCapturesMarker(in utf8: String.UTF8View, from start: String.Index) -> Range<String.Index>? {
+        let needle = capturesMarkerBytes
+        let needleCount = needle.count
+        var index = start
+        while index < utf8.endIndex {
+            if lowercaseASCII(utf8[index]) == needle[0] {
+                var probe = utf8.index(after: index)
+                var matched = 1
+                while matched < needleCount, probe < utf8.endIndex, lowercaseASCII(utf8[probe]) == needle[matched] {
+                    probe = utf8.index(after: probe)
+                    matched += 1
+                }
+                if matched == needleCount {
+                    return index..<probe
+                }
+            }
+            index = utf8.index(after: index)
+        }
+        return nil
+    }
+
+    private static func appSupportStart(in utf8: String.UTF8View, before end: String.Index, limit: String.Index) -> String.Index? {
+        let suffix = appSupportSuffixBytes
+        var probe = end
+        var index = suffix.count - 1
+        while true {
+            guard probe > limit else { return nil }
+            probe = utf8.index(before: probe)
+            guard lowercaseASCII(utf8[probe]) == suffix[index] else { return nil }
+            if index == 0 { return probe }
+            index -= 1
+        }
+    }
+
+    private static func isCapturePathDelimiter(_ scalar: UnicodeScalar) -> Bool {
+        scalar.properties.isWhitespace
+            || scalar == "\""
+            || scalar == "'"
+            || scalar == "`"
+            || scalar == "<"
+            || scalar == ">"
+            || scalar == "|"
+    }
+
+    private static func redactCapturePaths(in text: String) -> String {
+        let utf8 = text.utf8
+        guard var match = findCapturesMarker(in: utf8, from: utf8.startIndex) else {
+            return text
+        }
+        let scalars = text.unicodeScalars
+        var result = ""
+        result.reserveCapacity(utf8.count)
+        var copiedUpTo = scalars.startIndex
+        while true {
+            let prefixEnd = appSupportStart(in: utf8, before: match.lowerBound, limit: copiedUpTo) ?? match.lowerBound
+            var runStart = prefixEnd
+            var firstSlash: String.Index?
+            while runStart > copiedUpTo {
+                let prev = scalars.index(before: runStart)
+                let scalar = scalars[prev]
+                if isCapturePathDelimiter(scalar) { break }
+                if scalar == "/" { firstSlash = prev }
+                runStart = prev
+            }
+            let slashOrEnd = firstSlash ?? prefixEnd
+            let captureStart: String.Index
+            if slashOrEnd > copiedUpTo {
+                let before = scalars.index(before: slashOrEnd)
+                captureStart = scalars[before] == "~" ? before : slashOrEnd
+            } else {
+                captureStart = slashOrEnd
+            }
+            var captureEnd = match.upperBound
+            if captureEnd < scalars.endIndex, scalars[captureEnd] == "/" {
+                while captureEnd < scalars.endIndex, !isCapturePathDelimiter(scalars[captureEnd]) {
+                    captureEnd = scalars.index(after: captureEnd)
+                }
+            }
+            result.unicodeScalars.append(contentsOf: scalars[copiedUpTo..<captureStart])
+            result.unicodeScalars.append(contentsOf: "[capture]".unicodeScalars)
+            copiedUpTo = captureEnd
+            guard copiedUpTo < utf8.endIndex,
+                  let next = findCapturesMarker(in: utf8, from: copiedUpTo)
+            else { break }
+            match = next
+        }
+        result.unicodeScalars.append(contentsOf: scalars[copiedUpTo...])
+        return result
     }
 
     private static func encodeKitten(_ kitten: Kitten, repositoryByPath: [String: String]) -> [String: Any] {

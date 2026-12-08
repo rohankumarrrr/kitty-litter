@@ -1719,9 +1719,14 @@ final class PressPhoneTests: XCTestCase {
         try await phone.run("""
             const grab = $('linksheet').querySelector('.grab');
             const y = grab.getBoundingClientRect().top + 12;
-            grab.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientY: y, pointerId: 1 }));
-            grab.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientY: y + 12, pointerId: 1 }));
-            grab.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientY: y + 12, pointerId: 1 }));
+            const down = new PointerEvent('pointerdown', { bubbles: true, button: 0, clientY: y, pointerId: 1 });
+            const move = new PointerEvent('pointermove', { bubbles: true, clientY: y + 12, pointerId: 1 });
+            const up = new PointerEvent('pointerup', { bubbles: true, clientY: y + 12, pointerId: 1 });
+            Object.defineProperty(move, 'timeStamp', { value: down.timeStamp + 100 });
+            Object.defineProperty(up, 'timeStamp', { value: down.timeStamp + 200 });
+            grab.dispatchEvent(down);
+            grab.dispatchEvent(move);
+            grab.dispatchEvent(up);
             """)
         try await expectOpen("linksheet", true, "short slow drag snaps back")
 

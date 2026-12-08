@@ -210,16 +210,45 @@ public enum Prompts {
         return words
     }
 
+    private final class BlockScannerCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cache: [String: NSRegularExpression] = [:]
+
+        func scanner(for names: String) -> NSRegularExpression? {
+            if let existing = lock.withLock({ cache[names] }) {
+                return existing
+            }
+            let ending = "(?![\\w-])"
+            let mention = "`<\\s{0,8}/?\\s{0,8}(?:\(names))\(ending)[^<>`\\n]{0,200}>`"
+            let tag = "<\\s{0,8}(/?)\\s{0,8}(\(names))\(ending)(?:[^<>]{0,200}>)?"
+            guard let compiled = try? NSRegularExpression(pattern: "\(mention)|\(tag)", options: .caseInsensitive) else {
+                return nil
+            }
+            return lock.withLock {
+                if let existing = cache[names] { return existing }
+                cache[names] = compiled
+                return compiled
+            }
+        }
+    }
+
+    private static let blockScanners = BlockScannerCache()
+    private static let screenPresenceScanner = try! NSRegularExpression(
+        pattern: "`<\\s{0,8}/?\\s{0,8}screen(?![\\w-])[^<>`\\n]{0,200}>`|(<\\s{0,8}screen(?![\\w-])(?:[^<>]{0,200}>)?)",
+        options: .caseInsensitive
+    )
+
     public static func containsScreenBlock(_ text: String) -> Bool {
-        let mention = "`<\\s{0,8}/?\\s{0,8}screen(?![\\w-])[^<>`\\n]{0,200}>`"
-        let tag = "<\\s{0,8}screen(?![\\w-])(?:[^<>]{0,200}>)?"
-        guard let scanner = try? NSRegularExpression(pattern: "\(mention)|(\(tag))", options: .caseInsensitive) else {
-            return text.localizedCaseInsensitiveContains("<screen")
-        }
+        guard text.utf8.contains(UInt8(ascii: "<")) else { return false }
         let whole = text as NSString
-        return scanner.matches(in: text, range: NSRange(location: 0, length: whole.length)).contains {
-            $0.range(at: 1).location != NSNotFound
+        var found = false
+        screenPresenceScanner.enumerateMatches(in: text, range: NSRange(location: 0, length: whole.length)) { match, _, stop in
+            if let match, match.range(at: 1).location != NSNotFound {
+                found = true
+                stop.pointee = true
+            }
         }
+        return found
     }
 
     public static func withoutScreenBlocks(_ text: String) -> String {
@@ -227,16 +256,20 @@ public enum Prompts {
     }
 
     public static func withoutBlocks(named names: String, in text: String) -> String {
-        let ending = "(?![\\w-])"
-        let mention = "`<\\s{0,8}/?\\s{0,8}(?:\(names))\(ending)[^<>`\\n]{0,200}>`"
-        let tag = "<\\s{0,8}(/?)\\s{0,8}(\(names))\(ending)(?:[^<>]{0,200}>)?"
-        guard let scanner = try? NSRegularExpression(pattern: "\(mention)|\(tag)", options: .caseInsensitive) else { return text }
+        guard let scanner = blockScanners.scanner(for: names) else { return text }
+        guard text.utf8.contains(UInt8(ascii: "<")) else {
+            return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
 
         let whole = text as NSString
+        let matches = scanner.matches(in: text, range: NSRange(location: 0, length: whole.length))
+        guard !matches.isEmpty else {
+            return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         var kept = ""
         var cursor = 0
         var inside: (name: String, depth: Int)?
-        for match in scanner.matches(in: text, range: NSRange(location: 0, length: whole.length)) {
+        for match in matches {
             guard match.range(at: 2).location != NSNotFound else { continue }
             let name = whole.substring(with: match.range(at: 2)).lowercased()
             let closes = match.range(at: 1).length > 0

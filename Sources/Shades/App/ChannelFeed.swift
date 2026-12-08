@@ -721,7 +721,7 @@ final class ChannelFeed {
             activityThreads: waiting.threadIDs.union(macViewingThreads)
         )
         let gathering = gathering.flatMap { $0.sources == sources ? $0 : nil } ?? gather(sources)
-        if overrideThreads == nil { self.gathering = gathering }
+        self.gathering = gathering
         var book = ChannelBook.build(
             gathering,
             runs: runs,

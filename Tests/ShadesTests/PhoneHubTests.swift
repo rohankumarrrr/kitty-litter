@@ -1284,6 +1284,176 @@ final class PhoneHubTests: XCTestCase {
         XCTAssertEqual(heldServer.asks, asksBeforeStatusChange)
     }
 
+    func testSanitizeRedactsAllCaptureFormsWithoutCatastrophicBacktracking() {
+        let cases: [(input: String, expected: String)] = [
+            ("~/Library/Application Support/shades/captures/shot-123.png", "[capture]"),
+            ("~/Library/Application Support/shades/captures", "[capture]"),
+            ("/Users/alice/Library/Application Support/shades/captures/shot-123.png", "[capture]"),
+            ("~/shades/captures/shot.png", "[capture]"),
+            ("~/nested/path/shades/captures/shot.png", "[capture]"),
+            ("/shades/captures/shot.png", "[capture]"),
+            ("shades/captures/shot.png", "[capture]"),
+            ("shades/captures", "[capture]"),
+            ("shades/captures/", "[capture]"),
+            ("SHADES/CAPTURES/IMG.PNG", "[capture]"),
+            ("see \"/Users/alice/Library/Application Support/shades/captures/a.png\" and 'shades/captures/b.png'", "see \"[capture]\" and '[capture]'"),
+            ("[img](~/Library/Application Support/shades/captures/a.png)", "[img]([capture]"),
+            ("before <screen>\nSECRET\n</screen> after ~/shades/captures/shot.png", "before  after [capture]"),
+            ("first shades/captures/1.png then /tmp/shades/captures/2.png end", "first [capture] then [capture] end"),
+            ("~/shades/captures/\u{200D}secret.png", "[capture]"),
+            ("~/shades/captures/\u{0301}secret.png", "[capture]"),
+            ("~/shades/captures/\u{FE0E}secret.png", "[capture]"),
+            ("/Users/alice/Library/Application Support/shades/captures\u{200D}/secret.png", "[capture]\u{200D}/secret.png"),
+            ("\u{0600}shades/captures/secret.png", "\u{0600}[capture]"),
+            ("/\u{0301}shades/captures/secret.png", "[capture]"),
+            ("plain text without captures", "plain text without captures"),
+        ]
+        for item in cases {
+            XCTAssertEqual(PhoneHubSnapshot.sanitize(item.input), item.expected, item.input)
+        }
+
+        let probe = String(repeating: "/seg", count: 27) + "/tail"
+        let probeStart = SuspendingClock.now
+        let probeOut = PhoneHubSnapshot.sanitize(probe)
+        let probeElapsed = SuspendingClock.now - probeStart
+        XCTAssertEqual(probeOut, probe)
+        if probeElapsed >= .milliseconds(250) {
+            XCTFail("PhoneHubSnapshot.sanitize backtracked on 27 slashes in \(probeElapsed)")
+            return
+        }
+
+        let manySlashes = "https://example.com" + String(repeating: "/part", count: 60) + "/end"
+        let withCapturesBeside = manySlashes + " and ~/Library/Application Support/shades/captures/shot-9.png"
+        let deepCapture = String(repeating: "/dir", count: 500) + "/Library/Application Support/shades/captures/shot-500.png"
+
+        let linearStart = SuspendingClock.now
+        XCTAssertEqual(PhoneHubSnapshot.sanitize(manySlashes), manySlashes)
+        XCTAssertEqual(PhoneHubSnapshot.sanitize(withCapturesBeside), manySlashes + " and [capture]")
+        XCTAssertEqual(PhoneHubSnapshot.sanitize(deepCapture), "[capture]")
+        let linearElapsed = SuspendingClock.now - linearStart
+        XCTAssertLessThan(linearElapsed, .milliseconds(250), "linear capture redaction took \(linearElapsed)")
+    }
+
+    func testSnapshotSyncDeduplicatesUnchangedContentAndResendsOnChangeOrReconnect() async throws {
+        var clock = Date(timeIntervalSince1970: 1_750_000_000)
+        var doNotDisturb = false
+        var builds = 0
+        let firstSocket = FakePhoneHubSocket(behavior: .healthy)
+        let secondSocket = FakePhoneHubSocket(behavior: .healthy)
+        var remaining = [firstSocket, secondSocket]
+
+        let client = PhoneHubClient(
+            settings: PhoneHubSettings(address: try XCTUnwrap(URL(string: "https://hub.example.ts.net:4798"))),
+            readToken: { "test-bridge-token" },
+            respondHTTP: { _ in .status(200) },
+            openSSE: { _, _ in PhoneStream() },
+            buildAssets: { [] },
+            buildAuth: { PhoneHubClient.AuthPayload(pairedHashes: [], vapidPrivateKey: "", vapidPublicKey: "", pushSubscriptions: []) },
+            buildSnapshot: {
+                builds += 1
+                return [
+                    "syncedAt": (clock.timeIntervalSince1970 * 1000).rounded(),
+                    "doNotDisturb": doNotDisturb,
+                    "usageLine": "steady",
+                ]
+            },
+            applyReconcile: { _ in [] },
+            now: { clock },
+            makeSocket: { _ in remaining.isEmpty ? FakePhoneHubSocket(behavior: .healthy) : remaining.removeFirst() },
+            pathMonitor: FakePathMonitor()
+        )
+        client.quickestRetry = 0.02
+        client.slowestRetry = 0.2
+        client.wakeMaxRetry = 0.05
+        client.heartbeatInterval = 5
+        client.heartbeatTimeout = 10
+        client.snapshotDebounce = 0.02
+        defer { client.stop() }
+
+        client.start()
+        let connected = await until(seconds: 2) { client.isConnected && builds == 1 }
+        XCTAssertTrue(connected)
+        XCTAssertEqual(firstSocket.sentTypes.filter { $0 == "snapshot_sync" }.count, 1)
+
+        clock = clock.addingTimeInterval(5)
+        client.scheduleSnapshotSync()
+        let ranUnchanged = await until(seconds: 2) { builds == 2 }
+        XCTAssertTrue(ranUnchanged)
+        XCTAssertEqual(
+            firstSocket.sentTypes.filter { $0 == "snapshot_sync" }.count,
+            1,
+            "unchanged snapshot content with only a newer syncedAt must not send a duplicate snapshot_sync"
+        )
+
+        doNotDisturb = true
+        clock = clock.addingTimeInterval(5)
+        client.scheduleSnapshotSync()
+        let ranChanged = await until(seconds: 2) { builds == 3 }
+        XCTAssertTrue(ranChanged)
+        let snapshotFrames = firstSocket.sentFrames.filter { ($0["type"] as? String) == "snapshot_sync" }
+        XCTAssertEqual(snapshotFrames.count, 2)
+        let latestSnapshot = try XCTUnwrap(snapshotFrames.last?["snapshot"] as? [String: Any])
+        XCTAssertEqual(latestSnapshot["doNotDisturb"] as? Bool, true)
+        XCTAssertEqual(latestSnapshot["syncedAt"] as? Double, (clock.timeIntervalSince1970 * 1000).rounded())
+
+        client.syncSnapshotNow()
+        XCTAssertEqual(builds, 4)
+        XCTAssertEqual(firstSocket.sentTypes.filter { $0 == "snapshot_sync" }.count, 3)
+
+        client.willSleep()
+        client.didWake()
+        let reconnected = await until(seconds: 2) {
+            client.isConnected && secondSocket.sentTypes.contains("snapshot_sync")
+        }
+        XCTAssertTrue(reconnected, "reconnect must always send a fresh snapshot_sync")
+        XCTAssertEqual(secondSocket.sentTypes.filter { $0 == "snapshot_sync" }.count, 1)
+    }
+
+    func testSnapshotSyncMaxWaitPreventsStarvationUnderContinuousUpdates() async throws {
+        var version = 1
+        var builds = 0
+        let socket = FakePhoneHubSocket(behavior: .healthy)
+        let client = PhoneHubClient(
+            settings: PhoneHubSettings(address: try XCTUnwrap(URL(string: "https://hub.example.ts.net:4798"))),
+            readToken: { "test-bridge-token" },
+            respondHTTP: { _ in .status(200) },
+            openSSE: { _, _ in PhoneStream() },
+            buildAssets: { [] },
+            buildAuth: { PhoneHubClient.AuthPayload(pairedHashes: [], vapidPrivateKey: "", vapidPublicKey: "", pushSubscriptions: []) },
+            buildSnapshot: {
+                builds += 1
+                return ["version": version]
+            },
+            applyReconcile: { _ in [] },
+            now: { Date(timeIntervalSince1970: 1_750_000_000) },
+            makeSocket: { _ in socket },
+            pathMonitor: FakePathMonitor()
+        )
+        XCTAssertLessThan(client.snapshotDebounce, 3.0, "default snapshotDebounce must not starve under ChannelFeed's 3s cadence")
+        XCTAssertLessThanOrEqual(client.snapshotMaxWait, 10.0)
+        client.quickestRetry = 0.02
+        client.heartbeatInterval = 5
+        client.heartbeatTimeout = 10
+        client.snapshotDebounce = 0.12
+        client.snapshotMaxWait = 0.2
+        defer { client.stop() }
+
+        client.start()
+        let connected = await until(seconds: 2) { client.isConnected && builds == 1 }
+        XCTAssertTrue(connected)
+
+        let started = SuspendingClock.now
+        let synced = await until(seconds: 2) {
+            if builds == 1 {
+                version += 1
+                client.scheduleSnapshotSync()
+            }
+            return socket.sentTypes.filter { $0 == "snapshot_sync" }.count >= 2
+        }
+        XCTAssertTrue(synced, "continuous scheduleSnapshotSync calls must flush once snapshotMaxWait elapses")
+        XCTAssertLessThan(SuspendingClock.now - started, .seconds(1))
+    }
+
     private func findFreeLoopbackPort() throws -> UInt16 {
         let sock = socket(AF_INET, SOCK_STREAM, 0)
         guard sock >= 0 else { throw URLError(.cannotOpenFile) }
