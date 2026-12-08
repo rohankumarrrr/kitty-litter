@@ -216,6 +216,7 @@ extension AppController {
         case .runRoutineNow(let id, let machine):
             runRoutineNow(id: id, machine: machine)
         case .refreshRoutines:
+            invalidateWorkRecordSchedules()
             channels.refreshSchedules()
         case .stopThread(let id):
             stopThread(id)
@@ -235,9 +236,10 @@ extension AppController {
         Task { [weak self, backend] in
             do {
                 let updated = try await backend.setScheduledTaskEnabled(id: id, enabled: enabled, on: machine)
-                self?.channels.updateScheduledTask(updated)
+                self?.applyMutatedScheduledTask(updated)
             } catch {
                 self?.say(CatWords.problem(error, while: .agents), fades: true)
+                self?.invalidateWorkRecordSchedules()
                 self?.channels.refreshSchedules()
             }
         }
@@ -248,9 +250,10 @@ extension AppController {
         Task { [weak self, backend] in
             do {
                 let updated = try await backend.runScheduledTaskNow(id: id, on: machine)
-                self?.channels.updateScheduledTask(updated)
+                self?.applyMutatedScheduledTask(updated)
             } catch {
                 self?.say(CatWords.problem(error, while: .agents), fades: true)
+                self?.invalidateWorkRecordSchedules()
                 self?.channels.refreshSchedules()
             }
         }

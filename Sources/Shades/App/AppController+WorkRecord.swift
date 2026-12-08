@@ -4,9 +4,43 @@ import ShadesCore
 extension AppController {
     private static let launcherLookupsAtOnce = 8
 
+    func invalidateWorkRecordSchedules() {
+        cachedWorkRecordSchedules = nil
+    }
+
+    func applyMutatedScheduledTask(_ task: ScheduledTask) {
+        if var cached = cachedWorkRecordSchedules {
+            if let index = cached.tasks.firstIndex(where: { $0.id == task.id && $0.machine == task.machine }) {
+                cached.tasks[index] = task
+            } else {
+                cached.tasks.append(task)
+            }
+            cached.at = now()
+            cachedWorkRecordSchedules = cached
+        }
+        channels.updateScheduledTask(task)
+    }
+
+    private func workRecordSchedules(for threads: [AgentThread]) async -> [ScheduledTask]? {
+        let currentNow = now()
+        if let cached = cachedWorkRecordSchedules,
+           currentNow.timeIntervalSince(cached.at) < workRecordSchedulesTTL
+        {
+            let needsServerNow = threads.contains { $0.machine == .server } && !cached.sawServer && backend.hasServerScheduledTasks
+            if !needsServerNow {
+                return cached.tasks
+            }
+        }
+        let fetched = await backend.scheduledTasks()
+        if let fetched {
+            cachedWorkRecordSchedules = (fetched, now(), backend.hasServerScheduledTasks)
+        }
+        return fetched
+    }
+
     func workRecord(of threads: [AgentThread]) async -> WorkRecord {
         let backend = backend
-        async let schedules = backend.scheduledTasks()
+        async let schedules = workRecordSchedules(for: threads)
         let backlogs = readPriorities(loadKittens().filter { !$0.planned }).backlogs
         var record = WorkRecord(backlogs: backlogs, schedules: await schedules)
         let byID = Dictionary(threads.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })

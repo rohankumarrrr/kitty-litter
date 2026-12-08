@@ -178,6 +178,7 @@ extension AppController {
         facts.server = serverHealth
         facts.serverGetsScreen = settings.server?.sendsScreen == true
         facts.phoneHub = currentPhoneHubHealth()
+        facts.activityLayoutAnomalies = ActivityDiagnostics.summary
         facts.lockdownKittenGone = settings.lockdown != nil && lockedDownKitten == nil
         facts.t3GivesRunIDs = !latestThreads.contains { $0.status == .completed && $0.lastRunID == nil }
         switch t3.frontDoorError {

@@ -9,13 +9,78 @@ public struct Priorities: Equatable, Sendable {
         self.backlogs = backlogs
     }
 
+    private final class FileCache: @unchecked Sendable {
+        private static let limit = 128
+        private let lock = NSLock()
+        private var backlogs: [String: (stamp: FileStamp, value: Backlog?)] = [:]
+        private var focuses: [String: (stamp: FileStamp, value: String?)] = [:]
+        private var diskReads = 0
+
+        var diskReadCount: Int { lock.withLock { diskReads } }
+
+        func resetDiskReadCount() {
+            lock.withLock { diskReads = 0 }
+        }
+
+        func backlog(at url: URL) -> Backlog? {
+            let path = url.path
+            let stamp = FileStamp.of(path: path)
+            if let cached = lock.withLock({ backlogs[path] }), cached.stamp == stamp {
+                return cached.value
+            }
+            let parsed: Backlog?
+            if stamp.exists {
+                lock.withLock { diskReads += 1 }
+                parsed = (try? String(contentsOf: url, encoding: .utf8)).map(Backlog.init(reading:))
+            } else {
+                parsed = nil
+            }
+            lock.withLock {
+                if backlogs.count >= Self.limit, backlogs[path] == nil {
+                    backlogs.removeAll(keepingCapacity: true)
+                }
+                backlogs[path] = (stamp, parsed)
+            }
+            return parsed
+        }
+
+        func focus(at url: URL) -> String? {
+            let path = url.path
+            let stamp = FileStamp.of(path: path)
+            if let cached = lock.withLock({ focuses[path] }), cached.stamp == stamp {
+                return cached.value
+            }
+            let parsed: String?
+            if stamp.exists {
+                lock.withLock { diskReads += 1 }
+                parsed = (try? String(contentsOf: url, encoding: .utf8)).flatMap(Priorities.focus(in:))
+            } else {
+                parsed = nil
+            }
+            lock.withLock {
+                if focuses.count >= Self.limit, focuses[path] == nil {
+                    focuses.removeAll(keepingCapacity: true)
+                }
+                focuses[path] = (stamp, parsed)
+            }
+            return parsed
+        }
+    }
+
+    private static let cache = FileCache()
+
+    public static var diskReadCount: Int { cache.diskReadCount }
+
+    public static func resetDiskReadCount() {
+        cache.resetDiskReadCount()
+    }
+
     public static func read(for kittens: [Kitten], in folder: URL = Kittens.defaultFolder) -> Priorities {
-        let text = { (url: URL) in try? String(contentsOf: url, encoding: .utf8) }
         var backlogs: [String: Backlog] = [:]
         for kitten in kittens where !kitten.folder.isEmpty {
-            backlogs[kitten.id] = text(URL(fileURLWithPath: kitten.folder).appendingPathComponent("backlog.md")).map(Backlog.init(reading:))
+            backlogs[kitten.id] = cache.backlog(at: URL(fileURLWithPath: kitten.folder).appendingPathComponent("backlog.md"))
         }
-        return Priorities(focus: text(folder.appendingPathComponent("FOCUS.md")).flatMap(focus(in:)), backlogs: backlogs)
+        return Priorities(focus: cache.focus(at: folder.appendingPathComponent("FOCUS.md")), backlogs: backlogs)
     }
 
     public static func focus(in text: String) -> String? {

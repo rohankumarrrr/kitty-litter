@@ -218,6 +218,7 @@ struct ChannelBook: Equatable {
         let reactions: [String: [Reaction]]
         let record: WorkRecord
         let activityThreads: Set<String>
+        let pendingReads: Set<String>
         let places: [String: String]
 
         static func == (lhs: Sources, rhs: Sources) -> Bool {
@@ -229,6 +230,7 @@ struct ChannelBook: Equatable {
                 && lhs.reactions == rhs.reactions
                 && lhs.record == rhs.record
                 && lhs.activityThreads == rhs.activityThreads
+                && lhs.pendingReads == rhs.pendingReads
                 && lhs.places == rhs.places
                 && ChannelBook.sameArray(lhs.threads, rhs.threads)
                 && ChannelBook.sameTranscripts(lhs.transcripts, rhs.transcripts)
@@ -244,7 +246,8 @@ struct ChannelBook: Equatable {
             couldntRead: Set<String> = [],
             reactions: [String: [Reaction]] = [:],
             record: WorkRecord = WorkRecord(),
-            activityThreads: Set<String> = []
+            activityThreads: Set<String> = [],
+            pendingReads: Set<String> = []
         ) {
             self.kittens = kittens
             self.threads = threads
@@ -256,6 +259,7 @@ struct ChannelBook: Equatable {
             self.reactions = reactions
             self.record = record
             self.activityThreads = activityThreads
+            self.pendingReads = pendingReads
             let paths = Set(kittens.flatMap { [$0.folder, $0.project] } + threads.compactMap { withShades.contains($0.id) ? nil : $0.projectPath })
             places = Dictionary(uniqueKeysWithValues: paths.map { ($0, FolderPath.standard($0)) })
         }
@@ -459,7 +463,7 @@ struct ChannelBook: Equatable {
 
         for thread in talkThreads where !thread.isLiveTest {
             guard let exchanges = transcripts[thread.id] else {
-                if !couldntRead.contains(thread.id) { leftOut.insert(.shades) }
+                if !couldntRead.contains(thread.id), !sources.pendingReads.contains(thread.id) { leftOut.insert(.shades) }
                 continue
             }
             if let previous,
@@ -486,7 +490,7 @@ struct ChannelBook: Equatable {
             let inActivity = issueOwner != nil || sources.activityThreads.contains(thread.id)
             guard inChannel || inActivity else { continue }
             guard let exchanges = transcripts[thread.id] else {
-                if inChannel, !couldntRead.contains(thread.id) { leftOut.insert(home(of: owner)) }
+                if inChannel, !couldntRead.contains(thread.id), !sources.pendingReads.contains(thread.id) { leftOut.insert(home(of: owner)) }
                 continue
             }
             let threadHome = home(of: owner)
@@ -682,11 +686,11 @@ struct ChannelBook: Equatable {
         }
 
         var leftOut: Set<ChannelID> = []
-        for thread in previous.talkThreads where !thread.isLiveTest && transcripts[thread.id] == nil && !couldntRead.contains(thread.id) {
+        for thread in previous.talkThreads where !thread.isLiveTest && transcripts[thread.id] == nil && !couldntRead.contains(thread.id) && !sources.pendingReads.contains(thread.id) {
             leftOut.insert(.shades)
             break
         }
-        for (id, homeChannel) in previous.homes where transcripts[id] == nil && !couldntRead.contains(id) {
+        for (id, homeChannel) in previous.homes where transcripts[id] == nil && !couldntRead.contains(id) && !sources.pendingReads.contains(id) {
             leftOut.insert(homeChannel)
         }
 

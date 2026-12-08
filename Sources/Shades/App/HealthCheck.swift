@@ -58,6 +58,7 @@ struct HealthFacts: Equatable {
     var phoneNeedsPairingAgain = false
     var lockdownKittenGone = false
     var shownName: String?
+    var activityLayoutAnomalies: ActivityLayoutAnomalies?
 }
 
 struct MissedAsks: Equatable {
@@ -270,7 +271,24 @@ enum HealthCheck {
                 fix: "Choose \(CatWords.pairItem) from my menu, then scan the code or type it on your phone."
             ))
         }
+        if let anomalies = facts.activityLayoutAnomalies, anomalies.count > 0 {
+            results.append(activityLayoutFinding(anomalies))
+        }
         return results
+    }
+
+    static let activityLayout = "activity layout"
+
+    private static func activityLayoutFinding(_ anomalies: ActivityLayoutAnomalies) -> HealthFinding {
+        let kinds = anomalies.kinds.joined(separator: ", ")
+        let times = anomalies.count == 1 ? "1 time" : "\(anomalies.count) times"
+        return HealthFinding(
+            check: activityLayout,
+            ok: false,
+            problem: "Activity spotted a row button layout anomaly \(times) (\(kinds)) and repaired it.",
+            fix: "Inspect Shades logs with scripts/triage.sh logs --process Shades.",
+            advice: true
+        )
     }
 
     private static func routinesFinding(_ lost: KittenRoutines) -> HealthFinding {

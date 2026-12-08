@@ -1,5 +1,69 @@
 import AppKit
+import os
 import ShadesCore
+
+struct ActivityLayoutAnomalies: Equatable, Sendable {
+    var count: Int
+    var kinds: [String]
+}
+
+@MainActor
+enum ActivityDiagnostics {
+    private static let logger = Logger(subsystem: "dev.shades.app", category: "activity")
+    private static let loadingLogger = Logger(subsystem: "dev.shades.app", category: "loading")
+    private static var totalCount = 0
+    private static var seenKinds: Set<String> = []
+    private static var reportedKeys: Set<String> = []
+
+    static var summary: ActivityLayoutAnomalies? {
+        guard totalCount > 0 else { return nil }
+        return ActivityLayoutAnomalies(count: totalCount, kinds: seenKinds.sorted())
+    }
+
+    static func reset() {
+        totalCount = 0
+        seenKinds = []
+        reportedKeys = []
+    }
+
+    static func recordRowAnomaly(
+        key: String,
+        anomalies: [ActivityBoardRow.LayoutAnomaly],
+        bounds: NSRect,
+        textWidth: CGFloat,
+        actionsWidth: CGFloat,
+        buttonCount: Int,
+        hasOverflow: Bool,
+        wrapsActions: Bool,
+        isStopped: Bool,
+        reusedFromCache: Bool
+    ) {
+        guard !anomalies.isEmpty else { return }
+        let names = anomalies.map(\.rawValue)
+        let dedupeKey = "\(key):\(names.joined(separator: ","))"
+        guard reportedKeys.insert(dedupeKey).inserted else { return }
+        if reportedKeys.count > 256 {
+            reportedKeys.removeAll(keepingCapacity: true)
+            reportedKeys.insert(dedupeKey)
+        }
+        totalCount += 1
+        seenKinds.formUnion(names)
+        let kindList = names.joined(separator: ",")
+        let w = Int(bounds.width.rounded())
+        let h = Int(bounds.height.rounded())
+        let tw = Int(textWidth.rounded())
+        let aw = Int(actionsWidth.rounded())
+        logger.error(
+            "activity row button anomaly: kinds=\(kindList, privacy: .public) bounds=\(w, privacy: .public)x\(h, privacy: .public) textW=\(tw, privacy: .public) actionsW=\(aw, privacy: .public) buttons=\(buttonCount, privacy: .public) overflow=\(hasOverflow, privacy: .public) wraps=\(wrapsActions, privacy: .public) stopped=\(isStopped, privacy: .public) reused=\(reusedFromCache, privacy: .public)"
+        )
+    }
+
+    static func recordSlowRebuild(durationMs: Int, boardCount: Int, rowCount: Int, progressCount: Int) {
+        loadingLogger.info(
+            "slow activity rebuild: duration=\(durationMs, privacy: .public)ms boards=\(boardCount, privacy: .public) rows=\(rowCount, privacy: .public) progress=\(progressCount, privacy: .public)"
+        )
+    }
+}
 
 struct ActivityRowAction {
     var title: String
@@ -28,6 +92,18 @@ struct ActivityIdeaGroup {
 }
 
 final class ActivityBoardRow: QuietView {
+    enum LayoutAnomaly: String, Equatable, Hashable {
+        case missingExpectedButtons
+        case detachedButton
+        case hiddenButton
+        case zeroButtonFrame
+        case zeroButtonFace
+        case missingButtonLayer
+        case clippedButton
+        case actionsWidthMismatch
+        case textWidthMismatch
+    }
+
     private static let tileSide = Opal.Space.row + Opal.Space.tight
     private static let narrowWrapWidth: CGFloat = Opal.Space.block * 20
 
@@ -44,6 +120,7 @@ final class ActivityBoardRow: QuietView {
     let overflowEntries: [OpalMenu.Entry]
     weak var menuHost: NSView?
     var showsDivider = true { didSet { if showsDivider != oldValue { needsDisplay = true } } }
+    var reusedFromCache = false
     var onLayoutChange: (() -> Void)?
     var onOpenThread: (() -> Void)?
 
@@ -108,6 +185,7 @@ final class ActivityBoardRow: QuietView {
         self.cachedMetadataWords = metadata.flatMap { $0.isEmpty ? nil : TypeRole.caption.words($0, MessagesInk.soft, cut: .byTruncatingTail) }
 
         super.init(frame: .zero)
+        wantsLayer = true
         buttons.forEach(addSubview)
         if let overflowButton {
             overflowButton.onPress = { [weak self] in self?.toggleOverflowMenu() }
@@ -290,7 +368,10 @@ final class ActivityBoardRow: QuietView {
         textTapRect = NSRect(x: textLeft, y: Opal.Space.medium, width: textWidth, height: max(y - Opal.Space.medium, Self.tileSide))
 
         let all = allActionButtons
-        guard !all.isEmpty else { return }
+        guard !all.isEmpty else {
+            if bounds.width > 0 { auditAndHealActionButtons(textWidth: textWidth) }
+            return
+        }
         let mainBottom = max(Opal.Space.medium + Self.tileSide, y)
         if wrapsActions(for: bounds.width) {
             let wrapped = wrappedActionOrigins(for: bounds.width, textLeft: textLeft, startY: mainBottom + Opal.Space.small)
@@ -305,6 +386,70 @@ final class ActivityBoardRow: QuietView {
                 button.frame.origin = NSPoint(x: x, y: buttonY + ((rowHeight - button.frame.height) / 2).rounded())
                 x += button.frame.width + Opal.Space.snug
             }
+        }
+        if bounds.width > 0 { auditAndHealActionButtons(textWidth: textWidth) }
+    }
+
+    @discardableResult
+    func auditActionButtons() -> [LayoutAnomaly] {
+        var found: [LayoutAnomaly] = []
+        let add = { (anomaly: LayoutAnomaly) in
+            if !found.contains(anomaly) { found.append(anomaly) }
+        }
+        if isStopped, buttons.isEmpty {
+            add(.missingExpectedButtons)
+        }
+        let all = allActionButtons
+        let allowedBounds = bounds.insetBy(dx: -Opal.line, dy: -Opal.line)
+        for button in all {
+            if button.superview !== self { add(.detachedButton) }
+            if button.isHidden || button.alphaValue <= 0 { add(.hiddenButton) }
+            if button.frame.width <= 0 || button.frame.height <= 0 { add(.zeroButtonFrame) }
+            if !button.hasValidFaceFrame { add(.zeroButtonFace) }
+            if button.layer == nil || (button.layer?.opacity ?? 0) <= 0 || !button.hasValidSurfaceFrame {
+                add(.missingButtonLayer)
+            }
+            if bounds.width > 0, bounds.height > 0, !allowedBounds.contains(button.frame) {
+                add(.clippedButton)
+            }
+        }
+        let computedActionsWidth: CGFloat = all.isEmpty
+            ? 0
+            : all.reduce(0) { $0 + $1.frame.width } + Opal.Space.snug * CGFloat(all.count - 1)
+        if abs(computedActionsWidth - cachedActionsTotalWidth) > 0.5 {
+            add(.actionsWidthMismatch)
+        }
+        if bounds.width > 0, !all.isEmpty, !wrapsActions(for: bounds.width) {
+            let side = Opal.Space.large
+            let textLeft = side + Self.tileSide + Opal.Space.medium
+            let expectedTextWidth = max(bounds.width - textLeft - side - computedActionsWidth - Opal.Space.medium, Opal.Space.section * 2)
+            if abs(textColumnWidth(for: bounds.width) - expectedTextWidth) > 0.5 {
+                add(.textWidthMismatch)
+            }
+        }
+        return found
+    }
+
+    private func auditAndHealActionButtons(textWidth: CGFloat) {
+        let anomalies = auditActionButtons()
+        guard !anomalies.isEmpty else { return }
+        ActivityDiagnostics.recordRowAnomaly(
+            key: "\(ObjectIdentifier(self))",
+            anomalies: anomalies,
+            bounds: bounds,
+            textWidth: textWidth,
+            actionsWidth: actionsTotalWidth,
+            buttonCount: buttons.count,
+            hasOverflow: overflowButton != nil,
+            wrapsActions: wrapsActions(for: bounds.width),
+            isStopped: isStopped,
+            reusedFromCache: reusedFromCache
+        )
+        for button in allActionButtons {
+            if button.superview !== self { addSubview(button) }
+            if button.isHidden { button.isHidden = false }
+            if button.alphaValue <= 0 { button.alphaValue = 1 }
+            button.repairVisuals()
         }
     }
 
@@ -856,6 +1001,9 @@ final class ActivityPageView: QuietView {
 
     private struct RowSpec: Equatable {
         var id: String
+        var threadID: String?
+        var textSize: TextSize
+        var fontFamily: String?
         var symbol: String
         var title: String
         var detail: String
@@ -1065,6 +1213,9 @@ final class ActivityPageView: QuietView {
             if let cached = boardRowCache[item.spec.id], cached.spec == item.spec {
                 cached.row.removeFromSuperview()
                 cached.row.menuHost = menuHost
+                cached.row.reusedFromCache = true
+                cached.row.needsLayout = true
+                cached.row.needsDisplay = true
                 nextCache[item.spec.id] = cached
                 return cached.row
             }
@@ -1102,6 +1253,9 @@ final class ActivityPageView: QuietView {
         overflowTitles.append(openTitle)
         let spec = RowSpec(
             id: request.id,
+            threadID: threadID,
+            textSize: MessagesInk.textSize,
+            fontFamily: MessagesInk.fontFamily,
             symbol: "hand.raised",
             title: title,
             detail: detail,
@@ -1156,6 +1310,9 @@ final class ActivityPageView: QuietView {
         let openTitle = book.knows(thread: threadID) ? CatWords.viewThread : CatWords.openInT3
         let spec = RowSpec(
             id: question.id,
+            threadID: threadID,
+            textSize: MessagesInk.textSize,
+            fontFamily: MessagesInk.fontFamily,
             symbol: "questionmark.bubble",
             title: text,
             detail: optionsHint,
@@ -1204,6 +1361,9 @@ final class ActivityPageView: QuietView {
             let actionTitles = change.problem == nil ? ["Deny", "Allow"] : ["Deny"]
             let spec = RowSpec(
                 id: entry.id,
+                threadID: entry.threadID,
+                textSize: MessagesInk.textSize,
+                fontFamily: MessagesInk.fontFamily,
                 symbol: "hand.raised",
                 title: title,
                 detail: detail,
@@ -1252,6 +1412,9 @@ final class ActivityPageView: QuietView {
             overflowTitles.append(openTitle)
             let spec = RowSpec(
                 id: entry.id,
+                threadID: entry.threadID,
+                textSize: MessagesInk.textSize,
+                fontFamily: MessagesInk.fontFamily,
                 symbol: "hand.raised",
                 title: ask.ask,
                 detail: detail,
@@ -1300,6 +1463,9 @@ final class ActivityPageView: QuietView {
             let meta = [entry.threadTitle, age, entry.repliedAt != nil ? CatWords.inboxSent : nil].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
             let spec = RowSpec(
                 id: entry.id,
+                threadID: entry.threadID,
+                textSize: MessagesInk.textSize,
+                fontFamily: MessagesInk.fontFamily,
                 symbol: "questionmark.bubble",
                 title: choice.choose,
                 detail: detail,
@@ -1350,6 +1516,9 @@ final class ActivityPageView: QuietView {
         let actionTitles = entry.kind == .decision ? ["Done", "Reply"] : ["Ask"]
         let spec = RowSpec(
             id: entry.id,
+            threadID: entry.threadID,
+            textSize: MessagesInk.textSize,
+            fontFamily: MessagesInk.fontFamily,
             symbol: entry.kind == .decision ? "doc.text" : "checkmark.circle",
             title: title,
             detail: entry.text,
@@ -1423,6 +1592,9 @@ final class ActivityPageView: QuietView {
                     let meta = CatWords.age(of: thread.latest.at, now: currentNow)
                     let spec = RowSpec(
                         id: "away-\(id)",
+                        threadID: id,
+                        textSize: MessagesInk.textSize,
+                        fontFamily: MessagesInk.fontFamily,
                         symbol: "bubble.left",
                         title: title,
                         detail: preview,
@@ -1455,6 +1627,9 @@ final class ActivityPageView: QuietView {
                     let meta = CatWords.age(of: thread.updatedAt, now: currentNow)
                     let spec = RowSpec(
                         id: "away-\(id)",
+                        threadID: id,
+                        textSize: MessagesInk.textSize,
+                        fontFamily: MessagesInk.fontFamily,
                         symbol: "clock",
                         title: thread.title,
                         detail: detail,
@@ -1488,7 +1663,10 @@ final class ActivityPageView: QuietView {
         return (items, notes, usedIDs)
     }
 
+    private static let slowRebuildThreshold: Duration = .milliseconds(16)
+
     private func rebuildIfNeeded(for book: ChannelBook) -> Bool {
+        let rebuildStart = ContinuousClock.now
         let currentNow = now()
         let ideas = ideasProvider?(book) ?? []
         let expandableIdeas = Set(ideas.filter { $0.items.count > Self.ideasPerKittenPreview }.map(\.id))
@@ -1568,6 +1746,9 @@ final class ActivityPageView: QuietView {
             let drafts = visible.map { idea -> ItemDraft in
                 let spec = RowSpec(
                     id: idea.id,
+                    threadID: nil,
+                    textSize: MessagesInk.textSize,
+                    fontFamily: MessagesInk.fontFamily,
                     symbol: idea.symbol,
                     title: idea.title,
                     detail: idea.detail,
@@ -1790,6 +1971,17 @@ final class ActivityPageView: QuietView {
         boardRowCache = nextBoardRowCache
         progressRowCache = nextProgressRowCache
         entriesDirty = true
+        let rebuildElapsed = ContinuousClock.now - rebuildStart
+        if rebuildElapsed >= Self.slowRebuildThreshold {
+            let components = rebuildElapsed.components
+            let ms = Int(components.seconds * 1_000 + components.attoseconds / 1_000_000_000_000_000)
+            ActivityDiagnostics.recordSlowRebuild(
+                durationMs: ms,
+                boardCount: boardViews.count,
+                rowCount: boardViews.reduce(0) { $0 + $1.rows.count },
+                progressCount: progressRows.count
+            )
+        }
         return true
     }
 

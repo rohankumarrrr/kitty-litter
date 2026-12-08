@@ -57,34 +57,35 @@ public struct Kitten: Sendable, Equatable, Identifiable {
     }
 }
 
-public enum Kittens {
-    private struct FileStamp: Equatable {
-        let exists: Bool
-        let dev: Int32
-        let ino: UInt64
-        let size: Int64
-        let mtimeSec: Int
-        let mtimeNsec: Int
-        let ctimeSec: Int
-        let ctimeNsec: Int
+struct FileStamp: Equatable, Sendable {
+    let exists: Bool
+    let dev: Int32
+    let ino: UInt64
+    let size: Int64
+    let mtimeSec: Int
+    let mtimeNsec: Int
+    let ctimeSec: Int
+    let ctimeNsec: Int
 
-        static let missing = FileStamp(exists: false, dev: 0, ino: 0, size: 0, mtimeSec: 0, mtimeNsec: 0, ctimeSec: 0, ctimeNsec: 0)
+    static let missing = FileStamp(exists: false, dev: 0, ino: 0, size: 0, mtimeSec: 0, mtimeNsec: 0, ctimeSec: 0, ctimeNsec: 0)
 
-        static func of(path: String) -> FileStamp {
-            var info = stat()
-            guard stat(path, &info) == 0 else { return .missing }
-            return FileStamp(
-                exists: true,
-                dev: info.st_dev,
-                ino: info.st_ino,
-                size: info.st_size,
-                mtimeSec: info.st_mtimespec.tv_sec,
-                mtimeNsec: info.st_mtimespec.tv_nsec,
-                ctimeSec: info.st_ctimespec.tv_sec,
-                ctimeNsec: info.st_ctimespec.tv_nsec
-            )
-        }
+    static func of(path: String) -> FileStamp {
+        var info = stat()
+        guard stat(path, &info) == 0 else { return .missing }
+        return FileStamp(
+            exists: true,
+            dev: info.st_dev,
+            ino: info.st_ino,
+            size: info.st_size,
+            mtimeSec: info.st_mtimespec.tv_sec,
+            mtimeNsec: info.st_mtimespec.tv_nsec,
+            ctimeSec: info.st_ctimespec.tv_sec,
+            ctimeNsec: info.st_ctimespec.tv_nsec
+        )
     }
+}
+
+public enum Kittens {
 
     private struct CachedFolder {
         let rootStamp: FileStamp
