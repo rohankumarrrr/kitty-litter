@@ -6,8 +6,8 @@ enum PhoneHubSnapshot {
     private static let maxThreads = 200
     private static let maxMessagesPerThread = 80
     private static let maxRoutes = 50
-    private static let capturesMarker = "shades/captures"
-    private static let appSupportSuffix = "Library/Application Support/"
+    private static let capturesMarkerBytes = Array("shades/captures".utf8)
+    private static let appSupportSuffixBytes = Array("library/application support/".utf8)
 
     struct Config {
         var macEnvironmentID: String?
@@ -140,60 +140,97 @@ enum PhoneHubSnapshot {
         return redactCapturePaths(in: withoutScreen)
     }
 
-    private static func isCapturePathDelimiter(_ character: Character) -> Bool {
-        character.isWhitespace || "\"'`<>|".contains(character)
+    private static func lowercaseASCII(_ byte: UInt8) -> UInt8 {
+        (byte >= 65 && byte <= 90) ? byte + 32 : byte
+    }
+
+    private static func findCapturesMarker(in utf8: String.UTF8View, from start: String.Index) -> Range<String.Index>? {
+        let needle = capturesMarkerBytes
+        let needleCount = needle.count
+        var index = start
+        while index < utf8.endIndex {
+            if lowercaseASCII(utf8[index]) == needle[0] {
+                var probe = utf8.index(after: index)
+                var matched = 1
+                while matched < needleCount, probe < utf8.endIndex, lowercaseASCII(utf8[probe]) == needle[matched] {
+                    probe = utf8.index(after: probe)
+                    matched += 1
+                }
+                if matched == needleCount {
+                    return index..<probe
+                }
+            }
+            index = utf8.index(after: index)
+        }
+        return nil
+    }
+
+    private static func appSupportStart(in utf8: String.UTF8View, before end: String.Index, limit: String.Index) -> String.Index? {
+        let suffix = appSupportSuffixBytes
+        var probe = end
+        var index = suffix.count - 1
+        while true {
+            guard probe > limit else { return nil }
+            probe = utf8.index(before: probe)
+            guard lowercaseASCII(utf8[probe]) == suffix[index] else { return nil }
+            if index == 0 { return probe }
+            index -= 1
+        }
+    }
+
+    private static func isCapturePathDelimiter(_ scalar: UnicodeScalar) -> Bool {
+        scalar.properties.isWhitespace
+            || scalar == "\""
+            || scalar == "'"
+            || scalar == "`"
+            || scalar == "<"
+            || scalar == ">"
+            || scalar == "|"
     }
 
     private static func redactCapturePaths(in text: String) -> String {
-        guard var match = text.range(of: capturesMarker, options: .caseInsensitive) else {
+        let utf8 = text.utf8
+        guard var match = findCapturesMarker(in: utf8, from: utf8.startIndex) else {
             return text
         }
+        let scalars = text.unicodeScalars
         var result = ""
-        result.reserveCapacity(text.utf8.count)
-        var copiedUpTo = text.startIndex
+        result.reserveCapacity(utf8.count)
+        var copiedUpTo = scalars.startIndex
         while true {
-            let prefixEnd: String.Index
-            if let support = text.range(
-                of: appSupportSuffix,
-                options: [.caseInsensitive, .anchored, .backwards],
-                range: copiedUpTo..<match.lowerBound
-            ) {
-                prefixEnd = support.lowerBound
-            } else {
-                prefixEnd = match.lowerBound
-            }
+            let prefixEnd = appSupportStart(in: utf8, before: match.lowerBound, limit: copiedUpTo) ?? match.lowerBound
             var runStart = prefixEnd
             var firstSlash: String.Index?
             while runStart > copiedUpTo {
-                let prev = text.index(before: runStart)
-                let ch = text[prev]
-                if isCapturePathDelimiter(ch) { break }
-                if ch == "/" { firstSlash = prev }
+                let prev = scalars.index(before: runStart)
+                let scalar = scalars[prev]
+                if isCapturePathDelimiter(scalar) { break }
+                if scalar == "/" { firstSlash = prev }
                 runStart = prev
             }
             let slashOrEnd = firstSlash ?? prefixEnd
             let captureStart: String.Index
             if slashOrEnd > copiedUpTo {
-                let before = text.index(before: slashOrEnd)
-                captureStart = text[before] == "~" ? before : slashOrEnd
+                let before = scalars.index(before: slashOrEnd)
+                captureStart = scalars[before] == "~" ? before : slashOrEnd
             } else {
                 captureStart = slashOrEnd
             }
             var captureEnd = match.upperBound
-            if captureEnd < text.endIndex, text[captureEnd] == "/" {
-                while captureEnd < text.endIndex, !isCapturePathDelimiter(text[captureEnd]) {
-                    captureEnd = text.index(after: captureEnd)
+            if captureEnd < scalars.endIndex, scalars[captureEnd] == "/" {
+                while captureEnd < scalars.endIndex, !isCapturePathDelimiter(scalars[captureEnd]) {
+                    captureEnd = scalars.index(after: captureEnd)
                 }
             }
-            result += text[copiedUpTo..<captureStart]
-            result += "[capture]"
+            result.unicodeScalars.append(contentsOf: scalars[copiedUpTo..<captureStart])
+            result.unicodeScalars.append(contentsOf: "[capture]".unicodeScalars)
             copiedUpTo = captureEnd
-            guard copiedUpTo < text.endIndex,
-                  let next = text.range(of: capturesMarker, options: .caseInsensitive, range: copiedUpTo..<text.endIndex)
+            guard copiedUpTo < utf8.endIndex,
+                  let next = findCapturesMarker(in: utf8, from: copiedUpTo)
             else { break }
             match = next
         }
-        result += text[copiedUpTo...]
+        result.unicodeScalars.append(contentsOf: scalars[copiedUpTo...])
         return result
     }
 

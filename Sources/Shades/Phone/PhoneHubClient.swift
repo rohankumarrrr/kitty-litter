@@ -139,7 +139,8 @@ final class PhoneHubClient {
     }
     var heartbeatInterval: TimeInterval = 10
     var heartbeatTimeout: TimeInterval = 25
-    var snapshotDebounce: TimeInterval = 5.0
+    var snapshotDebounce: TimeInterval = 1.5
+    var snapshotMaxWait: TimeInterval = 5.0
 
     var onStatusChange: ((Status) -> Void)?
     var readToken: () -> String?
@@ -168,6 +169,7 @@ final class PhoneHubClient {
     private var retryTask: Task<Void, Never>?
     private var heartbeatTask: Task<Void, Never>?
     private var snapshotTask: Task<Void, Never>?
+    private var snapshotDeadline: SuspendingClock.Instant?
     private var lastSnapshotDigest: Data?
     private var lastFrameAt = Date()
     private var bridgeStreams: [String: PhoneStream] = [:]
@@ -245,6 +247,7 @@ final class PhoneHubClient {
         }
         sockets.removeAll()
         earlyFrames.removeAll()
+        snapshotDeadline = nil
         lastSnapshotDigest = nil
 
         let finalFrame: [String: Any]? = if revokingAuth {
@@ -320,11 +323,20 @@ final class PhoneHubClient {
 
     func scheduleSnapshotSync() {
         guard activeSocket != nil else { return }
+        let currentNow = SuspendingClock.now
+        let maxWait = max(snapshotMaxWait, snapshotDebounce)
+        let deadline = snapshotDeadline ?? currentNow.advanced(by: .seconds(maxWait))
+        snapshotDeadline = deadline
+        let remaining = currentNow.duration(to: deadline)
+        if remaining <= .zero {
+            syncSnapshot(force: false)
+            return
+        }
+        let delay = min(Duration.seconds(max(snapshotDebounce, 0)), remaining)
         snapshotTask?.cancel()
-        let delay = snapshotDebounce
         snapshotTask = Task { [weak self] in
-            if delay > 0 {
-                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            if delay > .zero {
+                try? await Task.sleep(for: delay)
             }
             guard !Task.isCancelled else { return }
             self?.syncSnapshot(force: false)
@@ -338,6 +350,7 @@ final class PhoneHubClient {
     private func syncSnapshot(force: Bool) {
         snapshotTask?.cancel()
         snapshotTask = nil
+        snapshotDeadline = nil
         guard let socket = activeSocket else { return }
         autoreleasepool {
             guard let snapshot = buildSnapshot() else { return }
@@ -426,6 +439,7 @@ final class PhoneHubClient {
         case .clearLiveSessions:
             snapshotTask?.cancel()
             snapshotTask = nil
+            snapshotDeadline = nil
             lastSnapshotDigest = nil
             earlyFrames.removeAll()
             closeAllStreams()

@@ -1300,6 +1300,12 @@ final class PhoneHubTests: XCTestCase {
             ("[img](~/Library/Application Support/shades/captures/a.png)", "[img]([capture]"),
             ("before <screen>\nSECRET\n</screen> after ~/shades/captures/shot.png", "before  after [capture]"),
             ("first shades/captures/1.png then /tmp/shades/captures/2.png end", "first [capture] then [capture] end"),
+            ("~/shades/captures/\u{200D}secret.png", "[capture]"),
+            ("~/shades/captures/\u{0301}secret.png", "[capture]"),
+            ("~/shades/captures/\u{FE0E}secret.png", "[capture]"),
+            ("/Users/alice/Library/Application Support/shades/captures\u{200D}/secret.png", "[capture]\u{200D}/secret.png"),
+            ("\u{0600}shades/captures/secret.png", "\u{0600}[capture]"),
+            ("/\u{0301}shades/captures/secret.png", "[capture]"),
             ("plain text without captures", "plain text without captures"),
         ]
         for item in cases {
@@ -1401,6 +1407,51 @@ final class PhoneHubTests: XCTestCase {
         }
         XCTAssertTrue(reconnected, "reconnect must always send a fresh snapshot_sync")
         XCTAssertEqual(secondSocket.sentTypes.filter { $0 == "snapshot_sync" }.count, 1)
+    }
+
+    func testSnapshotSyncMaxWaitPreventsStarvationUnderContinuousUpdates() async throws {
+        var version = 1
+        var builds = 0
+        let socket = FakePhoneHubSocket(behavior: .healthy)
+        let client = PhoneHubClient(
+            settings: PhoneHubSettings(address: try XCTUnwrap(URL(string: "https://hub.example.ts.net:4798"))),
+            readToken: { "test-bridge-token" },
+            respondHTTP: { _ in .status(200) },
+            openSSE: { _, _ in PhoneStream() },
+            buildAssets: { [] },
+            buildAuth: { PhoneHubClient.AuthPayload(pairedHashes: [], vapidPrivateKey: "", vapidPublicKey: "", pushSubscriptions: []) },
+            buildSnapshot: {
+                builds += 1
+                return ["version": version]
+            },
+            applyReconcile: { _ in [] },
+            now: { Date(timeIntervalSince1970: 1_750_000_000) },
+            makeSocket: { _ in socket },
+            pathMonitor: FakePathMonitor()
+        )
+        XCTAssertLessThan(client.snapshotDebounce, 3.0, "default snapshotDebounce must not starve under ChannelFeed's 3s cadence")
+        XCTAssertLessThanOrEqual(client.snapshotMaxWait, 10.0)
+        client.quickestRetry = 0.02
+        client.heartbeatInterval = 5
+        client.heartbeatTimeout = 10
+        client.snapshotDebounce = 0.12
+        client.snapshotMaxWait = 0.2
+        defer { client.stop() }
+
+        client.start()
+        let connected = await until(seconds: 2) { client.isConnected && builds == 1 }
+        XCTAssertTrue(connected)
+
+        let started = SuspendingClock.now
+        let synced = await until(seconds: 2) {
+            if builds == 1 {
+                version += 1
+                client.scheduleSnapshotSync()
+            }
+            return socket.sentTypes.filter { $0 == "snapshot_sync" }.count >= 2
+        }
+        XCTAssertTrue(synced, "continuous scheduleSnapshotSync calls must flush once snapshotMaxWait elapses")
+        XCTAssertLessThan(SuspendingClock.now - started, .seconds(1))
     }
 
     private func findFreeLoopbackPort() throws -> UInt16 {
