@@ -106,9 +106,9 @@ A `cause` entry is `Fail` with an `error` (`detail` and `message` are for people
 | `orchestration.searchThreads` | Which threads have the words you searched The Kitty Litter for. |
 | `projects.ensureScratch` | The "No project" project. The client remembers it. |
 | `projects.mutate` | Registers the router's own folder as a project, the first time. |
-| `projects.readFile` | Reads a validated relative text, data or code file (`.md`, `.markdown`, `.txt`, `.log`, `.csv`, `.tsv`, `.json`, `.yaml`, `.yml`, `.toml`, `.xml`, `.html`, `.css`, `.js`, `.jsx`, `.ts`, `.tsx`, `.py`, `.swift`, `.sh`, `.sql`) from a thread's own workspace root when you preview or open a file card. |
+| `projects.readFile` | Reads a validated relative text, data, code, LaTeX, SVG source or UTF-8 workspace file from a thread's own workspace root when you preview or open a workspace file link or card. |
 | `attachments.createUploadUrl` | A signed URL for one upload: `type: "image"` for `image/*` up to 10 MB, and `type: "file"` for videos, PDFs, and general files up to 50 MB (any MIME type up to 100 characters). |
-| `assets.createUrl` | A signed URL for something T3 keeps: `{"_tag":"attachment","attachmentId":…,"disposition":"inline"}` for any picture or file attachment sent with a message (routed to whichever machine owns the thread), or `{"_tag":"workspace-file","threadId":…,"path":…}` for a picture or PDF in a thread's folder (never `media-file`). |
+| `assets.createUrl` | A signed URL for something T3 keeps: `{"_tag":"attachment","attachmentId":…,"disposition":"inline"}` for any picture or file attachment sent with a message (routed to whichever machine owns the thread), or `{"_tag":"workspace-file","threadId":…,"path":…}` for a PDF, raster image, or binary fallback workspace file in a thread's folder (never `media-file`). |
 | `server.getConfig` | Claude's session and weekly usage windows (`providers[].usageLimits.windows`, `checkedAt`, `resetsAt`, `usedPercent`) for the 80% early-warning line. |
 | `scheduledTasks.subscribe` | Every scheduled routine on this Mac and your server, with schedule, enabled state, bound thread and run timestamps. |
 | `scheduledTasks.setEnabled` | Pauses or resumes one routine (`{id, enabled}`) on the machine it runs on. |

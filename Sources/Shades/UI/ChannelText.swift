@@ -18,13 +18,25 @@ enum ChannelMarkdown {
         }
     }
 
-    static func attributed(_ text: String, as role: TypeRole = .reply, color: NSColor = MessagesInk.text, pulls: [String: String] = [:]) -> NSAttributedString {
+    static func attributed(
+        _ text: String,
+        as role: TypeRole = .reply,
+        color: NSColor = MessagesInk.text,
+        pulls: [String: String] = [:],
+        workspaceRoots: [String] = [],
+        isServer: Bool = false,
+        allowWorkspaceFiles: Bool = false
+    ) -> NSAttributedString {
         if Markup.isPlainText(text) {
             let style = role.paragraph()
             style.paragraphSpacing = role.font.pointSize
             return NSAttributedString(string: text, attributes: role.attributes(color, paragraph: style))
         }
-        return attributed(Markup(text, pulls: pulls), as: role, color: color)
+        return attributed(
+            Markup(text, pulls: pulls, workspaceRoots: workspaceRoots, isServer: isServer, allowWorkspaceFiles: allowWorkspaceFiles),
+            as: role,
+            color: color
+        )
     }
 
     static func attributed(_ markup: Markup, as role: TypeRole = .reply, color: NSColor = MessagesInk.text) -> NSAttributedString {
@@ -150,6 +162,13 @@ enum ChannelMarkdown {
                 attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
                 attributes[.underlineColor] = MessagesInk.link.withAlphaComponent(0.3)
             }
+        } else if let filePath = span.file {
+            attributes[.channelFile] = filePath
+            attributes[.toolTip] = filePath
+            attributes[.cursor] = NSCursor.pointingHand
+            attributes[.foregroundColor] = MessagesInk.link
+            attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
+            attributes[.underlineColor] = MessagesInk.link.withAlphaComponent(0.3)
         }
         return NSAttributedString(string: text, attributes: attributes)
     }
@@ -187,6 +206,7 @@ enum ChannelMarkdown {
 extension NSAttributedString.Key {
     static let channelCode = NSAttributedString.Key("ShadesChannelCode")
     static let channelChip = NSAttributedString.Key("ShadesChannelChip")
+    static let channelFile = NSAttributedString.Key("ShadesChannelFile")
 }
 
 final class ChannelChip: NSObject {
@@ -288,6 +308,9 @@ final class ChannelTextBlock {
     private let storage: NSTextStorage
     private var textView: ChannelTextView?
     private var shimmer: Shimmer?
+    var onOpenFile: ((String) -> Void)? {
+        didSet { textView?.onOpenFile = onOpenFile }
+    }
     var isAtWork = false
     private var origin = NSPoint.zero
     private var fitted: (width: CGFloat, maxLines: Int?)?
@@ -415,6 +438,7 @@ final class ChannelTextBlock {
     var view: ChannelTextView {
         if let textView { return textView }
         let view = ChannelTextView(frame: .zero, textContainer: container)
+        view.onOpenFile = onOpenFile
         view.selectedTextAttributes = Self.selection(on: wordsColor)
         view.clipsToBounds = true
         textView = view
@@ -518,9 +542,39 @@ final class ChannelTextView: NSTextView {
         linkTextAttributes = [:]
     }
 
+    var onOpenFile: ((String) -> Void)?
+
     override func mouseDown(with event: NSEvent) {
-        guard let link = link(at: convert(event.locationInWindow, from: nil)) else { return super.mouseDown(with: event) }
+        let point = convert(event.locationInWindow, from: nil)
+        if let filePath = file(at: point) {
+            onOpenFile?(filePath)
+            return
+        }
+        guard let link = link(at: point) else { return super.mouseDown(with: event) }
         clicked(onLink: link, at: 0)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 36 || event.keyCode == 49, activateSelectedLinkOrFile() {
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    @discardableResult
+    func activateSelectedLinkOrFile() -> Bool {
+        guard let textStorage, textStorage.length > 0 else { return false }
+        let selected = selectedRange()
+        let location = min(selected.location, textStorage.length - 1)
+        if let filePath = textStorage.attribute(.channelFile, at: location, effectiveRange: nil) as? String {
+            onOpenFile?(filePath)
+            return true
+        }
+        if let link = textStorage.attribute(.link, at: location, effectiveRange: nil) as? URL {
+            clicked(onLink: link, at: location)
+            return true
+        }
+        return false
     }
 
     override func clicked(onLink link: Any, at charIndex: Int) {
@@ -557,10 +611,19 @@ final class ChannelTextView: NSTextView {
             return false
         }
         var found = false
-        storage.enumerateAttribute(.link, in: NSRange(location: 0, length: storage.length)) { value, range, stop in
+        let whole = NSRange(location: 0, length: storage.length)
+        storage.enumerateAttribute(.link, in: whole) { value, range, stop in
             if value != nil, storage.attribute(.channelChip, at: range.location, effectiveRange: nil) == nil {
                 found = true
                 stop.pointee = true
+            }
+        }
+        if !found {
+            storage.enumerateAttribute(.channelFile, in: whole) { value, _, stop in
+                if value != nil {
+                    found = true
+                    stop.pointee = true
+                }
             }
         }
         cachedHasPlainLink = found
@@ -603,6 +666,10 @@ final class ChannelTextView: NSTextView {
         }
         let character = layoutManager.characterIndexForGlyph(at: glyph)
         var effective = NSRange(location: NSNotFound, length: 0)
+        if textStorage.attribute(.channelFile, at: character, effectiveRange: &effective) as? String != nil {
+            setHoveredLink(effective)
+            return
+        }
         guard textStorage.attribute(.link, at: character, effectiveRange: &effective) as? URL != nil,
               textStorage.attribute(.channelChip, at: character, effectiveRange: nil) == nil
         else { return setHoveredLink(nil) }
@@ -626,6 +693,13 @@ final class ChannelTextView: NSTextView {
         let glyph = layoutManager.glyphIndex(for: point, in: textContainer)
         guard layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer).contains(point) else { return nil }
         return textStorage.attribute(.link, at: layoutManager.characterIndexForGlyph(at: glyph), effectiveRange: nil) as? URL
+    }
+
+    func file(at point: NSPoint) -> String? {
+        guard let layoutManager, let textContainer, let textStorage, layoutManager.numberOfGlyphs > 0 else { return nil }
+        let glyph = layoutManager.glyphIndex(for: point, in: textContainer)
+        guard layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: textContainer).contains(point) else { return nil }
+        return textStorage.attribute(.channelFile, at: layoutManager.characterIndexForGlyph(at: glyph), effectiveRange: nil) as? String
     }
 
     @available(*, unavailable)

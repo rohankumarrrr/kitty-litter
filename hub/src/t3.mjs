@@ -1258,54 +1258,85 @@ export class T3Client extends EventEmitter {
     };
   }
 
+  async fetchWorkspaceAsset(threadId, ref) {
+    let asset;
+    try {
+      asset = await this.call('assets.createUrl', {
+        resource: { _tag: 'workspace-file', threadId, path: ref.path },
+      });
+    } catch {
+      return null;
+    }
+    const url = sameOriginUrl(this.origin, asset.relativeUrl);
+    const token = await this.auth.getToken();
+    const res = await this.fetchImpl(url, {
+      headers: { Authorization: `Bearer ${token}` },
+      redirect: 'manual',
+    });
+    if (res.status !== 200) return null;
+    const rawMime = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (rawMime === 'text/html' || rawMime === 'application/xhtml+xml' || rawMime === 'image/svg+xml') {
+      if (res.body && typeof res.body.cancel === 'function') res.body.cancel().catch(() => {});
+      return null;
+    }
+    if (ref.kind === 'pdf' && rawMime && rawMime !== 'application/pdf' && rawMime !== 'application/octet-stream') {
+      if (res.body && typeof res.body.cancel === 'function') res.body.cancel().catch(() => {});
+      return null;
+    }
+    if (ref.kind === 'image' && (!rawMime.startsWith('image/') || rawMime === 'image/svg+xml')) {
+      if (res.body && typeof res.body.cancel === 'function') res.body.cancel().catch(() => {});
+      return null;
+    }
+    const contentLen = Number.parseInt(res.headers.get('content-length') || '', 10);
+    if (Number.isFinite(contentLen) && contentLen > ref.maxBytes) {
+      if (res.body && typeof res.body.cancel === 'function') res.body.cancel().catch(() => {});
+      return null;
+    }
+    if (!res.body || typeof res.body.getReader !== 'function') {
+      const buf = Buffer.from(await res.arrayBuffer());
+      return buf.length <= ref.maxBytes ? buf : null;
+    }
+    const reader = res.body.getReader();
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const piece = Buffer.from(value);
+      total += piece.length;
+      if (total > ref.maxBytes) {
+        reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(piece);
+    }
+    return Buffer.concat(chunks);
+  }
+
   async readWorkspaceFile(threadId, ref) {
     const thread = this.threads.get(threadId);
     const project = thread ? this.projects.get(thread.projectId) : null;
     const cwd = thread?.worktreePath || project?.workspaceRoot;
-    if (ref.kind === 'pdf') {
-      const asset = await this.call('assets.createUrl', {
-        resource: { _tag: 'workspace-file', threadId, path: ref.path },
-      });
-      const url = sameOriginUrl(this.origin, asset.relativeUrl);
-      const token = await this.auth.getToken();
-      const res = await this.fetchImpl(url, {
-        headers: { Authorization: `Bearer ${token}` },
-        redirect: 'manual',
-      });
-      if (res.status !== 200) return null;
-      const contentLen = Number.parseInt(res.headers.get('content-length') || '', 10);
-      if (Number.isFinite(contentLen) && contentLen > ref.maxBytes) {
-        if (res.body && typeof res.body.cancel === 'function') res.body.cancel().catch(() => {});
-        return null;
-      }
-      if (!res.body || typeof res.body.getReader !== 'function') {
-        const buf = Buffer.from(await res.arrayBuffer());
-        return buf.length <= ref.maxBytes ? buf : null;
-      }
-      const reader = res.body.getReader();
-      const chunks = [];
-      let total = 0;
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        const piece = Buffer.from(value);
-        total += piece.length;
-        if (total > ref.maxBytes) {
-          reader.cancel().catch(() => {});
-          return null;
-        }
-        chunks.push(piece);
-      }
-      return Buffer.concat(chunks);
+    if (ref.kind === 'pdf' || ref.kind === 'image') {
+      return this.fetchWorkspaceAsset(threadId, ref);
     }
-    if (!cwd) return null;
-    const res = await this.call('projects.readFile', {
-      cwd,
-      relativePath: ref.path,
-      allowMissing: true,
-    });
-    if (!res || res.exists === false || res.truncated === true || typeof res.contents !== 'string') return null;
-    return Buffer.from(res.contents, 'utf8');
+    if (cwd) {
+      try {
+        const res = await this.call('projects.readFile', {
+          cwd,
+          relativePath: ref.path,
+          allowMissing: true,
+        });
+        if (res && res.exists !== false && res.truncated !== true && typeof res.contents === 'string') {
+          return Buffer.from(res.contents, 'utf8');
+        }
+        if (ref.kind !== 'other') return null;
+      } catch {
+        if (ref.kind !== 'other') return null;
+      }
+    }
+    if (ref.kind !== 'other') return null;
+    return this.fetchWorkspaceAsset(threadId, ref);
   }
 
   followThreadOnce(threadId, { timeoutMs = 90_000 } = {}) {

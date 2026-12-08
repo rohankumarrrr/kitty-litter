@@ -34,10 +34,18 @@ struct ChannelMessage: Equatable, Identifiable {
     var isSending = false
     var retryable = true
     var reactions: [Reaction]?
+    var workspaceRoots: [String] = []
+    var isOnServer = false
+    var allowsWorkspaceFiles = true
 
     var workspaceFiles: [WorkspaceFileRef] {
-        guard kind == .reply, let text else { return [] }
-        return WorkspaceFile.references(in: text)
+        guard kind == .reply, allowsWorkspaceFiles, let text else { return [] }
+        return WorkspaceFile.references(in: text, roots: workspaceRoots, isServer: isOnServer)
+    }
+
+    var allWorkspaceFiles: [WorkspaceFileRef] {
+        guard kind == .reply, allowsWorkspaceFiles, let text else { return [] }
+        return WorkspaceFile.references(in: text, roots: workspaceRoots, isServer: isOnServer, limit: nil)
     }
 
     var id: String { "\(exchangeID):\(kind.rawValue)" }
@@ -188,6 +196,8 @@ struct ChannelBook: Equatable {
         var owner: String?
         var isPosted: Bool
         var isStillGoing: Bool
+        var workspaceRoots: [String]
+        var isOnServer: Bool
         var referencedSenders: [String: Speaker]
     }
 
@@ -466,7 +476,7 @@ struct ChannelBook: Equatable {
                 continue
             }
             let messages = talk(in: thread, exchanges, said: said).map { reacted($0, reactions) }
-            let stamp = ThreadStamp(isTalk: true, title: thread.title, home: .shades, owner: nil, isPosted: true, isStillGoing: thread.status.isActive, referencedSenders: [:])
+            let stamp = ThreadStamp(isTalk: true, title: thread.title, home: .shades, owner: nil, isPosted: true, isStillGoing: thread.status.isActive, workspaceRoots: [], isOnServer: false, referencedSenders: [:])
             keepGathered(thread.id, Gathered(title: thread.title, home: .shades, messages: messages, isCut: exchanges.count >= keptExchanges), stamp: stamp, reusedBuilt: nil)
         }
         for thread in threads {
@@ -484,6 +494,8 @@ struct ChannelBook: Equatable {
             let shownOwner = owner ?? issueOwner
             let title = shownOwner.map { Self.title(of: thread, owner: $0) } ?? thread.title
             let isActiveFlag = thread.status.isActive && !thread.turnEnded && !KittenBoard.needsYou(thread)
+            let roots = Self.workspaceRoots(of: thread, owner: shownOwner)
+            let isOnServer = thread.machine == .server
 
             if let previous,
                let prevStamp = previous.stamps[thread.id],
@@ -493,6 +505,8 @@ struct ChannelBook: Equatable {
                prevStamp.owner == owner?.id,
                prevStamp.isPosted == inChannel,
                prevStamp.isStillGoing == isActiveFlag,
+               prevStamp.workspaceRoots == roots,
+               prevStamp.isOnServer == isOnServer,
                let prevGathered = previous.gathered[thread.id],
                let prevExchanges = previous.sources.transcripts[thread.id],
                sameArray(exchanges, prevExchanges),
@@ -513,10 +527,10 @@ struct ChannelBook: Equatable {
                     referencedSenders[senderID] = asker
                 }
                 let isStillGoing = isActiveFlag && index == exchanges.count - 1
-                messages += self.messages(of: exchange, in: thread.id, title: title, asker: asker, replier: replier, isStillGoing: isStillGoing).map { reacted($0, reactions) }
+                messages += self.messages(of: exchange, in: thread.id, title: title, asker: asker, replier: replier, isStillGoing: isStillGoing, workspaceRoots: roots, isOnServer: isOnServer).map { reacted($0, reactions) }
             }
             guard !messages.isEmpty else { continue }
-            let stamp = ThreadStamp(isTalk: false, title: title, home: threadHome, owner: owner?.id, isPosted: inChannel, isStillGoing: isActiveFlag, referencedSenders: referencedSenders)
+            let stamp = ThreadStamp(isTalk: false, title: title, home: threadHome, owner: owner?.id, isPosted: inChannel, isStillGoing: isActiveFlag, workspaceRoots: roots, isOnServer: isOnServer, referencedSenders: referencedSenders)
             keepGathered(thread.id, Gathered(title: title, home: threadHome, owner: owner?.id, messages: messages, isCut: exchanges.count >= keptExchanges, isPosted: inChannel), stamp: stamp, reusedBuilt: nil)
         }
 
@@ -611,7 +625,7 @@ struct ChannelBook: Equatable {
                 let entry = Gathered(title: thread.title, home: .shades, messages: messages, isCut: exchanges.count >= keptExchanges)
                 if gathered[id] == nil { orderChanged = true }
                 gathered[id] = entry
-                stamps[id] = ThreadStamp(isTalk: true, title: thread.title, home: .shades, owner: nil, isPosted: true, isStillGoing: thread.status.isActive, referencedSenders: [:])
+                stamps[id] = ThreadStamp(isTalk: true, title: thread.title, home: .shades, owner: nil, isPosted: true, isStillGoing: thread.status.isActive, workspaceRoots: [], isOnServer: false, referencedSenders: [:])
                 built[id] = channelThread(id, entry, in: channelIDSet)
                 continue
             }
@@ -626,6 +640,8 @@ struct ChannelBook: Equatable {
             let shownOwner = owner ?? issueOwner
             let title = shownOwner.map { Self.title(of: thread, owner: $0) } ?? thread.title
             let isActiveFlag = thread.status.isActive && !thread.turnEnded && !KittenBoard.needsYou(thread)
+            let roots = Self.workspaceRoots(of: thread, owner: shownOwner)
+            let isOnServer = thread.machine == .server
             var messages: [ChannelMessage] = []
             var referencedSenders: [String: Speaker] = [:]
             for (index, exchange) in exchanges.enumerated() {
@@ -634,7 +650,7 @@ struct ChannelBook: Equatable {
                     referencedSenders[senderID] = asker
                 }
                 let isStillGoing = isActiveFlag && index == exchanges.count - 1
-                messages += self.messages(of: exchange, in: id, title: title, asker: asker, replier: replier, isStillGoing: isStillGoing).map { reacted($0, reactions) }
+                messages += self.messages(of: exchange, in: id, title: title, asker: asker, replier: replier, isStillGoing: isStillGoing, workspaceRoots: roots, isOnServer: isOnServer).map { reacted($0, reactions) }
             }
             guard !messages.isEmpty else {
                 if gathered.removeValue(forKey: id) != nil { orderChanged = true }
@@ -645,7 +661,7 @@ struct ChannelBook: Equatable {
             let entry = Gathered(title: title, home: threadHome, owner: owner?.id, messages: messages, isCut: exchanges.count >= keptExchanges, isPosted: inChannel)
             if gathered[id] == nil { orderChanged = true }
             gathered[id] = entry
-            stamps[id] = ThreadStamp(isTalk: false, title: title, home: threadHome, owner: owner?.id, isPosted: inChannel, isStillGoing: isActiveFlag, referencedSenders: referencedSenders)
+            stamps[id] = ThreadStamp(isTalk: false, title: title, home: threadHome, owner: owner?.id, isPosted: inChannel, isStillGoing: isActiveFlag, workspaceRoots: roots, isOnServer: isOnServer, referencedSenders: referencedSenders)
             built[id] = channelThread(id, entry, in: channelIDSet)
         }
 
@@ -958,7 +974,32 @@ struct ChannelBook: Equatable {
         }
     }
 
-    private static func messages(of exchange: Exchange, in threadID: String, title: String, asker: Speaker, replier: Speaker, isStillGoing: Bool) -> [ChannelMessage] {
+    static func workspaceRoots(of thread: AgentThread, owner: Kitten?) -> [String] {
+        var roots: [String] = []
+        func append(_ path: String?) {
+            guard let path, !path.isEmpty, !roots.contains(path) else { return }
+            roots.append(path)
+        }
+        append(thread.projectPath)
+        for folder in thread.folders { append(folder) }
+        for folder in thread.remoteFolders { append(folder) }
+        if roots.isEmpty, let owner {
+            append(owner.folder)
+            append(owner.project)
+        }
+        return roots
+    }
+
+    private static func messages(
+        of exchange: Exchange,
+        in threadID: String,
+        title: String,
+        asker: Speaker,
+        replier: Speaker,
+        isStillGoing: Bool,
+        workspaceRoots: [String],
+        isOnServer: Bool
+    ) -> [ChannelMessage] {
         let talkingToItself = asker == replier
         var messages: [ChannelMessage] = []
         if (exchange.ask != nil || !exchange.files.isEmpty), !talkingToItself {
@@ -976,7 +1017,9 @@ struct ChannelBook: Equatable {
                 earlierNotes: exchange.earlierNotes,
                 isStillGoing: isStillGoing,
                 failure: exchange.failure,
-                files: exchange.reply.map { pictures(in: $0, threadID: threadID) } ?? []
+                files: exchange.reply.map { pictures(in: $0, threadID: threadID) } ?? [],
+                workspaceRoots: workspaceRoots,
+                isOnServer: isOnServer
             ))
         }
         return messages
@@ -1035,7 +1078,8 @@ struct ChannelBook: Equatable {
                     threadID: thread.id,
                     threadTitle: thread.title,
                     isStillGoing: isStillGoing && reply == nil,
-                    failure: exchange.failure
+                    failure: exchange.failure,
+                    allowsWorkspaceFiles: false
                 ))
             }
             return messages

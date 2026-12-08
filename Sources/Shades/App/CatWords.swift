@@ -68,6 +68,7 @@ enum CatWords {
     static let previewTruncated = "Showing the start of a large file."
     static let invalidJSONNotice = "Not valid JSON \u{00b7} showing raw text"
     static let openExternally = "Open in App"
+    static let openInBrowser = "Open in Browser"
     static let openInDefaultApp = "Open in default app"
     static let copy = "Copy"
     static let copied = "Copied"
@@ -347,6 +348,7 @@ enum CatWords {
     static func pullRequest(_ pullRequest: ThreadPullRequest) -> String { "PR #\(pullRequest.number) \(pullRequest.state)" }
     static func openLink(to host: String) -> String { "Open a link to \(host)?" }
     static let openLink = "Open"
+    static let previewLink = "Preview"
     static func showPicture(from host: String) -> String { "Show a picture from \(host)?" }
     static let showPicture = "Show"
     static func pictureFrom(_ host: String) -> String { "Picture from \(host)" }

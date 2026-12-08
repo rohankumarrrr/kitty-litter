@@ -783,30 +783,45 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         guard !threadID.isEmpty, let ref = WorkspaceFile.validate(path) else { return nil }
         guard (try? await connect()) != nil else { return nil }
         if ref.kind.usesAssetURL {
-            guard let link: T3Wire.AssetURL = try? await socket.call(
-                    T3Wire.Method.createAssetURL,
-                    T3Wire.CreateAssetURL(resource: .workspaceFile(threadID: threadID, path: ref.path))
-                  ),
-                  let origin = try? await auth.currentOrigin(),
-                  let url = URL(string: link.relativeUrl, relativeTo: origin)?.absoluteURL,
-                  url.scheme == origin.scheme, url.host == origin.host, url.port == origin.port,
-                  let data = await BoundedDownload.fetch(url: url, expectedMediaType: ref.kind.mediaType, maxBytes: ref.kind.maxBytes),
-                  WorkspaceFile.isValidContent(data, for: ref.kind)
-            else { return nil }
-            return WorkspaceFileData(ref: ref, data: data)
+            return await fetchWorkspaceFileAsset(threadID: threadID, ref: ref)
         }
-        guard let cwd = await workspaceRoot(of: threadID), !cwd.isEmpty else { return nil }
-        guard let result: T3Wire.ReadFileResult = try? await socket.call(
+        if let cwd = await workspaceRoot(of: threadID), !cwd.isEmpty {
+            if let result: T3Wire.ReadFileResult = try? await socket.call(
                 T3Wire.Method.readFile,
                 T3Wire.ReadFile(cwd: cwd, relativePath: ref.path)
+            ) {
+                if result.exists != false, !result.truncated, result.byteLength <= ref.kind.maxBytes {
+                    let data = Data(result.contents.utf8)
+                    if WorkspaceFile.isValidContent(data, for: ref.kind) {
+                        return WorkspaceFileData(ref: ref, data: data)
+                    }
+                }
+                if ref.kind != .other { return nil }
+            }
+        }
+        guard ref.kind == .other else { return nil }
+        return await fetchWorkspaceFileAsset(threadID: threadID, ref: ref)
+    }
+
+    private func fetchWorkspaceFileAsset(threadID: String, ref: WorkspaceFileRef) async -> WorkspaceFileData? {
+        guard let link: T3Wire.AssetURL = try? await socket.call(
+                T3Wire.Method.createAssetURL,
+                T3Wire.CreateAssetURL(resource: .workspaceFile(threadID: threadID, path: ref.path))
               ),
-              result.exists != false,
-              !result.truncated,
-              result.byteLength <= ref.kind.maxBytes
+              let origin = try? await auth.currentOrigin(),
+              let url = URL(string: link.relativeUrl, relativeTo: origin)?.absoluteURL,
+              url.scheme == origin.scheme, url.host == origin.host, url.port == origin.port
         else { return nil }
-        let data = Data(result.contents.utf8)
-        guard WorkspaceFile.isValidContent(data, for: ref.kind) else { return nil }
-        return WorkspaceFileData(ref: ref, data: data)
+        let expected: String? = ref.kind == .pdf ? ref.kind.mediaType : nil
+        guard let downloaded = await BoundedDownload.fetchResponse(url: url, expectedMediaType: expected, maxBytes: ref.kind.maxBytes) else {
+            return nil
+        }
+        if ref.kind == .image {
+            let mime = downloaded.mimeType?.lowercased() ?? ""
+            guard mime.hasPrefix("image/"), mime != "image/svg+xml" else { return nil }
+        }
+        guard WorkspaceFile.isValidContent(downloaded.data, for: ref.kind) else { return nil }
+        return WorkspaceFileData(ref: ref, data: downloaded.data)
     }
 
     private func workspaceRoot(of threadID: String) async -> String? {

@@ -107,7 +107,7 @@ final class SentFileCardView: NSView {
         let nameRect = NSRect(x: textLeft, y: textTop, width: textWidth, height: TypeRole.name.line)
         TypeRole.name.words(file.name, MessagesInk.text, cut: .byTruncatingMiddle).draw(in: nameRect)
 
-        let detail = [file.kind.label, file.folder].compactMap { $0 }.joined(separator: " \u{00b7} ")
+        let detail = [file.displayLabel, file.folder].compactMap { $0 }.joined(separator: " \u{00b7} ")
         let detailRect = NSRect(x: textLeft, y: nameRect.maxY + Self.textGap, width: textWidth, height: TypeRole.caption.line)
         TypeRole.caption.words(detail, MessagesInk.soft, cut: .byTruncatingTail).draw(in: detailRect)
     }

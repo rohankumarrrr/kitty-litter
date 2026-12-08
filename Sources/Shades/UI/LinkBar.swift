@@ -7,22 +7,31 @@ final class LinkBar: QuietView {
     private static let buttonGap = Opal.Space.small
 
     var onOpen: ((URL) -> Void)?
+    var onPreview: ((URL) -> Void)?
     var onShowPicture: ((URL) -> Void)?
     var onCancel: (() -> Void)?
     private(set) var link: URL?
     private(set) var isPicture = false
+    private(set) var canPreview = false
     let open = QuietButton(CatWords.openLink, style: .filled, size: .small)
+    let preview = QuietButton(CatWords.previewLink, style: .outlined, size: .small)
     let cancel = QuietButton("Cancel", style: .text, size: .small)
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         isHidden = true
+        preview.isHidden = true
         open.onPress = { [weak self] in
             guard let self, let link = self.link else { return }
             if self.isPicture { self.onShowPicture?(link) } else { self.onOpen?(link) }
         }
+        preview.onPress = { [weak self] in
+            guard let self, let link = self.link, self.canPreview else { return }
+            self.onPreview?(link)
+        }
         cancel.onPress = { [weak self] in self?.onCancel?() }
         addSubview(open)
+        addSubview(preview)
         addSubview(cancel)
         clipsToBounds = true
         setAccessibilityElement(true)
@@ -32,10 +41,12 @@ final class LinkBar: QuietView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(_ link: URL?, picture: Bool = false) {
+    func show(_ link: URL?, picture: Bool = false, canPreview: Bool = false) {
         self.link = link
         isPicture = picture
+        self.canPreview = !picture && link != nil && canPreview
         open.retitle(picture ? CatWords.showPicture : CatWords.openLink)
+        preview.isHidden = !self.canPreview
         isHidden = link == nil
         setAccessibilityLabel(link.map { "\(title) \($0.absoluteString)" })
         needsLayout = true
@@ -68,7 +79,12 @@ final class LinkBar: QuietView {
         let glass = glass
         let top = glass.maxY - Self.pad - open.frame.height
         open.frame.origin = NSPoint(x: glass.maxX - Self.pad - open.frame.width, y: top)
-        cancel.frame.origin = NSPoint(x: open.frame.minX - Opal.Space.snug - cancel.frame.width, y: top)
+        var leftEdge = open.frame.minX
+        if !preview.isHidden {
+            preview.frame.origin = NSPoint(x: leftEdge - Opal.Space.snug - preview.frame.width, y: top)
+            leftEdge = preview.frame.minX
+        }
+        cancel.frame.origin = NSPoint(x: leftEdge - Opal.Space.snug - cancel.frame.width, y: top)
     }
 
     override func draw(_ dirtyRect: NSRect) {

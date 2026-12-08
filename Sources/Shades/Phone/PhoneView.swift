@@ -217,9 +217,23 @@ enum PhoneWorkspaceFiles {
               let thread = book.threads[threadID]
         else { return nil }
         let referenced = thread.messages.contains { message in
-            message.kind == .reply && message.workspaceFiles.contains(validated)
+            message.kind == .reply && message.allWorkspaceFiles.contains(validated)
         }
         return referenced ? validated : nil
+    }
+}
+
+enum PhoneRemoteFiles {
+    static func allowedURL(threadID: String, url: URL, in book: ChannelBook) -> URL? {
+        guard PhoneWorkspaceFiles.mayShow(threadID: threadID, in: book),
+              RemoteFilePreview.previewableKind(for: url) != nil,
+              let thread = book.threads[threadID]
+        else { return nil }
+        let referenced = thread.messages.contains { message in
+            guard let text = message.text else { return false }
+            return Markup.webLinks(in: text).contains(url)
+        }
+        return referenced ? url : nil
     }
 }
 
@@ -928,12 +942,24 @@ struct PhoneView: Encodable, Equatable {
         return lines.isEmpty ? nil : lines
     }
 
-    private static func markupBlocks(for text: String, pulls: [String: String]) -> [Markup.Block]? {
+    private static func markupBlocks(
+        for text: String,
+        pulls: [String: String],
+        workspaceRoots: [String] = [],
+        isServer: Bool = false,
+        allowWorkspaceFiles: Bool = false
+    ) -> [Markup.Block]? {
         if Markup.isPlainText(text) { return nil }
-        let blocks = Markup(text, pulls: pulls).blocks
+        let blocks = Markup(
+            text,
+            pulls: pulls,
+            workspaceRoots: workspaceRoots,
+            isServer: isServer,
+            allowWorkspaceFiles: allowWorkspaceFiles
+        ).blocks
         if blocks.count == 1, blocks[0].kind == .paragraph, let spans = blocks[0].spans, spans.count == 1 {
             let span = spans[0]
-            if span.bold == nil, span.italic == nil, span.code == nil, span.strike == nil, span.link == nil, span.pull == nil, span.text == text {
+            if span.bold == nil, span.italic == nil, span.code == nil, span.strike == nil, span.link == nil, span.pull == nil, span.file == nil, span.text == text {
                 return nil
             }
         }
@@ -989,7 +1015,8 @@ struct PhoneView: Encodable, Equatable {
         let colorHex = speaker.colorHex
         let mineFlag: Bool? = look.isYou ? true : nil
 
-        if !message.isStillGoing, !message.isSending, !message.canTryAgain, working == nil, message.failure == nil, files.isEmpty, message.workspaceFiles.isEmpty, let text {
+        let hasRemoteHTTPS = text?.range(of: "https://", options: .caseInsensitive) != nil
+        if !message.isStillGoing, !message.isSending, !message.canTryAgain, working == nil, message.failure == nil, files.isEmpty, message.workspaceFiles.isEmpty, !hasRemoteHTTPS, let text {
             let relevantPulls = !book.pulls.isEmpty && Self.containsPullPath(text) ? book.pulls : [:]
             let cacheKey = PhoneRowCache.Key(
                 id: message.id,
@@ -1032,6 +1059,7 @@ struct PhoneView: Encodable, Equatable {
 
         let canPreviewAttachments = context.mayShowWorkspaceFiles(message.threadID, in: book)
         let workspaceFiles = mayShowFiles ? message.workspaceFiles : []
+        let exposesThread = (mayShowFiles && !workspaceFiles.isEmpty) || (canPreviewAttachments && hasRemoteHTTPS)
         return Row(
             kind: "message",
             id: message.id,
@@ -1048,6 +1076,7 @@ struct PhoneView: Encodable, Equatable {
             sending: message.isSending ? true : nil,
             retry: message.canTryAgain ? true : nil,
             at: atMillis,
+            thread: exposesThread ? message.threadID : nil,
             files: files.isEmpty ? nil : files.map { file in
                 let exposeID = canPreviewAttachments ? file.attachmentID : nil
                 return File(
@@ -1066,12 +1095,20 @@ struct PhoneView: Encodable, Equatable {
                     thread: message.threadID,
                     path: file.path,
                     name: WorkspaceFile.safeAttachmentName(file.name, kind: file.kind),
-                    kind: file.kind.label,
+                    kind: file.displayLabel,
                     folder: file.folder,
-                    mime: file.kind.mediaType
+                    mime: file.mediaType
                 )
             },
-            markup: text.flatMap { Self.markupBlocks(for: $0, pulls: book.pulls) },
+            markup: text.flatMap {
+                Self.markupBlocks(
+                    for: $0,
+                    pulls: book.pulls,
+                    workspaceRoots: mayShowFiles ? message.workspaceRoots : [],
+                    isServer: mayShowFiles && message.isOnServer,
+                    allowWorkspaceFiles: mayShowFiles
+                )
+            },
             reactions: message.reactions?.map { Choice(label: $0.emoji, value: $0.rawValue) }
         )
     }

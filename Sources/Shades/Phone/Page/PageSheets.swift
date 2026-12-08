@@ -47,9 +47,7 @@ enum PageSheets {
             pick.setAttribute('aria-pressed', String(on));
             return pick;
           }));
-          $('reactsheet').classList.remove('going');
-          $('reactsheet').style.translate = '';
-          $('reactsheet').style.transition = '';
+          cancelSheetClose($('reactsheet'));
           if (!$('reactsheet').open) $('reactsheet').showModal();
           $('marks').firstChild.focus();
         }
@@ -57,35 +55,82 @@ enum PageSheets {
 
     static let linkScript = #"""
         let showing = null;
-        function ask(link, show) {
+        let previewing = null;
+        const previewableRemoteExt = new Set(['pdf', 'md', 'markdown', 'json', 'txt', 'csv', 'tsv', 'png', 'jpg', 'jpeg', 'webp', 'gif']);
+        function isPreviewableRemoteURL(link) {
+          try {
+            const parsed = new URL(link);
+            if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return false;
+            const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+            if (!host || !host.includes('.') || host === 'localhost' || host.includes(':')) return false;
+            for (const suffix of ['.localhost', '.local', '.internal', '.home.arpa', '.ts.net', '.lan']) {
+              if (host.endsWith(suffix)) return false;
+            }
+            const octets = host.split('.');
+            if (octets.length === 4 && octets.every((p) => /^(?:0|[1-9]\d*)$/.test(p) && Number(p) <= 255)) {
+              const a = Number(octets[0]);
+              const b = Number(octets[1]);
+              const c = Number(octets[2]);
+              if (a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 192 && b === 168) ||
+                  (a === 172 && b >= 16 && b <= 31) || (a === 100 && b >= 64 && b <= 127) ||
+                  (a === 198 && (b === 18 || b === 19)) || (a === 192 && b === 0 && (c === 0 || c === 2)) ||
+                  (a === 192 && b === 88 && c === 99) || (a === 198 && b === 51 && c === 100) ||
+                  (a === 203 && b === 0 && c === 113) || a >= 224) return false;
+            } else if (octets.every((p) => /^(0x[0-9a-f]+|\d+)$/.test(p))) {
+              return false;
+            }
+            const last = parsed.pathname.split('/').pop() || '';
+            const dot = last.lastIndexOf('.');
+            if (dot <= 0) return false;
+            return previewableRemoteExt.has(last.slice(dot + 1).toLowerCase());
+          } catch (error) {
+            return false;
+          }
+        }
+        function ask(link, show, thread) {
           showing = show || null;
+          previewing = (!show && thread && isPreviewableRemoteURL(link)) ? { url: link, thread } : null;
           $('linktitle').textContent = show ? words.showPicture(new URL(link).host) : words.openLink(new URL(link).host);
           $('linkaddress').textContent = link;
           $('linkaddress').scrollTop = 0;
           $('linkopen').hidden = !!show;
           $('linkshow').hidden = !show;
+          $('linkpreview').hidden = !previewing;
           if (show) $('linkopen').removeAttribute('href'); else $('linkopen').href = link;
-          $('linksheet').classList.remove('going');
-          $('linksheet').style.translate = '';
-          $('linksheet').style.transition = '';
+          cancelSheetClose($('linksheet'));
           if (!$('linksheet').open) $('linksheet').showModal();
         }
         """#
 
     static let script = #"""
+        function cancelSheetClose(sheet) {
+          if (sheet._cancelClose) {
+            sheet._cancelClose();
+            sheet._cancelClose = null;
+          }
+          sheet.classList.remove('going');
+          sheet.style.translate = '';
+          sheet.style.transition = '';
+        }
+
         function closeSheet(sheet) {
           if (!sheet.open || sheet.classList.contains('going')) return;
           let late = 0;
-          const onEnd = (event) => { if (event.target === sheet) done(); };
-          const done = () => {
+          const cleanup = () => {
             clearTimeout(late);
             sheet.removeEventListener('transitionend', onEnd);
+            if (sheet._cancelClose === cleanup) sheet._cancelClose = null;
+          };
+          const onEnd = (event) => { if (event.target === sheet) done(); };
+          const done = () => {
+            cleanup();
             sheet.classList.remove('going');
             sheet.style.translate = '';
             sheet.style.transition = '';
             if (sheet.open) sheet.close();
           };
           if (still() || !document.startViewTransition) return done();
+          sheet._cancelClose = cleanup;
           sheet.style.translate = '';
           sheet.style.transition = '';
           sheet.classList.add('going');
@@ -142,6 +187,12 @@ enum PageSheets {
 
         $('linkcancel').onclick = () => closeSheet($('linksheet'));
         $('linkopen').onclick = () => closeSheet($('linksheet'));
+        $('linkpreview').onclick = () => {
+          const target = previewing;
+          previewing = null;
+          closeSheet($('linksheet'));
+          if (target) previewRemoteFile(target.thread, target.url);
+        };
         for (const sheet of document.querySelectorAll('dialog')) wireSheet(sheet);
         $('linkshow').onclick = () => {
           closeSheet($('linksheet'));

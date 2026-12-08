@@ -100,6 +100,10 @@ final class MessageRowView: ChannelRowView {
         words = laidOut.words
         failure = laidOut.failure
         super.init(frame: .zero)
+        words?.onOpenFile = { [weak self] path in
+            guard let ref = WorkspaceFile.validate(path) else { return }
+            self?.onOpenFile?(ref)
+        }
         setAccessibilityElement(true)
         setAccessibilityRole(.staticText)
     }
@@ -148,7 +152,17 @@ final class MessageRowView: ChannelRowView {
 
     func updateStreamedText(_ text: String, pulls: [String: String]) {
         guard let words else { return }
-        words.restyle(ChannelMarkdown.attributed(text, as: look.isYou ? .said : .reply, color: MessagesInk.text, pulls: pulls))
+        words.restyle(
+            ChannelMarkdown.attributed(
+                text,
+                as: look.isYou ? .said : .reply,
+                color: MessagesInk.text,
+                pulls: pulls,
+                workspaceRoots: message.workspaceRoots,
+                isServer: message.isOnServer,
+                allowWorkspaceFiles: message.kind == .reply && message.allowsWorkspaceFiles
+            )
+        )
         fitted = nil
         needsDisplay = true
     }

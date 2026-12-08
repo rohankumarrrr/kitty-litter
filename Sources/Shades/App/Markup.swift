@@ -1,4 +1,5 @@
 import Foundation
+import ShadesCore
 
 struct Markup: Equatable {
     struct Span: Equatable, Encodable {
@@ -9,6 +10,7 @@ struct Markup: Equatable {
         var strike: Bool?
         var link: URL?
         var pull: Pull?
+        var file: String?
     }
 
     struct Pull: Equatable, Encodable {
@@ -30,6 +32,13 @@ struct Markup: Equatable {
         var rows: [[[Span]]]?
     }
 
+    private struct CacheKey: Hashable {
+        let text: String
+        let allowWorkspaceFiles: Bool
+        let isServer: Bool
+        let workspaceRoots: [String]
+    }
+
     private struct CachedMarkup {
         let blocks: [Block]
         let hasPullChips: Bool
@@ -39,25 +48,25 @@ struct Markup: Equatable {
         private static let capacity = 2_048
         private static let maxCachedBytes = 65_536
         private let lock = NSLock()
-        private var entries: [String: CachedMarkup] = [:]
-        private var order: [String] = []
+        private var entries: [CacheKey: CachedMarkup] = [:]
+        private var order: [CacheKey] = []
 
-        func get(_ text: String) -> CachedMarkup? {
-            lock.withLock { entries[text] }
+        func get(_ key: CacheKey) -> CachedMarkup? {
+            lock.withLock { entries[key] }
         }
 
-        func set(_ value: CachedMarkup, for text: String) {
-            guard text.utf8.count <= Self.maxCachedBytes else { return }
+        func set(_ value: CachedMarkup, for key: CacheKey) {
+            guard key.text.utf8.count <= Self.maxCachedBytes else { return }
             lock.withLock {
-                if entries[text] == nil {
-                    order.append(text)
+                if entries[key] == nil {
+                    order.append(key)
                     if order.count > Self.capacity {
                         let evictCount = Self.capacity / 4
-                        for key in order.prefix(evictCount) { entries.removeValue(forKey: key) }
+                        for evicted in order.prefix(evictCount) { entries.removeValue(forKey: evicted) }
                         order.removeFirst(evictCount)
                     }
                 }
-                entries[text] = value
+                entries[key] = value
             }
         }
     }
@@ -66,17 +75,26 @@ struct Markup: Equatable {
 
     var blocks: [Block]
 
-    init(_ text: String, pulls: [String: String] = [:]) {
+    init(
+        _ text: String,
+        pulls: [String: String] = [:],
+        workspaceRoots: [String] = [],
+        isServer: Bool = false,
+        allowWorkspaceFiles: Bool = false
+    ) {
         if Self.isPlainText(text) {
             blocks = [Block(kind: .paragraph, spans: [Span(text: text)])]
             return
         }
-        if let cached = Self.cache.get(text) {
+        let effectiveRoots = allowWorkspaceFiles ? workspaceRoots : []
+        let effectiveServer = allowWorkspaceFiles && isServer
+        let key = CacheKey(text: text, allowWorkspaceFiles: allowWorkspaceFiles, isServer: effectiveServer, workspaceRoots: effectiveRoots)
+        if let cached = Self.cache.get(key) {
             blocks = cached.hasPullChips && !pulls.isEmpty ? Self.applying(pulls: pulls, to: cached.blocks) : cached.blocks
             return
         }
-        let parsed = Self.parse(text)
-        Self.cache.set(parsed, for: text)
+        let parsed = Self.parse(text, workspaceRoots: effectiveRoots, isServer: effectiveServer, allowWorkspaceFiles: allowWorkspaceFiles)
+        Self.cache.set(parsed, for: key)
         blocks = parsed.hasPullChips && !pulls.isEmpty ? Self.applying(pulls: pulls, to: parsed.blocks) : parsed.blocks
     }
 
@@ -135,9 +153,12 @@ struct Markup: Equatable {
         }
     }
 
-    private static func parse(_ text: String) -> CachedMarkup {
+    private static func parse(_ text: String, workspaceRoots: [String], isServer: Bool, allowWorkspaceFiles: Bool) -> CachedMarkup {
+        let prepared = allowWorkspaceFiles
+            ? WorkspaceFile.prepareSpacedMarkdownFileLinks(in: text, roots: workspaceRoots, isServer: isServer)
+            : text
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .full, failurePolicy: .returnPartiallyParsedIfPossible)
-        guard let parsed = try? AttributedString(markdown: text, options: options) else {
+        guard let parsed = try? AttributedString(markdown: prepared, options: options) else {
             return CachedMarkup(blocks: [Block(kind: .paragraph, spans: [Span(text: text)])], hasPullChips: false)
         }
         var blocks: [Block] = []
@@ -153,9 +174,16 @@ struct Markup: Equatable {
             rows = []
         }
         for run in parsed.runs {
-            let span = Self.span(run, String(parsed[run.range].characters))
-            if span.pull != nil { hasPullChips = true }
             let intents = run.presentationIntent?.components ?? []
+            let inCodeBlock = intents.first.map { if case .codeBlock = $0.kind { true } else { false } } ?? false
+            let span = Self.span(
+                run,
+                String(parsed[run.range].characters),
+                workspaceRoots: workspaceRoots,
+                isServer: isServer,
+                allowWorkspaceFiles: allowWorkspaceFiles && !inCodeBlock
+            )
+            if span.pull != nil { hasPullChips = true }
             if let tableIntent = intents.first(where: { if case .table = $0.kind { true } else { false } }) {
                 if table != tableIntent.identity { endTable() }
                 table = tableIntent.identity
@@ -231,7 +259,34 @@ struct Markup: Equatable {
         return Array(pictures.prefix(10))
     }
 
-    private static func span(_ run: AttributedString.Runs.Run, _ text: String) -> Span {
+    static func webLinks(in text: String) -> [URL] {
+        guard !Self.isPlainText(text) else { return [] }
+        let blocks = Markup(text).blocks
+        var urls: [URL] = []
+        func collect(_ spans: [Span]?) {
+            guard let spans else { return }
+            for span in spans {
+                if let link = span.link { urls.append(link) }
+            }
+        }
+        for block in blocks {
+            collect(block.spans)
+            if let rows = block.rows {
+                for row in rows {
+                    for cell in row { collect(cell) }
+                }
+            }
+        }
+        return urls
+    }
+
+    private static func span(
+        _ run: AttributedString.Runs.Run,
+        _ text: String,
+        workspaceRoots: [String],
+        isServer: Bool,
+        allowWorkspaceFiles: Bool
+    ) -> Span {
         let intent = run.inlinePresentationIntent ?? []
         // Outside the repo: Foundation's markdown parser gives a picture with no description the text U+FFFC.
         let text = run.imageURL != nil ? text.replacingOccurrences(of: "\u{FFFC}", with: "") : text
@@ -240,11 +295,22 @@ struct Markup: Equatable {
         if intent.contains(.emphasized) { span.italic = true }
         if intent.contains(.code) { span.code = true }
         if intent.contains(.strikethrough) { span.strike = true }
-        guard let link = run.link, opens(link) else { return span }
-        span.link = link
-        if text == link.absoluteString, let pull = pull(link) {
-            span.pull = Pull(state: nil)
-            span.text = pull.label
+        if let link = run.link {
+            if opens(link) {
+                span.link = link
+                if text == link.absoluteString, let pull = pull(link) {
+                    span.pull = Pull(state: nil)
+                    span.text = pull.label
+                }
+            } else if allowWorkspaceFiles, run.imageURL == nil,
+                      let ref = WorkspaceFile.normalize(link.absoluteString, roots: workspaceRoots, isServer: isServer) {
+                span.file = ref.path
+            }
+            return span
+        }
+        if allowWorkspaceFiles, span.code == true, run.imageURL == nil,
+           let ref = WorkspaceFile.normalizeInlineCode(span.text, roots: workspaceRoots, isServer: isServer) {
+            span.file = ref.path
         }
         return span
     }

@@ -254,6 +254,7 @@ public struct AgentThread: Identifiable, Sendable, Hashable {
     public var machine = Machine.mac
     public var mayBeSentScreen = true
     public var folders: [String] = []
+    public var remoteFolders: [String] = []
     public var isClaude: Bool {
         if let provider { return provider == "claudeAgent" }
         return model.lowercased().hasPrefix("claude")
