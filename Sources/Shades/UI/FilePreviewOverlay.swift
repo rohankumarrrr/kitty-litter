@@ -5,29 +5,36 @@ import ShadesCore
 enum FilePreviewRequest: Equatable {
     case workspace(threadID: String, file: WorkspaceFileRef)
     case attachment(threadID: String, file: ChannelFile)
+    case remote(url: URL)
 
     var name: String {
         switch self {
         case .workspace(_, let file): return file.name
         case .attachment(_, let file): return file.name
+        case .remote(let url): return RemoteFilePreview.displayName(for: url)
         }
     }
 
     var threadID: String {
         switch self {
         case .workspace(let threadID, _), .attachment(let threadID, _): return threadID
+        case .remote: return ""
         }
     }
 
     var folder: String? {
-        if case .workspace(_, let file) = self { return file.folder }
-        return nil
+        switch self {
+        case .workspace(_, let file): return file.folder
+        case .attachment: return nil
+        case .remote(let url): return url.host
+        }
     }
 
     var mimeType: String? {
         switch self {
-        case .workspace(_, let file): return file.kind.mediaType
+        case .workspace(_, let file): return file.mediaType
         case .attachment(_, let file): return file.mimeType
+        case .remote: return nil
         }
     }
 
@@ -35,7 +42,13 @@ enum FilePreviewRequest: Equatable {
         switch self {
         case .workspace(_, let file): return file.kind.previewKind
         case .attachment(_, let file): return FilePreviewKind.classify(name: file.name, mimeType: file.mimeType)
+        case .remote(let url): return RemoteFilePreview.previewableKind(for: url) ?? .binary
         }
+    }
+
+    var remoteURL: URL? {
+        if case .remote(let url) = self { return url }
+        return nil
     }
 }
 
@@ -226,15 +239,16 @@ final class FilePreviewOverlay: QuietView {
             data: Data,
             mimeType: String? = nil,
             folder: String? = nil,
-            workspaceFile: WorkspaceFileRef? = nil
+            workspaceFile: WorkspaceFileRef? = nil,
+            explicitKind: FilePreviewKind? = nil
         ) {
             self.name = name
             self.data = data
             self.mimeType = mimeType
             self.folder = folder
             self.workspaceFile = workspaceFile
-            let detected = workspaceFile?.kind.previewKind ?? FilePreviewKind.classify(name: name, mimeType: mimeType)
-            self.label = workspaceFile?.kind.label ?? FilePreviewKind.displayLabel(for: name, mimeType: mimeType)
+            let detected = explicitKind ?? workspaceFile?.kind.previewKind ?? FilePreviewKind.classify(name: name, mimeType: mimeType)
+            self.label = workspaceFile?.displayLabel ?? FilePreviewKind.displayLabel(for: name, mimeType: mimeType)
 
             switch detected {
             case .pdf:
@@ -278,9 +292,17 @@ final class FilePreviewOverlay: QuietView {
                 self.image = nil
                 self.pdfDocument = nil
             case .binary:
-                self.kind = .binary
-                self.rawText = nil
-                self.textTruncated = false
+                if workspaceFile?.kind == .other,
+                   data.count <= FilePreviewKind.text.maxPreviewBytes,
+                   let decoded = FilePreviewFormat.decodeText(data) {
+                    self.kind = .text
+                    self.rawText = decoded.text
+                    self.textTruncated = decoded.truncated
+                } else {
+                    self.kind = .binary
+                    self.rawText = nil
+                    self.textTruncated = false
+                }
                 self.prettyJSON = nil
                 self.table = nil
                 self.image = nil
@@ -328,6 +350,7 @@ final class FilePreviewOverlay: QuietView {
     var onClose: (() -> Void)?
     var onCopy: ((String) -> Void)?
     var onOpenExternal: ((_ data: Data, _ name: String, _ workspaceFile: WorkspaceFileRef?, _ mimeType: String?) -> Void)?
+    var onOpenRemote: ((URL) -> Void)?
     var onRetry: (() -> Void)?
     var onOpenLink: ((URL) -> Void)?
 
@@ -351,8 +374,9 @@ final class FilePreviewOverlay: QuietView {
         copy.isHidden = true
         copyButton = copy
 
-        let openExt = QuietButton(CatWords.openExternally, style: .outlined, size: .small, leadingSymbol: "arrow.up.forward.app")
-        openExt.toolTip = CatWords.openInDefaultApp
+        let isRemote = request.remoteURL != nil
+        let openExt = QuietButton(isRemote ? CatWords.openInBrowser : CatWords.openExternally, style: .outlined, size: .small, leadingSymbol: "arrow.up.forward.app")
+        openExt.toolTip = isRemote ? CatWords.openInBrowser : CatWords.openInDefaultApp
         openExt.isHidden = true
         openExternalButton = openExt
 
@@ -360,7 +384,7 @@ final class FilePreviewOverlay: QuietView {
         retry.isHidden = true
         retryButton = retry
 
-        let primaryOpen = QuietButton(CatWords.openInDefaultApp, style: .filled, size: .standard, leadingSymbol: "arrow.up.forward.app")
+        let primaryOpen = QuietButton(isRemote ? CatWords.openInBrowser : CatWords.openInDefaultApp, style: .filled, size: .standard, leadingSymbol: "arrow.up.forward.app")
         primaryOpen.isHidden = true
         primaryOpenButton = primaryOpen
 
@@ -721,6 +745,10 @@ final class FilePreviewOverlay: QuietView {
     }
 
     private func openExternalPressed() {
+        if let remoteURL = request.remoteURL {
+            onOpenRemote?(remoteURL)
+            return
+        }
         guard case .loaded(let loaded) = state else { return }
         onOpenExternal?(loaded.data, loaded.name, loaded.workspaceFile, loaded.mimeType)
     }

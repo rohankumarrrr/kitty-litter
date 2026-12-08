@@ -40,12 +40,16 @@ final class WorkspaceFileTests: XCTestCase {
         XCTAssertEqual(refs.map(\.path), ["outputs/final.md"])
     }
 
-    func testCapsReferencesPerMessage() {
-        let reply = (1...15).map { "`outputs/file-\($0).txt`" }.joined(separator: " ")
+    func testCapsReferencesPerMessageAndSupportsUnlimitedExtraction() {
+        let reply = (1...40).map { "`outputs/file-\($0).txt`" }.joined(separator: " ")
         let refs = WorkspaceFile.references(in: reply)
         XCTAssertEqual(refs.count, WorkspaceFile.maxPerMessage)
         XCTAssertEqual(refs.first?.path, "outputs/file-1.txt")
-        XCTAssertEqual(refs.last?.path, "outputs/file-10.txt")
+        XCTAssertEqual(refs.last?.path, "outputs/file-\(WorkspaceFile.maxPerMessage).txt")
+
+        let all = WorkspaceFile.references(in: reply, limit: nil)
+        XCTAssertEqual(all.count, 40)
+        XCTAssertEqual(all.last?.path, "outputs/file-40.txt")
     }
 
     func testRejectsTraversalHiddenDangerousAndMalformedPaths() {
@@ -69,23 +73,19 @@ final class WorkspaceFileTests: XCTestCase {
             "file:///tmp/a.pdf",
             "https://example.com/a.pdf",
             "outputs/a.pdf?download=1",
-            "outputs/a.pdf#page=2",
             ".env",
             ".claude/settings.json",
             ".git/config.txt",
             "outputs/.hidden.pdf",
             ".secret.md",
-            "outputs/page.htm",
-            "outputs/vector.svg",
             "outputs/tool.command",
             "outputs/Bundle.app",
             "outputs/app.dmg",
             "outputs/installer.pkg",
             "outputs/link.webloc",
             "outputs/term.terminal",
-            "outputs/pic.png",
-            "outputs/doc.docx",
-            "outputs/sheet.xlsx",
+            "outputs/run.scpt",
+            "outputs/profile.mobileconfig",
             "outputs//double.pdf",
             "outputs/.",
             "outputs/..",
@@ -96,6 +96,8 @@ final class WorkspaceFileTests: XCTestCase {
             XCTAssertNil(WorkspaceFile.validate(path), "must reject \(path.debugDescription)")
             XCTAssertTrue(WorkspaceFile.references(in: "See [file](\(path)) and `\(path)`").isEmpty, "must not extract \(path.debugDescription)")
         }
+        XCTAssertNil(WorkspaceFile.validate("outputs/a.pdf#page=2"))
+        XCTAssertNil(WorkspaceFile.validate("outputs/a.swift:42"))
     }
 
     func testResolveOnDiskBlocksSymlinkEscapesOutsideRoot() throws {
@@ -240,5 +242,178 @@ final class WorkspaceFileTests: XCTestCase {
             XCTAssertTrue(refs.isEmpty)
             XCTAssertLessThan(elapsed, 0.5)
         }
+    }
+
+    func testNormalizesAbsoluteFileURLsTildeServerEquivalentsAnchorsAndSpaces() {
+        let roots = [
+            "/Users/alice/kittens/helper",
+            "/Users/alice/.t3/worktrees/app/feature-1",
+            "/Users/alice/projects/app",
+        ]
+
+        XCTAssertEqual(
+            WorkspaceFile.normalize("/Users/alice/kittens/helper/outputs/report.pdf", roots: roots)?.path,
+            "outputs/report.pdf"
+        )
+        XCTAssertEqual(
+            WorkspaceFile.normalize("file:///Users/alice/kittens/helper/outputs/My%20Report%20%28v2%29.pdf#page=2", roots: roots)?.path,
+            "outputs/My Report (v2).pdf"
+        )
+        XCTAssertEqual(
+            WorkspaceFile.normalize("file://localhost/Users/alice/kittens/helper/notes/summary.md#overview", roots: roots)?.path,
+            "notes/summary.md"
+        )
+        XCTAssertEqual(
+            WorkspaceFile.normalize("~/kittens/helper/notes/plan.md#L10-L20", roots: roots)?.path,
+            "notes/plan.md"
+        )
+        XCTAssertEqual(
+            WorkspaceFile.normalize("/Users/alice/.t3/worktrees/app/feature-1/Sources/App.swift:42:10", roots: roots)?.path,
+            "Sources/App.swift"
+        )
+        XCTAssertEqual(
+            WorkspaceFile.normalize("/home/srv/kittens/helper/outputs/summary.pdf", roots: roots, isServer: true)?.path,
+            "outputs/summary.pdf"
+        )
+
+        let escaped = [
+            "/Users/alice/kittens/helper-evil/secret.md",
+            "/Users/bob/kittens/helper/secret.md",
+            "/home/srv/kittens/helper/outputs/summary.pdf",
+            "~/other/secret.md",
+            "file://remote-host/Users/alice/kittens/helper/a.pdf",
+            "/Users/alice/kittens/helper/.claude/settings.json",
+            "/Users/alice/kittens/helper/../../etc/passwd.txt",
+            "file:///Users/alice/kittens/helper/outputs/%2e%2e/secret.pdf",
+            "file:///Users/alice/kittens/helper/outputs/%252e%252e/secret.pdf",
+            "file:///Users/alice/kittens/helper/outputs/a%00b.pdf",
+            "file:///Users/alice/kittens/helper/outputs/a%2fb.pdf",
+        ]
+        for bad in escaped {
+            XCTAssertNil(WorkspaceFile.normalize(bad, roots: roots, isServer: false), "must reject \(bad)")
+        }
+    }
+
+    func testExtractsSpacedLinksInlineCodeBareProseAndExpandedDynamicFileKinds() {
+        let roots = ["/Users/alice/kittens/helper"]
+        let reply = """
+        Built [My Resume](outputs/My Resume (2026).pdf) and [Notes](<outputs/Meeting Notes.md>) and `outputs/Draft v2.tex`.
+        Also check file:///Users/alice/kittens/helper/bib/refs.bib, ~/kittens/helper/images/diagram.png, and outputs/patch.diff:14.
+        Plain file in prose: summary.pdf and docs/guide.rst.
+        Ignored: `cat outputs/ignored.txt`, `git diff Sources/Ignored.swift`, https://example.com/web.pdf, github.com/org/repo/README.md, Node.js, v1.2, obj.field, and [`label.pdf`](https://example.com/remote.pdf).
+        """
+        let refs = WorkspaceFile.references(in: reply, roots: roots)
+        XCTAssertEqual(refs.map(\.path), [
+            "outputs/My Resume (2026).pdf",
+            "outputs/Meeting Notes.md",
+            "outputs/Draft v2.tex",
+            "bib/refs.bib",
+            "images/diagram.png",
+            "outputs/patch.diff",
+            "summary.pdf",
+            "docs/guide.rst",
+        ])
+
+        let expanded: [(String, WorkspaceFileKind, Bool)] = [
+            ("paper.tex", .latex, false),
+            ("refs.bib", .bibtex, false),
+            ("notes.rtf", .rtf, false),
+            ("guide.rst", .rst, false),
+            ("events.jsonl", .jsonl, false),
+            ("stream.ndjson", .jsonl, false),
+            ("Info.plist", .plist, true),
+            ("app.ini", .config, false),
+            ("app.cfg", .config, false),
+            ("app.conf", .config, false),
+            ("changes.diff", .diff, false),
+            ("fix.patch", .diff, false),
+            ("main.c", .c, false),
+            ("header.h", .c, false),
+            ("main.cpp", .cpp, false),
+            ("main.cc", .cpp, false),
+            ("main.hpp", .cpp, false),
+            ("main.go", .go, false),
+            ("lib.rs", .rust, false),
+            ("script.rb", .ruby, true),
+            ("Main.java", .java, false),
+            ("Main.kt", .kotlin, false),
+            ("App.m", .objc, false),
+            ("App.mm", .objc, false),
+            ("env.zsh", .shell, true),
+            ("run.bash", .shell, true),
+            ("icon.svg", .svg, true),
+            ("shot.png", .image, false),
+            ("photo.jpg", .image, false),
+            ("photo.jpeg", .image, false),
+            ("anim.gif", .image, false),
+            ("pic.webp", .image, false),
+            ("pic.heic", .image, false),
+            ("schema.proto", .other, true),
+            ("report.docx", .other, true),
+        ]
+        for (path, kind, textEditorOnly) in expanded {
+            let ref = WorkspaceFile.validate(path)
+            XCTAssertEqual(ref?.kind, kind, path)
+            XCTAssertEqual(ref?.kind.opensInTextEditorOnly, textEditorOnly, path)
+        }
+        XCTAssertEqual(WorkspaceFile.validate("schema.proto")?.displayLabel, "PROTO")
+        XCTAssertEqual(WorkspaceFile.validate("icon.svg")?.mediaType, "text/plain")
+        XCTAssertEqual(WorkspaceFile.validate("shot.png")?.mediaType, "image/png")
+        XCTAssertEqual(WorkspaceFile.validate("photo.jpeg")?.mediaType, "image/jpeg")
+        XCTAssertFalse(WorkspaceFile.isValidContent(Data("<svg><script>alert(1)</script></svg>".utf8), for: .image))
+        XCTAssertFalse(WorkspaceFile.isValidContent(Data("<!-- comment --><svg></svg>".utf8), for: .image))
+        XCTAssertFalse(WorkspaceFile.isValidContent(Data([0xEF, 0xBB, 0xBF]) + Data("<svg></svg>".utf8), for: .image))
+        XCTAssertTrue(WorkspaceFile.isValidContent(Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]), for: .image))
+        XCTAssertTrue(WorkspaceFile.isValidContent(Data([0xFF, 0xD8, 0xFF, 0xE0]), for: .image))
+        XCTAssertTrue(WorkspaceFile.isValidContent(Data("GIF89a".utf8), for: .image))
+    }
+
+    func testGuardrailsRejectCrossUserHomeNestedRootTruncationAndHandleComplexMarkdown() {
+        XCTAssertNil(WorkspaceFile.normalize("/home/bob/kittens/helper/secret.md", roots: ["/home/alice/kittens/helper"], isServer: false))
+        XCTAssertNil(WorkspaceFile.normalize("/home/bob/kittens/helper/secret.md", roots: ["/home/alice/kittens/helper"], isServer: true))
+        XCTAssertEqual(
+            WorkspaceFile.normalize("/Users/alice/work/sub/README.md", roots: ["/Users/alice/work", "/Users/alice/work/sub"])?.path,
+            "sub/README.md"
+        )
+
+        XCTAssertEqual(
+            WorkspaceFile.references(in: "[Draft [v2]](outputs/My%20Report.pdf)").map(\.path),
+            ["outputs/My Report.pdf"]
+        )
+        XCTAssertEqual(
+            WorkspaceFile.references(in: "[Draft [v2]](outputs/My Report.pdf)").map(\.path),
+            ["outputs/My Report.pdf"]
+        )
+        XCTAssertEqual(
+            WorkspaceFile.references(in: "[Spec][1]\n\n[1]: <outputs/My Report.pdf>").map(\.path),
+            ["outputs/My Report.pdf"]
+        )
+        XCTAssertEqual(
+            WorkspaceFile.references(in: "[Spec][1]\n\n[1]: schema/api.proto").map(\.path),
+            ["schema/api.proto"]
+        )
+        XCTAssertEqual(
+            WorkspaceFile.references(in: "[See\nschema](schema/api.proto)").map(\.path),
+            ["schema/api.proto"]
+        )
+        XCTAssertEqual(
+            WorkspaceFile.references(in: "See **outputs/report.pdf** and **outputs/plan.md is ready**.").map(\.path),
+            ["outputs/report.pdf", "outputs/plan.md"]
+        )
+        let rewritten = WorkspaceFile.prepareSpacedMarkdownFileLinks(in: "[I](outputs/a>b c.md)")
+        XCTAssertEqual(rewritten, "[I](outputs/a%3Eb%20c.md)")
+        XCTAssertEqual(WorkspaceFile.normalize("outputs/a%3Eb%20c.md")?.path, "outputs/a>b c.md")
+        XCTAssertEqual(
+            WorkspaceFile.references(in: "Saved `outputs/Q1 - Final Report.pdf` and [fix `a]b`](outputs/code-label.pdf).").map(\.path),
+            ["outputs/Q1 - Final Report.pdf", "outputs/code-label.pdf"]
+        )
+        XCTAssertEqual(
+            WorkspaceFile.references(in: "Status [pending: see `outputs/swallowed.pdf` and [b](outputs/b.pdf)").map(\.path),
+            ["outputs/swallowed.pdf", "outputs/b.pdf"]
+        )
+        XCTAssertEqual(
+            WorkspaceFile.references(in: "[bad](unclosed and [Report](outputs/My Report.pdf)").map(\.path),
+            ["outputs/My Report.pdf"]
+        )
     }
 }

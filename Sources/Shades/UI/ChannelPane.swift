@@ -28,6 +28,7 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
     var onBacklog: ((String) -> Void)?
     var fetchWorkspaceFile: ((_ threadID: String, _ path: String) async -> WorkspaceFileData?)?
     var fetchAttachment: ((_ threadID: String, _ attachmentID: String, _ maxBytes: Int) async -> DownloadedAttachment?)?
+    var fetchRemoteFile: ((URL) async -> RemoteFilePreview.Downloaded?)? = { await RemoteFilePreview.fetch($0) }
     var onOpenExternalAttachment: ((_ name: String, _ data: Data, _ mimeType: String?) -> Void)?
     var onShowSidebar: (() -> Void)? {
         didSet { header.onShowSidebar = onShowSidebar }
@@ -140,6 +141,11 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
         linkBar.onOpen = { [weak self] link in
             self?.showLink(nil)
             if Markup.opens(link) { self?.onOpenLink?(link) }
+        }
+        linkBar.onPreview = { [weak self] link in
+            self?.showLink(nil)
+            guard RemoteFilePreview.previewableKind(for: link) != nil else { return }
+            self?.showFilePreview(.remote(url: link))
         }
         linkBar.onShowPicture = { [weak self] link in
             self?.showLink(nil)
@@ -325,6 +331,10 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
                 self.onOpenExternalAttachment?(name, data, mimeType)
             }
         }
+        overlay.onOpenRemote = { [weak self] url in
+            self?.dismissFilePreview()
+            if Markup.opens(url) { self?.onOpenLink?(url) }
+        }
         overlay.frame = bounds
         addSubview(overlay)
         filePreview = overlay
@@ -353,7 +363,7 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
                     FilePreviewOverlay.Loaded(
                         name: fetched.ref.name,
                         data: fetched.data,
-                        mimeType: fetched.ref.kind.mediaType,
+                        mimeType: fetched.ref.mediaType,
                         folder: fetched.ref.folder,
                         workspaceFile: fetched.ref
                     )
@@ -381,6 +391,29 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
                         mimeType: resolvedMime,
                         folder: nil,
                         workspaceFile: nil
+                    )
+                }.value
+                guard !Task.isCancelled, self.filePreview === overlay else { return }
+                overlay.showLoaded(loaded)
+            case .remote(let url):
+                guard let fetch = self.fetchRemoteFile else {
+                    overlay.showError(CatWords.couldntPreviewFile)
+                    return
+                }
+                let fetched = await fetch(url)
+                guard !Task.isCancelled, self.filePreview === overlay else { return }
+                guard let fetched else {
+                    overlay.showError(CatWords.couldntPreviewFile)
+                    return
+                }
+                let loaded = await Task.detached(priority: .userInitiated) {
+                    FilePreviewOverlay.Loaded(
+                        name: fetched.name,
+                        data: fetched.data,
+                        mimeType: fetched.mimeType,
+                        folder: fetched.url.host,
+                        workspaceFile: nil,
+                        explicitKind: fetched.kind
                     )
                 }.value
                 guard !Task.isCancelled, self.filePreview === overlay else { return }
@@ -785,7 +818,7 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
 
     @objc func ask(toOpen link: URL) {
         guard Markup.opens(link) else { return NSSound.beep() }
-        showLink(link)
+        showLink(link, canPreview: RemoteFilePreview.previewableKind(for: link) != nil)
     }
 
     func ask(toShowPicture link: URL) {
@@ -793,8 +826,8 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
         showLink(link, picture: true)
     }
 
-    private func showLink(_ link: URL?, picture: Bool = false) {
-        linkBar.show(link, picture: picture)
+    private func showLink(_ link: URL?, picture: Bool = false, canPreview: Bool = false) {
+        linkBar.show(link, picture: picture, canPreview: canPreview)
         arrange()
     }
 

@@ -279,4 +279,337 @@ final class FilePreviewOverlayTests: XCTestCase {
         let oversizedPDF = FilePreviewOverlay.Loaded(name: "blob", data: hugePDFData, mimeType: "application/pdf")
         XCTAssertEqual(oversizedPDF.kind, .binary, "oversized PDF must fall back to binary")
     }
+
+    func testInlineFileLinksOpenPreviewDirectlyOnClickAndKeyboardBeyondCardCap() async throws {
+        let extraFiles = (1...35).map { "`outputs/doc\($0).md`" }.joined(separator: ", ")
+        let reply = "Saved [Final Spec](file:///k/steve/outputs/Final%20Spec.pdf), `/k/steve/outputs/draft.tex:12`, and \(extraFiles)."
+        let shown = host(files: [], reply: reply)
+        var openedLinks: [URL] = []
+        shown.view.onOpenLink = { openedLinks.append($0) }
+
+        let pdfBytes = try Data(contentsOf: try XCTUnwrap(Demo.samplePDF()))
+        shown.view.fetchWorkspaceFile = { threadID, path in
+            guard threadID == "t1", let ref = WorkspaceFile.validate(path) else { return nil }
+            switch path {
+            case "outputs/Final Spec.pdf":
+                return WorkspaceFileData(ref: ref, data: pdfBytes)
+            case "outputs/draft.tex":
+                return WorkspaceFileData(ref: ref, data: Data("\\section{Overview}\nHello.".utf8))
+            case "outputs/doc35.md":
+                return WorkspaceFileData(ref: ref, data: Data("# Thirty-Five\n\nStill previewable inline.".utf8))
+            default:
+                return nil
+            }
+        }
+
+        let replyRow = try XCTUnwrap(shown.view.threadPane.shownMessageRows.first { $0.message.id == "e1:reply" })
+        XCTAssertEqual(replyRow.fileCards.count, WorkspaceFile.maxPerMessage)
+
+        let textView = try XCTUnwrap(replyRow.textBlocks.first?.view)
+        let storage = try XCTUnwrap(textView.textStorage)
+        let layoutManager = try XCTUnwrap(textView.layoutManager)
+        let textContainer = try XCTUnwrap(textView.textContainer)
+        layoutManager.ensureLayout(for: textContainer)
+
+        var fileRanges: [(path: String, range: NSRange)] = []
+        storage.enumerateAttribute(.channelFile, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            if let path = value as? String { fileRanges.append((path, range)) }
+        }
+        let pdfRange = try XCTUnwrap(fileRanges.first { $0.path == "outputs/Final Spec.pdf" }?.range)
+        let doc35Range = try XCTUnwrap(fileRanges.first { $0.path == "outputs/doc35.md" }?.range)
+
+        let pdfGlyphs = layoutManager.glyphRange(forCharacterRange: pdfRange, actualCharacterRange: nil)
+        let pdfRect = layoutManager.boundingRect(forGlyphRange: pdfGlyphs, in: textContainer)
+        textView.scrollToVisible(pdfRect)
+        shown.window.contentView?.layoutSubtreeIfNeeded()
+        let pdfPoint = NSPoint(x: pdfRect.midX, y: pdfRect.midY)
+        let pdfSpot = textView.convert(pdfPoint, to: nil)
+        let root = try XCTUnwrap(shown.window.contentView?.superview ?? shown.window.contentView)
+        let hit = try XCTUnwrap(root.hitTest(root.convert(pdfSpot, from: nil)))
+        XCTAssertTrue(hit === textView)
+
+        let down = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: pdfSpot, modifierFlags: [], timestamp: 0, windowNumber: shown.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        let up = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseUp, location: pdfSpot, modifierFlags: [], timestamp: 0, windowNumber: shown.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        hit.mouseDown(with: down)
+        hit.mouseUp(with: up)
+
+        let pdfOverlay = try XCTUnwrap(shown.view.threadPane.filePreview)
+        await until { pdfOverlay.pdfView != nil }
+        XCTAssertTrue(openedLinks.isEmpty, "inline file link must open in-app preview directly without LinkBar or browser")
+        XCTAssertTrue(shown.view.threadPane.linkBar.isHidden)
+        shown.view.threadPane.dismissFilePreview()
+
+        XCTAssertTrue(shown.window.makeFirstResponder(textView))
+        textView.setSelectedRange(NSRange(location: doc35Range.location, length: 0))
+        let returnKey = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: shown.window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        textView.keyDown(with: returnKey)
+
+        let mdOverlay = try XCTUnwrap(shown.view.threadPane.filePreview)
+        await until { mdOverlay.textView != nil }
+        XCTAssertEqual(mdOverlay.modeControl?.titles, [CatWords.renderedMode, CatWords.rawMode])
+        mdOverlay.modeControl?.pick(CatWords.rawMode)
+        XCTAssertEqual(mdOverlay.textView?.string, "# Thirty-Five\n\nStill previewable inline.")
+        shown.view.threadPane.dismissFilePreview()
+    }
+
+    func testLinkBarShowsPreviewOnlyForPublicHTTPSDirectFilesAndOpensRemotePreview() async throws {
+        let reply = "See [Spec](https://docs.example/files/spec.pdf), [Docs](https://docs.example/guide), and [Local](http://127.0.0.1/a.pdf)."
+        let shown = host(files: [], reply: reply)
+        var openedLinks: [URL] = []
+        shown.view.onOpenLink = { openedLinks.append($0) }
+
+        let pdfBytes = try Data(contentsOf: try XCTUnwrap(Demo.samplePDF()))
+        var fetchedURLs: [URL] = []
+        shown.view.threadPane.fetchRemoteFile = { url in
+            fetchedURLs.append(url)
+            return RemoteFilePreview.Downloaded(name: "spec.pdf", url: url, kind: .pdf, mimeType: "application/pdf", data: pdfBytes)
+        }
+
+        let replyRow = try XCTUnwrap(shown.view.threadPane.shownMessageRows.first { $0.message.id == "e1:reply" })
+        let textView = try XCTUnwrap(replyRow.textBlocks.first?.view)
+
+        let docsURL = URL(string: "https://docs.example/guide")!
+        textView.clicked(onLink: docsURL, at: 0)
+        XCTAssertFalse(shown.view.threadPane.linkBar.isHidden)
+        XCTAssertTrue(shown.view.threadPane.linkBar.preview.isHidden, "HTML page link must not show Preview")
+
+        let localURL = URL(string: "http://127.0.0.1/a.pdf")!
+        textView.clicked(onLink: localURL, at: 0)
+        XCTAssertTrue(shown.view.threadPane.linkBar.preview.isHidden, "non-HTTPS loopback link must not show Preview")
+
+        let pdfURL = URL(string: "https://docs.example/files/spec.pdf")!
+        textView.clicked(onLink: pdfURL, at: 0)
+        shown.view.layoutSubtreeIfNeeded()
+        XCTAssertFalse(shown.view.threadPane.linkBar.preview.isHidden, "public HTTPS direct PDF link must show Preview")
+
+        try clickCenter(of: shown.view.threadPane.linkBar.preview)
+        XCTAssertTrue(shown.view.threadPane.linkBar.isHidden)
+        XCTAssertTrue(openedLinks.isEmpty, "Preview must not launch external browser")
+
+        let overlay = try XCTUnwrap(shown.view.threadPane.filePreview)
+        await until { overlay.pdfView != nil }
+        XCTAssertEqual(fetchedURLs, [pdfURL])
+        XCTAssertEqual(overlay.openExternalButton.accessibilityLabel(), CatWords.openInBrowser)
+
+        try clickCenter(of: overlay.openExternalButton)
+        XCTAssertEqual(openedLinks, [pdfURL], "Open in Browser inside remote preview must open the URL")
+        shown.view.threadPane.dismissFilePreview()
+
+        textView.clicked(onLink: pdfURL, at: 0)
+        shown.view.layoutSubtreeIfNeeded()
+        try pressSpace(on: shown.view.threadPane.linkBar.preview, in: shown.window)
+        let secondOverlay = try XCTUnwrap(shown.view.threadPane.filePreview)
+        await until { secondOverlay.pdfView != nil }
+        XCTAssertEqual(fetchedURLs.count, 2, "Space on LinkBar Preview button activates remote preview")
+        shown.view.threadPane.dismissFilePreview()
+    }
+
+    func testDynamicOtherWorkspaceFileRendersUTF8AndNeutralizesUnsafeExtensionOnExternalOpen() throws {
+        let utf8Loaded = FilePreviewOverlay.Loaded(name: "schema.proto", data: Data("syntax = \"proto3\";\n".utf8), mimeType: "text/plain")
+        XCTAssertEqual(utf8Loaded.kind, .text)
+        XCTAssertEqual(utf8Loaded.rawText, "syntax = \"proto3\";\n")
+
+        let binLoaded = FilePreviewOverlay.Loaded(name: "weights.bin", data: Data([0x00, 0xFF, 0xFE, 0x01]), mimeType: "application/octet-stream")
+        XCTAssertEqual(binLoaded.kind, .binary)
+        XCTAssertNil(binLoaded.rawText)
+
+        let opener = WorkspaceFileOpener()
+        defer { opener.cleanup() }
+        let protoRef = try XCTUnwrap(WorkspaceFile.validate("api/schema.proto"))
+        let written = try XCTUnwrap(opener.write(WorkspaceFileData(ref: protoRef, data: Data("syntax = \"proto3\";\n".utf8))))
+        XCTAssertEqual(written.pathExtension.lowercased(), "txt", "unknown .other extension opens safely as .txt")
+    }
+
+    func testRemoteFilePreviewSSRFGuardrailsRejectUnsafeHostsRedirectsAndBodies() async throws {
+        let blockedURLs = [
+            "http://docs.example/spec.pdf",
+            "file:///etc/passwd.pdf",
+            "data:application/pdf;base64,JVBERi0=",
+            "javascript:alert(1)",
+            "https://user:pass@docs.example/spec.pdf",
+            "https://localhost/spec.pdf",
+            "https://host.local/spec.pdf",
+            "https://service.internal/spec.pdf",
+            "https://mac.tailnet.ts.net/spec.pdf",
+            "https://router.lan/spec.pdf",
+            "https://intranet/spec.pdf",
+            "https://127.0.0.1/spec.pdf",
+            "https://10.0.0.1/spec.pdf",
+            "https://172.16.0.1/spec.pdf",
+            "https://192.168.1.1/spec.pdf",
+            "https://169.254.169.254/spec.pdf",
+            "https://100.64.0.1/spec.pdf",
+            "https://224.0.0.1/spec.pdf",
+            "https://0.0.0.0/spec.pdf",
+            "https://[::1]/spec.pdf",
+            "https://[::]/spec.pdf",
+            "https://[fe80::1]/spec.pdf",
+            "https://[fc00::1]/spec.pdf",
+            "https://[ff02::1]/spec.pdf",
+            "https://[::ffff:127.0.0.1]/spec.pdf",
+            "https://[64:ff9b::1]/spec.pdf",
+            "https://docs.example/page.html",
+            "https://docs.example/vector.svg",
+            "https://docs.example/archive.zip",
+        ]
+        for raw in blockedURLs {
+            let url = try XCTUnwrap(URL(string: raw))
+            XCTAssertNil(RemoteFilePreview.previewableKind(for: url), "must reject \(raw)")
+        }
+
+        let publicURL = URL(string: "https://docs.example/spec.pdf")!
+        XCTAssertEqual(RemoteFilePreview.previewableKind(for: publicURL), .pdf)
+
+        let privateResolved = await RemoteFilePreview.fetch(
+            publicURL,
+            resolve: { _ in [[93, 184, 216, 34], [127, 0, 0, 1]] },
+            get: { _ in XCTFail("must not connect when any resolved IP is private"); return nil }
+        )
+        XCTAssertNil(privateResolved)
+
+        let reservedResolved = await RemoteFilePreview.fetch(
+            publicURL,
+            resolve: { _ in [[198, 18, 0, 1]] },
+            get: { _ in XCTFail("must not connect to RFC 6890 benchmark range"); return nil }
+        )
+        XCTAssertNil(reservedResolved)
+
+        let nat64Resolved = await RemoteFilePreview.fetch(
+            publicURL,
+            resolve: { _ in [[0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0, 127, 0, 0, 1]] },
+            get: { _ in XCTFail("must not connect to NAT64 well-known prefix"); return nil }
+        )
+        XCTAssertNil(nat64Resolved)
+
+        let downgradeRedirect = await RemoteFilePreview.fetch(
+            publicURL,
+            resolve: { _ in [[93, 184, 216, 34]] },
+            get: { req in
+                XCTAssertEqual(req.address, [93, 184, 216, 34])
+                return PictureResponse(status: 302, headers: ["location": "http://cdn.example/spec.pdf"], body: Data())
+            }
+        )
+        XCTAssertNil(downgradeRedirect, "must reject HTTPS to HTTP downgrade redirect")
+
+        var redirectHosts: [String] = []
+        let privateRedirect = await RemoteFilePreview.fetch(
+            publicURL,
+            resolve: { host in
+                redirectHosts.append(host)
+                return host == "cdn.example" ? [[169, 254, 169, 254]] : [[93, 184, 216, 34]]
+            },
+            get: { req in
+                if req.url.host == "cdn.example" {
+                    XCTFail("must not fetch redirect target resolving to link-local IP")
+                }
+                return PictureResponse(status: 302, headers: ["location": "https://cdn.example/spec.pdf"], body: Data())
+            }
+        )
+        XCTAssertNil(privateRedirect)
+        XCTAssertEqual(redirectHosts, ["docs.example", "cdn.example"])
+
+        var hops = 0
+        let tooManyRedirects = await RemoteFilePreview.fetch(
+            publicURL,
+            resolve: { _ in [[93, 184, 216, 34]] },
+            get: { _ in
+                hops += 1
+                return PictureResponse(status: 302, headers: ["location": "https://docs.example/hop-\(hops).pdf"], body: Data())
+            }
+        )
+        XCTAssertNil(tooManyRedirects)
+        XCTAssertEqual(hops, RemoteFilePreview.redirectsFollowed + 1)
+
+        let htmlMasquerade = await RemoteFilePreview.fetch(
+            publicURL,
+            resolve: { _ in [[93, 184, 216, 34]] },
+            get: { _ in PictureResponse(status: 200, headers: ["content-type": "text/html; charset=utf-8"], body: Data("%PDF-1.4\n<html></html>".utf8)) }
+        )
+        XCTAssertNil(htmlMasquerade, "must reject HTML content-type even on .pdf URL")
+
+        let svgMasquerade = await RemoteFilePreview.fetch(
+            URL(string: "https://docs.example/pic.png")!,
+            resolve: { _ in [[93, 184, 216, 34]] },
+            get: { _ in PictureResponse(status: 200, headers: ["content-type": "image/svg+xml"], body: Data("<svg/>".utf8)) }
+        )
+        XCTAssertNil(svgMasquerade, "must reject SVG masquerading as .png")
+
+        let badPDFHeader = await RemoteFilePreview.fetch(
+            publicURL,
+            resolve: { _ in [[93, 184, 216, 34]] },
+            get: { _ in PictureResponse(status: 200, headers: ["content-type": "application/pdf"], body: Data("not a pdf".utf8)) }
+        )
+        XCTAssertNil(badPDFHeader)
+
+        let oversizedMD = await RemoteFilePreview.fetch(
+            URL(string: "https://docs.example/readme.md")!,
+            resolve: { _ in [[93, 184, 216, 34]] },
+            get: { _ in PictureResponse(status: 200, headers: ["content-type": "text/markdown"], body: Data(repeating: 0x41, count: FilePreviewKind.markdown.maxPreviewBytes + 1)) }
+        )
+        XCTAssertNil(oversizedMD)
+
+        let validPDF = await RemoteFilePreview.fetch(
+            publicURL,
+            resolve: { _ in [[93, 184, 216, 34]] },
+            get: { req in
+                XCTAssertEqual(req.address, [93, 184, 216, 34])
+                return PictureResponse(status: 200, headers: ["content-type": "application/pdf"], body: Data("%PDF-1.4\nbody".utf8))
+            }
+        )
+        XCTAssertEqual(validPDF?.kind, .pdf)
+        XCTAssertEqual(validPDF?.name, "spec.pdf")
+
+        let specialAddresses: [[UInt8]] = [
+            [192, 88, 99, 1],
+            [0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, 127, 0, 0, 1],
+            [0x20, 0x02, 0x7f, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+            [0x20, 0x01, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+            [0x20, 0x01, 0x00, 0x02, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+            [0x20, 0x01, 0x00, 0x10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+        ]
+        for addr in specialAddresses {
+            XCTAssertFalse(WebPicture.isPublic(address: addr))
+            let fetched = await RemoteFilePreview.fetch(
+                publicURL,
+                resolve: { _ in [addr] },
+                get: { _ in XCTFail("must not connect to special non-public address"); return nil }
+            )
+            XCTAssertNil(fetched)
+        }
+
+        XCTAssertEqual(RemoteFilePreview.previewableKind(for: URL(string: "https://10.0.0.1.cdn.example.com/spec.pdf")!), .pdf)
+        XCTAssertNil(RemoteFilePreview.previewableKind(for: URL(string: "https://0x7f.0.0.1/spec.pdf")!))
+        XCTAssertNil(RemoteFilePreview.previewableKind(for: URL(string: "https://0177.0.0.1/spec.pdf")!))
+        XCTAssertNil(RemoteFilePreview.previewableKind(for: URL(string: "https://012.0.0.1/spec.pdf")!))
+
+        let svgAsPNG = await RemoteFilePreview.fetch(
+            URL(string: "https://docs.example/pic.png")!,
+            resolve: { _ in [[93, 184, 216, 34]] },
+            get: { _ in PictureResponse(status: 200, headers: ["content-type": "image/png"], body: Data("<!-- x --><svg></svg>".utf8)) }
+        )
+        XCTAssertNil(svgAsPNG, "SVG payload sent as image/png must be rejected by magic bytes")
+    }
+
+    func testShadesTalkOnMacProducesNoWorkspaceFileCardsOrInlineFileLinks() throws {
+        let talkThread = AgentThread(id: "t-talk", title: "Quick look", projectTitle: "Shades router", status: .completed, model: "m", updatedAt: at, projectPath: "/shades/router")
+        let exchange = Exchange(id: "e1", asker: .you, askedAt: at, ask: "What is this?", reply: "See [README.md](README.md) and `outputs/notes.pdf`.", repliedAt: at)
+        let book = ChannelBook.build(
+            kittens: [steve],
+            threads: [talkThread],
+            transcripts: ["t-talk": [exchange]],
+            isReading: false,
+            unreadable: 0,
+            cantReachT3: false,
+            withShades: ["t-talk"]
+        )
+        let reply = try XCTUnwrap(book.threads["t-talk"]?.messages.first { $0.kind == .reply })
+        XCTAssertEqual(reply.workspaceFiles, [])
+        let words = MessageWords(reply, look: ChannelSpeakerLook(.cat, in: book))
+        let storage = try XCTUnwrap(words.words?.view.textStorage)
+        var inlineFiles: [String] = []
+        storage.enumerateAttribute(.channelFile, in: NSRange(location: 0, length: storage.length)) { value, _, _ in
+            if let path = value as? String { inlineFiles.append(path) }
+        }
+        XCTAssertEqual(inlineFiles, [])
+    }
 }

@@ -377,8 +377,9 @@ enum PhoneHubSnapshot {
             "isStillGoing": message.isStillGoing,
             "earlierNotes": message.earlierNotes,
         ]
-        if let text = message.text {
-            entry["text"] = sanitize(text)
+        let sanitizedText = message.text.map(sanitize)
+        if let sanitizedText {
+            entry["text"] = sanitizedText
         }
         if let failure = message.failure {
             entry["failure"] = sanitize(failure)
@@ -391,14 +392,19 @@ enum PhoneHubSnapshot {
             return dict
         }
         if !safeFiles.isEmpty { entry["files"] = safeFiles }
-        let workspaceFiles = message.workspaceFiles
+        let workspaceFiles: [WorkspaceFileRef] = if message.kind == .reply, message.allowsWorkspaceFiles, let sanitizedText {
+            WorkspaceFile.references(in: sanitizedText, roots: message.workspaceRoots, isServer: message.isOnServer)
+                .filter { !$0.path.lowercased().contains("shades/captures/") && !$0.path.lowercased().hasPrefix("captures/") }
+        } else {
+            []
+        }
         if !workspaceFiles.isEmpty {
             entry["workspaceFiles"] = workspaceFiles.map { ref -> [String: Any] in
                 var dict: [String: Any] = [
                     "path": ref.path,
                     "name": ref.name,
-                    "label": ref.kind.label,
-                    "mediaType": ref.kind.contentType,
+                    "label": ref.displayLabel,
+                    "mediaType": ref.contentType,
                 ]
                 if let folder = ref.folder { dict["folder"] = folder }
                 return dict

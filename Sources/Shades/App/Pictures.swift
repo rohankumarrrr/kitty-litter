@@ -162,15 +162,27 @@ enum WebPicture {
         guard Markup.opens(url), let host = url.host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[].")) else { return false }
         if host == "localhost" || [".localhost", ".local", ".internal", ".home.arpa", ".ts.net", ".lan"].contains(where: host.hasSuffix) { return false }
         if !host.contains(".") { return false }
-        let parts = host.split(separator: ".").compactMap { UInt8($0) }
-        if parts.count == 4 { return isPublic(v4: parts) }
+        var inAddr = in_addr()
+        if inet_aton(host, &inAddr) != 0 {
+            let bytes = withUnsafeBytes(of: inAddr) { Array($0) }
+            return bytes.count == 4 && isPublic(v4: bytes)
+        }
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        if labels.count == 4 {
+            let parts = labels.compactMap { UInt8($0) }
+            if parts.count == 4 { return isPublic(v4: parts) }
+        }
         return !host.contains(":") && host.rangeOfCharacter(from: CharacterSet.letters) != nil
     }
 
     private static func isPublic(v4 parts: [UInt8]) -> Bool {
         switch (parts[0], parts[1]) {
         case (0, _), (10, _), (127, _), (169, 254), (192, 168): return false
-        case (172, 16...31), (100, 64...127), (224...255, _): return false
+        case (172, 16...31), (100, 64...127), (198, 18...19), (224...255, _): return false
+        case (192, 0) where parts[2] == 0 || parts[2] == 2: return false
+        case (192, 88) where parts[2] == 99: return false
+        case (198, 51) where parts[2] == 100: return false
+        case (203, 0) where parts[2] == 113: return false
         default: return true
         }
     }
@@ -179,13 +191,21 @@ enum WebPicture {
         if address.count == 4 { return isPublic(v4: address) }
         guard address.count == 16 else { return false }
         if address.allSatisfy({ $0 == 0 }) || address == Array(repeating: 0, count: 15) + [1] { return false }
-        if address[0] == 0xfe && address[1] & 0xc0 == 0x80 { return false }
+        if address[0] == 0xfe && (address[1] & 0xc0 == 0x80 || address[1] & 0xc0 == 0xc0) { return false }
         if address[0] & 0xfe == 0xfc || address[0] == 0xff { return false }
+        if address[0] == 0x00 && address[1] == 0x64 && address[2] == 0xff && address[3] == 0x9b { return false }
+        if address[0] == 0x01 && address[1] == 0x00 && address[2..<8].allSatisfy({ $0 == 0 }) { return false }
+        if address[0] == 0x20 && address[1] == 0x02 { return false }
+        if address[0] == 0x20 && address[1] == 0x01 && address[2] == 0x0d && address[3] == 0xb8 { return false }
+        if address[0] == 0x20 && address[1] == 0x01 && address[2] == 0x00 && address[3] == 0x00 { return false }
+        if address[0] == 0x20 && address[1] == 0x01 && address[2] == 0x00 && address[3] == 0x02 && address[4] == 0x00 && address[5] == 0x00 { return false }
+        if address[0] == 0x20 && address[1] == 0x01 && address[2] == 0x00 && (address[3] & 0xf0 == 0x10 || address[3] & 0xf0 == 0x20) { return false }
+        if address[0..<8].allSatisfy({ $0 == 0 }) && address[8] == 0xff && address[9] == 0xff && address[10] == 0x00 && address[11] == 0x00 { return false }
         if address[0..<10].allSatisfy({ $0 == 0 }) { return address[10] == 0xff && address[11] == 0xff && isPublic(v4: Array(address[12...])) }
         return true
     }
 
-    private static func addresses(of host: String) -> [[UInt8]]? {
+    static func addresses(of host: String) -> [[UInt8]]? {
         var hints = addrinfo()
         hints.ai_socktype = SOCK_STREAM
         var found: UnsafeMutablePointer<addrinfo>?

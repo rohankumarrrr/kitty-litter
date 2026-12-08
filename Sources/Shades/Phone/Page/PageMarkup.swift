@@ -136,6 +136,7 @@ enum PageMarkup {
             <p id="linkaddress"></p>
             <div class="buttons">
               <button id="linkcancel" type="button" autofocus>Cancel</button>
+              <button id="linkpreview" class="go" type="button" hidden>Preview</button>
               <a id="linkopen" class="go" target="_blank" rel="noopener noreferrer">Open</a>
               <button id="linkshow" class="go" type="button" hidden>Show</button>
             </div>

@@ -1,15 +1,90 @@
 import { stripScreenBlocks } from './t3.mjs';
 
+const TEXT_MAX_BYTES = 5 * 1024 * 1024;
+const IMAGE_MAX_BYTES = 10 * 1024 * 1024;
+
 const WORKSPACE_KINDS = {
   pdf: { kind: 'pdf', ext: 'pdf', label: 'PDF', mediaType: 'application/pdf', contentType: 'application/pdf', maxBytes: 25 * 1024 * 1024 },
-  md: { kind: 'markdown', ext: 'md', label: 'Markdown', mediaType: 'text/markdown', contentType: 'text/markdown; charset=utf-8', maxBytes: 5 * 1024 * 1024 },
-  txt: { kind: 'text', ext: 'txt', label: 'Text', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: 5 * 1024 * 1024 },
-  csv: { kind: 'csv', ext: 'csv', label: 'CSV', mediaType: 'text/csv', contentType: 'text/csv; charset=utf-8', maxBytes: 5 * 1024 * 1024 },
-  json: { kind: 'json', ext: 'json', label: 'JSON', mediaType: 'application/json', contentType: 'application/json; charset=utf-8', maxBytes: 5 * 1024 * 1024 },
+  md: { kind: 'markdown', ext: 'md', label: 'Markdown', mediaType: 'text/markdown', contentType: 'text/markdown; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  markdown: { kind: 'markdown', ext: 'markdown', label: 'Markdown', mediaType: 'text/markdown', contentType: 'text/markdown; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  txt: { kind: 'text', ext: 'txt', label: 'Text', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  csv: { kind: 'csv', ext: 'csv', label: 'CSV', mediaType: 'text/csv', contentType: 'text/csv; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  tsv: { kind: 'tsv', ext: 'tsv', label: 'TSV', mediaType: 'text/tab-separated-values', contentType: 'text/tab-separated-values; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  json: { kind: 'json', ext: 'json', label: 'JSON', mediaType: 'application/json', contentType: 'application/json; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  jsonl: { kind: 'jsonl', ext: 'jsonl', label: 'JSONL', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  ndjson: { kind: 'jsonl', ext: 'ndjson', label: 'JSONL', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  yaml: { kind: 'yaml', ext: 'yaml', label: 'YAML', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  yml: { kind: 'yaml', ext: 'yml', label: 'YAML', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  toml: { kind: 'toml', ext: 'toml', label: 'TOML', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  xml: { kind: 'xml', ext: 'xml', label: 'XML', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  html: { kind: 'html', ext: 'html', label: 'HTML', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  htm: { kind: 'html', ext: 'htm', label: 'HTML', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  css: { kind: 'css', ext: 'css', label: 'CSS', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  js: { kind: 'javascript', ext: 'js', label: 'JavaScript', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  jsx: { kind: 'javascript', ext: 'jsx', label: 'JavaScript', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  ts: { kind: 'typescript', ext: 'ts', label: 'TypeScript', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  tsx: { kind: 'typescript', ext: 'tsx', label: 'TypeScript', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  py: { kind: 'python', ext: 'py', label: 'Python', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  swift: { kind: 'swift', ext: 'swift', label: 'Swift', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  sh: { kind: 'shell', ext: 'sh', label: 'Shell', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  zsh: { kind: 'shell', ext: 'zsh', label: 'Shell', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  bash: { kind: 'shell', ext: 'bash', label: 'Shell', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  sql: { kind: 'sql', ext: 'sql', label: 'SQL', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  log: { kind: 'log', ext: 'log', label: 'Log', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  tex: { kind: 'latex', ext: 'tex', label: 'LaTeX', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  bib: { kind: 'bibtex', ext: 'bib', label: 'BibTeX', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  rtf: { kind: 'rtf', ext: 'rtf', label: 'RTF', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  rst: { kind: 'rst', ext: 'rst', label: 'reST', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  plist: { kind: 'plist', ext: 'plist', label: 'Plist', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  ini: { kind: 'config', ext: 'ini', label: 'Config', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  cfg: { kind: 'config', ext: 'cfg', label: 'Config', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  conf: { kind: 'config', ext: 'conf', label: 'Config', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  diff: { kind: 'diff', ext: 'diff', label: 'Diff', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  patch: { kind: 'diff', ext: 'patch', label: 'Diff', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  c: { kind: 'c', ext: 'c', label: 'C', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  h: { kind: 'c', ext: 'h', label: 'C', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  cpp: { kind: 'cpp', ext: 'cpp', label: 'C++', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  cc: { kind: 'cpp', ext: 'cc', label: 'C++', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  hpp: { kind: 'cpp', ext: 'hpp', label: 'C++', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  go: { kind: 'go', ext: 'go', label: 'Go', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  rs: { kind: 'rust', ext: 'rs', label: 'Rust', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  rb: { kind: 'ruby', ext: 'rb', label: 'Ruby', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  java: { kind: 'java', ext: 'java', label: 'Java', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  kt: { kind: 'kotlin', ext: 'kt', label: 'Kotlin', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  m: { kind: 'objc', ext: 'm', label: 'Objective-C', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  mm: { kind: 'objc', ext: 'mm', label: 'Objective-C', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  svg: { kind: 'svg', ext: 'svg', label: 'SVG', mediaType: 'text/plain', contentType: 'text/plain; charset=utf-8', maxBytes: TEXT_MAX_BYTES },
+  png: { kind: 'image', ext: 'png', label: 'Image', mediaType: 'image/png', contentType: 'image/png', maxBytes: IMAGE_MAX_BYTES },
+  jpg: { kind: 'image', ext: 'jpg', label: 'Image', mediaType: 'image/jpeg', contentType: 'image/jpeg', maxBytes: IMAGE_MAX_BYTES },
+  jpeg: { kind: 'image', ext: 'jpeg', label: 'Image', mediaType: 'image/jpeg', contentType: 'image/jpeg', maxBytes: IMAGE_MAX_BYTES },
+  gif: { kind: 'image', ext: 'gif', label: 'Image', mediaType: 'image/gif', contentType: 'image/gif', maxBytes: IMAGE_MAX_BYTES },
+  webp: { kind: 'image', ext: 'webp', label: 'Image', mediaType: 'image/webp', contentType: 'image/webp', maxBytes: IMAGE_MAX_BYTES },
+  heic: { kind: 'image', ext: 'heic', label: 'Image', mediaType: 'image/heic', contentType: 'image/heic', maxBytes: IMAGE_MAX_BYTES },
 };
 
+const BLOCKED_EXTENSIONS = new Set([
+  'action', 'app', 'applescript', 'bat', 'cmd', 'com', 'command', 'cpl',
+  'desktop', 'dmg', 'exe', 'fileloc', 'hta', 'img', 'inetloc', 'iso',
+  'jar', 'jnlp', 'kext', 'lnk', 'mobileconfig', 'mpkg', 'msi', 'pif',
+  'pkg', 'plugin', 'prefpane', 'qlgenerator', 'reg', 'scpt', 'scptd',
+  'scr', 'sparsebundle', 'sparseimage', 'terminal', 'tool', 'url',
+  'vbe', 'vbs', 'webloc', 'workflow', 'xip',
+]);
+
+const BARE_DOC_EXTENSIONS = new Set(['pdf', 'md', 'markdown', 'csv', 'tsv', 'tex', 'bib', 'rtf']);
+const DOMAIN_TLDS = new Set(['ai', 'app', 'cloud', 'co', 'codes', 'com', 'dev', 'edu', 'gov', 'io', 'net', 'org', 'sh', 'so', 'tech', 'xyz']);
+const SHELL_COMMANDS = new Set([
+  'awk', 'bash', 'cat', 'cd', 'chmod', 'chown', 'code', 'cp', 'curl',
+  'diff', 'echo', 'find', 'git', 'grep', 'head', 'less', 'ln', 'ls',
+  'lualatex', 'make', 'mkdir', 'mv', 'nano', 'node', 'npm', 'open',
+  'pandoc', 'pdflatex', 'pip', 'pip3', 'pnpm', 'python', 'python3',
+  'rg', 'rm', 'sed', 'sh', 'swift', 'tail', 'tar', 'touch', 'unzip',
+  'vi', 'vim', 'wget', 'xelatex', 'yarn', 'zip', 'zsh',
+]);
+
 const MAX_PATH_BYTES = 1024;
-const MAX_FILES_PER_MESSAGE = 10;
+const MAX_RAW_PATH_BYTES = 2048;
+const MAX_FILES_PER_MESSAGE = 32;
 const MAX_BLOCK_BYTES = 64_000;
 const ALLOWED_REQUEST_KEYS = new Set([
   'file', 'replace', 'with', 'create', 'ask', 'choose', 'options', 'idea', 'size', 'why', 'withdraw', 'needs',
@@ -53,8 +128,15 @@ export function validateWorkspaceFile(raw) {
   const dot = name.lastIndexOf('.');
   if (dot <= 0 || dot === name.length - 1) return null;
   const ext = name.slice(dot + 1).toLowerCase();
-  const info = WORKSPACE_KINDS[ext];
-  if (!info) return null;
+  if (!/^[a-z0-9]{1,16}$/.test(ext) || BLOCKED_EXTENSIONS.has(ext)) return null;
+  const info = WORKSPACE_KINDS[ext] || {
+    kind: 'other',
+    ext,
+    label: ext.toUpperCase(),
+    mediaType: 'application/octet-stream',
+    contentType: 'application/octet-stream',
+    maxBytes: IMAGE_MAX_BYTES,
+  };
   const slash = normalized.lastIndexOf('/');
   return {
     path: normalized,
@@ -64,10 +146,152 @@ export function validateWorkspaceFile(raw) {
   };
 }
 
+function safePercentDecode(raw) {
+  if (!raw.includes('%')) return raw;
+  const bytes = [];
+  const src = Buffer.from(raw, 'utf8');
+  for (let i = 0; i < src.length; i += 1) {
+    if (src[i] === 0x25) {
+      if (i + 2 >= src.length) return null;
+      const hex = src.subarray(i + 1, i + 3).toString('ascii');
+      if (!/^[0-9a-fA-F]{2}$/.test(hex)) return null;
+      const val = Number.parseInt(hex, 16);
+      if (val < 0x20 || val === 0x7f || val === 0x2f || val === 0x5c) return null;
+      bytes.push(val);
+      i += 2;
+    } else {
+      bytes.push(src[i]);
+    }
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(bytes));
+  } catch {
+    return null;
+  }
+}
+
+function stripLineColumnSuffix(path) {
+  const m = /^(.*?)(?::\d+(?::\d+|-\d+)?)$/.exec(path);
+  return m && m[1] ? m[1] : path;
+}
+
+function homeRelativeSuffix(absPath) {
+  const parts = absPath.slice(1).split('/');
+  if (parts.length < 2) return null;
+  if (parts[0] !== 'Users' && parts[0] !== 'home') return null;
+  if (!parts[1] || parts[1].startsWith('.')) return null;
+  return { suffix: parts.slice(2).join('/'), isLinuxHome: parts[0] === 'home' };
+}
+
+function prepareWorkspaceRoots(roots) {
+  const seen = new Set();
+  const out = [];
+  for (const raw of roots || []) {
+    if (typeof raw !== 'string') continue;
+    let root = raw.trim();
+    while (root.length > 1 && root.endsWith('/')) root = root.slice(0, -1);
+    if (!root.startsWith('/') || root.length <= 1) continue;
+    const segs = root.slice(1).split('/');
+    if (segs.some((s) => !s || s === '.' || s === '..')) continue;
+    if (seen.has(root)) continue;
+    seen.add(root);
+    if (out.some((earlier) => root.startsWith(`${earlier.exact}/`))) continue;
+    const home = homeRelativeSuffix(root);
+    if (home && !home.suffix) continue;
+    out.push({ exact: root, homeSuffix: home ? home.suffix : null, isLinuxHome: home ? home.isLinuxHome : false });
+  }
+  return out;
+}
+
+function normalizeWorkspaceFile(raw, preparedRoots, isServer) {
+  if (typeof raw !== 'string') return null;
+  let working = raw.trim();
+  if (!working || Buffer.byteLength(working, 'utf8') > MAX_RAW_PATH_BYTES) return null;
+  for (const ch of working) {
+    const code = ch.codePointAt(0);
+    if (code < 0x20 || code === 0x7f || ch === '\\') return null;
+  }
+  const schemeIdx = working.indexOf('://');
+  if (schemeIdx >= 0) {
+    const scheme = working.slice(0, schemeIdx).toLowerCase();
+    if (scheme !== 'file') return null;
+    const after = working.slice(schemeIdx + 3);
+    if (after.startsWith('/')) working = after;
+    else if (after.toLowerCase().startsWith('localhost/')) working = after.slice('localhost'.length);
+    else return null;
+  }
+  const hashIdx = working.indexOf('#');
+  if (hashIdx >= 0) {
+    working = working.slice(0, hashIdx);
+    if (!working) return null;
+  }
+  if (working.includes('?')) return null;
+  working = stripLineColumnSuffix(working);
+  const decoded = safePercentDecode(working);
+  if (!decoded) return null;
+  if (decoded.startsWith('/') || decoded.startsWith('~/')) {
+    const body = decoded.startsWith('~/') ? decoded.slice(2) : decoded.slice(1);
+    if (!body || body.split('/').some((s) => !s || s === '.' || s === '..')) return null;
+    let stripped = null;
+    if (decoded.startsWith('~/')) {
+      const suffixes = preparedRoots.map((r) => r.homeSuffix).filter(Boolean).sort((a, b) => b.length - a.length);
+      for (const s of suffixes) {
+        if (body.startsWith(`${s}/`)) { stripped = body.slice(s.length + 1); break; }
+      }
+    } else {
+      for (const r of preparedRoots) {
+        if (decoded.startsWith(`${r.exact}/`)) { stripped = decoded.slice(r.exact.length + 1); break; }
+      }
+      if (stripped == null) {
+        const cand = homeRelativeSuffix(decoded);
+        if (cand && cand.suffix && isServer && cand.isLinuxHome && !preparedRoots.some((r) => r.isLinuxHome)) {
+          const suffixes = preparedRoots.map((r) => r.homeSuffix).filter(Boolean);
+          for (const s of suffixes) {
+            if (cand.suffix.startsWith(`${s}/`)) { stripped = cand.suffix.slice(s.length + 1); break; }
+          }
+        }
+      }
+    }
+    return stripped ? validateWorkspaceFile(stripped) : null;
+  }
+  if (decoded.startsWith('~')) return null;
+  return validateWorkspaceFile(decoded);
+}
+
+function isRasterImageBuffer(buffer) {
+  if (buffer.length >= 8 &&
+      buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47 &&
+      buffer[4] === 0x0d && buffer[5] === 0x0a && buffer[6] === 0x1a && buffer[7] === 0x0a) {
+    return true;
+  }
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return true;
+  }
+  if (buffer.length >= 6 &&
+      buffer[0] === 0x47 && buffer[1] === 0x49 && buffer[2] === 0x46 && buffer[3] === 0x38 &&
+      (buffer[4] === 0x37 || buffer[4] === 0x39) && buffer[5] === 0x61) {
+    return true;
+  }
+  if (buffer.length >= 12 &&
+      buffer[0] === 0x52 && buffer[1] === 0x49 && buffer[2] === 0x46 && buffer[3] === 0x46 &&
+      buffer[8] === 0x57 && buffer[9] === 0x45 && buffer[10] === 0x42 && buffer[11] === 0x50) {
+    return true;
+  }
+  if (buffer.length >= 12 &&
+      buffer[4] === 0x66 && buffer[5] === 0x74 && buffer[6] === 0x79 && buffer[7] === 0x70) {
+    const brand = buffer.subarray(8, 12).toString('ascii').toLowerCase();
+    if (['heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1', 'avif'].includes(brand)) return true;
+  }
+  return false;
+}
+
 export function isValidWorkspaceContent(buffer, ref) {
   if (!Buffer.isBuffer(buffer) || buffer.length === 0 || buffer.length > ref.maxBytes) return false;
   if (ref.kind === 'pdf') {
     return buffer.length >= 5 && buffer.subarray(0, 5).toString('ascii') === '%PDF-';
+  }
+  if (ref.kind === 'image') {
+    return isRasterImageBuffer(buffer);
   }
   return true;
 }
@@ -128,35 +352,259 @@ function stripFencedCodeBlocks(text) {
   return kept.join('\n');
 }
 
-export function extractWorkspaceFiles(reply) {
+function isLikelyInlineCodePath(text) {
+  if (!text || /[\r\n\t]/.test(text)) return false;
+  if (!text.includes(' ')) return true;
+  if (/(&&|\|\||[|;><$=]| -[a-zA-Z0-9-])/.test(text)) return false;
+  const firstWord = text.slice(0, text.indexOf(' ')).toLowerCase();
+  return !SHELL_COMMANDS.has(firstWord);
+}
+
+function scanHubInlineCodeSpans(text) {
+  const runs = [];
+  const byCount = new Map();
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === '`') {
+      let end = i;
+      while (end < text.length && text[end] === '`') end += 1;
+      const count = end - i;
+      const runIdx = runs.length;
+      runs.push({ start: i, end, count });
+      if (!byCount.has(count)) byCount.set(count, []);
+      byCount.get(count).push(runIdx);
+      i = end;
+    } else {
+      i += 1;
+    }
+  }
+  const spans = [];
+  const cursor = new Map();
+  let runIdx = 0;
+  while (runIdx < runs.length) {
+    const open = runs[runIdx];
+    const list = byCount.get(open.count) || [];
+    let pos = cursor.get(open.count) || 0;
+    while (pos < list.length && list[pos] <= runIdx) pos += 1;
+    cursor.set(open.count, pos);
+    if (pos >= list.length) {
+      runIdx += 1;
+      continue;
+    }
+    const closeRunIdx = list[pos];
+    const close = runs[closeRunIdx];
+    spans.push({ start: open.start, end: close.end, inner: text.slice(open.end, close.start).trim() });
+    runIdx = closeRunIdx + 1;
+  }
+  return spans;
+}
+
+function findHubClosingBracket(text, start, allowNewline) {
+  let i = start;
+  let depth = 0;
+  let sawNewline = false;
+  let firstInner = -1;
+  let sawClose = false;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === '\n') {
+      if (!allowNewline || sawNewline || text[i + 1] === '\n') {
+        return { match: -1, retry: sawClose ? firstInner : -1, next: i + 1 };
+      }
+      sawNewline = true;
+      i += 1;
+      continue;
+    }
+    if (ch === '\\') {
+      i = Math.min(text.length, i + 2);
+      continue;
+    }
+    if (ch === '`') {
+      let tickEnd = i;
+      while (tickEnd < text.length && text[tickEnd] === '`') tickEnd += 1;
+      const ticks = tickEnd - i;
+      let scan = tickEnd;
+      let matched = -1;
+      while (scan < text.length && text[scan] !== '\n') {
+        if (text[scan] === '`') {
+          let closeEnd = scan;
+          while (closeEnd < text.length && text[closeEnd] === '`') closeEnd += 1;
+          if (closeEnd - scan === ticks) { matched = closeEnd; break; }
+          scan = closeEnd;
+        } else {
+          scan += 1;
+        }
+      }
+      i = matched >= 0 ? matched : tickEnd;
+      continue;
+    }
+    if (ch === '[') {
+      if (firstInner < 0) firstInner = i;
+      depth += 1;
+    } else if (ch === ']') {
+      sawClose = true;
+      if (depth === 0) return { match: i, retry: -1, next: i + 1 };
+      depth -= 1;
+    }
+    i += 1;
+  }
+  return { match: -1, retry: sawClose ? firstInner : -1, next: text.length };
+}
+
+function findHubClosingLinkParen(text, start) {
+  let i = start;
+  while (i < text.length && (text[i] === ' ' || text[i] === '\t')) i += 1;
+  if (i < text.length && text[i] === '<') {
+    i += 1;
+    while (i < text.length && text[i] !== '>' && text[i] !== '\n') {
+      if (text[i] === '\\') i += 2; else i += 1;
+    }
+    if (i >= text.length || text[i] !== '>') return { match: -1, retry: -1, next: Math.min(text.length, i + 1) };
+    i += 1;
+    while (i < text.length && text[i] !== ')' && text[i] !== '\n') {
+      if (text[i] === '\\') i += 2; else i += 1;
+    }
+    if (i < text.length && text[i] === ')') return { match: i, retry: -1, next: i + 1 };
+    return { match: -1, retry: -1, next: Math.min(text.length, i + 1) };
+  }
+  let depth = 0;
+  let scan = start;
+  let firstInner = -1;
+  let sawClose = false;
+  while (scan < text.length) {
+    const ch = text[scan];
+    if (ch === '\n') return { match: -1, retry: sawClose ? firstInner : -1, next: scan + 1 };
+    if (ch === '\\') { scan = Math.min(text.length, scan + 2); continue; }
+    if (ch === '[' && firstInner < 0) firstInner = scan;
+    if (ch === '(') depth += 1;
+    else if (ch === ')') {
+      sawClose = true;
+      if (depth === 0) return { match: scan, retry: -1, next: scan + 1 };
+      depth -= 1;
+    }
+    scan += 1;
+  }
+  return { match: -1, retry: sawClose ? firstInner : -1, next: text.length };
+}
+
+function hubMarkdownTarget(raw) {
+  let target = raw.trim();
+  if (!target) return null;
+  if (target.startsWith('<') && target.includes('>')) {
+    target = target.slice(1, target.indexOf('>'));
+  } else {
+    const titleMatch = /^(.*?)[ \t]+(?:"[^"]*"|'[^']*')$/.exec(target);
+    if (titleMatch) target = titleMatch[1].trim();
+  }
+  const schemeIdx = target.indexOf('://');
+  if (schemeIdx >= 0 && target.slice(0, schemeIdx).toLowerCase() !== 'file') return null;
+  return target;
+}
+
+export function extractWorkspaceFiles(reply, roots = [], isServer = false, limit = MAX_FILES_PER_MESSAGE) {
   if (typeof reply !== 'string' || !reply) return [];
   const stripped = stripFencedCodeBlocks(reply);
+  const preparedRoots = prepareWorkspaceRoots(roots);
   const candidates = [];
+  const codeSpans = scanHubInlineCodeSpans(stripped);
+  const linkRanges = [];
 
-  const mdLinkRe = /(!)?\[[^\]\n]*\]\(([^)\n]+)\)/g;
-  for (const match of stripped.matchAll(mdLinkRe)) {
-    if (match[1]) continue;
-    let target = match[2].trim();
-    if (target.startsWith('<') && target.includes('>')) {
-      target = target.slice(1, target.indexOf('>'));
-    } else {
-      const ws = target.search(/[ \t]/);
-      if (ws > 0) {
-        const rest = target.slice(ws).trim();
-        if (rest.startsWith('"') || rest.startsWith("'")) target = target.slice(0, ws);
+  let i = 0;
+  let codeCursor = 0;
+  while (i < stripped.length) {
+    while (codeCursor < codeSpans.length && codeSpans[codeCursor].end <= i) codeCursor += 1;
+    if (codeCursor < codeSpans.length && codeSpans[codeCursor].start <= i && i < codeSpans[codeCursor].end) {
+      i = codeSpans[codeCursor].end;
+      continue;
+    }
+    if (stripped[i] !== '[') { i += 1; continue; }
+    const isImage = i > 0 && stripped[i - 1] === '!';
+    const bracket = findHubClosingBracket(stripped, i + 1, true);
+    if (bracket.match < 0) { i = bracket.retry >= 0 ? bracket.retry : bracket.next; continue; }
+    const afterBracket = bracket.match + 1;
+    if (afterBracket >= stripped.length || stripped[afterBracket] !== '(') { i = afterBracket; continue; }
+    const paren = findHubClosingLinkParen(stripped, afterBracket + 1);
+    if (paren.match < 0) { i = paren.retry >= 0 ? paren.retry : paren.next; continue; }
+    const rangeStart = isImage ? i - 1 : i;
+    const rangeEnd = paren.match + 1;
+    linkRanges.push([rangeStart, rangeEnd]);
+    if (!isImage) {
+      const target = hubMarkdownTarget(stripped.slice(afterBracket + 1, paren.match));
+      if (target) {
+        const ref = normalizeWorkspaceFile(target, preparedRoots, isServer);
+        if (ref) candidates.push({ pos: i, ref });
       }
     }
-    if (target.includes('://')) continue;
-    const ref = validateWorkspaceFile(target.replace(/%20/g, ' '));
-    if (ref) candidates.push({ pos: match.index, ref });
+    i = rangeEnd;
   }
 
-  const codeRe = /(`+)([^`\n]+)\1/g;
-  for (const match of stripped.matchAll(codeRe)) {
-    const inner = match[2].trim();
-    if (!inner || /\s/.test(inner)) continue;
-    const ref = validateWorkspaceFile(inner);
-    if (ref) candidates.push({ pos: match.index, ref });
+  let lineStart = 0;
+  while (lineStart < stripped.length) {
+    const nl = stripped.indexOf('\n', lineStart);
+    const lineEnd = nl >= 0 ? nl : stripped.length;
+    let p = lineStart;
+    while (p < lineEnd && stripped[p] === ' ' && p - lineStart < 3) p += 1;
+    if (p < lineEnd && stripped[p] === '[' && !codeSpans.some((s) => s.start <= p && p < s.end)) {
+      const bracket = findHubClosingBracket(stripped, p + 1, false);
+      if (bracket.match >= 0 && bracket.match < lineEnd && stripped[bracket.match + 1] === ':') {
+        const rawDest = stripped.slice(bracket.match + 2, lineEnd).trim();
+        if (rawDest) {
+          linkRanges.push([lineStart, lineEnd]);
+          const target = hubMarkdownTarget(rawDest);
+          if (target) {
+            const ref = normalizeWorkspaceFile(target, preparedRoots, isServer);
+            if (ref) candidates.push({ pos: lineStart, ref });
+          }
+        }
+      }
+    }
+    lineStart = nl >= 0 ? nl + 1 : stripped.length;
+  }
+
+  linkRanges.sort((a, b) => a[0] - b[0]);
+  const occupied = [...linkRanges];
+  for (const span of codeSpans) {
+    if (linkRanges.some(([a, b]) => a <= span.start && span.end <= b)) continue;
+    occupied.push([span.start, span.end]);
+    if (!isLikelyInlineCodePath(span.inner)) continue;
+    const ref = normalizeWorkspaceFile(span.inner, preparedRoots, isServer);
+    if (ref) candidates.push({ pos: span.start, ref });
+  }
+
+  occupied.sort((a, b) => a[0] - b[0]);
+  const gaps = [];
+  let cursor = 0;
+  for (const [a, b] of occupied) {
+    if (cursor < a) gaps.push([cursor, a]);
+    if (b > cursor) cursor = b;
+  }
+  if (cursor < stripped.length) gaps.push([cursor, stripped.length]);
+
+  for (const [start, end] of gaps) {
+    const chunk = stripped.slice(start, end);
+    const tokenRe = /\S+/g;
+    for (const m of chunk.matchAll(tokenRe)) {
+      let token = m[0].replace(/^(?:[([<"'“‘*_]+|~~)+/, '').replace(/[.,;:!?)\]>"'”’*_~]+$/, '');
+      if (!token || !token.includes('.') || token.includes('@')) continue;
+      const lower = token.toLowerCase();
+      if (lower.startsWith('http://') || lower.startsWith('https://') || lower.startsWith('mailto:') || lower.startsWith('www.')) continue;
+      let ref = null;
+      if (lower.startsWith('file://') || token.startsWith('/') || token.startsWith('~/')) {
+        ref = normalizeWorkspaceFile(token, preparedRoots, isServer);
+      } else if (!token.includes('://')) {
+        if (token.includes('/')) {
+          const first = (token.startsWith('./') ? token.slice(2) : token).split('/')[0];
+          const dot = first.lastIndexOf('.');
+          if (dot > 0 && DOMAIN_TLDS.has(first.slice(dot + 1).toLowerCase())) continue;
+          const candidate = normalizeWorkspaceFile(token, preparedRoots, isServer);
+          if (candidate && candidate.kind !== 'other') ref = candidate;
+        } else {
+          const candidate = normalizeWorkspaceFile(token, preparedRoots, isServer);
+          if (candidate && BARE_DOC_EXTENSIONS.has(candidate.ext)) ref = candidate;
+        }
+      }
+      if (ref) candidates.push({ pos: start + m.index, ref });
+    }
   }
 
   candidates.sort((a, b) => a.pos - b.pos);
@@ -166,7 +614,7 @@ export function extractWorkspaceFiles(reply) {
     if (seen.has(c.ref.path)) continue;
     seen.add(c.ref.path);
     refs.push(c.ref);
-    if (refs.length >= MAX_FILES_PER_MESSAGE) break;
+    if (limit != null && refs.length >= limit) break;
   }
   return refs;
 }

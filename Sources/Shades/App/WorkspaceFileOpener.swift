@@ -24,7 +24,10 @@ final class WorkspaceFileOpener: @unchecked Sendable {
               validated.kind == file.ref.kind,
               WorkspaceFile.isValidContent(file.data, for: validated.kind)
         else { return nil }
-        let safeName = WorkspaceFile.safeAttachmentName(validated.name, kind: validated.kind)
+        let candidate = WorkspaceFile.safeAttachmentName(validated.name, kind: validated.kind)
+        let safeName = validated.kind == .other && !FilePreviewFormat.isSafeExternalExtension(validated.fileExtension)
+            ? "\(candidate).txt"
+            : candidate
         return writeSanitized(file.data, safeName: safeName)
     }
 
