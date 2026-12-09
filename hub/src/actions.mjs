@@ -250,15 +250,15 @@ export class StandbyActions {
       for (const file of files) {
         uploaded.push(await this.t3.uploadAttachment(file));
       }
-      const deliveryIntent = model.snap.followUpBehavior === 'queue' ? null : 'steer';
       try {
-        await this.t3.dispatchMessage({ threadId, text: words, attachments: uploaded, deliveryIntent });
-      } catch (error) {
-        if (deliveryIntent === 'steer' && /cannot be steered|starting/i.test(String(error?.message || ''))) {
-          await this.t3.dispatchMessage({ threadId, text: words, attachments: uploaded, deliveryIntent: null });
-        } else {
-          return { status: 409 };
-        }
+        await this.t3.dispatchFollowUp({
+          threadId,
+          text: words,
+          attachments: uploaded,
+          followUpBehavior: model.snap.followUpBehavior,
+        });
+      } catch {
+        return { status: 409 };
       }
       if (parsed.kind === 'reply') {
         this.state.localDismissedReports.add(parsed.reportId);
@@ -327,9 +327,10 @@ export class StandbyActions {
     if (ask.value !== 'accept' && ask.value !== 'decline') return { status: 409 };
 
     const note = formatAskAnswerNote(entry.ask, ask.value === 'accept');
-    await this.t3.dispatchMessage({
+    await this.t3.dispatchFollowUp({
       threadId: entry.threadID,
       text: note,
+      followUpBehavior: model.snap.followUpBehavior,
       createdBy: 'agent',
     });
     this.state.localAnsweredCards.add(entry.id);
@@ -350,9 +351,10 @@ export class StandbyActions {
     const idx = Number.parseInt(String(ask.value), 10);
     if (!Number.isInteger(idx) || idx < 0 || idx >= entry.choice.options.length) return { status: 409 };
     const note = formatChoiceAnswerNote(entry.choice, idx);
-    await this.t3.dispatchMessage({
+    await this.t3.dispatchFollowUp({
       threadId: entry.threadID,
       text: note,
+      followUpBehavior: model.snap.followUpBehavior,
       createdBy: 'agent',
     });
     this.state.localAnsweredCards.add(entry.id);
@@ -367,9 +369,10 @@ export class StandbyActions {
     if (entry.machine !== 'server') return { status: 409 };
 
     const note = formatIdeaAnswerNote(entry.idea, ask.value);
-    await this.t3.dispatchMessage({
+    await this.t3.dispatchFollowUp({
       threadId: entry.threadID,
       text: note,
+      followUpBehavior: model.snap.followUpBehavior,
       createdBy: 'agent',
     });
     this.state.localDismissedIdeas.add(entry.id);

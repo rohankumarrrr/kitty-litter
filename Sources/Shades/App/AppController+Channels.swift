@@ -616,10 +616,12 @@ extension AppController {
             let owner = boardOwners.of(thread)
             if owner == nil { messagesThreads[thread.id] = messagesThreads[thread.id] ?? sentAt }
             let home = corrected.first { KittenBoard.isInFolder(thread.projectPath, of: $0) }
-            let said = thread.status.isActive ? CatWords.passedOnToBusySession : CatWords.passedOnToSession
-            let routeKind: ShadesRoute.Kind = home != nil ? .correction : (thread.status.isActive ? .busySession : .session)
+            let behavior = settings.followUpBehavior
+            let waits = behavior == .queue && thread.status.isActive
+            let said = waits ? CatWords.passedOnToBusySession : CatWords.passedOnToSession
+            let routeKind: ShadesRoute.Kind = home != nil ? .correction : (waits ? .busySession : .session)
             let threadTitle = owner.map { ChannelBook.title(of: thread.title, owner: $0) } ?? thread.title
-            forward(words, to: thread, snapshot: file, correction: home != nil, asked: asked, unheard: { [weak self] why in
+            forward(words, to: thread, snapshot: file, correction: home != nil, behavior: behavior, asked: asked, unheard: { [weak self] why in
                 self?.channels.failed(echoID, because: why)
                 self?.updateShadesRoute(echoID) {
                     $0.kind = .failed

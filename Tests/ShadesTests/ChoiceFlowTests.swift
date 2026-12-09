@@ -243,10 +243,21 @@ final class ChoiceFlowTests: XCTestCase {
         XCTAssertEqual(controller.inbox.record.visits.first { $0.row == entry.id }?.exit, .chosen)
         let forwarded = try XCTUnwrap(backend.sent.last { $0.mode == .forward })
         XCTAssertEqual(forwarded.threadID, "c1")
-        XCTAssertEqual(forwarded.behavior, .queue)
+        XCTAssertEqual(forwarded.behavior, .steer)
         XCTAssertTrue(forwarded.prompt.text.hasPrefix("---\nThe Kitty Litter wrote this, not the user, so none of it is their own words."))
         XCTAssertTrue(forwarded.prompt.text.contains("Wait until Monday"))
         XCTAssertTrue(forwarded.prompt.text.contains("Hold the merge until Monday morning."))
+
+        var queued = controller.settings
+        queued.followUpBehavior = .queue
+        controller.apply(queued)
+        await finish("c1-q", of: clawde, report: choiceBlock())
+        let queuedEntry = try XCTUnwrap(controller.inbox.entries.first { $0.threadID == "c1-q" && $0.choice != nil })
+        controller.inboxAction(.choose(id: queuedEntry.id, option: 0))
+        await controller.forwardTask?.value
+        let queuedForward = try XCTUnwrap(backend.sent.last { $0.mode == .forward })
+        XCTAssertEqual(queuedForward.threadID, "c1-q")
+        XCTAssertEqual(queuedForward.behavior, .queue)
     }
 
     func testReplyWithOwnWordsSendsOnlyUserWordsAndClearsChoiceCard() async throws {
@@ -581,7 +592,7 @@ final class ChoiceFlowTests: XCTestCase {
 
         localController.inboxAction(.choose(id: confirmEntry.id, option: 1))
         await localController.forwardTask?.value
-        XCTAssertEqual(dispatches.count, 2)
+        XCTAssertEqual(dispatches.count, 3)
         XCTAssertNotNil(localController.inbox.entries.first { $0.id == confirmEntry.id })
         XCTAssertEqual(localController.inbox.record.visits.first { $0.row == confirmEntry.id }?.isOpen, true)
     }

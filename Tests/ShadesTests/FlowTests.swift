@@ -747,7 +747,7 @@ final class FlowTests: XCTestCase {
         let warning = BubbleContent.notice(caption: "Clawde has this.", text: sendTheLink, threadID: "thread-2")
 
         backend.replies = [[.failed(message: "Stopped.")]]
-        controller.forward("and that part?", to: session("a", "Build"), snapshot: nil)
+        controller.forward("and that part?", to: session("a", "Build"), snapshot: nil, behavior: .steer)
         await settle()
         controller.bubbleDismissed(byClick: false)
         XCTAssertEqual(stage.bubble, warning, "a follow-up to another session failed")
@@ -840,7 +840,7 @@ final class FlowTests: XCTestCase {
     func testLosingTheConnectionDuringAFollowUpKeepsTheWarning() async {
         backend.replies = [[.text(delta: "Working on it.")]]
         backend.droppedAfterReply = URLError(.networkConnectionLost)
-        controller.forward("Read this x thread", to: session("f", "Work", mode: .fullAccess), snapshot: nil)
+        controller.forward("Read this x thread", to: session("f", "Work", mode: .fullAccess), snapshot: nil, behavior: .steer)
         await settle()
         XCTAssertEqual(stage.bubble, .line(CatWords.problem(URLError(.networkConnectionLost), while: .agents), threadID: nil))
         controller.bubbleDismissed(byClick: false)
@@ -849,10 +849,10 @@ final class FlowTests: XCTestCase {
 
     func testAnEarlierWarningOutlivesASendThatNeverGotThere() async {
         backend.replies = [[.finished(fullText: "Okay.")]]
-        controller.forward("Read this x thread", to: session("f", "Work", mode: .fullAccess), snapshot: nil)
+        controller.forward("Read this x thread", to: session("f", "Work", mode: .fullAccess), snapshot: nil, behavior: .steer)
         await settle()
         backend.forwardError = URLError(.notConnectedToInternet)
-        controller.forward("and that part?", to: session("f", "Work", mode: .fullAccess), snapshot: nil)
+        controller.forward("and that part?", to: session("f", "Work", mode: .fullAccess), snapshot: nil, behavior: .steer)
         await settle()
         controller.bubbleDismissed(byClick: false)
         XCTAssertEqual(stage.bubble, .notice(caption: "Sent that to Work.", text: sendTheLink, threadID: "f"))
@@ -860,7 +860,7 @@ final class FlowTests: XCTestCase {
         backend.forwardError = nil
         backend.replies = [[]]
         backend.droppedAfterReply = URLError(.networkConnectionLost)
-        controller.forward("Read this x thread", to: session("f", "Work", mode: .fullAccess), snapshot: nil)
+        controller.forward("Read this x thread", to: session("f", "Work", mode: .fullAccess), snapshot: nil, behavior: .steer)
         await settle()
         XCTAssertEqual(controller.notices.filter { $0.text == sendTheLink }.count, 1, "only its own warning goes")
     }
@@ -868,7 +868,7 @@ final class FlowTests: XCTestCase {
     func testAFollowUpThatFailsBeforeAnythingComesBackTakesTheWarningBack() async {
         backend.replies = [[]]
         backend.droppedAfterReply = URLError(.networkConnectionLost)
-        controller.forward("Read this x thread", to: session("f", "Work", mode: .fullAccess), snapshot: nil)
+        controller.forward("Read this x thread", to: session("f", "Work", mode: .fullAccess), snapshot: nil, behavior: .steer)
         await settle()
         XCTAssertEqual(stage.bubble, .line(CatWords.problem(URLError(.networkConnectionLost), while: .agents), threadID: nil))
         controller.bubbleDismissed(byClick: false)
@@ -1001,7 +1001,7 @@ final class FlowTests: XCTestCase {
         let old = work("k", title: "Clawde: Fix login", run: "run-1", status: .failed)
         backend.replies = [[.text(delta: "Looking at it.")]]
         backend.whileReadingAReport = { [unowned self] in
-            self.controller.forward("Is this tweet right?", to: old, snapshot: nil)
+            self.controller.forward("Is this tweet right?", to: old, snapshot: nil, behavior: .steer)
             await self.controller.forwardTask?.value
         }
         controller.threadsChanged([work("k", title: "Clawde: Fix login", run: "run-1", status: .running)])
@@ -1016,7 +1016,7 @@ final class FlowTests: XCTestCase {
         controller.threadsChanged([done])
         backend.replies = [[.text(delta: "Looking.")]]
         backend.droppedAfterReply = URLError(.networkConnectionLost)
-        controller.forward("Is this tweet right?", to: done, snapshot: nil)
+        controller.forward("Is this tweet right?", to: done, snapshot: nil, behavior: .steer)
         await controller.forwardTask?.value
         controller.threadsChanged([done.with(status: .running)])
         controller.threadsChanged([done.with(status: .failed).with(run: "run-2")])
@@ -1024,7 +1024,7 @@ final class FlowTests: XCTestCase {
 
         backend.droppedAfterReply = nil
         backend.replies = [[.failed(message: "It ran into a problem.")]]
-        controller.forward("Read this x thread", to: done, snapshot: nil)
+        controller.forward("Read this x thread", to: done, snapshot: nil, behavior: .steer)
         await controller.forwardTask?.value
         XCTAssertEqual(controller.notices.filter { $0.text == sendTheLink }.count, 1, "its own turn took back only its own")
     }
@@ -1377,8 +1377,10 @@ final class FlowTests: XCTestCase {
         await drop("this one too")
         await controller.forwardTask?.value
         let dropped = try XCTUnwrap(backend.sent.last { $0.mode == .forward })
+        XCTAssertEqual(dropped.behavior, .steer)
         XCTAssertTrue(dropped.prompt.text.contains("Week 1: Describing data"))
-        XCTAssertTrue(stage.bubbles.contains(.line(CatWords.sentToBusy(running), threadID: "w")))
+        XCTAssertTrue(stage.bubbles.contains(.line(CatWords.sentTo(running), threadID: "w")))
+        XCTAssertFalse(stage.bubbles.contains(.line(CatWords.sentToBusy(running), threadID: "w")))
     }
 
 
@@ -2582,14 +2584,14 @@ final class FlowTests: XCTestCase {
         backend.replies = [[]]
         backend.held = Task { for await _ in gate.stream { break } }
         backend.droppedAfterReply = URLError(.networkConnectionLost)
-        controller.forward("it was 30 people", to: work, snapshot: nil, correction: true)
+        controller.forward("it was 30 people", to: work, snapshot: nil, correction: true, behavior: .steer)
         let first = controller.forwardTask
         for _ in 0..<500 where backend.sent.count < 1 { await Task.yield() }
         for _ in 0..<20 { await Task.yield() }
         backend.held = nil
         backend.droppedAfterReply = nil
         backend.replies = [[.finished(fullText: "Fixed.")]]
-        controller.forward(wrong, to: work, snapshot: nil, correction: true)
+        controller.forward(wrong, to: work, snapshot: nil, correction: true, behavior: .steer)
         await controller.forwardTask?.value
         gate.continuation.finish()
         await first?.value
@@ -2623,14 +2625,14 @@ final class FlowTests: XCTestCase {
         backend.replies = [[]]
         backend.held = Task { for await _ in gate.stream { break } }
         backend.droppedAfterReply = URLError(.networkConnectionLost)
-        controller.forward("it was 30 people", to: running, snapshot: nil, correction: true)
+        controller.forward("it was 30 people", to: running, snapshot: nil, correction: true, behavior: .steer)
         let first = controller.forwardTask
         for _ in 0..<500 where backend.sent.count < 1 { await Task.yield() }
         for _ in 0..<20 { await Task.yield() }
         backend.held = nil
         backend.droppedAfterReply = nil
         backend.replies = [[.text(delta: "On it.")]]
-        controller.forward(wrong, to: running, snapshot: nil, correction: true)
+        controller.forward(wrong, to: running, snapshot: nil, correction: true, behavior: .steer)
         await controller.forwardTask?.value
         gate.continuation.finish()
         await first?.value
@@ -4855,14 +4857,26 @@ final class FlowTests: XCTestCase {
         XCTAssertEqual(behavior, .steer)
     }
 
-    func testWordsTheRouterPassesToABusySessionStillWaitTheirTurn() async throws {
+    func testWordsTheRouterPassesToABusySessionSteerByDefaultAndQueueWhenSettingsSayQueue() async throws {
         let busy = AgentThread(id: "f", title: "Work", projectTitle: nil, status: .running, model: "m", updatedAt: clock, runtimeMode: .auto, lastRunID: "run-1")
         controller.threadsChanged([busy])
-        backend.replies = [[.finished(fullText: "SEND TO: 1")], [.text(delta: "Queued.")]]
+        backend.replies = [[.finished(fullText: "SEND TO: 1")], [.text(delta: "Steered.")]]
         await ask("and that part?")
-        let sent = try XCTUnwrap(backend.sent.last { $0.mode == .forward })
-        XCTAssertEqual(sent.threadID, "f")
-        XCTAssertEqual(sent.behavior, .queue)
+        let steered = try XCTUnwrap(backend.sent.last { $0.mode == .forward })
+        XCTAssertEqual(steered.threadID, "f")
+        XCTAssertEqual(steered.behavior, .steer)
+        XCTAssertTrue(stage.bubbles.contains(.line(CatWords.sentTo(busy), threadID: "f")))
+        XCTAssertFalse(stage.bubbles.contains(.line(CatWords.sentToBusy(busy), threadID: "f")))
+
+        var queuedSettings = controller.settings
+        queuedSettings.followUpBehavior = .queue
+        controller.apply(queuedSettings)
+        stage.bubbles.removeAll()
+        backend.replies = [[.finished(fullText: "SEND TO: 1")], [.text(delta: "Queued.")]]
+        await ask("and the next part?")
+        let queued = try XCTUnwrap(backend.sent.last { $0.mode == .forward })
+        XCTAssertEqual(queued.threadID, "f")
+        XCTAssertEqual(queued.behavior, .queue)
         XCTAssertTrue(stage.bubbles.contains(.line(CatWords.sentToBusy(busy), threadID: "f")), "and the cat says it gets them once it's done")
     }
 
@@ -5013,15 +5027,26 @@ final class FlowTests: XCTestCase {
         XCTAssertEqual(Set(loose.map { shownBook?.started[$0.threadID] }), ["thread-2"], "and so do your words and the cat's line")
     }
 
-    func testAQuestionMessagesPassesToABusySessionSaysItWaitsItsTurn() async {
+    func testAQuestionMessagesPassesToABusySessionSteersByDefaultAndQueuesWhenSettingsSayQueue() async {
         kittens = [steve]
         controller.threadsChanged([AgentThread(id: "s", title: "Tidy the site", projectTitle: "Steve", status: .running, model: "m", updatedAt: clock, runtimeMode: .auto, projectPath: "/k/steve")])
         backend.replies = [[.finished(fullText: "SEND TO: 1")]]
         controller.channelsPressed()
         await messages("And the footer too", to: .router)
         XCTAssertEqual(backend.sent.last?.threadID, "s")
+        XCTAssertEqual(backend.sent.last?.behavior, .steer)
+        XCTAssertEqual(shadesSaid.last, CatWords.passedOnToSession)
+        XCTAssertEqual(controller.inbox.shadesRoutes.last?.kind, .session)
+
+        var queuedSettings = controller.settings
+        queuedSettings.followUpBehavior = .queue
+        controller.apply(queuedSettings)
+        backend.replies = [[.finished(fullText: "SEND TO: 1")]]
+        await messages("And the header too", to: .router)
+        XCTAssertEqual(backend.sent.last?.threadID, "s")
         XCTAssertEqual(backend.sent.last?.behavior, .queue)
         XCTAssertEqual(shadesSaid.last, CatWords.passedOnToBusySession, "it says the session gets it once it's done")
+        XCTAssertEqual(controller.inbox.shadesRoutes.last?.kind, .busySession)
     }
 
     func testTheHandOffFlagGoesTheWayAHandOffDoesSoAPictureStaysInFullAccess() async throws {
@@ -6627,7 +6652,7 @@ extension FlowTests {
         controller.threadsChanged([done])
         backend.holdTurn = "and that part?"
         backend.replies = [[.text(delta: "Working."), .failed(message: "It ran into a problem.")]]
-        controller.forward("and that part?", to: done, snapshot: nil)
+        controller.forward("and that part?", to: done, snapshot: nil, behavior: .steer)
         for _ in 0..<20 { await Task.yield() }
         let earlier = controller.forwardTask
         // Outside the repo: T3's list names the run a thread last finished, so it still says run-1 while run-2 runs.
@@ -6636,7 +6661,7 @@ extension FlowTests {
 
         backend.holdTurn = nil
         backend.replies = [[.text(delta: "Looking.")]]
-        controller.forward("Is this tweet right?", to: running, snapshot: nil)
+        controller.forward("Is this tweet right?", to: running, snapshot: nil, behavior: .steer)
         await controller.forwardTask?.value
         backend.releaseHeld()
         await earlier?.value
@@ -6648,7 +6673,7 @@ extension FlowTests {
         let starting = AgentThread(id: "n", title: "Read the thread", projectTitle: nil, status: .running, model: "m", updatedAt: clock)
         controller.threadsChanged([starting])
         backend.replies = [[.text(delta: "Queued.")]]
-        controller.forward("Is this tweet right?", to: starting, snapshot: nil)
+        controller.forward("Is this tweet right?", to: starting, snapshot: nil, behavior: .queue)
         await controller.forwardTask?.value
         controller.threadsChanged([starting.with(status: .failed).with(run: "run-1")])
         XCTAssertTrue(controller.notices.contains { $0.text == sendTheLink && $0.threadID == "n" })
@@ -6673,7 +6698,7 @@ extension FlowTests {
 
         backend.holdTurn = nil
         backend.replies = [[.text(delta: "Looking.")]]
-        controller.forward("Is this tweet right?", to: running, snapshot: nil)
+        controller.forward("Is this tweet right?", to: running, snapshot: nil, behavior: .steer)
         await controller.forwardTask?.value
         backend.releaseHeld()
         await first?.value

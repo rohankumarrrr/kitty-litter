@@ -94,7 +94,7 @@ extension AppController {
         let writeAt = now()
         do {
             inbox.appWillWrite(to: entry.threadID, at: writeAt)
-            for try await _ in backend.forward(threadID: entry.threadID, text: Prompts.choiceAnswered(choice, option: index), attachments: [], behavior: .queue) {
+            for try await _ in backend.forward(threadID: entry.threadID, text: Prompts.choiceAnswered(choice, option: index), attachments: [], behavior: settings.followUpBehavior) {
                 finishAccepted()
             }
             finishAccepted()
@@ -115,7 +115,7 @@ extension AppController {
                 let writeAt = now()
                 inbox.appWillWrite(to: entry.threadID, at: writeAt)
                 do {
-                    for try await _ in backend.forward(threadID: entry.threadID, text: Prompts.ideaAnswered(entry.idea, .no), attachments: [], behavior: .queue) {}
+                    for try await _ in backend.forward(threadID: entry.threadID, text: Prompts.ideaAnswered(entry.idea, .no), attachments: [], behavior: settings.followUpBehavior) {}
                 } catch {
                     inbox.appDidntWrite(to: entry.threadID, at: writeAt)
                 }
@@ -141,7 +141,7 @@ extension AppController {
         let writeAt = now()
         do {
             inbox.appWillWrite(to: entry.threadID, at: writeAt)
-            for try await _ in backend.forward(threadID: entry.threadID, text: Prompts.ideaAnswered(entry.idea, outcome), attachments: [], behavior: .queue) {
+            for try await _ in backend.forward(threadID: entry.threadID, text: Prompts.ideaAnswered(entry.idea, outcome), attachments: [], behavior: settings.followUpBehavior) {
                 finishAccepted()
             }
             finishAccepted()
@@ -163,7 +163,7 @@ extension AppController {
     private func tell(_ threadID: String, _ ask: AskRequest, _ outcome: Prompts.AskOutcome) async {
         do {
             inbox.appWillWrite(to: threadID, at: now())
-            for try await _ in backend.forward(threadID: threadID, text: Prompts.askAnswered(ask, outcome), attachments: [], behavior: .queue) {}
+            for try await _ in backend.forward(threadID: threadID, text: Prompts.askAnswered(ask, outcome), attachments: [], behavior: settings.followUpBehavior) {}
         } catch {
             say(CatWords.problem(error, while: .agents))
         }

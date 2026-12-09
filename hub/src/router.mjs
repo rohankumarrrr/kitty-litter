@@ -595,14 +595,17 @@ export class ServerRouter {
         }
         const screenNote = fileLeftOut ? ' Their screen was left out on purpose.' : '';
         const forwardedText = `${words}\n\n---\nPassed on from the user's desktop cat, because it carries on from your work here. Reply here as usual, and the cat will let them know.${screenNote}`;
-        await this.t3.dispatchMessage({
+        const followUpBehavior = this.state.snapshot.followUpBehavior;
+        const waits = followUpBehavior === 'queue' && targetSession.isActive;
+        await this.t3.dispatchFollowUp({
           threadId: targetSession.id,
           text: forwardedText,
           attachments: uploaded,
+          followUpBehavior,
         });
         this.t3.archiveThread(talkThreadId).catch(() => {});
         return finishRoute({
-          kind: targetSession.isActive ? 'busySession' : 'session',
+          kind: waits ? 'busySession' : 'session',
           kittenID: targetSession.kittenID || null,
           kittenName: targetSession.kittenName || null,
           threadID: targetSession.id,

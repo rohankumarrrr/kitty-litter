@@ -863,7 +863,9 @@ export class T3Client extends EventEmitter {
             const cause = Array.isArray(exit?.cause) ? exit.cause : [];
             const msg = cause.map((c) => c?.error?.detail || c?.error?.message || c?.error?._tag || c?.defect).find(Boolean)
               || 'T3 Code turned that down.';
-            call.reject(new Error(msg));
+            const err = new Error(msg);
+            err.rejected = true;
+            call.reject(err);
           }
           continue;
         }
@@ -1136,6 +1138,18 @@ export class T3Client extends EventEmitter {
     if (modelChoice) payload.modelSelection = buildModelSelection(modelChoice, this.serverVersion);
     if (manualContinuationOfRunId) payload.manualContinuationOfRunId = manualContinuationOfRunId;
     return this.call('orchestration.dispatchCommand', payload);
+  }
+
+  async dispatchFollowUp({ threadId, text, attachments = [], followUpBehavior = 'steer', createdBy = 'user' }) {
+    const deliveryIntent = followUpBehavior === 'queue' ? null : 'steer';
+    try {
+      return await this.dispatchMessage({ threadId, text, attachments, deliveryIntent, createdBy });
+    } catch (error) {
+      if (deliveryIntent === 'steer' && (error?.rejected || /cannot be steered|starting/i.test(String(error?.message || '')))) {
+        return this.dispatchMessage({ threadId, text, attachments, deliveryIntent: null, createdBy });
+      }
+      throw error;
+    }
   }
 
   async interruptRun({ threadId, runId }) {

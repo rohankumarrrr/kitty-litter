@@ -167,7 +167,7 @@ final class AskFlowTests: XCTestCase {
         await settle()
         let note = try XCTUnwrap(told.last)
         XCTAssertEqual(note.threadID, "w")
-        XCTAssertEqual(note.behavior, .queue)
+        XCTAssertEqual(note.behavior, .steer)
         XCTAssertTrue(note.prompt.text.contains("pressed Allow on your ask: \"Merge pull request #12 in kitty-litter.\""), note.prompt.text)
         XCTAssertNil(Prompts.ownWords(in: note.prompt.text), "nothing The Kitty Litter sends can pass for your words")
         XCTAssertFalse(controller.inbox.entries.contains { $0.id == entry.id })
@@ -175,10 +175,14 @@ final class AskFlowTests: XCTestCase {
 
     func testDenyOnAWrittenAskTellsTheKittenNo() async throws {
         sorted = "NOTE: The fix is ready."
+        var queued = controller.settings
+        queued.followUpBehavior = .queue
+        controller.apply(queued)
         await finishClawde(block(["ask": "Delete the old branch."]))
         let entry = try XCTUnwrap(controller.inbox.entries.first { $0.ask != nil })
         controller.inboxAction(.deny(id: entry.id))
         await settle()
+        XCTAssertEqual(told.last?.behavior, .queue)
         XCTAssertTrue(told.last?.prompt.text.contains("pressed Deny on your ask: \"Delete the old branch.\", so don't do it.") == true)
         XCTAssertEqual(told.count, 1)
     }

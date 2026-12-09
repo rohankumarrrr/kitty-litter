@@ -353,7 +353,7 @@ final class CarryOnTests: XCTestCase {
             let before = backend.sent.count
             let open = thread("open", run: 1, .completed, on: model, mode: mode)
             controller.threadsChanged([open])
-            controller.forward("and this?", to: open, snapshot: ScreenSnapshot(appName: "Safari", pageText: "Page-5ad1"))
+            controller.forward("and this?", to: open, snapshot: ScreenSnapshot(appName: "Safari", pageText: "Page-5ad1"), behavior: .steer)
             await until { self.backend.sent.count > before }
             XCTAssertEqual(backend.sent.last?.prompt.text.contains("Page-5ad1"), gets, "\(model.provider) in \(mode.rawValue)")
         }

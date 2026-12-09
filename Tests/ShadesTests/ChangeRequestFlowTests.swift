@@ -132,17 +132,21 @@ final class ChangeRequestFlowTests: XCTestCase {
         let told = try XCTUnwrap(backend.sent.last)
         XCTAssertEqual(told.mode, .forward)
         XCTAssertEqual(told.threadID, "w")
-        XCTAssertEqual(told.behavior, .queue)
+        XCTAssertEqual(told.behavior, .steer)
         XCTAssertTrue(told.prompt.text.contains("pressed Allow"))
         XCTAssertNil(Prompts.ownWords(in: told.prompt.text), "nothing The Kitty Litter sends can pass for your words")
     }
 
     func testDenyChangesNothingAndTellsTheKittenNo() async throws {
+        var queued = controller.settings
+        queued.followUpBehavior = .queue
+        controller.apply(queued)
         let entry = try await finishClawde(reply(asking: commaFix))
         controller.inboxAction(.deny(id: entry.id))
         await settle()
         XCTAssertEqual(contents, original)
         XCTAssertFalse(controller.inbox.entries.contains { $0.id == entry.id })
+        XCTAssertEqual(backend.sent.last?.behavior, .queue)
         let told = try XCTUnwrap(backend.sent.last)
         XCTAssertEqual(told.threadID, "w")
         XCTAssertTrue(told.prompt.text.contains("pressed Deny"))
