@@ -530,10 +530,6 @@ final class ChannelLoadingAndActivityRowTests: XCTestCase {
         XCTAssertNotNil(row1.overflowButton)
         XCTAssertEqual(row1.auditActionButtons(), [])
         XCTAssertTrue(row1.wantsLayer)
-        for button in row1.buttons {
-            XCTAssertTrue(button.hasValidFaceFrame)
-            XCTAssertTrue(button.hasValidSurfaceFrame)
-        }
 
         let book2 = ChannelBook.build(
             kittens: [alpha],
@@ -573,7 +569,7 @@ final class ChannelLoadingAndActivityRowTests: XCTestCase {
         XCTAssertEqual(row3.auditActionButtons(), [])
     }
 
-    func testActivityDiagnosticsDetectsRepairsAndReportsPrivacySafeHealthAdvice() throws {
+    func testActivityDiagnosticsReportsAButtonOutOfPlaceWithoutHidingItAndOnlyAsPrivacySafeAdvice() throws {
         ActivityDiagnostics.reset()
         let row = ActivityBoardRow(
             id: "diag-1",
@@ -598,9 +594,9 @@ final class ChannelLoadingAndActivityRowTests: XCTestCase {
         XCTAssertTrue(summary.kinds.contains(ActivityBoardRow.LayoutAnomaly.hiddenButton.rawValue))
         XCTAssertTrue(summary.kinds.contains(ActivityBoardRow.LayoutAnomaly.detachedButton.rawValue))
 
-        XCTAssertFalse(row.buttons[0].isHidden, "self-heal unhides button")
-        XCTAssertTrue(row.buttons[1].superview === row, "self-heal re-attaches detached button")
-        XCTAssertEqual(row.auditActionButtons(), [], "row is clean after self-heal")
+        XCTAssertTrue(row.buttons[0].isHidden, "the diagnostic never puts a button back, so a bug stays in sight")
+        XCTAssertNil(row.buttons[1].superview)
+        XCTAssertEqual(Set(row.auditActionButtons()), [.hiddenButton, .detachedButton])
 
         var facts = HealthFacts()
         facts.activityLayoutAnomalies = summary

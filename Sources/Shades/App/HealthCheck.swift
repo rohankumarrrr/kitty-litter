@@ -285,7 +285,7 @@ enum HealthCheck {
         return HealthFinding(
             check: activityLayout,
             ok: false,
-            problem: "Activity spotted a row button layout anomaly \(times) (\(kinds)) and repaired it.",
+            problem: "Activity laid out a row's buttons wrong \(times) (\(kinds)).",
             fix: "Inspect Shades logs with scripts/triage.sh logs --process Shades.",
             advice: true
         )

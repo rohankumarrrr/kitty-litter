@@ -1097,14 +1097,7 @@ final class ChannelsView: QuietView {
     }
 
     private func animateSidebarChange(_ work: () -> Void) {
-        let shouldAnimate = window?.isVisible == true
-        if shouldAnimate {
-            Motion.layout(.sidebar) {
-                work()
-                self.arrange()
-                self.needsDisplay = true
-            }
-        } else {
+        Motion.layout(.sidebar, in: self) {
             work()
             arrange()
             needsDisplay = true

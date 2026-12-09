@@ -296,28 +296,12 @@ final class QuietButton: NSView, FocusUpdating {
 
     override var isFlipped: Bool { true }
 
+    var naturalSize: NSSize { NSSize(width: naturalWidth, height: size.height) }
+
     func sizeToFit() {
-        setFrameSize(NSSize(width: naturalWidth, height: size.height))
+        setFrameSize(naturalSize)
         face.frame = bounds
         updateSurface(animated: false)
-    }
-
-    var hasValidFaceFrame: Bool {
-        face.superview === self && face.frame.width > 0 && face.frame.height > 0
-    }
-
-    var hasValidSurfaceFrame: Bool {
-        surface.superlayer != nil && surface.frame.width > 0 && surface.frame.height > 0
-    }
-
-    func repairVisuals() {
-        if face.superview !== self { addSubview(face) }
-        if surface.superlayer == nil { layer?.insertSublayer(surface, at: 0) }
-        if bounds.width <= 0 || bounds.height <= 0 { sizeToFit() }
-        face.frame = bounds
-        updateSurface(animated: false)
-        updateFocus(animated: false)
-        needsDisplay = true
     }
 
     func retitle(_ word: String) {

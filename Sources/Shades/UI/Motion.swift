@@ -99,16 +99,23 @@ enum Motion {
         }, completionHandler: { MainActor.assumeIsolated(done) })
     }
 
-    static func layout(_ time: Time, _ work: () -> Void, then done: @escaping () -> Void = {}) {
-        guard !isReduced, !isThere(time) else {
+    static func layout(_ time: Time, in root: NSView, _ work: () -> Void, then done: @escaping () -> Void = {}) {
+        guard !isReduced, !isThere(time), root.window?.isVisible == true else {
             work()
             return done()
         }
+        let showing = root.subviews.filter { !$0.isHidden }.map { (view: $0, from: $0.frame) }
+        work()
+        let moves = showing.filter { $0.view.superview === root && !$0.view.isHidden && $0.view.frame != $0.from }
+        guard !moves.isEmpty else { return done() }
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = time.seconds
             context.timingFunction = time.curve
-            context.allowsImplicitAnimation = true
-            work()
+            for move in moves {
+                let to = move.view.frame
+                move.view.frame = move.from
+                move.view.animator().frame = to
+            }
         }, completionHandler: { MainActor.assumeIsolated(done) })
     }
 
