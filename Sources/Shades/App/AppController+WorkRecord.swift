@@ -1,8 +1,11 @@
 import Foundation
+import os
 import ShadesCore
 
 extension AppController {
     private static let launcherLookupsAtOnce = 8
+    private static let slowRecord: Duration = .milliseconds(250)
+    private static let loadingLogger = Logger(subsystem: "dev.shades.app", category: "loading")
 
     func invalidateWorkRecordSchedules() {
         cachedWorkRecordSchedules = nil
@@ -39,10 +42,14 @@ extension AppController {
     }
 
     func workRecord(of threads: [AgentThread]) async -> WorkRecord {
+        let started = ContinuousClock.now
         let backend = backend
         async let schedules = workRecordSchedules(for: threads)
         let backlogs = readPriorities(loadKittens().filter { !$0.planned }).backlogs
+        let backlogsRead = ContinuousClock.now
         var record = WorkRecord(backlogs: backlogs, schedules: await schedules)
+        let schedulesIn = ContinuousClock.now
+        var lookups = 0
         let byID = Dictionary(threads.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var frontier = threads.filter { !$0.isLiveTest && record.keepsGoing($0) && $0.startedByAgent }
         var seen: Set<String> = []
@@ -61,6 +68,7 @@ extension AppController {
                 }
             }
             if !toFetch.isEmpty {
+                lookups += toFetch.count
                 let fetched = await resolveLaunchers(of: toFetch, backend: backend)
                 for (id, launcher) in fetched {
                     launchers[id] = launcher
@@ -71,6 +79,16 @@ extension AppController {
                 }
             }
             frontier = nextWave
+        }
+        let total = ContinuousClock.now - started
+        if total >= Self.slowRecord {
+            let backlogsMs = Int((backlogsRead - started) / .milliseconds(1))
+            let schedulesMs = Int((schedulesIn - backlogsRead) / .milliseconds(1))
+            let launchersMs = Int((ContinuousClock.now - schedulesIn) / .milliseconds(1))
+            let totalMs = Int(total / .milliseconds(1))
+            Self.loadingLogger.info(
+                "slow work record: total=\(totalMs, privacy: .public)ms backlogs=\(backlogsMs, privacy: .public)ms schedules=\(schedulesMs, privacy: .public)ms launchers=\(launchersMs, privacy: .public)ms lookups=\(lookups, privacy: .public)"
+            )
         }
         return record
     }
