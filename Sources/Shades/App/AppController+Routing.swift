@@ -581,10 +581,18 @@ extension AppController {
         let kittens = allKittens.filter { !Self.areClear(origins, of: [$0]) }
         guard !origins.contains(where: { inRouterFolder($0.projectPath) }) else { return .leftAlone }
         if kittens.contains(where: \.waitsForClaude) { return .waits }
+        if kittens.isEmpty, thread.isClaude, await mayBeScheduled(thread) { return .waits }
         if traced == nil, allKittens.contains(where: \.waitsForClaude) {
             return .waits
         }
         return .leaves(kittens)
+    }
+
+    private func mayBeScheduled(_ thread: AgentThread) async -> Bool {
+        if scheduledThreadIDs.contains(thread.id) { return true }
+        guard let tasks = await backend.scheduledTasks() else { return true }
+        if thread.machine == .server, !backend.hasServerScheduledTasks { return true }
+        return tasks.contains { $0.threadID == thread.id }
     }
 
     private nonisolated static func traceIsClear(from threadID: String, of screenless: [Kitten], backend: AgentBackend) async -> Bool {

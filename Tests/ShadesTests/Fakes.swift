@@ -203,6 +203,8 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
     var projects: [String: String] = [:]
     var repositories: [String: String] = [:]
     var scheduled: [ScheduledTask]?
+    var serverSchedulesArrived = true
+    var hasServerScheduledTasks: Bool { serverSchedulesArrived }
     var usage: ClaudeUsage?
     private var _settled: [String] = []
     private var _archived: [String] = []
