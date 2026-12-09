@@ -22,6 +22,7 @@ final class CarryOnTests: XCTestCase {
         kittens = [builder, rules]
         backend = FakeBackend()
         backend.projects = ["/k/builder": "project-builder"]
+        backend.scheduled = []
         stage = FakeStage(log: Log())
         controller = launch()
     }
@@ -986,6 +987,36 @@ final class CarryOnTests: XCTestCase {
         await until { self.backend.carriedOn.contains { $0.threadID == "routine" } }
         XCTAssertEqual(backend.carriedOn.filter { $0.threadID == "routine" }, [.init(threadID: "routine", run: "routine-run-2", model: nil)])
         XCTAssertNil(backend.switched["routine"])
+    }
+
+    func testARoutineNoKittenOwnsWaitsWhateverTheAppLastHeardOfItsSchedule() async {
+        let routineTask = ScheduledTask(title: "Routine", projectID: "p", runsAtSetTime: false, threadID: "routine")
+        let cases: [(name: String, scheduled: [ScheduledTask]?, serverListIn: Bool, machine: Machine)] = [
+            ("T3 hasn't given the schedule list", nil, true, .mac),
+            ("resumed since the app last looked", [routineTask], true, .mac),
+            ("paused", [ScheduledTask(title: "Routine", projectID: "p", enabled: false, runsAtSetTime: false, threadID: "routine")], true, .mac),
+            ("the server's list hasn't arrived", [], false, .server),
+        ]
+        for (name, scheduled, serverListIn, machine) in cases {
+            backend = FakeBackend()
+            savedLimit = ClaudeUsageLimit()
+            controller = launch()
+            backend.scheduled = scheduled
+            backend.serverSchedulesArrived = serverListIn
+            let stopped = thread("routine", run: 1, .failed, on: .frontier, stopped: true, in: "/home/someone/routines", machine: machine)
+            controller.threadsChanged([stopped])
+            let waits = await controller.carriesOn(after: stopped)
+            XCTAssertTrue(waits, name)
+            XCTAssertTrue(backend.carriedOn.isEmpty, name)
+            XCTAssertEqual(savedLimit.waiting["routine"], "routine-run-1", name)
+        }
+    }
+
+    func testWorkNoKittenOwnsAndNoScheduleNamesStillCarriesOn() async {
+        backend.scheduled = [ScheduledTask(title: "Other", projectID: "p", runsAtSetTime: false, threadID: "other")]
+        let carriedOn = await stop("yours", in: "/home/someone/routines")
+        XCTAssertTrue(carriedOn)
+        XCTAssertEqual(backend.carriedOn.map(\.model), [.fallback])
     }
 
     func testARoutineThatCantBeTracedToAKittenWaitsForClaudeEvenWithNoScreenlessKitten() async {
