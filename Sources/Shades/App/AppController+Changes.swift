@@ -213,7 +213,7 @@ extension AppController {
             for thread in [entry.threadID] + change.alsoAskedIn {
                 do {
                     inbox.appWillWrite(to: thread, at: now())
-                    for try await _ in backend.forward(threadID: thread, text: text, attachments: [], behavior: .queue) {}
+                    for try await _ in backend.forward(threadID: thread, text: text, attachments: [], behavior: settings.followUpBehavior) {}
                 } catch {
                     say(CatWords.problem(error, while: .agents))
                 }

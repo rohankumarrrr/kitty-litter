@@ -121,6 +121,7 @@ final class IdeaFlowTests: XCTestCase {
         await controller.forwardTask?.value
         XCTAssertTrue(controller.inbox.ideas.isEmpty)
         let doMsg = try XCTUnwrap(backend.sent.last { $0.mode == .forward })
+        XCTAssertEqual(doMsg.behavior, .steer)
         XCTAssertTrue(doMsg.prompt.text.hasPrefix("---\nThe Kitty Litter wrote this, not the user, so none of it is their own words."))
         XCTAssertTrue(doMsg.prompt.text.contains("Do it"))
         XCTAssertTrue(doMsg.prompt.text.contains("Cache kitten icons across refreshes"))
@@ -134,6 +135,7 @@ final class IdeaFlowTests: XCTestCase {
         await controller.forwardTask?.value
         XCTAssertTrue(controller.inbox.ideas.isEmpty)
         let laterMsg = try XCTUnwrap(backend.sent.last { $0.mode == .forward })
+        XCTAssertEqual(laterMsg.behavior, .steer)
         XCTAssertTrue(laterMsg.prompt.text.hasPrefix("---\nThe Kitty Litter wrote this, not the user, so none of it is their own words."))
         XCTAssertTrue(laterMsg.prompt.text.contains("backlog.md"))
 
@@ -143,10 +145,14 @@ final class IdeaFlowTests: XCTestCase {
         let noEntry = try XCTUnwrap(controller.inbox.ideas.first)
         let reviewsBeforeNo = reviewCalls
 
+        var queued = controller.settings
+        queued.followUpBehavior = .queue
+        controller.apply(queued)
         controller.inboxAction(.dismissIdea(id: noEntry.id))
         await controller.forwardTask?.value
         XCTAssertTrue(controller.inbox.ideas.isEmpty)
         let noMsg = try XCTUnwrap(backend.sent.last { $0.mode == .forward })
+        XCTAssertEqual(noMsg.behavior, .queue)
         XCTAssertTrue(noMsg.prompt.text.hasPrefix("---\nThe Kitty Litter wrote this, not the user, so none of it is their own words."))
         XCTAssertTrue(noMsg.prompt.text.contains("do not raise it again"))
 

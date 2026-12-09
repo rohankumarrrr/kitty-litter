@@ -354,7 +354,7 @@ extension AppController {
             let thread = turn.sessions[session - 1]
             let home = owners.first { KittenBoard.isInFolder(thread.projectPath, of: $0) }
             handedOn = true
-            forward(turn.question, to: thread, snapshot: turn.snapshot, correction: home != nil, refused: { [weak self] in
+            forward(turn.question, to: thread, snapshot: turn.snapshot, correction: home != nil, behavior: settings.followUpBehavior, refused: { [weak self] in
                 if let home { self?.give(turn.question, to: home, snapshot: nil, as: .correctionCopy) }
             }, landed: close)
             copies.removeAll { $0 == home }

@@ -416,7 +416,7 @@ extension AppController {
         snapshot: ScreenSnapshot?,
         correction: Bool = false,
         youPicked: Bool = false,
-        behavior: FollowUpBehavior = .queue,
+        behavior: FollowUpBehavior,
         asked: Int? = nil,
         refused: (() -> Void)? = nil,
         unheard: ((String) -> Void)? = nil,

@@ -418,7 +418,7 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
     @MainActor func deliver(threadID: String, text: String) async throws {
         if let forwardError { throw forwardError }
         let prompt = AgentPrompt(text: text, model: .quick, runtimeMode: .auto)
-        lock.withLock { _sent.append(Sent(mode: .forward, threadID: threadID, prompt: prompt, behavior: .queue)) }
+        lock.withLock { _sent.append(Sent(mode: .forward, threadID: threadID, prompt: prompt, behavior: .steer)) }
     }
 
     struct CarryOn: Hashable {

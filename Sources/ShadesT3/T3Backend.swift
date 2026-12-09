@@ -222,6 +222,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
                 model: await selection(for: prompt.model),
                 title: prompt.title ?? "",
                 to: threadID,
+                steers: true,
                 continuation: continuation
             )
         }
@@ -247,16 +248,24 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
 
     public func deliver(threadID: String, text: String) async throws {
         try await connect()
-        let message = T3Wire.DispatchMessage(
+        var message = T3Wire.DispatchMessage(
             commandId: Self.newID(),
             threadId: threadID,
             messageId: T3Wire.relayID(),
             text: text,
             attachments: [],
             modelSelection: nil,
+            deliveryIntent: "steer",
             createdBy: "agent"
         )
-        let _: T3Wire.DispatchResult = try await socket.call(T3Wire.Method.dispatchCommand, message)
+        do {
+            let _: T3Wire.DispatchResult = try await socket.call(T3Wire.Method.dispatchCommand, message)
+        } catch T3Error.rejected {
+            // Outside the repo: T3 won't steer a run that's still starting or already stopping.
+            message.commandId = Self.newID()
+            message.deliveryIntent = nil
+            let _: T3Wire.DispatchResult = try await socket.call(T3Wire.Method.dispatchCommand, message)
+        }
     }
 
     public func stopRun(threadID: String, runID: String) async throws -> Bool {
@@ -419,7 +428,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         model: T3Wire.ModelSelection?,
         title: String,
         to threadID: String,
-        steers: Bool = false,
+        steers: Bool,
         continuation: AsyncThrowingStream<AgentReplyEvent, Error>.Continuation,
         onDispatched: (@Sendable () -> Void)? = nil
     ) async {
@@ -433,25 +442,29 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
             modelSelection: model,
             deliveryIntent: steers ? "steer" : nil
         )
-        var queued = message
-        queued.commandId = Self.newID()
-        queued.deliveryIntent = nil
         let tracker = TurnProgress(T3TurnTracker(threadID: threadID, messageID: messageID, threadTitle: title))
 
-        await follow(threadID: threadID, afterSequence: nil, tracker: tracker, continuation: continuation) { [self, socket, queued] in
-            do {
-                let _: T3Wire.DispatchResult = try await socket.call(T3Wire.Method.dispatchCommand, message)
-            } catch T3Error.rejected(let reason) {
-                if let retry = retrySelection(after: reason, for: choice, sent: model) {
-                    var updated = message
-                    updated.commandId = Self.newID()
-                    updated.modelSelection = retry
-                    let _: T3Wire.DispatchResult = try await socket.call(T3Wire.Method.dispatchCommand, updated)
-                } else if steers {
-                    // Outside the repo: T3 won't steer a run that's still starting or already stopping.
-                    let _: T3Wire.DispatchResult = try await socket.call(T3Wire.Method.dispatchCommand, queued)
-                } else {
-                    throw T3Error.rejected(reason)
+        await follow(threadID: threadID, afterSequence: nil, tracker: tracker, continuation: continuation) { [self, socket] in
+            var current = message
+            var retriedSelection = false
+            var droppedSteer = false
+            while true {
+                do {
+                    let _: T3Wire.DispatchResult = try await socket.call(T3Wire.Method.dispatchCommand, current)
+                    break
+                } catch T3Error.rejected(let reason) {
+                    if !retriedSelection, let retry = retrySelection(after: reason, for: choice, sent: current.modelSelection) {
+                        retriedSelection = true
+                        current.commandId = Self.newID()
+                        current.modelSelection = retry
+                    } else if steers, !droppedSteer {
+                        // Outside the repo: T3 won't steer a run that's still starting or already stopping.
+                        droppedSteer = true
+                        current.commandId = Self.newID()
+                        current.deliveryIntent = nil
+                    } else {
+                        throw T3Error.rejected(reason)
+                    }
                 }
             }
             onDispatched?()

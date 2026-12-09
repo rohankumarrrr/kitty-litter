@@ -31,6 +31,7 @@ export function createFakeT3Server({ environmentId = 'env-server-1', serverVersi
   const scheduleSubs = new Map();
   const threadSubs = new Map();
   let nextRouterReply = 'Here is a quick answer.';
+  let rejectSteerReason = null;
 
   const registerToken = (sessionId, token, { expiresAt = new Date(Date.now() + 20 * 86_400_000).toISOString(), scopes } = {}) => {
     validTokens.set(token, {
@@ -335,6 +336,10 @@ export function createFakeT3Server({ environmentId = 'env-server-1', serverVersi
       }
 
       if (tag === 'orchestration.dispatchCommand') {
+        if (payload.type === 'message.dispatch' && rejectSteerReason && payload.deliveryIntent === 'steer') {
+          replyFailure(rejectSteerReason);
+          return;
+        }
         if (payload.type === 'run.interrupt') {
           const t = threads.get(payload.threadId);
           if (t) {
@@ -419,6 +424,9 @@ export function createFakeT3Server({ environmentId = 'env-server-1', serverVersi
     broadcastSchedules,
     setNextRouterReply(text) {
       nextRouterReply = text;
+    },
+    setRejectSteer(reason) {
+      rejectSteerReason = reason;
     },
     async start() {
       await new Promise((resolve) => httpServer.listen(0, '127.0.0.1', resolve));

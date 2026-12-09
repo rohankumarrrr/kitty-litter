@@ -208,9 +208,13 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
       assert.equal((await actPost({ act: 'idea', id: ideaRow.id, value: 'do' })).status, 200);
 
       const dispatches = fakeT3.rpcLog.filter((r) => r.tag === 'orchestration.dispatchCommand' && r.payload.type === 'message.dispatch');
-      assert.ok(dispatches.some((d) => d.payload.text.startsWith('---\n') && d.payload.text.includes('Postgres')));
-      assert.ok(dispatches.some((d) => d.payload.text.startsWith('---\n') && d.payload.text.includes('Publish release v1')));
-      assert.ok(dispatches.some((d) => d.payload.text.startsWith('---\n') && d.payload.text.includes('Add metrics endpoint')));
+      const chooseDispatch = dispatches.find((d) => d.payload.text.startsWith('---\n') && d.payload.text.includes('Postgres'));
+      const askDispatch = dispatches.find((d) => d.payload.text.startsWith('---\n') && d.payload.text.includes('Publish release v1'));
+      const ideaDispatch = dispatches.find((d) => d.payload.text.startsWith('---\n') && d.payload.text.includes('Add metrics endpoint'));
+      assert.ok(chooseDispatch && askDispatch && ideaDispatch);
+      assert.equal(chooseDispatch.payload.deliveryIntent, 'steer');
+      assert.equal(askDispatch.payload.deliveryIntent, 'steer');
+      assert.equal(ideaDispatch.payload.deliveryIntent, 'steer');
 
       fakeT3.threads.get('th-card').status = 'running';
       fakeT3.threads.get('th-card').activeRunId = 'run-card-2';
@@ -230,6 +234,188 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
       await new Promise((r) => setTimeout(r, 180));
       assert.equal(hub.bridge.macAwake, false);
       silentMac.ws.close();
+    } finally {
+      await hub.stop();
+      await fakeT3.stop();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('steers hub router forwards and cards by default, honors queue setting, and falls back when T3 rejects steer', async () => {
+    const dir = makeTempDir();
+    const fakeT3 = createFakeT3Server({ environmentId: 'env-srv-steer' });
+    const { origin: t3Origin } = await fakeT3.start();
+    const t3Token = makeSignedToken('sess-steer');
+    fakeT3.registerToken('sess-steer', t3Token);
+
+    const proj = {
+      id: 'proj-alpha',
+      title: 'Alpha',
+      workspaceRoot: '/srv/kittens/alpha',
+      repositoryIdentity: { canonicalKey: 'github.com/example/alpha' },
+    };
+    fakeT3.projects.set(proj.id, proj);
+    fakeT3.threads.set('th-busy', {
+      id: 'th-busy',
+      projectId: proj.id,
+      title: 'Alpha: Deploy API',
+      status: 'running',
+      activeRunId: 'run-busy-1',
+      providerInstanceId: 'claudeAgent',
+      runtimeMode: 'full-access',
+      modelSelection: { instanceId: 'claudeAgent', model: 'claude-opus-5-5' },
+      lineage: {},
+      latestRunId: 'run-busy-1',
+      createdBy: 'user',
+      updatedAt: new Date().toISOString(),
+    });
+    fakeT3.projections.set('th-busy', {
+      thread: { title: 'Alpha: Deploy API', projectId: proj.id, createdBy: 'user', runtimeMode: 'full-access', latestRunId: 'run-busy-1' },
+      runs: [{ id: 'run-busy-1', userMessageId: 'u-1', status: 'running', ordinal: 1, startedAt: new Date().toISOString() }],
+      turnItems: [
+        { id: 'u-1', type: 'user_message', runId: 'run-busy-1', messageId: 'u-1', createdBy: 'user', text: 'Deploy', startedAt: new Date().toISOString() },
+      ],
+      plans: [],
+    });
+    fakeT3.threads.set('th-ask', {
+      id: 'th-ask',
+      projectId: proj.id,
+      title: 'Alpha: Tag release',
+      status: 'completed',
+      providerInstanceId: 'claudeAgent',
+      runtimeMode: 'full-access',
+      modelSelection: { instanceId: 'claudeAgent', model: 'claude-opus-5-5' },
+      lineage: {},
+      latestRunId: 'run-ask-1',
+      createdBy: 'user',
+      updatedAt: new Date().toISOString(),
+    });
+    fakeT3.projections.set('th-ask', {
+      thread: { title: 'Alpha: Tag release', projectId: proj.id, createdBy: 'user', runtimeMode: 'full-access', latestRunId: 'run-ask-1' },
+      runs: [{ id: 'run-ask-1', userMessageId: 'u-ask-1', status: 'completed', ordinal: 1, startedAt: new Date().toISOString() }],
+      turnItems: [
+        { id: 'u-ask-1', type: 'user_message', runId: 'run-ask-1', messageId: 'u-ask-1', createdBy: 'user', text: 'Prepare release', startedAt: new Date().toISOString() },
+        {
+          id: 'a-ask-1',
+          type: 'assistant_message',
+          runId: 'run-ask-1',
+          text: ['```shades-request', JSON.stringify({ ask: 'Tag v2 release', why: 'Ready' }), '```'].join('\n'),
+          startedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+      ],
+      plans: [],
+    });
+
+    const phoneToken = 'phone-tok-steer';
+    const hub = createHubServer({
+      host: '127.0.0.1',
+      port: 0,
+      stateDir: dir,
+      t3Origin,
+      bridgeToken: 'bridge-tok-steer',
+      execFileImpl: async () => ({
+        stdout: JSON.stringify({ sessionId: 'sess-steer', token: t3Token, expiresAt: new Date(Date.now() + 20 * 86_400_000).toISOString() }),
+      }),
+    });
+    hub.state.syncAuth({ pairedHashes: [sha256Hex(phoneToken)] });
+    const baseSnapshot = {
+      followUpBehavior: 'steer',
+      kittens: [
+        {
+          id: '/srv/kittens/alpha',
+          name: 'Alpha',
+          role: 'Builder',
+          covers: 'Deployments',
+          folder: '/srv/kittens/alpha',
+          project: '/srv/kittens/alpha',
+          workspace: '/srv/kittens/alpha',
+          planned: false,
+          seesScreen: true,
+          runsOn: 'server',
+          projectRepositoryKey: 'github.com/example/alpha',
+        },
+      ],
+    };
+    hub.state.syncSnapshot(baseSnapshot);
+
+    const { port } = await hub.start();
+    const base = `http://127.0.0.1:${port}`;
+    try {
+      await new Promise((resolve) => {
+        if (hub.t3.connected && hub.t3.threads.size > 0) return resolve();
+        const check = () => {
+          if (hub.t3.connected && hub.t3.threads.size > 0) {
+            hub.t3.off('shell', check);
+            resolve();
+          }
+        };
+        hub.t3.on('shell', check);
+      });
+      await hub.t3.getThreadProjection('th-busy');
+      await hub.t3.getThreadProjection('th-ask');
+
+      const actPost = (payload) => fetch(`${base}/act`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${phoneToken}`, 'Content-Type': 'application/json', 'X-Shades': '1' },
+        body: JSON.stringify(payload),
+      });
+
+      const waitForRoute = async (asked) => {
+        for (let i = 0; i < 40; i += 1) {
+          const found = [...hub.state.localRoutes.values()].find((r) => r.asked === asked && r.kind !== 'routing');
+          if (found) return found;
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        throw new Error(`Route never settled for ${asked}`);
+      };
+
+      fakeT3.setNextRouterReply('SEND TO: 1');
+      assert.equal((await actPost({ act: 'send', key: 'shades', text: 'Steer active session' })).status, 200);
+      const steeredRoute = await waitForRoute('Steer active session');
+      assert.equal(steeredRoute.kind, 'session');
+      const steeredDispatch = fakeT3.rpcLog.filter((r) => r.tag === 'orchestration.dispatchCommand' && r.payload.type === 'message.dispatch').at(-1);
+      assert.equal(steeredDispatch.payload.threadId, 'th-busy');
+      assert.equal(steeredDispatch.payload.deliveryIntent, 'steer');
+
+      fakeT3.setRejectSteer('Target run run-busy-1 is starting and cannot be steered.');
+      fakeT3.setNextRouterReply('SEND TO: 1');
+      const beforeFallback = fakeT3.rpcLog.length;
+      assert.equal((await actPost({ act: 'send', key: 'shades', text: 'Fallback when starting' })).status, 200);
+      const fallbackRoute = await waitForRoute('Fallback when starting');
+      assert.equal(fallbackRoute.kind, 'session');
+      const fallbackDispatches = fakeT3.rpcLog.slice(beforeFallback).filter((r) => r.tag === 'orchestration.dispatchCommand' && r.payload.type === 'message.dispatch');
+      assert.equal(fallbackDispatches.length, 2);
+      assert.equal(fallbackDispatches[0].payload.deliveryIntent, 'steer');
+      assert.equal(fallbackDispatches[1].payload.deliveryIntent, undefined);
+
+      fakeT3.setRejectSteer('Steer with attachments is not supported by this provider.');
+      const beforeDirect = fakeT3.rpcLog.length;
+      assert.equal((await actPost({ act: 'send', key: 't:th-busy@threads', text: 'Direct fallback' })).status, 200);
+      const directDispatches = fakeT3.rpcLog.slice(beforeDirect).filter((r) => r.tag === 'orchestration.dispatchCommand' && r.payload.type === 'message.dispatch');
+      assert.equal(directDispatches.length, 2);
+      assert.equal(directDispatches[0].payload.deliveryIntent, 'steer');
+      assert.equal(directDispatches[1].payload.deliveryIntent, undefined);
+
+      fakeT3.setRejectSteer(null);
+      hub.state.syncSnapshot({ ...baseSnapshot, followUpBehavior: 'queue' });
+      fakeT3.setNextRouterReply('SEND TO: 1');
+      const beforeQueue = fakeT3.rpcLog.length;
+      assert.equal((await actPost({ act: 'send', key: 'shades', text: 'Queue active session' })).status, 200);
+      const queuedRoute = await waitForRoute('Queue active session');
+      assert.equal(queuedRoute.kind, 'busySession');
+      const queuedDispatches = fakeT3.rpcLog.slice(beforeQueue).filter((r) => r.tag === 'orchestration.dispatchCommand' && r.payload.type === 'message.dispatch');
+      assert.equal(queuedDispatches.length, 1);
+      assert.equal(queuedDispatches[0].payload.deliveryIntent, undefined);
+
+      const actView = buildStandbyPhoneView({ key: 'activity', state: hub.state, t3: hub.t3 });
+      const askRow = actView.rows.find((r) => r.kind === 'ask');
+      assert.ok(askRow);
+      const beforeCard = fakeT3.rpcLog.length;
+      assert.equal((await actPost({ act: 'ask', id: askRow.id, value: 'accept' })).status, 200);
+      const cardDispatches = fakeT3.rpcLog.slice(beforeCard).filter((r) => r.tag === 'orchestration.dispatchCommand' && r.payload.type === 'message.dispatch');
+      assert.equal(cardDispatches.length, 1);
+      assert.equal(cardDispatches[0].payload.deliveryIntent, undefined);
     } finally {
       await hub.stop();
       await fakeT3.stop();
