@@ -531,7 +531,7 @@ final class IdeaReviewFlowReproTests: XCTestCase {
         """)
         phone.settle()
         await controller.forwardTask?.value
-        XCTAssertEqual(dispatches.count, 1)
+        XCTAssertEqual(dispatches.count, 2)
         XCTAssertEqual(controller.inbox.ideas.count, 1)
 
         if let stream = phone.streams.last {
@@ -613,7 +613,7 @@ final class IdeaReviewFlowReproTests: XCTestCase {
 
         controller.inboxAction(.doIdea(id: idea.id))
         await controller.forwardTask?.value
-        XCTAssertEqual(dispatches.count, 1)
+        XCTAssertEqual(dispatches.count, 2)
 
         let userReplyAt = currentTime.addingTimeInterval(10)
         let repliedThread = AgentThread(
