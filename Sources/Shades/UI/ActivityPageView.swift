@@ -97,11 +97,7 @@ final class ActivityBoardRow: QuietView {
         case detachedButton
         case hiddenButton
         case zeroButtonFrame
-        case zeroButtonFace
-        case missingButtonLayer
         case clippedButton
-        case actionsWidthMismatch
-        case textWidthMismatch
     }
 
     private static let tileSide = Opal.Space.row + Opal.Space.tight
@@ -130,8 +126,7 @@ final class ActivityBoardRow: QuietView {
     private let reviewBlock: ChannelTextBlock?
     private(set) var textTapRect: NSRect = .zero
     private var reviewRailRect: NSRect = .zero
-    private let cachedActionsTotalWidth: CGFloat
-    private let cachedActionButtonHeight: CGFloat
+    private let actionSizes: [NSSize]
     private let cachedTitleWords: NSAttributedString
     private let cachedDetailWords: NSAttributedString?
     private let cachedMetadataWords: NSAttributedString?
@@ -170,9 +165,7 @@ final class ActivityBoardRow: QuietView {
             builtOverflow = nil
         }
         self.overflowButton = builtOverflow
-        let allButtons = builtOverflow.map { builtButtons + [$0] } ?? builtButtons
-        self.cachedActionsTotalWidth = allButtons.isEmpty ? 0 : allButtons.reduce(0) { $0 + $1.frame.width } + Opal.Space.snug * CGFloat(allButtons.count - 1)
-        self.cachedActionButtonHeight = allButtons.map(\.frame.height).max() ?? QuietButton.Size.small.height
+        self.actionSizes = (builtButtons + [builtOverflow].compactMap { $0 }).map(\.naturalSize)
         self.cachedTitleWords = TypeRole.name.words(title, MessagesInk.strong)
         if alwaysShowsFullDetail, !detail.isEmpty {
             fullDetailBlock = ChannelTextBlock(ChannelMarkdown.attributed(detail, as: .body))
@@ -206,7 +199,7 @@ final class ActivityBoardRow: QuietView {
     }
 
     private var actionsTotalWidth: CGFloat {
-        cachedActionsTotalWidth
+        actionSizes.reduce(0) { $0 + $1.width } + Opal.Space.snug * CGFloat(max(actionSizes.count - 1, 0))
     }
 
     func wrapsActions(for width: CGFloat) -> Bool {
@@ -240,26 +233,25 @@ final class ActivityBoardRow: QuietView {
     }
 
     private var actionButtonHeight: CGFloat {
-        cachedActionButtonHeight
+        actionSizes.map(\.height).max() ?? QuietButton.Size.small.height
     }
 
-    private func wrappedActionOrigins(for width: CGFloat, textLeft: CGFloat, startY: CGFloat) -> (origins: [NSPoint], maxY: CGFloat) {
+    private func wrappedActionFrames(for width: CGFloat, textLeft: CGFloat, startY: CGFloat) -> (frames: [NSRect], maxY: CGFloat) {
         let side = Opal.Space.large
         let maxRight = max(width - side, textLeft + Opal.Space.section)
         let rowHeight = actionButtonHeight
         var x = textLeft
         var y = startY
-        var origins: [NSPoint] = []
-        for button in allActionButtons {
-            let buttonWidth = button.frame.width
-            if x > textLeft && x + buttonWidth > maxRight {
+        var frames: [NSRect] = []
+        for size in actionSizes {
+            if x > textLeft && x + size.width > maxRight {
                 x = textLeft
                 y += rowHeight + Opal.Space.snug
             }
-            origins.append(NSPoint(x: x, y: y + ((rowHeight - button.frame.height) / 2).rounded()))
-            x += buttonWidth + Opal.Space.snug
+            frames.append(NSRect(origin: NSPoint(x: x, y: y + ((rowHeight - size.height) / 2).rounded()), size: size))
+            x += size.width + Opal.Space.snug
         }
-        return (origins, y + rowHeight)
+        return (frames, y + rowHeight)
     }
 
     private func measure(for width: CGFloat) -> (titleHeight: CGFloat, detailHeight: CGFloat, naturalHeight: CGFloat) {
@@ -288,7 +280,7 @@ final class ActivityBoardRow: QuietView {
         let main = max(Self.tileSide, textHeight)
         let totalHeight: CGFloat
         if !allActionButtons.isEmpty, wrapsActions(for: width) {
-            let wrapped = wrappedActionOrigins(for: width, textLeft: textLeft, startY: Opal.Space.medium + main + Opal.Space.small)
+            let wrapped = wrappedActionFrames(for: width, textLeft: textLeft, startY: Opal.Space.medium + main + Opal.Space.small)
             totalHeight = wrapped.maxY + Opal.Space.medium
         } else {
             totalHeight = Opal.Space.medium * 2 + main
@@ -368,26 +360,23 @@ final class ActivityBoardRow: QuietView {
         textTapRect = NSRect(x: textLeft, y: Opal.Space.medium, width: textWidth, height: max(y - Opal.Space.medium, Self.tileSide))
 
         let all = allActionButtons
-        guard !all.isEmpty else {
-            if bounds.width > 0 { auditAndHealActionButtons(textWidth: textWidth) }
-            return
-        }
         let mainBottom = max(Opal.Space.medium + Self.tileSide, y)
         if wrapsActions(for: bounds.width) {
-            let wrapped = wrappedActionOrigins(for: bounds.width, textLeft: textLeft, startY: mainBottom + Opal.Space.small)
-            for (button, origin) in zip(all, wrapped.origins) {
-                button.frame.origin = origin
+            let wrapped = wrappedActionFrames(for: bounds.width, textLeft: textLeft, startY: mainBottom + Opal.Space.small)
+            for (button, frame) in zip(all, wrapped.frames) where button.frame != frame {
+                button.frame = frame
             }
         } else {
             var x = bounds.width - side - actionsTotalWidth
             let rowHeight = actionButtonHeight
             let buttonY = Opal.Space.medium + ((max(Self.tileSide, titleHeight) - rowHeight) / 2).rounded()
-            for button in all {
-                button.frame.origin = NSPoint(x: x, y: buttonY + ((rowHeight - button.frame.height) / 2).rounded())
-                x += button.frame.width + Opal.Space.snug
+            for (button, size) in zip(all, actionSizes) {
+                let frame = NSRect(origin: NSPoint(x: x, y: buttonY + ((rowHeight - size.height) / 2).rounded()), size: size)
+                if button.frame != frame { button.frame = frame }
+                x += size.width + Opal.Space.snug
             }
         }
-        if bounds.width > 0 { auditAndHealActionButtons(textWidth: textWidth) }
+        if bounds.width > 0 { reportActionButtonAnomalies(textWidth: textWidth) }
     }
 
     @discardableResult
@@ -405,32 +394,14 @@ final class ActivityBoardRow: QuietView {
             if button.superview !== self { add(.detachedButton) }
             if button.isHidden || button.alphaValue <= 0 { add(.hiddenButton) }
             if button.frame.width <= 0 || button.frame.height <= 0 { add(.zeroButtonFrame) }
-            if !button.hasValidFaceFrame { add(.zeroButtonFace) }
-            if button.layer == nil || (button.layer?.opacity ?? 0) <= 0 || !button.hasValidSurfaceFrame {
-                add(.missingButtonLayer)
-            }
             if bounds.width > 0, bounds.height > 0, !allowedBounds.contains(button.frame) {
                 add(.clippedButton)
-            }
-        }
-        let computedActionsWidth: CGFloat = all.isEmpty
-            ? 0
-            : all.reduce(0) { $0 + $1.frame.width } + Opal.Space.snug * CGFloat(all.count - 1)
-        if abs(computedActionsWidth - cachedActionsTotalWidth) > 0.5 {
-            add(.actionsWidthMismatch)
-        }
-        if bounds.width > 0, !all.isEmpty, !wrapsActions(for: bounds.width) {
-            let side = Opal.Space.large
-            let textLeft = side + Self.tileSide + Opal.Space.medium
-            let expectedTextWidth = max(bounds.width - textLeft - side - computedActionsWidth - Opal.Space.medium, Opal.Space.section * 2)
-            if abs(textColumnWidth(for: bounds.width) - expectedTextWidth) > 0.5 {
-                add(.textWidthMismatch)
             }
         }
         return found
     }
 
-    private func auditAndHealActionButtons(textWidth: CGFloat) {
+    private func reportActionButtonAnomalies(textWidth: CGFloat) {
         let anomalies = auditActionButtons()
         guard !anomalies.isEmpty else { return }
         ActivityDiagnostics.recordRowAnomaly(
@@ -445,12 +416,6 @@ final class ActivityBoardRow: QuietView {
             isStopped: isStopped,
             reusedFromCache: reusedFromCache
         )
-        for button in allActionButtons {
-            if button.superview !== self { addSubview(button) }
-            if button.isHidden { button.isHidden = false }
-            if button.alphaValue <= 0 { button.alphaValue = 1 }
-            button.repairVisuals()
-        }
     }
 
     override func draw(_ dirtyRect: NSRect) {

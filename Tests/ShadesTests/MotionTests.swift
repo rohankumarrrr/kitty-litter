@@ -131,6 +131,42 @@ final class MotionTests: XCTestCase {
         XCTAssertNil(button.layer?.animation(forKey: "transform"), "and a button holds still")
     }
 
+    func testWhatsMadeOrShownWhileThingsMoveIsJustThereAndOnlyWhatWasShowingMoves() throws {
+        let root = QuietView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        let moving = box()
+        let appearing = box()
+        appearing.isHidden = true
+        root.addSubview(moving)
+        root.addSubview(appearing)
+        shown(root)
+        let from = moving.frame
+        let to = NSRect(x: 120, y: 40, width: 160, height: 60)
+        let shownAt = NSRect(x: 10, y: 120, width: 80, height: 40)
+        var made: QuietButton?
+        Motion.layout(.sidebar, in: root) {
+            moving.frame = to
+            appearing.isHidden = false
+            appearing.frame = shownAt
+            let button = QuietButton("Done", style: .outlined, size: .small)
+            root.addSubview(button)
+            made = button
+        }
+        let button = try XCTUnwrap(made)
+        XCTAssertEqual(button.frame.size, button.naturalSize, "a button made while things move is its own size at once")
+        XCTAssertGreaterThan(button.frame.width, 0)
+        XCTAssertNil(button.layer?.animationKeys())
+        XCTAssertEqual(appearing.frame, shownAt, "what's newly shown is just there")
+        XCTAssertNil(appearing.layer?.animationKeys())
+        XCTAssertEqual(moving.frame, to, "what was showing is laid out where it's going at once")
+        XCTAssertFalse(moving.layer?.animationKeys()?.isEmpty ?? true, "and moves there")
+        XCTAssertTrue(runMainLoop { moving.layer?.animationKeys()?.isEmpty ?? true }, "and gets there")
+
+        Motion.forced = true
+        Motion.layout(.sidebar, in: root) { moving.frame = from }
+        XCTAssertEqual(moving.frame, from)
+        XCTAssertNil(moving.layer?.animationKeys(), "under Reduce Motion it's just there")
+    }
+
     func testAButtonGivesWhileItsHeldAndOneThatOpensAMenuDoesnt() throws {
         let button = QuietButton("Allow", style: .filled)
         shown(button)

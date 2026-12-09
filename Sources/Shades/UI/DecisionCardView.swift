@@ -474,16 +474,7 @@ final class DecisionCardView: ChannelRowView {
             self.onAnswered?(answered)
             self.onFoldChanged?()
         }
-        if Motion.isReduced || window?.isVisible != true {
-            finish()
-        } else {
-            Motion.layout(.fold, {
-                self.cardSurface.alphaValue = 0
-                finish()
-            }, then: { [weak self] in
-                self?.cardSurface.alphaValue = 1
-            })
-        }
+        Motion.layout(.fold, in: superview ?? self, finish)
     }
 
     func toggleExpandedWhenFolded() {
