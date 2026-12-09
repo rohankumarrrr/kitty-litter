@@ -581,6 +581,7 @@ extension AppController {
         let kittens = allKittens.filter { !Self.areClear(origins, of: [$0]) }
         guard !origins.contains(where: { inRouterFolder($0.projectPath) }) else { return .leftAlone }
         if kittens.contains(where: \.waitsForClaude) { return .waits }
+        if kittens.isEmpty, thread.isClaude, scheduledThreadIDs.contains(thread.id) { return .waits }
         if traced == nil, allKittens.contains(where: \.waitsForClaude) {
             return .waits
         }

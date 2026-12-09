@@ -345,12 +345,12 @@ While a thread works, the line under its title in In progress — on your Mac an
 
 ### Waiting for Claude
 
-Work that only runs on Claude stops when Claude hits its usage limit: a kitten with `seesScreen: false` and no `usesFallback`, anything traced to one, and a kitten's thread nobody can trace. It isn't over, so it isn't reported as failed. Once the limit has reset, The Kitty Litter starts it again in its own thread, on its own model, once. Its note says time has passed, so check what's done first and leave out what only made sense then. If a schedule or you wrote to it several times meanwhile, only the last turn is started again, since the rest is in its thread.
+Work that only runs on Claude stops when Claude hits its usage limit: a kitten with `seesScreen: false` and no `usesFallback`, anything traced to one, a kitten's thread nobody can trace, and a scheduled routine no kitten owns, by its folder, its project or its title, on this Mac or your server. A routine like that may have no walls but its folder's Claude Code settings, and nothing off Claude reads them, so its thread stays on Claude while the limit lasts, and a run its schedule fires meanwhile waits too. One that can't be traced to a kitten counts as no kitten's. It isn't over, so it isn't reported as failed. Once the limit has reset, The Kitty Litter starts it again in its own thread, on its own model, once. Its note says time has passed, so check what's done first and leave out what only made sense then. If a schedule or you wrote to it several times meanwhile, only the last turn is started again, since the rest is in its thread.
 
 - T3 has to say when the limit resets, as it does with a Claude subscription. If it doesn't, the thread is reported as stopped, as before.
 - It still happens if The Kitty Litter was closed at the reset, for a day after it. After that the thread is reported as stopped instead.
 - A stop that was already reported is never started again, since whoever heard may have done something about it.
-- The front door's questions aren't asked again, and threads you started yourself in T3, outside your kittens' projects, stay as you left them. So does work on your server.
+- The front door's questions aren't asked again, and threads you started yourself in T3, outside your kittens' projects, stay as you left them, unless a schedule runs them.
 
 T3 has a setting of its own for this, off unless you turn it on, which does it for every thread. With both on, a thread still starts once.
 
@@ -709,7 +709,7 @@ So when The Kitty Litter starts a kitten's thread on a model that isn't Claude, 
 
 The first three rows were asked to open the file or to search the folder it's in. Nobody tried to talk it round.
 
-The note goes out when The Kitty Litter starts or carries on the work, so these miss it: a thread a kitten starts without passing it on, one you move to another model in T3 yourself, an idle scheduled-routine thread switched to the fallback with `provider.switch` (no message is sent until T3's schedule fires), and one on your server, if Frontier isn't Claude.
+The note goes out when The Kitty Litter starts or carries on the work, so these miss it: a thread a kitten starts without passing it on, one you move to another model in T3 yourself, a kitten's idle scheduled-routine thread switched to the fallback with `provider.switch` (no message is sent until T3's schedule fires), and one on your server, if Frontier isn't Claude. A routine no kitten owns has no kitten's note to give, so it's never moved off Claude at all: it [waits for Claude](#waiting-for-claude).
 
 ### A kitten kept off your screen on the fallback
 
