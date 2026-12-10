@@ -2,7 +2,6 @@ enum PageMessage {
     static let style = """
         .day, .when { text-align: center; color: var(--secondary); font-size: calc(12em / 17); line-height: calc(16 / 12); font-weight: 500; padding: 8px 0; margin: 0; }
         .msg { margin: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
-        main.chat > .msg { content-visibility: auto; contain-intrinsic-size: auto 180px; }
         main.list .msg { margin: 20px calc(env(safe-area-inset-right, 0px) + var(--gutter)) 20px calc(env(safe-area-inset-left, 0px) + var(--gutter)); }
         .msg.mine { align-items: flex-end; }
         .speaker { display: flex; align-items: center; gap: 8px; color: var(--secondary); font-size: calc(12em / 17); line-height: calc(16 / 12); font-weight: 500; }
@@ -134,20 +133,7 @@ enum PageMessage {
           return countLines(item.text) >= 35;
         }
 
-        const cutObserver = typeof IntersectionObserver === 'function'
-          ? new IntersectionObserver((entries) => {
-              const ready = [];
-              for (let i = 0; i < entries.length; i++) {
-                if (!entries[i].isIntersecting) continue;
-                const msg = entries[i].target;
-                cutObserver.unobserve(msg);
-                if (msg._cutBubble && !measuredBubbles.has(msg._cutBubble)) ready.push(msg._cutBubble);
-              }
-              if (ready.length && measureCut(ready)) settle();
-            }, { root: $('scroll'), rootMargin: '800px 0px' })
-          : null;
-
-        function measureCut(list) {
+        function cutLong(list) {
           const fresh = [];
           for (let i = 0; i < list.length; i++) {
             const bubble = list[i];
@@ -155,9 +141,9 @@ enum PageMessage {
             measuredBubbles.add(bubble);
             fresh.push(bubble);
           }
-          if (!fresh.length) return false;
+          if (!fresh.length) return;
           const lineHeight = parseFloat(getComputedStyle(fresh[0]).lineHeight);
-          if (!lineHeight) return false;
+          if (!lineHeight) return;
           const limit = 40 * lineHeight;
           const long = [];
           for (let i = 0; i < fresh.length; i++) {
@@ -177,20 +163,6 @@ enum PageMessage {
             };
             bubble.parentNode.after(more);
           }
-          return long.length > 0;
-        }
-
-        function cutLong(candidates) {
-          const list = candidates || $('rows').querySelectorAll('.msg > .said > .bubble');
-          if (!list.length) return;
-          if (cutObserver && list.length > 4) {
-            for (let i = 0; i < list.length; i++) {
-              const msg = list[i].closest('.msg');
-              if (msg && !measuredBubbles.has(list[i])) cutObserver.observe(msg);
-            }
-            return;
-          }
-          measureCut(list);
         }
         """#
 
