@@ -2363,6 +2363,7 @@ final class PressPhoneTests: XCTestCase {
         guard case .startTopic(let words, let kitten, _, _)? = action else { return XCTFail("expected direct mention startTopic, got \(String(describing: action))") }
         XCTAssertEqual(words, "@pepper check my budget")
         XCTAssertEqual(kitten, pepper)
+        try await phone.until("the send is answered and the page has gone where it opened") { try await phone.read("going.size === 0") as? Bool == true }
 
         try await phone.run("go('shades', 'cut')")
         try await phone.until("back on Shades with routed card") { try await phone.read("Boolean(document.querySelector('.routed.tappable'))") as? Bool == true }
