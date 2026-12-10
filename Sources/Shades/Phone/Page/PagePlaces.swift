@@ -518,7 +518,6 @@ enum PagePlaces {
             });
             flushIdeaMore();
           }
-          if (fresh && cutObserver) cutObserver.disconnect();
           place(nodes);
           restoreCodeScrolls(scrolls);
           if (isChat) {

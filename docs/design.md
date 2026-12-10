@@ -498,7 +498,7 @@ Where an app you use every day has a settled way of doing something, do it that 
 - **A link says where it goes** before it opens.
 - **A long answer** in the cat's bubble opens at its start, its last line fading to say there's more.
 - **Words you select** are drawn the other way round, so they read whatever they sit on, and look the same with or without the keyboard.
-- **On the phone**, an iPhone's ways: a floating tab bar, a chat header that slides away as you drag down and returns as you drag up, a message's reactions in a sheet from the foot, + and an arrow in the box, and Return making a new line.
+- **On the phone**, an iPhone's ways: a floating tab bar, a chat header that slides away as you drag down and returns as you drag up, a message's reactions in a sheet from the foot, + and an arrow in the box, and Return making a new line. Every row of a conversation is laid out at its real height, with a long message already cut to Show more, before it's placed, so scrolling up never moves the words you're reading. Safari keeps nothing in place for you when a row above you changes height.
 
 ## Don't
 

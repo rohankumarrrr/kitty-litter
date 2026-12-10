@@ -936,6 +936,48 @@ final class PressPhoneTests: XCTestCase {
         try await expect("document.querySelectorAll('.bubble.cut').length", 0)
     }
 
+    func testScrollingUpALongConversationMovesWhatYouReadOnlyAsFarAsYouScrolled() async throws {
+        func reply(_ index: Int) -> String {
+            switch index % 3 {
+            case 0: return (1...90).map { "Point \($0) of reply \(index)." }.joined(separator: "\n\n")
+            case 1: return "Short reply \(index)."
+            default: return (1...12).map { "Line \($0) of a middling reply \(index), long enough to wrap on a phone." }.joined(separator: "\n")
+            }
+        }
+        let exchanges = (0..<30).map { index in
+            Exchange(id: "e\(index)", asker: .you, askedAt: noon.addingTimeInterval(Double(index)), ask: "Question \(index)?", reply: reply(index), repliedAt: noon.addingTimeInterval(Double(index)))
+        }
+        phone = Phone(book: ChannelBook.build(
+            kittens: [steve], threads: [thread("a", of: steve)],
+            transcripts: ["a": exchanges],
+            isReading: false, unreadable: 0, cantReachT3: false
+        ), now: noon, paired: true)
+        phone.open(threadKey)
+        try await shows(threadKey)
+        try await phone.until("the conversation is long enough to scroll up through and done opening") {
+            try await phone.read("scrollYPos() > 6000 && !document.querySelector('.opening')") as? Bool == true
+        }
+        let drifts = try await phone.run("""
+            const frame = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 30))));
+            const box = scroller();
+            const reading = () => [...$('rows').children].find((row) => row.getBoundingClientRect().bottom > box.getBoundingClientRect().top + 40);
+            const drifts = [];
+            await frame();
+            while (box.scrollTop > 0) {
+              const row = reading();
+              const before = row.getBoundingClientRect().top;
+              const from = box.scrollTop;
+              box.scrollTop = from - 300;
+              await frame();
+              const moved = from - box.scrollTop;
+              const drift = row.getBoundingClientRect().top - before - moved;
+              if (Math.abs(drift) > 2) drifts.push(Math.round(drift));
+            }
+            return drifts;
+            """) as? [Double]
+        XCTAssertEqual(drifts, [], "what you read moves by what you scrolled and nothing more")
+    }
+
     func testCopyCopiesTheCode() async throws {
         try await open(at: threadKey)
         try await phone.run("window.copied = []; Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { copied.push(text); } } });")
