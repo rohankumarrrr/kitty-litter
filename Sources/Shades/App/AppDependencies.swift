@@ -26,7 +26,8 @@ struct AppDependencies {
     var flushInbox: () -> Void = {}
     var claudeLimit = ClaudeUsageLimit()
     var saveClaudeLimit: (ClaudeUsageLimit) -> Void = { _ in }
-    var claudeUsage: (@Sendable () async -> ClaudeUsage?)?
+    var usageLimits: (@Sendable () async -> UsageLimitsRead?)?
+    var usageSummary: (@Sendable (UsageQuery) async throws -> UsageSummary)?
     var claudeUsageNotice = ClaudeUsageNotice()
     var saveClaudeUsageNotice: (ClaudeUsageNotice) -> Void = { _ in }
     var hidesTestThreads = true

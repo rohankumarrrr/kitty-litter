@@ -1,73 +1,27 @@
 import Foundation
 
-public struct ClaudeUsageWindow: Codable, Sendable, Hashable {
-    public enum Kind: String, Codable, Sendable, Hashable {
-        case session
-        case weekly
-        case monthly
-        case other
-    }
-
-    public var id: String
-    public var kind: Kind
-    public var label: String
-    public var usedPercent: Double
-    public var resetsAt: Date?
-    public var modelIDs: [String]?
-
-    public init(
-        id: String,
-        kind: Kind,
-        label: String,
-        usedPercent: Double,
-        resetsAt: Date? = nil,
-        modelIDs: [String]? = nil
-    ) {
-        self.id = id
-        self.kind = kind
-        self.label = label
-        self.usedPercent = usedPercent
-        self.resetsAt = resetsAt
-        self.modelIDs = modelIDs
-    }
-
-    public var roundedPercent: Int {
-        Int(max(0, min(100, usedPercent)).rounded())
-    }
-
-    public var isModelScoped: Bool {
-        if let modelIDs, !modelIDs.isEmpty { return true }
-        return kind == .weekly && id.hasPrefix("seven_day_")
-    }
-
-    public func isActive(at now: Date) -> Bool {
-        guard let resetsAt else { return true }
-        return resetsAt > now
-    }
-}
-
 public struct ClaudeUsage: Codable, Sendable, Hashable {
     public static let warningThreshold: Double = 80
 
     public var checkedAt: Date
-    public var windows: [ClaudeUsageWindow]
+    public var windows: [UsageWindow]
 
-    public init(checkedAt: Date, windows: [ClaudeUsageWindow]) {
+    public init(checkedAt: Date, windows: [UsageWindow]) {
         self.checkedAt = checkedAt
         self.windows = windows
     }
 
-    public func weeklyWindow(at now: Date) -> ClaudeUsageWindow? {
+    public func weeklyWindow(at now: Date) -> UsageWindow? {
         let active = windows.filter { $0.kind == .weekly && $0.isActive(at: now) }
         return active.first { $0.id == "seven_day" } ?? active.first { !$0.isModelScoped }
     }
 
-    public func sessionWindow(at now: Date) -> ClaudeUsageWindow? {
+    public func sessionWindow(at now: Date) -> UsageWindow? {
         let active = windows.filter { $0.kind == .session && $0.isActive(at: now) }
         return active.first { $0.id == "five_hour" } ?? active.first { !$0.isModelScoped }
     }
 
-    public func warningWindow(at now: Date) -> ClaudeUsageWindow? {
+    public func warningWindow(at now: Date) -> UsageWindow? {
         if let weekly = weeklyWindow(at: now), weekly.usedPercent >= Self.warningThreshold {
             return weekly
         }
@@ -77,7 +31,7 @@ public struct ClaudeUsage: Codable, Sendable, Hashable {
         return nil
     }
 
-    public func weeklyWarningWindow(at now: Date) -> ClaudeUsageWindow? {
+    public func weeklyWarningWindow(at now: Date) -> UsageWindow? {
         guard let weekly = weeklyWindow(at: now), weekly.usedPercent >= Self.warningThreshold else { return nil }
         return weekly
     }
@@ -92,7 +46,7 @@ public struct ClaudeUsage: Codable, Sendable, Hashable {
     }
 
     public static func formatLine(
-        window: ClaudeUsageWindow,
+        window: UsageWindow,
         checkedAt: Date,
         now: Date,
         timeZone: TimeZone = .current,
@@ -105,7 +59,7 @@ public struct ClaudeUsage: Codable, Sendable, Hashable {
     }
 
     public static func notificationBody(
-        for window: ClaudeUsageWindow,
+        for window: UsageWindow,
         now: Date,
         timeZone: TimeZone = .current,
         locale: Locale = Locale(identifier: "en_US_POSIX")
@@ -162,7 +116,7 @@ public struct ClaudeUsageNotice: Codable, Sendable, Hashable {
         self.notifiedWeeklyResetAt = notifiedWeeklyResetAt
     }
 
-    public mutating func takeWeeklyAlert(for usage: ClaudeUsage?, at now: Date) -> ClaudeUsageWindow? {
+    public mutating func takeWeeklyAlert(for usage: ClaudeUsage?, at now: Date) -> UsageWindow? {
         guard let weekly = usage?.weeklyWarningWindow(at: now),
               let resetsAt = weekly.resetsAt,
               resetsAt > now

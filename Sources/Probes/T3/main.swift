@@ -1401,17 +1401,38 @@ func probeUsage() async throws {
     let backend = makeBackend()
     let began = clock.now
     try await backend.connect()
-    let usage = await backend.claudeUsage()
-    say("claudeUsage after \(milliseconds(clock.now - began)):")
-    if let usage {
-        say("  checkedAt: \(usage.checkedAt.ISO8601Format()) (\(ClaudeUsage.formatFreshness(checkedAt: usage.checkedAt, now: Date())))")
-        for window in usage.windows {
+    let read = await backend.usageLimits()
+    let limits = read?.providers ?? []
+    say("usageLimits after \(milliseconds(clock.now - began)): \(limits.count) providers")
+    for provider in limits {
+        say("  \(provider.name) (\(provider.id), \(provider.driver)) \(ClaudeUsage.formatFreshness(checkedAt: provider.checkedAt, now: Date()))\(provider.unavailable.map { " unavailable: \($0)" } ?? "")")
+        for window in provider.windows {
             let reset = window.resetsAt.map { $0.ISO8601Format() } ?? "none"
-            say("  window \(window.id) [\(window.kind.rawValue)] \(window.label): \(window.usedPercent)% resets=\(reset) modelIDs=\(window.modelIDs ?? [])")
+            let duration = window.duration.map { "\(Int($0 / 60))m" } ?? "none"
+            say("    window \(window.id) [\(window.kind.rawValue)] \(window.label): resets=\(reset) duration=\(duration) modelIDs=\(window.modelIDs ?? []) pace=\(window.pace(at: Date()).map { "\($0)" } ?? "none")")
         }
-        say("  warningLine: \(usage.warningLine(at: Date()) ?? "none")")
-    } else {
-        say("  nil (no Claude usage windows returned)")
+        for banked in provider.banked {
+            say("    banked \(banked.label): \(banked.count) expires=\(banked.expiresAt?.ISO8601Format() ?? "none")")
+        }
+    }
+    say("  warningLine: \(read?.claude?.warningLine(at: Date()) ?? "none")")
+    let weeks = UsageReport.weeks(for: read?.claude, now: Date(), local: .current)
+    let queries = UsageReport.queries(weeks: weeks, local: Calendar.current, now: Date(), provisional: true)
+    say("  limit weeks follow Claude: \(weeks.followsClaude), zone \(weeks.zone.identifier), this week starts \(weeks.thisWeekStarts.ISO8601Format())")
+    for (name, query) in [("weekly", queries.weekly), ("daily", queries.daily)] {
+        for provisional in [true, false] {
+            var asked = query
+            asked.provisional = provisional
+            let started = clock.now
+            do {
+                let summary = try await backend.usageSummary(asked)
+                let providers = Set(summary.buckets.map(\.provider)).sorted()
+                let unpriced = summary.buckets.filter { $0.unpricedTokens > 0 }.count
+                say("  \(name) \(asked.sinceDay)...\(asked.untilDay) provisional=\(provisional) after \(milliseconds(clock.now - started)): \(summary.buckets.count) buckets, providers \(providers), \(unpriced) with unpriced tokens, pricing \(summary.pricing.status.rawValue), refreshing \(summary.isRefreshing), scan \(summary.scanMilliseconds) ms")
+            } catch {
+                say("  \(name) provisional=\(provisional) failed: \(error.localizedDescription)")
+            }
+        }
     }
     await backend.signOut()
     await backend.disconnect()

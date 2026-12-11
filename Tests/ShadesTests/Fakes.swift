@@ -324,7 +324,9 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
         if neverGivesItsSchedules { for await _ in neverScheduled.stream {} }
         return scheduled
     }
-    @MainActor func claudeUsage() async -> ClaudeUsage? { usage }
+    @MainActor func usageLimits() async -> UsageLimitsRead? {
+        UsageLimitsRead(providers: usage.map { [ProviderLimits(id: "claudeAgent", driver: "claudeAgent", name: "Claude", checkedAt: $0.checkedAt, windows: $0.windows)] } ?? [], claude: usage)
+    }
     var scheduledToggled: [(id: String, enabled: Bool, machine: Machine)] = []
     var scheduledRan: [(id: String, machine: Machine)] = []
     var scheduledActionError: Error?

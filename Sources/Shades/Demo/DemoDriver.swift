@@ -1026,7 +1026,7 @@ final class DemoDriver {
                 let percent = Double(rest) ?? 84
                 let now = controller.now()
                 let resets = now.addingTimeInterval(3 * 24 * 60 * 60)
-                let window = ClaudeUsageWindow(id: "seven_day", kind: .weekly, label: "Weekly", usedPercent: percent, resetsAt: resets)
+                let window = UsageWindow(id: "seven_day", kind: .weekly, label: "Weekly", usedPercent: percent, resetsAt: resets)
                 controller.applyClaudeUsage(ClaudeUsage(checkedAt: now.addingTimeInterval(-4 * 60), windows: [window]))
             }
             print("usage \(controller.claudeUsageLine ?? "none")")

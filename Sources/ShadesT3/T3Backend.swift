@@ -639,12 +639,18 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         await resolvedProjectPaths([task])[0]
     }
 
-    public func claudeUsage() async -> ClaudeUsage? {
+    public func usageLimits() async -> UsageLimitsRead? {
         guard (try? await socket.connect()) != nil else { return nil }
         guard let config: T3Wire.ServerConfig = try? await socket.call(T3Wire.Method.serverGetConfig, T3Wire.Empty()) else {
             return nil
         }
-        return config.claudeUsage
+        return config.usageLimits
+    }
+
+    public func usageSummary(_ query: UsageQuery) async throws -> UsageSummary {
+        try await socket.connect()
+        let answer: T3Wire.UsageSummary = try await socket.call(T3Wire.Method.serverGetUsageSummary, T3Wire.UsageSummaryInput(query))
+        return answer.summary
     }
 
     public func exchanges(threadID: String) async -> [Exchange]? {

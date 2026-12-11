@@ -89,7 +89,10 @@ extension AppController {
     func runHealthCheck(each: (([HealthFinding]) -> Void)? = nil, asksServer: Bool = true) async -> [HealthFinding] {
         healthChecks += 1
         let check = healthChecks
-        if asksServer { askServer(tryingAgain: each != nil, each: each) }
+        if asksServer {
+            askServer(tryingAgain: each != nil, each: each)
+            askUsage(each: each)
+        }
         let kittens = loadKittens().filter { !$0.planned }
         let asking = Task { await askT3(about: kittens) }
         if let answers = await within(t3Wait, { await asking.value }) {
@@ -144,6 +147,24 @@ extension AppController {
         return answers
     }
 
+    private func askUsage(each: (([HealthFinding]) -> Void)?) {
+        guard let readUsageSummary, usageCheck == nil else { return }
+        let today = UsageDay.string(now(), in: Calendar.current)
+        usageCheck = Task {
+            let found: UsageHealth
+            do {
+                _ = try await readUsageSummary(UsageQuery(sinceDay: today, untilDay: today, timeZone: TimeZone.current.identifier, provisional: true))
+                found = .readable
+            } catch {
+                found = .unreadable(error.localizedDescription)
+            }
+            usageCheck = nil
+            guard found != usageHealth else { return }
+            usageHealth = found
+            if health != nil { await runHealthCheck(each: each, asksServer: false) }
+        }
+    }
+
     private func routinesT3CanLose(of kittens: [Kitten], among schedules: [ScheduledTask]) async -> [KittenRoutines] {
         let tasks = schedules.filter(\.canBeLost)
         guard !tasks.isEmpty else { return [] }
@@ -173,6 +194,7 @@ extension AppController {
         facts.kittensNotInT3 = t3.kittensNotInT3
         facts.routinesT3CanLose = t3.routinesT3CanLose
         facts.doingGaps = t3.doingGaps
+        facts.usage = usageHealth
         facts.kittensCheck = KittensCheck(summary: kittensCheckSummary(), kittens: kittens, now: now())
         facts.claudeFallback = activeClaudeFallback
         facts.server = serverHealth

@@ -94,7 +94,8 @@ MainActor.assumeIsolated {
                 saveClaudeLimit: { limit in
                     if !keepsToItself, !DevFlags.wantsFlow { try? limit.save() }
                 },
-                claudeUsage: { await backend.claudeUsage() },
+                usageLimits: { await backend.usageLimits() },
+                usageSummary: { try await backend.usageSummary($0) },
                 claudeUsageNotice: keepsToItself ? ClaudeUsageNotice() : ClaudeUsageNotice.load(),
                 saveClaudeUsageNotice: { notice in
                     if !keepsToItself, !DevFlags.wantsFlow { try? notice.save() }

@@ -54,7 +54,8 @@ struct T3Machine: Sendable {
                 let file = home.appendingPathComponent("userdata/environment-id")
                 return (try? String(contentsOf: file, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
             },
-            scratchRoot: home.appendingPathComponent("scratch", isDirectory: true).standardizedFileURL.path
+            scratchRoot: home.appendingPathComponent("scratch", isDirectory: true).standardizedFileURL.path,
+            scopes: T3Wire.scopes + [T3Wire.readsUsage]
         )
     }
 

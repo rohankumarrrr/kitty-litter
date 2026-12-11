@@ -34,7 +34,8 @@ final class AppController {
     let flushInbox: () -> Void
     let lastRan: Date
     let saveClaudeLimit: (ClaudeUsageLimit) -> Void
-    let readClaudeUsage: @Sendable () async -> ClaudeUsage?
+    let readUsageLimits: @Sendable () async -> UsageLimitsRead?
+    let readUsageSummary: (@Sendable (UsageQuery) async throws -> UsageSummary)?
     let saveClaudeUsageNotice: (ClaudeUsageNotice) -> Void
     let hidesTestThreads: Bool
     let notify: (NeedsYouAlert) -> Void
@@ -120,6 +121,7 @@ final class AppController {
         }
     }
     var claudeUsage: ClaudeUsage?
+    var usageLimits: [ProviderLimits] = []
     var claudeUsageNextRefreshAt: Date?
     var claudeUsageRefreshEvery: TimeInterval = 5 * 60
     var claudeUsageTask: Task<Void, Never>?
@@ -259,6 +261,8 @@ final class AppController {
     var syncWait: TimeInterval = 10
     let runSync: @Sendable ([String]) async -> Void
     var serverCheck: Task<Void, Never>?
+    var usageHealth: UsageHealth?
+    var usageCheck: Task<Void, Never>?
     var claudeLimitResetTask: Task<Void, Never>?
     var carryOns: [String: Task<Bool, Never>] = [:]
     var switches: [String: Task<Bool, Never>] = [:]
@@ -309,7 +313,8 @@ final class AppController {
         lastRan = dependencies.lastRan
         claudeLimit = dependencies.claudeLimit
         saveClaudeLimit = dependencies.saveClaudeLimit
-        readClaudeUsage = dependencies.claudeUsage ?? { nil }
+        readUsageLimits = dependencies.usageLimits ?? { nil }
+        readUsageSummary = dependencies.usageSummary
         claudeUsageNotice = dependencies.claudeUsageNotice
         saveClaudeUsageNotice = dependencies.saveClaudeUsageNotice
         hidesTestThreads = dependencies.hidesTestThreads
