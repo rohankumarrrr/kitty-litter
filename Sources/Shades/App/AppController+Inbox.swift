@@ -67,6 +67,16 @@ extension AppController {
         }
     }
 
+    func fileSaid(_ words: String?, sorted: SortedReport?, report: String?, of thread: AgentThread, by kitten: Kitten?) {
+        let readable = mayRead(thread, by: kitten)
+        guard readable || kitten != nil, report?.contains(where: { !$0.isWhitespace }) == true else { return }
+        let bubble = readable ? words : nil
+        let lines = sorted.flatMap { $0.hasLines ? $0 : nil } ?? SortedReport(note: bubble ?? opening(of: report), isOpening: true)
+        guard inbox.fileSaid(lines, from: thread, at: now(), id: { UUID().uuidString }) else { return }
+        keepInbox()
+        inboxChanged()
+    }
+
     func onlyPassedOn(_ sorted: SortedReport?, report: String?, of thread: AgentThread) -> Bool {
         if inbox.wasCorrected(thread.id) { return false }
         guard let sorted else {
@@ -123,7 +133,7 @@ extension AppController {
     func startInbox() {
         keepInbox()
         showNeedsYouCount()
-        let news = inboxEntries.filter { $0.needsYou || $0.kind == .shipped }
+        let news = inboxNews.filter { $0.needsYou || $0.kind == .shipped }
         if !news.isEmpty { nudgeInbox(about: news.map { .thread($0.threadID) }) }
         renderBubble()
     }
@@ -140,14 +150,18 @@ extension AppController {
     var inboxBubbleWords: String {
         let kittens = loadKittens()
         let owners = KittenBoard.Owners(kittens)
-        return CatWords.inboxBubble(inboxEntries.filter { !lockdownHolds(.thread($0.threadID)) }) { entry in
+        return CatWords.inboxBubble(inboxNews.filter { !lockdownHolds(.thread($0.threadID)) }) { entry in
             let thread = latestThreads.first { $0.id == entry.threadID }
             return (thread.flatMap(owners.of) ?? kittens.first { KittenBoard.belongs(title: entry.threadTitle, projectPath: nil, to: $0) })?.name
         }
     }
 
     var messagesMenuLine: String? {
-        CatWords.inboxSummary(inboxEntries)
+        CatWords.inboxSummary(inboxNews)
+    }
+
+    private var inboxNews: [InboxEntry] {
+        inboxEntries.filter { $0.saidInBubble != true }
     }
 
     func showNeedsYouCount() {

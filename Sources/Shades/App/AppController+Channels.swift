@@ -106,7 +106,7 @@ extension AppController {
         }
         guard nudgeOnClose else { return }
         nudgeOnClose = false
-        guard CatWords.inboxSummary(inboxEntries) != nil else { return }
+        guard messagesMenuLine != nil else { return }
         inboxNudge = true
         renderBubble()
     }

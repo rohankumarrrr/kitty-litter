@@ -4256,8 +4256,75 @@ final class FlowTests: XCTestCase {
         await controller.reportTask?.value
         for _ in 0..<20 { await Task.yield() }
         XCTAssertEqual(stage.bubble, .notice(caption: "Steve Pawsniak: Tailor resume", text: "Your resume is ready.", threadID: "s"))
+        XCTAssertEqual(rows.map(\.kind), [.note])
+        XCTAssertEqual(rows.map(\.text), ["Your resume is ready."])
+        XCTAssertEqual(savedInbox?.entries, rows)
+    }
+
+    func testEveryDoneBubbleLeavesARowInActivityThatNeverAsksForYou() async {
+        kittens = [inboxKitten, steve]
+        backend.reports["s"] = String(repeating: "I rewrote every section of the resume and checked it twice. ", count: 12)
+        backend.replies = [[.finished(fullText: "SHIPPED: The new resume is ready.\nNOTE: It fits on one page.")]]
+        controller.threadsChanged([work("s", title: "Tailor resume", status: .running)])
+        var done = work("s", title: "Tailor resume", run: "run-1")
+        done.projectPath = steve.folder
+        controller.threadsChanged([done])
+        await controller.reportTask?.value
+        for _ in 0..<20 { await Task.yield() }
+
+        XCTAssertEqual(stage.bubble, .notice(caption: "Steve Pawsniak: Tailor resume", text: "The new resume is ready. It fits on one page.", threadID: "s"))
+        XCTAssertEqual(backend.sent.count, 1, "the bubble and the row share one sort")
+        XCTAssertEqual(rows.map(\.kind), [.shipped])
+        XCTAssertEqual(rows.map(\.text), ["The new resume is ready. It fits on one page."])
+        XCTAssertEqual(rows.map(\.threadID), ["s"])
+        XCTAssertFalse(rows.contains(where: \.needsYou))
+        XCTAssertEqual(savedInbox?.entries, rows)
+        XCTAssertNil(controller.messagesMenuLine, "a row the bubble already said isn't news")
+
+        controller.bubbleDismissed(byClick: true)
+        controller.startInbox()
+        XCTAssertNil(stage.bubble, "nor does it bring the inbox bubble back")
+
+        controller.inboxAction(.clear(.shipped))
         XCTAssertTrue(rows.isEmpty)
-        XCTAssertEqual(savedInbox?.entries ?? [], [])
+    }
+
+    func testAPrivateThreadsDoneBubbleLeavesOnlyItsFirstSentencesUnderAlso() async {
+        kittens = [inboxKitten, steve]
+        var settings = controller.settings
+        settings.privateFolders = PrivateFolders([steve.folder])
+        controller.apply(settings)
+        let report = "Moved the money. " + String(repeating: "Here is every detail of what changed and why it changed. ", count: 12)
+        backend.reports["s"] = report
+        controller.threadsChanged([work("s", title: "Tailor resume", status: .running)])
+        var done = work("s", title: "Tailor resume")
+        done.projectPath = steve.folder
+        done.folders = [steve.folder]
+        controller.threadsChanged([done])
+        await controller.reportTask?.value
+        for _ in 0..<20 { await Task.yield() }
+
+        XCTAssertTrue(backend.sent.isEmpty, "nothing of a private thread goes to a model")
+        XCTAssertEqual(rows.map(\.kind), [.note])
+        XCTAssertEqual(rows.map(\.text), [ReportDigest.firstSentences(of: report)])
+    }
+
+    func testAPrivateThreadNoKittenOwnsLeavesNoRow() async {
+        var settings = controller.settings
+        settings.privateFolders = PrivateFolders(["/private/vault"])
+        controller.apply(settings)
+        backend.reports["v"] = "Moved the money."
+        var running = work("v", title: "Sort the accounts", status: .running)
+        running.folders = ["/private/vault"]
+        controller.threadsChanged([running])
+        var done = work("v", title: "Sort the accounts")
+        done.folders = ["/private/vault"]
+        controller.threadsChanged([done])
+        await controller.reportTask?.value
+        for _ in 0..<20 { await Task.yield() }
+
+        XCTAssertEqual(stage.bubble, .notice(caption: "Done: Sort the accounts", text: "Moved the money.", threadID: "v"))
+        XCTAssertTrue(rows.isEmpty, "only a kitten's private thread leaves its first sentences, as an inbox kitten's does")
     }
 
     func testAThreadWithNoRunIDKeepsToTheBubble() async {
@@ -4268,7 +4335,8 @@ final class FlowTests: XCTestCase {
         await controller.reportTask?.value
         for _ in 0..<20 { await Task.yield() }
         XCTAssertEqual(stage.bubble, .notice(caption: "Clawde: Fix login", text: "It went well.", threadID: "w"))
-        XCTAssertTrue(rows.isEmpty)
+        XCTAssertEqual(rows.map(\.text), ["It went well."])
+        XCTAssertFalse(rows.contains(where: \.needsYou))
     }
 
     func testAThreadThatPicksUpAgainIsntFiledUntilItStops() async {
