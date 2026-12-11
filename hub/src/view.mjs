@@ -44,6 +44,7 @@ export function parsePlaceKey(rawKey) {
   const key = typeof rawKey === 'string' && rawKey.length > 0 ? rawKey : 'home';
   if (key === 'home') return { kind: 'home', key: 'home' };
   if (key === 'routines') return { kind: 'routines', kittenId: null, key: 'routines' };
+  if (key === 'usage') return { kind: 'usage', key: 'usage' };
   if (key.startsWith('rt:')) {
     const kittenId = unescapePlacePart(key.slice(3));
     if (kittenId) return { kind: 'routines', kittenId, key };
@@ -1283,6 +1284,15 @@ function buildPlaces(model, routineGroups) {
     });
   }
 
+  if (model.snap.usage) {
+    places.push({
+      key: 'usage',
+      title: 'Usage',
+      state: model.snap.usage.meter ? `Claude: ${model.snap.usage.meter} this week` : "What's left, and what it would cost",
+      icon: 'usage',
+    });
+  }
+
   for (const kitten of kittens) {
     if (kitten.planned) continue;
     const isServer = kitten.runsOn === 'server';
@@ -1356,6 +1366,19 @@ export function buildStandbyPhoneView({ key, state, t3, localKittens = [], nowMs
   };
   if (model.snap.usageLine) base.usage = model.snap.usageLine;
   if (model.snap.you) base.you = model.snap.you;
+
+  if (parsed.kind === 'usage') {
+    return {
+      ...base,
+      key: 'usage',
+      title: 'Usage',
+      subtitle: "What's left on each plan, and what your use would cost at API prices.",
+      back: 'home',
+      backTitle: 'The Kitty Litter',
+      rows: [],
+      ...(model.snap.usage ? { dashboard: model.snap.usage } : {}),
+    };
+  }
 
   if (parsed.kind === 'routines') {
     if (parsed.kittenId) {

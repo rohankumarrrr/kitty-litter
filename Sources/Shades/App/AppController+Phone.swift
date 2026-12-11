@@ -56,6 +56,7 @@ extension AppController {
         link.readPriorities = { [weak self] in self?.readPriorities($0) ?? Priorities() }
         link.takesFiles = { [weak self] in self?.takesFiles($0) ?? false }
         link.usageLine = { [weak self] in self?.claudeUsageLine }
+        link.usageBoard = { [weak self] in self?.phoneUsage }
         link.fetchWorkspaceFile = { [backend] threadID, path in
             await backend.workspaceFile(threadID: threadID, path: path)
         }
@@ -286,6 +287,7 @@ extension AppController {
             followUpBehavior: settings.followUpBehavior,
             lockdown: settings.lockdown,
             usageLine: claudeUsageLine,
+            usage: phoneUsage,
             claudeFallbackResetAt: activeClaudeFallback?.resetAt,
             you: MessagesInk.pictureDataURI,
             userStoppedRuns: inbox.userStoppedRuns,

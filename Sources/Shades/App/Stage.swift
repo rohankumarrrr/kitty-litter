@@ -108,6 +108,7 @@ protocol CatStage: AnyObject {
     func showUsageLine(_ line: String?)
     func showUsage(_ board: UsageBoard)
     func showUsageMeter(_ meter: String?)
+    var isUsagePageOpen: Bool { get }
 }
 
 extension CatStage {
@@ -119,6 +120,7 @@ extension CatStage {
     func showUsageLine(_ line: String?) {}
     func showUsage(_ board: UsageBoard) {}
     func showUsageMeter(_ meter: String?) {}
+    var isUsagePageOpen: Bool { false }
 }
 
 struct SettingsForm: Equatable {

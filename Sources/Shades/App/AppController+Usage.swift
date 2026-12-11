@@ -22,6 +22,7 @@ extension AppController {
             self.claudeUsageTask = nil
             self.claudeUsageNextRefreshAt = self.now().addingTimeInterval(self.claudeUsageRefreshEvery)
             self.applyUsageLimits(limits)
+            self.refreshUsageForPhoneIfDue()
         }
     }
 

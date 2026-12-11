@@ -118,6 +118,7 @@ enum PagePlaces {
           $('notify').hidden = next !== 'activity' || !$('notifytext').textContent;
           $('rows').className = mode === 'chat' ? 'chat' : isTab(next) ? 'list with-tabs' : 'list';
           $('rows').replaceChildren();
+          renderUsage(null);
           updateTabs(next);
           away(false);
           fill();
@@ -372,6 +373,7 @@ enum PagePlaces {
           olderAsked = null;
           if (next.places && next.places.length) lastPlaces = next.places;
           renderHeader(next);
+          renderUsage(next);
           const mode = pageMode(next.key);
           $('rows').className = mode === 'chat' ? 'chat' : isTab(next.key) ? 'list with-tabs' : 'list';
           updateTabs(next.key, next.places);

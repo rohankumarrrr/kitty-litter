@@ -152,16 +152,7 @@ final class UsageLineRow: SettingsControl {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    var value: String {
-        let totals = line.totals
-        switch measure {
-        case .tokens:
-            return UsageWords.tokens(totals.tokens) + (totals.unpricedTokens > 0 && totals.unpricedTokens < totals.tokens ? " (\(UsageWords.tokens(totals.unpricedTokens)) unpriced)" : "")
-        case .cost:
-            if totals.pricedUSD <= 0, totals.unpricedTokens > 0 { return "Unpriced · \(UsageWords.tokens(totals.unpricedTokens)) tokens" }
-            return UsageWords.money(totals.pricedUSD) + (totals.unpricedTokens > 0 ? " + \(UsageWords.tokens(totals.unpricedTokens)) unpriced" : "")
-        }
-    }
+    var value: String { UsageWords.lineValue(line.totals, measure) }
 
     override var acceptsFirstResponder: Bool { kind != .source && super.acceptsFirstResponder }
     override var canBecomeKeyView: Bool { kind != .source && super.canBecomeKeyView }

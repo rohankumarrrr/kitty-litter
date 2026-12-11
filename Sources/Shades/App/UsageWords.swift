@@ -12,6 +12,8 @@ enum UsageWords {
     static let noLimits = "T3 Code hasn't shared any limits yet."
     static let notCounted = "claude.ai chats leave no record on this Mac, so they aren't counted."
     static let clearFilter = "Show all"
+    static let phoneState = "What's left, and what it would cost"
+    static let phoneProblem = "T3 Code couldn't add up your usage just now. Your Mac will try again."
 
     static func meter(_ window: UsageWindow) -> String {
         "\(window.leftPercent)% left"
@@ -40,6 +42,16 @@ enum UsageWords {
         switch measure {
         case .cost: totals.pricedUSD <= 0 && totals.unpricedTokens > 0 ? unpriced : money(totals.pricedUSD)
         case .tokens: tokens(totals.tokens)
+        }
+    }
+
+    static func lineValue(_ totals: UsageReport.Totals, _ measure: UsageReport.Measure) -> String {
+        switch measure {
+        case .tokens:
+            return tokens(totals.tokens) + (totals.unpricedTokens > 0 && totals.unpricedTokens < totals.tokens ? " (\(tokens(totals.unpricedTokens)) unpriced)" : "")
+        case .cost:
+            if totals.pricedUSD <= 0, totals.unpricedTokens > 0 { return "Unpriced · \(tokens(totals.unpricedTokens)) tokens" }
+            return money(totals.pricedUSD) + (totals.unpricedTokens > 0 ? " + \(tokens(totals.unpricedTokens)) unpriced" : "")
         }
     }
 

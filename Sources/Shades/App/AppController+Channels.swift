@@ -43,6 +43,7 @@ extension AppController {
         stage.showChannels(channels.open(threads: latestThreads), selecting: selection)
         updateClaudeUsageDisplay()
         refreshClaudeUsageIfNeeded()
+        if stage.isUsagePageOpen, !isUsageOpen { usagePageOpened() }
         renderBubble()
     }
 
@@ -97,6 +98,7 @@ extension AppController {
 
     func channelsClosed() {
         stopClaudeUsageFreshnessTick()
+        usagePageClosed()
         if phone?.isHolding != true { channels.close() }
         messagesClosings += 1
         if listeningBox == .messages { cancelListening() }

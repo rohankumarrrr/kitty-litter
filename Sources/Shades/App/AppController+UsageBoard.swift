@@ -25,17 +25,55 @@ struct UsageBoard: Equatable {
 }
 
 extension AppController {
+    static let phoneUsageEvery: TimeInterval = 30 * 60
+
     func usagePageOpened() {
         isUsageOpen = true
-        guard usageBoardTask == nil else { return showUsageBoard() }
+        guard usageBoardTask == nil else {
+            usageBoardWantsFresh = true
+            return showUsageBoard()
+        }
+        readUsageBoard(passes: [true, false], readingLimits: true)
+    }
+
+    func usagePageClosed() {
+        isUsageOpen = false
+    }
+
+    func refreshUsageForPhoneIfDue() {
+        guard settings.phone, usageBoardTask == nil else { return }
+        if let askedAt = usageBoardAskedAt, now().timeIntervalSince(askedAt) < Self.phoneUsageEvery { return }
+        readUsageBoard(passes: [true], readingLimits: false)
+    }
+
+    var phoneUsage: PhoneUsage? {
+        guard settings.phone else { return nil }
+        if let shown = phoneUsageShown { return shown }
+        let built = PhoneUsage(usageBoard, now: now())
+        phoneUsageShown = .some(built)
+        return built
+    }
+
+    func showUsageBoard() {
+        usageBoard.limits = usageLimits
+        usageBoard.claude = claudeUsage
+        usageBoard.home = home
+        phoneUsageShown = nil
+        guard isUsageOpen else { return }
+        stage.showUsage(usageBoard)
+    }
+
+    private func readUsageBoard(passes: [Bool], readingLimits: Bool) {
+        usageBoardAskedAt = now()
+        usageBoardWantsFresh = false
         usageBoard.isLoading = true
         showUsageBoard()
         usageBoardTask = Task { [weak self, readUsageLimits, readUsageSummary] in
-            let read = await readUsageLimits()
+            let read = readingLimits ? await readUsageLimits() : nil
             guard let self else { return }
-            self.applyUsageLimits(read)
+            if readingLimits { self.applyUsageLimits(read) }
             let weeks = UsageReport.weeks(for: self.claudeUsage, now: self.now(), local: .current)
-            for provisional in [true, false] {
+            for provisional in passes {
                 let queries = UsageReport.queries(weeks: weeks, local: .current, now: self.now(), provisional: provisional)
                 do {
                     guard let readUsageSummary else { throw UsageUnavailable() }
@@ -54,19 +92,12 @@ extension AppController {
             self.usageBoard.isLoading = false
             self.usageBoardTask = nil
             self.showUsageBoard()
+            self.phone?.refreshUsage()
+            self.phoneHub?.scheduleSnapshotSync()
+            if self.usageBoardWantsFresh, self.isUsageOpen {
+                self.readUsageBoard(passes: [false], readingLimits: true)
+            }
         }
-    }
-
-    func usagePageClosed() {
-        isUsageOpen = false
-    }
-
-    func showUsageBoard() {
-        usageBoard.limits = usageLimits
-        usageBoard.claude = claudeUsage
-        usageBoard.home = home
-        guard isUsageOpen else { return }
-        stage.showUsage(usageBoard)
     }
 }
 

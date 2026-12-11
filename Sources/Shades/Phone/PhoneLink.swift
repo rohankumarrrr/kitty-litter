@@ -43,6 +43,7 @@ final class PhoneLink {
     var readPriorities: ([Kitten]) -> Priorities = { _ in Priorities() }
     var takesFiles: (MessageTarget) -> Bool = { $0.takesFiles }
     var usageLine: () -> String? = { nil }
+    var usageBoard: () -> PhoneUsage? = { nil }
     var fetchWorkspaceFile: (String, String) async -> WorkspaceFileData? = { _, _ in nil }
     var fetchAttachment: (String, String, Int) async -> DownloadedAttachment? = { _, _, _ in nil }
     var fetchRemoteFile: (URL) async -> RemoteFilePreview.Downloaded? = { await RemoteFilePreview.fetch($0) }
@@ -126,7 +127,7 @@ final class PhoneLink {
     private func show(_ book: ChannelBook, to watcher: Watcher) {
         let place = PhonePlace(watcher.key, in: book)
         watcher.newFrom.merge(book.newFrom) { _, now in now }
-        let view = PhoneView(place, in: book, now: now(), newFrom: watcher.newFrom, t3: t3, priorities: priorities(for: book), takesFiles: takesFiles, usage: usageLine())
+        let view = PhoneView(place, in: book, now: now(), newFrom: watcher.newFrom, t3: t3, priorities: priorities(for: book), takesFiles: takesFiles, usage: usageLine(), dashboard: usageBoard())
         if place.selection?.thread != nil { watcher.opening = false }
         if !watcher.opening { watcher.key = view.key }
         guard view != watcher.shown else { return }

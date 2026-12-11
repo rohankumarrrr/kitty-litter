@@ -61,6 +61,7 @@ enum PageMarkup {
           <input id="notifybutton" type="checkbox" switch aria-labelledby="notifytitle" aria-describedby="notifytext" hidden>
         </div>
         <main id="rows" class="list"></main>
+        <section id="usageboard" aria-label="Usage" hidden></section>
         <main id="found" class="list" hidden></main>
         </div>
         </div>
