@@ -791,12 +791,16 @@ final class FakeServerBackend: ServerBackend, @unchecked Sendable {
     var projects: [String: String] = [:]
     var folders: [String: String] = [:]
     var isDown = false
-    var failsToStart = false
+    var notStarted: ServerNotStarted.Reason?
+    var dropsTheLaunch = false
+    var holdsTheLaunch = false
     var neverAnswers = false
-    var neverStarts = false
     var whileLookingUp: (() async -> Void)?
     var reply = AgentReplyEvent.finished(fullText: "Done.")
     private let never = AsyncStream<Void>.makeStream()
+    private let hold = AsyncStream<Void>.makeStream()
+
+    func letGo() { hold.continuation.finish() }
 
     var started: [ServerPrompt] { lock.withLock { _started } }
     var lookups: Int { lock.withLock { _lookups } }
@@ -824,18 +828,18 @@ final class FakeServerBackend: ServerBackend, @unchecked Sendable {
             _started.append(prompt)
             return _started.count
         }
-        if failsToStart { return AsyncThrowingStream { $0.finish(throwing: URLError(.networkConnectionLost)) } }
-        if neverStarts {
-            let never = never
-            return AsyncThrowingStream { continuation in
-                let waiting = Task { for await _ in never.stream {} }
-                continuation.onTermination = { _ in waiting.cancel() }
-            }
-        }
+        if let notStarted { return AsyncThrowingStream { $0.finish(throwing: ServerNotStarted(notStarted)) } }
+        if dropsTheLaunch { return AsyncThrowingStream { $0.finish(throwing: URLError(.networkConnectionLost)) } }
+        let hold = holdsTheLaunch ? hold.stream : nil
+        let reply = reply
         return AsyncThrowingStream { continuation in
-            continuation.yield(.started(threadID: "server-thread-\(count)"))
-            continuation.yield(self.reply)
-            continuation.finish()
+            let launching = Task {
+                if let hold { for await _ in hold {} }
+                continuation.yield(.started(threadID: "server-thread-\(count)"))
+                continuation.yield(reply)
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in launching.cancel() }
         }
     }
 }

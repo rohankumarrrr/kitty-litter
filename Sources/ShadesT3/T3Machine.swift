@@ -28,6 +28,7 @@ struct T3Machine: Sendable {
     var scopes = T3Wire.scopes
     var renewsOverHTTPS = false
     var usesADueSignInUntilItEnds = false
+    var serverWaits: ServerWaits?
 
     static func thisMac(home: URL) -> T3Machine {
         T3Machine(
@@ -81,7 +82,8 @@ struct T3Machine: Sendable {
             waitsAfterAFailedSignIn: 6 * 60 * 60,
             scopes: T3Wire.scopes + [T3Wire.mintsSessions],
             renewsOverHTTPS: true,
-            usesADueSignInUntilItEnds: true
+            usesADueSignInUntilItEnds: true,
+            serverWaits: .measured
         )
     }
 }

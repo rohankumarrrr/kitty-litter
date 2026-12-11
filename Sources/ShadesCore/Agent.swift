@@ -551,6 +551,36 @@ public protocol ServerBackend: AnyObject, Sendable {
     func start(_ prompt: ServerPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error>
 }
 
+public struct ServerNotStarted: Error, Equatable {
+    public enum Reason: Sendable, Equatable {
+        case noAnswer
+        case tooSlowToSend
+        case refused
+    }
+
+    public let reason: Reason
+
+    public init(_ reason: Reason) {
+        self.reason = reason
+    }
+}
+
+public struct ServerWaits: Sendable, Equatable {
+    public var answer: TimeInterval
+    public var slowestUplinkBytesPerSecond: Double
+
+    public static let measured = ServerWaits(answer: 5, slowestUplinkBytesPerSecond: 25_000)
+
+    public init(answer: TimeInterval, slowestUplinkBytesPerSecond: Double) {
+        self.answer = answer
+        self.slowestUplinkBytesPerSecond = slowestUplinkBytesPerSecond
+    }
+
+    public func sending(bytes: Int) -> TimeInterval {
+        answer + Double(bytes) / slowestUplinkBytesPerSecond
+    }
+}
+
 public extension AgentBackend {
     func connect(for threadID: String) async throws { try await connect() }
     func rememberOnServer(_ threadIDs: Set<String>) {}

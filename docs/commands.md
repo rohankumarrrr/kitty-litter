@@ -80,6 +80,7 @@ probe-t3 search <words>                  # how many threads T3's search names fo
 probe-t3 routines                        # how many of T3's scheduled tasks are on, run at a set time, or have no thread, and never their titles
 probe-t3 server-kitten <name> "Shades test: <title>" <words>   # starts one test thread for a real kitten on the server the way the app would, says where it landed, and archives it
 probe-t3 server-kitten <name> "Shades test: <title>" <words> https://192.0.2.1   # the same with an address that doesn't answer in place of your server's, which settings.json keeps: says what ended the wait, runs the sync command, starts the thread on this Mac and archives it
+probe-t3 server-kitten <name> "Shades test: <title>" <words> --image <picture> [--uplink <bytes a second>]   # the same with a picture you made as your screen, signed in before the clock starts: says how long the upload has, how long it took, and where the thread started. A small --uplink gives the upload less time, to see it fall back and nothing start there
 probe-t3 server-launch                   # how many projects here match one on the server by repository, then one test thread started there, read back and archived
 probe-t3 server                          # whether the server in your settings answers, a sign-in over ssh, a renewal over HTTPS, and how many projects and threads it has
 probe-t3 picture [<thread> <path>]       # a made-up picture sent and read back, or a picture in a thread's folder

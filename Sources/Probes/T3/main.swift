@@ -1021,10 +1021,12 @@ func probeServerLaunch() async throws {
 }
 
 func probeServerKitten() async throws {
-    let asked = Array(CommandLine.arguments.dropFirst(2))
+    var asked = Array(CommandLine.arguments.dropFirst(2))
+    let picturePath = take("--image", from: &asked)
+    let uplink = take("--uplink", from: &asked).flatMap(Double.init)
     let settings = Settings.load()
     guard (3...4).contains(asked.count), asked[1].hasPrefix("Shades test:") else {
-        throw NSError(domain: "usage: server-kitten <kitten's name> \"Shades test: <title>\" <words> [an address to try instead of your server's]", code: 2)
+        throw NSError(domain: "usage: server-kitten <kitten's name> \"Shades test: <title>\" <words> [an address to try instead of your server's] [--image <a picture you made>] [--uplink <bytes a second to allow for sending it>]", code: 2)
     }
     guard var server = settings.server else { return say("no server in settings.json") }
     if asked.count == 4 {
@@ -1033,8 +1035,18 @@ func probeServerKitten() async throws {
         say("trying the address you gave instead of your server's, with settings.json left alone")
     }
     guard let kitten = Kittens.load().first(where: { $0.name.lowercased() == asked[0].lowercased() }) else { return say("no kitten by that name") }
+    var screen: ScreenSnapshot?
+    if let picturePath {
+        guard let picture = FileManager.default.contents(atPath: picturePath), !picture.isEmpty else { return say("couldn't read that picture") }
+        guard server.sendsScreen, kitten.seesScreen else {
+            return say("your screen goes to the server: \(server.sendsScreen), and this kitten may see it: \(kitten.seesScreen), so the app would never send it a picture there")
+        }
+        screen = ScreenSnapshot(appName: "Probe", screenshotJPEG: picture)
+    }
+    var waits = ServerWaits.measured
+    if let uplink { waits.slowestUplinkBytesPerSecond = uplink }
     let here = makeBackend()
-    let there = T3Backend(server: server, credentials: MemoryCredentialStore(), label: "Shades probe", sessionTTL: "1h", renewBefore: 0)
+    let there = T3Backend(server: server, credentials: MemoryCredentialStore(), label: "Shades probe", sessionTTL: "1h", renewBefore: 0, waits: waits)
     let worksElsewhere = kitten.workspace != kitten.folder
     say("set to run on the server: \(kitten.runsOn == .server), may see your screen: \(kitten.seesScreen), works in another project: \(worksElsewhere)")
     var workedIn: String?
@@ -1048,6 +1060,13 @@ func probeServerKitten() async throws {
     guard let workedIn, let own else {
         await here.signOut()
         return say("where it works and its own folder are each one repository on this Mac: false")
+    }
+    let signingIn = clock.now
+    do {
+        try await there.connect()
+        say("signed in to the server before the app's clock would start, in \(milliseconds(clock.now - signingIn)), as the running app already is")
+    } catch {
+        say("couldn't sign in to the server after \(milliseconds(clock.now - signingIn)) (\(error.localizedDescription)), so the lookup below will fail as the app's would")
     }
     let began = clock.now
     let (found, took) = await withTaskGroup(of: Result<PlaceThere, Error>?.self) { group in
@@ -1065,7 +1084,7 @@ func probeServerKitten() async throws {
             }
         }
         group.addTask {
-            try? await Task.sleep(for: .seconds(serverWait))
+            try? await Task.sleep(for: .seconds(waits.answer))
             return nil
         }
         let first = await group.next() ?? nil
@@ -1080,22 +1099,38 @@ func probeServerKitten() async throws {
             if let projectID = place.projectID, let folderThere = place.kittensFolder {
                 var kittenThere = kitten
                 if worksElsewhere { kittenThere.folder = folderThere }
-                let prompt = ServerPrompt(for: kittenThere, words: asked[2], correction: false, model: settings.frontierModel, runtimeMode: settings.frontierMode.carrying(screen: false), projectID: projectID)
+                let model = settings.frontierModel
+                let prompt = screen.flatMap { ServerPrompt(for: kittenThere, words: asked[2], screen: $0, correction: false, model: model, frontierMode: settings.frontierMode.carrying(screen: true), projectID: projectID) }
+                    ?? ServerPrompt(for: kittenThere, words: asked[2], correction: false, model: model, runtimeMode: settings.frontierMode.carrying(screen: false), projectID: projectID)
                 say("the prompt names a folder on this Mac: \(prompt.text.contains(kitten.folder)), and its folder on the server: \(!worksElsewhere || prompt.text.contains(folderThere))")
-                let turn = try await runTurn(there.start(AgentPrompt(title: asked[1], text: prompt.text, model: prompt.model, runtimeMode: prompt.runtimeMode, projectID: prompt.projectID)))
-                let listed = await there.allThreads()?.first { $0.id == turn.threadID }
-                var placedHere: String?
-                if let path = listed?.projectPath, let repository = await there.repository(atPath: path) { placedHere = await here.projectPath(forRepository: repository) }
-                say("listed on the server: \(listed != nil), in the folder this Mac knows as where the kitten works: \(placedHere == kitten.workspace)")
-                try await there.archive(threadID: turn.threadID)
-                say("archived it there")
+                if let bytes = screen?.attachments.reduce(0, { $0 + $1.data.count }) {
+                    say("with a picture of \(bytes) bytes, which has \(String(format: "%.1f", waits.sending(bytes: bytes))) seconds to send, apart from the server's \(Int(waits.answer)) seconds to answer")
+                }
+                let sending = clock.now
+                do {
+                    let turn = try await runTurn(there.start(AgentPrompt(title: asked[1], text: prompt.text, attachments: prompt.attachments, model: prompt.model, runtimeMode: prompt.runtimeMode, projectID: prompt.projectID)))
+                    let listed = await there.allThreads()?.first { $0.id == turn.threadID }
+                    var placedHere: String?
+                    if let path = listed?.projectPath, let repository = await there.repository(atPath: path) { placedHere = await here.projectPath(forRepository: repository) }
+                    say("listed on the server: \(listed != nil), in the folder this Mac knows as where the kitten works: \(placedHere == kitten.workspace)")
+                    try await there.archive(threadID: turn.threadID)
+                    say("archived it there")
+                } catch let notStarted as ServerNotStarted {
+                    say("nothing started on the server, \(notStarted.reason), after \(milliseconds(clock.now - sending))")
+                    let listedThere = { await there.allThreads()?.contains { $0.title == asked[1] } ?? false }
+                    say("a thread with this title is listed on the server: \(await listedThere())")
+                    try await startOnThisMacInstead(kitten, title: asked[1], words: asked[2], screen: screen, settings: settings, here: here)
+                    say("and once that's done, \(milliseconds(clock.now - sending)) after it was sent: \(await listedThere())")
+                } catch {
+                    say("sent to the server, and it never said it started, after \(milliseconds(clock.now - sending)) (\(error.localizedDescription)), so nothing starts here too")
+                }
             }
         case .failure(let error)?:
             say("couldn't reach the server: it said so itself after \(milliseconds(took)) (\(error.localizedDescription))")
-            try await startOnThisMacInstead(kitten, title: asked[1], words: asked[2], settings: settings, here: here)
+            try await startOnThisMacInstead(kitten, title: asked[1], words: asked[2], screen: screen, settings: settings, here: here)
         case nil:
-            say("couldn't reach the server: it never answered, and the \(Int(serverWait)) second limit ended the wait after \(milliseconds(took))")
-            try await startOnThisMacInstead(kitten, title: asked[1], words: asked[2], settings: settings, here: here)
+            say("couldn't reach the server: it never answered, and the \(Int(waits.answer)) second limit ended the wait after \(milliseconds(took))")
+            try await startOnThisMacInstead(kitten, title: asked[1], words: asked[2], screen: screen, settings: settings, here: here)
         }
     } catch {
         say("stopped: \(error.localizedDescription)")
@@ -1105,7 +1140,13 @@ func probeServerKitten() async throws {
     await here.signOut()
 }
 
-let serverWait = 5.0
+func take(_ flag: String, from arguments: inout [String]) -> String? {
+    guard let at = arguments.firstIndex(of: flag), at + 1 < arguments.count else { return nil }
+    let value = arguments[at + 1]
+    arguments.removeSubrange(at...at + 1)
+    return value
+}
+
 let syncWait = 10.0
 
 struct PlaceThere: Sendable {
@@ -1113,7 +1154,7 @@ struct PlaceThere: Sendable {
     var kittensFolder: String?
 }
 
-func startOnThisMacInstead(_ kitten: Kitten, title: String, words: String, settings: Settings, here: T3Backend) async throws {
+func startOnThisMacInstead(_ kitten: Kitten, title: String, words: String, screen: ScreenSnapshot?, settings: Settings, here: T3Backend) async throws {
     let name = URL(fileURLWithPath: kitten.folder).lastPathComponent
     if let command = settings.syncCommand, let tool = command.first, isPlainName(name) {
         let began = clock.now
@@ -1124,10 +1165,10 @@ func startOnThisMacInstead(_ kitten: Kitten, title: String, words: String, setti
     }
     guard let projectID = await here.projectID(atPath: kitten.workspace) else { return say("where it works isn't a project on this Mac") }
     let model = settings.frontierModel
-    let text = Prompts.forKitten(kitten, words: words, snapshot: nil, screenshotPath: nil, screenLeftOut: false, correction: false)
-    let mode = settings.frontierMode.carrying(screen: false).held(on: model.provider)
-    say("starting it on this Mac instead, on Claude: \(model.isClaude)")
-    let turn = try await runTurn(here.start(AgentPrompt(title: title, text: text, model: model, runtimeMode: mode, projectID: projectID)))
+    let text = Prompts.forKitten(kitten, words: words, snapshot: screen, screenshotPath: nil, screenLeftOut: false, correction: false)
+    let mode = settings.frontierMode.carrying(screen: screen != nil).held(on: model.provider)
+    say("starting it on this Mac instead, on Claude: \(model.isClaude), with the picture: \(screen != nil)")
+    let turn = try await runTurn(here.start(AgentPrompt(title: title, text: text, attachments: screen?.attachments ?? [], model: model, runtimeMode: mode, projectID: projectID)))
     let listed = await here.allThreads()?.first { $0.id == turn.threadID }
     say("listed on this Mac: \(listed != nil), in the folder where the kitten works: \(listed?.projectPath == kitten.workspace), on Claude: \(listed?.isClaude == true)")
     try await here.archive(threadID: turn.threadID)

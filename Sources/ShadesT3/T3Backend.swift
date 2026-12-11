@@ -59,6 +59,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
     private let uploads: URLSession
     private let openLink: @Sendable (URL) async throws -> Void
     private let scratchRoot: String?
+    private let serverWaits: ServerWaits?
     private let lock = NSLock()
     private var scratchProjectID: String?
     private let catalog = CatalogCache()
@@ -97,10 +98,13 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         sessionTTL: String = "30d",
         renewBefore: TimeInterval = 7 * 24 * 60 * 60,
         revokesSignInsItDidntMake: Bool = true,
+        waits: ServerWaits = .measured,
         openLink: @escaping @Sendable (URL) async throws -> Void = T3Backend.openInT3
     ) {
+        var machine = T3Machine.server(server)
+        machine.serverWaits = waits
         self.init(
-            machine: .server(server),
+            machine: machine,
             credentials: credentials,
             label: label,
             sessionTTL: sessionTTL,
@@ -127,6 +131,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         self.auth = auth
         self.socket = socket
         scratchRoot = machine.scratchRoot
+        serverWaits = machine.serverWaits
         let catalog = self.catalog
         hub = T3ThreadHub(
             socket: socket,
@@ -148,8 +153,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
 
     public func start(_ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> {
         stream { [self] continuation in
-            try await connect()
-            let attachments = try await upload(prompt.attachments)
+            let attachments = try await readyToLaunch(prompt.attachments)
             let threadID = Self.newID()
             let messageID = Self.newID()
             let title = Self.title(for: prompt)
@@ -177,11 +181,11 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
                         result = try await socket.call(T3Wire.Method.launchThread, makeLaunch(commandID: Self.newID(), selection: retry))
                     } catch {
                         if prompt.projectID == nil { lock.withLock { scratchProjectID = nil } }
-                        throw error
+                        throw refusal(error)
                     }
                 } else {
                     if prompt.projectID == nil { lock.withLock { scratchProjectID = nil } }
-                    throw T3Error.rejected(reason)
+                    throw refusal(T3Error.rejected(reason))
                 }
             } catch {
                 if prompt.projectID == nil { lock.withLock { scratchProjectID = nil } }
@@ -968,7 +972,34 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         }
     }
 
-    private func upload(_ attachments: [AgentAttachment]) async throws -> [T3Wire.ChatAttachment] {
+    private func readyToLaunch(_ attachments: [AgentAttachment]) async throws -> [T3Wire.ChatAttachment] {
+        guard let waits = serverWaits else {
+            try await connect()
+            return try await upload(attachments, within: nil)
+        }
+        do {
+            try await within(waits.answer, orElse: .noAnswer) { try await self.connect() }
+            let uploaded = try await upload(attachments, within: waits)
+            try await within(waits.answer, orElse: .noAnswer) { try await self.connect() }
+            return uploaded
+        } catch let notStarted as ServerNotStarted {
+            throw notStarted
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw refusal(error) as? ServerNotStarted ?? ServerNotStarted(.noAnswer)
+        }
+    }
+
+    private func refusal(_ error: Error) -> Error {
+        guard serverWaits != nil, let error = error as? T3Error else { return error }
+        switch error {
+        case .rejected, .attachmentNotSupported: return ServerNotStarted(.refused)
+        default: return error
+        }
+    }
+
+    private func upload(_ attachments: [AgentAttachment], within waits: ServerWaits? = nil) async throws -> [T3Wire.ChatAttachment] {
         if attachments.isEmpty { return [] }
         for attachment in attachments {
             guard !attachment.data.isEmpty else {
@@ -986,9 +1017,10 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         }
 
         let origin = try await auth.currentOrigin()
+        let sending = waits?.sending(bytes: attachments.reduce(0) { $0 + $1.data.count })
         return try await withThrowingTaskGroup(of: (Int, T3Wire.ChatAttachment).self) { group in
             for (index, attachment) in attachments.enumerated() {
-                group.addTask { (index, try await self.upload(attachment, to: origin)) }
+                group.addTask { (index, try await self.upload(attachment, to: origin, answeringWithin: waits?.answer, sendingWithin: sending)) }
             }
             var uploaded: [(Int, T3Wire.ChatAttachment)] = []
             for try await result in group { uploaded.append(result) }
@@ -996,13 +1028,15 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         }
     }
 
-    private func upload(_ attachment: AgentAttachment, to origin: URL) async throws -> T3Wire.ChatAttachment {
+    private func upload(_ attachment: AgentAttachment, to origin: URL, answeringWithin answer: TimeInterval?, sendingWithin sending: TimeInterval?) async throws -> T3Wire.ChatAttachment {
         let mime = attachment.mimeType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let kind = T3Wire.attachmentKind(for: mime)
-        let ticket: T3Wire.UploadTicket = try await socket.call(
-            T3Wire.Method.createUploadURL,
-            T3Wire.CreateUploadURL(type: kind, name: attachment.name, mimeType: mime, sizeBytes: attachment.data.count)
-        )
+        let ticket: T3Wire.UploadTicket = try await within(answer, orElse: .noAnswer) {
+            try await self.socket.call(
+                T3Wire.Method.createUploadURL,
+                T3Wire.CreateUploadURL(type: kind, name: attachment.name, mimeType: mime, sizeBytes: attachment.data.count)
+            )
+        }
         guard let url = URL(string: ticket.relativeUrl, relativeTo: origin)?.absoluteURL,
               url.scheme == origin.scheme, url.host == origin.host, url.port == origin.port
         else { throw T3Error.attachmentNotSupported(name: attachment.name, reason: "T3 Code named somewhere else to send it.") }
@@ -1010,7 +1044,13 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue(mime, forHTTPHeaderField: "Content-Type")
-        let (_, response) = try await uploads.upload(for: request, from: attachment.data)
+        let uploads = uploads
+        let response: URLResponse
+        do {
+            (_, response) = try await within(sending, orElse: .tooSlowToSend) { try await uploads.upload(for: request, from: attachment.data) }
+        } catch let error as URLError where error.code == .timedOut && sending != nil {
+            throw ServerNotStarted(.tooSlowToSend)
+        }
         guard let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else {
             throw T3Error.attachmentNotSupported(name: attachment.name, reason: "T3 Code wouldn't take the upload.")
         }
@@ -1096,6 +1136,45 @@ private final class TurnProgress: @unchecked Sendable {
             case .other: break
             }
             return tracker.apply(item)
+        }
+    }
+}
+
+private func within<Value: Sendable>(
+    _ seconds: TimeInterval?,
+    orElse late: ServerNotStarted.Reason,
+    _ work: @escaping @Sendable () async throws -> Value
+) async throws -> Value {
+    guard let seconds else { return try await work() }
+    let first = FirstToSettle()
+    let working = Task { try await work() }
+    return try await withTaskCancellationHandler {
+        try await withCheckedThrowingContinuation { continuation in
+            let limit = Task {
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                guard !Task.isCancelled, first.claim() else { return }
+                working.cancel()
+                continuation.resume(throwing: ServerNotStarted(late))
+            }
+            Task {
+                let result = await working.result
+                limit.cancel()
+                if first.claim() { continuation.resume(with: result) }
+            }
+        }
+    } onCancel: {
+        working.cancel()
+    }
+}
+
+private final class FirstToSettle: @unchecked Sendable {
+    private let lock = NSLock()
+    private var settled = false
+
+    func claim() -> Bool {
+        lock.withLock {
+            defer { settled = true }
+            return !settled
         }
     }
 }

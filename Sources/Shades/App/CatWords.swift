@@ -109,7 +109,14 @@ enum CatWords {
     static let screenStaysOnThisMac = "That thread is on your server, and your screen doesn't go to it, so I sent nothing."
     static let changeIsOnTheServer = "This file is on your server, and I only change files on this Mac."
     static func needsThisMac(_ name: String) -> String { "\(name) needs this Mac for that, so it's carrying on here." }
-    static func onThisMacInstead(_ name: String) -> String { "\(name) has this, on this Mac, since I couldn't reach your server." }
+    static func onThisMacInstead(_ name: String, since reason: ServerNotStarted.Reason) -> String {
+        switch reason {
+        case .noAnswer: "\(name) has this, on this Mac, since I couldn't reach your server."
+        case .tooSlowToSend: "\(name) has this, on this Mac, since what you showed me took too long to send to your server."
+        case .refused: "\(name) has this, on this Mac, since your server turned it down."
+        }
+    }
+    static func sentToServerUnheard(_ name: String) -> String { "I sent this to \(name) on your server and didn't hear back, so I didn't start it here too." }
     static func finishedCaption(_ thread: AgentThread, kitten: Kitten? = nil) -> String {
         guard let kitten else { return "Done: \(thread.title)" }
         let prefix = "\(kitten.name):"

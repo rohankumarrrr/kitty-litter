@@ -493,7 +493,7 @@ extension AppController {
             var startedThread: String?
             var warning: Int?
             var raised: Set<String> = []
-            let onThisMacInstead = {
+            let onThisMacInstead = { (reason: ServerNotStarted.Reason) in
                 self.startFrontier(
                     title: title,
                     text: text,
@@ -504,13 +504,13 @@ extension AppController {
                     youPicked: youPicked,
                     missesScreen: missesScreen,
                     asked: asked,
-                    place: .thisMacWithServerOutOfReach,
+                    place: .thisMacInstead(since: reason),
                     onStarted: onStarted
                 )
             }
-            if place == .thisMacWithServerOutOfReach, let kitten { await bringLevel(kitten.folder) }
+            if place.ranHereSince != nil, let kitten { await bringLevel(kitten.folder) }
             var onServer: AsyncThrowingStream<AgentReplyEvent, Error>?
-            if case .server(let words) = place, let server { onServer = givingUp(after: serverWait, onTheFirstOf: server.start(words)) }
+            if case .server(let words) = place, let server { onServer = server.start(words) }
             do {
                 for try await event in onServer ?? backend.start(prompt) {
                     switch event {
@@ -535,15 +535,18 @@ extension AppController {
                         }
                         onStarted?(.reached(threadID))
                         if errand == .work, projectID == nil, messagesThreads[threadID] == nil { catsWork[threadID] = now() }
-                        let ranHereInstead = place == .thisMacWithServerOutOfReach
-                        let said = ranHereInstead ? CatWords.onThisMacInstead(displayName)
-                            : place.askedForBy != nil ? CatWords.needsThisMac(displayName)
-                            : errand == .correctionCopy ? CatWords.correctionSent(to: displayName) : CatWords.onIt(modelName: displayName)
+                        let said = if let reason = place.ranHereSince {
+                            CatWords.onThisMacInstead(displayName, since: reason)
+                        } else if place.askedForBy != nil {
+                            CatWords.needsThisMac(displayName)
+                        } else {
+                            errand == .correctionCopy ? CatWords.correctionSent(to: displayName) : CatWords.onIt(modelName: displayName)
+                        }
                         if let first = place.askedForBy {
                             if mayPopUp(.thread(first)) { tell(said, threadID: threadID, as: errand, fades: true) }
                         } else if missesScreen {
                             warning = sayPassedOn(said, threadID: threadID, missesScreen: true, asked: asked)
-                        } else if ranHereInstead || !youPicked {
+                        } else if place.ranHereSince != nil || !youPicked {
                             tell(said, threadID: threadID, as: errand, fades: true)
                         }
                     case .needsApproval(let request):
@@ -567,19 +570,14 @@ extension AppController {
                     }
                 }
                 if startedThread == nil {
-                    guard onServer == nil else {
-                        cachedServerPlaces.removeAll()
-                        return onThisMacInstead()
-                    }
                     onStarted?(.stopped(CatWords.noReply))
                     tell(CatWords.noReply, as: errand, unasked: place.askedForBy != nil)
                 }
+            } catch let notStarted as ServerNotStarted where startedThread == nil && onServer != nil {
+                cachedServerPlaces.removeAll()
+                return onThisMacInstead(notStarted.reason)
             } catch {
-                if startedThread == nil, onServer != nil {
-                    cachedServerPlaces.removeAll()
-                    return onThisMacInstead()
-                }
-                let problem = CatWords.problem(error, while: .agents)
+                let problem = startedThread == nil && onServer != nil ? CatWords.sentToServerUnheard(displayName) : CatWords.problem(error, while: .agents)
                 if startedThread == nil { onStarted?(.stopped(problem)) }
                 tell(problem, as: errand, unasked: startedThread != nil || place.askedForBy != nil)
             }
