@@ -31,6 +31,7 @@ A kitten for the system itself, a self-check, rollback, a window for reading wha
 
 ## Smaller things
 
+- Put what you pay for a plan beside the usage page's API cost, from a number you type into Settings that stays on your Mac. Today the page shows only the API cost and nothing about your plan.
 - A check on where a thread can send. The router has no way to now, but the frontier agent and kittens that see your screen need T3's tools. A `PreToolUse` hook in their folders could turn away messages and launches aimed at a kitten that isn't meant to see your screen, or T3 could take a rule for it.
 - A screen block that follows a kitten instead of its folder. T3 can run Claude with `--settings` per provider instance, so a kitten's threads could share one wherever they work. Untested, because it needs a change to T3's settings.
 

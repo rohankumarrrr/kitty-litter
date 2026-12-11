@@ -146,6 +146,7 @@ final class ChannelsView: QuietView {
     static let topWindowClearance = Opal.Space.block + Opal.Space.small
     static let historyKept = 50
     static let routinesSectionID = "routines"
+    static let usageSectionID = "usage"
 
     let sidebarHost = PageDocumentView()
     let strip = SectionStrip()
@@ -156,6 +157,7 @@ final class ChannelsView: QuietView {
     private var _pane: ChannelPane?
     private var _kittenPage: KittenPageView?
     private var _routinesPage: RoutinesPageView?
+    private var _usagePage: UsagePageView?
     private var _shadesPage: ShadesChannelView?
     private var _threadPane: ChannelPane?
     private(set) var answerDialog: AnswerDialogView?
@@ -204,6 +206,7 @@ final class ChannelsView: QuietView {
     var loadedPane: ChannelPane? { _pane }
     var loadedActivityPage: ActivityPageView? { _activityPage }
     var loadedRoutinesPage: RoutinesPageView? { _routinesPage }
+    var loadedUsagePage: UsagePageView? { _usagePage }
 
     var kittensPanel: KittensPanel {
         if let existing = _kittensPanel { return existing }
@@ -284,6 +287,38 @@ final class ChannelsView: QuietView {
         wireRoutinesPage(created)
         _routinesPage = created
         return created
+    }
+
+    var usagePage: UsagePageView {
+        if let existing = _usagePage { return existing }
+        let created = UsagePageView()
+        created.showsSidebarButton = isNarrow && customSidebar == nil
+        created.onShowSidebar = { [weak self] in self?.showSidebarFromHeader() }
+        _usagePage = created
+        return created
+    }
+
+    var isUsageOpen: Bool { customPage != nil && customPage === _usagePage }
+
+    private var isShowingStripPage: Bool {
+        guard let customPage else { return false }
+        return customPage === _routinesPage || customPage === _usagePage
+    }
+
+    private func closeStripPage() {
+        if isShowingStripPage { setCustomPage(nil) }
+    }
+
+    func openUsage() {
+        strip.dismissAccountMenu()
+        hideOverlays()
+        if isSettingsOpen { closeSettings() }
+        activeCustomSection = Self.usageSectionID
+        setCustomPage(usagePage)
+        if isNarrow { setSheetOpen(false) }
+        updateChrome()
+        animateSidebarChange { self.arrange() }
+        onUsageOpened?()
     }
 
     var shadesPage: ShadesChannelView {
@@ -383,6 +418,8 @@ final class ChannelsView: QuietView {
     var onCloseWindow: (() -> Void)?
     var onUnhandledEscape: (() -> Bool)?
     var onSettings: (() -> Void)?
+    var onUsageOpened: (() -> Void)?
+    var onUsageClosed: (() -> Void)?
     var onSelectCustomSection: ((String) -> Void)?
     var onSeen: ((ChannelSelection) -> Void)?
     private(set) var keptUnread: Set<String> = []
@@ -889,6 +926,7 @@ final class ChannelsView: QuietView {
         strip.onLockdownOff = { [weak self] in self?.onAction?(.lockdownOff) }
         strip.onShortcuts = { [weak self] in self?.perform(.cheatsheet) }
         strip.onSettings = { [weak self] in self?.onSettings?() }
+        strip.onUsage = { [weak self] in self?.openUsage() }
     }
 
     private func wireKittensPanel(_ kittensPanel: KittensPanel) {
@@ -978,11 +1016,13 @@ final class ChannelsView: QuietView {
     }
 
     func setCustomPage(_ view: NSView?) {
+        let leavingUsage = isUsageOpen && view !== _usagePage
         customPage?.removeFromSuperview()
         customPage = view
         if let view { addSubview(view, positioned: .below, relativeTo: panelEdge) }
         needsLayout = true
         needsDisplay = true
+        if leavingUsage { onUsageClosed?() }
     }
 
     func dismissAccountMenu() {
@@ -994,7 +1034,7 @@ final class ChannelsView: QuietView {
         let hadPanel = isPanelShown
         let wasCustom = activeCustomSection != nil
         activeCustomSection = nil
-        if let routines = _routinesPage, customPage === routines { setCustomPage(nil) }
+        closeStripPage()
         if section.hasPanel {
             if !wasCustom, activeSection == section {
                 if isNarrow {
@@ -1037,8 +1077,8 @@ final class ChannelsView: QuietView {
             setCustomPage(page)
             if let book { page.show(book) }
             onAction?(.refreshRoutines)
-        } else if let routines = _routinesPage, customPage === routines {
-            setCustomPage(nil)
+        } else {
+            closeStripPage()
         }
         if isNarrow { setSheetOpen(false) }
         updateChrome()
@@ -1058,7 +1098,7 @@ final class ChannelsView: QuietView {
             } else {
                 if !self.activeSection.hasPanel { self.activeSection = self.lastPanelSection }
                 self.activeCustomSection = nil
-                if let routines = self._routinesPage, self.customPage === routines { self.setCustomPage(nil) }
+                self.closeStripPage()
                 self.isSidebarHidden = false
             }
         }
@@ -1261,6 +1301,7 @@ final class ChannelsView: QuietView {
         _pane?.showsSidebarButton = wantsSidebarButton
         _kittenPage?.showsSidebarButton = wantsSidebarButton
         _routinesPage?.showsSidebarButton = isNarrow && customSidebar == nil
+        _usagePage?.showsSidebarButton = isNarrow && customSidebar == nil
         _shadesPage?.showsSidebarButton = wantsSidebarButton
         _threadPane?.showsSidebarButton = wantsSidebarButton
 
@@ -1514,7 +1555,7 @@ final class ChannelsView: QuietView {
 
     private func syncSection(for selection: ChannelSelection) {
         activeCustomSection = nil
-        if let routines = _routinesPage, customPage === routines { setCustomPage(nil) }
+        closeStripPage()
         switch selection.place {
         case .activity:
             activeSection = .activity
@@ -1591,6 +1632,7 @@ final class ChannelsView: QuietView {
         loadedPanes.forEach { $0.restyle() }
         _kittenPage?.restyle()
         _routinesPage?.restyle()
+        _usagePage?.restyle()
         _activityPage?.restyle()
         _inWindowSettings?.restyle()
         _shadesPage?.restyle()

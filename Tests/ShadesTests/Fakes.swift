@@ -51,6 +51,7 @@ final class FakeStage: CatStage {
     var copied: String?
     var openedSettings: [Permissions.Pane] = []
     var usageLines: [String?] = []
+    var usageBoards: [UsageBoard] = []
     var arriveImmediately = true
     var isPointerOnBubble = false
     var pendingArrival: (() -> Void)?
@@ -171,6 +172,7 @@ final class FakeStage: CatStage {
     func copyToPasteboard(_ text: String) { copied = text }
     func openSettings(_ pane: Permissions.Pane) { openedSettings.append(pane) }
     func showUsageLine(_ line: String?) { usageLines.append(line) }
+    func showUsage(_ board: UsageBoard) { usageBoards.append(board) }
 
     func type(_ text: String) {
         submitInput(text)

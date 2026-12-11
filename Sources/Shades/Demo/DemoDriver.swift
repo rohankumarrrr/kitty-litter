@@ -493,7 +493,7 @@ final class DemoDriver {
         let rest = String(trimmed.dropFirst(word.count)).trimmingCharacters(in: .whitespaces)
         switch word {
         case "help":
-            print("busy | perf [messages|cat|phone|launch|idle seconds] | ask [question] | drop pdf|[path]|[link] | select [text] | replace | fix | kittens | channels | messages | channel activity|threads|shades|[kitten] | thread [reply] [words] | back | also on|off | attach pdf|picture|[path] | recent [n] | webpicture [show] | key [shortcut] | keyboard on|off | tab [back|control] | arrow up|down | space | jump [words] | search [words] | jump-down | jump-up | jump-open | scroll [points] | unread [words] | read [place|words] | places | size [width] [height] | toolbar [button] | new [jump] | send [words] | draft [words] | retry | react [reaction] | pose [frame] | submit [text] | esc | talk | dictate | settings [page] | setting [row] [choice] | phone on|off|pair|open|go|send|press|search|answer|subscribe|text|select|link|unselect|close | type [words] | record [file.gif] [windows]|stop | allow | deny | session | handoff yes|no | approval [kind] [summary] | report decision|shipped|note|long|asks|ask|change|plain [waiting] | inbox [reply|done|clear] | card [button] | notification [thread] | notify-finished on|off | notifications [channel] [mute|mac [level]|phone [level]] | finish [thread] | step [kind|none] [thread] | quiet | pet | run x y | home | fonts | font [name] | picture on|off | highlight [words] | link [words] | more | copy | private on|off | t3 on|off|stuck | check | team on|off | screen on|off | ears on|off|denied | menu | menuclose | menuitems | menupress [item] | header [button] | sidebar [button] | dnd | voiceover [window]|press [label]|menu [label] | windows | cover [beside] | draw [folder] | opal [folder] [jacket...] | wait [seconds] | buttons | bubble [button] | words | typed | front | quit")
+            print("busy | perf [messages|usage|cat|phone|launch|idle seconds] | usage [percent|off] | usage week|weeks|month|cost|tokens|all|bar n|pick key (with the usage page open) | ask [question] | drop pdf|[path]|[link] | select [text] | replace | fix | kittens | channels | messages | channel activity|threads|shades|[kitten] | thread [reply] [words] | back | also on|off | attach pdf|picture|[path] | recent [n] | webpicture [show] | key [shortcut] | keyboard on|off | tab [back|control] | arrow up|down | space | jump [words] | search [words] | jump-down | jump-up | jump-open | scroll [points] | unread [words] | read [place|words] | places | size [width] [height] | toolbar [button] | new [jump] | send [words] | draft [words] | retry | react [reaction] | pose [frame] | submit [text] | esc | talk | dictate | settings [page] | setting [row] [choice] | phone on|off|pair|open|go|send|press|search|answer|subscribe|text|select|link|unselect|close | type [words] | record [file.gif] [windows]|stop | allow | deny | session | handoff yes|no | approval [kind] [summary] | report decision|shipped|note|long|asks|ask|change|plain [waiting] | inbox [reply|done|clear] | card [button] | notification [thread] | notify-finished on|off | notifications [channel] [mute|mac [level]|phone [level]] | finish [thread] | step [kind|none] [thread] | quiet | pet | run x y | home | fonts | font [name] | picture on|off | highlight [words] | link [words] | more | copy | private on|off | t3 on|off|stuck | check | team on|off | screen on|off | ears on|off|denied | menu | menuclose | menuitems | menupress [item] | header [button] | sidebar [button] | dnd | voiceover [window]|press [label]|menu [label] | windows | cover [beside] | draw [folder] | opal [folder] [jacket...] | wait [seconds] | buttons | bubble [button] | words | typed | front | quit")
         case "ask":
             if rest.isEmpty {
                 controller.askPressed()
@@ -1011,6 +1011,9 @@ final class DemoDriver {
             } else if rest == CatWords.settingsButton {
                 view.strip.onSettings?()
                 print("pressed \(rest)")
+            } else if rest == UsageWords.title {
+                view.strip.onUsage?()
+                print("pressed \(rest) usage=\(view.isUsageOpen ? "open" : "closed")")
             } else if let button = Self.subviews(of: view.sidebarHost).compactMap({ $0 as? QuietButton }).first(where: { !$0.isHidden && $0.accessibilityLabel() == rest }) {
                 print("pressed \(rest)")
                 button.onPress?()
@@ -1019,6 +1022,23 @@ final class DemoDriver {
             }
         case "dnd":
             print("dnd \(controller.settings.doNotDisturb ? "on" : "off") cat=\(stage.cat.brain.state) away=\(controller.away.count)")
+        case "usage" where stage.isUsagePageOpen && Double(rest) == nil && rest != "off":
+            let view = stage.channels.view
+            let page = view.usagePage
+            let words = rest.split(separator: " ", maxSplits: 1).map(String.init)
+            switch words.first ?? "" {
+            case "week": page.pick(span: .week)
+            case "weeks": page.pick(span: .weeks)
+            case "month": page.pick(span: .month)
+            case "cost": page.pick(measure: .cost)
+            case "tokens": page.pick(measure: .tokens)
+            case "all": page.clearFilterButton.onPress?()
+            case "bar": page.chart.picked = words.count > 1 ? Int(words[1]) : nil
+            case "pick": page.lineRows.first { $0.line.key == (words.count > 1 ? words[1] : "") }?.onPress?()
+            default: break
+            }
+            view.layoutSubtreeIfNeeded()
+            print("usage page span=\(page.span.rawValue) measure=\(page.measure.rawValue) model=\(page.filter.model ?? "-") provider=\(page.filter.provider ?? "-") bars=\(page.chart.bars.count) shown=[\(page.chart.detail)] providers=\(page.limitCards.count) rows=\(page.lineRows.count)")
         case "usage":
             if rest == "off" {
                 controller.applyClaudeUsage(nil)

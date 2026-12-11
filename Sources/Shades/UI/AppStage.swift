@@ -32,6 +32,7 @@ final class AppStage: CatStage {
     }
     private var pendingMicTip = ""
     private var pendingUsageLine: String?
+    private var pendingUsageMeter: String?
 
     var bubble: BubbleController {
         if let existing = _bubble { return existing }
@@ -131,6 +132,7 @@ final class AppStage: CatStage {
         if let plainWords = controller?.plainWords { created.view.plainWords = plainWords }
         if !pendingMicTip.isEmpty { created.view.micTip = pendingMicTip }
         if let pendingUsageLine { created.view.setUsageLine(pendingUsageLine, symbol: "gauge.with.needle", tone: .warning) }
+        created.view.strip.usageMeter = pendingUsageMeter
         created.view.onOpenThread = { [weak self] id in self?.controller?.openThread(id) }
         created.view.onCopy = { [weak self] text in self?.copyToPasteboard(text) }
         created.view.onOpenLink = { NSWorkspace.shared.open($0) }
@@ -157,6 +159,8 @@ final class AppStage: CatStage {
         created.view.onCloseWindow = { [weak self] in self?._channels?.window.close() }
         created.view.onUnhandledEscape = { [weak self] in self?.handleEscape(from: .local) ?? false }
         created.view.onSettings = { [weak self] in self?.controller?.settingsPressed(overMessages: true) }
+        created.view.onUsageOpened = { [weak self] in self?.controller?.usagePageOpened() }
+        created.view.onUsageClosed = { [weak self] in self?.controller?.usagePageClosed() }
         created.view.onConfigureSettings = { [weak self] settingsPage in
             settingsPage.onChange = { [weak self] in self?.controller?.settingsEdited($0) }
             settingsPage.onDoNotDisturb = { [weak self] in self?.controller?.doNotDisturbPressed() }
@@ -405,6 +409,18 @@ final class AppStage: CatStage {
     func showUsageLine(_ line: String?) {
         pendingUsageLine = line
         _channels?.view.setUsageLine(line, symbol: "gauge.with.needle", tone: .warning)
+    }
+
+    func showUsageMeter(_ meter: String?) {
+        pendingUsageMeter = meter
+        _channels?.view.strip.usageMeter = meter
+    }
+
+    var isUsagePageOpen: Bool { _channels?.view.isUsageOpen == true }
+
+    func showUsage(_ board: UsageBoard) {
+        guard let view = _channels?.view, view.isUsageOpen else { return }
+        view.usagePage.show(board)
     }
 
     private func showRecentFiles(for composer: ChannelComposer, under anchor: NSView) {
