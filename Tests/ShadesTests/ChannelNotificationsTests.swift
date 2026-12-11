@@ -102,7 +102,8 @@ final class ChannelNotificationsTests: XCTestCase {
         await finish(work("c", of: clawde), report: "Merged.", sorted: "SHIPPED: The fix is live.")
         XCTAssertTrue(notified.isEmpty)
         XCTAssertFalse(controller.inboxNudge)
-        XCTAssertEqual(controller.inbox.entries.map(\.text), ["The fix is live."], "it's still filed")
+        XCTAssertEqual(controller.inbox.entries.map(\.text), ["Your resume is ready.", "The fix is live."], "both are still in Activity")
+        XCTAssertFalse(controller.inbox.entries.contains(where: \.needsYou))
 
         await finish(work("d", of: clawde), report: "Ready.", sorted: "DECISION: Ship it?")
         XCTAssertEqual(notified.map(\.kind), [.decision])
@@ -126,7 +127,8 @@ final class ChannelNotificationsTests: XCTestCase {
 
         await finish(work("q", of: pepper), report: "All tidy.", sorted: "NOTE: Nothing else to do.")
         XCTAssertEqual(notified.map(\.kind), [.decision, .finished], "a report that asks nothing only finishes")
-        XCTAssertEqual(controller.inboxEntries.map(\.threadID), ["p"], "and nothing else of it is filed")
+        XCTAssertEqual(controller.inboxEntries.filter(\.needsYou).map(\.threadID), ["p"], "and nothing else of it waits on you")
+        XCTAssertEqual(controller.inboxEntries.filter { !$0.needsYou }.map(\.text), ["The pull request is merged.", "Nothing else to do."], "what each bubble said was done stays in Activity")
     }
 
     func testOtherChannelsAndTheCatsOwnLinesAreUntouched() async {

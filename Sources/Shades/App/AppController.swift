@@ -131,6 +131,7 @@ final class AppController {
     var reading: [String: Task<Void, Never>] = [:]
     var readers: [String: Int] = [:]
     var sortAgainAt: [String: Date] = [:]
+    var sortedAtTurnEnd: [String: (run: String, sorted: SortedReport)] = [:]
     var judged: [String: Judged] = [:]
     var judging: Set<String> = []
     var leftoverSummaries: Set<String> = []

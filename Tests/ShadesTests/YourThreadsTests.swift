@@ -123,7 +123,8 @@ final class YourThreadsTests: XCTestCase {
             XCTAssertEqual(waiting.map(\.id), [row.id], "gone, or there twice, after turn \(index + 2)")
         }
         XCTAssertEqual(notified.filter { $0.kind == .decision }.count, 1)
-        XCTAssertEqual(controller.inbox.entries.count, 1, "only the decision: nothing shipped, and nothing under Also")
+        XCTAssertEqual(controller.inbox.entries.filter { $0.saidInBubble != true }.count, 1, "only the decision, besides what its bubbles said")
+        XCTAssertEqual(controller.inbox.entries.filter(\.needsYou).count, 1)
 
         await turn(run: 8, openedBy: .you, says: "Building both.")
         XCTAssertEqual(waiting, [])

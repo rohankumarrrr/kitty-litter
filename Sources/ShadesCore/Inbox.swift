@@ -20,6 +20,7 @@ public struct InboxEntry: Codable, Equatable, Sendable, Identifiable {
     public var raisedAt: Date?
     public var turnSeenAt: Date?
     public var pullRequest: Int?
+    public var saidInBubble: Bool?
 
     public init(
         id: String,
@@ -36,7 +37,8 @@ public struct InboxEntry: Codable, Equatable, Sendable, Identifiable {
         choice: ChoiceRequest? = nil,
         raisedAt: Date? = nil,
         turnSeenAt: Date? = nil,
-        pullRequest: Int? = nil
+        pullRequest: Int? = nil,
+        saidInBubble: Bool? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -53,6 +55,7 @@ public struct InboxEntry: Codable, Equatable, Sendable, Identifiable {
         self.raisedAt = raisedAt
         self.turnSeenAt = turnSeenAt
         self.pullRequest = pullRequest
+        self.saidInBubble = saidInBubble
     }
 
     public var needsYou: Bool { kind == .decision && repliedAt == nil }
@@ -392,6 +395,33 @@ public struct Inbox: Codable, Equatable, Sendable {
         if let shipped = sorted.shipped { add(.shipped, [shipped, sorted.decision == nil ? sorted.note : nil].compactMap { $0 }.joined(separator: " ")) }
         let source: WaitingVisit.Source = thread.status == .failed ? .failedRun : .sorter
         log(since: before, at: at, leaving: .superseded, entering: (startedBy, thread.turnEnded, source))
+        return true
+    }
+
+    public mutating func fileSaid(_ sorted: SortedReport, from thread: AgentThread, at: Date, id: () -> String) -> Bool {
+        func bumped(_ text: String) -> Bool {
+            guard let row = entries.lastIndex(where: { $0.threadID == thread.id && ($0.text == text || $0.answer?.contains(text) == true) }) else { return false }
+            entries[row].at = at
+            return true
+        }
+        if let shipped = sorted.shipped {
+            let text = [shipped, sorted.decision == nil ? sorted.note : nil].compactMap { $0 }.joined(separator: " ")
+            if !bumped(text) {
+                entries.append(InboxEntry(id: id(), kind: .shipped, text: text, threadID: thread.id, threadTitle: thread.title, at: at, saidInBubble: true))
+            }
+            return true
+        }
+        guard sorted.decision == nil, let note = sorted.note else { return false }
+        if let row = rowYouAskedOn(from: thread.id), entries[row].kind != .decision {
+            entries[row].answer = note
+            entries[row].repliedAt = nil
+        } else if bumped(note) {
+            return true
+        } else if let row = entries.lastIndex(where: { $0.threadID == thread.id && $0.kind != .decision && !$0.isStanding && $0.ask == nil }) {
+            entries[row].answer = [entries[row].answer, note].compactMap { $0 }.joined(separator: "\n\n")
+        } else {
+            entries.append(InboxEntry(id: id(), kind: .note, text: note, threadID: thread.id, threadTitle: thread.title, at: at, saidInBubble: true))
+        }
         return true
     }
 

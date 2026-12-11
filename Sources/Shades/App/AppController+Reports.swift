@@ -107,16 +107,24 @@ extension AppController {
         } else if answered, sorted != nil {
             stopAsking(current)
         }
-        if aloud, done { await say(readable, of: current, by: kitten, sorted: sorted) }
+        if !done, let run = current.lastRunID, let sorted, sorted.hasLines { sortedAtTurnEnd[current.id] = (run, sorted) }
+        if aloud, done {
+            let said = await say(readable, of: current, by: kitten, sorted: sorted)
+            let atTurnEnd = sortedAtTurnEnd.removeValue(forKey: current.id).flatMap { $0.run == current.lastRunID ? $0.sorted : nil }
+            if !failed, !current.isLiveTest { fileSaid(said, sorted: sorted ?? atTurnEnd, report: readable, of: current, by: kitten) }
+        }
         guard readsAgain || sorts && sorted == nil, current.lastRunID != nil else { return .dealtWith }
         sortAgainAt[current.id] = now().addingTimeInterval(Self.sortAgainAfter)
         return .later
     }
 
-    private func say(_ report: String?, of thread: AgentThread, by kitten: Kitten?, sorted: SortedReport?) async {
+    @discardableResult
+    private func say(_ report: String?, of thread: AgentThread, by kitten: Kitten?, sorted: SortedReport?) async -> String? {
         let failed = thread.status == .failed
+        var said: String?
         if mayPopUp(.thread(thread.id)) {
             let words = await words(for: report, of: thread, failed: failed, sorted: sorted)
+            said = words
             post(
                 caption: failed ? CatWords.failedCaption(thread) : CatWords.finishedCaption(thread, kitten: kitten),
                 text: words,
@@ -125,6 +133,7 @@ extension AppController {
             )
         }
         if !failed, sorted?.decision == nil { await notifyFinished(thread, by: kitten) }
+        return said
     }
 
     private func passOn(_ earlier: [EndedRun], unlessHeardBy listener: ReportAudience?, of thread: AgentThread) async -> (together: [EndedRun], missed: Bool) {
