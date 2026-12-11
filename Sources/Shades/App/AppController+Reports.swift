@@ -107,9 +107,11 @@ extension AppController {
         } else if answered, sorted != nil {
             stopAsking(current)
         }
+        if !done, let run = current.lastRunID, let sorted, sorted.hasLines { sortedAtTurnEnd[current.id] = (run, sorted) }
         if aloud, done {
             let said = await say(readable, of: current, by: kitten, sorted: sorted)
-            if !failed, !current.isLiveTest { fileSaid(said, sorted: sorted, report: readable, of: current, by: kitten) }
+            let atTurnEnd = sortedAtTurnEnd.removeValue(forKey: current.id).flatMap { $0.run == current.lastRunID ? $0.sorted : nil }
+            if !failed, !current.isLiveTest { fileSaid(said, sorted: sorted ?? atTurnEnd, report: readable, of: current, by: kitten) }
         }
         guard readsAgain || sorts && sorted == nil, current.lastRunID != nil else { return .dealtWith }
         sortAgainAt[current.id] = now().addingTimeInterval(Self.sortAgainAfter)

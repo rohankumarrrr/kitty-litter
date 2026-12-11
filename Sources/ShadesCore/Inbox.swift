@@ -399,17 +399,25 @@ public struct Inbox: Codable, Equatable, Sendable {
     }
 
     public mutating func fileSaid(_ sorted: SortedReport, from thread: AgentThread, at: Date, id: () -> String) -> Bool {
-        func isNew(_ text: String) -> Bool {
-            !entries.contains { $0.threadID == thread.id && ($0.text == text || $0.answer?.contains(text) == true) }
+        func bumped(_ text: String) -> Bool {
+            guard let row = entries.lastIndex(where: { $0.threadID == thread.id && ($0.text == text || $0.answer?.contains(text) == true) }) else { return false }
+            entries[row].at = at
+            return true
         }
         if let shipped = sorted.shipped {
             let text = [shipped, sorted.decision == nil ? sorted.note : nil].compactMap { $0 }.joined(separator: " ")
-            guard isNew(text) else { return false }
-            entries.append(InboxEntry(id: id(), kind: .shipped, text: text, threadID: thread.id, threadTitle: thread.title, at: at, saidInBubble: true))
+            if !bumped(text) {
+                entries.append(InboxEntry(id: id(), kind: .shipped, text: text, threadID: thread.id, threadTitle: thread.title, at: at, saidInBubble: true))
+            }
             return true
         }
-        guard sorted.decision == nil, let note = sorted.note, isNew(note) else { return false }
-        if let row = entries.lastIndex(where: { $0.threadID == thread.id && $0.kind != .decision && !$0.isStanding && $0.ask == nil }) {
+        guard sorted.decision == nil, let note = sorted.note else { return false }
+        if let row = rowYouAskedOn(from: thread.id), entries[row].kind != .decision {
+            entries[row].answer = note
+            entries[row].repliedAt = nil
+        } else if bumped(note) {
+            return true
+        } else if let row = entries.lastIndex(where: { $0.threadID == thread.id && $0.kind != .decision && !$0.isStanding && $0.ask == nil }) {
             entries[row].answer = [entries[row].answer, note].compactMap { $0 }.joined(separator: "\n\n")
         } else {
             entries.append(InboxEntry(id: id(), kind: .note, text: note, threadID: thread.id, threadTitle: thread.title, at: at, saidInBubble: true))

@@ -4329,6 +4329,54 @@ final class FlowTests: XCTestCase {
         XCTAssertTrue(rows.isEmpty, "only a kitten's private thread leaves its first sentences, as an inbox kitten's does")
     }
 
+    func testARunThatShipsThenWatchesItsPullRequestKeepsItsShippedRow() async {
+        kittens = [steve]
+        backend.reports["s"] = String(repeating: "I opened pull request 12 and I'm watching its checks. ", count: 12)
+        backend.replies = [[.finished(fullText: "SHIPPED: Opened pull request 12.")], [.finished(fullText: "Pull request 12 is open and its checks pass.")]]
+        var running = work("s", title: "Tailor resume", status: .running)
+        running.projectPath = steve.folder
+        controller.threadsChanged([running])
+        var waiting = running
+        waiting.turnEnded = true
+        controller.threadsChanged([waiting])
+        await until { self.backend.sent.count == 1 }
+        await controller.reportTask?.value
+        var done = work("s", title: "Tailor resume")
+        done.projectPath = steve.folder
+        controller.threadsChanged([done])
+        await until { self.stage.bubble != nil }
+        await controller.reportTask?.value
+
+        XCTAssertEqual(rows.map(\.kind), [.shipped], "the sort made when its turn ended said SHIPPED")
+        XCTAssertEqual(rows.map(\.text), ["Opened pull request 12."])
+    }
+
+    func testALaterRunThatSaysTheSameThingMovesItsRowUp() async {
+        kittens = [steve]
+        backend.reports["s"] = "Checked the queue and nothing is new."
+        backend.replies = [[.finished(fullText: "NOTE: Checked the queue and nothing is new.")], [.finished(fullText: "NOTE: Checked the queue and nothing is new.")]]
+        var first = work("s", title: "Tailor resume", status: .running)
+        first.projectPath = steve.folder
+        controller.threadsChanged([first])
+        var firstDone = work("s", title: "Tailor resume")
+        firstDone.projectPath = steve.folder
+        controller.threadsChanged([firstDone])
+        await until { !self.rows.isEmpty }
+        let firstAt = clock
+
+        clock = clock.addingTimeInterval(86_400)
+        var second = work("s", title: "Tailor resume", run: "run-2", status: .running)
+        second.projectPath = steve.folder
+        controller.threadsChanged([second])
+        var secondDone = work("s", title: "Tailor resume", run: "run-2")
+        secondDone.projectPath = steve.folder
+        controller.threadsChanged([secondDone])
+        await until { self.rows.contains { $0.at > firstAt } }
+
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertTrue(rows.allSatisfy { $0.at > firstAt }, "the second run's bubble moves its row up to the second run")
+    }
+
     func testAThreadWithNoRunIDKeepsToTheBubble() async {
         kittens = [inboxKitten]
         backend.reports["w"] = "It went well."
@@ -7330,5 +7378,39 @@ extension FlowTests {
             let toClawde = try XCTUnwrap(backend.sent.dropFirst(before).last { $0.prompt.projectID == "p-clawde" })
             XCTAssertEqual(toClawde.prompt.attachments.map(\.name), [ScreenSnapshot.appWindowAttachmentName], "\(label): should deliver appWindow")
         }
+    }
+}
+
+extension FlowTests {
+    private func steveRun(_ number: Int, sorted: String) async {
+        backend.reports["s"] = String(repeating: "I rewrote every section of the resume and checked it twice. ", count: 12) + "Run \(number)."
+        backend.replies = [[.finished(fullText: sorted)]]
+        var going = work("s", title: "Tailor resume", run: number == 1 ? nil : "run-\(number - 1)", status: .running)
+        going.projectPath = steve.folder
+        controller.threadsChanged([going])
+        var done = work("s", title: "Tailor resume", run: "run-\(number)")
+        done.projectPath = steve.folder
+        controller.threadsChanged([done])
+        await controller.reportTask?.value
+        await settle()
+    }
+
+    func testAnAnswerGoesUnderTheBubblesRowYouAskedOn() async throws {
+        kittens = [inboxKitten, steve]
+        await steveRun(1, sorted: "SHIPPED: The resume is ready.")
+        await steveRun(2, sorted: "SHIPPED: The cover letter is ready.")
+        XCTAssertEqual(rows.map(\.text), ["The resume is ready.", "The cover letter is ready."])
+        let first = try XCTUnwrap(rows.first { $0.text == "The resume is ready." })
+        let second = try XCTUnwrap(rows.first { $0.text == "The cover letter is ready." })
+
+        controller.messagesAction(.send("Which template did the resume use?", to: .thread(id: "s", title: "Tailor resume", report: first.id), shownIn: nil))
+        await settle()
+        XCTAssertNotNil(rows.first { $0.id == first.id }?.repliedAt, "the row you asked on dims")
+
+        await steveRun(3, sorted: "NOTE: The two-column one.")
+        XCTAssertEqual(rows.first { $0.id == first.id }?.answer, "The two-column one.", "the answer goes under the row you asked on")
+        XCTAssertNil(rows.first { $0.id == first.id }?.repliedAt)
+        XCTAssertNil(rows.first { $0.id == second.id }?.answer, "and not under another row from the same thread")
+        XCTAssertFalse(rows.contains(where: \.needsYou))
     }
 }
