@@ -4171,11 +4171,13 @@ final class FlowTests: XCTestCase {
         await finish(work("s", title: "Steve: Resume", status: .running), report: "Your resume is ready.")
         await finish(work("s", title: "Steve: Resume"), report: "Your resume is ready.", sorted: "SHIPPED: Your resume is ready.")
         XCTAssertEqual(stage.bubble, .notice(caption: "Steve: Resume", text: "Your resume is ready.", threadID: "s"))
+        let said = rows
+        XCTAssertEqual(said.map(\.saidInBubble), [true], "only the row the bubble leaves")
 
         kittens = [Kitten(name: "Steve", role: "r", covers: "c", folder: "/k/steve", usesInbox: true)]
         controller = makeController(inbox: savedInbox!)
         await finish(work("s", title: "Steve: Resume"), report: "Your resume is ready.", sorted: "SHIPPED: Your resume is ready.")
-        XCTAssertTrue(rows.isEmpty)
+        XCTAssertEqual(rows, said)
     }
 
     func testAnotherKittensReportComesBeforeTheInboxBubble() async {
@@ -4269,8 +4271,8 @@ final class FlowTests: XCTestCase {
         var done = work("s", title: "Tailor resume", run: "run-1")
         done.projectPath = steve.folder
         controller.threadsChanged([done])
+        await until { self.stage.bubble != nil }
         await controller.reportTask?.value
-        for _ in 0..<20 { await Task.yield() }
 
         XCTAssertEqual(stage.bubble, .notice(caption: "Steve Pawsniak: Tailor resume", text: "The new resume is ready. It fits on one page.", threadID: "s"))
         XCTAssertEqual(backend.sent.count, 1, "the bubble and the row share one sort")
@@ -4301,8 +4303,8 @@ final class FlowTests: XCTestCase {
         done.projectPath = steve.folder
         done.folders = [steve.folder]
         controller.threadsChanged([done])
+        await until { self.stage.bubble != nil }
         await controller.reportTask?.value
-        for _ in 0..<20 { await Task.yield() }
 
         XCTAssertTrue(backend.sent.isEmpty, "nothing of a private thread goes to a model")
         XCTAssertEqual(rows.map(\.kind), [.note])
@@ -4320,8 +4322,8 @@ final class FlowTests: XCTestCase {
         var done = work("v", title: "Sort the accounts")
         done.folders = ["/private/vault"]
         controller.threadsChanged([done])
+        await until { self.stage.bubble != nil }
         await controller.reportTask?.value
-        for _ in 0..<20 { await Task.yield() }
 
         XCTAssertEqual(stage.bubble, .notice(caption: "Done: Sort the accounts", text: "Moved the money.", threadID: "v"))
         XCTAssertTrue(rows.isEmpty, "only a kitten's private thread leaves its first sentences, as an inbox kitten's does")
