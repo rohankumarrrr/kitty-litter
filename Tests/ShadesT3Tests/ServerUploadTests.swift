@@ -100,6 +100,17 @@ final class ServerUploadTests: XCTestCase {
         XCTAssertTrue(seen.launched)
     }
 
+    func testAPictureWithMoreTimeToSendThanURLSessionWaitsForProgressIsntGivenUpOnWhenProgressStops() async throws {
+        let picture = Data("PICTURE-OF-THE-SCREEN".utf8)
+        let waits = ServerWaits(answer: 0.2, slowestUplinkBytesPerSecond: Double(picture.count) / 60)
+        var gaveUpWhileSending = true
+        let seen = try await uploads(screen: ScreenSnapshot(appName: "App", screenshotJPEG: picture), waits: waits, whileTheUploadIsHeld: { gaveUp in
+            gaveUpWhileSending = await until(seconds: 16) { gaveUp() }
+        }) { _, _ in "/api/upload/a1" }
+        XCTAssertFalse(gaveUpWhileSending, "a picture given \(waits.sending(bytes: picture.count)) seconds to send was given up on once its bytes had all gone and the server hadn't answered for 15: \(seen.said)")
+        XCTAssertTrue(seen.launched)
+    }
+
     func testAPictureThatTakesTooLongToSendNeverLaunchesThereEvenOnceItArrives() async throws {
         let seen = try await uploads(waits: Self.quickWaits, whileTheUploadIsHeld: { gaveUp in await until { gaveUp() } }) { _, _ in "/api/upload/a1" }
         XCTAssertEqual(seen.heldUploads, 1, "the picture reached the server and was still being taken when the wait ended")

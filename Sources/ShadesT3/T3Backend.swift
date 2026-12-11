@@ -141,7 +141,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         )
         let transferConfig = URLSessionConfiguration.ephemeral
         transferConfig.timeoutIntervalForRequest = 15
-        transferConfig.timeoutIntervalForResource = 120
+        transferConfig.timeoutIntervalForResource = max(120, machine.serverWaits?.sending(bytes: T3Wire.maxFileBytes) ?? 0)
         uploads = URLSession(configuration: transferConfig, delegate: StaysAtTheOrigin(), delegateQueue: nil)
         self.openLink = openLink
     }
@@ -1044,6 +1044,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue(mime, forHTTPHeaderField: "Content-Type")
+        if let sending { request.timeoutInterval = sending }
         let uploads = uploads
         let response: URLResponse
         do {
