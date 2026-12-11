@@ -122,6 +122,9 @@ final class AppController {
     }
     var claudeUsage: ClaudeUsage?
     var usageLimits: [ProviderLimits] = []
+    var usageBoard = UsageBoard()
+    var usageBoardTask: Task<Void, Never>?
+    var isUsageOpen = false
     var claudeUsageNextRefreshAt: Date?
     var claudeUsageRefreshEvery: TimeInterval = 5 * 60
     var claudeUsageTask: Task<Void, Never>?

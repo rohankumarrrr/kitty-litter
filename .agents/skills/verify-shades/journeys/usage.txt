@@ -1,0 +1,26 @@
+front
+size 1200 2700
+channels
+wait 1
+sidebar Usage
+wait 2
+draw .verify/shades/usage/1-week
+usage bar 0
+usage tokens
+wait 1
+draw .verify/shades/usage/2-tokens
+usage cost
+usage weeks
+wait 1
+draw .verify/shades/usage/3-weeks
+usage month
+usage pick claude-sonnet-5-5
+wait 1
+draw .verify/shades/usage/4-month-sonnet
+usage all
+usage pick codex
+usage all
+sidebar Activity
+wait 1
+windows
+front

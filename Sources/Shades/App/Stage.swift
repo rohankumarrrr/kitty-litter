@@ -106,6 +106,8 @@ protocol CatStage: AnyObject {
     func copyToPasteboard(_ text: String)
     func openSettings(_ pane: Permissions.Pane)
     func showUsageLine(_ line: String?)
+    func showUsage(_ board: UsageBoard)
+    func showUsageMeter(_ meter: String?)
 }
 
 extension CatStage {
@@ -115,6 +117,8 @@ extension CatStage {
     var isChannelsOnSettingsOrCustomSection: Bool { false }
     func flushDrafts() {}
     func showUsageLine(_ line: String?) {}
+    func showUsage(_ board: UsageBoard) {}
+    func showUsageMeter(_ meter: String?) {}
 }
 
 struct SettingsForm: Equatable {

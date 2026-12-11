@@ -36,4 +36,5 @@ Each starts with a title and a paragraph on what a person sees, then four sectio
 - [Mic](./mic.md) covers talking into the Ask box or The Kitty Litter's box with its mic, with no look at the screen.
 - [VoiceOver](./voiceover.md) covers what VoiceOver says as the bubble changes, and pressing the cat, a kitten and the sidebar with it.
 - [Check Myself](./check-myself.md) covers the self-check from the cat's menu, and what it says while T3 is still connecting.
+- [Usage](./usage.md) covers the usage page from the account menu: every provider's limits with pace, and what your use would cost at API prices by week and month, model, provider and folder.
 - [Settings](./settings.md) covers every setting in one place, from the menu or The Kitty Litter: models, keys, notifications, each channel's, font, text size, where Open goes, the phone and the privacy list.

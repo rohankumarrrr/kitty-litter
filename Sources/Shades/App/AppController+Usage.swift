@@ -28,6 +28,7 @@ extension AppController {
     func applyUsageLimits(_ read: UsageLimitsRead?) {
         usageLimits = read?.providers ?? []
         applyClaudeUsage(read?.claude)
+        showUsageBoard()
     }
 
     func applyClaudeUsage(_ usage: ClaudeUsage?) {
@@ -39,6 +40,7 @@ extension AppController {
     func updateClaudeUsageDisplay() {
         let line = claudeUsageLine
         stage.showUsageLine(line)
+        stage.showUsageMeter(claudeUsage?.weeklyWindow(at: now()).map { UsageWords.meter($0) })
         phone?.refreshUsage()
         phoneHub?.scheduleSnapshotSync()
         scheduleClaudeUsageFreshnessTick()

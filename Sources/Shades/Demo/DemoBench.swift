@@ -40,14 +40,50 @@ enum DemoBench {
         case "cat": await cat(stage: stage)
         case "phone": await phone(controller: controller)
         case "launch": reportLaunch()
+        case "usage": await usage(controller: controller, stage: stage)
         default:
             await messages(controller: controller, stage: stage)
+            await usage(controller: controller, stage: stage)
             await cat(stage: stage)
             await phone(controller: controller)
         }
         print(String(format: "perf done in %.0fs", Date().timeIntervalSince(started)))
         print("perf budgets missed=\(missed.count)\(missed.isEmpty ? "" : " " + missed.joined(separator: " "))")
         fflush(stdout)
+    }
+
+    private static func usage(controller: AppController, stage: AppStage) async {
+        if !stage.isChannelsOpen { controller.channelsPressed() }
+        let window = stage.channels.window
+        let view = stage.channels.view
+        view.openUsage()
+        let page = view.usagePage
+        for _ in 0..<500 where controller.usageBoardTask != nil || page.chart.bars.isEmpty {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        var opens: [Double] = []
+        for _ in 0..<rounds {
+            view.select(.activity)
+            settle(window)
+            opens.append(time(window) { view.openUsage() })
+        }
+        report("open-usage", opens, "providers=\(page.limitCards.count) rows=\(page.lineRows.count)", budget: .instant)
+        var spans: [Double] = []
+        for _ in 0..<rounds {
+            for span in [UsageReport.Span.weeks, .month, .week] { spans.append(time(window) { page.pick(span: span) }) }
+        }
+        report("switch-usage-range", spans, "bars=\(page.chart.bars.count)", budget: .instant)
+        var filters: [Double] = []
+        for _ in 0..<rounds {
+            filters.append(time(window) { page.pick(filter: UsageReport.Filter(model: "claude-sonnet-5-5")) })
+            filters.append(time(window) { page.pick(filter: UsageReport.Filter()) })
+        }
+        report("filter-usage", filters, budget: .instant)
+        var bars: [Double] = []
+        for index in 0..<(rounds * 4) { bars.append(time(window) { page.chart.picked = index % max(page.chart.bars.count, 1) }) }
+        report("usage-bar", bars, budget: .frame)
+        view.select(.activity)
+        settle(window)
     }
 
     private static func reportLaunch() {

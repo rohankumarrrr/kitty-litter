@@ -66,6 +66,7 @@ final class SectionStrip: QuietView {
     var onLockdownNewThread: (() -> Void)?
     var onLockdownOff: (() -> Void)?
     var onShortcuts: (() -> Void)?
+    var onUsage: (() -> Void)?
     var onSettings: (() -> Void)?
     var extraAccountEntries: (() -> [OpalMenu.Entry])?
     weak var menuHost: NSView?
@@ -257,6 +258,12 @@ final class SectionStrip: QuietView {
         }
         entries.append(.separator)
         entries.append(.action(.init(
+            title: UsageWords.title,
+            symbol: "chart.bar",
+            shortcut: usageMeter,
+            run: { [weak self] in self?.onUsage?() }
+        )))
+        entries.append(.action(.init(
             title: "Shortcuts",
             symbol: "keyboard",
             shortcut: "⌘/",
@@ -278,6 +285,8 @@ final class SectionStrip: QuietView {
         }
         return entries
     }
+
+    var usageMeter: String?
 
     private func update(_ section: AppSection, badge: Int, hasUnread: Bool, isOpen: Bool, isDimmed: Bool) {
         guard let button = sectionButtons[section] else { return }
