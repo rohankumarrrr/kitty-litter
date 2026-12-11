@@ -13,8 +13,8 @@ final class ClaudeUsageTests: XCTestCase {
     func testBelowThresholdHidesWarningLine() {
         let now = date("2026-12-04T20:00:00Z")
         let usage = ClaudeUsage(checkedAt: now.addingTimeInterval(-120), windows: [
-            ClaudeUsageWindow(id: "five_hour", kind: .session, label: "Session", usedPercent: 79.9, resetsAt: now.addingTimeInterval(3600)),
-            ClaudeUsageWindow(id: "seven_day", kind: .weekly, label: "Weekly", usedPercent: 79.4, resetsAt: now.addingTimeInterval(86_400)),
+            UsageWindow(id: "five_hour", kind: .session, label: "Session", usedPercent: 79.9, resetsAt: now.addingTimeInterval(3600)),
+            UsageWindow(id: "seven_day", kind: .weekly, label: "Weekly", usedPercent: 79.4, resetsAt: now.addingTimeInterval(86_400)),
         ])
         XCTAssertNil(usage.warningWindow(at: now))
         XCTAssertNil(usage.warningLine(at: now, timeZone: utc, locale: locale))
@@ -25,8 +25,8 @@ final class ClaudeUsageTests: XCTestCase {
         let weeklyReset = date("2026-12-07T20:00:00Z")
         let sessionReset = date("2026-12-04T23:00:00Z")
         let usage = ClaudeUsage(checkedAt: now.addingTimeInterval(-4 * 60), windows: [
-            ClaudeUsageWindow(id: "five_hour", kind: .session, label: "Session", usedPercent: 95, resetsAt: sessionReset),
-            ClaudeUsageWindow(id: "seven_day", kind: .weekly, label: "Weekly", usedPercent: 84, resetsAt: weeklyReset),
+            UsageWindow(id: "five_hour", kind: .session, label: "Session", usedPercent: 95, resetsAt: sessionReset),
+            UsageWindow(id: "seven_day", kind: .weekly, label: "Weekly", usedPercent: 84, resetsAt: weeklyReset),
         ])
         XCTAssertEqual(usage.warningWindow(at: now)?.id, "seven_day")
         XCTAssertEqual(
@@ -39,8 +39,8 @@ final class ClaudeUsageTests: XCTestCase {
         let now = date("2026-12-04T15:00:00Z")
         let sessionReset = date("2026-12-04T18:30:00Z")
         let usage = ClaudeUsage(checkedAt: now.addingTimeInterval(-30), windows: [
-            ClaudeUsageWindow(id: "five_hour", kind: .session, label: "Session", usedPercent: 82, resetsAt: sessionReset),
-            ClaudeUsageWindow(id: "seven_day", kind: .weekly, label: "Weekly", usedPercent: 45, resetsAt: date("2026-12-09T02:00:00Z")),
+            UsageWindow(id: "five_hour", kind: .session, label: "Session", usedPercent: 82, resetsAt: sessionReset),
+            UsageWindow(id: "seven_day", kind: .weekly, label: "Weekly", usedPercent: 45, resetsAt: date("2026-12-09T02:00:00Z")),
         ])
         XCTAssertEqual(usage.warningWindow(at: now)?.id, "five_hour")
         XCTAssertEqual(
@@ -52,9 +52,9 @@ final class ClaudeUsageTests: XCTestCase {
     func testModelScopedAndExpiredWindowsAreIgnored() {
         let now = date("2026-12-04T20:00:00Z")
         let usage = ClaudeUsage(checkedAt: now.addingTimeInterval(-60), windows: [
-            ClaudeUsageWindow(id: "seven_day", kind: .weekly, label: "Weekly", usedPercent: 90, resetsAt: now.addingTimeInterval(-60)),
-            ClaudeUsageWindow(id: "seven_day_fable", kind: .weekly, label: "Weekly · Fable", usedPercent: 98, resetsAt: now.addingTimeInterval(86_400)),
-            ClaudeUsageWindow(id: "monthly_spend", kind: .monthly, label: "Monthly spend", usedPercent: 99, resetsAt: now.addingTimeInterval(86_400)),
+            UsageWindow(id: "seven_day", kind: .weekly, label: "Weekly", usedPercent: 90, resetsAt: now.addingTimeInterval(-60)),
+            UsageWindow(id: "seven_day_fable", kind: .weekly, label: "Weekly · Fable", usedPercent: 98, resetsAt: now.addingTimeInterval(86_400)),
+            UsageWindow(id: "monthly_spend", kind: .monthly, label: "Monthly spend", usedPercent: 99, resetsAt: now.addingTimeInterval(86_400)),
         ])
         XCTAssertNil(usage.warningWindow(at: now))
         XCTAssertNil(usage.warningLine(at: now, timeZone: utc, locale: locale))
@@ -70,7 +70,7 @@ final class ClaudeUsageTests: XCTestCase {
             ClaudeUsage.formatReset(date("2026-12-12T20:00:00Z"), relativeTo: now, timeZone: utc, locale: locale),
             "Dec 12 8 PM"
         )
-        let noReset = ClaudeUsageWindow(id: "seven_day", kind: .weekly, label: "Weekly", usedPercent: 80, resetsAt: nil)
+        let noReset = UsageWindow(id: "seven_day", kind: .weekly, label: "Weekly", usedPercent: 80, resetsAt: nil)
         XCTAssertEqual(
             ClaudeUsage.formatLine(window: noReset, checkedAt: now.addingTimeInterval(-180), now: now, timeZone: utc, locale: locale),
             "Claude: 80% of this week used · checked 3m ago"
@@ -84,18 +84,18 @@ final class ClaudeUsageTests: XCTestCase {
 
         var notice = ClaudeUsageNotice()
         let sessionOnly = ClaudeUsage(checkedAt: now, windows: [
-            ClaudeUsageWindow(id: "five_hour", kind: .session, label: "Session", usedPercent: 90, resetsAt: now.addingTimeInterval(3600)),
+            UsageWindow(id: "five_hour", kind: .session, label: "Session", usedPercent: 90, resetsAt: now.addingTimeInterval(3600)),
         ])
         XCTAssertNil(notice.takeWeeklyAlert(for: sessionOnly, at: now))
 
         let weekOne = ClaudeUsage(checkedAt: now, windows: [
-            ClaudeUsageWindow(id: "seven_day", kind: .weekly, label: "Weekly", usedPercent: 81, resetsAt: weekOneReset),
+            UsageWindow(id: "seven_day", kind: .weekly, label: "Weekly", usedPercent: 81, resetsAt: weekOneReset),
         ])
         XCTAssertEqual(notice.takeWeeklyAlert(for: weekOne, at: now)?.roundedPercent, 81)
         XCTAssertNil(notice.takeWeeklyAlert(for: weekOne, at: now.addingTimeInterval(600)))
 
         let jittered = ClaudeUsage(checkedAt: now.addingTimeInterval(900), windows: [
-            ClaudeUsageWindow(id: "seven_day", kind: .weekly, label: "Weekly", usedPercent: 86, resetsAt: weekOneReset.addingTimeInterval(45)),
+            UsageWindow(id: "seven_day", kind: .weekly, label: "Weekly", usedPercent: 86, resetsAt: weekOneReset.addingTimeInterval(45)),
         ])
         XCTAssertNil(notice.takeWeeklyAlert(for: jittered, at: now.addingTimeInterval(900)))
 
@@ -107,7 +107,7 @@ final class ClaudeUsageTests: XCTestCase {
 
         let weekTwoNow = date("2026-12-12T20:00:00Z")
         let weekTwo = ClaudeUsage(checkedAt: weekTwoNow, windows: [
-            ClaudeUsageWindow(id: "seven_day", kind: .weekly, label: "Weekly", usedPercent: 83, resetsAt: weekTwoReset),
+            UsageWindow(id: "seven_day", kind: .weekly, label: "Weekly", usedPercent: 83, resetsAt: weekTwoReset),
         ])
         XCTAssertEqual(reloaded.takeWeeklyAlert(for: weekTwo, at: weekTwoNow)?.roundedPercent, 83)
         XCTAssertNil(reloaded.takeWeeklyAlert(for: weekTwo, at: weekTwoNow.addingTimeInterval(600)))

@@ -6,6 +6,7 @@ enum T3Wire {
     static let protocolQueryItem = URLQueryItem(name: "orchestrationProtocol", value: "2")
     static let scopes = ["orchestration:read", "orchestration:operate", "filesystem:read"]
     static let mintsSessions = "access:write"
+    static let readsUsage = "diagnostics:read"
 
     enum Route {
         static let environment = "/.well-known/t3/environment"
@@ -31,6 +32,7 @@ enum T3Wire {
         static let createAssetURL = "assets.createUrl"
         static let subscribeScheduledTasks = "scheduledTasks.subscribe"
         static let serverGetConfig = "server.getConfig"
+        static let serverGetUsageSummary = "server.getUsageSummary"
         static let setScheduledTaskEnabled = "scheduledTasks.setEnabled"
         static let runScheduledTaskNow = "scheduledTasks.runNow"
     }
@@ -1242,17 +1244,18 @@ enum T3Wire {
                     let usedPercent: Double
                     let resetsAt: Date?
                     let modelIds: [String]?
+                    let windowDurationMins: Double?
 
-                    var claudeWindow: ClaudeUsageWindow? {
+                    var window: UsageWindow? {
                         guard usedPercent.isFinite, !id.isEmpty else { return nil }
-                        let parsedKind = ClaudeUsageWindow.Kind(rawValue: kind) ?? .other
-                        return ClaudeUsageWindow(
+                        return UsageWindow(
                             id: id,
-                            kind: parsedKind,
+                            kind: UsageWindow.Kind(rawValue: kind) ?? .other,
                             label: label,
                             usedPercent: max(0, min(100, usedPercent)),
                             resetsAt: resetsAt,
-                            modelIDs: modelIds
+                            modelIDs: modelIds,
+                            duration: windowDurationMins.flatMap { $0.isFinite && $0 > 0 ? $0 * 60 : nil }
                         )
                     }
                 }
@@ -1262,13 +1265,42 @@ enum T3Wire {
                     let message: String?
                 }
 
+                struct ResetCredits: Decodable {
+                    struct Option: Decodable {
+                        let label: String
+                        let description: String?
+                        let availableCount: Int
+                        let expiresAt: Date?
+                    }
+
+                    let availableCount: Int
+                    let nextExpiresAt: Date?
+                    let options: [Lossy<Option>]?
+
+                    var banked: [BankedReset] {
+                        let options = options?.compactMap(\.value).filter { $0.availableCount > 0 } ?? []
+                        guard options.isEmpty else {
+                            return options.map { BankedReset(label: $0.label, detail: $0.description, count: $0.availableCount, expiresAt: $0.expiresAt) }
+                        }
+                        return availableCount > 0 ? [BankedReset(label: "Resets", count: availableCount, expiresAt: nextExpiresAt)] : []
+                    }
+                }
+
+                struct ExternalUsage: Decodable {
+                    let label: String
+                    let url: String
+                }
+
                 let checkedAt: Date
                 let windows: [Lossy<Window>]
                 let unavailable: Unavailable?
+                let resetCredits: Lossy<ResetCredits>?
+                let externalUsage: Lossy<ExternalUsage>?
             }
 
             let instanceId: String
             let driver: String
+            let displayName: String?
             let enabled: Bool?
             let installed: Bool?
             let usageLimits: UsageLimits?
@@ -1276,9 +1308,38 @@ enum T3Wire {
             var isClaude: Bool {
                 instanceId == ModelChoice.frontier.provider || driver == ModelChoice.frontier.provider
             }
+
+            var limits: ProviderLimits? {
+                guard enabled != false, installed != false,
+                      let usageLimits, usageLimits.unavailable?.reason != "unsupported"
+                else { return nil }
+                let page = usageLimits.externalUsage?.value.flatMap { link -> ProviderLimits.UsagePage? in
+                    guard let url = URL(string: link.url), url.scheme == "https" else { return nil }
+                    return ProviderLimits.UsagePage(label: link.label, url: url)
+                }
+                let unavailable = usageLimits.unavailable.map { $0.message ?? "T3 couldn't check these limits." }
+                return ProviderLimits(
+                    id: instanceId,
+                    driver: driver,
+                    name: displayName ?? ProviderLimits.name(ofDriver: driver),
+                    checkedAt: usageLimits.checkedAt,
+                    windows: usageLimits.windows.compactMap { $0.value?.window },
+                    banked: usageLimits.resetCredits?.value?.banked ?? [],
+                    unavailable: unavailable,
+                    usagePage: page
+                )
+            }
         }
 
         let providers: [Lossy<Provider>]
+
+        var providerLimits: [ProviderLimits] {
+            providers.compactMap { $0.value?.limits }
+        }
+
+        var usageLimits: UsageLimitsRead {
+            UsageLimitsRead(providers: providerLimits, claude: claudeUsage)
+        }
 
         var claudeUsage: ClaudeUsage? {
             let candidates = providers.compactMap(\.value).filter { provider in
@@ -1288,9 +1349,112 @@ enum T3Wire {
             guard let limits = picked?.usageLimits,
                   limits.unavailable?.reason != "unsupported"
             else { return nil }
-            let windows = limits.windows.compactMap { $0.value?.claudeWindow }
+            let windows = limits.windows.compactMap { $0.value?.window }
             guard !windows.isEmpty else { return nil }
             return ClaudeUsage(checkedAt: limits.checkedAt, windows: windows)
+        }
+    }
+
+    struct UsageSummaryInput: Encodable {
+        let sinceDay: String
+        let untilDay: String
+        let timeZone: String
+        let provisional: Bool?
+
+        init(_ query: UsageQuery) {
+            sinceDay = query.sinceDay
+            untilDay = query.untilDay
+            timeZone = query.timeZone
+            provisional = query.provisional ? true : nil
+        }
+    }
+
+    struct UsageSummary: Decodable {
+        struct Bucket: Decodable {
+            struct Totals: Decodable {
+                let uncachedInputTokens: Int
+                let cachedInputTokens: Int
+                let cacheCreationTokens: Int
+                let outputTokens: Int
+            }
+
+            let day: String
+            let provider: String
+            let model: String
+            let sourcePath: String?
+            let totals: Totals
+            let costUsd: Double
+            let cacheSavingsUsd: Double
+            let records: Int
+            let unpricedRecords: Int
+            let unpricedTokens: Int?
+            let sessions: Int
+
+            var bucket: UsageBucket? {
+                guard costUsd.isFinite, cacheSavingsUsd.isFinite else { return nil }
+                let tokens = UsageTokens(
+                    uncachedInput: max(0, totals.uncachedInputTokens),
+                    cachedInput: max(0, totals.cachedInputTokens),
+                    cacheCreation: max(0, totals.cacheCreationTokens),
+                    output: max(0, totals.outputTokens)
+                )
+                return UsageBucket(
+                    day: day,
+                    provider: provider,
+                    model: model,
+                    source: sourcePath,
+                    tokens: tokens,
+                    pricedUSD: max(0, costUsd),
+                    cacheSavingsUSD: max(0, cacheSavingsUsd),
+                    unpricedTokens: unpricedTokens ?? Self.share(of: tokens.total, unpricedRecords, of: records),
+                    sessions: sessions
+                )
+            }
+
+            // Outside the repo: T3 servers before unpricedTokens expect clients to estimate it from the unpriced share of records.
+            static func share(of tokens: Int, _ part: Int, of whole: Int) -> Int {
+                guard whole > 0, part > 0 else { return 0 }
+                return Int((Double(tokens) * Double(min(part, whole)) / Double(whole)).rounded())
+            }
+        }
+
+        struct Source: Decodable {
+            let status: String
+            let refreshing: Bool?
+        }
+
+        struct Pricing: Decodable {
+            let status: String
+            let source: String
+            let fetchedAt: String?
+        }
+
+        let readAt: Date
+        let timeZone: String
+        let sinceDay: String
+        let untilDay: String
+        let buckets: [Lossy<Bucket>]
+        let sources: [Lossy<Source>]
+        let pricing: Pricing
+        let scanDurationMs: Int
+
+        var summary: ShadesCore.UsageSummary {
+            let sources = sources.compactMap(\.value)
+            return ShadesCore.UsageSummary(
+                readAt: readAt,
+                timeZone: timeZone,
+                sinceDay: sinceDay,
+                untilDay: untilDay,
+                buckets: buckets.compactMap { $0.value?.bucket },
+                pricing: .init(
+                    status: ShadesCore.UsageSummary.Pricing.Status(rawValue: pricing.status) ?? .unavailable,
+                    source: pricing.source,
+                    fetchedAt: pricing.fetchedAt.flatMap(T3Wire.parseDate)
+                ),
+                isRefreshing: sources.contains { $0.refreshing == true },
+                incompleteSources: sources.filter { $0.status == "partial" || $0.status == "failed" }.count,
+                scanMilliseconds: max(0, scanDurationMs)
+            )
         }
     }
 

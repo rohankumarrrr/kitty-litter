@@ -11,7 +11,7 @@ final class StopAndCarryOnT3Tests: XCTestCase {
         func add(_ payload: [String: Any]) { lock.withLock { _commands.append(payload) } }
     }
 
-    private static let session = #"{"authenticated":true,"permissions":["orchestration:read","orchestration:operate","filesystem:read","access:write"],"expiresAt":"2099-01-01T00:00:00.000Z"}"#
+    private static let session = #"{"authenticated":true,"permissions":["orchestration:read","orchestration:operate","filesystem:read","diagnostics:read","access:write"],"expiresAt":"2099-01-01T00:00:00.000Z"}"#
 
     private func standIn(
         rejectContinuation: Bool = false,

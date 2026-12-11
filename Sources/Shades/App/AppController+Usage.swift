@@ -16,13 +16,18 @@ extension AppController {
             updateClaudeUsageDisplay()
             return
         }
-        claudeUsageTask = Task { [weak self, readClaudeUsage] in
-            let usage = await readClaudeUsage()
+        claudeUsageTask = Task { [weak self, readUsageLimits] in
+            let limits = await readUsageLimits()
             guard let self else { return }
             self.claudeUsageTask = nil
             self.claudeUsageNextRefreshAt = self.now().addingTimeInterval(self.claudeUsageRefreshEvery)
-            self.applyClaudeUsage(usage)
+            self.applyUsageLimits(limits)
         }
+    }
+
+    func applyUsageLimits(_ read: UsageLimitsRead?) {
+        usageLimits = read?.providers ?? []
+        applyClaudeUsage(read?.claude)
     }
 
     func applyClaudeUsage(_ usage: ClaudeUsage?) {

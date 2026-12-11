@@ -240,7 +240,7 @@ final class T3ThreadListPerfTests: XCTestCase {
         let activeUpdated = threadJSON(id: "t-active", title: "Renamed Live")
         let settledOld = threadJSON(id: "t-settled", title: "Settled Work", settledAt: #""2026-11-01T00:00:00.000Z""#)
 
-        let session = #"{"authenticated":true,"permissions":["orchestration:read","orchestration:operate","filesystem:read","access:write"],"expiresAt":"2099-01-01T00:00:00.000Z"}"#
+        let session = #"{"authenticated":true,"permissions":["orchestration:read","orchestration:operate","filesystem:read","diagnostics:read","access:write"],"expiresAt":"2099-01-01T00:00:00.000Z"}"#
         let local = try await LocalT3 { asked in
             switch asked.path {
             case "/.well-known/t3/environment": return (200, [:], #"{"environmentId":"e","serverVersion":"0.1.13","orchestrationProtocolVersion":2}"#)

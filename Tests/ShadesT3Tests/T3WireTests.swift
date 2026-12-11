@@ -413,7 +413,7 @@ final class T3WireTests: XCTestCase {
         ])
     }
 
-    func testServerConfigDecodesClaudeUsageWindowsAndIgnoresUnsupportedOrEmpty() throws {
+    func testServerConfigDecodesUsageWindowsAndIgnoresUnsupportedOrEmpty() throws {
         let json = """
         {
           "providers": [

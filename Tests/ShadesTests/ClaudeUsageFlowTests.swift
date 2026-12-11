@@ -29,7 +29,7 @@ final class ClaudeUsageFlowTests: XCTestCase {
         )
         dependencies.kittens = { [self.steve] }
         dependencies.claudeLimit = claudeLimit
-        dependencies.claudeUsage = { await backend.claudeUsage() }
+        dependencies.usageLimits = { await backend.usageLimits() }
         dependencies.claudeUsageNotice = notice
         dependencies.saveClaudeUsageNotice = { [weak self] in self?.savedNotices.append($0) }
         dependencies.notifyUsage = { [weak self] id, title, body in
@@ -44,7 +44,7 @@ final class ClaudeUsageFlowTests: XCTestCase {
         let backend = FakeBackend()
         let weekOneReset = clock.addingTimeInterval(3 * 24 * 60 * 60)
         backend.usage = ClaudeUsage(checkedAt: clock.addingTimeInterval(-4 * 60), windows: [
-            ClaudeUsageWindow(id: "seven_day", kind: .weekly, label: "Weekly", usedPercent: 75, resetsAt: weekOneReset),
+            UsageWindow(id: "seven_day", kind: .weekly, label: "Weekly", usedPercent: 75, resetsAt: weekOneReset),
         ])
 
         let controller = makeController(backend: backend, stage: stage)
@@ -55,7 +55,7 @@ final class ClaudeUsageFlowTests: XCTestCase {
         XCTAssertTrue(usageAlerts.isEmpty)
 
         backend.usage = ClaudeUsage(checkedAt: clock.addingTimeInterval(-4 * 60), windows: [
-            ClaudeUsageWindow(id: "seven_day", kind: .weekly, label: "Weekly", usedPercent: 84, resetsAt: weekOneReset),
+            UsageWindow(id: "seven_day", kind: .weekly, label: "Weekly", usedPercent: 84, resetsAt: weekOneReset),
         ])
         controller.refreshClaudeUsageIfNeeded(force: true)
         await until { controller.claudeUsageLine != nil }
@@ -85,7 +85,7 @@ final class ClaudeUsageFlowTests: XCTestCase {
 
         let weekTwoReset = clock.addingTimeInterval(10 * 24 * 60 * 60)
         backend.usage = ClaudeUsage(checkedAt: clock.addingTimeInterval(-60), windows: [
-            ClaudeUsageWindow(id: "seven_day", kind: .weekly, label: "Weekly", usedPercent: 88, resetsAt: weekTwoReset),
+            UsageWindow(id: "seven_day", kind: .weekly, label: "Weekly", usedPercent: 88, resetsAt: weekTwoReset),
         ])
         controller.refreshClaudeUsageIfNeeded(force: true)
         await until { self.usageAlerts.count == 2 }
@@ -101,7 +101,7 @@ final class ClaudeUsageFlowTests: XCTestCase {
         let controller = makeController(backend: backend, stage: stage, settings: settings)
         let reset = clock.addingTimeInterval(2 * 24 * 60 * 60)
         controller.applyClaudeUsage(ClaudeUsage(checkedAt: clock, windows: [
-            ClaudeUsageWindow(id: "seven_day", kind: .weekly, label: "Weekly", usedPercent: 85, resetsAt: reset),
+            UsageWindow(id: "seven_day", kind: .weekly, label: "Weekly", usedPercent: 85, resetsAt: reset),
         ]))
         XCTAssertNotNil(controller.claudeUsageLine)
         XCTAssertTrue(usageAlerts.isEmpty)

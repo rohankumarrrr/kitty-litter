@@ -106,7 +106,7 @@ final class T3AuthTests: XCTestCase {
     }
 
     private static let oldScopes = #"{"authenticated":true,"scopes":["orchestration:read","orchestration:operate"],"permissions":["orchestration:read","orchestration:operate"]}"#
-    private static let newScopes = #"{"authenticated":true,"scopes":["orchestration:read","orchestration:operate"],"permissions":["orchestration:read","orchestration:operate","filesystem:read"]}"#
+    private static let newScopes = #"{"authenticated":true,"scopes":["orchestration:read","orchestration:operate"],"permissions":["orchestration:read","orchestration:operate","filesystem:read","diagnostics:read"]}"#
     private let fromOldBuild = T3Credential(sessionID: "from-32d9263", token: "t-old")
     private let fromBadBuild = T3Credential(sessionID: "from-fba7276", token: "t-fba")
     private var home: URL!

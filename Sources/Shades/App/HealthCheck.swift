@@ -45,6 +45,7 @@ struct HealthFacts: Equatable {
     var server: ServerHealth?
     var serverGetsScreen = false
     var phoneHub: PhoneHubHealth?
+    var usage: UsageHealth?
     var frontDoorProblem: FrontDoorProblem?
     var frontDoorProjectTrouble: String?
     var inboxSaves = true
@@ -75,6 +76,11 @@ struct ClaudeFallbackStatus: Equatable, Sendable {
 enum ServerHealth: Equatable, Sendable {
     case signedIn(until: Date?, renews: Bool)
     case outOfReach(String)
+}
+
+enum UsageHealth: Equatable, Sendable {
+    case readable
+    case unreadable(String)
 }
 
 enum PhoneHubHealth: Equatable, Sendable {
@@ -198,6 +204,7 @@ enum HealthCheck {
         if let fallback = facts.claudeFallback { results.append(claudeFallbackFinding(fallback)) }
         if let server = facts.server { results.append(serverFinding(server, getsScreen: facts.serverGetsScreen)) }
         if let hub = facts.phoneHub { results.append(phoneHubFinding(hub)) }
+        if let usage = facts.usage { results.append(usageFinding(usage)) }
         if let took = facts.quickestUpdate, took > slowUpdate { results.append(keepingUpFinding(took)) }
         if facts.lockdownKittenGone {
             results.append(HealthFinding(
@@ -342,6 +349,23 @@ enum HealthCheck {
     }
 
     static let server = "server"
+    static let usage = "usage"
+
+    static func usageFinding(_ health: UsageHealth) -> HealthFinding {
+        switch health {
+        case .readable:
+            return HealthFinding(check: usage, ok: true, advice: true, note: "The usage page can read what T3 Code adds up.")
+        case .unreadable(let why):
+            return HealthFinding(
+                check: usage,
+                ok: false,
+                problem: "The usage page can't read what T3 Code adds up. \(why)",
+                fix: "Update T3 Code, then choose Restart from my menu so I sign in to it again.",
+                advice: true
+            )
+        }
+    }
+
     static let phoneHub = "phone hub"
 
     static func phoneHubFinding(_ health: PhoneHubHealth) -> HealthFinding {

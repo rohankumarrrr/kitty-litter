@@ -20,7 +20,7 @@ final class T3Wave4SendTests: XCTestCase {
         }
     }
 
-    private static let session = #"{"authenticated":true,"permissions":["orchestration:read","orchestration:operate","filesystem:read","access:write"],"expiresAt":"2099-01-01T00:00:00.000Z"}"#
+    private static let session = #"{"authenticated":true,"permissions":["orchestration:read","orchestration:operate","filesystem:read","diagnostics:read","access:write"],"expiresAt":"2099-01-01T00:00:00.000Z"}"#
 
     func testLaunchCachesTranscriptForZeroRTTLatestTranscriptAndFollowUpSkipsRedundantModeRPC() async throws {
         let recorded = Recorded()
