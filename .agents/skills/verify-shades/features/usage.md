@@ -22,3 +22,11 @@ Journey: `journeys/usage.txt`. `sidebar Usage` presses the menu row. With the pa
 - The last lines are `front another app` and every window `seen=no`.
 
 `perf usage` times opening the page, switching range, filtering and showing a bar, against the 100 ms and 8.3 ms budgets.
+
+## On the phone
+
+Journey: `journeys/phone-usage.txt`. It turns the phone page on and pairs it, opens the Mac's Usage page so the board is read, then opens the phone at home and at `usage`, and picks This month with a tap and scrolls to the total.
+
+- `1-home/phone.png` shows **Usage** on the Kittens list with Claude's week left.
+- `2-usage/phone.png` shows the provider cards with meters, ticks and projections.
+- `3-month/phone.png` shows the month's total, savings and last month, the unpriced line in yellow, 31 bars with today lit, and rows by model and provider where an unpriced one says so instead of $0.

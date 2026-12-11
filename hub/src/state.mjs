@@ -66,6 +66,7 @@ function defaultSnapshot() {
     shadesRoutes: [],
     priorities: { focus: null, backlogs: {} },
     usageLine: null,
+    usage: null,
     claudeFallback: null,
     channelNotifications: {},
     notifyFinished: 'off',
@@ -81,6 +82,76 @@ function defaultSnapshot() {
     started: {},
     stoppedChildren: {},
     userStopped: {},
+  };
+}
+
+const USAGE_TEXT_LIMIT = 300;
+
+function usageText(value) {
+  return typeof value === 'string' ? value.slice(0, USAGE_TEXT_LIMIT) : '';
+}
+
+function usageMaybeText(value) {
+  return typeof value === 'string' ? value.slice(0, USAGE_TEXT_LIMIT) : null;
+}
+
+function usageNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+function usageLine(raw) {
+  return {
+    name: usageText(raw.name),
+    cost: usageText(raw.cost),
+    tokens: usageText(raw.tokens),
+    costShare: usageNumber(raw.costShare),
+    tokenShare: usageNumber(raw.tokenShare),
+    unpriced: raw.unpriced === true,
+    costUSD: Math.max(usageNumber(raw.costUSD), 0),
+    tokenCount: Math.max(usageNumber(raw.tokenCount), 0),
+  };
+}
+
+export function sanitizeUsage(raw) {
+  if (!isPlainObject(raw)) return null;
+  return {
+    limits: arrayOfObjects(raw.limits).slice(0, 12).map((provider) => ({
+      name: usageText(provider.name),
+      checkedAt: Math.max(usageNumber(provider.checkedAt), 0),
+      windows: arrayOfObjects(provider.windows).slice(0, 8).map((window) => ({
+        label: usageText(window.label),
+        line: usageText(window.line),
+        pace: usageMaybeText(window.pace),
+        used: Math.min(Math.max(usageNumber(window.used), 0), 1),
+        tick: typeof window.tick === 'number' && Number.isFinite(window.tick) ? Math.min(Math.max(window.tick, 0), 1) : null,
+        over: window.over === true,
+        resetsAt: typeof window.resetsAt === 'number' && Number.isFinite(window.resetsAt) ? window.resetsAt : null,
+      })),
+      notes: arrayOfStrings(provider.notes).slice(0, 6).map(usageText),
+    })),
+    spans: arrayOfObjects(raw.spans).slice(0, 3).map((span) => ({
+      id: usageText(span.id),
+      title: usageText(span.title),
+      cost: usageText(span.cost),
+      tokens: usageText(span.tokens),
+      costLine: usageText(span.costLine),
+      tokensLine: usageText(span.tokensLine),
+      unpriced: usageMaybeText(span.unpriced),
+      bars: arrayOfObjects(span.bars).slice(0, 31).map((bar) => ({
+        label: usageText(bar.label),
+        detail: usageText(bar.detail),
+        cost: Math.max(usageNumber(bar.cost), 0),
+        tokens: Math.max(usageNumber(bar.tokens), 0),
+        future: bar.future === true,
+        current: bar.current === true,
+      })),
+      models: arrayOfObjects(span.models).slice(0, 24).map(usageLine),
+      providers: arrayOfObjects(span.providers).slice(0, 12).map(usageLine),
+    })),
+    note: usageText(raw.note),
+    problem: usageMaybeText(raw.problem),
+    meter: usageMaybeText(raw.meter),
+    at: Math.max(usageNumber(raw.at), 0),
   };
 }
 
@@ -119,6 +190,7 @@ export function sanitizeSnapshot(raw, fallbackSyncedAt = null) {
       backlogs: isPlainObject(prioritiesRaw.backlogs) ? prioritiesRaw.backlogs : {},
     },
     usageLine: typeof raw.usageLine === 'string' ? raw.usageLine : null,
+    usage: sanitizeUsage(raw.usage),
     claudeFallback: isPlainObject(raw.claudeFallback) ? raw.claudeFallback : null,
     quickModel: isPlainObject(raw.quickModel) ? raw.quickModel : undefined,
     frontierModel: isPlainObject(raw.frontierModel) ? raw.frontierModel : undefined,

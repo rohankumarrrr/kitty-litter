@@ -23,6 +23,7 @@ enum PhoneHubSnapshot {
         var followUpBehavior: FollowUpBehavior
         var lockdown: Lockdown?
         var usageLine: String?
+        var usage: PhoneUsage?
         var claudeFallbackResetAt: Date?
         var you: String?
         var userStoppedRuns: [String: String]
@@ -59,6 +60,9 @@ enum PhoneHubSnapshot {
         }
         if let usageLine = config.usageLine, !usageLine.isEmpty {
             snapshot["usageLine"] = sanitize(usageLine)
+        }
+        if let usage = config.usage, let data = try? JSONEncoder().encode(usage), let object = try? JSONSerialization.jsonObject(with: data) {
+            snapshot["usage"] = sanitizeStrings(in: object)
         }
         if let resetAt = config.claudeFallbackResetAt {
             snapshot["claudeFallback"] = ["resetAt": millis(resetAt)]
@@ -133,6 +137,15 @@ enum PhoneHubSnapshot {
             return !hasKittenOwner
         }
         return !hasKittenOwner
+    }
+
+    static func sanitizeStrings(in value: Any) -> Any {
+        switch value {
+        case let text as String: sanitize(text)
+        case let list as [Any]: list.map(sanitizeStrings(in:))
+        case let object as [String: Any]: object.mapValues(sanitizeStrings(in:))
+        default: value
+        }
     }
 
     static func sanitize(_ text: String) -> String {

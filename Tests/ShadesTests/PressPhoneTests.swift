@@ -2713,6 +2713,140 @@ final class PressPhoneTests: XCTestCase {
             "\(String(describing: sfProFonts))"
         )
     }
+
+    private func usage() -> PhoneUsage? {
+        let at = Date(timeIntervalSince1970: 1_765_332_000)
+        let read = DemoUsage.read(now: at)
+        let weeks = UsageReport.weeks(for: read.claude, now: at, local: .current)
+        let queries = UsageReport.queries(weeks: weeks, local: .current, now: at, provisional: false)
+        let board = UsageBoard(limits: read.providers, claude: read.claude, weeks: weeks, weekly: DemoUsage.summary(queries.weekly, home: "/home/someone"), daily: DemoUsage.summary(queries.daily, home: "/home/someone"), home: "/home/someone")
+        return PhoneUsage(board, now: at)
+    }
+
+    func testUsageOpensFromTheHomeListAndItsRangeMeasureAndBarsAnswerATouch() async throws {
+        let usage = try XCTUnwrap(usage())
+        phone = Phone(book: book(), now: noon, paired: true)
+        phone.usage = usage
+        phone.open(PhonePlace.home)
+        try await shows(PhonePlace.home)
+        try await phone.tap(".row.place", "Usage")
+        try await shows(PhonePlace.usage)
+        try await expect("$('usageboard').hidden", false)
+        try await expect("document.querySelectorAll('.usage-card').length", 3)
+        try await expect("document.querySelectorAll('.usage-chart .bar').length", 7, "this limit week, a bar a day")
+
+        try await phone.tap(".usage-switch button", "5 weeks")
+        try await expect("document.querySelectorAll('.usage-chart .bar').length", 5)
+        try await expect(#"document.querySelector('.usage-switch button[data-usage="weeks"]').getAttribute('aria-pressed')"#, "true")
+
+        let cost = try await phone.read("document.querySelector('.usage-total').textContent") as? String
+        try await phone.tap(".usage-switch button", "Tokens")
+        let tokens = try await phone.read("document.querySelector('.usage-total').textContent") as? String
+        XCTAssertEqual(cost, usage.spans[1].cost)
+        XCTAssertEqual(tokens, usage.spans[1].tokens)
+
+        try await phone.tap(".usage-chart .bar:first-child")
+        try await expect("document.querySelector('.usage-detail').textContent", usage.spans[1].bars[0].detail, "a tap shows that bar's exact numbers")
+        try await expect("document.querySelector('.usage-chart').getAttribute('aria-valuetext')", usage.spans[1].bars[0].detail)
+
+        try await expect("[...document.querySelectorAll('.usage-switch button')].filter((button) => button.getBoundingClientRect().height < 44).length", 0, "every switch is a full finger tall")
+        try await phone.tap(".usage-switch button", "Cost")
+        let rows = try await phone.read("[...document.querySelectorAll('.usage-row')].map((row) => row.textContent)") as? [String] ?? []
+        XCTAssertTrue(rows.contains { $0.contains("claude-opus-5-5") && $0.contains("Unpriced") }, "\(rows)")
+        XCTAssertFalse(rows.contains { $0.contains("$0") }, "a model with no API price never costs $0: \(rows)")
+    }
+
+    func testWithoutUsageTheHomeListHasNoUsageRowAndThePageShowsNoBoard() async throws {
+        try await open()
+        try await expect("[...document.querySelectorAll('.row.place')].some((row) => row.textContent.includes('Usage'))", false)
+        phone.open(PhonePlace.usage)
+        try await shows(PhonePlace.usage)
+        try await expect("$('usageboard').hidden", true)
+    }
+
+    private func openUsage(asleep: Bool = false) async throws -> PhoneUsage {
+        let usage = try XCTUnwrap(usage())
+        phone = Phone(book: book(), now: noon, paired: true)
+        phone.usage = usage
+        if asleep {
+            phone.patchView = { view in
+                var view = view
+                view.macAsleep = true
+                return view
+            }
+        }
+        phone.open(PhonePlace.usage)
+        try await shows(PhonePlace.usage)
+        return usage
+    }
+
+    func testSearchingFromTheUsagePageHidesTheBoardWithTheRows() async throws {
+        _ = try await openUsage()
+        try await phone.tap("#find")
+        try await expect("getComputedStyle($('usageboard')).display", "none", "the results aren't two screens down under the board")
+    }
+
+    func testAUsageSwitchPressedFromTheKeyboardKeepsTheFocus() async throws {
+        _ = try await openUsage()
+        try await phone.press(.space, on: ".usage-switch button", "Tokens")
+        try await phone.until("Tokens is on") { try await phone.read(#"document.querySelector('.usage-switch button[data-usage="tokens"]').getAttribute('aria-pressed')"#) as? String == "true" }
+        try await expect("document.activeElement.localName + ' ' + (document.activeElement.dataset.usage || '')", "button tokens")
+    }
+
+    func testAnUpdateFromTheMacKeepsTheFocusOnTheChart() async throws {
+        _ = try await openUsage()
+        try await phone.press(.space, on: ".usage-switch button", "This month")
+        let focused = try await phone.run("const chart = document.querySelector('.usage-chart'); chart.focus(); return document.activeElement === chart;") as? Bool
+        XCTAssertEqual(focused, true)
+        phone.book.unreadThreads = ["a"]
+        phone.push()
+        try await phone.until("the page has the new places") { try await phone.read("(view.places || []).some((place) => place.unread)") as? Bool == true }
+        try await expect("document.activeElement.localName + ' ' + document.activeElement.className", "div usage-chart")
+    }
+
+    func testDraggingAFingerAcrossTheChartShowsTheBarUnderIt() async throws {
+        let usage = try await openUsage()
+        try await phone.tap(".usage-switch button", "This month")
+        _ = try await phone.run("""
+            const chart = document.querySelector('.usage-chart');
+            chart.scrollIntoView({ block: 'center' });
+            const bars = [...chart.querySelectorAll('.bar')];
+            const centre = (bar) => { const b = bar.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; };
+            const [x1, y1] = centre(bars[2]);
+            const [x2, y2] = centre(bars[4]);
+            const touch = { bubbles: true, cancelable: true, composed: true, view: window, pointerId: 7, pointerType: 'touch', isPrimary: true, buttons: 1 };
+            chart.dispatchEvent(new PointerEvent('pointerdown', { ...touch, clientX: x1, clientY: y1 }));
+            chart.dispatchEvent(new PointerEvent('pointermove', { ...touch, clientX: x2, clientY: y2 }));
+            return true;
+            """)
+        let month = try XCTUnwrap(usage.spans.first { $0.id == "month" })
+        try await expect("document.querySelector('.usage-detail').textContent", month.bars[4].detail, "a finger dragged to the fifth bar shows the fifth bar")
+        try await expect("document.querySelectorAll('.usage-chart .bar.shown').length", 1)
+    }
+
+    func testWhileTheMacSleepsTheBoardSaysWhenItWasAddedUp() async throws {
+        _ = try await openUsage(asleep: true)
+        let first = try await phone.read("document.querySelector('#usageboard p').textContent") as? String ?? ""
+        XCTAssertTrue(first.hasPrefix("Your Mac added these up at "), first)
+        XCTAssertTrue(first.contains("may be out of date"), first)
+    }
+
+    func testUnderTokensTheBiggestModelComesFirst() async throws {
+        let usage = try await openUsage()
+        try await phone.tap(".usage-switch button", "Tokens")
+        let names = try await phone.read("[...document.querySelectorAll('.usage-row .usage-head span:first-child')].map((name) => name.textContent)") as? [String] ?? []
+        let week = try XCTUnwrap(usage.spans.first { $0.id == "week" })
+        let byTokens = week.models.sorted { $0.tokenCount > $1.tokenCount }.map(\.name)
+        XCTAssertEqual(Array(names.prefix(byTokens.count)), byTokens)
+    }
+
+    func testAWindowThatHasResetSinceTheMacLastLookedIsLeftOutAndTheAgeKeepsGrowing() async throws {
+        _ = try await openUsage()
+        try await expect("document.querySelectorAll('.usage-card').length", 3, "every provider still has its card")
+        try await expect("document.querySelectorAll('.usage-window').length", 0, "the board was added up a year before this page's clock, so every window has reset since")
+        let checked = try await phone.read("document.querySelector('.usage-card .usage-small').textContent") as? String ?? ""
+        XCTAssertTrue(checked.hasSuffix("d ago"), checked)
+    }
 }
 
 @MainActor
@@ -2745,6 +2879,7 @@ private final class Phone: NSObject, WKNavigationDelegate, WKUIDelegate {
     var priorities = Priorities()
     var fontFamily: String?
     var patchView: ((PhoneView) -> PhoneView)?
+    var usage: PhoneUsage?
     let view: WKWebView
     private(set) var acts: [(ask: PhoneAsk, action: MessagesAction?)] = []
     private(set) var searches: [String] = []
@@ -3011,7 +3146,7 @@ private final class Phone: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     private func send(_ task: WKURLSchemeTask, key: String) {
-        var view = PhoneView(PhonePlace(key, in: book), in: book, now: now, newFrom: book.newFrom, t3: [.mac: "env 1", .server: "srv 1"], priorities: priorities)
+        var view = PhoneView(PhonePlace(key, in: book), in: book, now: now, newFrom: book.newFrom, t3: [.mac: "env 1", .server: "srv 1"], priorities: priorities, dashboard: usage)
         if let patchView { view = patchView(view) }
         guard let json = try? JSONEncoder().encode(view.since(shown[ObjectIdentifier(task)])) else { return }
         shown[ObjectIdentifier(task)] = view

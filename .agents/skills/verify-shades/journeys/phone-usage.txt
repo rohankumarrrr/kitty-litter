@@ -1,0 +1,21 @@
+front
+phone on
+wait 4
+phone pair
+wait 1
+channels
+wait 1
+sidebar Usage
+wait 2
+phone open
+wait 4
+draw .verify/shades/phone-usage/1-home
+phone open usage
+wait 4
+draw .verify/shades/phone-usage/2-usage
+phone js document.querySelector('.usage-switch button[data-usage="month"]').click(); document.querySelector('.usage-total').scrollIntoView({ block: 'start' })
+wait 2
+draw .verify/shades/phone-usage/3-month
+wait 3
+windows
+front

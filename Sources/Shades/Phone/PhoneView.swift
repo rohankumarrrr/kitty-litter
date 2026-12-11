@@ -8,11 +8,18 @@ struct PhonePlace: Equatable {
     var backlog: String?
     var routines: String?
     var isRoutines = false
+    var isUsage = false
 
     static let home = "home"
     static let allRoutines = "routines"
+    static let usage = "usage"
 
     init(_ key: String, in book: ChannelBook) {
+        if key == Self.usage {
+            self.init(selection: nil, target: nil, key: Self.usage)
+            isUsage = true
+            return
+        }
         if key == Self.allRoutines {
             self.init(selection: nil, target: nil, key: Self.allRoutines)
             isRoutines = true
@@ -400,14 +407,15 @@ struct PhoneView: Encodable, Equatable {
     var backlog: Link?
     var kittens: [KittenChip]?
     var usage: String?
+    var dashboard: PhoneUsage?
     var routines: Link?
     var macAsleep: Bool?
     var macNotice: String?
 
-    init(_ place: PhonePlace, in book: ChannelBook, now: Date, newFrom: [String: String] = [:], t3 environments: [Machine: String] = [:], priorities: Priorities = Priorities(), takesFiles: (MessageTarget) -> Bool = { $0.takesFiles }, usage: String? = nil) {
+    init(_ place: PhonePlace, in book: ChannelBook, now: Date, newFrom: [String: String] = [:], t3 environments: [Machine: String] = [:], priorities: Priorities = Priorities(), takesFiles: (MessageTarget) -> Bool = { $0.takesFiles }, usage: String? = nil, dashboard: PhoneUsage? = nil) {
         key = place.key
         let routineGroups = RoutineBoard.forPhone(in: book, now: now)
-        places = Self.places(in: book, routineGroups: routineGroups)
+        places = Self.places(in: book, routineGroups: routineGroups, usage: dashboard)
         cantReachT3 = book.cantReachT3
         self.usage = usage
         newThreads = Self.boxesOfNewThreads(in: book)
@@ -427,6 +435,15 @@ struct PhoneView: Encodable, Equatable {
                 }
             }
             return Box(label: label, placeholder: CatWords.placeholder(target), ready: target.isReady, also: also, files: takesFiles(target), stoppable: stoppable, threadID: threadID)
+        }
+        if place.isUsage {
+            title = UsageWords.title
+            subtitle = UsageWords.subtitle
+            back = PhonePlace.home
+            backTitle = CatWords.appName
+            rows = []
+            self.dashboard = dashboard
+            return
         }
         if place.isRoutines {
             if let kitten = place.routines {
@@ -868,7 +885,7 @@ struct PhoneView: Encodable, Equatable {
         book.unreadThreads(in: place).filter { book.home(ofThread: $0) != .shades || book.onPhone.contains($0) }
     }
 
-    private static func places(in book: ChannelBook, routineGroups: [RoutineGroup]) -> [Place] {
+    private static func places(in book: ChannelBook, routineGroups: [RoutineGroup], usage: PhoneUsage?) -> [Place] {
         var threadsUnread = 0
         var channelUnread: [ChannelID: Int] = [:]
         for id in book.unreadThreads {
@@ -891,6 +908,9 @@ struct PhoneView: Encodable, Equatable {
         result.append(Place(key: "shades", title: CatWords.shades, group: CatWords.kittensHeading, count: nil, unread: shadesUnread > 0 ? shadesUnread : nil, cat: PhoneCat.key(.sit, jacket: nil), state: CatWords.shadesSidebarSubtitle, dot: nil, icon: nil, featured: true))
         if !routineGroups.isEmpty {
             result.append(Place(key: PhonePlace.allRoutines, title: CatWords.routinesTitle, group: nil, state: RoutineBoard.summary(in: routineGroups), icon: "routines"))
+        }
+        if let usage {
+            result.append(Place(key: PhonePlace.usage, title: UsageWords.title, group: nil, state: usage.meter.map { "Claude: \($0) this week" } ?? UsageWords.phoneState, icon: "usage"))
         }
         for status in book.statuses where !status.kitten.planned {
             let id = ChannelID.of(status.kitten)
