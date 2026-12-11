@@ -269,11 +269,12 @@ extension AppController {
     enum Place: Equatable {
         case thisMac
         case server(ServerPrompt)
-        case thisMacWithServerOutOfReach
+        case thisMacInstead(since: ServerNotStarted.Reason)
         case thisMacAskedFor(by: String, hadScreen: Bool)
 
         var askedForBy: String? { if case .thisMacAskedFor(let thread, _) = self { thread } else { nil } }
         var carriesOnWithScreen: Bool { if case .thisMacAskedFor(_, let hadScreen) = self { hadScreen } else { false } }
+        var ranHereSince: ServerNotStarted.Reason? { if case .thisMacInstead(let reason) = self { reason } else { nil } }
     }
 
     private struct PlaceThere: Sendable {
@@ -322,7 +323,7 @@ extension AppController {
             case .success(nil):
                 return .thisMac
             case .failure, nil:
-                return .thisMacWithServerOutOfReach
+                return .thisMacInstead(since: .noAnswer)
             }
         }
         guard activeClaudeFallback == nil else { return .thisMac }

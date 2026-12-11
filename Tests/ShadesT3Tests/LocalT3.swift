@@ -15,7 +15,18 @@ final class LocalT3: @unchecked Sendable {
     var answer: (Asked) -> (Int, [String: String], String)
     var pongs = Int.max
     var reply: ((String) -> String?)?
+    var holds: (Asked) -> Bool = { _ in false }
+    private var held: [() -> Void] = []
     var asked: [Asked] { lock.withLock { _asked } }
+    var holding: Int { lock.withLock { held.count } }
+
+    func letGo() {
+        let answers = lock.withLock {
+            defer { held = [] }
+            return held
+        }
+        queue.sync { answers.forEach { $0() } }
+    }
 
     init(answer: @escaping (Asked) -> (Int, [String: String], String)) async throws {
         self.answer = answer
@@ -81,7 +92,12 @@ final class LocalT3: @unchecked Sendable {
                 ? ["HTTP/1.1 \(status) X", "Content-Length: \(text.utf8.count)", "Connection: close"]
                 : ["HTTP/1.1 \(status) X", "Content-Type: application/json", "Content-Length: \(text.utf8.count)", "Connection: close"]
             let head = (base + extra.map { "\($0): \($1)" }).joined(separator: "\r\n")
-            connection.send(content: Data((head + "\r\n\r\n" + text).utf8), completion: .contentProcessed { _ in connection.cancel() })
+            let respond = { connection.send(content: Data((head + "\r\n\r\n" + text).utf8), completion: .contentProcessed { _ in connection.cancel() }) }
+            if self.holds(request) {
+                self.lock.withLock { self.held.append(respond) }
+            } else {
+                respond()
+            }
         }
     }
 

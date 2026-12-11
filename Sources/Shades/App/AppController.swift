@@ -264,7 +264,7 @@ final class AppController {
     var reportTask: Task<Void, Never>?
     var healthTask: Task<Void, Never>?
     var serverHealth: ServerHealth?
-    var serverWait: TimeInterval = 5
+    var serverWait = ServerWaits.measured.answer
     var syncWait: TimeInterval = 10
     let runSync: @Sendable ([String]) async -> Void
     var serverCheck: Task<Void, Never>?

@@ -40,20 +40,32 @@ final class ServerLaunchTests: XCTestCase {
     private var steve = Kitten(name: "Steve Pawsniak", role: "Professional", covers: "their career", folder: "/k/steve", runsOn: .server)
 
     override func setUp() async throws {
+        setUpServerAndBackend()
+        claudeIsOut = false
+        sendsScreen = false
+        frontierMode = .autoAcceptEdits
+        syncCommand = nil
+    }
+
+    private func setUpServerAndBackend() {
         backend = FakeBackend()
         backend.projects = ["/k/steve": "mac-steve", "/code/site": "mac-site"]
         backend.repositories = ["/k/steve": "github.com/someone/kitten-steve"]
         server = FakeServerBackend()
         server.projects = ["github.com/someone/kitten-steve": "server-steve"]
-        claudeIsOut = false
-        sendsScreen = false
-        frontierMode = .autoAcceptEdits
-        syncCommand = nil
         synced = Synced()
         synced.startsSoFar = { [backend] in backend!.sent.count }
     }
 
     private func start(_ words: String = "tailor my resume", snapshot: ScreenSnapshot? = nil) async {
+        await give(words, snapshot: snapshot)
+        await controller.flow?.value
+        await controller.frontierTask?.value
+        await until { self.controller.frontierTask == nil || !self.backend.sent.isEmpty || !self.server.started.isEmpty }
+        await controller.frontierTask?.value
+    }
+
+    private func give(_ words: String = "tailor my resume", snapshot: ScreenSnapshot? = nil) async {
         let log = Log()
         stage = FakeStage(log: log)
         let kitten = steve
@@ -84,10 +96,6 @@ final class ServerLaunchTests: XCTestCase {
         controller.serverWait = 0.05
         controller.syncWait = 0.05
         controller.give(words, to: kitten, snapshot: snapshot)
-        await controller.flow?.value
-        await controller.frontierTask?.value
-        await until { self.controller.frontierTask == nil || !self.backend.sent.isEmpty || !self.server.started.isEmpty }
-        await controller.frontierTask?.value
     }
 
     private var startedOnThisMac: [AgentPrompt] { backend.sent.filter { $0.mode == .start }.map(\.prompt) }
@@ -137,22 +145,42 @@ final class ServerLaunchTests: XCTestCase {
         XCTAssertEqual(catSaid.last, "Steve Pawsniak has this, on this Mac, since I couldn't reach your server.")
     }
 
-    func testALaunchTheServerDropsStartsHereOnce() async {
-        server.failsToStart = true
-        await start()
-        XCTAssertEqual(server.started.count, 1, "it was tried there")
-        XCTAssertEqual(startedOnThisMac.map(\.projectID), ["mac-steve"], "and started here once")
-        XCTAssertEqual(catSaid.last, "Steve Pawsniak has this, on this Mac, since I couldn't reach your server.")
+    func testWhateverKeptTheServerFromStartingItStartsHereOnceAndTheCatSaysWhich() async {
+        let said: [(ServerNotStarted.Reason, String)] = [
+            (.noAnswer, "Steve Pawsniak has this, on this Mac, since I couldn't reach your server."),
+            (.tooSlowToSend, "Steve Pawsniak has this, on this Mac, since what you showed me took too long to send to your server."),
+            (.refused, "Steve Pawsniak has this, on this Mac, since your server turned it down."),
+        ]
+        for (reason, words) in said {
+            setUpServerAndBackend()
+            server.notStarted = reason
+            await start()
+            XCTAssertEqual(server.started.count, 1, "\(reason): it was tried there")
+            XCTAssertEqual(startedOnThisMac.map(\.projectID), ["mac-steve"], "\(reason): and started here once")
+            XCTAssertEqual(catSaid.last, words)
+        }
     }
 
-    func testAServerThatTakesTheLaunchAndGoesQuietIsntWaitedOnEither() async {
-        server.neverStarts = true
-        await start()
-        await until { !self.startedOnThisMac.isEmpty }
+    func testAServerSlowerToStartThanItHasToAnswerStillStartsThereAndNothingStartsHere() async {
+        server.holdsTheLaunch = true
+        await give()
+        await until { self.server.started.count == 1 }
+        let ranHere = await until(seconds: 0.5) { !self.startedOnThisMac.isEmpty }
+        server.letGo()
         await controller.frontierTask?.value
-        XCTAssertEqual(server.started.count, 1, "it was tried there")
-        XCTAssertEqual(startedOnThisMac.map(\.projectID), ["mac-steve"], "and started here once the wait was up")
-        XCTAssertEqual(catSaid.last, "Steve Pawsniak has this, on this Mac, since I couldn't reach your server.")
+        XCTAssertFalse(ranHere, "the server's \(controller.serverWait) seconds to answer were up before it started, and it was started here too")
+        XCTAssertEqual(server.started.count, 1)
+        XCTAssertEqual(startedOnThisMac.count, 0)
+        XCTAssertFalse(catSaid.contains { $0.contains("on this Mac") })
+    }
+
+    func testALaunchTheServerTookButNeverAnsweredIsntStartedHereToo() async {
+        sendsScreen = true
+        server.dropsTheLaunch = true
+        await start(snapshot: ScreenBoundaryTests.screen)
+        XCTAssertEqual(server.started.count, 1, "it was sent there")
+        XCTAssertEqual(startedOnThisMac.count, 0, "it may be running there, so it never runs here as well")
+        XCTAssertEqual(catSaid.last, "I sent this to Steve Pawsniak on your server and didn't hear back, so I didn't start it here too.")
     }
 
     func testClaudeRunningOutWhileTheServerIsAskedStartsHere() async {
@@ -299,6 +327,16 @@ final class ServerLaunchTests: XCTestCase {
         server.isDown = true
         await start(snapshot: ScreenBoundaryTests.screen)
         XCTAssertEqual(server.started.count, 0)
+        XCTAssertEqual(startedOnThisMac.count, 1)
+        XCTAssertTrue(startedOnThisMac.first?.text.contains("Page-5ad1") == true)
+        XCTAssertEqual(startedOnThisMac.first?.attachments.map(\.name), ["screen.jpg"])
+    }
+
+    func testAScreenTooSlowToSendToTheServerStartsHereWithTheSameScreen() async {
+        sendsScreen = true
+        server.notStarted = .tooSlowToSend
+        await start(snapshot: ScreenBoundaryTests.screen)
+        XCTAssertEqual(server.started.count, 1)
         XCTAssertEqual(startedOnThisMac.count, 1)
         XCTAssertTrue(startedOnThisMac.first?.text.contains("Page-5ad1") == true)
         XCTAssertEqual(startedOnThisMac.first?.attachments.map(\.name), ["screen.jpg"])
