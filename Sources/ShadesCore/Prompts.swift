@@ -385,12 +385,12 @@ public enum Prompts {
         """
     }
 
-    public static func sortReport(_ report: String, of thread: AgentThread) -> String {
+    public static func sortReport(_ report: String, of thread: AgentThread, wakes: ThreadWake) -> String {
         """
         Below is the final report from an AI coding agent. The user wasn't watching, and will read this in a short inbox. \
         Sort it into the lines below, and leave out any line with nothing in it.
 
-        What The Kitty Litter knows about the thread from T3, not from the report: \(threadFacts(thread))
+        What The Kitty Litter knows about the thread from T3, not from the report: \(threadFacts(thread, wakes: wakes))
 
         \(shippedMarker) What's now done and live, in one short sentence. Work waiting on a review, a merge or their say-so hasn't shipped.
         \(decisionMarker) Only what waits on them and nobody else, and the least they need for it, in at most 3 short sentences, with the options if given: a choice only they can make, something only they can do, such as signing in, or their yes before the agent acts. Nothing that waits on CI, on a review by anyone else, on another agent or thread, on a merge or install the agent does itself, or on a conflict it will sort out, and nothing an agent could do instead, such as running a command, merging, fast-forwarding a checkout or raising a settings request. A pull request counts only when the report says it waits on their own approval and nothing else, so never while its checks are still running. A request it made that they see as its own card isn't one, since that card already asks them. An idea or offer nothing waits on is a NOTE.
@@ -418,7 +418,7 @@ public enum Prompts {
         """
     }
 
-    static func threadFacts(_ thread: AgentThread) -> String {
+    static func threadFacts(_ thread: AgentThread, wakes: ThreadWake) -> String {
         var facts: [String] = []
         let pull = thread.pullRequest
         if let pull, ["open", "merged", "closed"].contains(pull.state) {
@@ -432,7 +432,14 @@ public enum Prompts {
             facts.append("Its pull request #\(pull.number) is \(pull.state).\(checks)\(review)")
         }
         if !thread.turnEnded {
-            facts.append("Its turn is over, and nothing wakes it until someone writes to it.")
+            switch wakes {
+            case .nothing: facts.append("Its turn is over, and nothing wakes it until someone writes to it.")
+            case .unknown: facts.append("Its turn is over.")
+            case .schedule(let next?):
+                let when = next.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute().timeZone())
+                facts.append("Its turn is over, and a scheduled task bound to it in T3 will wake it by itself at \(when), without anyone writing to it.")
+            case .schedule(nil): facts.append("Its turn is over, and a scheduled task in T3 is bound to it, with no next run time set.")
+            }
         } else if let pull, pull.watched, pull.isOpen {
             facts.append("It's still watching pull request #\(pull.number), and T3 will wake it by itself when that changes, without anyone writing to it.")
         } else {

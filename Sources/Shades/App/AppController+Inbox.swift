@@ -88,7 +88,13 @@ extension AppController {
     func sort(_ report: String?, of thread: AgentThread, failed: Bool) async -> SortedReport? {
         if failed { return SortedReport(decision: opening(of: report).map(CatWords.failedRow) ?? CatWords.failedWithoutReport) }
         guard let report, report.contains(where: { !$0.isWhitespace }) else { return nil }
-        return await readOff(Prompts.sortReport(report, of: thread), about: thread, SortedReport.init(reply:))
+        return await readOff(Prompts.sortReport(report, of: thread, wakes: await wake(of: thread)), about: thread, SortedReport.init(reply:))
+    }
+
+    private func wake(of thread: AgentThread) async -> ThreadWake {
+        let schedules = await backend.scheduledTasks()
+        let heardFromItsMachine = thread.machine == .mac || backend.hasServerScheduledTasks
+        return WorkRecord(schedules: heardFromItsMachine ? schedules : nil).wake(of: thread)
     }
 
     func readOff<Answer>(_ text: String, about thread: AgentThread, _ parse: (String) -> Answer?) async -> Answer? {
