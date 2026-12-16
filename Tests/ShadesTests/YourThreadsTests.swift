@@ -133,6 +133,26 @@ final class YourThreadsTests: XCTestCase {
         XCTAssertFalse(backend.sent.contains { $0.mode == .forward }, "and no other thread is told anything")
     }
 
+    func testTheRowYouAnsweredStopsWaitingToHearBackOnceYourThreadAnswers() async throws {
+        await turn(run: 1, openedBy: .you, says: report)
+        let shipped = try XCTUnwrap(waiting.first)
+        await turn(run: 2, openedBy: .you, says: "Built the list, and it's live.")
+        XCTAssertEqual(waiting, [])
+        XCTAssertNil(controller.inbox.entries.first { $0.id == shipped.id }, "what shipped replaces the decision you answered")
+        XCTAssertEqual(controller.inbox.entries.filter { $0.repliedAt != nil }, [], "nothing still says it's waiting to hear back")
+
+        await turn(run: 3, openedBy: .you, says: report)
+        let noted = try XCTUnwrap(waiting.first)
+        backend.replyTo = { prompt in
+            prompt.text.hasPrefix("Below is the final report") ? [.finished(fullText: "NOTE: The list reads best on a phone.")] : nil
+        }
+        await turn(run: 4, openedBy: .you, says: "The list reads best on a phone, so I'd start there.")
+        let answered = try XCTUnwrap(controller.inbox.entries.first { $0.id == noted.id }, "the answer goes under the row you asked on")
+        XCTAssertEqual(answered.answer, "The list reads best on a phone.")
+        XCTAssertNil(answered.repliedAt)
+        XCTAssertEqual(waiting, [], "and what the bubble said never waits on you")
+    }
+
     func testAThreadInAPrivateFolderIsNeverSentToAModel() async throws {
         let long = report + String(repeating: " More about the options, so it isn't short.", count: 30)
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("private-\(UUID().uuidString)")

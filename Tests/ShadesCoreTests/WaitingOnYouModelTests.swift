@@ -22,6 +22,7 @@ final class WaitingOnYouModelTests: XCTestCase {
             }
         }
         walk(World(), Self.depth)
+        walk(World(answersInBubbles: true), Self.depth)
         XCTAssertEqual(failures, [], "after \(explored) states")
         XCTAssertGreaterThan(explored, 10_000, "it explored too little to mean anything")
     }
@@ -53,6 +54,15 @@ final class WaitingOnYouModelTests: XCTestCase {
         XCTAssertEqual(world.inbox.record.visits.count, 1, "one row the whole way")
         XCTAssertEqual(world.inbox.record.visits.first?.exit, .replied, "and it left when you answered")
         XCTAssertEqual(world.inbox.record.visits.first?.updates, 1)
+    }
+
+    func testARowLeftSayingSentAfterItsThreadAnsweredInTheBubbleIsCaught() {
+        var world = World(answersInBubbles: true)
+        for event: Event in [.end(.a, .decision), .replyInApp(.a), .sendLands(.a), .end(.a, .shipped), .wake(.a), .end(.a, .note)] {
+            world.apply(event)
+            XCTAssertNil(world.broken(), world.trace.joined(separator: ", "))
+        }
+        XCTAssertEqual(world.inbox.entries.filter { $0.repliedAt != nil }, [], "it answered, so nothing waits to hear back")
     }
 
     func testAStaleRowFromTheAuditIsCaught() {
@@ -108,6 +118,7 @@ private struct Expected {
 }
 
 private struct World {
+    let answersInBubbles: Bool
     var inbox = Inbox(since: .distantPast)
     var threads: [Worker: AgentThread] = [:]
     var running: Set<Worker> = [.a, .b]
@@ -119,7 +130,8 @@ private struct World {
     var runs = 0
     var trace: [String] = []
 
-    init() {
+    init(answersInBubbles: Bool = false) {
+        self.answersInBubbles = answersInBubbles
         for thread in Worker.allCases {
             threads[thread] = AgentThread(
                 id: thread.rawValue,
@@ -175,6 +187,10 @@ private struct World {
             let openBefore = inbox.entries.first { $0.threadID == thread.rawValue && $0.followsItsThread && $0.needsYou }?.id
             if ending == .silent {
                 inbox.skip(shown)
+            } else if answersInBubbles, let decision = sorted.decision {
+                inbox.flag(decision, from: shown, startedBy: .you, at: clock, id: "row-\(runs)")
+            } else if answersInBubbles {
+                _ = inbox.fileSaid(sorted, from: shown, at: clock) { "row-\(runs)" }
             } else {
                 inbox.file(sorted, from: shown, startedBy: .you, at: clock) { "row-\(runs)" }
             }
@@ -186,6 +202,8 @@ private struct World {
             switch ending {
             case .decision, .decisionHeld, .failed:
                 hope.asking = true
+                hope.repliedRow = false
+            case .shipped where answersInBubbles, .note where answersInBubbles:
                 hope.repliedRow = false
             case .shipped:
                 hope.asking = false
@@ -274,6 +292,10 @@ private struct World {
             if sending == thread { continue }
             if waiting != (hope.asking ? 1 : 0) {
                 return "\(thread) has \(waiting) rows waiting on you, but it's \(hope.asking ? "" : "not ")stopped on you"
+            }
+            let sent = inbox.entries.filter { $0.threadID == thread.rawValue && $0.repliedAt != nil }.count
+            if sent != (hope.repliedRow ? 1 : 0) {
+                return "\(thread) has \(sent) rows saying it's waiting to hear back, but \(hope.repliedRow ? "it hasn't" : "it has") answered you"
             }
         }
         let open = inbox.record.visits.filter(\.isOpen).map(\.row)

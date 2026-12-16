@@ -15,7 +15,7 @@ description: Check that a row stays in The Kitty Litter's Waiting on you only wh
 swift test --filter WaitingOnYouModelTests
 ```
 
-Run `swift` on its own, with no pipe and no `cd`. It takes about a second and passes with `Executed 5 tests, with 0 failures`.
+Run `swift` on its own, with no pipe and no `cd`. It takes about a second and passes with `Executed 6 tests, with 0 failures`.
 
 ## How it works
 
@@ -33,9 +33,12 @@ Run `swift` on its own, with no pipe and no `cd`. It takes about a second and pa
 
 `b` only ends with a decision and gets woken, so the check also sees one thread's events leave the other's rows alone.
 
+It walks every order twice: once filing through `Inbox.file`, as for a kitten with an inbox, and once the way the cat's bubble files a run for your own threads and a kitten without one, with `flag` for a decision and `Inbox.fileSaid` for the rest.
+
 After every event it checks:
 
 - **Rows match the threads.** Each thread has exactly one row waiting on you when the reference says it's stopped on you, and none otherwise. The reference, `Expected`, is the rule written plainly: a decision or failure stops it on you. Shipped, a note, settling, its pull request merging, archiving or Done clear that. A turn you didn't start never does. Your words dim the row, and the next note answers you only if no turn you didn't start ran in between.
+- **A row says it's waiting to hear back only while you are.** Once you've replied, one row of that thread is dimmed until the thread answers, whichever way its answer is filed, and none after.
 - **A turn you didn't start never takes a row out**, and **a second decision updates the row it has**, keeping its ID, rather than adding one.
 - **The record matches the rows.** The rows open in `inbox.record` are exactly the rows waiting on you, none is open twice, and none left before it came.
 
@@ -45,9 +48,10 @@ After every event it checks:
 |---|---|
 | `Inbox.follow` returning at once | All three tests: the exhaustive walk on its first paths, such as "a ends with decision, a is woken by something else: a has 1 rows waiting on you, but it's not stopped on you", and both replays |
 | The note path in `Inbox.file` keeping the thread's open decision | Nothing here, since `follow` closes the row as the turn starts. `InboxTests.testFilingRules` catches it, which covers T3 not sending a run's start |
+| `Inbox.fileSaid` leaving the decision you replied to alone, as before | `testARowLeftSayingSentAfterItsThreadAnsweredInTheBubbleIsCaught` at "a ends with decision, you reply to a's row, your reply reaches a, a ends with shipped: a has 1 rows saying it's waiting to hear back, but it has answered you", and the exhaustive walk on paths such as "a ends with decision, another thread or a check starts a turn in a, a ends with decision, you write to a in T3, a ends with note" |
 | `Inbox.moved` closing a row on any turn you didn't start, as before the coordinator fix | `testACoordinatorsQuestionWaitsThroughTurnsItsWorkersAndTheAppStart`: "a turn a didn't get from you took a row out" on its second step, and `WaitingOnYouTests.testACoordinatorsQuestionWaitsUntilYouAnswerThroughAnAppNotesTurn` |
 
-The two replays are the audit's bugs: `testTheReRaiseFromTheAuditIsCaught` (a note from a turn you didn't start brought back a row you'd replied to) and `testAStaleRowFromTheAuditIsCaught` (a row stayed after its pull request merged).
+`testARowLeftSayingSentAfterItsThreadAnsweredInTheBubbleIsCaught` replays a row that kept saying "Sent. Waiting to hear back." after its thread had answered in the bubble. The other two replays are the audit's bugs: `testTheReRaiseFromTheAuditIsCaught` (a note from a turn you didn't start brought back a row you'd replied to) and `testAStaleRowFromTheAuditIsCaught` (a row stayed after its pull request merged).
 
 ## Reading a failure
 
