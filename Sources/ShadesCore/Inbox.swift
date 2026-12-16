@@ -404,15 +404,23 @@ public struct Inbox: Codable, Equatable, Sendable {
             entries[row].at = at
             return true
         }
+        let askedOn = sorted.decision == nil ? rowYouAskedOn(from: thread.id) : nil
         if let shipped = sorted.shipped {
             let text = [shipped, sorted.decision == nil ? sorted.note : nil].compactMap { $0 }.joined(separator: " ")
+            if let askedOn {
+                if entries[askedOn].followsItsThread { entries.remove(at: askedOn) } else { entries[askedOn].repliedAt = nil }
+            }
             if !bumped(text) {
                 entries.append(InboxEntry(id: id(), kind: .shipped, text: text, threadID: thread.id, threadTitle: thread.title, at: at, saidInBubble: true))
             }
             return true
         }
         guard sorted.decision == nil, let note = sorted.note else { return false }
-        if let row = rowYouAskedOn(from: thread.id), entries[row].kind != .decision {
+        if let row = askedOn {
+            if entries[row].followsItsThread {
+                entries[row].kind = .note
+                entries[row].saidInBubble = true
+            }
             entries[row].answer = note
             entries[row].repliedAt = nil
         } else if bumped(note) {
