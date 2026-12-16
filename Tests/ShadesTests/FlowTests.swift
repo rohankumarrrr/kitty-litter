@@ -4152,7 +4152,38 @@ final class FlowTests: XCTestCase {
     func testAKittenWithoutAnInboxGetsTheSameSummaryAsBefore() {
         let report = String(repeating: "Worked through another file. ", count: 500) + "THE-LAST-LINE"
         XCTAssertFalse(Prompts.summary(of: report, title: "t", failed: false).contains("The middle is cut"))
-        XCTAssertTrue(Prompts.sortReport(report, of: work()).contains("THE-LAST-LINE"))
+        XCTAssertTrue(Prompts.sortReport(report, of: work(), wakes: .nothing).contains("THE-LAST-LINE"))
+    }
+
+    func testTheSorterHearsWhatT3SaysWakesTheThreadAfterItsTurn() async {
+        kittens = [inboxKitten]
+        func sortPrompt() -> String {
+            backend.sent.last { $0.prompt.text.contains("Sort it into the lines below") }?.prompt.text ?? ""
+        }
+        let next = clock.addingTimeInterval(30 * 60)
+        backend.scheduled = [
+            ScheduledTask(id: "check", title: "Check back", projectID: "p", schedule: .once(runAt: next), threadID: "w", nextRunAt: next),
+            ScheduledTask(id: "off", title: "Old check", projectID: "p", enabled: false, schedule: .interval(everyMs: 60_000), threadID: "other", nextRunAt: clock),
+        ]
+        await finish(work(run: "r1"), sorted: "NOTE: The outside service acts at a set time, and a check follows.")
+        XCTAssertTrue(sortPrompt().contains("a scheduled task bound to it in T3 will wake it by itself at "))
+        XCTAssertFalse(sortPrompt().contains("nothing wakes it"))
+
+        backend.scheduled = nil
+        await finish(work(run: "r2"), sorted: "NOTE: Still going.")
+        XCTAssertTrue(sortPrompt().contains("from T3, not from the report: Its turn is over."))
+        XCTAssertFalse(sortPrompt().contains("nothing wakes it"), "T3 didn't say what's scheduled, so the app can't say nothing is")
+
+        backend.scheduled = [ScheduledTask(id: "off", title: "Old check", projectID: "p", enabled: false, schedule: .interval(everyMs: 60_000), threadID: "w", nextRunAt: clock)]
+        await finish(work(run: "r3"), sorted: "NOTE: Done for now.")
+        XCTAssertTrue(sortPrompt().contains("Its turn is over, and nothing wakes it until someone writes to it."), "a turned-off schedule wakes nothing")
+
+        backend.scheduled = []
+        backend.serverSchedulesArrived = false
+        var onServer = work(run: "r4")
+        onServer.machine = .server
+        await finish(onServer, sorted: "NOTE: Over there.")
+        XCTAssertFalse(sortPrompt().contains("nothing wakes it"), "the server's schedules haven't come in, so the app can't say nothing is scheduled there")
     }
 
     func testNotesYouDidntAskForWaitTogether() async {

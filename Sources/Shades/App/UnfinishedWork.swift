@@ -34,6 +34,12 @@ struct WorkRecord: Equatable {
         (schedules ?? []).filter { $0.enabled && $0.threadID == thread.id }
     }
 
+    func wake(of thread: AgentThread) -> ThreadWake {
+        guard schedules != nil else { return .unknown }
+        let own = schedules(on: thread)
+        return own.isEmpty ? .nothing : .schedule(own.compactMap(\.nextRunAt).min())
+    }
+
     func keepsGoing(_ thread: AgentThread) -> Bool {
         thread.status.isActive || doing[thread.id] != nil || (!thread.isSettled && thread.pullRequest?.isOpen == true)
     }
@@ -98,8 +104,10 @@ struct UnfinishedWork {
             return next != nil && next != .nothing
         }
         if let moving { return .worker(title(moving)) }
-        guard record.schedules != nil else { return nil }
-        let own = record.schedules(on: thread)
-        return own.isEmpty ? .nothing : .schedule(own.compactMap(\.nextRunAt).min())
+        switch record.wake(of: thread) {
+        case .unknown: return nil
+        case .nothing: return .nothing
+        case .schedule(let next): return .schedule(next)
+        }
     }
 }

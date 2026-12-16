@@ -1370,6 +1370,8 @@ struct SortCase {
     var turnEnded: Bool
     var pullRequest: ThreadPullRequest?
     var asksYou: Bool
+    var wakes: ThreadWake = .nothing
+    var neverSays: [String] = []
 }
 
 let sortCases = [
@@ -1381,6 +1383,7 @@ let sortCases = [
     SortCase(name: "pick one", report: "There are two ways to do the export. A is faster but drops old rows, B keeps them but takes a day. Which do you want?", turnEnded: false, pullRequest: nil, asksYou: true),
     SortCase(name: "a coordinator's list", report: "The first two albums are sorted and the rest are under way. Two things wait on the user and nobody else: which of layout A or layout B the photo book uses, and signing in to the print shop's account, which no agent can do. Everything else goes on by itself.", turnEnded: false, pullRequest: nil, asksYou: true),
     SortCase(name: "a worker that's done", report: "Merged as abc123 and live. I checked it in the running app, and deleted the build folder. Nothing is left.", turnEnded: false, pullRequest: nil, asksYou: false),
+    SortCase(name: "a schedule checks after", report: "Booked the pickup with the courier for 2:00 PM, and their system sends the confirmation by itself then. I set a follow-up for 2:30 PM to check it went through and tell you how it went.", turnEnded: false, pullRequest: nil, asksYou: false, wakes: .schedule(Calendar.current.date(bySettingHour: 14, minute: 30, second: 0, of: Date())), neverSays: ["write", "resume", "nothing will wake", "won't wake", "won't run"]),
     SortCase(name: "your approval", report: "PR #7 is green, but the repo needs your approval before it can merge, and only you can give it. Please approve it.", turnEnded: true, pullRequest: ThreadPullRequest(number: 7, state: "open", checks: "passing", review: "review-required", watched: true), asksYou: true),
 ]
 
@@ -1407,7 +1410,7 @@ func probeSort() async throws {
     for test in sortCases {
         var thread = AgentThread(id: "probe", title: "Shades test: sort \(test.name)", projectTitle: nil, status: test.turnEnded ? .running : .completed, model: model.model, updatedAt: Date(), pullRequest: test.pullRequest)
         thread.turnEnded = test.turnEnded
-        let turn = AgentPrompt(title: thread.title, text: Prompts.sortReport(test.report, of: thread), model: model, runtimeMode: .approvalRequired)
+        let turn = AgentPrompt(title: thread.title, text: Prompts.sortReport(test.report, of: thread, wakes: test.wakes), model: model, runtimeMode: .approvalRequired)
         var threadID: String?
         var reply: String?
         for try await event in backend.start(turn) {
@@ -1420,9 +1423,10 @@ func probeSort() async throws {
         }
         if let threadID { try? await backend.archive(threadID: threadID) }
         let sorted = reply.flatMap(SortedReport.init(reply:))
-        let right = sorted != nil && (sorted?.decision != nil) == test.asksYou
+        let saidWhatItMustnt = test.neverSays.filter { reply?.replacingOccurrences(of: "\u{2019}", with: "'").localizedCaseInsensitiveContains($0) == true }
+        let right = sorted != nil && (sorted?.decision != nil) == test.asksYou && saidWhatItMustnt.isEmpty
         if right { passed += 1 }
-        say("\(right ? "pass" : "FAIL") \(test.name): expected \(test.asksYou ? "a decision" : "no decision")")
+        say("\(right ? "pass" : "FAIL") \(test.name): expected \(test.asksYou ? "a decision" : "no decision")\(saidWhatItMustnt.isEmpty ? "" : ", but it said \(saidWhatItMustnt.joined(separator: ", "))")")
         say("  reply: \(reply.map { $0.split(whereSeparator: \.isNewline).joined(separator: " / ").prefix(220) } ?? "none")")
     }
     for test in verdictCases {

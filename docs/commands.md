@@ -74,7 +74,7 @@ probe-t3 carry-on                        # a turn on Claude, which you stop in T
 probe-t3 report <thread>                 # how fast a thread's last report can be read, and how long it is
 probe-t3 runs [<thread>]                 # a test thread with two messages queued behind its first run, what T3 lists meanwhile, and what each run asked for, or how fast a thread's runs can be read
 probe-t3 router                          # what the router decides for made-up kittens and sessions, and nothing past that
-probe-t3 sort [again] [<words>]          # the real summary model sorting nine made-up reports, six of them the kind that never wait on you, then saying what a launcher did with seven made-up questions, and archives each. `again` uses the model that gets the second try, and words pick the cases whose name has them
+probe-t3 sort [again] [<words>]          # the real summary model sorting ten made-up reports, seven of them the kind that never wait on you, one with a schedule that checks back after an outside service acts and that must never tell you to write to the thread to resume, then saying what a launcher did with seven made-up questions, and archives each. `again` uses the model that gets the second try, and words pick the cases whose name has them
 
 probe-t3 search <words>                  # how many threads T3's search names for those words, and how fast
 probe-t3 routines                        # how many of T3's scheduled tasks are on, run at a set time, or have no thread, and never their titles

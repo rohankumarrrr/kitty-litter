@@ -102,3 +102,9 @@ public struct ScheduledTask: Sendable, Equatable {
 
     public var canBeLost: Bool { enabled && (runsAtSetTime || threadID == nil) }
 }
+
+public enum ThreadWake: Sendable, Equatable {
+    case unknown
+    case nothing
+    case schedule(Date?)
+}
