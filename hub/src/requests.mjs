@@ -101,6 +101,11 @@ function hasHiddenChars(text) {
   return false;
 }
 
+function clipped(text, limit) {
+  const chars = Array.from(text);
+  return chars.length > limit ? `${chars.slice(0, limit - 1).join('')}…` : text;
+}
+
 function oneLine(text) {
   return String(text || '').replace(/\s+/g, ' ').trim();
 }
@@ -692,11 +697,11 @@ export function parseShadesRequestBlock(body) {
     if (obj.file || obj.replace || obj.with || obj.create || obj.ask || obj.choose || obj.options) return null;
     const idea = oneLine(obj.idea);
     const size = typeof obj.size === 'string' ? oneLine(obj.size) : '';
-    if (!idea || idea.length > 300 || hasHiddenChars(idea)) return null;
-    if (!why || why.length > 300) return null;
-    if (!size || size.length > 60 || hasHiddenChars(size)) return null;
+    if (!idea || hasHiddenChars(idea)) return null;
+    if (!why) return null;
+    if (!size || hasHiddenChars(size)) return null;
     if ([idea, why, size].some((s) => SETTINGS_TOUCH_RE.test(s))) return null;
-    return { type: 'idea', idea: { idea, why, size } };
+    return { type: 'idea', idea: { idea: clipped(idea, 300), why: clipped(why, 300), size: clipped(size, 60) } };
   }
 
   if (obj.choose !== undefined) {

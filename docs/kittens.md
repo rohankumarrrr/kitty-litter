@@ -536,7 +536,7 @@ When a kitten spots work worth suggesting without blocking on you, it writes an 
 ```
 ````
 
-The Kitty Litter checks every field strictly: `idea` (up to 300 characters), `why` (required, up to 300 characters), `size` (required, up to 60 characters), no unknown keys, no hidden characters, no oversized blocks, and no settings-file or screen-block changes (which stay on `file` blocks).
+The Kitty Litter files an `idea` (up to 300 characters) with a `why` (required, up to 300 characters) and a `size` (required, up to 60 characters). A field that runs past its limit is clipped to it, ending in `…`, the same way every time, so a kitten can still take it back by the words it wrote and **No** still keeps it from coming back. Everything else is refused: a missing or empty field, an unknown key, hidden characters, an oversized block, and any settings-file or screen-block change (which stays on a `file` block). Those last two are checked on the whole text before any clipping, and the settings check again on what's filed, since clipping can end a word where the text didn't. A refused idea never becomes a card, but its place in the reply says The Kitty Litter didn't file it, and why, instead of claiming it went to the Ideas list.
 
 Shades looks into each idea from the router's folder (skipping threads in `privateFolders`) before showing it. Ideas live in their own quiet **Ideas** section at the foot of Activity on both Mac and phone, grouped by kitten (up to 3 shown per kitten, with **Show N more** for the rest, capped at the newest 6 per kitten). Ideas are never counted in Activity, strip, dock, or phone badges, never appear in `waiting-on-you.json`, and never trigger notifications or phone pushes.
 

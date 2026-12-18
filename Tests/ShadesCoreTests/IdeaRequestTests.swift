@@ -39,9 +39,6 @@ final class IdeaRequestTests: XCTestCase {
             ["idea": "Do a thing", "size": "Small"],
             ["idea": "Do a thing", "why": "Reason", "size": ""],
             ["idea": "Do a thing", "why": "Reason"],
-            ["idea": String(repeating: "a", count: 301), "why": "Reason", "size": "Small"],
-            ["idea": "Do a thing", "why": String(repeating: "b", count: 301), "size": "Small"],
-            ["idea": "Do a thing", "why": "Reason", "size": String(repeating: "c", count: 61)],
             ["idea": "Do a\u{202E}thing", "why": "Reason", "size": "Small"],
             ["idea": "Do a thing", "why": "Reason", "size": "Small", "extra": "nope"],
             ["idea": "Do a thing", "why": "Reason", "size": "Small", "ask": "Merge now"],
@@ -54,6 +51,55 @@ final class IdeaRequestTests: XCTestCase {
                 XCTFail("Expected rejection for \(payload)")
                 continue
             }
+        }
+    }
+
+    func testAnIdeaWhoseFieldsRunPastTheirLimitsIsFiledClippedInsteadOfDropped() throws {
+        let size = "Medium: two short sessions, one for the parser and one for its tests and docs"
+        let idea = String(repeating: "Cache kitten icons across refreshes. ", count: 9)
+        let why = String(repeating: "Avoids redrawing unchanged icons. ", count: 10)
+        XCTAssertEqual(size.count, 77)
+        let reply = wrapped(encode(["idea": idea, "why": why, "size": size]))
+
+        let filed = try XCTUnwrap(ChangeRequests.ideas(in: reply).first)
+
+        XCTAssertEqual(filed.size, String(size.prefix(59)) + "…")
+        XCTAssertEqual(filed.idea, String(ChangeRequests.oneLine(idea).prefix(299)) + "…")
+        XCTAssertEqual(filed.why, String(ChangeRequests.oneLine(why).prefix(299)) + "…")
+        XCTAssertEqual([filed.idea.count, filed.why.count, filed.size.count], [300, 300, 60])
+        XCTAssertEqual(ChangeRequests.ideas(in: reply), [filed])
+        XCTAssertTrue(ChangeRequests.cards(in: reply).isEmpty)
+    }
+
+    func testWhatClippingWouldCutIsStillCheckedForSettingsAndHiddenCharacters() {
+        let past = String(repeating: "x", count: 70)
+        let refused: [[String: Any]] = [
+            ["idea": "Do a thing", "why": "Reason", "size": "\(past) then edit kitten.json"],
+            ["idea": "Do a thing", "why": "Reason", "size": "\(past)\u{202E}"],
+            ["idea": "Do a thing", "why": "\(String(repeating: "y", count: 310)) and sees-screen", "size": "Small"],
+            ["idea": "\(String(repeating: "z", count: 310)) in settings.json", "why": "Reason", "size": "Small"],
+            ["idea": "\(String(repeating: "z", count: 287)) kitten.jsonx and more", "why": "Reason", "size": "Small"],
+            ["idea": "Do a thing", "why": "Reason", "size": "\(String(repeating: "x", count: 47)) kitten.jsonx and more"],
+        ]
+        for payload in refused {
+            let reply = wrapped(encode(payload))
+            XCTAssertTrue(ChangeRequests.ideas(in: reply).isEmpty, "\(payload)")
+            XCTAssertTrue(ChangeRequests.cards(in: reply).isEmpty, "\(payload)")
+        }
+    }
+
+    func testARefusedIdeaSaysInTheReplyThatItWasntFiledAndWhy() {
+        let refused: [(payload: [String: Any], reason: String)] = [
+            (["idea": "Do a thing", "size": "Small"], "An `idea` needs a `why` saying why it matters."),
+            (["idea": "Do a\u{202E}thing", "why": "Reason", "size": "Small"], "It has characters that don't show, so you couldn't see exactly what it asks."),
+            (["idea": "Do a thing", "why": "Reason", "size": "Small", "extra": "nope"], "It has a key The Kitty Litter doesn't know, `extra`."),
+            (["idea": "Edit kitten.json", "why": "Reason", "size": "Small"], "A settings change never goes in an `idea` block. Use a `file` change block instead."),
+        ]
+        for (payload, reason) in refused {
+            let reply = wrapped(encode(payload))
+            let cleaned = ChangeRequests.withoutBlocks(reply, saying: "(card)", withdrawn: "(withdrawn)", needsMac: "(mac)", idea: "(idea card)")
+            XCTAssertEqual(cleaned, "Weekly check complete.\n\n\(Prompts.ideaNotFiledLine(reason))\n")
+            XCTAssertTrue(ChangeRequests.cards(in: reply).isEmpty, "\(payload)")
         }
     }
 

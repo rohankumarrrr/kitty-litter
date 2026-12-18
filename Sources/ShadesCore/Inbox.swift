@@ -548,9 +548,10 @@ public struct Inbox: Codable, Equatable, Sendable {
         return removed
     }
 
-    public mutating func withdrawIdea(_ asked: String, by thread: String) {
+    public mutating func withdrawIdea(_ written: String, by thread: String) {
         var list = ideas
         guard !list.isEmpty else { return }
+        let asked = ChangeRequests.clipped(written, to: ChangeRequests.ideaLimit)
         let fp = IdeaRequest.fingerprint(of: asked)
         list.removeAll { entry in
             entry.threadID == thread && (entry.idea.idea == asked || (!fp.isEmpty && IdeaRequest.fingerprint(of: entry.idea.idea) == fp))

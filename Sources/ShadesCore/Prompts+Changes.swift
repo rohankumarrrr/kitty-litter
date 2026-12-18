@@ -3,6 +3,9 @@ import Foundation
 extension Prompts {
     public static let changeCardLine = "(A request it made, which they see as its own card with Allow and Deny.)"
     public static let ideaCardLine = "(An idea it proposed, which goes to the quiet Ideas list.)"
+    public static func ideaNotFiledLine(_ reason: String) -> String {
+        "(It proposed an idea that The Kitty Litter didn't file, so it isn't in the Ideas list. \(reason))"
+    }
     public static let withdrawnLine = "(It took back a request it made before.)"
     public static let needsMacLine = "(It asked to carry on on this Mac, but nothing started here for it.)"
     public static let askMarker = "ASK:"

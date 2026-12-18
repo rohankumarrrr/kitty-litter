@@ -157,6 +157,31 @@ describe('Hub security boundaries & HTTP contract', () => {
     assert.equal(parsed[1].type, 'idea');
   });
 
+  it('files an idea whose fields run past their limits clipped, instead of dropping it', () => {
+    const size = 'Medium: two short sessions, one for the parser and one for its tests and docs';
+    const idea = 'Cache kitten icons across refreshes. '.repeat(9).trim();
+    const why = 'Avoids redrawing unchanged icons. '.repeat(10).trim();
+    assert.equal(size.length, 77);
+    const parsed = extractRequestsFromReply(['```shades-request', JSON.stringify({ idea, why, size }), '```'].join('\n'));
+    assert.deepEqual(parsed, [{
+      type: 'idea',
+      idea: { idea: `${idea.slice(0, 299)}…`, why: `${why.slice(0, 299)}…`, size: `${size.slice(0, 59)}…` },
+    }]);
+  });
+
+  it('still refuses an idea whose settings mention or hidden character sits past where it would be clipped', () => {
+    const past = 'x'.repeat(70);
+    const refused = [
+      { idea: 'Do a thing', why: 'Reason', size: `${past} then edit kitten.json` },
+      { idea: 'Do a thing', why: 'Reason', size: `${past}\u202e` },
+      { idea: 'Do a thing', why: `${'y'.repeat(310)} and seesScreen`, size: 'Small' },
+      { idea: 'Do a thing', size: 'Small' },
+    ];
+    for (const payload of refused) {
+      assert.deepEqual(extractRequestsFromReply(['```shades-request', JSON.stringify(payload), '```'].join('\n')), [], JSON.stringify(payload));
+    }
+  });
+
   it('refuses cross-origin T3 upload and asset URLs', () => {
     assert.equal(sameOriginUrl('http://127.0.0.1:3773', '/upload/123'), 'http://127.0.0.1:3773/upload/123');
     assert.throws(() => sameOriginUrl('http://127.0.0.1:3773', 'https://evil.example.com/upload/123'));

@@ -165,6 +165,26 @@ final class IdeaFlowTests: XCTestCase {
         XCTAssertEqual(reviewCalls, reviewsBeforeNo, "suppressed idea skips Shades review")
     }
 
+    func testAKittensIdeaWithASizePastItsLimitIsFiledClippedAndCanStillBeTakenBack() async throws {
+        let size = "Medium: two short sessions, one for the parser and one for its tests and docs"
+        let idea = String(repeating: "Cache kitten icons across refreshes. ", count: 9).trimmingCharacters(in: .whitespaces)
+        backend.reports["t1"] = ideaBlock(idea, size: size)
+        controller.threadsChanged([thread("t1", of: clawde)])
+        await until { self.controller.inbox.ideas.count == 1 }
+
+        let entry = try XCTUnwrap(controller.inbox.ideas.first)
+        XCTAssertEqual(entry.idea.size, String(size.prefix(59)) + "…")
+        XCTAssertEqual(entry.idea.idea, String(idea.prefix(299)) + "…")
+        XCTAssertEqual(controller.waiting.count, 0)
+        XCTAssertTrue(notified.isEmpty)
+        XCTAssertEqual(stage.needsYouBadge, 0)
+
+        let withdraw = String(decoding: try JSONSerialization.data(withJSONObject: ["withdraw": idea]), as: UTF8.self)
+        backend.reports["t1"] = "Not needed after all.\n\n```shades-request\n\(withdraw)\n```"
+        controller.threadsChanged([thread("t1", of: clawde, run: "run-2")])
+        await until { self.controller.inbox.ideas.isEmpty }
+    }
+
     func testMacActivityShowsThreeIdeasPerKittenWithShowMoreAndNoBadge() throws {
         let ideas = (1...4).map { i in
             IdeaEntry(
