@@ -39,9 +39,6 @@ final class IdeaRequestTests: XCTestCase {
             ["idea": "Do a thing", "size": "Small"],
             ["idea": "Do a thing", "why": "Reason", "size": ""],
             ["idea": "Do a thing", "why": "Reason"],
-            ["idea": String(repeating: "a", count: 301), "why": "Reason", "size": "Small"],
-            ["idea": "Do a thing", "why": String(repeating: "b", count: 301), "size": "Small"],
-            ["idea": "Do a thing", "why": "Reason", "size": String(repeating: "c", count: 61)],
             ["idea": "Do a\u{202E}thing", "why": "Reason", "size": "Small"],
             ["idea": "Do a thing", "why": "Reason", "size": "Small", "extra": "nope"],
             ["idea": "Do a thing", "why": "Reason", "size": "Small", "ask": "Merge now"],
@@ -54,6 +51,103 @@ final class IdeaRequestTests: XCTestCase {
                 XCTFail("Expected rejection for \(payload)")
                 continue
             }
+        }
+    }
+
+    func testAnIdeaWhoseFieldsRunPastTheirLimitsIsFiledClippedInsteadOfDropped() throws {
+        let size = "Medium: two short sessions, one for the parser and one for its tests and docs"
+        let idea = String(repeating: "Cache kitten icons across refreshes. ", count: 9)
+        let why = String(repeating: "Avoids redrawing unchanged icons. ", count: 10)
+        XCTAssertEqual(size.count, 77)
+        let reply = wrapped(encode(["idea": idea, "why": why, "size": size]))
+
+        let filed = try XCTUnwrap(ChangeRequests.ideas(in: reply).first)
+
+        XCTAssertEqual(filed.size, String(size.prefix(59)) + "…")
+        XCTAssertEqual(filed.idea, String(ChangeRequests.oneLine(idea).prefix(299)) + "…")
+        XCTAssertEqual(filed.why, String(ChangeRequests.oneLine(why).prefix(299)) + "…")
+        XCTAssertEqual([filed.idea.count, filed.why.count, filed.size.count], [300, 300, 60])
+        XCTAssertEqual(ChangeRequests.ideas(in: reply), [filed])
+        XCTAssertTrue(ChangeRequests.cards(in: reply).isEmpty)
+
+        let doIt = Prompts.ideaAnswered(filed, .doIt)
+        XCTAssertTrue(doIt.contains("\"\(filed.idea)\""))
+        XCTAssertFalse(doIt.contains(ChangeRequests.oneLine(idea)))
+        XCTAssertTrue(doIt.contains("It's their yes to the words quoted here and nothing more. If your idea went on past them, it was cut short to fit the Ideas list and they never saw the rest, so ask them before doing any of it."))
+    }
+
+    private func filedLongIdea(_ text: String) throws -> IdeaRequest {
+        try XCTUnwrap(ChangeRequests.ideas(in: wrapped(encode(["idea": text, "why": "Reason", "size": "Small"]))).first)
+    }
+
+    private let longIdea = Array(repeating: "Cache kitten icons across refreshes so a run update redraws nothing that stayed the same", count: 5).joined(separator: ". ")
+
+    func testNoKeepsAnOverLongIdeaFromComingBackWhateverItsSpacingPunctuationOrEndingPastTheCut() throws {
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+        var inbox = Inbox(since: .distantPast)
+        XCTAssertTrue(inbox.fileIdea(IdeaEntry(id: "idea-1", idea: try filedLongIdea(longIdea), threadID: "t1", threadTitle: "Weekly", kittenID: "clawde", at: at), at: at))
+        inbox.removeIdea("idea-1", suppressForDays: true, at: at)
+
+        for again in [
+            longIdea.replacingOccurrences(of: "Cache kitten", with: "Cache  kitten"),
+            longIdea.replacingOccurrences(of: "refreshes so", with: "refreshes, so"),
+            longIdea.uppercased(),
+            longIdea + " and nothing else",
+        ] {
+            XCTAssertTrue(inbox.isIdeaSuppressed(try filedLongIdea(again).idea, by: "clawde", at: at), again)
+        }
+        let different = longIdea.replacingOccurrences(of: "Cache kitten icons", with: "Prune old demo folders")
+        XCTAssertFalse(inbox.isIdeaSuppressed(try filedLongIdea(different).idea, by: "clawde", at: at))
+    }
+
+    func testAnOverLongIdeaIsTakenBackByItsWordsWhateverTheirSpacing() throws {
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+        var inbox = Inbox(since: .distantPast)
+        XCTAssertTrue(inbox.fileIdea(IdeaEntry(id: "idea-1", idea: try filedLongIdea(longIdea), threadID: "t1", threadTitle: "Weekly", kittenID: "clawde", at: at), at: at))
+
+        let respaced = longIdea.replacingOccurrences(of: "refreshes so", with: "refreshes, so")
+        let asked = try XCTUnwrap(ChangeRequests.withdrawals(in: wrapped(encode(["withdraw": respaced]))).first)
+        inbox.withdraw(asked, file: nil, by: "t1", at: at)
+
+        XCTAssertTrue(inbox.ideas.isEmpty)
+    }
+
+    func testThePhoneHubRefusesTheSameSettingsMentionsInAnIdeaAsTheMac() throws {
+        let hub = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("hub/src/requests.mjs"), encoding: .utf8)
+        let list = try XCTUnwrap(hub.firstMatch(of: #/const SETTINGS_FILE_PATTERNS = \[\n(?<items>[\s\S]*?)\n\];/#)?.output.items, "Add `const SETTINGS_FILE_PATTERNS = [...]` to hub/src/requests.mjs.")
+        let patterns = list.matches(of: #/String\.raw`(?<source>[^`]*)`/#).map { String($0.output.source) }
+        XCTAssertEqual(patterns, ChangeRequests.settingsFilePatterns, "Copy ChangeRequests.settingsFilePatterns into SETTINGS_FILE_PATTERNS in hub/src/requests.mjs, each as String.raw`...`, in the same order.")
+    }
+
+    func testWhatClippingWouldCutIsStillCheckedForSettingsAndHiddenCharacters() {
+        let past = String(repeating: "x", count: 70)
+        let refused: [[String: Any]] = [
+            ["idea": "Do a thing", "why": "Reason", "size": "\(past) then edit kitten.json"],
+            ["idea": "Do a thing", "why": "Reason", "size": "\(past)\u{202E}"],
+            ["idea": "Do a thing", "why": "\(String(repeating: "y", count: 310)) and sees-screen", "size": "Small"],
+            ["idea": "\(String(repeating: "z", count: 310)) in settings.json", "why": "Reason", "size": "Small"],
+            ["idea": "\(String(repeating: "z", count: 287)) kitten.jsonx and more", "why": "Reason", "size": "Small"],
+            ["idea": "Do a thing", "why": "Reason", "size": "\(String(repeating: "x", count: 47)) kitten.jsonx and more"],
+        ]
+        for payload in refused {
+            let reply = wrapped(encode(payload))
+            XCTAssertTrue(ChangeRequests.ideas(in: reply).isEmpty, "\(payload)")
+            XCTAssertTrue(ChangeRequests.cards(in: reply).isEmpty, "\(payload)")
+        }
+    }
+
+    func testARefusedIdeaSaysInTheReplyThatItWasntFiledAndWhy() {
+        let refused: [(payload: [String: Any], reason: String)] = [
+            (["idea": "Do a thing", "size": "Small"], "An `idea` needs a `why` saying why it matters."),
+            (["idea": "Do a\u{202E}thing", "why": "Reason", "size": "Small"], "It has characters that don't show, so you couldn't see exactly what it asks."),
+            (["idea": "Do a thing", "why": "Reason", "size": "Small", "extra": "nope"], "It has a key The Kitty Litter doesn't know, `extra`."),
+            (["idea": "Edit kitten.json", "why": "Reason", "size": "Small"], "A settings change never goes in an `idea` block. Use a `file` change block instead."),
+        ]
+        for (payload, reason) in refused {
+            let reply = wrapped(encode(payload))
+            let cleaned = ChangeRequests.withoutBlocks(reply, saying: "(card)", withdrawn: "(withdrawn)", needsMac: "(mac)", idea: "(idea card)")
+            XCTAssertEqual(cleaned, "Weekly check complete.\n\n\(Prompts.ideaNotFiledLine(reason))\n")
+            XCTAssertTrue(ChangeRequests.cards(in: reply).isEmpty, "\(payload)")
         }
     }
 

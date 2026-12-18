@@ -13,13 +13,22 @@ public struct IdeaRequest: Codable, Equatable, Sendable {
         self.review = review
     }
 
+    static let clippedFingerprintLength = 200
+
     public static func fingerprint(of idea: String) -> String {
-        idea
+        let words = idea
             .precomposedStringWithCompatibilityMapping
             .lowercased()
             .components(separatedBy: CharacterSet.alphanumerics.inverted)
             .filter { !$0.isEmpty }
-            .joined(separator: " ")
+        guard ChangeRequests.wasClipped(idea, to: ChangeRequests.ideaLimit) else { return words.joined(separator: " ") }
+        var opening = ""
+        for word in words.dropLast() {
+            let longer = opening.isEmpty ? word : opening + " " + word
+            guard longer.count <= clippedFingerprintLength else { break }
+            opening = longer
+        }
+        return opening.isEmpty ? words.joined(separator: " ") : opening
     }
 }
 

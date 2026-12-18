@@ -852,7 +852,7 @@ enum Demo {
         let items: [[String: Any]] = [
             ["idea": "Cache kitten icons across Activity refreshes", "why": "Avoids re-rendering unchanged icons when a run updates.", "size": "Small (~20 min)"],
             ["idea": "Prune completed demo artifacts on startup", "why": "Keeps temporary preview folders from piling up.", "size": "Small (~15 min)"],
-            ["idea": "Show retry count on stalled PR checks", "why": "Makes flaky CI runs easier to spot at a glance.", "size": "Medium (~1 hr)"],
+            ["idea": "Show retry count on stalled PR checks", "why": "Makes flaky CI runs easier to spot at a glance.", "size": "Medium (~1 hr): half for the retry count, half for its tests and the docs page"],
             ["idea": "Add keyboard shortcut to jump to Ideas", "why": "Lets you scan weekly ideas without scrolling Activity.", "size": "Small (~25 min)"],
         ]
         let blocks = items.map { payload in
