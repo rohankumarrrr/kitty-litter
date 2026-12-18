@@ -183,6 +183,8 @@ extension Prompts {
         case no
     }
 
+    public static let ideaApprovalScope = "It's their yes to the words quoted here and nothing more. If your idea went on past them, it was cut short to fit the Ideas list and they never saw the rest, so ask them before doing any of it."
+
     public static func ideaAnswered(_ idea: IdeaRequest, _ outcome: IdeaOutcome) -> String {
         let title = neutralScreenTags(idea.idea)
         let why = neutralScreenTags(idea.why)
@@ -190,7 +192,7 @@ extension Prompts {
         let said: String
         switch outcome {
         case .doIt:
-            said = "They pressed Do it on your idea: \"\(title)\" (why: \"\(why)\", size: \"\(size)\"). Only they can press it, on their Mac or their paired phone. Start working on exactly this idea now, keeping to your usual rules and asking before anything irreversible."
+            said = "They pressed Do it on your idea: \"\(title)\" (why: \"\(why)\", size: \"\(size)\"). Only they can press it, on their Mac or their paired phone. \(ideaApprovalScope) Start working on exactly this idea now, keeping to your usual rules and asking before anything irreversible."
         case .later:
             said = "They pressed Later on your idea: \"\(title)\" (why: \"\(why)\", size: \"\(size)\"). Do not start it now; file it in your backlog.md and leave it for later."
         case .no:

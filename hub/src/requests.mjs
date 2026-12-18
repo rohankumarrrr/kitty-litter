@@ -90,6 +90,33 @@ const ALLOWED_REQUEST_KEYS = new Set([
   'file', 'replace', 'with', 'create', 'ask', 'choose', 'options', 'idea', 'size', 'why', 'withdraw', 'needs',
 ]);
 const SETTINGS_TOUCH_RE = /(\.claude\/settings(?:\.local)?\.json|kitten\.json|seesScreen|screen\s*block|takesAttachedFiles)/i;
+const SETTINGS_FILE_PATTERNS = [
+  String.raw`\.claude\b`,
+  String.raw`\bsettings(\.local)?\.json\b`,
+  String.raw`\bkitten\.json\b`,
+  String.raw`\.mcp\.json\b`,
+  String.raw`\bsees[-_\s]*screen\b`,
+  String.raw`\bscreen[-_\s]*block\b`,
+  String.raw`\buses[-_\s]*fallback\b`,
+  String.raw`\btakes[-_\s]*attached[-_\s]*files\b`,
+  String.raw`\bauto[-_\s]*allow[-_\s]*bash[-_\s]*if[-_\s]*sandboxed\b`,
+  String.raw`\ballow[-_\s]*unsandboxed[-_\s]*commands\b`,
+  String.raw`\bsandbox\s*[.\-_\s]\s*enabled\b`,
+  String.raw`\bfail[-_\s]*if[-_\s]*unavailable\b`,
+  String.raw`\bpermissions\s*[.\-_\s]\s*(deny|allow)\b`,
+  String.raw`\b(pre|post)[-_\s]*tool[-_\s]*use\b`,
+  String.raw`\bthread[-_\s]*read[-_\s]*filter\b`,
+  String.raw`\bmcp[-_]*t3[-_]*code[-_]*t3[-_]*(thread[-_]*search|thread[-_]*transfer|queue)\b`,
+  String.raw`\.t3/(userdata|scratch)\b`,
+  String.raw`\.codex\b`,
+  String.raw`shades/captures\b`,
+];
+const SETTINGS_FILE_RES = SETTINGS_FILE_PATTERNS.map((source) => new RegExp(source, 'i'));
+
+function touchesSettingsFiles(text) {
+  const plain = text.normalize('NFKC').replace(/[\u2010-\u2015\u2212]/g, '-').replace(/[*_`~"'\\]/g, '');
+  return SETTINGS_TOUCH_RE.test(text) || SETTINGS_FILE_RES.some((re) => re.test(plain));
+}
 
 function hasHiddenChars(text) {
   for (const ch of text) {
@@ -101,8 +128,10 @@ function hasHiddenChars(text) {
   return false;
 }
 
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
 function clipped(text, limit) {
-  const chars = Array.from(text);
+  const chars = Array.from(GRAPHEMES.segment(text), (part) => part.segment);
   return chars.length > limit ? `${chars.slice(0, limit - 1).join('')}…` : text;
 }
 
@@ -686,7 +715,7 @@ export function parseShadesRequestBlock(body) {
 
   if (obj.withdraw !== undefined) {
     const w = oneLine(obj.withdraw);
-    if (!w || w.length > 500 || hasHiddenChars(w)) return null;
+    if (!w || hasHiddenChars(w)) return null;
     if (obj.file || obj.replace || obj.with || obj.create || obj.ask || obj.choose || obj.options || obj.idea || obj.size || obj.why) {
       return null;
     }
@@ -700,8 +729,9 @@ export function parseShadesRequestBlock(body) {
     if (!idea || hasHiddenChars(idea)) return null;
     if (!why) return null;
     if (!size || hasHiddenChars(size)) return null;
-    if ([idea, why, size].some((s) => SETTINGS_TOUCH_RE.test(s))) return null;
-    return { type: 'idea', idea: { idea: clipped(idea, 300), why: clipped(why, 300), size: clipped(size, 60) } };
+    const filed = { idea: clipped(idea, 300), why: clipped(why, 300), size: clipped(size, 60) };
+    if ([idea, why, size, filed.idea, filed.why, filed.size].some(touchesSettingsFiles)) return null;
+    return { type: 'idea', idea: filed };
   }
 
   if (obj.choose !== undefined) {
@@ -796,7 +826,7 @@ export function formatIdeaAnswerNote(idea, outcome) {
   const size = neutralScreenTags(idea.size);
   let said;
   if (outcome === 'do') {
-    said = `They pressed Do it on your idea: "${title}" (why: "${why}", size: "${size}"). Only they can press it, on their Mac or their paired phone. Start working on exactly this idea now, keeping to your usual rules and asking before anything irreversible.`;
+    said = `They pressed Do it on your idea: "${title}" (why: "${why}", size: "${size}"). Only they can press it, on their Mac or their paired phone. It's their yes to the words quoted here and nothing more. If your idea went on past them, it was cut short to fit the Ideas list and they never saw the rest, so ask them before doing any of it. Start working on exactly this idea now, keeping to your usual rules and asking before anything irreversible.`;
   } else if (outcome === 'later') {
     said = `They pressed Later on your idea: "${title}" (why: "${why}", size: "${size}"). Do not start it now; file it in your backlog.md and leave it for later.`;
   } else {

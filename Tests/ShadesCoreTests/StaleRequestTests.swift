@@ -47,7 +47,6 @@ final class StaleRequestTests: XCTestCase {
             ["withdraw": "x", "ask": "x"],
             ["withdraw": " "],
             ["withdraw": "Email\u{202E} it."],
-            ["withdraw": String(repeating: "a", count: 501)],
         ] {
             guard case .failure? = ChangeRequests.all(in: block(refused)).first else { return XCTFail("\(refused)") }
         }

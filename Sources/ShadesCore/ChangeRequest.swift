@@ -206,7 +206,6 @@ public enum ChangeRequests {
                 return fail("A `withdraw` goes alone, naming the `file`, `ask`, `choose` or `idea` it takes back.")
             }
             guard !withdraw.isEmpty else { return .failure(Problem("Its `withdraw` is empty, so there's nothing to take back.")) }
-            guard withdraw.count <= askLimit else { return .failure(Problem("Its `withdraw` is longer than the `file`, `ask`, `choose` or `idea` it takes back.")) }
             guard !withdraw.unicodeScalars.contains(where: hides) else { return .failure(hidden) }
             return .success(.withdraw(withdraw))
         }
@@ -308,7 +307,7 @@ public enum ChangeRequests {
 
     private static let hidden = Problem("It has characters that don't show, so you couldn't see exactly what it asks.")
 
-    private static let settingsFilePatterns = [
+    static let settingsFilePatterns = [
         #"\.claude\b"#,
         #"\bsettings(\.local)?\.json\b"#,
         #"\bkitten\.json\b"#,
@@ -339,6 +338,10 @@ public enum ChangeRequests {
 
     static func clipped(_ text: String, to limit: Int) -> String {
         text.count > limit ? String(text.prefix(limit - 1)) + "…" : text
+    }
+
+    static func wasClipped(_ text: String, to limit: Int) -> Bool {
+        text.count == limit && text.hasSuffix("…")
     }
 
     static func oneLine(_ text: String) -> String {

@@ -69,6 +69,54 @@ final class IdeaRequestTests: XCTestCase {
         XCTAssertEqual([filed.idea.count, filed.why.count, filed.size.count], [300, 300, 60])
         XCTAssertEqual(ChangeRequests.ideas(in: reply), [filed])
         XCTAssertTrue(ChangeRequests.cards(in: reply).isEmpty)
+
+        let doIt = Prompts.ideaAnswered(filed, .doIt)
+        XCTAssertTrue(doIt.contains("\"\(filed.idea)\""))
+        XCTAssertFalse(doIt.contains(ChangeRequests.oneLine(idea)))
+        XCTAssertTrue(doIt.contains("It's their yes to the words quoted here and nothing more. If your idea went on past them, it was cut short to fit the Ideas list and they never saw the rest, so ask them before doing any of it."))
+    }
+
+    private func filedLongIdea(_ text: String) throws -> IdeaRequest {
+        try XCTUnwrap(ChangeRequests.ideas(in: wrapped(encode(["idea": text, "why": "Reason", "size": "Small"]))).first)
+    }
+
+    private let longIdea = Array(repeating: "Cache kitten icons across refreshes so a run update redraws nothing that stayed the same", count: 5).joined(separator: ". ")
+
+    func testNoKeepsAnOverLongIdeaFromComingBackWhateverItsSpacingPunctuationOrEndingPastTheCut() throws {
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+        var inbox = Inbox(since: .distantPast)
+        XCTAssertTrue(inbox.fileIdea(IdeaEntry(id: "idea-1", idea: try filedLongIdea(longIdea), threadID: "t1", threadTitle: "Weekly", kittenID: "clawde", at: at), at: at))
+        inbox.removeIdea("idea-1", suppressForDays: true, at: at)
+
+        for again in [
+            longIdea.replacingOccurrences(of: "Cache kitten", with: "Cache  kitten"),
+            longIdea.replacingOccurrences(of: "refreshes so", with: "refreshes, so"),
+            longIdea.uppercased(),
+            longIdea + " and nothing else",
+        ] {
+            XCTAssertTrue(inbox.isIdeaSuppressed(try filedLongIdea(again).idea, by: "clawde", at: at), again)
+        }
+        let different = longIdea.replacingOccurrences(of: "Cache kitten icons", with: "Prune old demo folders")
+        XCTAssertFalse(inbox.isIdeaSuppressed(try filedLongIdea(different).idea, by: "clawde", at: at))
+    }
+
+    func testAnOverLongIdeaIsTakenBackByItsWordsWhateverTheirSpacing() throws {
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+        var inbox = Inbox(since: .distantPast)
+        XCTAssertTrue(inbox.fileIdea(IdeaEntry(id: "idea-1", idea: try filedLongIdea(longIdea), threadID: "t1", threadTitle: "Weekly", kittenID: "clawde", at: at), at: at))
+
+        let respaced = longIdea.replacingOccurrences(of: "refreshes so", with: "refreshes, so")
+        let asked = try XCTUnwrap(ChangeRequests.withdrawals(in: wrapped(encode(["withdraw": respaced]))).first)
+        inbox.withdraw(asked, file: nil, by: "t1", at: at)
+
+        XCTAssertTrue(inbox.ideas.isEmpty)
+    }
+
+    func testThePhoneHubRefusesTheSameSettingsMentionsInAnIdeaAsTheMac() throws {
+        let hub = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("hub/src/requests.mjs"), encoding: .utf8)
+        let list = try XCTUnwrap(hub.firstMatch(of: #/const SETTINGS_FILE_PATTERNS = \[\n(?<items>[\s\S]*?)\n\];/#)?.output.items, "Add `const SETTINGS_FILE_PATTERNS = [...]` to hub/src/requests.mjs.")
+        let patterns = list.matches(of: #/String\.raw`(?<source>[^`]*)`/#).map { String($0.output.source) }
+        XCTAssertEqual(patterns, ChangeRequests.settingsFilePatterns, "Copy ChangeRequests.settingsFilePatterns into SETTINGS_FILE_PATTERNS in hub/src/requests.mjs, each as String.raw`...`, in the same order.")
     }
 
     func testWhatClippingWouldCutIsStillCheckedForSettingsAndHiddenCharacters() {
