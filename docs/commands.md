@@ -73,7 +73,7 @@ probe-t3 limits [<tries>] [<scenes>]     # a made-up kitten with a file its sett
 probe-t3 carry-on                        # a turn on Claude, which you stop in T3, carried on by Gemini twice at once, then back on Claude
 probe-t3 report <thread>                 # how fast a thread's last report can be read, and how long it is
 probe-t3 runs [<thread>]                 # a test thread with two messages queued behind its first run, what T3 lists meanwhile, and what each run asked for, or how fast a thread's runs can be read
-probe-t3 router                          # what the router decides for made-up kittens and sessions, and nothing past that
+probe-t3 router [<words>]                # what the router decides for made-up kittens and sessions, and nothing past that, including a made-up jacket whose size it must hand off and a follow-up asking whether it checked. Words pick the cases whose name has them
 probe-t3 sort [again] [<words>]          # the real summary model sorting ten made-up reports, seven of them the kind that never wait on you, one with a schedule that checks back after an outside service acts and that must never tell you to write to the thread to resume, then saying what a launcher did with seven made-up questions, and archives each. `again` uses the model that gets the second try, and words pick the cases whose name has them
 
 probe-t3 search <words>                  # how many threads T3's search names for those words, and how fast
