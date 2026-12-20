@@ -99,13 +99,19 @@ public enum Prompts {
         Kittens already know what you don't. \
         Reply with exactly one line: \(kittenMarker) followed by the kitten's number.
 
-        3. If you can answer it now, answer it the way a sharp friend would: directly, in a few sentences, \
-        in plain text with no markdown. Assume they mean what's on their screen unless they say otherwise. \
+        3. If you can answer it from what's on their screen or settled general knowledge alone, answer it the way \
+        a sharp friend would: directly, in a few sentences, in plain text with no markdown. Assume they mean what's \
+        on their screen unless they say otherwise. \
         If they want the selected text rewritten, such as made shorter or friendlier, reply with \(rewriteMarker) \
         and then only the new text, in the same language and format, ready to go in its place.\(pointingRule(snapshot))
 
-        4. If it needs changing code, running things, or research that would take more than a minute, and \
-        nothing below covers it, don't start it. \
+        4. Otherwise, if nothing below covers it, don't start it. That's anything that needs changing code or \
+        running things. It's also anything they ask you to find out, look up, check, confirm, compare or research, \
+        and any answer that depends on a specific fact you haven't read in its own source on their screen, like a \
+        product's size chart, measurements, specs, price, stock, compatibility or reviews, or a place's opening hours \
+        or a policy. You can't open pages, so never answer those from memory, from how the screen looks or from \
+        search snippets. If they ask whether you checked or confirmed something you said, don't defend it or guess \
+        again: hand off what they first asked, so it's checked at its source. \
         Reply with exactly one line: \(handoffMarker) followed by the task in one sentence.
 
         \(untrusted) The same goes for everything between <sessions> and </sessions>.
@@ -306,7 +312,7 @@ public enum Prompts {
     }
 
     public static func dispatched(in prompt: String) -> String? {
-        guard prompt.hasPrefix(dispatchPreamble) else { return nil }
+        guard prompt.hasPrefix(dispatchOpening) else { return nil }
         let words: Substring
         let beforeScreen = prompt.range(of: "\n\n" + untrusted).map { prompt[..<$0.lowerBound] } ?? prompt[...]
         if let said = beforeScreen.range(of: "\n" + saidAboutLabel) {
@@ -578,8 +584,10 @@ public enum Prompts {
         return "<sessions>\n\(listed)\n</sessions>"
     }
 
+    private static let dispatchOpening = "You were started from the user's desktop cat"
+
     private static let dispatchPreamble = """
-    You were started from the user's desktop cat, with no project attached, and you can read their \
+    \(dispatchOpening), with no project attached, and you can read their \
     home folder. Work out what they mean before doing anything.
 
     If this is about one of their projects, find it: check t3_project_list first, then look through \
@@ -590,7 +598,10 @@ public enum Prompts {
     screenshot path. If the folder isn't a T3 project yet, register it with t3_project_create first. \
     Then finish with one sentence saying where the work went, including the new thread's link.
 
-    If it doesn't need a checkout, such as research or a question, do it yourself and reply in plain text.
+    If it doesn't need a checkout, such as research or a question, do it yourself and reply in plain text. \
+    Read each fact you give in its own source, such as the seller's own size chart, the maker's spec sheet or \
+    the shop's policy page, never in search snippets or from memory, and open it in T3's browser with the \
+    preview tools when a plain fetch can't reach it. Say what you read and link it.
     If you can't tell what they mean, ask them one short question rather than guessing.
     """
 

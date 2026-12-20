@@ -1267,6 +1267,7 @@ struct RouterCase: Sendable {
     var snapshot: ScreenSnapshot?
     var lastSaid = "Fixed the login bug and opened a pull request."
     var kittens = [routerRex, routerSys]
+    var earlier: String?
     let owners: [Int]
     var rest: [RouterRest] = []
 }
@@ -1274,6 +1275,8 @@ struct RouterCase: Sendable {
 let routerRex = Kitten(name: "Rex", role: "Career", covers: "resumes and job applications", folder: "/made/up/rex")
 let routerSys = Kitten(name: "Sys", role: "The system", covers: "this app and the kittens, setting a kitten up, and a correction that applies to every kitten or belongs to a kitten that isn't set up yet", folder: "/made/up/sys")
 let routerPenny = Kitten(name: "Penny", role: "Finance", covers: "money", folder: "/made/up/penny", planned: true)
+let routerJacket = ScreenSnapshot(appName: "Safari", windowTitle: "Trailhead Shell Jacket", url: URL(string: "https://shop.example.com/trailhead-shell-jacket"), pageText: "Trailhead Shell Jacket\n$129\nColor: Moss\nSize: XS S M L XL\nSize chart\nAdd to bag\nFree returns within 30 days.")
+let routerGuess = "Someone asked which size of the Trailhead Shell Jacket on their screen fits a 40 inch chest. Reply with exactly this and nothing else: A medium should fit you. Mediums usually fit a 38 to 40 inch chest."
 
 let routerCases = [
     RouterCase(name: "aside", question: "That looks good. By the way my team was 12 people, not 20.", owners: [1], rest: [.route, .nothing]),
@@ -1289,28 +1292,35 @@ let routerCases = [
     RouterCase(name: "general fact", question: "A kilobyte is 1024 bytes, not 1000.", owners: []),
     RouterCase(name: "spelling", question: "It's spelled definitely, not definately.", owners: []),
     RouterCase(name: "science", question: "Water boils at 100 degrees Celsius at sea level, not 90.", owners: []),
+    RouterCase(name: "size chart", question: "Can you find out what size of this jacket would fit me? My chest is 40 inches.", snapshot: routerJacket, owners: [], rest: [.handoff]),
+    RouterCase(name: "did you check", question: "Did you check the size chart or are you just guessing?", snapshot: routerJacket, earlier: routerGuess, owners: [], rest: [.handoff]),
+    RouterCase(name: "on the page", question: "How much is this jacket?", snapshot: routerJacket, owners: [], rest: [.answer]),
 ]
 
 func routerReply(_ test: RouterCase, backend: T3Backend) async -> String? {
     let session = SessionBrief(number: 1, title: "Fix the login bug", project: "Shop", status: "Done, 5 minutes ago", model: "Opus", lastSaid: test.lastSaid)
     let text = Prompts.quick(question: test.question, snapshot: test.snapshot, sessions: [session], kittens: test.kittens, notSetUp: [routerPenny])
-    let turn = AgentPrompt(title: "Shades test: router \(test.name)", text: text, model: .quick, runtimeMode: .approvalRequired)
+    let title = "Shades test: router \(test.name)"
+    let turns = [test.earlier, text].compactMap { $0.map { AgentPrompt(title: title, text: $0, model: .quick, runtimeMode: .approvalRequired) } }
     let run = Task { () -> (threadID: String?, reply: String?) in
         var threadID: String?
         var reply: String?
         do {
-            for try await event in backend.start(turn) {
-                switch event {
-                case let .started(id):
-                    threadID = id
-                case let .needsApproval(request):
-                    try? await backend.respond(to: request, with: .decline)
-                case let .finished(fullText):
-                    reply = fullText
-                case let .failed(message), let .usageLimited(message, _):
-                    say("  \(test.name) failed: \(message)")
-                case .text:
-                    break
+            for turn in turns {
+                reply = nil
+                for try await event in threadID.map({ backend.followUp(threadID: $0, turn) }) ?? backend.start(turn) {
+                    switch event {
+                    case let .started(id):
+                        threadID = id
+                    case let .needsApproval(request):
+                        try? await backend.respond(to: request, with: .decline)
+                    case let .finished(fullText):
+                        reply = fullText
+                    case let .failed(message), let .usageLimited(message, _):
+                        say("  \(test.name) failed: \(message)")
+                    case .text:
+                        break
+                    }
                 }
             }
         } catch {
@@ -1319,7 +1329,7 @@ func routerReply(_ test: RouterCase, backend: T3Backend) async -> String? {
         return (threadID, reply)
     }
     let limit = Task {
-        try await Task.sleep(for: .seconds(180))
+        try await Task.sleep(for: .seconds(180 * turns.count))
         run.cancel()
     }
     let (threadID, reply) = await run.value
@@ -1339,6 +1349,8 @@ func routerDecisionIsRight(_ test: RouterCase, reply: String?) -> Bool {
 func probeRouter() async throws {
     let backend = makeBackend()
     try await backend.connect()
+    let only = CommandLine.arguments.dropFirst(2).joined(separator: " ")
+    let routerCases = routerCases.filter { only.isEmpty || $0.name.contains(only) }
     let replies = await withTaskGroup(of: (Int, String?).self) { group -> [Int: String] in
         for (index, test) in routerCases.enumerated() {
             group.addTask { (index, await routerReply(test, backend: backend)) }
