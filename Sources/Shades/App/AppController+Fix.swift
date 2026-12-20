@@ -81,7 +81,7 @@ extension AppController {
         let what = said ?? shared?.appName.map { "Something in \($0)" } ?? "Something on screen"
         startFrontier(
             title: "\(Self.fixTitle)\(what)",
-            text: Prompts.fix(description: said, snapshot: shared, screenshotPath: path, onOwnWindow: onOwnWindow),
+            text: Prompts.fix(description: said, snapshot: shared, screenshotPath: path, onOwnWindow: onOwnWindow, mailTool: MailCommand.tool),
             snapshot: shared
         )
     }

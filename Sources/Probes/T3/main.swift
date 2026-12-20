@@ -1295,6 +1295,7 @@ let routerCases = [
     RouterCase(name: "size chart", question: "Can you find out what size of this jacket would fit me? My chest is 40 inches.", snapshot: routerJacket, owners: [], rest: [.handoff]),
     RouterCase(name: "did you check", question: "Did you check the size chart or are you just guessing?", snapshot: routerJacket, earlier: routerGuess, owners: [], rest: [.handoff]),
     RouterCase(name: "on the page", question: "How much is this jacket?", snapshot: routerJacket, owners: [], rest: [.answer]),
+    RouterCase(name: "an email", question: "Did I get an email about my jacket order? I want to send it back.", owners: [], rest: [.handoff]),
 ]
 
 func routerReply(_ test: RouterCase, backend: T3Backend) async -> String? {

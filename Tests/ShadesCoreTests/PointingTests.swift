@@ -71,7 +71,7 @@ final class PointingTests: XCTestCase {
         let quick = Prompts.quick(question: "where's save?", snapshot: snapshot)
         XCTAssertTrue(quick.contains("2. button \"Save\" at 8%, 15%"))
         XCTAssertTrue(quick.contains(Prompts.pointMarker))
-        let frontier = Prompts.frontier(request: "save it", snapshot: snapshot, screenshotPath: nil)
+        let frontier = Prompts.frontier(request: "save it", snapshot: snapshot, screenshotPath: nil, mailTool: "/Applications/Shades.app/Contents/MacOS/Shades")
         XCTAssertFalse(frontier.contains("\"Save\""))
         XCTAssertFalse(frontier.contains(Prompts.pointMarker))
     }

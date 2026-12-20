@@ -81,9 +81,9 @@ final class ShadesConversationPrivacyTests: XCTestCase {
         for payload in payloads {
             let snapshot = ScreenSnapshot(appName: payload, windowTitle: payload, selectedText: payload, pageText: payload)
             let prompts = [
-                (Prompts.fix(description: "Where can I get one?", snapshot: snapshot, screenshotPath: "/tmp/s.jpg"), "Where can I get one?"),
-                (Prompts.fix(description: nil, snapshot: snapshot, screenshotPath: "/tmp/s.jpg"), nil),
-                (Prompts.frontier(request: "PRIVATE-PAGE reading\n\n\(Prompts.ownWordsLabel)Which is cheapest?", snapshot: snapshot, screenshotPath: nil), "Which is cheapest?"),
+                (Prompts.fix(description: "Where can I get one?", snapshot: snapshot, screenshotPath: "/tmp/s.jpg", mailTool: "/Applications/Shades.app/Contents/MacOS/Shades"), "Where can I get one?"),
+                (Prompts.fix(description: nil, snapshot: snapshot, screenshotPath: "/tmp/s.jpg", mailTool: "/Applications/Shades.app/Contents/MacOS/Shades"), nil),
+                (Prompts.frontier(request: "PRIVATE-PAGE reading\n\n\(Prompts.ownWordsLabel)Which is cheapest?", snapshot: snapshot, screenshotPath: nil, mailTool: "/Applications/Shades.app/Contents/MacOS/Shades"), "Which is cheapest?"),
             ]
             for (prompt, words) in prompts {
                 let built = ChannelBook.build(
@@ -193,8 +193,8 @@ final class ShadesConversationPrivacyTests: XCTestCase {
         let fix = AgentThread(id: "fix", title: "Fix: Something in PRIVATE-APP", projectTitle: nil, status: .completed, model: "m", updatedAt: at)
         let handed = AgentThread(id: "handed", title: "PRIVATE-READING of the page", projectTitle: nil, status: .completed, model: "m", updatedAt: at)
         let transcripts = [
-            "fix": try exchanges(prompt: Prompts.fix(description: "Where can I get one?", snapshot: snapshot, screenshotPath: "/tmp/s.jpg"), reply: "Try a keyboard shop."),
-            "handed": try exchanges(prompt: Prompts.frontier(request: "PRIVATE-READING\n\n\(Prompts.ownWordsLabel)Which is cheapest?", snapshot: snapshot, screenshotPath: nil), reply: "The second one."),
+            "fix": try exchanges(prompt: Prompts.fix(description: "Where can I get one?", snapshot: snapshot, screenshotPath: "/tmp/s.jpg", mailTool: "/Applications/Shades.app/Contents/MacOS/Shades"), reply: "Try a keyboard shop."),
+            "handed": try exchanges(prompt: Prompts.frontier(request: "PRIVATE-READING\n\n\(Prompts.ownWordsLabel)Which is cheapest?", snapshot: snapshot, screenshotPath: nil, mailTool: "/Applications/Shades.app/Contents/MacOS/Shades"), reply: "The second one."),
             "router": try exchanges(prompt: Prompts.quick(question: "What's here?", snapshot: snapshot), reply: "A page."),
         ]
         var waiting = Waiting()
@@ -265,7 +265,7 @@ final class ShadesConversationPrivacyTests: XCTestCase {
     func testTheCatsOwnWorkYouHaventShownKeepsItsRepliesAndTitleOffThePhonesActivity() throws {
         let snapshot = ScreenSnapshot(appName: "PRIVATE-APP", windowTitle: "PRIVATE-PAGE", pageText: "PRIVATE-PAGE")
         let fix = AgentThread(id: "fix", title: "Fix: Something in PRIVATE-APP", projectTitle: nil, status: .completed, model: "m", updatedAt: at)
-        let said = try exchanges(prompt: Prompts.fix(description: "Where can I get one?", snapshot: snapshot, screenshotPath: "/tmp/s.jpg"), reply: "PRIVATE-REPLY")
+        let said = try exchanges(prompt: Prompts.fix(description: "Where can I get one?", snapshot: snapshot, screenshotPath: "/tmp/s.jpg", mailTool: "/Applications/Shades.app/Contents/MacOS/Shades"), reply: "PRIVATE-REPLY")
         var waiting = Waiting()
         waiting.away = [.thread("fix")]
         func activity(onPhone: Set<String>) throws -> String {
