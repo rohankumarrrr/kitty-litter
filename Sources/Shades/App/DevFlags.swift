@@ -47,6 +47,10 @@ enum DevFlags {
         return Array(CommandLine.arguments.dropFirst(flag + 1).prefix(3))
     }
 
+    static var mailWords: [String]? {
+        CommandLine.arguments.firstIndex(of: "--mail").map { Array(CommandLine.arguments.dropFirst($0 + 1)) }
+    }
+
     static var phoneHubWords: [String]? {
         guard let flag = CommandLine.arguments.firstIndex(of: "--phone-hub") else { return nil }
         return Array(CommandLine.arguments.dropFirst(flag + 1).prefix(3))

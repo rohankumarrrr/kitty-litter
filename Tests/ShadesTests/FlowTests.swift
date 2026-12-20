@@ -1198,6 +1198,15 @@ final class FlowTests: XCTestCase {
     }
 
 
+    func testAHandOffAndAFixAreBothToldHowToSearchYourMailOnThisMac() async {
+        controller.handOff(task: "Find my order email", question: "Find my order email", snapshot: nil)
+        await controller.frontierTask?.value
+        controller.sendFix("the total is wrong", snapshot: context.snapshotValue)
+        await controller.frontierTask?.value
+        let search = "\(Prompts.shellQuoted(MailCommand.tool)) --mail find <words>"
+        XCTAssertEqual(backend.sent.map { $0.prompt.text.contains(search) }, [true, true])
+    }
+
     func testAnOrdinaryFixStillSeesTheScreen() async {
         controller.sendFix("the total is wrong", snapshot: context.snapshotValue)
         await controller.frontierTask?.value

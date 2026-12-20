@@ -430,7 +430,7 @@ extension AppController {
         let request = "\(task)\n\n\(Prompts.ownWordsLabel)\(question)"
         startFrontier(
             title: task,
-            text: Prompts.frontier(request: request, snapshot: snapshot, screenshotPath: path),
+            text: Prompts.frontier(request: request, snapshot: snapshot, screenshotPath: path, mailTool: MailCommand.tool),
             snapshot: snapshot,
             missesScreen: !carriesScreen(snapshot) && ScreenWords.pointAtScreen(question),
             asked: asked,

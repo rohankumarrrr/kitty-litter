@@ -37,6 +37,8 @@ shades --sync-command /usr/bin/python3 -I ~/sync/kitten-sync.py --only   # keeps
 shades --private-folders ~/code/secret            # keeps the folders whose threads no model sorts or sums up, and reads your other threads for what waits on you. `none` reads them all, `off` reads none
 shades --server-screen on                         # lets your screen go to your server with asks to kittens that run there. `off` takes it back
 shades --draw-icon assets                         # draws AppIcon.icns into a folder from the app's own drawing, then quits
+shades --mail find trailhead order --since 2026-12-01   # searches every account in Apple Mail's copy on this Mac, newest first, by sender or subject, for a thread with no project. It opens Mail's index read-only, never writes there, and says STALE when Mail hasn't saved it for 6 hours
+shades --mail read 12345                          # shows one of those messages: sender, recipients, date, subject and text, with its links
 shades --demo --no-script --commands steps.txt    # drives the demo from a file of its commands, one a line, such as `wait 2` or `draw out`
 shades --demo --show                              # shows the demo on your screen, with its menu bar item, for a person to watch
 shades --demo --reduce-motion                     # as if Reduce Motion were on, whatever your Mac is set to

@@ -6,6 +6,7 @@ import ShadesVoice
 
 MainActor.assumeIsolated {
     Launch.began = .now()
+    if let words = DevFlags.mailWords { MailCommand.run(words) }
     if let server = DevFlags.serverWords { DevFlags.saveServer(server) }
     if let phoneHub = DevFlags.phoneHubWords { DevFlags.savePhoneHub(phoneHub) }
     if let word = DevFlags.serverScreenWord { DevFlags.saveServerScreen(word) }

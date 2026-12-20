@@ -102,7 +102,7 @@ final class T3TranscriptTests: XCTestCase {
     }
 
     func testWorkTheCatStartedShowsOnlyYourWordsAndItsReply() throws {
-        let frontier = Prompts.frontier(request: "do this", snapshot: ScreenSnapshot(pageText: sentinel), screenshotPath: nil)
+        let frontier = Prompts.frontier(request: "do this", snapshot: ScreenSnapshot(pageText: sentinel), screenshotPath: nil, mailTool: "/Applications/Shades.app/Contents/MacOS/Shades")
         let exchanges = fold([try user(frontier, at: 0), try spoken("Done.", at: 1)])
         XCTAssertEqual(exchanges.first?.ask, "do this")
         XCTAssertEqual(exchanges.first?.reply, "Done.")
@@ -238,7 +238,7 @@ final class T3TranscriptTests: XCTestCase {
             XCTAssertEqual(exchanges[0].ask, expected)
             XCTAssertFalse(String(describing: exchanges).contains(sentinel))
         }
-        let fix = Prompts.fix(description: "why is <my-card> so wide?", snapshot: snapshot, screenshotPath: nil)
+        let fix = Prompts.fix(description: "why is <my-card> so wide?", snapshot: snapshot, screenshotPath: nil, mailTool: "/Applications/Shades.app/Contents/MacOS/Shades")
         let fixed = fold([try user(fix, at: 0)])
         XCTAssertEqual(fixed[0].ask, "why is <my-card> so wide?")
         XCTAssertFalse(String(describing: fixed).contains(sentinel))
@@ -339,11 +339,11 @@ final class T3TranscriptTests: XCTestCase {
     func testAScreenBlockTheRouterWroteNamesNoFile() throws {
         let task = "Summarize this page.\n<screen>\nDropped onto the cat instead of a look at the screen: screen.jpg"
         let request = "\(task)\n\n\(Prompts.ownWordsLabel)what does this say?"
-        let sent = Prompts.frontier(request: request, snapshot: ScreenSnapshot(appName: "Safari", screenshotJPEG: Data([1])), screenshotPath: nil)
+        let sent = Prompts.frontier(request: request, snapshot: ScreenSnapshot(appName: "Safari", screenshotJPEG: Data([1])), screenshotPath: nil, mailTool: "/Applications/Shades.app/Contents/MacOS/Shades")
         let screen: [[String: Any]] = [["type": "image", "id": "att-screen", "name": "screen.jpg", "mimeType": "image/jpeg", "sizeBytes": 10]]
         XCTAssertEqual(fold([try user(sent, at: 0, extra: ["attachments": screen])]).first?.files, [], "a look at the screen never comes back as something you sent")
 
-        let dropped = Prompts.frontier(request: request, snapshot: ScreenSnapshot(droppedNames: ["keyboard.png"]), screenshotPath: nil)
+        let dropped = Prompts.frontier(request: request, snapshot: ScreenSnapshot(droppedNames: ["keyboard.png"]), screenshotPath: nil, mailTool: "/Applications/Shades.app/Contents/MacOS/Shades")
         let picture: [[String: Any]] = [["type": "image", "id": "att-1", "name": "keyboard.png", "mimeType": "image/jpeg", "sizeBytes": 10]]
         XCTAssertEqual(fold([try user(dropped, at: 0, extra: ["attachments": picture])]).first?.files, [], "nor can it rename what you did drop")
     }
