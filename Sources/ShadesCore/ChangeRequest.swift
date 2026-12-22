@@ -10,6 +10,7 @@ public struct ChangeRequest: Codable, Equatable, Sendable {
     public var widens: [String] = []
     public var review: String?
     public var problem: String?
+    public var unreadable: ChangeRequests.Kind?
     public var alsoAskedIn: [String] = []
 
     public init(file: String, replace: String?, with: String, why: String?) {
@@ -17,6 +18,12 @@ public struct ChangeRequest: Codable, Equatable, Sendable {
         self.replace = replace
         self.with = with
         self.why = why
+    }
+
+    public init(unreadable problem: ChangeRequests.Problem) {
+        self.init(file: "", replace: nil, with: "", why: nil)
+        self.problem = problem.reason
+        unreadable = problem.kind
     }
 
     public var isLoosening: Bool { !opensScreenBlock.isEmpty || !widens.isEmpty }
@@ -74,7 +81,7 @@ public enum ChangeRequests {
         reply.map { all(in: $0).contains(.success(.needsMac)) } == true
     }
 
-    public static func withoutBlocks(_ reply: String, saying placeholder: String, withdrawn: String, needsMac: String, idea ideaPlaceholder: String? = nil) -> String {
+    public static func withoutBlocks(_ reply: String, saying placeholder: String, withdrawn: String, needsMac: String, idea ideaPlaceholder: String? = nil, unreadable: String? = nil) -> String {
         let lines = reply.split(separator: "\n", omittingEmptySubsequences: false)
         var kept: [Substring] = []
         var next = 0
@@ -85,7 +92,8 @@ public enum ChangeRequests {
             case .success(.needsMac): kept.append(Substring(needsMac))
             case .success(.idea): kept.append(Substring(ideaPlaceholder ?? placeholder))
             case .failure(let problem) where problem.isIdea: kept.append(Substring(Prompts.ideaNotFiledLine(problem.reason)))
-            case .success(.change), .success(.ask), .success(.choose), .failure: kept.append(Substring(placeholder))
+            case .failure: kept.append(Substring(unreadable ?? placeholder))
+            case .success(.change), .success(.ask), .success(.choose): kept.append(Substring(placeholder))
             }
             next = block.lines.upperBound
         }
@@ -101,13 +109,24 @@ public enum ChangeRequests {
         return "\(ticks) \(line) \(ticks)"
     }
 
+    public enum Kind: String, Codable, Sendable {
+        case file, ask, choose, idea, withdraw, needs, unknown
+
+        static func of(_ block: String) -> Kind {
+            let keys = (try? JSONSerialization.jsonObject(with: Data(block.utf8)) as? [String: Any])?.keys
+            return [Kind.idea, .needs, .withdraw, .choose, .ask, .file].first { keys?.contains($0.rawValue) == true } ?? .unknown
+        }
+    }
+
     public struct Problem: Error, Equatable, Sendable {
         public var reason: String
-        public var isIdea: Bool
-        public init(_ reason: String, isIdea: Bool = false) {
+        public var kind: Kind
+        public init(_ reason: String, kind: Kind = .unknown) {
             self.reason = reason
-            self.isIdea = isIdea
+            self.kind = kind
         }
+
+        public var isIdea: Bool { kind == .idea }
     }
 
     private struct WrittenOption: Decodable {
@@ -176,34 +195,34 @@ public enum ChangeRequests {
     }
 
     private static func read(_ block: String) -> Result<Request, Problem> {
-        let looksLikeIdea = (try? JSONSerialization.jsonObject(with: Data(block.utf8)) as? [String: Any])?["idea"] != nil
-        func fail(_ reason: String) -> Result<Request, Problem> {
-            .failure(Problem(reason, isIdea: looksLikeIdea))
-        }
+        parse(block).mapError { Problem($0.reason, kind: .of(block)) }
+    }
+
+    private static func parse(_ block: String) -> Result<Request, Problem> {
         guard block.utf8.count <= longest else {
-            return fail("It's longer than a request needs to be.")
+            return .failure(Problem("It's longer than a request needs to be."))
         }
         let written: Written
         do {
             written = try JSONDecoder().decode(Written.self, from: Data(block.utf8))
         } catch let problem as Problem {
-            return fail(problem.reason)
+            return .failure(problem)
         } catch {
-            return fail("It isn't JSON in The Kitty Litter's request form, with a `file`, an `ask`, a `choose`, an `idea`, a `withdraw` or a `needs`.")
+            return .failure(Problem("It isn't JSON in The Kitty Litter's request form, with a `file`, an `ask`, a `choose`, an `idea`, a `withdraw` or a `needs`."))
         }
         let why = written.why.map(oneLine)
         let shortWhy = why.map { clipped($0, to: whyLimit) }.flatMap { $0.isEmpty ? nil : $0 }
-        guard !(why ?? "").unicodeScalars.contains(where: hides) else { return fail(hidden.reason) }
+        guard !(why ?? "").unicodeScalars.contains(where: hides) else { return .failure(hidden) }
         if let needs = written.needs {
             guard written.file == nil, written.replace == nil, written.with == nil, written.create == nil, written.ask == nil, written.choose == nil, written.options == nil, written.idea == nil, written.size == nil, written.withdraw == nil else {
-                return fail("A `needs` goes alone, with only a `why`. What starts on the Mac is the person's own message, so it takes no other words.")
+                return .failure(Problem("A `needs` goes alone, with only a `why`. What starts on the Mac is the person's own message, so it takes no other words."))
             }
             guard needs == "mac" else { return .failure(Problem("Its `needs` can only be `mac`.")) }
             return .success(.needsMac)
         }
         if let withdraw = written.withdraw.map(oneLine) {
             guard written.file == nil, written.replace == nil, written.with == nil, written.create == nil, written.ask == nil, written.choose == nil, written.options == nil, written.idea == nil, written.size == nil, written.why == nil else {
-                return fail("A `withdraw` goes alone, naming the `file`, `ask`, `choose` or `idea` it takes back.")
+                return .failure(Problem("A `withdraw` goes alone, naming the `file`, `ask`, `choose` or `idea` it takes back."))
             }
             guard !withdraw.isEmpty else { return .failure(Problem("Its `withdraw` is empty, so there's nothing to take back.")) }
             guard !withdraw.unicodeScalars.contains(where: hides) else { return .failure(hidden) }
@@ -211,23 +230,23 @@ public enum ChangeRequests {
         }
         if let idea = written.idea.map(oneLine) {
             guard written.file == nil, written.replace == nil, written.with == nil, written.create == nil, written.ask == nil, written.choose == nil, written.options == nil else {
-                return .failure(Problem("An `idea` goes alone, with `why` and `size`. A settings change is a block of its own.", isIdea: true))
+                return .failure(Problem("An `idea` goes alone, with `why` and `size`. A settings change is a block of its own."))
             }
-            guard !idea.isEmpty else { return .failure(Problem("Its `idea` is empty, so there's nothing to propose.", isIdea: true)) }
+            guard !idea.isEmpty else { return .failure(Problem("Its `idea` is empty, so there's nothing to propose.")) }
             guard !IdeaRequest.fingerprint(of: clipped(idea, to: ideaLimit)).isEmpty else {
-                return .failure(Problem("Its `idea` needs readable words to propose.", isIdea: true))
+                return .failure(Problem("Its `idea` needs readable words to propose."))
             }
-            guard !idea.unicodeScalars.contains(where: hides) else { return .failure(Problem(hidden.reason, isIdea: true)) }
+            guard !idea.unicodeScalars.contains(where: hides) else { return .failure(hidden) }
             guard let rawWhy = why, !rawWhy.isEmpty else {
-                return .failure(Problem("An `idea` needs a `why` saying why it matters.", isIdea: true))
+                return .failure(Problem("An `idea` needs a `why` saying why it matters."))
             }
             guard let size = written.size.map(oneLine), !size.isEmpty else {
-                return .failure(Problem("An `idea` needs a `size` saying how big the work is.", isIdea: true))
+                return .failure(Problem("An `idea` needs a `size` saying how big the work is."))
             }
-            guard !size.unicodeScalars.contains(where: hides) else { return .failure(Problem(hidden.reason, isIdea: true)) }
+            guard !size.unicodeScalars.contains(where: hides) else { return .failure(hidden) }
             let filed = IdeaRequest(idea: clipped(idea, to: ideaLimit), why: clipped(rawWhy, to: whyLimit), size: clipped(size, to: sizeLimit))
             if [idea, rawWhy, size, filed.idea, filed.why, filed.size].contains(where: touchesSettingsFiles) {
-                return .failure(Problem("A settings change never goes in an `idea` block. Use a `file` change block instead.", isIdea: true))
+                return .failure(Problem("A settings change never goes in an `idea` block. Use a `file` change block instead."))
             }
             return .success(.idea(filed))
         }
@@ -239,13 +258,13 @@ public enum ChangeRequests {
                 return .failure(Problem("A `choose` goes alone, with `options` and `why`. A settings change is a block of its own."))
             }
             guard !choose.isEmpty else { return .failure(Problem("Its `choose` is empty, so there's no question to answer.")) }
-            guard choose.count <= askLimit else { return .failure(Problem("Its `choose` is longer than one plain question needs to be.")) }
+            guard choose.count <= askLimit else { return .failure(Problem("Its `choose` is \(choose.count) characters, and it takes at most \(askLimit).")) }
             guard !choose.unicodeScalars.contains(where: hides) else { return .failure(hidden) }
             guard let rawWhy = why, !rawWhy.isEmpty else {
                 return .failure(Problem("A `choose` needs a `why` saying why the decision matters."))
             }
             guard rawWhy.count <= whyLimit else {
-                return .failure(Problem("Its `why` is longer than a brief reason needs to be."))
+                return .failure(Problem("Its `why` is \(rawWhy.count) characters, and it takes at most \(whyLimit)."))
             }
             guard let rawOptions = written.options, choiceOptionRange.contains(rawOptions.count) else {
                 return .failure(Problem("A `choose` needs between 2 and 4 `options`."))
@@ -258,8 +277,11 @@ public enum ChangeRequests {
                 guard !label.isEmpty, !does.isEmpty else {
                     return .failure(Problem("Each option needs a non-empty `label` and `does`."))
                 }
-                guard label.count <= labelLimit, does.count <= doesLimit else {
-                    return .failure(Problem("An option's `label` or `does` is longer than it needs to be."))
+                guard label.count <= labelLimit else {
+                    return .failure(Problem("An option's `label` is \(label.count) characters, and it takes at most \(labelLimit)."))
+                }
+                guard does.count <= doesLimit else {
+                    return .failure(Problem("An option's `does` is \(does.count) characters, and it takes at most \(doesLimit)."))
                 }
                 guard !label.unicodeScalars.contains(where: hides), !does.unicodeScalars.contains(where: hides) else {
                     return .failure(hidden)
@@ -283,7 +305,7 @@ public enum ChangeRequests {
                 return .failure(Problem("An `ask` goes alone, with only a `why`. A settings change is a block of its own."))
             }
             guard !ask.isEmpty else { return .failure(Problem("Its `ask` is empty, so there's nothing to say yes to.")) }
-            guard ask.count <= askLimit else { return .failure(Problem("Its `ask` is longer than one plain sentence needs to be.")) }
+            guard ask.count <= askLimit else { return .failure(Problem("Its `ask` is \(ask.count) characters, and it takes at most \(askLimit).")) }
             guard !ask.unicodeScalars.contains(where: hides) else { return .failure(hidden) }
             return .success(.ask(AskRequest(ask: ask, why: shortWhy, readFromWords: false)))
         }

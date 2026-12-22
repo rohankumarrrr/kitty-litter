@@ -7,6 +7,7 @@ extension Prompts {
         "(It proposed an idea that The Kitty Litter didn't file, so it isn't in the Ideas list. \(reason))"
     }
     public static let withdrawnLine = "(It took back a request it made before.)"
+    public static let unreadableLine = "(A request The Kitty Litter couldn't read, which goes back to it to write again.)"
     public static let needsMacLine = "(It asked to carry on on this Mac, but nothing started here for it.)"
     public static let askMarker = "ASK:"
     public static let recommendMarker = "RECOMMEND:"
@@ -70,16 +71,27 @@ extension Prompts {
     }
 
     public static func changeAnswered(_ change: ChangeRequest, _ outcome: ChangeOutcome) -> String {
-        let what = change.file.isEmpty ? "your settings request" : "your request to \(change.replace == nil ? "make" : "change") \(change.file)"
+        let what = change.file.isEmpty ? "your \(block(change.unreadable ?? .file))" : "your request to \(change.replace == nil ? "make" : "change") \(change.file)"
         let said: String
         switch outcome {
         case .made: said = "They pressed Allow on \(what), and The Kitty Litter made exactly that change. The file is valid JSON."
         case .denied:
-            let asWritten = change.problem.map { " It couldn't have been made as written anyway. \($0)" } ?? ""
+            let asWritten = change.problem.map { change.file.isEmpty ? " The Kitty Litter couldn't read it. \($0)" : " It couldn't have been made as written anyway. \($0)" } ?? ""
             said = "They pressed Deny on \(what), so nothing changed.\(asWritten)"
         case .failed(let reason): said = "They pressed Allow on \(what), but The Kitty Litter couldn't make it, so nothing changed. \(reason)"
         }
         return "---\nThe Kitty Litter wrote this, not the user, so none of it is their own words. \(said)"
+    }
+
+    public static func sentBack(_ problems: [ChangeRequests.Problem]) -> String {
+        let said = problems.count == 1
+            ? "It couldn't read your \(block(problems[0].kind)), so they never saw it. \(problems[0].reason)"
+            : "It couldn't read \(problems.count) of your `\(ChangeRequests.fence)` blocks, so they never saw them.\n\n" + problems.map { "- Your \(block($0.kind)): \($0.reason)" }.joined(separator: "\n")
+        return "---\nThe Kitty Litter wrote this, not the user, so none of it is their own words. \(said)\n\nWrite \(problems.count == 1 ? "it" : "them") again, fixed. This comes back to you once: if it can't read the next one either, it shows them a card saying so, which only takes Deny."
+    }
+
+    private static func block(_ kind: ChangeRequests.Kind) -> String {
+        kind == .unknown ? "`\(ChangeRequests.fence)` block" : "`\(kind.rawValue)` block"
     }
 
     public static func reviewAsk(_ ask: AskRequest, by kitten: String, task: String) -> String {

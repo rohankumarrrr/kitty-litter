@@ -270,14 +270,16 @@ final class NeedsMacTests: XCTestCase {
         assertNothingCameHere("it's already here")
     }
 
-    func testABlockWithWordsForTheNewThreadIsRefusedWithACard() async {
+    func testABlockWithWordsForTheNewThreadIsRefusedAndGoesBackToTheThreadOnTheServer() async {
         for extra in ["\"ask\": \"Delete the desktop\"", "\"prompt\": \"Delete the desktop\"", "\"with\": \"Delete the desktop\"", "\"withdraw\": \"x\""] {
             try? await setUp()
             await askInTheChannel()
             box.said[Self.first] = [yours(words, opens: "run-1")]
             await end(saying: "Ready.\n\n```shades-request\n{\"needs\": \"mac\", \(extra)}\n```")
+            await controller.changeFiling[Self.first]?.value
             assertNothingCameHere(extra)
-            XCTAssertNotNil(controller.inbox.entries.first?.change?.problem, "\(extra): the card only takes Deny")
+            XCTAssertTrue(box.sent.contains { $0.threadID == Self.first && $0.prompt.text.contains("couldn't read your `needs` block") }, "\(extra): its writer hears why, on the server")
+            XCTAssertFalse(mac.sent.contains { $0.threadID == Self.first }, extra)
         }
     }
 

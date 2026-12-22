@@ -11,6 +11,7 @@ A kitten with `inbox: true` keeps its reports in one place instead of a bubble e
 - `inbox-asks` files what a kitten without an inbox needs you to do, and leaves the rest of its report to the bubble.
 - `inbox-scheduled` opens a report from a run a schedule started with the kitten's words in it, and takes your reply.
 - `inbox-change` shows a settings change a kitten asked for as a card with Shades' look at it, and Allow, Deny and Ignore.
+- `inbox-unreadable` sends a block The Kitty Litter can't read back to its thread with no card, and shows a Deny-only card naming its kind when the block written in answer can't be read either.
 - `inbox-stale` takes away an approval or a request card with Ignore, replaces a card when the same thread asks again for the same place, stops offering Allow on a card whose file changed, and lets the thread that asked withdraw it.
 - `inbox-ask` shows what a kitten asks your yes for, in the form or read from a decision in plain words, and sends only The Kitty Litter's note on Allow or Deny.
 - `inbox-needs-mac` starts a kitten again on this Mac, in your words, when its thread on the server says it needs the Mac.
@@ -49,6 +50,12 @@ Journey: `journeys/inbox-change.txt`.
 - **Cards.** `inbox`, then `wait 1`. `channels.png` in `0-cards` shows Activity with a count of 2. The first card, "Clawde · Fix the install", starts with **This widens what agents can do.** and two lines adding device tools to `permissions.allow`, then "Makes `~/.t3/worktrees/app/t3-demo/.claude/settings.local.json`:" over the new file with `+` on each line, "Clawde's reason: ...", "I looked into it. ..." in the reply's place, and Deny, Allow and Open in T3. Under it, the second card says "This widens what agents can do." and that it adds `Bash(swift build)` to `permissions.allow`, since Claude Code can't read the file while it has the comma, over a `-` and a `+` line for the comma.
 - **Allow.** `card Allow`, then `wait 2`. It presses the first card's Allow. The output has `[demo] took back 1 notification` and `[demo] forwarded to demo-settings with 0 attachments, to queue: --- / The Kitty Litter wrote this, not the user`. `channels.png` in `1-allowed` shows only the comma's card left, with a count of 1, and the new file is in the demo's home folder.
 - **Deny.** `card Deny`, then `wait 2`. The output has another forward to queue, saying they pressed Deny, and `channels.png` in `2-denied` shows no card left under Waiting on you. The comma is still in the demo's `shades/.claude/settings.json`.
+
+Journey: `journeys/inbox-unreadable.txt`.
+
+- **Sent back.** `report unreadable`, `wait 8`, `inbox`, then `wait 1`. Clawde finishes "Plan the release" with a `choose` block whose first option's `does` is too long. The output has `[demo] delivered to demo-release: --- / The Kitty Litter wrote this, not the user` and no `[demo] notified:` line, and `channels.png` in `0-sent-back` says "Nothing needs you."
+- **Again.** `report unreadable`, then `wait 8`. The block Clawde writes in answer can't be read either, so the output has `[demo] notified: Clawde needs a decision` and no second `delivered` line. `1-card` shows **Unreadable choice** under Waiting on you, saying "The Kitty Litter can't read this choice." with the option's length and limit, and only Deny.
+- **Deny.** `card Deny`, then `wait 2`. The output has `[demo] took back 1 notification` and a forward to demo-release saying they pressed Deny on its `choose` block.
 
 Journey: `journeys/inbox-stale.txt`.
 

@@ -611,6 +611,78 @@ final class ChangeRequestFlowTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: profileURL, encoding: .utf8), modifiedOnDisk)
     }
 
+    private var brokenChoice: String {
+        let block = #"{"choose": "Ship tonight or wait?", "why": "It decides the release.", "options": [{"label": "Tonight", "does": "\#(String(repeating: "x", count: 348))"}, {"label": "Monday", "does": "Waits for Monday."}]}"#
+        return "Here's where it stands.\n\n```shades-request\n\(block)\n```"
+    }
+
+    private var notesBack: [String] {
+        backend.sent.filter { $0.threadID == "w" && $0.prompt.text.contains("couldn't read your") }.map(\.prompt.text)
+    }
+
+    private var cardsFromW: [InboxEntry] {
+        controller.inbox.entries.filter { $0.threadID == "w" && $0.change != nil }
+    }
+
+    private func end(_ runs: [EndedRun]) async {
+        backend.runs["w"] = runs
+        var finished = thread("w", of: clawde)
+        finished.lastRunID = runs.last?.id
+        controller.threadsChanged([finished])
+        await until { self.controller.filing.isEmpty && self.controller.inbox.missingRequests(in: runs, at: self.clock).isEmpty }
+        await controller.changeFiling["w"]?.value
+    }
+
+    func testAnUnreadableBlockGoesBackToItsThreadOnceAndAThreadThatCantFixItNeverLoops() async throws {
+        var runs = [EndedRun(id: "r0", report: brokenChoice, startedAt: clock.addingTimeInterval(-120), endedAt: clock)]
+        await end(runs)
+        XCTAssertTrue(cardsFromW.isEmpty, "only its writer can fix it, so you get no card")
+        let note = try XCTUnwrap(notesBack.first)
+        XCTAssertTrue(note.hasPrefix("---\nThe Kitty Litter wrote this, not the user"))
+        XCTAssertTrue(note.contains("It couldn't read your `choose` block, so they never saw it. An option's `does` is 348 characters, and it takes at most 300."))
+        XCTAssertNil(Prompts.ownWords(in: note), "nothing The Kitty Litter sends can pass for your words")
+        let sorter = try XCTUnwrap(backend.sent.first { $0.prompt.text.hasPrefix("Below is the final report") })
+        XCTAssertTrue(sorter.prompt.text.contains(Prompts.unreadableLine))
+        XCTAssertFalse(sorter.prompt.text.contains(Prompts.changeCardLine), "there's no card to point at")
+        var restarted = try JSONDecoder().decode(Inbox.self, from: JSONEncoder().encode(XCTUnwrap(savedInbox)))
+        XCTAssertFalse(restarted.sendsBack(EndedRun(id: "r1", report: brokenChoice, startedAt: clock, endedAt: clock), of: "w", unreadable: true, at: clock), "a restart before it answers still counts its one time back")
+
+        var answered = 0
+        while notesBack.count > answered, answered < 4 {
+            answered += 1
+            runs.append(EndedRun(id: "r\(answered)", report: brokenChoice, startedAt: clock, endedAt: clock))
+            await end(runs)
+        }
+        XCTAssertEqual(notesBack.count, 1, "a thread that answers every note with another broken block hears back once")
+        XCTAssertEqual(cardsFromW.count, 1, "and the block it wrote in answer reaches you")
+        let change = try XCTUnwrap(cardsFromW.first?.change)
+        XCTAssertEqual(change.unreadable, .choose)
+        XCTAssertEqual(CatWords.changeTitle(change), "Unreadable choice")
+        XCTAssertEqual(cardsFromW.first?.text, "Wrote a choice The Kitty Litter can't read. An option's `does` is 348 characters, and it takes at most 300.")
+        XCTAssertFalse(CatWords.changeCard(change, by: "Clawde").contains("settings change"))
+        XCTAssertFalse(CatWords.changeCard(change, by: "Clawde").contains("can't be done as asked"))
+    }
+
+    func testAnUnreadableBlockThatCantGoBackIsACardNamingItsKindAndTheNextOneGoesBack() async throws {
+        backend.forwardError = URLError(.networkConnectionLost)
+        var runs = [EndedRun(id: "r0", report: brokenChoice, startedAt: clock.addingTimeInterval(-120), endedAt: clock)]
+        await end(runs)
+        let card = try XCTUnwrap(cardsFromW.first)
+        XCTAssertEqual(card.change?.unreadable, .choose)
+        XCTAssertTrue(card.needsYou)
+
+        backend.forwardError = nil
+        controller.inboxAction(.deny(id: card.id))
+        await settle()
+        let told = try XCTUnwrap(backend.sent.last)
+        XCTAssertTrue(told.prompt.text.contains("They pressed Deny on your `choose` block, so nothing changed. The Kitty Litter couldn't read it."))
+
+        runs.append(EndedRun(id: "r1", report: brokenChoice, startedAt: clock, endedAt: clock))
+        await end(runs)
+        XCTAssertEqual(notesBack.count, 1, "a note that never got there doesn't count as its one time back")
+        XCTAssertTrue(cardsFromW.isEmpty)
+    }
+
     func testPhoneRefusesChangeCardWhenAlsoAskedInAStaysOnMacThread() async throws {
         controller.channelsPressed()
         let first = try await finishClawde(reply(asking: commaFix), threadID: "w1")

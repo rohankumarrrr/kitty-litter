@@ -1283,7 +1283,7 @@ struct PhoneView: Encodable, Equatable {
         case .report(let entry) where entry.change != nil:
             let kitten = book.kitten(of: entry.id)
             let change = entry.change!
-            let title = change.file.isEmpty ? "Settings change" : "\(change.replace == nil ? "Create" : "Change") \(change.file)"
+            let title = CatWords.changeTitle(change)
             let detail = CatWords.changeCard(change, by: kitten?.name ?? "The kitten")
             return card("change", id: entry.id, kitten: kitten, title: title, text: detail, at: entry.at, in: book) {
                 $0.markup = Self.markupBlocks(for: detail, pulls: [:])

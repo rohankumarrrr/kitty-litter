@@ -94,6 +94,11 @@ final class DemoBackend: AgentBackend, @unchecked Sendable {
         return quickTurn(threadID: threadID, prompt: prompt)
     }
 
+    func deliver(threadID: String, text: String) async throws {
+        if connectFails { throw DemoError(errorDescription: CatWords.cantReachT3Yet) }
+        print("[demo] delivered to \(threadID): \(Self.oneLine(text))")
+    }
+
     func forward(threadID: String, text: String, attachments: [AgentAttachment], behavior: FollowUpBehavior) -> AsyncThrowingStream<AgentReplyEvent, Error> {
         if connectFails {
             return AsyncThrowingStream { $0.finish(throwing: DemoError(errorDescription: CatWords.cantReachT3Yet)) }
@@ -453,6 +458,7 @@ final class DemoBackend: AgentBackend, @unchecked Sendable {
             "withdraw": ("demo-settings", "Clawde: Fix the install", "\(Prompts.noteMarker) It found another way, so it took back its request.", Demo.withdrawReport),
             "ask": ("demo-invite", "Clawde: Invite the tester", "\(Prompts.noteMarker) The tester's invite is written.", Demo.askReport),
             "choice": ("demo-rollout", "Clawde: Roll out billing fix", "\(Prompts.noteMarker) Ready to roll out the billing fix once you pick an option.", Demo.choiceReport),
+            "unreadable": ("demo-release", "Clawde: Plan the release", "\(Prompts.noteMarker) The release is planned, and it asked how to roll it out.", Demo.unreadableReport),
             "ideas": ("demo-ideas", "Clawde: Weekly system check", "\(Prompts.noteMarker) Spotted four small cleanups during the weekly check.", Demo.ideasReport),
             "plain": ("demo-docs", "Steve Pawsniak: Tidy the docs", "\(Prompts.decisionMarker) Merge pull request #12, which tidies the docs? Its tests pass.", "The docs are tidied in pull request #12, and its tests pass. Should I merge it?"),
             "mac": ("demo-notes", "Steve Pawsniak: Draft the notes", "\(Prompts.noteMarker) The notes are drafted, and it needs the Mac to move them.", Demo.needsMacReport),
@@ -846,6 +852,19 @@ enum Demo {
         ]
         let json = (try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
         return "Ready to roll out once you pick an option.\n\n```\(ChangeRequests.fence)\n\(json)\n```"
+    }
+
+    static var unreadableReport: String {
+        let payload: [String: Any] = [
+            "choose": "How should the release go out?",
+            "options": [
+                ["label": "Tonight", "does": String(repeating: "Ship it during the quiet window and watch the error rate. ", count: 6)],
+                ["label": "Monday", "does": "Hold it until Monday morning."],
+            ],
+            "why": "It changes how checkout retries.",
+        ]
+        let json = (try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        return "The release is planned.\n\n```\(ChangeRequests.fence)\n\(json)\n```"
     }
 
     static var ideasReport: String {
