@@ -19,6 +19,7 @@ struct FiledRequests: Codable, Equatable, Sendable {
 
     private let since: Date
     private var filed: [String: Date] = [:]
+    private var sentBack: [String: Date]?
 
     init(since: Date) {
         self.since = since
@@ -39,5 +40,23 @@ struct FiledRequests: Codable, Equatable, Sendable {
     mutating func file(_ run: EndedRun, at date: Date) {
         filed = filed.filter { $0.value >= date.addingTimeInterval(-2 * Self.reach) }
         filed[run.id] = date
+    }
+
+    mutating func sendsBack(_ run: EndedRun, of threadID: String, unreadable: Bool, at date: Date) -> Bool {
+        var marks = (sentBack ?? [:]).filter { $0.value >= date.addingTimeInterval(-Self.reach) }
+        defer { sentBack = marks.isEmpty ? nil : marks }
+        if let sent = marks[threadID] {
+            if (run.startedAt ?? run.endedAt ?? date) >= sent { marks[threadID] = nil }
+            return false
+        }
+        guard unreadable else { return false }
+        marks[threadID] = date
+        return true
+    }
+
+    mutating func didntSendBack(to threadID: String, at date: Date) {
+        guard sentBack?[threadID] == date else { return }
+        sentBack?[threadID] = nil
+        if sentBack?.isEmpty == true { sentBack = nil }
     }
 }

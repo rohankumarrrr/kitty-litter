@@ -314,6 +314,18 @@ public struct Inbox: Codable, Equatable, Sendable {
         self.requests = requests
     }
 
+    public mutating func sendsBack(_ run: EndedRun, of threadID: String, unreadable: Bool, at date: Date) -> Bool {
+        var requests = filedRequests
+        defer { self.requests = requests }
+        return requests.sendsBack(run, of: threadID, unreadable: unreadable, at: date)
+    }
+
+    public mutating func didntSendBack(to threadID: String, at date: Date) {
+        var requests = filedRequests
+        requests.didntSendBack(to: threadID, at: date)
+        self.requests = requests
+    }
+
     public var sentToServer: SentToServer {
         get { toServer ?? SentToServer() }
         set { toServer = newValue }

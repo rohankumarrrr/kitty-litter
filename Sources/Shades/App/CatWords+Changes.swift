@@ -8,8 +8,16 @@ extension CatWords {
     static let ignoreLeavesItWaiting = "Ignore leaves it waiting in T3."
     static let notReviewed = "I couldn't look into this one, so all there is to go on is the change itself."
 
+    static func changeTitle(_ change: ChangeRequest) -> String {
+        guard !change.file.isEmpty else { return "Unreadable \(unreadable(change.unreadable))" }
+        return "\(change.replace == nil ? "Create" : "Change") \(change.file)"
+    }
+
     static func changeRow(_ change: ChangeRequest) -> String {
-        guard !change.file.isEmpty else { return "Asked for a settings change The Kitty Litter can't read. \(change.problem ?? "")" }
+        guard !change.file.isEmpty else {
+            let noun = unreadable(change.unreadable)
+            return "Wrote \(noun.first.map { "aeiou".contains($0) } == true ? "an" : "a") \(noun) The Kitty Litter can't read. \(change.problem ?? "")"
+        }
         var parts = ["Asks to \(change.replace == nil ? "make" : "change") \(change.file)."]
         if !change.opensScreenBlock.isEmpty {
             parts.insert("This loosens a screen block.", at: 0)
@@ -30,7 +38,9 @@ extension CatWords {
         if !change.widens.isEmpty {
             parts.append("**This widens what agents can do.**\n\n" + change.widens.map { "- \($0)" }.joined(separator: "\n"))
         }
-        if let problem = change.problem {
+        if let problem = change.problem, change.file.isEmpty {
+            parts.append("**The Kitty Litter can't read this \(unreadable(change.unreadable)).** \(literal(problem)) Only \(literal(kitten)) can fix it, and Deny tells it why.")
+        } else if let problem = change.problem {
             parts.append("**This can't be done as asked.** \(literal(problem))")
         } else if !change.isLoosening {
             parts.append("This doesn't widen what agents can do.")
@@ -40,6 +50,18 @@ extension CatWords {
         }
         if let why = change.why { parts.append("\(literal(kitten))'s reason: \(literal(why))") }
         return parts.joined(separator: "\n\n")
+    }
+
+    private static func unreadable(_ kind: ChangeRequests.Kind?) -> String {
+        switch kind ?? .unknown {
+        case .file: "settings change"
+        case .ask: "ask"
+        case .choose: "choice"
+        case .idea: "idea"
+        case .withdraw: "take-back"
+        case .needs: "move to your Mac"
+        case .unknown: "request"
+        }
     }
 
     static func changeReview(_ change: ChangeRequest) -> String? {

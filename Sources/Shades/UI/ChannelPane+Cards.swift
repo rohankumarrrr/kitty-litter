@@ -264,7 +264,7 @@ extension ChannelPane {
     }
 
     private func card(for change: ChangeRequest, of entry: InboxEntry, by kitten: Kitten?, in book: ChannelBook) -> DecisionCardView {
-        let title = change.file.isEmpty ? "Settings change" : "\(change.replace == nil ? "Create" : "Change") \(change.file)"
+        let title = CatWords.changeTitle(change)
         let sub = subtitle(kitten, title: entry.threadTitle, at: entry.at)
         let bodyText = CatWords.changeCard(change, by: kitten?.name ?? "The kitten")
         let review = CatWords.changeReview(change)

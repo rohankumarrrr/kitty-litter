@@ -68,6 +68,10 @@ final class ChoiceRequestTests: XCTestCase {
             }
             XCTAssertFalse(problem.reason.isEmpty)
         }
+        guard case .failure(let tooLong)? = ChangeRequests.all(in: wrapped(encode(["choose": "Pick one", "why": "Needed", "options": [["label": "A", "does": String(repeating: "d", count: 348)], ["label": "B", "does": "Do B"]]]))).first else {
+            return XCTFail("Expected an over-long does to be refused")
+        }
+        XCTAssertEqual(tooLong, ChangeRequests.Problem("An option's `does` is 348 characters, and it takes at most 300.", kind: .choose), "its writer hears the block's kind and how far over it is")
         let oversized = wrapped("{\"choose\":\"\(String(repeating: "x", count: 65_000))\"}")
         guard case .failure = ChangeRequests.all(in: oversized).first else {
             return XCTFail("Expected oversized payload rejection")

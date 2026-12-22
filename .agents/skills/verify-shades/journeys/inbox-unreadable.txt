@@ -1,0 +1,14 @@
+front
+report unreadable
+wait 8
+inbox
+wait 1
+draw .verify/shades/inbox-unreadable/0-sent-back
+report unreadable
+wait 8
+draw .verify/shades/inbox-unreadable/1-card
+card Deny
+wait 2
+draw .verify/shades/inbox-unreadable/2-denied
+front
+windows

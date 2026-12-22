@@ -1319,7 +1319,7 @@ final class ActivityPageView: QuietView {
         let openTitle = book.knows(thread: entry.threadID) ? CatWords.viewThread : CatWords.openInT3
 
         if let change = entry.change {
-            let title = change.file.isEmpty ? "Settings change" : "\(change.replace == nil ? "Create" : "Change") \(change.file)"
+            let title = CatWords.changeTitle(change)
             let detail = CatWords.changeCard(change, by: kitten?.name ?? "The kitten")
             let review = CatWords.changeReview(change)
             let meta = [entry.threadTitle, age].filter { !$0.isEmpty }.joined(separator: " · ")
