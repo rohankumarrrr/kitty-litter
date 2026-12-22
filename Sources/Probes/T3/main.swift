@@ -351,7 +351,7 @@ actor ListSighting {
 func probeQuestion() async throws {
     let backend = makeBackend()
     try await backend.connect()
-    let claude = ModelChoice(provider: "claudeAgent", model: "claude-sonnet-5-5", effort: "low")
+    let claude = ModelChoice(provider: "claudeAgent", model: "claude-sonnet-5-6", effort: "low")
     let turn = AgentPrompt(
         title: "Shades test: question",
         text: "Use your tool for asking the user questions to ask two questions at once: \"Which colour?\" with the options Red and Blue, and \"Which toppings?\" with the options Cheese, Olives and Basil, where they can pick several. Then reply with only the colour and toppings they picked.",

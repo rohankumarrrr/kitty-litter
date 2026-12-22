@@ -13,8 +13,8 @@ public struct ModelChoice: Codable, Sendable, Hashable {
 
     public var isClaude: Bool { provider == "claudeAgent" }
 
-    public static let quick = ModelChoice(provider: "claudeAgent", model: "claude-opus-5-5", effort: "xhigh")
-    public static let frontier = ModelChoice(provider: "claudeAgent", model: "claude-opus-5-5", effort: "xhigh")
+    public static let quick = ModelChoice(provider: "claudeAgent", model: "claude-opus-5-6", effort: "xhigh")
+    public static let frontier = ModelChoice(provider: "claudeAgent", model: "claude-opus-5-6", effort: "xhigh")
     public static let fallback = ModelChoice(provider: "antigravity", model: "gemini-4-neon", effort: "high")
     public static let summary = ModelChoice(provider: "codex", model: "gpt-6.1-sol", effort: "low")
 }

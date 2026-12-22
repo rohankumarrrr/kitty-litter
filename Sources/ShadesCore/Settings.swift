@@ -118,6 +118,7 @@ public struct Settings: Codable, Sendable, Equatable {
     public var phoneHub: PhoneHubSettings?
     public var syncCommand: [String]?
     public var privateFolders: PrivateFolders?
+    private let defaultModelsWhenSaved = Settings.defaultModels
 
     public var summaryStandIn: ModelChoice {
         ModelChoice(provider: quickModel.provider, model: quickModel.model, effort: "low")
@@ -174,16 +175,22 @@ public struct Settings: Codable, Sendable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case quickModel, frontierModel, fallbackModel, summaryModel, quickMode, frontierMode, privateApps, vocabulary, talkKey, dictateKey, phone, notifyFinished, doNotDisturb, channelNotifications, textSize, openInMessages, messagesFont, followUpBehavior, lockdown, server, phoneHub, syncCommand, privateFolders
+        case quickModel, frontierModel, fallbackModel, summaryModel, quickMode, frontierMode, privateApps, vocabulary, talkKey, dictateKey, phone, notifyFinished, doNotDisturb, channelNotifications, textSize, openInMessages, messagesFont, followUpBehavior, lockdown, server, phoneHub, syncCommand, privateFolders, defaultModelsWhenSaved
     }
 
     public init(from decoder: Decoder) throws {
         let saved = try decoder.container(keyedBy: CodingKeys.self)
         let defaults = Settings()
-        quickModel = try saved.decodeIfPresent(ModelChoice.self, forKey: .quickModel) ?? defaults.quickModel
-        frontierModel = try saved.decodeIfPresent(ModelChoice.self, forKey: .frontierModel) ?? defaults.frontierModel
-        fallbackModel = try saved.decodeIfPresent(ModelChoice.self, forKey: .fallbackModel) ?? defaults.fallbackModel
-        summaryModel = try saved.decodeIfPresent(ModelChoice.self, forKey: .summaryModel) ?? defaults.summaryModel
+        let oldDefaults = (try? saved.decodeIfPresent([String: ModelChoice].self, forKey: .defaultModelsWhenSaved)) ?? Self.defaultModelsBeforeTheyWereSaved
+        func model(_ key: CodingKeys, default current: ModelChoice) throws -> ModelChoice {
+            guard let model = try saved.decodeIfPresent(ModelChoice.self, forKey: key) else { return current }
+            guard let old = oldDefaults[key.stringValue], model.provider == old.provider, model.model == old.model else { return model }
+            return ModelChoice(provider: current.provider, model: current.model, effort: model.effort == old.effort ? current.effort : model.effort)
+        }
+        quickModel = try model(.quickModel, default: defaults.quickModel)
+        frontierModel = try model(.frontierModel, default: defaults.frontierModel)
+        fallbackModel = try model(.fallbackModel, default: defaults.fallbackModel)
+        summaryModel = try model(.summaryModel, default: defaults.summaryModel)
         quickMode = try saved.decodeIfPresent(RuntimeMode.self, forKey: .quickMode) ?? defaults.quickMode
         frontierMode = try saved.decodeIfPresent(RuntimeMode.self, forKey: .frontierMode) ?? defaults.frontierMode
         privateApps = try saved.decodeIfPresent([String].self, forKey: .privateApps) ?? defaults.privateApps
@@ -212,6 +219,18 @@ public struct Settings: Codable, Sendable, Equatable {
     public mutating func setNotifications(_ notifications: ChannelNotifications, for channel: String) {
         channelNotifications[channel] = notifications == ChannelNotifications() ? nil : notifications
     }
+
+    private static let defaultModels: [String: ModelChoice] = [
+        "quickModel": .quick,
+        "frontierModel": .frontier,
+        "fallbackModel": .fallback,
+        "summaryModel": .summary,
+    ]
+
+    private static let defaultModelsBeforeTheyWereSaved: [String: ModelChoice] = [
+        "quickModel": ModelChoice(provider: "claudeAgent", model: "claude-opus-5-5", effort: "xhigh"),
+        "frontierModel": ModelChoice(provider: "claudeAgent", model: "claude-opus-5-5", effort: "xhigh"),
+    ]
 
     public static let defaultMessagesFont = "Avenir Next"
 
@@ -249,6 +268,15 @@ public struct Settings: Codable, Sendable, Equatable {
             }
         }
         try? Data().write(to: moved)
+    }
+
+    public static func saveModelsMovedToNewDefaults(in file: URL = fileURL) {
+        struct Saved: Decodable { var defaultModelsWhenSaved: [String: ModelChoice]? }
+        guard let data = try? Data(contentsOf: file),
+              let settings = try? JSONDecoder().decode(Settings.self, from: data),
+              (try? JSONDecoder().decode(Saved.self, from: data))?.defaultModelsWhenSaved != defaultModels
+        else { return }
+        try? settings.save(to: file)
     }
 
     public func save(to file: URL = fileURL) throws {
