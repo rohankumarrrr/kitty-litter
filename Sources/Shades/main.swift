@@ -48,7 +48,10 @@ MainActor.assumeIsolated {
         let inboxFile = Settings.directory.appendingPathComponent("inbox.json")
         let inboxWriter = keepsToItself ? nil : InboxWriter(file: inboxFile)
         let notifications = keepsToItself ? nil : NeedsYouNotifications()
-        if !keepsToItself { Settings.moveKittensToFullAccessOnce() }
+        if !keepsToItself {
+            Settings.moveKittensToFullAccessOnce()
+            Settings.saveModelsMovedToNewDefaults()
+        }
         var settings = Settings.load()
         MessagesInk.picture = YourPicture.load()
         if keepsToItself { settings.phone = false }
