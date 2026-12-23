@@ -253,13 +253,13 @@ extension ChannelPane {
             id: entry.id,
             title: title,
             subtitle: sub.isEmpty ? nil : sub,
-            body: .markdown(entry.text),
-            review: entry.answer,
+            body: .markdown(CatWords.reportText(entry)),
+            review: CatWords.reportAnswer(entry),
             footerNote: entry.repliedAt == nil ? nil : CatWords.inboxSent,
             options: [],
             secondaryActions: secondary
         )
-        wireFold(on: card, title: title, subtitle: sub, bodyText: entry.text, bodyIsCode: false, review: entry.answer)
+        wireFold(on: card, title: title, subtitle: sub, bodyText: CatWords.reportText(entry), bodyIsCode: false, review: CatWords.reportAnswer(entry))
         return card
     }
 

@@ -531,12 +531,12 @@ enum PhoneHubSnapshot {
                 "threadID": entry.threadID,
                 "threadTitle": sanitize(entry.threadTitle),
                 "kind": entry.kind.rawValue,
-                "text": sanitize(entry.text),
+                "text": sanitize(CatWords.reportText(entry)),
                 "at": millis(entry.at),
                 "machine": machine(for: entry.threadID),
             ]
             if let owner = waiting.owners[entry.id] { dict["kittenID"] = owner }
-            if let answer = entry.answer { dict["answer"] = sanitize(answer) }
+            if let answer = CatWords.reportAnswer(entry) { dict["answer"] = sanitize(answer) }
             if let ask = entry.ask {
                 var askDict: [String: Any] = [
                     "ask": sanitize(ask.ask),

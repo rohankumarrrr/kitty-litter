@@ -1297,8 +1297,8 @@ struct PhoneView: Encodable, Equatable {
             }
         case .report(let entry):
             let kitten = book.kitten(of: entry.id)
-            return card("report", id: entry.id, kitten: kitten, title: entry.threadTitle, text: entry.text, at: entry.at, in: book) {
-                $0.answer = entry.answer
+            return card("report", id: entry.id, kitten: kitten, title: entry.threadTitle, text: CatWords.reportText(entry), at: entry.at, in: book) {
+                $0.answer = CatWords.reportAnswer(entry)
                 $0.footer = entry.repliedAt == nil ? nil : CatWords.inboxSent
                 $0.done = entry.kind == .decision
                 $0.open = PhonePlace.reply(to: entry)

@@ -252,10 +252,55 @@ final class InboxTests: XCTestCase {
         inbox.file(SortedReport(shipped: "B."), from: thread(), startedBy: .you, at: start, id: counter())
         inbox.file(SortedReport(note: "One."), from: thread(run: "r2"), startedBy: .you, at: start, id: counter())
         inbox.file(SortedReport(note: "Two."), from: thread(run: "r3"), startedBy: .you, at: start, id: counter())
-        XCTAssertEqual(inbox.entries[0].answer, "One.\n\nTwo.")
+        XCTAssertEqual(inbox.entries[0].answer, "Two.")
+        XCTAssertEqual(inbox.entries[0].earlierAnswers, ["One."])
         inbox.markReplied("row-1", at: start)
         inbox.file(SortedReport(note: "Three."), from: thread(run: "r4"), startedBy: .you, at: start, id: counter())
         XCTAssertEqual(inbox.entries[0].answer, "Three.")
+        XCTAssertNil(inbox.entries[0].earlierAnswers)
+    }
+
+    func testOnlyTheNewestReportOfAThreadEverReadsAsCurrentWhicheverWayItsFiled() {
+        let off = "The weekly photos won't restart by themselves."
+        let on = "The weekly photos restart by themselves on Monday."
+        for inBubbles in [false, true] {
+            for (first, second) in [("shipped", "shipped"), ("shipped", "note"), ("note", "shipped"), ("note", "note")] {
+                for youAsked in [false, true] {
+                    var inbox = Inbox(since: start)
+                    let ids = counter()
+                    func file(_ kind: String, _ words: String, run: String, at: TimeInterval) {
+                        let sorted = kind == "shipped" ? SortedReport(shipped: words) : SortedReport(note: words)
+                        if inBubbles {
+                            _ = inbox.fileSaid(sorted, from: thread(run: run), at: start.addingTimeInterval(at), id: ids)
+                        } else {
+                            inbox.file(sorted, from: thread(run: run), startedBy: .you, at: start.addingTimeInterval(at), id: ids)
+                        }
+                    }
+                    func current() -> [String] {
+                        inbox.entries.filter { $0.isEarlier != true }.map { $0.answer ?? $0.text }
+                    }
+                    let name = "\(first) then \(second), in bubbles \(inBubbles), asked \(youAsked)"
+                    file(first, off, run: "run-1", at: 0)
+                    XCTAssertEqual(current(), [off], name)
+                    XCTAssertFalse(inbox.entries[0].saysSomethingNewerThanItsText, name)
+                    if youAsked { inbox.markReplied("row-1", at: start.addingTimeInterval(1)) }
+                    file(second, on, run: "run-2", at: 2)
+                    XCTAssertEqual(current(), [on], name)
+                    XCTAssertTrue(inbox.entries.first { $0.text == off }?.saysSomethingNewerThanItsText == true, name)
+                    file(second, off, run: "run-3", at: 3)
+                    XCTAssertEqual(current(), [off], "\(name), then back again")
+                }
+            }
+        }
+    }
+
+    func testANewQuestionMakesWhatItsThreadSaidBeforeEarlierAndLeavesOtherThreadsAlone() {
+        var inbox = Inbox(since: start)
+        let ids = counter()
+        inbox.file(SortedReport(shipped: "The photos restart on Monday."), from: thread(), startedBy: .you, at: start, id: ids)
+        inbox.file(SortedReport(shipped: "The shelf is up."), from: thread("other"), startedBy: .you, at: start, id: ids)
+        inbox.flag("The restart failed. Try again?", from: thread(run: "run-2"), startedBy: .you, at: start, id: "asked")
+        XCTAssertEqual(inbox.entries.filter { $0.isEarlier == true }.map(\.text), ["The photos restart on Monday."])
     }
 
     func testAnAnsweredDecisionNeedsYouAgain() {

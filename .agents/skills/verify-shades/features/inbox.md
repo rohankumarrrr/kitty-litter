@@ -5,6 +5,7 @@ A kitten with `inbox: true` keeps its reports in one place instead of a bubble e
 ## Sub-features
 
 - `inbox-arrive` sorts a finished run's report into a row, and the bubble counts it.
+- `inbox-earlier` marks what a thread said before its newest report **Earlier:**, on the same row or an older one.
 - `inbox-open` shows the rows in The Kitty Litter's Activity under Waiting on you, Shipped and Also.
 - `inbox-reply` opens that row's thread beside its channel, and sends your own words there, marking that row and no other.
 - `inbox-done` takes a row away without telling any agent.
@@ -38,6 +39,12 @@ Journey: `journeys/inbox.txt`.
 - **Done.** `channel activity`, `inbox done`, then `wait 1`. `channels.png` in `4-done` shows Activity with the row gone.
 - **Scheduled.** `report scheduled`, `wait 7`, `inbox reply`, then `wait 1`. A schedule starts "Clawde: Morning check" and it files a decision. `channels.png` in `5-scheduled` shows #clawde with the "Morning check" thread in the pane beside it, Clawde's report, "Two packages have updates...", as its parent without the schedule's prompt, and "Replies in Morning check" over the box. Nobody else is in it.
 - **Reply to it.** `send Go ahead`, then `wait 2`. `[demo] forwarded to demo-morning with 0 attachments, to steer: Go ahead` shows only your words went to that thread. `channels.png` in `6-scheduled-sent` shows "Go ahead" under the report in the pane.
+
+Journey: `journeys/inbox-earlier.txt`.
+
+- **Shipped.** `report shipped`, `wait 7`, `inbox`, then `wait 1`. `channels.png` in `0-shipped` shows "The new icon is live and healthy." under Shipped, with nothing before it.
+- **A later note.** `report shipped-note`, then `wait 7`. `1-note` shows "Earlier: The new icon is live and healthy." with "The new icon was too dark, so the old one is back until Monday." under it.
+- **A later shipped line.** `report shipped-again`, then `wait 7`. `2-again` shows "A lighter new icon is live." as a row of its own, and both lines of the older row start "Earlier:".
 
 Journey: `journeys/inbox-asks.txt`.
 

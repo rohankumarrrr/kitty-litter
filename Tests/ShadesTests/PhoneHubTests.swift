@@ -291,6 +291,7 @@ final class PhoneHubTests: XCTestCase {
         var repliedDecision = InboxEntry(id: "rep-replied", kind: .decision, text: "Already answered?", threadID: "steve-1", threadTitle: "Check", at: noon)
         repliedDecision.repliedAt = noon
         let activeDecision = InboxEntry(id: "rep-active", kind: .decision, text: "Still waiting?", threadID: "steve-1", threadTitle: "Check", at: noon)
+        let answeredReport = InboxEntry(id: "rep-answered", kind: .shipped, text: "The photos won't restart.", threadID: "steve-1", threadTitle: "Check", at: noon, answer: "The photos restart on Monday.")
         let unlistedReport = InboxEntry(id: "rep-unlisted", kind: .decision, text: "SECRET UNLISTED REPORT", threadID: "pruned-private-thread", threadTitle: "Secret", at: noon)
         let reviewApproval = ApprovalRequest(id: "ap-review", threadID: "review-1", threadTitle: "Shades review: Check", kind: .command, summary: "SECRET ROUTER CMD", createdAt: noon)
         let publicApproval = ApprovalRequest(id: "ap-public", threadID: "steve-1", threadTitle: "Check", kind: .command, summary: "Run tests", createdAt: noon)
@@ -304,7 +305,7 @@ final class PhoneHubTests: XCTestCase {
             cantReachT3: false,
             waiting: Waiting(
                 approvals: [reviewApproval, publicApproval],
-                reports: [repliedDecision, activeDecision, unlistedReport]
+                reports: [repliedDecision, activeDecision, answeredReport, unlistedReport]
             )
         )
         let config = PhoneHubSnapshot.Config(
@@ -332,7 +333,9 @@ final class PhoneHubTests: XCTestCase {
         let reports = try XCTUnwrap(waiting["reports"] as? [[String: Any]])
         let approvals = try XCTUnwrap(waiting["approvals"] as? [[String: Any]])
 
-        XCTAssertEqual(reports.compactMap { $0["id"] as? String }, ["rep-active"])
+        XCTAssertEqual(reports.compactMap { $0["id"] as? String }, ["rep-active", "rep-answered"])
+        XCTAssertEqual(reports.last?["text"] as? String, "Earlier: The photos won't restart.")
+        XCTAssertEqual(reports.last?["answer"] as? String, "The photos restart on Monday.")
         XCTAssertEqual(approvals.compactMap { $0["id"] as? String }, ["ap-public"])
     }
 
