@@ -321,6 +321,18 @@ enum CatWords {
         "\(kitten.name) isn't set up yet. Once it's ready for work, take planned: true out of its kitten.json."
     }
     static func couldntRead(_ count: Int) -> String { "Couldn't read \(count) \(count == 1 ? "thread" : "threads"). I'll try again." }
+    static func reportText(_ entry: InboxEntry) -> String {
+        entry.saysSomethingNewerThanItsText ? earlier(entry.text) : entry.text
+    }
+
+    static func reportAnswer(_ entry: InboxEntry) -> String? {
+        entry.answer.map { answer in
+            ([entry.isEarlier == true ? earlier(answer) : answer] + (entry.earlierAnswers ?? []).map(earlier)).joined(separator: "\n\n")
+        }
+    }
+
+    private static func earlier(_ words: String) -> String { "Earlier: \(words)" }
+
     static func earlierNotes(_ count: Int) -> String { "\(count) earlier \(count == 1 ? "note" : "notes")" }
     static let seeEarlierNotes = "Open in T3 to see them"
     static func issues(_ count: Int) -> String { "\(count) in progress" }

@@ -13,6 +13,8 @@ public struct InboxEntry: Codable, Equatable, Sendable, Identifiable {
     public var at: Date
     public var repliedAt: Date?
     public var answer: String?
+    public var earlierAnswers: [String]?
+    public var isEarlier: Bool?
     public var questionID: String?
     public var change: ChangeRequest?
     public var ask: AskRequest?
@@ -59,6 +61,8 @@ public struct InboxEntry: Codable, Equatable, Sendable, Identifiable {
     }
 
     public var needsYou: Bool { kind == .decision && repliedAt == nil }
+
+    public var saysSomethingNewerThanItsText: Bool { kind != .decision && (answer != nil || isEarlier == true) }
 
     public var isStanding: Bool { change != nil || ask?.readFromWords == false || choice != nil }
 
@@ -376,8 +380,9 @@ public struct Inbox: Codable, Equatable, Sendable {
         }
         guard sorted.decision != nil || sorted.shipped != nil else {
             guard let note = sorted.note else { return false }
+            newerWordsCame(from: thread.id)
             if let row = rowYouAskedOn(from: thread.id) {
-                entries[row].answer = note
+                answer(row, with: note, youAsked: true)
                 entries[row].repliedAt = nil
                 entries[row].raisedAt = Self.raised(thread, filedAt: at)
                 log(since: before, at: at, leaving: .reportDidntAsk, entering: (startedBy, thread.turnEnded, .answerToYou))
@@ -385,7 +390,7 @@ public struct Inbox: Codable, Equatable, Sendable {
             }
             if !sorted.isOpening { entries.removeAll { $0.threadID == thread.id && $0.followsItsThread } }
             if let row = entries.lastIndex(where: { $0.threadID == thread.id && $0.kind != .decision && !$0.isStanding && $0.ask == nil }) {
-                entries[row].answer = [entries[row].answer, note].compactMap { $0 }.joined(separator: "\n\n")
+                answer(row, with: note, youAsked: false)
             } else {
                 add(.note, note)
             }
@@ -393,6 +398,7 @@ public struct Inbox: Codable, Equatable, Sendable {
             return false
         }
 
+        newerWordsCame(from: thread.id)
         let asking = sorted.decision.map { [$0, sorted.note].compactMap { $0 }.joined(separator: " ") }
         if let asking, let open = entries.firstIndex(where: { $0.threadID == thread.id && $0.followsItsThread && $0.needsYou }) {
             update(open, to: asking, from: thread, at: at)
@@ -412,12 +418,14 @@ public struct Inbox: Codable, Equatable, Sendable {
 
     public mutating func fileSaid(_ sorted: SortedReport, from thread: AgentThread, at: Date, id: () -> String) -> Bool {
         func bumped(_ text: String) -> Bool {
-            guard let row = entries.lastIndex(where: { $0.threadID == thread.id && ($0.text == text || $0.answer?.contains(text) == true) }) else { return false }
+            guard let row = entries.lastIndex(where: { $0.threadID == thread.id && ($0.answer ?? $0.text) == text }) else { return false }
             entries[row].at = at
+            entries[row].isEarlier = nil
             return true
         }
         let askedOn = sorted.decision == nil ? rowYouAskedOn(from: thread.id) : nil
         if let shipped = sorted.shipped {
+            newerWordsCame(from: thread.id)
             let text = [shipped, sorted.decision == nil ? sorted.note : nil].compactMap { $0 }.joined(separator: " ")
             if let askedOn {
                 if entries[askedOn].followsItsThread { entries.remove(at: askedOn) } else { entries[askedOn].repliedAt = nil }
@@ -428,17 +436,18 @@ public struct Inbox: Codable, Equatable, Sendable {
             return true
         }
         guard sorted.decision == nil, let note = sorted.note else { return false }
+        newerWordsCame(from: thread.id)
         if let row = askedOn {
             if entries[row].followsItsThread {
                 entries[row].kind = .note
                 entries[row].saidInBubble = true
             }
-            entries[row].answer = note
+            answer(row, with: note, youAsked: true)
             entries[row].repliedAt = nil
         } else if bumped(note) {
             return true
         } else if let row = entries.lastIndex(where: { $0.threadID == thread.id && $0.kind != .decision && !$0.isStanding && $0.ask == nil }) {
-            entries[row].answer = [entries[row].answer, note].compactMap { $0 }.joined(separator: "\n\n")
+            answer(row, with: note, youAsked: false)
         } else {
             entries.append(InboxEntry(id: id(), kind: .note, text: note, threadID: thread.id, threadTitle: thread.title, at: at, saidInBubble: true))
         }
@@ -447,6 +456,7 @@ public struct Inbox: Codable, Equatable, Sendable {
 
     @discardableResult
     public mutating func flag(_ decision: String, from thread: AgentThread, startedBy: WaitingVisit.Starter, at: Date, id: String) -> String {
+        newerWordsCame(from: thread.id)
         if let open = entries.firstIndex(where: { $0.threadID == thread.id && $0.followsItsThread && $0.needsYou }) {
             update(open, to: decision, from: thread, at: at)
             return entries[open].id
@@ -459,6 +469,19 @@ public struct Inbox: Codable, Equatable, Sendable {
         ))
         log(since: before, at: at, leaving: .superseded, entering: (startedBy, thread.turnEnded, .sorter))
         return id
+    }
+
+    private mutating func newerWordsCame(from threadID: String) {
+        for index in entries.indices where entries[index].threadID == threadID && entries[index].kind != .decision {
+            entries[index].isEarlier = true
+        }
+    }
+
+    private mutating func answer(_ index: Int, with note: String, youAsked: Bool) {
+        let before = youAsked ? [] : [entries[index].answer].compactMap { $0 } + (entries[index].earlierAnswers ?? [])
+        entries[index].earlierAnswers = before.isEmpty ? nil : before
+        entries[index].answer = note
+        entries[index].isEarlier = nil
     }
 
     private mutating func update(_ index: Int, to text: String, from thread: AgentThread, at date: Date) {

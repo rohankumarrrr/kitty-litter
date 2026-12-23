@@ -368,6 +368,32 @@ extension PressChromeTests {
         subviews(of: pane.list).compactMap { $0 as? ChannelRowView }
     }
 
+    func testWhatAThreadSaidBeforeItsNewestReportReadsAsEarlierOnTheMacAndThePhone() throws {
+        var answered = InboxEntry(id: "old", kind: .shipped, text: "The photos won't restart.", threadID: "s1", threadTitle: "Photos", at: at)
+        answered.answer = "The photos restart on Monday."
+        answered.earlierAnswers = ["The photos might restart."]
+        var passedBy = InboxEntry(id: "older", kind: .shipped, text: "The shelf is down.", threadID: "s1", threadTitle: "Shelf", at: at, answer: "The shelf stays down.")
+        passedBy.isEarlier = true
+        let asked = InboxEntry(id: "asked", kind: .decision, text: "Pick a shelf?", threadID: "s1", threadTitle: "Shelf", at: at, answer: "The left one is free.")
+        let built = book(waiting: Waiting(reports: [answered, passedBy, asked]))
+        let expected = [
+            "old": ("Earlier: The photos won't restart.", "The photos restart on Monday.\n\nEarlier: The photos might restart."),
+            "older": ("Earlier: The shelf is down.", "Earlier: The shelf stays down."),
+            "asked": ("Pick a shelf?", "The left one is free."),
+        ]
+
+        let activity = ActivityPageView(frame: NSRect(x: 0, y: 0, width: 900, height: 900))
+        activity.show(built)
+        activity.layoutSubtreeIfNeeded()
+        let phone = PhoneView(PhonePlace("activity", in: built), in: built, now: at).rows
+        for (id, words) in expected {
+            let row = try XCTUnwrap(activity.allBoardRows.first { $0.detail == words.0 }, "Activity, \(id)")
+            XCTAssertEqual(row.review, words.1, "Activity, \(id)")
+            let card = try XCTUnwrap(phone.first { $0.id == id })
+            XCTAssertEqual([card.text, card.answer], [words.0, words.1], "the phone, \(id)")
+        }
+    }
+
     private func boardRow(_ text: String, in view: ChannelsView, file: StaticString = #filePath, line: UInt = #line) throws -> ActivityBoardRow {
         let row = try XCTUnwrap(
             view.activityPage.allBoardRows.first { $0.accessibilityLabel()?.contains(text) == true },

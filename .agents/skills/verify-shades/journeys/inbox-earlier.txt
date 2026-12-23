@@ -1,0 +1,14 @@
+front
+report shipped
+wait 7
+inbox
+wait 1
+draw .verify/shades/inbox-earlier/0-shipped
+report shipped-note
+wait 7
+draw .verify/shades/inbox-earlier/1-note
+report shipped-again
+wait 7
+draw .verify/shades/inbox-earlier/2-again
+front
+windows

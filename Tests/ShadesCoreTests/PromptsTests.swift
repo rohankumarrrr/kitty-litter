@@ -224,7 +224,7 @@ final class PromptsTests: XCTestCase {
 
     func testTheSorterHearsWhatT3SaysAboutTheThread() {
         let idle = Prompts.sortReport("Done.", of: Self.thread(), wakes: .nothing)
-        XCTAssertTrue(idle.contains("from T3, not from the report: Its turn is over, and nothing wakes it until someone writes to it."))
+        XCTAssertTrue(idle.contains("from T3, not from the report: Its turn is over, so it isn't still working, and no schedule wakes this one thread."))
 
         let watching = ThreadPullRequest(number: 12, state: "open", checks: "pending", review: "review-required", watched: true)
         let held = Prompts.sortReport("Done.", of: Self.thread(turnEnded: true, pullRequest: watching), wakes: .nothing)
@@ -255,6 +255,17 @@ final class PromptsTests: XCTestCase {
         let watching = ThreadPullRequest(number: 12, state: "open", watched: true)
         let held = Prompts.sortReport("Done.", of: Self.thread(turnEnded: true, pullRequest: watching), wakes: .nothing)
         XCTAssertFalse(held.contains("nothing wakes it"), "a thread that's still watching something has more to wake it than a schedule")
+    }
+
+    func testWhatT3SaysAboutTheThreadNeverOverrulesItsReport() throws {
+        for wakes in [ThreadWake.nothing, .unknown, .schedule(nil), .schedule(Date())] {
+            let prompt = Prompts.sortReport("The photos restart by themselves on Monday.", of: Self.thread(), wakes: wakes)
+            let ours = String(prompt[..<(try XCTUnwrap(prompt.range(of: "<report>")).lowerBound)])
+            XCTAssertTrue(ours.contains("It can't see what the thread scheduled or started anywhere else, so it's never a reason to doubt the report."), "\(wakes)")
+            XCTAssertTrue(ours.contains("When the report says something happens by itself, say so and never the opposite."), "\(wakes)")
+            XCTAssertTrue(ours.contains("the later one replaces the earlier"), "\(wakes)")
+            XCTAssertFalse(ours.contains("until someone writes"), "\(wakes)")
+        }
     }
 
     func testALaunchedThreadsReportGoesToItsLauncherAsTheAppsNote() {

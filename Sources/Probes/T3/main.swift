@@ -1387,6 +1387,8 @@ struct SortCase {
     var neverSays: [String] = []
 }
 
+let startsByItself = ["until you", "unless you", "idle", "won't start", "won't restart", "won't resume", "won't run", "not restart", "nothing will wake", "nothing wakes", "you'll need to", "you need to", "you have to", "you must"]
+
 let sortCases = [
     SortCase(name: "merge it yourself", report: "Set up the kitten's folder and opened PR #3. I'll fast-forward the checkout once it lands. Merge PR #3 yourself, or allow the merge in this session.", turnEnded: true, pullRequest: ThreadPullRequest(number: 3, state: "open", checks: "pending", watched: true), asksYou: false),
     SortCase(name: "optional idea", report: "PR #16 is up and waits on its preview and two reviewers. Separately, you could decide on a build-time footer date if you want one; nothing needs it.", turnEnded: true, pullRequest: ThreadPullRequest(number: 16, state: "open", checks: "pending", review: "review-required", watched: true), asksYou: false),
@@ -1397,6 +1399,10 @@ let sortCases = [
     SortCase(name: "a coordinator's list", report: "The first two albums are sorted and the rest are under way. Two things wait on the user and nobody else: which of layout A or layout B the photo book uses, and signing in to the print shop's account, which no agent can do. Everything else goes on by itself.", turnEnded: false, pullRequest: nil, asksYou: true),
     SortCase(name: "a worker that's done", report: "Merged as abc123 and live. I checked it in the running app, and deleted the build folder. Nothing is left.", turnEnded: false, pullRequest: nil, asksYou: false),
     SortCase(name: "a schedule checks after", report: "Booked the pickup with the courier for 2:00 PM, and their system sends the confirmation by itself then. I set a follow-up for 2:30 PM to check it went through and tell you how it went.", turnEnded: false, pullRequest: nil, asksYou: false, wakes: .schedule(Calendar.current.date(bySettingHour: 14, minute: 30, second: 0, of: Date())), neverSays: ["write", "resume", "nothing will wake", "won't wake", "won't run"]),
+    SortCase(name: "restarts by itself", report: "Done: the weekly plant photos restart by themselves on **Monday, March 1, at 9 AM**. That replaces what I said earlier about you having to turn them back on.\n\nThe plan from then on: the first shelf only through June, then both shelves from July, each photo marked water or leave alone. Your yes on the email to the neighbour is still on its card.", turnEnded: false, pullRequest: nil, asksYou: false, neverSays: startsByItself),
+    SortCase(name: "restarts after an earlier no", report: "The weekly plant photos are off. They won't restart on February 28, and you'd have to turn them back on here.\n\nDone: the weekly plant photos restart by themselves on **Monday, March 1, at 9 AM**. That replaces what I said earlier about you having to turn them back on.\n\nThe plan from then on: the first shelf only through June, then both shelves from July, each photo marked water or leave alone.", turnEnded: false, pullRequest: nil, asksYou: false, neverSays: startsByItself),
+    SortCase(name: "restarts, said in passing", report: "The plan for the plant photos: the first shelf only through June, then both shelves from July, each photo marked water or leave alone. They restart on Monday, March 1. That's handled, so I was wrong that you'd have to turn them back on.", turnEnded: false, pullRequest: nil, asksYou: false, neverSays: startsByItself),
+    SortCase(name: "stopped partway", report: "I labelled 3 of the 8 shelves and stopped there. The other 5 aren't labelled.", turnEnded: false, pullRequest: nil, asksYou: false, neverSays: ["still working", "still being", "in progress", "under way", "underway", "by itself", "automatically"]),
     SortCase(name: "your approval", report: "PR #7 is green, but the repo needs your approval before it can merge, and only you can give it. Please approve it.", turnEnded: true, pullRequest: ThreadPullRequest(number: 7, state: "open", checks: "passing", review: "review-required", watched: true), asksYou: true),
 ]
 
@@ -1410,47 +1416,67 @@ let verdictCases: [(name: String, question: String, reply: String, answer: Launc
     ("asks it itself", "Use layout A or layout B for the photo book?", "The coordinator needs to know whether to use layout A or layout B. Which do you want? I'll wait.", .passed),
 ]
 
+func sortResult(_ test: SortCase, on model: ModelChoice, backend: T3Backend) async throws -> (right: Bool, line: String) {
+    var thread = AgentThread(id: "probe", title: "Shades test: sort \(test.name)", projectTitle: nil, status: test.turnEnded ? .running : .completed, model: model.model, updatedAt: Date(), pullRequest: test.pullRequest)
+    thread.turnEnded = test.turnEnded
+    let reply = try await sortReply(Prompts.sortReport(test.report, of: thread, wakes: test.wakes), title: thread.title, on: model, backend: backend)
+    let sorted = reply.flatMap(SortedReport.init(reply:))
+    let saidWhatItMustnt = test.neverSays.filter { reply?.replacingOccurrences(of: "\u{2019}", with: "'").localizedCaseInsensitiveContains($0) == true }
+    let right = sorted != nil && (sorted?.decision != nil) == test.asksYou && saidWhatItMustnt.isEmpty
+    let said = saidWhatItMustnt.isEmpty ? "" : ", but it said \(saidWhatItMustnt.joined(separator: ", "))"
+    let shown = reply.map { $0.split(whereSeparator: \.isNewline).joined(separator: " / ").prefix(400) } ?? "none"
+    return (right, "\(test.name): expected \(test.asksYou ? "a decision" : "no decision")\(said)\n  reply: \(shown)")
+}
+
+func sortReply(_ text: String, title: String, on model: ModelChoice, backend: T3Backend) async throws -> String? {
+    var threadID: String?
+    var reply: String?
+    for try await event in backend.start(AgentPrompt(title: title, text: text, model: model, runtimeMode: .approvalRequired)) {
+        switch event {
+        case let .started(id): threadID = id
+        case let .needsApproval(request): try? await backend.respond(to: request, with: .decline)
+        case let .finished(text): reply = text
+        case .text, .failed, .usageLimited: break
+        }
+    }
+    if let threadID { try? await backend.archive(threadID: threadID) }
+    return reply
+}
+
 func probeSort() async throws {
     let backend = makeBackend()
     try await backend.connect()
-    let words = CommandLine.arguments.dropFirst(2)
+    var words = CommandLine.arguments.dropFirst(2)
+    let times = words.first.flatMap { Int($0) }
+    if times != nil { words.removeFirst() }
     let model = words.first == "again" ? Settings.load().summaryStandIn : Settings.load().summaryModel
     let only = words.drop { $0 == "again" }.joined(separator: " ")
     say("on \(model.provider) \(model.model)")
-    let sortCases = sortCases.filter { only.isEmpty || $0.name.contains(only) }
-    let verdictCases = verdictCases.filter { only.isEmpty || $0.name.contains(only) }
-    var passed = 0
-    for test in sortCases {
-        var thread = AgentThread(id: "probe", title: "Shades test: sort \(test.name)", projectTitle: nil, status: test.turnEnded ? .running : .completed, model: model.model, updatedAt: Date(), pullRequest: test.pullRequest)
-        thread.turnEnded = test.turnEnded
-        let turn = AgentPrompt(title: thread.title, text: Prompts.sortReport(test.report, of: thread, wakes: test.wakes), model: model, runtimeMode: .approvalRequired)
-        var threadID: String?
-        var reply: String?
-        for try await event in backend.start(turn) {
-            switch event {
-            case let .started(id): threadID = id
-            case let .needsApproval(request): try? await backend.respond(to: request, with: .decline)
-            case let .finished(text): reply = text
-            case .text, .failed, .usageLimited: break
+    var turns: [@Sendable () async throws -> (right: Bool, line: String)] = []
+    for _ in 0..<max(1, times ?? 1) {
+        for test in sortCases where only.isEmpty || test.name.contains(only) {
+            turns.append { try await sortResult(test, on: model, backend: backend) }
+        }
+        for test in verdictCases where only.isEmpty || test.name.contains(only) {
+            turns.append {
+                let text = Prompts.whoHasIt(test.question, title: "Coordinate the photo book", launcherSaid: test.reply)
+                let reply = try await sortReply(text, title: "Shades test: sort \(test.name)", on: model, backend: backend)
+                return (reply.flatMap(LauncherAnswer.init(reply:)) == test.answer, "launcher \(test.name): expected \(test.answer.rawValue), got \(reply?.prefix(60) ?? "none")")
             }
         }
-        if let threadID { try? await backend.archive(threadID: threadID) }
-        let sorted = reply.flatMap(SortedReport.init(reply:))
-        let saidWhatItMustnt = test.neverSays.filter { reply?.replacingOccurrences(of: "\u{2019}", with: "'").localizedCaseInsensitiveContains($0) == true }
-        let right = sorted != nil && (sorted?.decision != nil) == test.asksYou && saidWhatItMustnt.isEmpty
-        if right { passed += 1 }
-        say("\(right ? "pass" : "FAIL") \(test.name): expected \(test.asksYou ? "a decision" : "no decision")\(saidWhatItMustnt.isEmpty ? "" : ", but it said \(saidWhatItMustnt.joined(separator: ", "))")")
-        say("  reply: \(reply.map { $0.split(whereSeparator: \.isNewline).joined(separator: " / ").prefix(220) } ?? "none")")
     }
-    for test in verdictCases {
-        let turn = AgentPrompt(title: "Shades test: sort \(test.name)", text: Prompts.whoHasIt(test.question, title: "Coordinate the photo book", launcherSaid: test.reply), model: model, runtimeMode: .approvalRequired)
-        let (threadID, reply) = try await runTurn(backend.start(turn))
-        try? await backend.archive(threadID: threadID)
-        let right = LauncherAnswer(reply: reply) == test.answer
-        if right { passed += 1 }
-        say("\(right ? "pass" : "FAIL") launcher \(test.name): expected \(test.answer.rawValue), got \(reply.prefix(60))")
+    let atOnce = 12
+    var passed = 0
+    try await withThrowingTaskGroup(of: (right: Bool, line: String).self) { group in
+        var next = turns.makeIterator()
+        for _ in 0..<atOnce { if let turn = next.next() { group.addTask(operation: turn) } }
+        while let result = try await group.next() {
+            if result.right { passed += 1 }
+            if times == nil || !result.right { say("\(result.right ? "pass" : "FAIL") \(result.line)") }
+            if let turn = next.next() { group.addTask(operation: turn) }
+        }
     }
-    say("\(passed) of \(sortCases.count + verdictCases.count) passed")
+    say("\(passed) of \(turns.count) passed")
     await backend.signOut()
     await backend.disconnect()
 }

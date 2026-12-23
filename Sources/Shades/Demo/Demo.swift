@@ -446,6 +446,8 @@ final class DemoBackend: AgentBackend, @unchecked Sendable {
         let replies = [
             "decision": ("demo-login", "Clawde: Fix login", "\(Prompts.decisionMarker) Ship the login fix? Tests pass, and it only touches the sign-in page."),
             "shipped": ("demo-icon", "Clawde: New icon", "\(Prompts.shippedMarker) The new icon is live and healthy."),
+            "shipped-note": ("demo-icon", "Clawde: New icon", "\(Prompts.noteMarker) The new icon was too dark, so the old one is back until Monday."),
+            "shipped-again": ("demo-icon", "Clawde: New icon", "\(Prompts.shippedMarker) A lighter new icon is live."),
             "note": ("demo-login", "Clawde: Fix login", "\(Prompts.noteMarker) The risk is low, since nothing else uses that page."),
             "long": ("demo-login", "Clawde: Fix login", "\(Prompts.decisionMarker) \(String(repeating: "Should the sign-in page keep its old layout for now? ", count: 12))"),
             "scheduled": ("demo-morning", "Clawde: Morning check", "\(Prompts.decisionMarker) Merge the package updates? The tests pass with both."),

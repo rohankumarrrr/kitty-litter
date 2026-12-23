@@ -401,6 +401,7 @@ public enum Prompts {
         Sort it into the lines below, and leave out any line with nothing in it.
 
         What The Kitty Litter knows about the thread from T3, not from the report: \(threadFacts(thread, wakes: wakes))
+        That's only about this one thread. It can't see what the thread scheduled or started anywhere else, so it's never a reason to doubt the report. When the report says something happens by itself, say so and never the opposite. When the report says two different things, the later one replaces the earlier.
 
         \(shippedMarker) What's now done and live, in one short sentence. Work waiting on a review, a merge or their say-so hasn't shipped.
         \(decisionMarker) Only what waits on them and nobody else, and the least they need for it, in at most 3 short sentences, with the options if given: a choice only they can make, something only they can do, such as signing in, or their yes before the agent acts. Nothing that waits on CI, on a review by anyone else, on another agent or thread, on a merge or install the agent does itself, or on a conflict it will sort out, and nothing an agent could do instead, such as running a command, merging, fast-forwarding a checkout or raising a settings request. A pull request counts only when the report says it waits on their own approval and nothing else, so never while its checks are still running. A request it made that they see as its own card isn't one, since that card already asks them. An idea or offer nothing waits on is a NOTE.
@@ -443,7 +444,7 @@ public enum Prompts {
         }
         if !thread.turnEnded {
             switch wakes {
-            case .nothing: facts.append("Its turn is over, and nothing wakes it until someone writes to it.")
+            case .nothing: facts.append("Its turn is over, so it isn't still working, and no schedule wakes this one thread.")
             case .unknown: facts.append("Its turn is over.")
             case .schedule(let next?):
                 let when = next.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute().timeZone())
