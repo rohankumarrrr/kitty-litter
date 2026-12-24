@@ -46,6 +46,10 @@ Authenticated WebSocket endpoint (`Authorization: Bearer <bridge-token>`, single
 | Hub → Mac | `reconcile` | Deliver queued actions taken while the Mac slept (read marks, Shades routes, cleared items, push subscriptions) |
 | Both | `ping` / `pong` | Keepalive heartbeat (10 s interval, 25 s timeout) |
 
+Any bytes from the Mac keep the heartbeat happy on the hub's side, not only whole messages, so a big snapshot can take as long as a slow link needs. A Mac that goes silent for more than 25 seconds is still let go, partway through a frame or not.
+
+The hub holds the chunks of a frame as they arrive and joins them once, when the whole frame is there, so reading a snapshot costs what its size does however many chunks it came in. Small chunks are packed together as they come. A frame over 80 MiB is refused as soon as its header says so.
+
 ## Running on Linux with systemd and Tailscale Serve
 
 Requirements: Node.js 22+ and headless T3 Code running locally (default `http://127.0.0.1:3773`).
