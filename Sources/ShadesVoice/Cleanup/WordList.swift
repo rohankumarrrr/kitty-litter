@@ -4,6 +4,7 @@ struct SpokenWord: Equatable {
     var leading: String
     var text: String
     var trailing: String
+    var lineBreak = ""
 
     var key: String {
         text.lowercased().replacingOccurrences(of: "’", with: "'")
@@ -31,7 +32,10 @@ enum WordList {
         .subtracting(CharacterSet(charactersIn: "$%@#&'’_"))
 
     static func parse(_ text: String) -> [SpokenWord] {
-        text.split(whereSeparator: \.isWhitespace).map { piece in
+        var end = text.startIndex
+        return text.split(whereSeparator: \.isWhitespace).map { piece in
+            let gap = text[end..<piece.startIndex]
+            end = piece.endIndex
             var scalars = Substring(piece).unicodeScalars
             var leading = String.UnicodeScalarView()
             while let first = scalars.first, edgePunctuation.contains(first) {
@@ -46,13 +50,22 @@ enum WordList {
             return SpokenWord(
                 leading: String(leading),
                 text: String(scalars),
-                trailing: String(String.UnicodeScalarView(trailing))
+                trailing: String(String.UnicodeScalarView(trailing)),
+                lineBreak: lineBreak(in: gap)
             )
         }
     }
 
+    private static func lineBreak(in gap: Substring) -> String {
+        String(repeating: "\n", count: min(gap.filter(\.isNewline).count, 2))
+    }
+
     static func render(_ words: [SpokenWord]) -> String {
-        words.map(\.rendered).filter { !$0.isEmpty }.joined(separator: " ")
+        words.reduce(into: "") { text, word in
+            guard !word.rendered.isEmpty else { return }
+            if !text.isEmpty { text += word.lineBreak.isEmpty ? " " : word.lineBreak }
+            text += word.rendered
+        }
     }
 
     private static let numberWords: Set<String> = [

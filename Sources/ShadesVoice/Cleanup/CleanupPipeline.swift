@@ -35,7 +35,7 @@ public final class CleanupPipeline {
         let corrected = rules.correct(raw)
 
         var rejection: String?
-        if let model, !corrected.isEmpty, let cleaned = await model.clean(corrected) {
+        if let model, !corrected.isEmpty, let cleaned = await clean(corrected, with: model) {
             let verdict = CleanupGuard.check(raw: raw, cleaned: cleaned)
             if verdict.isAccepted {
                 return finish(rules.format(cleaned), source: .model)
@@ -47,6 +47,21 @@ public final class CleanupPipeline {
             return finish(rules.format(corrected), source: .rules, rejection: rejection)
         }
         return finish(raw, source: .raw, rejection: rejection)
+    }
+
+    private func clean(_ corrected: String, with model: TextCleaning) async -> String? {
+        let lines = SpokenFormatting.lines(in: corrected)
+        guard lines.count > 1 else { return await model.clean(corrected) }
+        var text = ""
+        for (index, line) in lines.enumerated() {
+            guard let cleaned = await model.clean(WordList.render(line)) else { return nil }
+            var words = WordList.parse(cleaned)
+            if index + 1 < lines.count, let last = words.indices.last, !words[last].trailing.contains(where: { "?!".contains($0) }) {
+                words[last].trailing = line[line.count - 1].trailing
+            }
+            text += line[0].lineBreak + WordList.render(words)
+        }
+        return text
     }
 
     private func finish(_ text: String, source: Source, rejection: String? = nil) -> Outcome {

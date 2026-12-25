@@ -75,7 +75,7 @@ The model's window is a fixed 15 seconds, so re-reading a growing clip costs abo
 - **raw** is Parakeet's text, unchanged. It already has punctuation and capitals, but all the fillers and corrections too.
 - **rules** is the deterministic pass. It's perfect on what it was written for and misses plenty of what it wasn't, which is the gap between the two tables. "Scratch that" and "strike that" drop what you said just before, and only when you say them on their own, with a pause on both sides or at the end. "Delete that" and "forget that" are always kept as words, since people say them to mean something else.
 - **S1-mini** is a 0.6B Qwen3 fine-tune trained only to turn transcripts into clean text. It isn't a chat model, and it answered none of the questions and requests in either corpus.
-- **rules + S1-mini** is what ships. The rules remove what's certain, and the model handles punctuation, numbers and the corrections rules can't line up. The lines and lists you say, such as "new line" or "bullet point", are laid out once, after the model, so it works on plain sentences and nothing flattens them again.
+- **rules + S1-mini** is what ships. The rules remove what's certain, and the model handles punctuation, numbers and the corrections rules can't line up. The model never hears "new line" or "new paragraph". Each line you say is cleaned on its own and the breaks go back in after, so they can't come out as words however the model punctuates. Lists, such as "bullet point", are laid out once, after the model, so nothing flattens them again.
 - **lowercased input** got fewer words wrong on the held-out set but more on the main corpus, got fewer sentences exactly right on both, and tripped the guard on 3.3% of held-out clips.
 - **Qwen3 1.7B with a careful prompt** was far worse on every measure and over twice the download. Its time is inflated, because the probe re-reads its long prompt on every call. An earlier run with the prompt cached took 70 / 143 ms on the main corpus. **Bark Clean** without S1-mini was worse too. Apple's Foundation Models won't compile with this SDK, so they aren't used at all.
 
@@ -362,8 +362,8 @@ swift build -c release --product probe-voice
 .build/release/probe-voice bench              # everything through the real engine, about 25 minutes
 .build/release/probe-voice bench --quick      # two voices, about 8 minutes
 .build/release/probe-voice asr ultra v3 v2
-.build/release/probe-voice cleanup raw rules s1 s1-lower s1-pre
-.build/release/probe-voice cleanup raw rules s1 s1-lower s1-pre --held-out
+.build/release/probe-voice cleanup raw rules s1 s1-lower ships
+.build/release/probe-voice cleanup raw rules s1 s1-lower ships --held-out
 .build/release/probe-voice vocabulary
 .build/release/probe-voice vocabulary --changes --distractors
 .build/release/probe-voice clipping

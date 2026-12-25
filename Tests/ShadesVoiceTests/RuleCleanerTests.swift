@@ -178,3 +178,22 @@ final class SpokenFormattingTests: XCTestCase {
         XCTAssertEqual(SpokenFormatting.apply(to: text), text)
     }
 }
+
+    func testALineBreakAndAListInOneDictationBothStay() {
+        XCTAssertEqual(
+            SpokenFormatting.apply(
+                to: "Hi team, new line, here are the steps. Number one, fix the bug. Number two, update the docs. New line. Thanks."
+            ),
+            "Hi team,\nHere are the steps:\n1. Fix the bug\n2. Update the docs\nThanks."
+        )
+        XCTAssertEqual(
+            SpokenFormatting.apply(
+                to: "Hi team. New paragraph. Bullet point, fix the bug. Bullet point, update the docs. New paragraph. Thanks, Sam."
+            ),
+            "Hi team:\n\n- Fix the bug\n- Update the docs\n\nThanks, Sam."
+        )
+        XCTAssertEqual(
+            SpokenFormatting.apply(to: "Hi team, new line, first, install the app. Second, open it. Third, restart it. New line. Thanks."),
+            "Hi team:\n1. Install the app\n2. Open it\n3. Restart it\nThanks."
+        )
+    }
