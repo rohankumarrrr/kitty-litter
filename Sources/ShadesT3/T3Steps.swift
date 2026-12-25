@@ -41,13 +41,14 @@ enum T3Steps {
 }
 
 extension T3Wire {
-    struct Plan: Decodable {
-        struct Step: Decodable {
+    struct Plan: Decodable, Equatable {
+        struct Step: Decodable, Equatable {
             let text: String
             let status: String
             let durationAnchorAt: Date?
         }
 
+        let id: Lossy<String>?
         let kind: String
         let status: String
         let runId: String?

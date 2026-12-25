@@ -36,7 +36,7 @@ actor T3ThreadHub {
         subscription = await socket.subscribe(
             T3Wire.Method.subscribeShell,
             retriesOnFailure: true,
-            payload: { payload },
+            payload: { _ in payload },
             onConnectionChange: onConnectionChange,
             onEnd: { _ in }
         ) { [weak self] frame in

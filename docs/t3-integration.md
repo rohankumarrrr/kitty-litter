@@ -102,7 +102,7 @@ A `cause` entry is `Fail` with an `error` (`detail` and `message` are for people
 | --- | --- |
 | `orchestration.launchThread` | New thread. Answers `threadId`, `projection` and `sequence`. |
 | `orchestration.dispatchCommand` | Follow-ups, stopping a run (`run.interrupt`), manual carry-on, approvals, answers to questions, settling, archiving, mode changes. Answers `sequence`. |
-| `orchestration.subscribeThread` | One thread's events. Also one whole thread, for The Kitty Litter's messages and [what it's on](#what-a-run-is-on). |
+| `orchestration.subscribeThread` | One thread's events. Also one whole thread, and then [only what came after it](#reading-a-thread-again), for The Kitty Litter's messages and [what it's on](#what-a-run-is-on). |
 | `orchestration.subscribeShell` | Every thread, for the dashboard. Also one full snapshot, for The Kitty Litter. |
 | `orchestration.getTurnItem` | The words of an approval or a question. |
 | `orchestration.getThreadProjection` | A thread's final report, background channel and Activity previews (`latestTranscript`), a fallback for approval/question words, and a settled thread's runtime mode. |
@@ -199,7 +199,7 @@ A new thread can subscribe with `afterSequence` set to what the launch answered.
 
 ### What a run is on
 
-`RunWork` is one run's work, for the line on [what a working thread is on](kittens.md#what-a-working-thread-is-on). `T3Steps` makes one for each run that has started, from the same read of the whole thread that The Kitty Litter's messages come from, so it costs no other call. `AgentBackend.transcript(threadID:)` gives a thread's exchanges and its runs together. Everything that reads a report asks for `exchanges(threadID:)`, which has no steps in it.
+`RunWork` is one run's work, for the line on [what a working thread is on](kittens.md#what-a-working-thread-is-on). `T3Steps` makes one for each run that has started, from the same read of the thread that The Kitty Litter's messages come from, so it costs no other call. `AgentBackend.transcript(threadID:)` gives a thread's exchanges and its runs together. Everything that reads a report asks for `exchanges(threadID:)`, which has no steps in it.
 
 Each step is a turn item with a `runId`, a `status`, `startedAt`, `completedAt` (null until it's over) and `updatedAt`. It's the same for Claude, for Antigravity, which is the fallback, and for a thread on the server:
 
@@ -309,6 +309,32 @@ The Kitty Litter reads a thread's turn items and folds them into exchanges: some
 - **Pairing a reply with its ask.** A reply goes to the exchange its run started, matching the run's `userMessageId` to the message's `messageId`, which keeps a queued follow-up from taking an earlier answer. Runs are missing on most of T3's old items (72% of assistant items across its history), so without one it goes to the latest exchange. A steer shares the run it joined, and what comes after it answers the steer. A later reply clears an earlier failure from its exchange, as `finalReport` only counts errors from the last run.
 
 - **The whole thread.** `orchestration.getThreadProjection` never answers with more than the latest 75 or so rows, and commands, reasoning and tool calls count as rows. That left 8 of 19 real kitten threads with no user message at all. `orchestration.subscribeThread` with no `acceptBoundedSnapshot` and no `afterSequence` starts with the whole thread, as a `snapshot` item, and the client interrupts it after that, the same way as the full list. Those 19 threads came to 11.3 MB. The largest of 192 was 15 MB, and took about a second. The socket accepts frames up to 64 MB, so a much larger thread would drop the connection. To keep channel loading fast, background channel and Activity reads fetch `orchestration.getThreadProjection` (`latestTranscript`) and merge into cached exchanges, while opening a thread or searching reads the full `orchestration.subscribeThread` snapshot on demand. `ChannelFeed` publishes `workRecord` (whose schedules are cached for 30 s and whose `FOCUS.md` and `backlog.md` reads are skipped when file stamps haven't changed) and starts Activity reads as soon as `workRecord` returns without waiting for off-screen channel reads. A pass over 500 ms logs `slow channel pass` with its `list`, `record` and `reads` times, and a `workRecord` over 250 ms logs `slow work record` with what it waited on: `backlog.md`, the schedules and launcher lookups, which `LauncherAsks` keeps off most passes. Whatever a pass's `record` has beyond that was spent waiting for the main thread. `swift run -c release shades --channels-check` reads the same threads with no window: on 875 real threads a repeat pass took 12 to 40 ms when nothing had moved, and reading one moved thread took as long as T3 took to answer `getThreadProjection`, from 0.1 to 6.7 s, with about 2 ms of that decoding.
+
+### Reading a thread again
+
+A working thread that's open is read about every 3 seconds, and a finished run's thread is read up to five times as it's sorted, filed and told to others. `T3ThreadReader` reads it whole once, keeps what it read as a `T3ThreadCopy`, and from then on asks only for what came after.
+
+It subscribes with `{"threadId":…, "afterSequence":…, "acceptBoundedSnapshot":false, "requestCompletionMarker":true}`, where `afterSequence` is the last sequence it has. T3 sends the events since, then `{"kind":"synchronized"}`, and the client interrupts it there. With nothing new, the marker comes alone. Each chunk needs its `Ack` before the next one comes.
+
+T3 answers with the whole thread in that same reply, so it costs no other trip, when:
+
+- more than 128 events, or more than 1 MB of them, came since,
+- `afterSequence` is past the thread's newest event, as when T3's data was put back to an earlier day, or
+- it no longer keeps events that old.
+
+The copy takes `run.created`, `run.updated`, `turn-item.updated` and `plan.updated`, each of which carries the whole row, and the `thread.*` events that carry the whole thread. It puts a row where T3 would list it: items by `ordinal` and then ID, runs by `ordinal`, plans by ID. The events that change nothing the app reads are listed by name in `T3Wire.ThreadChange`.
+
+**Anything else throws the copy away and reads the whole thread**, there and then: an event it doesn't know or can't read, one it already had or that's out of order, one about another thread, a run rolled back, or a row with no place or in another's. So do these:
+
+- **The connection dropped**, T3 restarted, or it's another T3. A copy belongs to the connection it was read on, which is checked again as the question goes out.
+- **T3 doesn't say it's done** within 5 seconds of the last thing it sent, as a T3 older than the marker wouldn't. It isn't asked that way again until the next connection.
+- **Five minutes have passed** since it was last read whole, so nothing wrong could last longer than that.
+
+A read that's cut off gives nothing, never what it had so far. What stops or changes a thread, such as switching its model once it's idle, always reads it whole.
+
+It keeps the last 4 threads read, up to 32 MB as T3 sent them, and lets go of one a minute after anybody last read it. A thread larger than that is read whole each time, as before. Kept, a made-up thread of 500 rows takes under 1 MB and one of 5,000 about 10 MB.
+
+This comes from reading the program T3 0.1.13 ships and from the events recorded in `T3Fixtures`. `probe-t3 again` tries it on the real T3: 13 reads of one test thread over two turns all said just what reading it whole did, and what was new came to between 68 bytes and 48 KB. Three things aren't known. Older versions weren't read, which is what the 5 seconds are for. A missing event can't be told from its number, since sequences are shared by every thread and gaps are normal, so the copy trusts T3 to notice when it has dropped some. And a run that streams fast may pass 128 events between two reads, which costs a whole read, as each one did before.
 
 ### Attachments
 

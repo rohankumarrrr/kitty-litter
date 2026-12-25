@@ -158,7 +158,7 @@ final class T3ThreadListPerfTests: XCTestCase {
         let socket = T3Socket { _ in URLRequest(url: wsURL) }
         try await socket.connect(isSomeoneWaiting: true)
 
-        let slowID = await socket.subscribe("slow", payload: { Data("{}".utf8) }, onEnd: { _ in }) { data in
+        let slowID = await socket.subscribe("slow", payload: { _ in Data("{}".utf8) }, onEnd: { _ in }) { data in
             let text = String(decoding: data, as: UTF8.self)
             let isFirst = text.contains("first")
             if isFirst {
@@ -171,7 +171,7 @@ final class T3ThreadListPerfTests: XCTestCase {
         let started = await until { state.slowStarted }
         XCTAssertTrue(started)
 
-        let fastID = await socket.subscribe("fast", payload: { Data("{}".utf8) }, onEnd: { _ in }) { _ in
+        let fastID = await socket.subscribe("fast", payload: { _ in Data("{}".utf8) }, onEnd: { _ in }) { _ in
             state.markFast()
         }
         let gotFast = await until { state.fastDelivered }
