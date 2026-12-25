@@ -7,7 +7,7 @@ import { isValidSubscription, PushDispatcher } from './push.mjs';
 import { ServerRouter } from './router.mjs';
 import { HubState, MAX_FILE_BYTES, sha256Hex } from './state.mjs';
 import { T3Client } from './t3.mjs';
-import { buildMergedModel, buildStandbyPhoneView, diffPhoneView, parsePlaceKey, placeKeyOfThread } from './view.mjs';
+import { buildStandbyPhoneView, diffPhoneView, parsePlaceKey, placeKeyOfThread, pushAbout } from './view.mjs';
 import { acceptWebSocket, rejectUpgrade } from './ws.mjs';
 
 const MAX_REQUEST_BYTES = 64 * 1024;
@@ -263,6 +263,8 @@ export function createHubServer(options = {}) {
     const isNeedsYou = nextStatus === 'waitingForApproval' || nextStatus === 'waitingForAnswer';
     const isDone = nextStatus === 'completed' || nextStatus === 'failed';
     if (!isNeedsYou && !isDone) return;
+    const about = pushAbout(thread, { finished: isDone, state, t3, localKittens });
+    if (!about) return;
     const kind = nextStatus === 'waitingForApproval'
       ? 'approval'
       : nextStatus === 'waitingForAnswer'
@@ -270,14 +272,7 @@ export function createHubServer(options = {}) {
         : 'finished';
     const alertId = `hub:${thread.id}:${thread.latestRunId || thread.pendingRuntimeRequest?.id || nextStatus}`;
     const openKey = isNeedsYou ? 'activity' : placeKeyOfThread(thread.id, 'threads');
-    const model = buildMergedModel({ state, t3, localKittens, nowMs: now() });
-    push.notify({
-      alertId,
-      kitten: model.kittenById.get(model.listed.get(thread.id)?.ownerId),
-      kind,
-      openKey,
-      channelKey: thread.projectId || null,
-    }).catch(() => {});
+    push.notify({ alertId, kind, openKey, ...about }).catch(() => {});
   });
 
   const standbyClock = setInterval(() => {

@@ -14,6 +14,24 @@ const THREADS = {
   'no-kittens': { project: 'garden', title: 'Marmalade diary', pushes: ['An agent needs an approval', 'An agent has a question', 'An agent finished'] },
 };
 
+const PARTS = {
+  'a-subagent': { project: 'garden', title: 'Marmalade label check', lineage: { parentThreadId: 'in-a-kittens-folder', relationshipToParent: 'subagent' } },
+  'a-subagents-subagent': { project: 'garden', title: 'Marmalade spelling', lineage: { parentThreadId: 'a-subagent', relationshipToParent: 'subagent' } },
+  'a-side-chat': { project: 'garden', title: 'Marmalade aside', lineage: { rootThreadId: 'in-a-kittens-folder', sideChat: true } },
+};
+const HELPERS = {
+  'a-helper': { project: 'alpha', title: 'Alpha: Marmalade helper', createdBy: 'agent' },
+  'thread:delegated-task:helper': { project: 'alpha', title: 'Alpha: Marmalade errand', createdBy: 'agent' },
+};
+const OTHERS = {
+  'the-front-door': { project: 'router', title: 'Shades router' },
+  'a-helper-you-wrote-to': { project: 'alpha', title: 'Alpha: Marmalade chat', createdBy: 'agent', latestUserAuthoredMessageAt: AT },
+  'with-shades': { project: 'garden', title: 'Marmalade errands' },
+  'lost-its-parent': { project: 'alpha', title: 'Marmalade orphan', lineage: { parentThreadId: 'gone', relationshipToParent: 'subagent' } },
+  'its-own-parent': { project: 'alpha', title: 'Marmalade loop', lineage: { parentThreadId: 'its-own-parent', relationshipToParent: 'subagent' } },
+};
+const EVERY_THREAD = { ...THREADS, ...PARTS, ...HELPERS, ...OTHERS };
+
 describe('What a push says on the lock screen while the Mac sleeps', { timeout: 20_000 }, () => {
   let dir;
   let t3;
@@ -27,11 +45,11 @@ describe('What a push says on the lock screen while the Mac sleeps', { timeout: 
   before(async () => {
     dir = makeTempDir();
     t3 = createFakeT3Server({ environmentId: 'env-push-names' });
-    for (const id of ['alpha', 'kettle', 'garden']) {
-      t3.projects.set(id, { id, title: id, workspaceRoot: `/srv/${id}`, repositoryIdentity: { canonicalKey: `example.com/${id}` } });
+    for (const id of ['alpha', 'kettle', 'garden', 'router']) {
+      t3.projects.set(id, { id, title: id === 'router' ? 'Shades router' : id, workspaceRoot: `/srv/${id}`, repositoryIdentity: { canonicalKey: `example.com/${id}` } });
     }
-    for (const [id, { project, title }] of Object.entries(THREADS)) {
-      t3.threads.set(id, { id, projectId: project, title, status: 'running', latestRunId: 'run-1', activeRunId: 'run-1', modelSelection: { instanceId: 'claudeAgent', model: 'm' }, lineage: {}, createdBy: 'user', updatedAt: AT });
+    for (const [id, { project, ...shell }] of Object.entries(EVERY_THREAD)) {
+      t3.threads.set(id, { id, projectId: project, status: 'running', latestRunId: 'run-1', activeRunId: 'run-1', modelSelection: { instanceId: 'claudeAgent', model: 'm' }, lineage: {}, createdBy: 'user', updatedAt: AT, ...shell });
     }
     const { origin } = await t3.start();
     token = makeSignedToken('sess-push-names');
@@ -54,16 +72,9 @@ describe('What a push says on the lock screen while the Mac sleeps', { timeout: 
       vapidPublicKey: vapid.publicKey,
       pushSubscriptions: [{ endpoint: 'https://web.push.apple.com/names', p256dh: toBase64Url(phone.getPublicKey()), auth }],
     });
-    hub.state.syncSnapshot({
-      notifyFinished: 'on',
-      privateFolders: ['/mac/kettle'],
-      kittens: ['Alpha', 'Kettle'].map((name) => {
-        const [folder, repository] = [`/mac/${name.toLowerCase()}`, `example.com/${name.toLowerCase()}`];
-        return { id: folder, name, folder, project: folder, workspace: folder, planned: false, seesScreen: true, runsOn: 'server', folderRepositoryKey: repository, projectRepositoryKey: repository };
-      }),
-    });
+    fromTheMac();
     await hub.start();
-    while (!hub.t3.connected || hub.t3.threads.size < Object.keys(THREADS).length) await new Promise((next) => hub.t3.once('shell', next));
+    while (!hub.t3.connected || hub.t3.threads.size < Object.keys(EVERY_THREAD).length) await new Promise((next) => hub.t3.once('shell', next));
   });
 
   after(async () => {
@@ -72,23 +83,123 @@ describe('What a push says on the lock screen while the Mac sleeps', { timeout: 
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  const asks = (id, kind) => ({ pendingRuntimeRequest: { id, kind, createdAt: AT, blocking: true } });
-  const STEPS = [
-    [asks('req-1', 'command'), 'run-1'],
-    [asks('ask-1', 'user_input'), 'run-2'],
-    [{ status: 'completed', activeRunId: null, pendingRuntimeRequest: null }, 'run-3'],
-  ];
+  function fromTheMac(changes = {}) {
+    hub.state.syncSnapshot({
+      notifyFinished: 'on',
+      privateFolders: ['/mac/kettle'],
+      kittens: ['Alpha', 'Kettle'].map((name) => {
+        const [folder, repository] = [`/mac/${name.toLowerCase()}`, `example.com/${name.toLowerCase()}`];
+        return { id: folder, name, folder, project: folder, workspace: folder, planned: false, seesScreen: true, runsOn: 'server', folderRepositoryKey: repository, projectRepositoryKey: repository };
+      }),
+      listed: { 'with-shades': { id: 'with-shades', title: 'Marmalade errands', machine: 'server', home: 'shades' } },
+      ...changes,
+    });
+  }
 
-  for (const [id, { title, pushes: expected }] of Object.entries(THREADS)) {
+  let runs = 1;
+  const CHANGES = {
+    approval: (run) => ({ pendingRuntimeRequest: { id: `req-${run}`, kind: 'command', createdAt: AT, blocking: true } }),
+    question: (run) => ({ pendingRuntimeRequest: { id: `ask-${run}`, kind: 'user_input', createdAt: AT, blocking: true } }),
+    finish: () => ({ status: 'completed', activeRunId: null, pendingRuntimeRequest: null }),
+    working: () => ({ status: 'running', pendingRuntimeRequest: null }),
+  };
+
+  function tellHub(id, change) {
+    const run = `run-${runs += 1}`;
+    Object.assign(t3.threads.get(id), { activeRunId: run }, CHANGES[change](run), { latestRunId: run });
+    t3.broadcastShell({ kind: 'thread.updated', location: 'active', thread: { ...t3.threads.get(id) } });
+    return run;
+  }
+
+  async function pushesFrom(id, changes, settings = {}) {
+    pushes.length = 0;
+    fromTheMac(settings);
+    let run;
+    for (const change of changes) {
+      tellHub(id, 'working');
+      run = tellHub(id, change);
+    }
+    while (hub.t3.threads.get(id).latestRunId !== run) await new Promise(setImmediate);
+    fromTheMac();
+    tellHub('no-kittens', 'working');
+    tellHub('no-kittens', 'question');
+    const isTheLastOne = (push) => JSON.parse(push).title === 'An agent has a question' && push.includes('hub:no-kittens:');
+    while (!pushes.some(isTheLastOne)) await new Promise(setImmediate);
+    const said = pushes.filter((push) => !isTheLastOne(push));
+    for (const push of said) assert.ok(!push.includes('Marmalade'), `a push says what a thread is called: ${push}`);
+    return said.map((push) => JSON.parse(push));
+  }
+
+  const EVERY_CHANGE = ['approval', 'question', 'finish'];
+  const titles = (said) => said.map((push) => push.title);
+
+  for (const [id, { pushes: expected }] of Object.entries(THREADS)) {
     it(`names only the kitten, never the thread: ${id}`, async () => {
       pushes.length = 0;
-      for (const [index, [changes, latestRunId]] of STEPS.entries()) {
-        Object.assign(t3.threads.get(id), changes, { latestRunId });
-        t3.broadcastShell({ kind: 'thread.updated', location: 'active', thread: { ...t3.threads.get(id) } });
+      for (const [index, change] of EVERY_CHANGE.entries()) {
+        tellHub(id, 'working');
+        tellHub(id, change);
         while (pushes.length <= index) await new Promise(setImmediate);
       }
       assert.deepEqual(pushes.map((push) => JSON.parse(push).title), expected);
-      for (const push of pushes) assert.ok(!push.includes('Marmalade'), `the push for "${title}" says what it's called: ${push}`);
+      for (const push of pushes) assert.ok(!push.includes('Marmalade'), `a push says what a thread is called: ${push}`);
     });
   }
+
+  for (const id of Object.keys(PARTS)) {
+    it(`names the kitten whose thread it's part of, and stays quiet when only the part finishes: ${id}`, async () => {
+      assert.deepEqual(titles(await pushesFrom(id, EVERY_CHANGE)), ['Alpha needs an approval', 'Alpha has a question']);
+    });
+  }
+
+  for (const id of Object.keys(HELPERS)) {
+    it(`says when a helper needs you and not when it finishes, since it reports to the agent that started it: ${id}`, async () => {
+      assert.deepEqual(titles(await pushesFrom(id, EVERY_CHANGE)), ['Alpha needs an approval', 'Alpha has a question']);
+    });
+  }
+
+  it("says when a helper you've written to finishes", async () => {
+    assert.deepEqual(titles(await pushesFrom('a-helper-you-wrote-to', ['finish'])), ['Alpha finished']);
+  });
+
+  it('never pushes about the thread that runs the front door', async () => {
+    assert.deepEqual(await pushesFrom('the-front-door', EVERY_CHANGE), []);
+  });
+
+  it('still says someone needs you when it has lost track of whose part it is', async () => {
+    for (const id of ['lost-its-parent', 'its-own-parent']) {
+      assert.deepEqual(titles(await pushesFrom(id, EVERY_CHANGE)), ['An agent needs an approval', 'An agent has a question'], id);
+    }
+  });
+
+  it('opens Activity for what needs you and the thread for what finished', async () => {
+    assert.deepEqual((await pushesFrom('in-a-kittens-folder', EVERY_CHANGE)).map((push) => push.key), ['activity', 'activity', 't:in-a-kittens-folder@threads']);
+  });
+
+  it("keeps to each channel's own setting", async () => {
+    const saidWith = async (channelNotifications, id) => {
+      return titles(await pushesFrom(id, EVERY_CHANGE, { channelNotifications })).map((title) => title.replace(/^(Alpha|Kettle|An agent) /, ''));
+    };
+    const all = ['needs an approval', 'has a question', 'finished'];
+    const alpha = (changes) => ({ 'kitten:/mac/alpha': { mac: 'everything', phone: 'everything', muted: false, ...changes } });
+    assert.deepEqual(await saidWith(alpha({ muted: true }), 'in-a-kittens-folder'), []);
+    assert.deepEqual(await saidWith(alpha({ muted: true }), 'a-subagent'), []);
+    assert.deepEqual(await saidWith(alpha({ phone: 'nothing' }), 'in-a-kittens-folder'), []);
+    assert.deepEqual(await saidWith(alpha({ phone: 'needsYou' }), 'in-a-kittens-folder'), all.slice(0, 2));
+    assert.deepEqual(await saidWith(alpha({ mac: 'nothing' }), 'in-a-kittens-folder'), all);
+    assert.deepEqual(await saidWith(alpha({ muted: true }), 'in-a-private-kittens-folder'), all);
+    assert.deepEqual(await saidWith({ shades: { mac: 'everything', phone: 'everything', muted: true } }, 'with-shades'), []);
+    assert.deepEqual(await saidWith({ shades: { mac: 'everything', phone: 'everything', muted: true } }, 'in-a-kittens-folder'), all);
+  });
+
+  it('lets only the kitten you locked to through in Lockdown', async () => {
+    const saidIn = async (lockdown, id) => titles(await pushesFrom(id, EVERY_CHANGE, { waiting: { lockdown } }));
+    const alphas = ['Alpha needs an approval', 'Alpha has a question', 'Alpha finished'];
+    const locked = { kitten: '/mac/alpha' };
+    assert.deepEqual(await saidIn(locked, 'in-a-kittens-folder'), alphas);
+    assert.deepEqual(await saidIn(locked, 'a-subagent'), alphas.slice(0, 2));
+    for (const id of ['in-a-private-kittens-folder', 'with-shades', 'lost-its-parent']) assert.deepEqual(await saidIn(locked, id), [], id);
+    assert.deepEqual(await saidIn({ kitten: '/mac/alpha', thread: 'with-shades' }, 'with-shades'), ['An agent needs an approval', 'An agent has a question', 'An agent finished']);
+    assert.deepEqual(await saidIn({ kitten: '/mac/gone' }, 'in-a-kittens-folder'), []);
+  });
 });

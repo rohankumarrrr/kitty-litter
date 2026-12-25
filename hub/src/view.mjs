@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { extractRequestsFromReply, extractWorkspaceFiles } from './requests.mjs';
-import { kittenMayReceiveFilesOnServer, slugOf, threadMayReceiveFiles } from './router.mjs';
+import { isUserFacingThread, kittenMayReceiveFilesOnServer, slugOf, threadMayReceiveFiles } from './router.mjs';
 import { approvalSummary, deriveAgentStatus, parseAnswerForm, parseTranscript } from './t3.mjs';
 
 export const REACTION_MARKS = [
@@ -257,10 +257,55 @@ export function matchOwnerOfThread({ title, projectPath, repositoryKey }, kitten
   return null;
 }
 
+function kittensOf({ state, localKittens = [] }) {
+  const { kittens } = state.snapshot;
+  return Array.isArray(kittens) && kittens.length > 0 ? kittens : localKittens;
+}
+
+function ownerOfShell(shell, { t3, kittens }) {
+  const project = t3.projects.get(shell.projectId);
+  return matchOwnerOfThread(
+    { title: shell.title, projectPath: project?.workspaceRoot || null, repositoryKey: project?.repositoryIdentity?.canonicalKey || null },
+    kittens,
+  );
+}
+
+function isPartOfAnotherThread(shell) {
+  return shell.lineage?.relationshipToParent === 'subagent' || shell.lineage?.sideChat === true;
+}
+
+function isRouterThread(shell, t3) {
+  return t3.projects.get(shell.projectId)?.title === 'Shades router';
+}
+
+function whoAskedForIt(shell) {
+  return { createdBy: shell.createdBy || 'user', hasYourWords: Boolean(shell.latestUserAuthoredMessageAt) };
+}
+
+function shownThreadOf(shell, t3) {
+  const passed = new Set();
+  let current = shell;
+  while (current && isPartOfAnotherThread(current) && !passed.has(current.id)) {
+    passed.add(current.id);
+    current = t3.threads.get(current.lineage.parentThreadId || current.lineage.rootThreadId);
+  }
+  return current && !isPartOfAnotherThread(current) ? current : null;
+}
+
+export function pushAbout(shell, { finished, state, t3, localKittens = [] }) {
+  if (isRouterThread(shell, t3)) return null;
+  if (finished && (isPartOfAnotherThread(shell) || !isUserFacingThread({ id: shell.id, ...whoAskedForIt(shell) }))) return null;
+  const shown = shownThreadOf(shell, t3);
+  const kitten = shown && ownerOfShell(shown, { t3, kittens: kittensOf({ state, localKittens }) });
+  const lockdown = state.snapshot.waiting?.lockdown;
+  if (lockdown && !(shown && (kitten?.id === lockdown.kitten || shown.id === lockdown.thread))) return null;
+  const isWithShades = shown && state.snapshot.listed?.[shown.id]?.home === 'shades';
+  return { kitten, channelKey: isWithShades ? 'shades' : kitten ? `kitten:${kitten.id}` : null };
+}
+
 export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.now() }) {
   const snap = state.snapshot;
-  const snapKittens = Array.isArray(snap.kittens) ? snap.kittens : [];
-  const kittens = snapKittens.length > 0 ? snapKittens : localKittens;
+  const kittens = kittensOf({ state, localKittens });
   const kittenById = new Map(kittens.map((k) => [k.id, k]));
 
   const listed = new Map();
@@ -299,15 +344,10 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
 
   for (const shell of t3.threads.values()) {
     if (!shell || shell.archivedAt || shell.deletedAt) continue;
-    if (shell.lineage?.relationshipToParent === 'subagent' || shell.lineage?.sideChat === true) continue;
+    if (isPartOfAnotherThread(shell) || isRouterThread(shell, t3)) continue;
     const project = t3.projects.get(shell.projectId) || null;
-    if (project?.title === 'Shades router') continue;
-
     const repoKey = project?.repositoryIdentity?.canonicalKey || null;
-    const owner = matchOwnerOfThread(
-      { title: shell.title, projectPath: project?.workspaceRoot || null, repositoryKey: repoKey },
-      kittens,
-    );
+    const owner = ownerOfShell(shell, { t3, kittens });
     const status = deriveAgentStatus(shell);
     const updatedAt = parseMs(shell.updatedAt) || nowMs;
     const latestRunEndedAt = parseMs(shell.latestRunCompletedAt) || null;
@@ -331,9 +371,8 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
       lastRunID: shell.latestRunId || shell.activeRunId || null,
       activeRunID: shell.activeRunId || null,
       lastRunEndedAt: latestRunEndedAt,
-      createdBy: shell.createdBy || 'user',
+      ...whoAskedForIt(shell),
       parentThreadId: shell.lineage?.parentThreadId || null,
-      hasYourWords: Boolean(shell.latestUserAuthoredMessageAt),
       ownerId: owner ? owner.id : null,
       home: owner ? `c:${owner.id}` : 'threads',
       model: shell.modelSelection?.model || '',
