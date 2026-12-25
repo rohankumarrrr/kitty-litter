@@ -198,6 +198,9 @@ final class DictationDraftTests: XCTestCase {
             ("meet at to", "to", "two", "Meet at two."),
             ("open clod code", "clod code", "Claude Code", "Open Claude Code."),
             ("tell clod to ship", "clod", "Claude", "Tell Claude to ship"),
+            ("use clod", "clod", "Cloud Kit", "Use Cloud Kit."),
+            ("order 25", "25", "twenty five", "Order twenty five."),
+            ("log into it", "into", "in to", "Log in to it"),
         ] {
             var draft = DictationDraft(typed: "")
             draft.hear(heard)

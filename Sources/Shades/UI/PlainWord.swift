@@ -38,6 +38,8 @@ struct PlainWord: Hashable {
         return row[other.letters.count] <= changes
     }
 
+    func starts(with other: PlainWord) -> Bool { letters.starts(with: other.letters) }
+
     func sharesItsStart(with other: PlainWord) -> Bool {
         let shorter = min(letters.count, other.letters.count)
         return shorter >= 3 && letters.prefix(shorter) == other.letters.prefix(shorter)
