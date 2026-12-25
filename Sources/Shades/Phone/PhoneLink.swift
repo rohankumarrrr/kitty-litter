@@ -36,7 +36,7 @@ final class PhoneLink {
     let pushes: PhonePushes
     var onPaired: (() -> Void)?
     var onAuthChanged: (() -> Void)?
-    var onWatching: ((Set<String>) -> Void)?
+    var onWatching: ((Set<ChannelSelection>) -> Void)?
     var textSize = TextSize.standard
     var fontFamily: String?
     var t3: [Machine: String] = [:]
@@ -59,7 +59,7 @@ final class PhoneLink {
     private let now: () -> Date
     private let grace: TimeInterval
     private var watchers: [Watcher] = []
-    private var lastWatched: Set<String> = []
+    private var lastWatched: Set<ChannelSelection> = []
     private var book: ChannelBook?
     private var letting: Task<Void, Never>?
     private var clock: Task<Void, Never>?
@@ -305,14 +305,14 @@ final class PhoneLink {
 
     private func notifyWatching(onlyIfChanged: Bool = false) {
         guard let onWatching else { return }
-        let threads: Set<String> = if let book {
-            Set(watchers.compactMap { PhonePlace($0.key, in: book).selection?.thread })
+        let selections: Set<ChannelSelection> = if let book {
+            Set(watchers.compactMap { PhonePlace($0.key, in: book).selection })
         } else {
             []
         }
-        if onlyIfChanged, threads == lastWatched { return }
-        lastWatched = threads
-        onWatching(threads)
+        if onlyIfChanged, selections == lastWatched { return }
+        lastWatched = selections
+        onWatching(selections)
     }
 
     private func startClock() {

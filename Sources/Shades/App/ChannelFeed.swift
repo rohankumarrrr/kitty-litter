@@ -56,7 +56,8 @@ final class ChannelFeed {
     private var confirmingReads: Set<String> = []
     private var queuedConfirmThreads: [String: AgentThread] = [:]
     private var wantedThreads: Set<String> = []
-    private var watchedThreads: Set<String> = []
+    private var phoneSelections: Set<ChannelSelection> = []
+    private var whenOpened: [UUID: () -> Void] = [:]
     private var listedAt: Date?
     private var steady = SteadyLines()
     private var readStamps: [String: Date] = [:]
@@ -118,6 +119,7 @@ final class ChannelFeed {
             if !hasRead { self.threads = threads }
             nap?.cancel()
             run()
+            whenOpened.values.forEach { $0() }
         }
         let book = book()
         published = book
@@ -193,9 +195,10 @@ final class ChannelFeed {
         if isOpen { publish() }
     }
 
-    func phoneLookingAt(_ threads: Set<String>) {
-        guard threads != watchedThreads else { return }
-        watchedThreads = threads
+    func phoneLookingAt(_ selections: Set<ChannelSelection>) {
+        let before = watchedThreads
+        phoneSelections = selections
+        guard watchedThreads != before else { return }
         readViewedIfNeeded()
     }
 
@@ -416,12 +419,7 @@ final class ChannelFeed {
         let ownedIDs = Set(owned.map(\.id))
         let viewing = viewingThreads
         let viewedUnowned = listed.filter { viewing.contains($0.id) && !ownedIDs.contains($0.id) && (!isWithShades($0) || !$0.isLiveTest) }
-        let onScreen = isOnScreen(owners)
-        let priorityOf: (AgentThread) -> Int = { thread in
-            if viewing.contains(thread.id) { return 0 }
-            if onScreen(thread) { return 1 }
-            return 2
-        }
+        let priorityOf = priority(owners)
         let moved = owned
             .filter { readStamps[$0.id] != $0.updatedAt || (viewing.contains($0.id) && !fullTranscripts.contains($0.id)) }
             .sorted { (priorityOf($0), $1.updatedAt) < (priorityOf($1), $0.updatedAt) }
@@ -465,7 +463,7 @@ final class ChannelFeed {
 
         let readsStart = ContinuousClock.now
         var lastShown = Date()
-        let read = await read(moved, full: { [weak self] thread in
+        let read = await read(moved, whatsOnScreenFirst: owners, full: { [weak self] thread in
             self?.viewingThreads.contains(thread.id) == true
         }) { thread, transcript, isFull in
             unreadNew.remove(thread.id)
@@ -533,6 +531,10 @@ final class ChannelFeed {
     private static func milliseconds(_ duration: Duration) -> Int {
         let components = duration.components
         return Int(components.seconds * 1_000 + components.attoseconds / 1_000_000_000_000_000)
+    }
+
+    private var watchedThreads: Set<String> {
+        Set(phoneSelections.compactMap(\.thread))
     }
 
     private var viewingThreads: Set<String> {
@@ -609,7 +611,7 @@ final class ChannelFeed {
             let thread = item.thread
             let needsFull = item.full || viewingThreads.contains(thread.id)
             let isFresh = readStamps[thread.id] == thread.updatedAt && (!needsFull || fullTranscripts.contains(thread.id))
-            guard wantedThreads.contains(thread.id), readingActivity[thread.id] == nil, !isFresh else { continue }
+            guard wantedThreads.contains(thread.id), readingActivity[thread.id] == nil, !readingMoved.contains(thread.id), !isFresh else { continue }
             readingActivity[thread.id] = (thread.updatedAt, needsFull)
             Task { [weak self, backend] in
                 let transcript = needsFull
@@ -755,33 +757,71 @@ final class ChannelFeed {
         readStamps[thread.id] = thread.updatedAt
     }
 
+    private var selections: Set<ChannelSelection> {
+        lookingAt.map { phoneSelections.union([$0]) } ?? phoneSelections
+    }
+
+    private func priority(_ owners: KittenBoard.Owners) -> (AgentThread) -> Int {
+        let viewing = viewingThreads
+        let isOnScreen = isOnScreen(owners)
+        return { viewing.contains($0.id) ? 0 : isOnScreen($0) ? 1 : 2 }
+    }
+
     private func isOnScreen(_ owners: KittenBoard.Owners) -> (AgentThread) -> Bool {
         let isWithShades = isWithShades
         let isCatsWork = isCatsWork
-        let open = viewingThreads
         let mine = messagesThreads()
-        let place: (AgentThread) -> Bool
-        switch lookingAt?.place {
-        case .channel(.shades)?:
-            place = { isWithShades($0) || owners.of($0) == nil && (isCatsWork($0) || mine[$0.id] != nil) }
-        case .channel(.kitten(let kitten))?:
-            place = { thread in owners.of(thread)?.id == kitten }
-        case .threads?:
-            place = { !isWithShades($0) }
-        case .activity?, nil:
-            place = { _ in false }
+        let places = Set(selections.map(\.place))
+        return { thread in
+            places.contains { place in
+                switch place {
+                case .channel(.shades):
+                    isWithShades(thread) || owners.of(thread) == nil && (isCatsWork(thread) || mine[thread.id] != nil)
+                case .channel(.kitten(let kitten)):
+                    owners.of(thread)?.id == kitten
+                case .threads:
+                    !isWithShades(thread)
+                case .activity:
+                    false
+                }
+            }
         }
-        return { open.contains($0.id) || place($0) }
     }
 
-    private func read(_ threads: [AgentThread], full: (AgentThread) -> Bool, landed: (AgentThread, ThreadTranscript?, Bool) -> Void) async -> Int {
+    private enum ReadStep {
+        case opened
+        case landed(AgentThread, ThreadTranscript?, isFull: Bool)
+    }
+
+    private func read(_ threads: [AgentThread], whatsOnScreenFirst owners: KittenBoard.Owners? = nil, full: (AgentThread) -> Bool, landed: (AgentThread, ThreadTranscript?, Bool) -> Void) async -> Int {
         let backend = backend
-        let atOnce = isOpen ? Self.readsAtOnce : 1
-        return await withTaskGroup(of: (AgentThread, ThreadTranscript?, Bool).self) { group in
-            var waiting = threads.makeIterator()
+        let (openings, opening) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+        let reader = UUID()
+        whenOpened[reader] = { opening.yield() }
+        defer { whenOpened[reader] = nil }
+        return await withTaskGroup(of: ReadStep.self) { group in
+            var waiting = Array(threads.reversed())
+            var orderedFor = selections
+            var reading = 0
+            var read = 0
             var skippedAlreadyRead = 0
-            @MainActor func readNext() {
-                while !Task.isCancelled, let thread = waiting.next() {
+            @MainActor func waitToBeOpened() {
+                group.addTask {
+                    for await _ in openings { break }
+                    return .opened
+                }
+            }
+            @MainActor func readMore() {
+                if let owners, orderedFor != selections {
+                    orderedFor = selections
+                    let priorityOf = priority(owners)
+                    waiting = waiting
+                        .map { (thread: $0, priority: priorityOf($0)) }
+                        .sorted { ($1.priority, $0.thread.updatedAt) < ($0.priority, $1.thread.updatedAt) }
+                        .map(\.thread)
+                }
+                let atOnce = isOpen ? Self.readsAtOnce : 1
+                while reading < atOnce, !Task.isCancelled, let thread = waiting.popLast() {
                     let wantsFull = full(thread)
                     if readStamps[thread.id] == thread.updatedAt, (!wantsFull || fullTranscripts.contains(thread.id)) {
                         skippedAlreadyRead += 1
@@ -793,25 +833,31 @@ final class ChannelFeed {
                         skippedAlreadyRead += 1
                         continue
                     }
+                    reading += 1
                     readingMoved.insert(thread.id)
                     group.addTask {
                         let transcript = wantsFull
                             ? await backend.transcript(threadID: thread.id)
                             : await backend.latestTranscript(threadID: thread.id)
-                        return (thread, transcript, wantsFull)
+                        return .landed(thread, transcript, isFull: wantsFull)
                     }
-                    return
                 }
             }
-            for _ in 0..<atOnce { readNext() }
-
-            var read = 0
-            while let (thread, transcript, isFull) = await group.next() {
-                readingMoved.remove(thread.id)
-                if transcript != nil { read += 1 }
-                landed(thread, transcript, isFull)
-                readNext()
+            waitToBeOpened()
+            readMore()
+            while reading > 0, let step = await group.next() {
+                switch step {
+                case .opened:
+                    if !Task.isCancelled { waitToBeOpened() }
+                case .landed(let thread, let transcript, let isFull):
+                    reading -= 1
+                    readingMoved.remove(thread.id)
+                    if transcript != nil { read += 1 }
+                    landed(thread, transcript, isFull)
+                }
+                readMore()
             }
+            group.cancelAll()
             return read + skippedAlreadyRead
         }
     }

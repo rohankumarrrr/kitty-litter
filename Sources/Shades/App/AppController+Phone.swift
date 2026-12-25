@@ -50,8 +50,8 @@ extension AppController {
         link.onAuthChanged = { [weak self] in
             self?.phoneHub?.syncAuthNow()
         }
-        link.onWatching = { [weak self] threads in
-            self?.channels.phoneLookingAt(threads)
+        link.onWatching = { [weak self] selections in
+            self?.channels.phoneLookingAt(selections)
         }
         link.textSize = settings.textSize
         link.fontFamily = settings.messagesFont
