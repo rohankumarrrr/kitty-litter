@@ -244,6 +244,68 @@ final class ActivityAndDecisionsTests: XCTestCase {
         withExtendedLifetime(window) {}
     }
 
+    func testActivityCountsAndTimesOnlyWhatStillWaitsOnYou() throws {
+        let ago = { [now] (hours: Double) in now.addingTimeInterval(-hours * 3_600) }
+        let threads = ["done", "deploy"].map { id in
+            AgentThread(id: id, title: "Work", projectTitle: "Steve", status: .completed, model: "m", updatedAt: ago(5), projectPath: "/k/steve")
+        }
+        let said = ["done": [Exchange(id: "e1", asker: .you, askedAt: ago(6), ask: "Tidy it.", reply: "Tidied.", repliedAt: ago(5))]]
+        let approval = ApprovalRequest(id: "ap1", threadID: "deploy", threadTitle: "Work", kind: .command, summary: "npm test", createdAt: ago(2))
+        let shipped = InboxEntry(id: "s1", kind: .shipped, text: "Shipped it.", threadID: "deploy", threadTitle: "Work", at: ago(4))
+        let page = ActivityPageView(frame: NSRect(x: 0, y: 0, width: 900, height: 700))
+        page.now = { [now] in now }
+        let show = { [unowned self] (waiting: Waiting) in
+            page.show(ChannelBook.build(kittens: [steve], threads: threads, transcripts: said, isReading: false, unreadable: 0, cantReachT3: false, waiting: waiting, now: now))
+        }
+
+        show(Waiting(away: [.thread("done")]))
+        XCTAssertNil(page.titleSummary, "a reply you missed isn't waiting on you")
+        XCTAssertEqual(page.boardViews.map(\.waitingText), ["5h ago"])
+
+        show(Waiting(owners: ["s1": steve.id], reports: [shipped], away: [.thread("deploy")]))
+        XCTAssertNil(page.titleSummary, "nor is something that shipped")
+        XCTAssertEqual(page.boardViews.map(\.waitingText), ["4h ago"])
+
+        show(Waiting(approvals: [approval], owners: ["ap1": steve.id], away: [.thread("done"), .approval("ap1")]))
+        XCTAssertEqual(page.titleSummary, "1 waiting")
+        XCTAssertEqual(page.boardViews.map(\.waitingText), ["waiting 2h ago"], "since the approval came, not the reply above it")
+    }
+
+    func testTheTimeOnAnInProgressRowKeepsUpWhileYouCanSeeIt() throws {
+        let started = now.addingTimeInterval(-3_600 - 300)
+        let thread = AgentThread(id: "t1", title: "Tidy", projectTitle: "Steve", status: .running, model: "m", updatedAt: started, projectPath: "/k/steve", lastRunID: "r", activeRunID: "r")
+        let run = RunWork(id: "r", startedAt: started, movedAt: started, latest: RunWork.Latest(kind: .command, since: started))
+        let book = ChannelBook.build(
+            kittens: [steve],
+            threads: [thread],
+            transcripts: ["t1": [Exchange(id: "e1", asker: .you, askedAt: started, ask: "Tidy it.")]],
+            runs: ["t1": [run]],
+            isReading: false,
+            unreadable: 0,
+            cantReachT3: false,
+            now: now
+        )
+        var clock = now
+        let page = ActivityPageView(frame: NSRect(x: 0, y: 0, width: 900, height: 700))
+        page.now = { clock }
+        page.show(book)
+        XCTAssertEqual(page.progressRows.map(\.statusText), ["Running a command, 1 hour 5 minutes"])
+
+        clock += 600
+        page.refreshTimes()
+        XCTAssertEqual(page.progressRows.map(\.statusText), ["Running a command, 1 hour 15 minutes"], "ten minutes later")
+
+        page.isHidden = true
+        let row = try XCTUnwrap(page.progressRows.first)
+        clock += 600
+        page.refreshTimes()
+        XCTAssertTrue(page.progressRows.first === row, "nothing's drawn again while nobody can see it")
+
+        page.isHidden = false
+        page.show(book)
+        XCTAssertEqual(page.progressRows.map(\.statusText), ["Running a command, 1 hour 25 minutes"])
+    }
+
     func testNumberKeysOnlyTargetTheNewestWaitingDecisionCard() throws {
         let thread = AgentThread(id: "t1", title: "Deploy site", projectTitle: "Steve", status: .waitingForApproval, model: "m", updatedAt: now, projectPath: "/k/steve")
         let first = ApprovalRequest(id: "ap1", threadID: "t1", threadTitle: "Deploy site", kind: .command, summary: "ls", createdAt: now.addingTimeInterval(-300))

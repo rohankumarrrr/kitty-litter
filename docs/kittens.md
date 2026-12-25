@@ -324,7 +324,7 @@ When T3 won't say what's scheduled, it has no line rather than calling work stal
 
 ### What a working thread is on
 
-While a thread works, the line under its title in In progress — on your Mac and on your phone — says what it's on and for how long, so you know whether to wait, steer it or stop it. The same words are on its reply bar in its channel, where it used to say "Working on it".
+While a thread works, the line under its title in In progress — on your Mac and on your phone — says what it's on and for how long, so you know whether to wait, steer it or stop it. The same words are on its reply bar in its channel, where it used to say "Working on it". In Activity on your Mac the time keeps up once a minute while you can see it.
 
 | Line | When |
 |---|---|
