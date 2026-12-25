@@ -612,6 +612,7 @@ final class AppController {
         saveSettings(updated)
         updateVocabulary(watch.threads)
         if keysChanged {
+            if hearing, takeKey != nil { cancelListening() }
             keys.stop()
             startKeys()
         }

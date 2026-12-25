@@ -7168,6 +7168,42 @@ extension FlowTests {
         await settle()
     }
 
+    func testChangingAHoldKeyWhileYouHoldItLetsTheMicGo() async throws {
+        controller.start()
+        let old = controller.settings.dictateKey
+        keys.onPress?(old)
+        await keysHeard()
+        XCTAssertEqual(stage.status, .listening)
+
+        var changed = controller.settings
+        changed.dictateKey = .rightCommand
+        controller.apply(changed)
+        XCTAssertEqual(voice.cancelled, 1, "the old key's release is never heard, so the take ends here")
+        XCTAssertNil(controller.voiceMode)
+        XCTAssertNotEqual(stage.status, .listening)
+        keys.onRelease?(old)
+        await keysHeard()
+        XCTAssertEqual(voice.ended, 0)
+        XCTAssertEqual(inserter.inserted, [])
+
+        keys.onPress?(.rightCommand)
+        await keysHeard()
+        keys.onRelease?(.rightCommand)
+        await keysHeard()
+        XCTAssertEqual(inserter.inserted, ["What is this?"], "and the new key works at once")
+    }
+
+    func testChangingAHoldKeyLeavesABoxsMicListening() async throws {
+        let box = await openBox("ask")
+        controller.micPressed(in: box)
+        var changed = controller.settings
+        changed.dictateKey = .rightCommand
+        controller.apply(changed)
+        XCTAssertEqual(voice.cancelled, 0)
+        XCTAssertEqual(controller.voiceMode, .talk)
+        XCTAssertEqual(stage.listeningIn, box)
+    }
+
     func testAHoldKeyNeverEndsWhatABoxsMicIsHearing() async throws {
         for kind in ["ask", "fix", "drop", "messages"] {
             for key in [controller.settings.talkKey, controller.settings.dictateKey] {
