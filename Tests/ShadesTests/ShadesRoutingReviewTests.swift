@@ -249,7 +249,7 @@ final class ShadesRoutingReviewTests: XCTestCase {
             let phone = PhoneView(PhonePlace("shades", in: book), in: book, now: at.addingTimeInterval(120))
             let words = phone.rows.compactMap(\.text).filter(["What's the total?", "It says 12 lanterns."].contains)
             XCTAssertEqual(words, shown, "from \(fromPhone ? "the phone" : "the Mac")")
-            let hub = PhoneHubSnapshot.build(book: book, kittens: [steve], priorities: Priorities(), config: hubConfig)
+            let hub = PhoneHubSnapshot.build(book: book, kittens: [steve], priorities: Priorities(), config: hubConfig).rest
             XCTAssertEqual((hub["shadesRoutes"] as? [[String: Any]])?.compactMap { $0["answer"] as? String }, fromPhone ? ["It says 12 lanterns."] : [])
         }
     }

@@ -307,7 +307,7 @@ extension AppController {
         phoneHubStatus = nil
     }
 
-    func buildPhoneHubSnapshot() -> [String: Any] {
+    func buildPhoneHubSnapshot() -> PhoneHubContents {
         let kittens = loadKittens()
         let book = channels.snapshot(threads: latestThreads)
         let priorities = readPriorities(kittens.filter { !$0.planned })

@@ -10,6 +10,7 @@ import { HubState } from '../src/state.mjs';
 import { T3Client } from '../src/t3.mjs';
 import { buildStandbyPhoneView } from '../src/view.mjs';
 import { asT3SendsIt, latestRowsOf, makeTempDir } from './helpers.mjs';
+import { MacFrames } from './mac-frames.mjs';
 
 const THREAD = 'th-1';
 const ASK = 'Merge the tidy-up';
@@ -145,6 +146,7 @@ class StandInMac {
     this.heard = [];
     this.link = null;
     this.refused = {};
+    this.frames = new MacFrames();
   }
 
   hearOfRuns() {
@@ -188,6 +190,7 @@ class StandInMac {
       syncedAt: this.world.now(),
       kittens: [{ id: '/k/alpha', name: 'Alpha', folder: '/k/alpha', seesScreen: true, runsOn: 'server', folderRepositoryKey: REPOSITORY }],
       listed: { [THREAD]: { machine: 'server', title: 'Alpha: Tidy', ...this.listed } },
+      unreadThreads: this.world.synced % 2 ? [THREAD] : [],
       waiting: {
         reports: this.card ? [{ ...this.card, ask: { ...this.card.ask, readFromWords: false }, threadID: THREAD, threadTitle: 'Alpha: Tidy', kind: 'decision', text: ASK, at: 1, machine: 'server' }] : [],
         settled: [...this.settled],
@@ -196,16 +199,21 @@ class StandInMac {
   }
 
   tellHub() {
-    this.link.emit('message', JSON.stringify({ type: 'snapshot_sync', snapshot: this.snapshot() }));
+    const frame = this.frames.next(this.snapshot());
+    if (frame) this.link.emit('message', JSON.stringify(frame));
     const { askedIn } = this.world.t3;
     if (this.settled.has(answerIdOf(askedIn, MARK))) this.world.runsTheHubHeardOf.add(askedIn);
   }
 
   wake() {
     this.heard = [];
+    this.frames.connected();
     this.link = Object.assign(new EventEmitter(), {
       isOpen: true,
-      sendJson: (message) => { if (message.type === 'reconcile') this.heard.push(message.actions); },
+      sendJson: (message) => {
+        if (message.type === 'reconcile') this.heard.push(message.actions);
+        if (message.type === 'snapshot_wanted') this.world.problem = 'The hub couldn\'t use what your Mac said had changed';
+      },
       close() { this.isOpen = false; },
       terminate() { this.isOpen = false; },
     });
@@ -296,6 +304,14 @@ class World {
     this.hearShell();
   }
 
+  crashHub() {
+    clearInterval(this.hub.bridge.heartbeatTimer);
+    clearTimeout(this.hub.state.snapshotSaveTimer);
+    this.mac.link = null;
+    this.mac.heard = [];
+    this.startHub();
+  }
+
   hearShell() {
     if (this.hub.client.connected) {
       this.hub.client.threads.set(THREAD, this.t3.shell());
@@ -366,7 +382,7 @@ class World {
       this.t3.story, this.t3.runs.map((run) => run.status), [...this.t3.receipts], this.t3.mishap, this.t3.askings, this.t3.items.length, this.seen, this.first, [...this.settledRuns].sort(), [...this.runsTheHubHeardOf].sort(), this.macIsUpToDate,
       state.reconcile.actions.map((action) => [action.id, action.request, action.shown]), [...state.handled().requests].sort(), state.snapshot.waiting.reports.map((card) => [card.id, card.request, card.shown]),
       client.connected, client.threads.get(THREAD)?.status, client.projections.get(THREAD)?.turnItems.length, state.reconcile.refused, this.mac.refused, this.t3.turnedDown,
-      bridge.macAwake, state.snapshot.listed[THREAD], this.mac.listed, client.startOfRead(client.projections.get(THREAD)).isWhole, this.mac.card, [...this.mac.settled].sort(), [...this.mac.filed], this.mac.heard.length, Boolean(this.mac.link),
+      bridge.macAwake, state.isSnapshotUnsaved, state.snapshot.listed[THREAD], this.mac.listed, client.startOfRead(client.projections.get(THREAD)).isWhole, this.mac.card, [...this.mac.settled].sort(), [...this.mac.filed], this.mac.heard.length, Boolean(this.mac.link),
     ]);
   }
 
@@ -467,6 +483,10 @@ const STEPS = {
     can: asleep,
     run: (world) => { world.hub.bridge.stop(); world.startHub(); },
   },
+  'the hub crashes while your Mac is awake': {
+    can: (world) => world.mac.link,
+    run: (world) => { world.crashHub(); world.macIsUpToDate = false; },
+  },
   'you open the thread': {
     can: (world) => asleep(world) && world.hub.client.connected,
     run: (world) => world.hub.client.getWholeThread(THREAD),
@@ -513,6 +533,7 @@ const STARTS = [
   ['your Mac wakes', 'your Mac reads T3 and the hub', 'you press Allow', 'your Mac tells the hub'],
   ['your Mac wakes', 'your Mac reads T3 and the hub', 'your Mac tells the hub', 'you press Allow', 'your Mac sleeps'],
   ['you press Ignore on your phone', 'your Mac wakes', 'your Mac reads T3 and the hub'],
+  ['you press Ignore on your phone', 'your Mac wakes', 'your Mac tells the hub', 'your Mac tells the hub'],
   ['T3 refuses to steer', 'you press Allow', 'it asks the same again'],
   ['T3 refuses the next press for good', 'you press Allow', 'the hub restarts'],
   ['your Mac wakes', 'your Mac reads T3 and the hub', 'your Mac tells the hub', 'you press Allow', 'it works on something long', 'your Mac sleeps'],

@@ -26,12 +26,17 @@ export function writePrivateFileAtomic(filePath, content, mode = 0o600) {
   ensurePrivateDir(dir, 0o700);
   const tmpPath = path.join(dir, `.${path.basename(filePath)}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`);
   const payload = Buffer.isBuffer(content) ? content : Buffer.from(String(content), 'utf8');
-  fs.writeFileSync(tmpPath, payload, { mode });
   try {
-    fs.chmodSync(tmpPath, mode);
-  } catch {
+    fs.writeFileSync(tmpPath, payload, { mode });
+    try {
+      fs.chmodSync(tmpPath, mode);
+    } catch {
+    }
+    fs.renameSync(tmpPath, filePath);
+  } catch (error) {
+    fs.rmSync(tmpPath, { force: true });
+    throw error;
   }
-  fs.renameSync(tmpPath, filePath);
 }
 
 export function loadOrCreateBridgeToken(tokenFilePath) {

@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import Network
 import ShadesCore
@@ -148,7 +147,7 @@ final class PhoneHubClient {
     var openSSE: (String, String?, Bool) -> PhoneStream
     var buildAssets: () -> [AssetEntry]
     var buildAuth: () -> AuthPayload
-    var buildSnapshot: () -> [String: Any]?
+    var buildSnapshot: () -> PhoneHubContents?
     var applyReconcile: ([[String: Any]]) -> [String]
     var now: () -> Date
 
@@ -170,7 +169,7 @@ final class PhoneHubClient {
     private var heartbeatTask: Task<Void, Never>?
     private var snapshotTask: Task<Void, Never>?
     private var snapshotDeadline: SuspendingClock.Instant?
-    private var lastSnapshotDigest: Data?
+    private var sync = PhoneHubSync()
     private var lastFrameAt = Date()
     private var bridgeStreams: [String: PhoneStream] = [:]
     private var httpTasks: [String: Task<Void, Never>] = [:]
@@ -185,7 +184,7 @@ final class PhoneHubClient {
         openSSE: @escaping (String, String?, Bool) -> PhoneStream,
         buildAssets: @escaping () -> [AssetEntry],
         buildAuth: @escaping () -> AuthPayload,
-        buildSnapshot: @escaping () -> [String: Any]?,
+        buildSnapshot: @escaping () -> PhoneHubContents?,
         applyReconcile: @escaping ([[String: Any]]) -> [String],
         now: @escaping () -> Date = Date.init,
         makeSocket: ((URLRequest) -> PhoneHubSocket)? = nil,
@@ -206,13 +205,16 @@ final class PhoneHubClient {
             slowestRetryMs: Self.milliseconds(slowestRetry),
             wakeMaxRetryMs: Self.milliseconds(wakeMaxRetry)
         )
-        self.makeSocket = makeSocket ?? { request in
-            URLSessionPhoneHubSocket(request: request, maxFrameBytes: Self.maxFrameBytes)
-        }
+        self.makeSocket = makeSocket ?? Self.systemSocket
         self.pathMonitor = pathMonitor ?? SystemPhoneHubPathMonitor()
     }
 
+    static func systemSocket(for request: URLRequest) -> PhoneHubSocket {
+        URLSessionPhoneHubSocket(request: request, maxFrameBytes: maxFrameBytes)
+    }
+
     var isConnected: Bool { status == .connected }
+    var isSnapshotDue: Bool { sync.isDue }
     var lastNetworkPath: PhoneHubNetworkPath? { lifecycle.lastNetworkPath }
 
     private var activeSocket: PhoneHubSocket? {
@@ -252,6 +254,7 @@ final class PhoneHubClient {
     private static let noPhones: [String: Any] = ["type": "auth_sync", "pairedHashes": [], "pushSubscriptions": []]
 
     func stop(sendingSleep: Bool = false, forgettingPhones: Bool = false) {
+        if sendingSleep, sync.hubTakesDeltas { sendLastSnapshot() }
         let activeForFinal: PhoneHubSocket? = if let gen = lifecycle.activeGeneration {
             sockets.removeValue(forKey: gen)
         } else {
@@ -265,7 +268,6 @@ final class PhoneHubClient {
         sockets.removeAll()
         earlyFrames.removeAll()
         snapshotDeadline = nil
-        lastSnapshotDigest = nil
 
         let lastWords: [String: Any]? = if forgettingPhones {
             Self.noPhones
@@ -291,10 +293,12 @@ final class PhoneHubClient {
     }
 
     func willSleep() {
-        if snapshotTask != nil {
-            syncSnapshot(force: false)
-        }
+        sendLastSnapshot()
         apply(lifecycle.willSleep())
+    }
+
+    private func sendLastSnapshot() {
+        if snapshotTask != nil || sync.isDue { syncSnapshot(.lastBeforeSleep) }
     }
 
     func didWake() {
@@ -341,7 +345,7 @@ final class PhoneHubClient {
         snapshotDeadline = deadline
         let remaining = currentNow.duration(to: deadline)
         if remaining <= .zero {
-            syncSnapshot(force: false)
+            syncSnapshot(.whenClear)
             return
         }
         let delay = min(Duration.seconds(max(snapshotDebounce, 0)), remaining)
@@ -351,54 +355,25 @@ final class PhoneHubClient {
                 try? await Task.sleep(for: delay)
             }
             guard !Task.isCancelled else { return }
-            self?.syncSnapshot(force: false)
+            self?.syncSnapshot(.whenClear)
         }
     }
 
     func syncSnapshotNow() {
-        syncSnapshot(force: true)
+        syncSnapshot(.startingOver)
     }
 
-    private func syncSnapshot(force: Bool) {
+    private func syncSnapshot(_ turn: PhoneHubSync.Turn) {
         snapshotTask?.cancel()
         snapshotTask = nil
         snapshotDeadline = nil
-        guard let socket = activeSocket else { return }
+        guard let socket = activeSocket, sync.mayTake(turn) else { return }
         autoreleasepool {
-            guard let snapshot = buildSnapshot() else { return }
-            guard let encoded = encodeSnapshotFrame(snapshot, force: force) else { return }
-            lastSnapshotDigest = encoded.digest
-            socket.send(encoded.frame) { _ in }
-        }
-    }
-
-    private func encodeSnapshotFrame(_ snapshot: [String: Any], force: Bool) -> (frame: String, digest: Data)? {
-        var comparable = snapshot
-        let syncedAt = comparable.removeValue(forKey: "syncedAt")
-        guard JSONSerialization.isValidJSONObject(comparable),
-              let contentData = try? JSONSerialization.data(withJSONObject: comparable, options: [.sortedKeys])
-        else { return nil }
-        let digest = Data(SHA256.hash(data: contentData))
-        if !force, digest == lastSnapshotDigest { return nil }
-
-        var payload = Data(#"{"type":"snapshot_sync","snapshot":"#.utf8)
-        if let syncedAt {
-            let stamped = ["syncedAt": syncedAt]
-            guard JSONSerialization.isValidJSONObject(stamped),
-                  let syncedAtData = try? JSONSerialization.data(withJSONObject: stamped)
-            else { return nil }
-            if contentData.count == 2 {
-                payload.append(syncedAtData)
-            } else {
-                payload.append(syncedAtData.dropLast())
-                payload.append(UInt8(ascii: ","))
-                payload.append(contentData.dropFirst())
+            guard let contents = buildSnapshot() else { return }
+            for frame in sync.framesToSend(contents) {
+                socket.send(frame) { _ in }
             }
-        } else {
-            payload.append(contentData)
         }
-        payload.append(UInt8(ascii: "}"))
-        return (String(decoding: payload, as: UTF8.self), digest)
     }
 
     private func apply(_ effects: [PhoneHubLifecycle.Effect]) {
@@ -443,7 +418,6 @@ final class PhoneHubClient {
         case .syncAwake(let gen):
             guard lifecycle.activeGeneration == gen, let socket = sockets[gen] else { return }
             lastFrameAt = now()
-            lastSnapshotDigest = nil
             if onForgotten != nil { return askToForgetPhones(on: socket) }
             sendJSON(["type": "mac_awake"], on: socket)
             syncAssetsNow()
@@ -453,7 +427,7 @@ final class PhoneHubClient {
             snapshotTask?.cancel()
             snapshotTask = nil
             snapshotDeadline = nil
-            lastSnapshotDigest = nil
+            sync.connectionStarted()
             earlyFrames.removeAll()
             closeAllStreams()
             cancelAllHTTPTasks()
@@ -479,6 +453,7 @@ final class PhoneHubClient {
         let socket = makeSocket(request)
         sockets[gen] = socket
         earlyFrames.removeAll()
+        sync.connectionStarted()
         socket.resume()
 
         let pingText = encodeJSON(["type": "ping", "ts": millis(now())])
@@ -533,6 +508,7 @@ final class PhoneHubClient {
                     if object["type"] as? String == "pong" {
                         let buffered = earlyFrames
                         earlyFrames.removeAll()
+                        _ = sync.pongArrived(object)
                         apply(lifecycle.pongReceived(generation: gen))
                         for frame in buffered where lifecycle.activeGeneration == gen {
                             handleFrame(frame, on: socket, generation: gen)
@@ -617,11 +593,15 @@ final class PhoneHubClient {
             let ts = msg["ts"] ?? millis(now())
             sendJSON(["type": "pong", "ts": ts], on: socket)
         case "pong":
-            guard let forgettingID, msg["ts"] as? String == forgettingID, let onForgotten else { return }
-            self.forgettingID = nil
-            self.onForgotten = nil
-            stop()
-            onForgotten()
+            if let forgettingID, msg["ts"] as? String == forgettingID, let onForgotten {
+                self.forgettingID = nil
+                self.onForgotten = nil
+                stop()
+                return onForgotten()
+            }
+            if sync.pongArrived(msg) { syncSnapshot(.whenClear) }
+        case "snapshot_wanted":
+            if sync.isWanted(msg) { syncSnapshot(.startingOver) }
         case "http_req":
             handleHTTPRequest(msg, on: socket, generation: gen)
         case "sse_open":

@@ -6,8 +6,8 @@ enum PhoneHubSnapshot {
     private static let maxThreads = 200
     private static let maxMessagesPerThread = 80
     private static let maxRoutes = 50
-    private static let capturesMarkerBytes = Array("shades/captures".utf8)
-    private static let appSupportSuffixBytes = Array("library/application support/".utf8)
+    private nonisolated static let capturesMarkerBytes = Array("shades/captures".utf8)
+    private nonisolated static let appSupportSuffixBytes = Array("library/application support/".utf8)
 
     struct Config {
         var macEnvironmentID: String?
@@ -38,9 +38,8 @@ enum PhoneHubSnapshot {
         kittens: [Kitten],
         priorities: Priorities,
         config: Config
-    ) -> [String: Any] {
-        var snapshot: [String: Any] = [
-            "syncedAt": millis(config.now),
+    ) -> PhoneHubContents {
+        var rest: [String: Any] = [
             "timeZone": config.timeZone.identifier,
             "serverSendsScreen": config.serverSendsScreen,
             "kittens": kittens.map { encodeKitten($0, repositoryByPath: config.repositoryByPath) },
@@ -56,80 +55,85 @@ enum PhoneHubSnapshot {
             "priorities": encodePriorities(priorities),
         ]
         if let macEnv = config.macEnvironmentID, !macEnv.isEmpty {
-            snapshot["macEnvironmentId"] = macEnv
+            rest["macEnvironmentId"] = macEnv
         }
         let privateFolders = config.privateFolders.flatMap { $0.folders == nil ? nil : $0 }
         if let privateFolders {
-            snapshot["privateFolders"] = privateFolders.folders
-            snapshot["readableServerFolders"] = readableServerFolders(in: book, andOf: config.serverFolders, privateFolders: privateFolders)
+            rest["privateFolders"] = privateFolders.folders
+            rest["readableServerFolders"] = readableServerFolders(in: book, andOf: config.serverFolders, privateFolders: privateFolders)
         }
         if let usageLine = config.usageLine, !usageLine.isEmpty {
-            snapshot["usageLine"] = sanitize(usageLine)
+            rest["usageLine"] = sanitize(usageLine)
         }
         if let usage = config.usage, let data = try? JSONEncoder().encode(usage), let object = try? JSONSerialization.jsonObject(with: data) {
-            snapshot["usage"] = sanitizeStrings(in: object)
+            rest["usage"] = sanitizeStrings(in: object)
         }
         if let resetAt = config.claudeFallbackResetAt {
-            snapshot["claudeFallback"] = ["resetAt": millis(resetAt)]
+            rest["claudeFallback"] = ["resetAt": millis(resetAt)]
         }
         if let you = config.you, !you.isEmpty {
-            snapshot["you"] = you
+            rest["you"] = you
         }
 
         let owners = KittenBoard.Owners(kittens)
-        var allowedThreadIDs: Set<String> = []
+        var listed: [String: PhoneHubContents.Listed] = [:]
         var privateThreadIDs: Set<String> = []
+        var holds: [[String]: Bool?] = [:]
+        func holdHere(_ thread: AgentThread) -> Bool? {
+            if let known = holds[thread.folders] { return known }
+            let held = config.privateFolders?.holdHere(thread)
+            holds.updateValue(held, forKey: thread.folders)
+            return held
+        }
+        func isPrivate(_ thread: AgentThread, hasKittenOwner: Bool) -> Bool {
+            holdHere(thread) ?? !hasKittenOwner
+        }
 
         let waitingIDs = book.waiting.threadIDs.union(book.waiting.ideas.map(\.threadID))
-        var listedEntries: [String: [String: Any]] = [:]
         let sortedListed = book.listed.values.sorted { ($0.updatedAt, $0.id) > ($1.updatedAt, $1.id) }
         for thread in sortedListed {
+            if listed.count >= maxThreads, !book.unreadThreads.contains(thread.id), !waitingIDs.contains(thread.id) { continue }
             if staysOnMac(threadID: thread.id, thread: thread, in: book) { continue }
             let owner = owners.of(thread)
-            let isPrivate = isPrivateThread(thread, hasKittenOwner: owner != nil, privateFolders: config.privateFolders)
-            if isPrivate { privateThreadIDs.insert(thread.id) }
-            if allowedThreadIDs.count >= maxThreads, !book.unreadThreads.contains(thread.id), !waitingIDs.contains(thread.id) {
-                continue
-            }
-            allowedThreadIDs.insert(thread.id)
-            listedEntries[thread.id] = encodeListed(
-                thread,
-                owner: owner,
-                home: book.home(ofThread: thread.id),
-                repositoryByPath: config.repositoryByPath
+            if isPrivate(thread, hasKittenOwner: owner != nil) { privateThreadIDs.insert(thread.id) }
+            listed[thread.id] = PhoneHubContents.Listed(
+                thread: thread,
+                owner: owner?.id,
+                home: book.home(ofThread: thread.id) ?? owner.map(ChannelID.of),
+                repository: thread.projectPath.flatMap { config.repositoryByPath[FolderPath.standard($0)] },
+                mayBeRead: privateFolders.map { !$0.holdsBack(thread, here: holdHere(thread)) }
             )
-            if let privateFolders { listedEntries[thread.id]?["mayBeRead"] = !privateFolders.holdsBack(thread) }
         }
 
-        var encodedThreads: [String: [String: Any]] = [:]
-        for id in allowedThreadIDs {
+        var threads: [String: PhoneHubContents.Thread] = [:]
+        for (id, row) in listed {
             guard let channelThread = book.threads[id] else { continue }
-            let listed = book.listed[id]
-            let isPrivate = privateThreadIDs.contains(id)
-                || (listed.map { isPrivateThread($0, hasKittenOwner: channelThread.owner != nil, privateFolders: config.privateFolders) }
-                    ?? (channelThread.owner == nil))
-            encodedThreads[id] = encodeThread(
-                channelThread,
-                listed: listed,
-                omitMessages: isPrivate
+            let leavesOutWords = privateThreadIDs.contains(id) || isPrivate(row.thread, hasKittenOwner: channelThread.owner != nil)
+            threads[id] = PhoneHubContents.Thread(
+                id: channelThread.id,
+                title: channelThread.title,
+                home: channelThread.home,
+                machine: row.thread.machine,
+                hasYou: channelThread.hasYou,
+                updatedAt: row.thread.updatedAt,
+                owner: channelThread.owner,
+                messages: leavesOutWords ? [] : channelThread.messages.suffix(maxMessagesPerThread)
             )
         }
 
-        snapshot["listed"] = listedEntries
-        snapshot["threads"] = encodedThreads
-        snapshot["unreadThreads"] = book.unreadThreads.filter { allowedThreadIDs.contains($0) }.sorted()
-        snapshot["schedules"] = book.schedules
+        rest["unreadThreads"] = book.unreadThreads.filter { listed[$0] != nil }.sorted()
+        rest["schedules"] = book.schedules
             .filter { task in task.machine == .mac && hasKitten(task, kittens: kittens, listed: book.listed, repositoryByPath: config.repositoryByPath) }
             .map { encodeSchedule($0, repositoryByPath: config.repositoryByPath) }
-        snapshot["waiting"] = encodeWaiting(
+        rest["waiting"] = encodeWaiting(
             book.waiting,
             book: book,
-            allowedThreadIDs: allowedThreadIDs,
+            allowedThreadIDs: Set(listed.keys),
             privateThreadIDs: privateThreadIDs,
             lockdown: config.lockdown
         )
-        snapshot["shadesRoutes"] = book.shadesRoutes.filter { !$0.answersAboutMacFiles }.suffix(maxRoutes).map(encodeRoute)
-        return snapshot
+        rest["shadesRoutes"] = book.shadesRoutes.filter { !$0.answersAboutMacFiles }.suffix(maxRoutes).map(encodeRoute)
+        return PhoneHubContents(syncedAt: millis(config.now), rest: rest, listed: listed, threads: threads)
     }
 
     private static func readableServerFolders(in book: ChannelBook, andOf projects: [ProjectFolder], privateFolders: PrivateFolders) -> [[String: Any]] {
@@ -185,16 +189,16 @@ enum PhoneHubSnapshot {
         }
     }
 
-    static func sanitize(_ text: String) -> String {
+    nonisolated static func sanitize(_ text: String) -> String {
         let withoutScreen = Prompts.withoutBlocks(named: "screen", in: text)
         return redactCapturePaths(in: withoutScreen)
     }
 
-    private static func lowercaseASCII(_ byte: UInt8) -> UInt8 {
+    private nonisolated static func lowercaseASCII(_ byte: UInt8) -> UInt8 {
         (byte >= 65 && byte <= 90) ? byte + 32 : byte
     }
 
-    private static func findCapturesMarker(in utf8: String.UTF8View, from start: String.Index) -> Range<String.Index>? {
+    private nonisolated static func findCapturesMarker(in utf8: String.UTF8View, from start: String.Index) -> Range<String.Index>? {
         let needle = capturesMarkerBytes
         let needleCount = needle.count
         var index = start
@@ -215,7 +219,7 @@ enum PhoneHubSnapshot {
         return nil
     }
 
-    private static func appSupportStart(in utf8: String.UTF8View, before end: String.Index, limit: String.Index) -> String.Index? {
+    private nonisolated static func appSupportStart(in utf8: String.UTF8View, before end: String.Index, limit: String.Index) -> String.Index? {
         let suffix = appSupportSuffixBytes
         var probe = end
         var index = suffix.count - 1
@@ -228,7 +232,7 @@ enum PhoneHubSnapshot {
         }
     }
 
-    private static func isCapturePathDelimiter(_ scalar: UnicodeScalar) -> Bool {
+    private nonisolated static func isCapturePathDelimiter(_ scalar: UnicodeScalar) -> Bool {
         scalar.properties.isWhitespace
             || scalar == "\""
             || scalar == "'"
@@ -238,7 +242,7 @@ enum PhoneHubSnapshot {
             || scalar == "|"
     }
 
-    private static func redactCapturePaths(in text: String) -> String {
+    private nonisolated static func redactCapturePaths(in text: String) -> String {
         let utf8 = text.utf8
         guard var match = findCapturesMarker(in: utf8, from: utf8.startIndex) else {
             return text
@@ -352,12 +356,8 @@ enum PhoneHubSnapshot {
         return result
     }
 
-    private static func encodeListed(
-        _ thread: AgentThread,
-        owner: Kitten?,
-        home: ChannelID?,
-        repositoryByPath: [String: String]
-    ) -> [String: Any] {
+    nonisolated static func encodeListed(_ listed: PhoneHubContents.Listed) -> [String: Any] {
+        let thread = listed.thread
         var entry: [String: Any] = [
             "id": thread.id,
             "title": sanitize(thread.title),
@@ -368,21 +368,20 @@ enum PhoneHubSnapshot {
             "updatedAt": millis(thread.updatedAt),
             "createdBy": thread.startedByAgent ? "agent" : "user",
             "hasYourWords": thread.lastWordsFromYouAt != nil,
-            "home": homeKey(home ?? owner.map(ChannelID.of)),
+            "home": homeKey(listed.home),
             "model": thread.model,
             "stoppedByUsageLimit": thread.stoppedByUsageLimit,
         ]
         if let projectTitle = thread.projectTitle { entry["projectTitle"] = projectTitle }
         if let projectPath = thread.projectPath {
             entry["projectPath"] = projectPath
-            if let repo = repositoryByPath[FolderPath.standard(projectPath)] {
-                entry["repositoryKey"] = repo
-            }
+            if let repo = listed.repository { entry["repositoryKey"] = repo }
         }
         if let lastRunID = thread.lastRunID { entry["lastRunID"] = lastRunID }
         if let activeRunID = thread.activeRunID { entry["activeRunID"] = activeRunID }
         if let ended = thread.lastRunEndedAt { entry["lastRunEndedAt"] = millis(ended) }
-        if let owner { entry["ownerId"] = owner.id }
+        if let owner = listed.owner { entry["ownerId"] = owner }
+        if let mayBeRead = listed.mayBeRead { entry["mayBeRead"] = mayBeRead }
         if let provider = thread.provider { entry["provider"] = provider }
         if let pr = thread.pullRequest {
             var prDict: [String: Any] = [
@@ -397,27 +396,20 @@ enum PhoneHubSnapshot {
         return entry
     }
 
-    private static func encodeThread(_ thread: ChannelThread, listed: AgentThread?, omitMessages: Bool) -> [String: Any] {
-        let messages: [[String: Any]]
-        if omitMessages {
-            messages = []
-        } else {
-            messages = Array(thread.messages.suffix(maxMessagesPerThread)).map(encodeMessage)
-        }
+    nonisolated static func encodeThread(_ thread: PhoneHubContents.Thread) -> [String: Any] {
         var entry: [String: Any] = [
             "id": thread.id,
             "title": sanitize(thread.title),
             "home": homeKey(thread.home),
-            "machine": (listed?.machine ?? .mac).rawValue,
+            "machine": thread.machine.rawValue,
             "hasYou": thread.hasYou,
-            "updatedAt": millis(listed?.updatedAt ?? thread.latest.at),
-            "messages": messages,
+            "updatedAt": millis(thread.updatedAt),
         ]
         if let owner = thread.owner { entry["ownerId"] = owner }
         return entry
     }
 
-    private static func encodeMessage(_ message: ChannelMessage) -> [String: Any] {
+    nonisolated static func encodeMessage(_ message: ChannelMessage) -> [String: Any] {
         var entry: [String: Any] = [
             "id": message.id,
             "exchangeID": message.exchangeID,
@@ -655,7 +647,7 @@ enum PhoneHubSnapshot {
         }
     }
 
-    private static func homeKey(_ home: ChannelID?) -> String {
+    private nonisolated static func homeKey(_ home: ChannelID?) -> String {
         switch home {
         case .kitten(let id): return "c:\(id)"
         case .shades: return "shades"
@@ -663,7 +655,7 @@ enum PhoneHubSnapshot {
         }
     }
 
-    private static func speakerValue(_ speaker: Speaker) -> String {
+    private nonisolated static func speakerValue(_ speaker: Speaker) -> String {
         switch speaker {
         case .you: return "you"
         case .kitten(let id): return "kitten:\(id)"
@@ -672,7 +664,7 @@ enum PhoneHubSnapshot {
         }
     }
 
-    private static func millis(_ date: Date) -> Double {
+    private nonisolated static func millis(_ date: Date) -> Double {
         (date.timeIntervalSince1970 * 1000).rounded()
     }
 }

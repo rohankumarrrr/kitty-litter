@@ -167,7 +167,7 @@ final class PhoneUsageSteadyTests: XCTestCase {
 
     func testTheHubSnapshotIsTheSameASecondLaterWhenNothingChanged() async throws {
         func comparable(_ controller: AppController) throws -> Data {
-            var snapshot = controller.buildPhoneHubSnapshot()
+            var snapshot = controller.buildPhoneHubSnapshot().object
             snapshot.removeValue(forKey: "syncedAt")
             return try JSONSerialization.data(withJSONObject: snapshot, options: [.sortedKeys])
         }
@@ -211,7 +211,7 @@ final class PhoneUsageSteadyTests: XCTestCase {
         let said = "ENOENT: no such file or directory, open '/Users/someone/.claude/projects/-Users-someone-secret-client/0f6f2a52-1d5b-4f0e-9a3e-5c1c6f1f9f10.jsonl'"
         let controller = controller(reads: { _ in throw T3Error.rejected(said) })
         await limitsRefresh(controller)
-        let snapshot = controller.buildPhoneHubSnapshot()
+        let snapshot = controller.buildPhoneHubSnapshot().object
         let usage = try XCTUnwrap(snapshot["usage"] as? [String: Any])
         let json = String(decoding: try JSONSerialization.data(withJSONObject: usage, options: [.sortedKeys]), as: UTF8.self)
         XCTAssertFalse(json.contains("projects"), "the hub's usage carries a folder and a session: \(usage["problem"] ?? "")")

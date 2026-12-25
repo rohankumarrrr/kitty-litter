@@ -237,7 +237,7 @@ final class PhoneHubTests: XCTestCase {
             kittens: [steve, mochi],
             priorities: Priorities(focus: "Ship mobile hub", backlogs: [mochi.id: Backlog(items: [Backlog.Item(level: .doing, what: "Wave 2")])]),
             config: config
-        )
+        ).object
 
         let data = try JSONSerialization.data(withJSONObject: snapshot)
         let serialized = String(decoding: data, as: UTF8.self)
@@ -331,7 +331,7 @@ final class PhoneHubTests: XCTestCase {
             repositoryByPath: [:],
             now: noon
         )
-        let snapshot = PhoneHubSnapshot.build(book: book, kittens: [steve], priorities: Priorities(), config: config)
+        let snapshot = PhoneHubSnapshot.build(book: book, kittens: [steve], priorities: Priorities(), config: config).object
         let waiting = try XCTUnwrap(snapshot["waiting"] as? [String: Any])
         let reports = try XCTUnwrap(waiting["reports"] as? [[String: Any]])
         let approvals = try XCTUnwrap(waiting["approvals"] as? [[String: Any]])
@@ -450,7 +450,7 @@ final class PhoneHubTests: XCTestCase {
             fallbackModel: .fallback, workMode: .fullAccess, channelNotifications: [:], notifyFinished: .off, doNotDisturb: false, followUpBehavior: .steer,
             lockdown: nil, usageLine: nil, claudeFallbackResetAt: nil, you: nil, userStoppedRuns: [:], repositoryByPath: [:], now: noon
         )
-        let sent = try XCTUnwrap(PhoneHubSnapshot.build(book: book, kittens: [steve], priorities: Priorities(), config: config)["waiting"] as? [String: Any])
+        let sent = try XCTUnwrap(PhoneHubSnapshot.build(book: book, kittens: [steve], priorities: Priorities(), config: config).rest["waiting"] as? [String: Any])
         XCTAssertEqual(sent["settled"] as? [String], ["on-server"])
         XCTAssertEqual((sent["reports"] as? [[String: Any]])?.map { $0["request"] as? String }, [ask.request])
         XCTAssertEqual((sent["ideas"] as? [[String: Any]])?.map { $0["request"] as? String }, [idea.request])
@@ -931,6 +931,19 @@ final class PhoneHubTests: XCTestCase {
         }
         XCTAssertTrue(connected, "bridge did not sync snapshot and mark macAwake")
 
+        let savedSnapshot = stateDir.appendingPathComponent("snapshot.json")
+        func diskHas(_ words: String) -> Bool { (try? String(contentsOf: savedSnapshot, encoding: .utf8))?.contains(words) == true }
+        XCTAssertTrue(diskHas("Built."), "the first whole snapshot is on the hub's disk")
+        let wholeBook = book
+        book.listed["mac-t1"] = nil
+        book.threads["mac-t1"] = nil
+        client.scheduleSnapshotSync()
+        let isOffTheHubsDisk = await until(seconds: 10) { !diskHas("Built.") }
+        XCTAssertTrue(isOffTheHubsDisk, "a thread gone from the Mac leaves the real hub's disk at once")
+        XCTAssertTrue(diskHas("Nightly check"), "and the rest stays")
+        book = wholeBook
+        client.scheduleSnapshotSync()
+
         let (cssData, cssResp) = try await session.data(from: baseURL.appendingPathComponent("app.css"))
         XCTAssertEqual((cssResp as? HTTPURLResponse)?.statusCode, 200)
         let defaultHubCSS = String(decoding: cssData, as: UTF8.self)
@@ -1191,16 +1204,21 @@ final class PhoneHubTests: XCTestCase {
         }
 
         func send(_ text: String, completion: @escaping @Sendable (Error?) -> Void) {
+            var snapshotPing: String?
             if let data = text.data(using: .utf8),
                let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                 lock.withLock { sentFrames.append(obj) }
+                if obj["type"] as? String == "ping", let ts = obj["ts"] as? String, ts.hasPrefix("snapshot-") { snapshotPing = ts }
             }
             switch behavior {
             case .wedgedSend:
                 return
             case .failSend(let error):
                 completion(error)
-            case .healthy, .wedgedReceive, .connectThenWedgeReceive:
+            case .healthy:
+                completion(nil)
+                if let snapshotPing { deliver(.success(.string("{\"type\":\"pong\",\"ts\":\"\(snapshotPing)\"}"))) }
+            case .wedgedReceive, .connectThenWedgeReceive:
                 completion(nil)
             }
         }
@@ -1246,15 +1264,19 @@ final class PhoneHubTests: XCTestCase {
         }
 
         func drop(_ error: Error = URLError(.networkConnectionLost)) {
+            deliver(.failure(error))
+        }
+
+        private func deliver(_ result: Result<PhoneHubSocketMessage, Error>) {
             let waiter: (@Sendable (Result<PhoneHubSocketMessage, Error>) -> Void)? = lock.withLock {
                 let current = pendingReceive
                 pendingReceive = nil
                 if current == nil {
-                    queuedReceives.append(.failure(error))
+                    queuedReceives.append(result)
                 }
                 return current
             }
-            waiter?(.failure(error))
+            waiter?(result)
         }
 
         func close(code: URLSessionWebSocketTask.CloseCode) {
@@ -1327,7 +1349,7 @@ final class PhoneHubTests: XCTestCase {
             openSSE: { _, _, _ in PhoneStream() },
             buildAssets: { [] },
             buildAuth: { PhoneHubClient.AuthPayload(pairedHashes: [], vapidPrivateKey: "", vapidPublicKey: "", pushSubscriptions: []) },
-            buildSnapshot: { ["version": 1] },
+            buildSnapshot: { PhoneHubContents(rest: ["version": 1]) },
             applyReconcile: { _ in [] },
             now: now,
             makeSocket: { _ in
@@ -1735,7 +1757,7 @@ final class PhoneHubTests: XCTestCase {
             openSSE: { _, _, _ in PhoneStream() },
             buildAssets: { [] },
             buildAuth: { PhoneHubClient.AuthPayload(pairedHashes: [], vapidPrivateKey: "", vapidPublicKey: "", pushSubscriptions: []) },
-            buildSnapshot: { ["version": 1] },
+            buildSnapshot: { PhoneHubContents(rest: ["version": 1]) },
             applyReconcile: { _ in [] },
             now: { noon },
             makeSocket: { _ in queue.isEmpty ? FakePhoneHubSocket(behavior: .healthy) : queue.removeFirst() },
@@ -1843,11 +1865,10 @@ final class PhoneHubTests: XCTestCase {
             buildAuth: { PhoneHubClient.AuthPayload(pairedHashes: [], vapidPrivateKey: "", vapidPublicKey: "", pushSubscriptions: []) },
             buildSnapshot: {
                 builds += 1
-                return [
-                    "syncedAt": (clock.timeIntervalSince1970 * 1000).rounded(),
-                    "doNotDisturb": doNotDisturb,
-                    "usageLine": "steady",
-                ]
+                return PhoneHubContents(
+                    syncedAt: (clock.timeIntervalSince1970 * 1000).rounded(),
+                    rest: ["doNotDisturb": doNotDisturb, "usageLine": "steady"]
+                )
             },
             applyReconcile: { _ in [] },
             now: { clock },
@@ -1914,7 +1935,7 @@ final class PhoneHubTests: XCTestCase {
             buildAuth: { PhoneHubClient.AuthPayload(pairedHashes: [], vapidPrivateKey: "", vapidPublicKey: "", pushSubscriptions: []) },
             buildSnapshot: {
                 builds += 1
-                return ["version": version]
+                return PhoneHubContents(rest: ["version": version])
             },
             applyReconcile: { _ in [] },
             now: { Date(timeIntervalSince1970: 1_750_000_000) },

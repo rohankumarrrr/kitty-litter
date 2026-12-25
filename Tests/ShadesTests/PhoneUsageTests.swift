@@ -54,10 +54,10 @@ final class PhoneUsageTests: XCTestCase {
 
     func testTheHubSnapshotCarriesUsageOnlyWhenTheMacHasSome() throws {
         let book = ChannelBook.build(kittens: [], threads: [], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false)
-        let without = PhoneHubSnapshot.build(book: book, kittens: [], priorities: Priorities(), config: config(usage: nil))
+        let without = PhoneHubSnapshot.build(book: book, kittens: [], priorities: Priorities(), config: config(usage: nil)).object
         XCTAssertNil(without["usage"])
         let usage = try XCTUnwrap(PhoneUsage(board(), now: at))
-        let with = PhoneHubSnapshot.build(book: book, kittens: [], priorities: Priorities(), config: config(usage: usage))
+        let with = PhoneHubSnapshot.build(book: book, kittens: [], priorities: Priorities(), config: config(usage: usage)).object
         let sent = try XCTUnwrap(with["usage"] as? [String: Any])
         XCTAssertEqual((sent["spans"] as? [Any])?.count, 3)
         XCTAssertEqual(sent["meter"] as? String, "29% left")

@@ -3,11 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { ensurePrivateDir, screenAndMachine, writePrivateFileAtomic } from './config.mjs';
+import { takeSnapshotDelta } from './delta.mjs';
 
 export const MAX_UPLOAD_FILES = 10;
 export const MAX_FILE_BYTES = 50 * 1024 * 1024;
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 export const UPLOAD_TTL_MS = 10 * 60 * 1000;
+export const SNAPSHOT_SAVE_EVERY_MS = 5 * 60 * 1000;
 
 export function sha256Hex(value) {
   return crypto.createHash('sha256').update(value).digest('hex');
@@ -210,6 +212,7 @@ export function sanitizeSnapshot(raw, fallbackSyncedAt = null) {
       lockdown: isPlainObject(waitingRaw.lockdown) ? waitingRaw.lockdown : null,
       sendingIdeas: arrayOfStrings(waitingRaw.sendingIdeas),
       settled: Array.isArray(waitingRaw.settled) ? arrayOfStrings(waitingRaw.settled) : null,
+      settledBefore: Array.isArray(waitingRaw.settledBefore) ? arrayOfStrings(waitingRaw.settledBefore) : null,
     },
     shadesRoutes: arrayOfObjects(raw.shadesRoutes),
     priorities: {
@@ -269,7 +272,7 @@ function madeAt(row) {
 }
 
 export class HubState {
-  constructor({ stateDir, bridgeToken, now = () => Date.now() }) {
+  constructor({ stateDir, bridgeToken, now = () => Date.now(), snapshotSaveEveryMs = SNAPSHOT_SAVE_EVERY_MS }) {
     this.stateDir = stateDir;
     this.assetsDir = path.join(stateDir, 'assets');
     this.authPath = path.join(stateDir, 'auth.json');
@@ -277,9 +280,14 @@ export class HubState {
     this.reconcilePath = path.join(stateDir, 'reconcile.json');
     this.bridgeToken = bridgeToken;
     this.now = now;
+    this.snapshotSaveEveryMs = snapshotSaveEveryMs;
+    this.snapshotSaveTimer = null;
+    this.isSnapshotUnsaved = false;
+    this.oldSnapshotMustGo = false;
 
     ensurePrivateDir(this.stateDir, 0o700);
     ensurePrivateDir(this.assetsDir, 0o700);
+    this.#removeUnfinishedSnapshots();
 
     this.assets = new Map();
     this.auth = this.#readJson(this.authPath, defaultAuth());
@@ -307,6 +315,13 @@ export class HubState {
       return parsed && typeof parsed === 'object' ? parsed : fallback;
     } catch {
       return fallback;
+    }
+  }
+
+  #removeUnfinishedSnapshots() {
+    const opening = `.${path.basename(this.snapshotPath)}.`;
+    for (const name of fs.readdirSync(this.stateDir)) {
+      if (name.startsWith(opening) && name.endsWith('.tmp')) fs.rmSync(path.join(this.stateDir, name), { force: true });
     }
   }
 
@@ -428,12 +443,76 @@ export class HubState {
 
   syncSnapshot(payload) {
     if (!isPlainObject(payload)) return;
-    const merged = sanitizeSnapshot(payload, this.now());
-    this.snapshot = merged;
-    writePrivateFileAtomic(this.snapshotPath, JSON.stringify(merged), 0o600);
+    this.#takeFromTheMac(payload, { savesNow: true });
+  }
+
+  takeSnapshotDelta(at, delta) {
+    try {
+      const taken = takeSnapshotDelta({ ...at, snapshot: this.snapshot }, delta);
+      if (!taken) return null;
+      this.#takeFromTheMac(taken.snapshot, taken);
+      return { epoch: taken.epoch, revision: taken.revision };
+    } catch {
+      return null;
+    }
+  }
+
+  forgetWords() {
+    const { threads, listed, schedules, waiting, shadesRoutes, priorities, ...rest } = this.snapshot;
+    const settledBefore = [...(waiting.settledBefore || []), ...(waiting.settled || [])];
+    this.#replaceSnapshot({ ...rest, waiting: { lockdown: waiting.lockdown, settledBefore } }, { savesNow: true });
+  }
+
+  #takeFromTheMac(raw, { savesNow }) {
+    this.#replaceSnapshot(raw, { savesNow });
     if (this.reconcile.takenSince.length === 0) return;
-    this.reconcile = { ...this.reconcile, takenSince: [] };
-    writePrivateFileAtomic(this.reconcilePath, JSON.stringify(this.reconcile), 0o600);
+    this.saveSnapshot();
+    if (this.isSnapshotUnsaved) return;
+    const reconcile = { ...this.reconcile, takenSince: [] };
+    try {
+      writePrivateFileAtomic(this.reconcilePath, JSON.stringify(reconcile), 0o600);
+      this.reconcile = reconcile;
+    } catch {
+    }
+  }
+
+  #replaceSnapshot(raw, { savesNow }) {
+    this.snapshot = sanitizeSnapshot(raw, this.now());
+    this.isSnapshotUnsaved = true;
+    if (savesNow) {
+      this.oldSnapshotMustGo = true;
+      this.saveSnapshot();
+    } else {
+      this.#saveSnapshotLater();
+    }
+  }
+
+  #saveSnapshotLater() {
+    if (this.snapshotSaveTimer) return;
+    this.snapshotSaveTimer = setTimeout(() => this.saveSnapshot(), this.snapshotSaveEveryMs);
+    this.snapshotSaveTimer.unref();
+  }
+
+  saveSnapshot() {
+    clearTimeout(this.snapshotSaveTimer);
+    this.snapshotSaveTimer = null;
+    if (!this.isSnapshotUnsaved) return;
+    try {
+      writePrivateFileAtomic(this.snapshotPath, JSON.stringify(this.snapshot), 0o600);
+      this.isSnapshotUnsaved = false;
+      this.oldSnapshotMustGo = false;
+    } catch {
+      if (this.oldSnapshotMustGo) this.#removeSavedSnapshot();
+      this.#saveSnapshotLater();
+    }
+  }
+
+  #removeSavedSnapshot() {
+    try {
+      fs.rmSync(this.snapshotPath, { force: true });
+      this.oldSnapshotMustGo = false;
+    } catch {
+    }
   }
 
   recordReconcileAction(action) {
@@ -483,11 +562,12 @@ export class HubState {
   }
 
   handled() {
+    const { settled, settledBefore } = this.snapshot.waiting;
     const actions = [...this.reconcile.takenSince, ...this.reconcile.actions];
     const onRow = Map.groupBy(actions, (action) => action.id);
     const cleared = new Set(actions.flatMap((action) => arrayOfObjects(action.rows).map(nameOf)));
     const isAbout = (action, row) => (action.shown && row.shown ? action.shown === row.shown : !(madeAt(row) > action.at));
-    const settledOnYourMac = new Set(this.snapshot.waiting?.settled || []);
+    const settledOnYourMac = new Set([...(settled || []), ...(settledBefore || [])]);
     const onRequests = actions.filter((action) => action.request);
     return {
       presses: new Map(actions.map((action) => [action.pressed, action.value])),
