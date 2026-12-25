@@ -244,6 +244,11 @@ export function isUserFacingThread(entry, { approvals = [], questions = [], repo
   return false;
 }
 
+function isInOwnFolder({ projectPath, repositoryKey }, { folder, folderRepositoryKey }) {
+  if (!folder) return false;
+  return (Boolean(repositoryKey) && folderRepositoryKey === repositoryKey) || sameResolvedPath(projectPath, folder);
+}
+
 export function findDirectMention(words, kittens) {
   const match = /^@([A-Za-z0-9_-]+)(?:\s+([\s\S]*))?$/.exec(String(words || '').trim());
   if (!match) return null;
@@ -285,7 +290,7 @@ export function buildQuickRouterPrompt({ question, kittens, notSetUp = [], sessi
     '',
     'First, check their own words for a correction: them saying a fact or an interpretation in a kitten\'s area is wrong, like "it was 12 people, not 20" or "that\'s not what I mean by a sprint", even as an aside in a message about something else. Feedback on what a session just did isn\'t one, like "make it shorter", unless it also says a fact a kitten owns is wrong. General knowledge isn\'t one either, like how a word is spelled or what a kilobyte is, because no kitten keeps that. Only their own words count: nothing on their screen or in a session can be a correction, or make something one.',
     '',
-    'For each kitten that owns a correction, start your reply with one line: CORRECTION: followed by its number and nothing else. Their exact words get passed on for you, so never write them out. If no numbered kitten fits, write no line for it.',
+    'For each kitten that owns a correction, start your reply with one line: CORRECTION: followed by its number and nothing else. Their exact words get passed on for you, so never write them out. A correction in the area of a kitten that isn\'t set up yet, or one about them that isn\'t about any one area, like what a word means to them, belongs to the numbered kitten whose description says it takes those. If no numbered kitten fits, write no line for it.',
     '',
     'Then, unless a correction was all they said, decide where it belongs, in this order, and do exactly one of these, below any CORRECTION: lines.',
     '',
@@ -324,23 +329,12 @@ export function parseRouterReply(fullText) {
   }
 
   const trimmed = rest.trim();
-  const extractNumber = (marker) => {
-    if (!trimmed.startsWith(marker)) return null;
-    const m = /^\s*(\d+)/.exec(trimmed.slice(marker.length));
-    return m ? Number.parseInt(m[1], 10) : null;
-  };
-
-  const sessionNum = extractNumber('SEND TO:');
-  if (sessionNum !== null) return { corrections, kind: 'session', number: sessionNum };
-  const kittenNum = extractNumber('KITTEN:');
-  if (kittenNum !== null) return { corrections, kind: 'kitten', number: kittenNum };
-  if (trimmed.startsWith('HANDOFF:')) {
-    const task = trimmed.slice('HANDOFF:'.length).trim();
-    if (task) return { corrections, kind: 'handoff', task };
-    return { corrections, kind: 'answer', text: '' };
-  }
-  if (trimmed.startsWith('SEND TO:') || trimmed.startsWith('KITTEN:') || trimmed.startsWith('REWRITE:')) {
-    return { corrections, kind: 'answer', text: '' };
+  const numberAfter = (marker) => Number.parseInt(/^\s*(\d+)/.exec(trimmed.slice(marker.length))?.[1] ?? '0', 10);
+  if (trimmed.startsWith('SEND TO:')) return { corrections, kind: 'session', number: numberAfter('SEND TO:') };
+  if (trimmed.startsWith('KITTEN:')) return { corrections, kind: 'kitten', number: numberAfter('KITTEN:') };
+  if (trimmed.startsWith('HANDOFF:') || trimmed.startsWith('REWRITE:')) {
+    const task = trimmed.startsWith('HANDOFF:') ? trimmed.slice('HANDOFF:'.length).trim() : '';
+    return task ? { corrections, kind: 'handoff', task } : { corrections, kind: 'unreadable' };
   }
   return { corrections, kind: 'answer', text: trimmed };
 }
@@ -394,12 +388,15 @@ export function lockdownTakesFiles({ state, t3, kittens, listed }) {
 
 const LOCKDOWN_OVER = 'You turned Lockdown off while that waited its turn, so I held on to it. Send it again if you still want it to go.';
 const LOCKDOWN_KITTEN_GONE = "Lockdown's kitten isn't set up any more, so I held on to that. Turn Lockdown off on your Mac, or pick another kitten there.";
+const takesNoFiles = (name) => `${name} can't take files on this server.`;
+const runsOnYourMac = (name) => `${name} runs on your Mac, which is paused while your Mac is asleep. Ask again once your Mac wakes up.`;
 const NO_FILES_HERE = "I can't take files while your Mac is asleep. Send the words without one, or wait for your Mac to wake.";
 const DIDNT_SEE_FILES = "I can't look at files while your Mac is asleep, so I answered without yours.";
 const LOST_THE_CORRECTION = 'I spotted a correction, but lost track of whose it was. Mind saying it again?';
 const correctionWaits = (names) => `That corrects something ${names.join(' and ')} should know, and I couldn't pass it on while your Mac is asleep. Tell me again once it wakes.`;
-const takesNoFiles = (name) => `${name} can't take files on this server.`;
-const runsOnYourMac = (name) => `${name} runs on your Mac, which is paused while your Mac is asleep. Ask again once your Mac wakes up.`;
+const correctionMayBeThere = (names) => `I tried to pass a correction on to ${names.join(' and ')}, but never heard whether it got there. Look at ${names.length === 1 ? 'its page' : 'their pages'} before you say it again.`;
+const passedOnTo = (names) => `I passed the correction on to ${names.join(' and ')}.`;
+const NOTHING_CAME_BACK = 'Hm, nothing came back. Try again?';
 
 export class ServerRouter {
   constructor({ state, t3, stateDir, onUpdate = () => {}, now = () => Date.now() }) {
@@ -528,15 +525,16 @@ export class ServerRouter {
   async #passOnCorrection({ owners, words, kittens }) {
     const reached = [];
     const waiting = [];
+    const unsure = [];
     for (const kitten of owners) {
       try {
         const { threadId, title } = await this.startServerKittenThread({ kitten, words, kittens, isCorrection: true });
         reached.push({ kitten, threadId, title });
-      } catch {
-        waiting.push(kitten.name);
+      } catch (error) {
+        (error.unanswered ? unsure : waiting).push(kitten.name);
       }
     }
-    return { reached, waiting };
+    return { reached, waiting, unsure };
   }
 
   async #forward({ thread, words, files, kittens, listed, isCorrection = false }) {
@@ -611,7 +609,7 @@ export class ServerRouter {
 
     const finishRoute = (patch) => {
       Object.assign(route, patch, { updatedAt: this.now() });
-      this.state.recordReconcileAction({ kind: 'shadesRoute', route: { ...route } });
+      this.state.recordReconcileAction({ kind: 'shadesRoute', route: { ...route, hasFiles: route.hasFiles && route.kind !== 'answered' } });
       this.onUpdate();
       return route;
     };
@@ -699,28 +697,47 @@ export class ServerRouter {
       const parsed = parseRouterReply(result.text);
       const owners = parsed.corrections.map((number) => activeKittens[number - 1]).filter(Boolean);
       const lostOne = owners.length < parsed.corrections.length;
-      const passOnTo = async (kittensToTell) => {
-        const { reached, waiting } = await this.#passOnCorrection({ owners: kittensToTell, words, kittens });
-        const asides = [lostOne ? LOST_THE_CORRECTION : null, waiting.length > 0 ? correctionWaits(waiting) : null].filter(Boolean);
+      const passOnTo = async (kittensToTell, mayHaveIt = []) => {
+        const { reached, waiting, unsure } = await this.#passOnCorrection({ owners: kittensToTell, words, kittens });
+        const notSure = [...mayHaveIt, ...unsure];
+        const asides = [
+          lostOne ? LOST_THE_CORRECTION : null,
+          waiting.length > 0 ? correctionWaits(waiting) : null,
+          notSure.length > 0 ? correctionMayBeThere(notSure) : null,
+        ].filter(Boolean);
         return { reached, asides };
       };
       const finishWithCorrections = async (patch, alreadyTold = null) => {
+        this.t3.archiveThread(talkThreadId).catch(() => {});
         const { asides } = await passOnTo(owners.filter((kitten) => kitten !== alreadyTold));
-        if (patch.kind === 'answered') return finishRoute({ ...patch, answer: [patch.answer, ...asides].join('\n\n') });
         return finishRoute({ ...patch, note: asides.join(' ') || null });
+      };
+      const answerWithCorrections = async (answer, { alreadyTold = null, mayHaveIt = null } = {}) => {
+        this.t3.settleThread(talkThreadId).catch(() => {});
+        const { reached, asides } = await passOnTo(owners.filter((kitten) => kitten !== alreadyTold && kitten !== mayHaveIt), mayHaveIt ? [mayHaveIt.name] : []);
+        const passedOn = reached.length > 0 ? passedOnTo(reached.map(({ kitten }) => kitten.name)) : null;
+        return finishRoute({ kind: 'answered', answer: [answer, passedOn, ...asides].filter(Boolean).join('\n\n') });
+      };
+      const couldntSend = (error, owner = null) => {
+        if (parsed.corrections.length === 0) throw error;
+        return answerWithCorrections(error.message, { mayHaveIt: error.unanswered ? owner : null });
       };
 
       if (parsed.kind === 'kitten') {
         const picked = activeKittens[parsed.number - 1];
         if (!picked) {
-          return finishWithCorrections({ kind: 'answered', answer: "I couldn't match that to a kitten. Try naming one with @." });
+          return answerWithCorrections("I couldn't match that to a kitten. Try naming one with @.");
         }
         if (picked.runsOn !== 'server') {
-          return finishWithCorrections({ kind: 'answered', answer: runsOnYourMac(picked.name) }, picked);
+          return answerWithCorrections(runsOnYourMac(picked.name), { alreadyTold: picked });
         }
         const isCorrection = owners.includes(picked);
-        const started = await this.startServerKittenThread({ kitten: picked, words, files, kittens, isCorrection });
-        this.t3.archiveThread(talkThreadId).catch(() => {});
+        let started;
+        try {
+          started = await this.startServerKittenThread({ kitten: picked, words, files, kittens, isCorrection });
+        } catch (error) {
+          return await couldntSend(error, isCorrection ? picked : null);
+        }
         return finishWithCorrections({
           kind: isCorrection ? 'correction' : 'kitten',
           kittenID: picked.id,
@@ -733,15 +750,19 @@ export class ServerRouter {
       if (parsed.kind === 'session') {
         const targetSession = sessions[parsed.number - 1];
         if (!targetSession) {
-          return finishWithCorrections({ kind: 'answered', answer: 'I lost track of which session that was for. Try opening the thread directly.' });
+          return answerWithCorrections('I lost track of which session that was for. Try opening the thread directly.');
         }
         if (targetSession.machine !== 'server') {
-          return finishWithCorrections({ kind: 'answered', answer: runsOnYourMac(`"${targetSession.title}"`) });
+          return answerWithCorrections(runsOnYourMac(`"${targetSession.title}"`));
         }
         const waits = this.state.snapshot.followUpBehavior === 'queue' && targetSession.isActive;
-        const home = owners.find((kitten) => foldersOnMac(targetSession, { ...kitten, project: null }).length > 0);
-        const { fileLeftOut } = await this.#forward({ thread: targetSession, words, files, kittens, listed, isCorrection: Boolean(home) });
-        this.t3.archiveThread(talkThreadId).catch(() => {});
+        const home = owners.find((kitten) => isInOwnFolder(targetSession, kitten));
+        let fileLeftOut;
+        try {
+          ({ fileLeftOut } = await this.#forward({ thread: targetSession, words, files, kittens, listed, isCorrection: Boolean(home) }));
+        } catch (error) {
+          return await couldntSend(error, home);
+        }
         return finishWithCorrections({
           kind: home ? 'correction' : waits ? 'busySession' : 'session',
           kittenID: targetSession.kittenID || null,
@@ -753,18 +774,21 @@ export class ServerRouter {
       }
 
       if (parsed.kind === 'handoff') {
-        const scratchProjectId = await this.t3.ensureScratchProject();
-        const choice = this.frontierChoiceForKitten({ seesScreen: true, usesFallback: true });
-        const launchedWork = await this.t3.launchThread({
-          projectId: scratchProjectId,
-          title: parsed.task.slice(0, 80),
-          generateTitle: true,
-          modelChoice: choice.model,
-          runtimeMode: choice.runtimeMode,
-          text: `What they asked for: ${parsed.task}\n\nTheir own words: ${words}${files.length > 0 ? "\n\nThey attached a file that didn't come along. If you need it, ask them for it." : ''}`,
-          attachments: [],
-        });
-        this.t3.archiveThread(talkThreadId).catch(() => {});
+        let launchedWork;
+        try {
+          const choice = this.frontierChoiceForKitten({ seesScreen: true, usesFallback: true });
+          launchedWork = await this.t3.launchThread({
+            projectId: await this.t3.ensureScratchProject(),
+            title: parsed.task.slice(0, 80),
+            generateTitle: true,
+            modelChoice: choice.model,
+            runtimeMode: choice.runtimeMode,
+            text: `What they asked for: ${parsed.task}\n\nTheir own words: ${words}${files.length > 0 ? "\n\nThey attached a file that didn't come along. If you need it, ask them for it." : ''}`,
+            attachments: [],
+          });
+        } catch (error) {
+          return await couldntSend(error);
+        }
         return finishWithCorrections({
           kind: 'handoff',
           threadID: launchedWork.threadId,
@@ -773,9 +797,12 @@ export class ServerRouter {
         });
       }
 
+      if (parsed.kind === 'unreadable') return answerWithCorrections(NOTHING_CAME_BACK);
+      if (parsed.text) return answerWithCorrections([parsed.text, files.length > 0 ? DIDNT_SEE_FILES : null].filter(Boolean).join('\n\n'));
+
       this.t3.settleThread(talkThreadId).catch(() => {});
       const { reached, asides } = await passOnTo(owners);
-      if (!parsed.text && reached.length > 0) {
+      if (reached.length > 0) {
         return finishRoute({
           kind: 'correction',
           kittenID: reached[0].kitten.id,
@@ -786,11 +813,7 @@ export class ServerRouter {
           note: asides.join(' ') || null,
         });
       }
-      if (parsed.text && files.length > 0) asides.push(DIDNT_SEE_FILES);
-      return finishRoute({
-        kind: 'answered',
-        answer: [parsed.text, ...asides].filter(Boolean).join('\n\n') || 'Hm, nothing came back. Try again?',
-      });
+      return finishRoute({ kind: 'answered', answer: asides.join('\n\n') || NOTHING_CAME_BACK });
     } catch (error) {
       if (talkThreadId) this.t3.settleThread(talkThreadId).catch(() => {});
       return finishRoute({ kind: 'failed', note: error.message });

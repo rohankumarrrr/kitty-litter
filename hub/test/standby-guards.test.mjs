@@ -165,6 +165,7 @@ describe('What your phone shows and sends while the Mac sleeps', { timeout: 20_0
   const act = (body) => post('/act', { 'content-type': 'application/json' }, JSON.stringify(body));
 
   async function send(words, lockdown, { file, ...changes } = {}) {
+    await until(() => hub.t3.connected);
     lockTo(lockdown, changes);
     const calls = t3.rpcLog.length;
     const routes = hub.state.localRoutes.length;
@@ -316,9 +317,11 @@ describe('What your phone shows and sends while the Mac sleeps', { timeout: 20_0
     const WORDS = 'The rent is due on the 3rd, not the 1st';
     const NOTE = /As far as Shades can tell, their words above correct something you look after/;
     const isRouter = (thread) => thread.title === 'Shades router';
-    const says = async (reply, changes = {}) => {
+    const says = async (reply, changes = {}, trouble = () => null) => {
       t3.setNextRouterReply(reply);
+      t3.setTrouble((tag, payload) => (payload.title === 'Shades router' ? null : trouble(tag, payload)));
       const { route, started, sent } = await send(WORDS, null, changes);
+      t3.setTrouble(() => null);
       const toKittens = started.filter((thread) => !isRouter(thread));
       return { route, sent: sent.filter((message) => message.threadId === 'pinned'), started: toKittens, told: toKittens.map((thread) => thread.projectId) };
     };
@@ -350,7 +353,7 @@ describe('What your phone shows and sends while the Mac sleeps', { timeout: 20_0
 
     it('goes along with an answer, some work and a hand-off', async () => {
       const answered = await says('CORRECTION: 1\nThe 3rd it is.');
-      assert.deepEqual([answered.told, answered.route.kind, answered.route.answer], [['alpha'], 'answered', 'The 3rd it is.']);
+      assert.deepEqual([answered.told, answered.route.kind, answered.route.answer], [['alpha'], 'answered', 'The 3rd it is.\n\nI passed the correction on to Alpha.']);
       const both = await says('CORRECTION: 1\nKITTEN: 4');
       assert.deepEqual([both.told, both.route.kind, both.route.kittenName], [['garden', 'alpha'], 'kitten', 'Garden']);
       assert.deepEqual(both.started.map((thread) => NOTE.test(thread.initialMessage.text)), [false, true]);
@@ -388,12 +391,71 @@ describe('What your phone shows and sends while the Mac sleeps', { timeout: 20_0
       assert.match(answered.route.answer, /^The 3rd it is\.\n\nI spotted a correction/);
     });
 
-    it('still goes when the rest of what you said has nowhere to go', async () => {
-      for (const [rest, says_] of [['KITTEN: 3', /^Spout runs on your Mac/], ['KITTEN: 9', /^I couldn't match that/], ['SEND TO: 99', /^I lost track of which session/]]) {
+    const PASSED_ON = 'I passed the correction on to Alpha.';
+    const nowhereToGo = [
+      ['KITTEN: 3', /^Spout runs on your Mac/],
+      ['KITTEN: 9', /^I couldn't match that/],
+      ['KITTEN: Garden', /^I couldn't match that/],
+      ['SEND TO: 99', /^I lost track of which session/],
+      ['SEND TO: the bills one', /^I lost track of which session/],
+      ['HANDOFF:', /^Hm, nothing came back/],
+      ['REWRITE: The 3rd', /^Hm, nothing came back/],
+    ];
+
+    it('still goes when the rest of what you said has nowhere to go, and says it went', async () => {
+      for (const [rest, why] of nowhereToGo) {
         const { route, told } = await says(`CORRECTION: 1\n${rest}`);
         assert.deepEqual([told, route.kind], [['alpha'], 'answered'], rest);
-        assert.match(route.answer, says_);
+        assert.match(route.answer, why);
+        assert.ok(route.answer.endsWith(`\n\n${PASSED_ON}`), rest);
+        assert.match((await says(rest)).route.answer, why);
       }
+      assert.match((await says('CORRECTION: 3\nKITTEN: 3')).route.answer, /^Spout runs on your Mac.* once your Mac wakes up\.$/);
+    });
+
+    it('still goes when the rest of what you said fails to send', async () => {
+      const loft = kitten('Loft', { project: '/mac/loft', projectRepositoryKey: 'example.com/nowhere' });
+      const kittens = [...KITTENS, loft];
+      const unmatched = await says('CORRECTION: 1\nKITTEN: 5', { kittens });
+      assert.deepEqual([unmatched.told, unmatched.route.kind], [['alpha'], 'answered']);
+      assert.equal(unmatched.route.answer, `Loft isn't matched to a T3 project on this server yet.\n\n${PASSED_ON}`);
+      const alone = await says('KITTEN: 5', { kittens });
+      assert.deepEqual([alone.route.kind, alone.route.note], ['failed', "Loft isn't matched to a T3 project on this server yet."]);
+
+      const refusals = [
+        ['HANDOFF: Move the reminder', (tag, payload) => tag === 'orchestration.launchThread' && payload.projectId === 'proj-scratch'],
+        ['SEND TO: 1', (tag, payload) => payload.type === 'message.dispatch'],
+      ];
+      for (const [rest, isRefused] of refusals) {
+        await pinnedFirst();
+        const { route, told } = await says(`CORRECTION: 4\n${rest}`, {}, (...call) => (isRefused(...call) ? 'refused' : null));
+        assert.equal(told.at(-1), 'garden', rest);
+        assert.deepEqual([route.kind, route.answer], ['answered', 'Not today.\n\nI passed the correction on to Garden.'], rest);
+      }
+    });
+
+    it("goes without your file to a kitten that can't take it", async () => {
+      const noFiles = [...KITTENS, kitten('Hush', { project: '/mac/alpha', projectRepositoryKey: 'example.com/alpha', seesScreen: false, refusesAttachedFiles: true })];
+      const { route, started, told } = await says('CORRECTION: 1\nKITTEN: 1', { kittens: noFiles, serverSendsScreen: true, file: 'bill.png' });
+      assert.deepEqual([told, route.kind], [['alpha'], 'answered']);
+      assert.deepEqual(started[0].initialMessage.attachments, []);
+      assert.equal(route.answer, `Alpha can't take files on this server.\n\n${PASSED_ON}`);
+    });
+
+    it("isn't sent twice, or called lost, when nobody knows whether it got there", async () => {
+      const unsure = /never heard whether it got there\. Look at its page before you say it again\.$/;
+      for (const reply of ['CORRECTION: 1', 'CORRECTION: 1\nKITTEN: 1']) {
+        const { route, told } = await says(reply, {}, (tag) => (tag === 'orchestration.launchThread' ? 'answer lost' : null));
+        assert.deepEqual([told, route.kind], [['alpha'], 'answered'], reply);
+        assert.match(route.answer, unsure);
+        assert.doesNotMatch(route.answer, /couldn't pass it on|I passed/);
+      }
+    });
+
+    it('about you in general goes to the kitten that takes those', async () => {
+      const { started } = await send('A sprint is two weeks to me', null);
+      const [router] = started.filter(isRouter);
+      assert.match(router.initialMessage.text, /isn't about any one area, like what a word means to them, belongs to the numbered kitten whose description says it takes those/);
     });
   });
 
@@ -415,6 +477,8 @@ describe('What your phone shows and sends while the Mac sleeps', { timeout: 20_0
       assert.match(prompts(started)[0], /They attached a file you can't see here\. Never guess what's in it\./);
       assert.doesNotMatch(prompts(started)[0], /bill\.png/);
       assert.equal(route.answer, "Forty two.\n\nI can't look at files while your Mac is asleep, so I answered without yours.");
+      const kept = () => hub.state.reconcile.actions.findLast((action) => action.kind === 'shadesRoute').route;
+      assert.deepEqual([route.hasFiles, kept().hasFiles], [true, false], "the Mac keeps an answer off your phone when it's about a file, and this one isn't");
       const plain = await send('What is six times seven?', null, { serverSendsScreen: true });
       assert.doesNotMatch(prompts(plain.started)[0], /attached/);
       assert.equal(plain.route.answer, 'Forty two.');

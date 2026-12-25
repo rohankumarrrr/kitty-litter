@@ -696,6 +696,8 @@ export class T3AuthClient {
   }
 }
 
+const unanswered = (message) => Object.assign(new Error(message), { unanswered: true });
+
 export class T3Client extends EventEmitter {
   constructor({ origin, stateDir, t3Bin = 't3', fetchImpl = null, execFileImpl = null, connectWsImpl = null, now = () => Date.now() }) {
     super();
@@ -753,7 +755,7 @@ export class T3Client extends EventEmitter {
     this.pingTimer = null;
     for (const [, call] of this.pendingCalls) {
       clearTimeout(call.timer);
-      call.reject(new Error('T3 client stopped'));
+      call.reject(unanswered('T3 client stopped'));
     }
     this.pendingCalls.clear();
     if (this.ws) {
@@ -817,7 +819,7 @@ export class T3Client extends EventEmitter {
     this.connected = false;
     for (const [reqId, call] of this.pendingCalls) {
       clearTimeout(call.timer);
-      call.reject(new Error('T3 connection lost'));
+      call.reject(unanswered('T3 connection lost'));
       this.pendingCalls.delete(reqId);
     }
     this.subByRequestId.clear();
@@ -926,7 +928,7 @@ export class T3Client extends EventEmitter {
       const id = this.#nextId();
       const timer = setTimeout(() => {
         this.pendingCalls.delete(id);
-        reject(new Error(`T3 RPC timed out: ${method}`));
+        reject(unanswered(`T3 RPC timed out: ${method}`));
       }, CALL_TIMEOUT_MS);
       this.pendingCalls.set(id, { resolve, reject, timer });
       this.ws.sendJson({ _tag: 'Request', id, tag: method, payload, headers: [] });

@@ -75,6 +75,17 @@ final class ShadesRoutingReviewTests: XCTestCase {
         return String(decoding: data, as: UTF8.self)
     }
 
+    func testARoutesNoteKeepsEverythingItHasToSay() {
+        let route = { (kind: ShadesRoute.Kind, note: String?, leftOut: Bool) in
+            CatWords.routeNote(ShadesRoute(id: "r", asked: "Add it", at: self.at, kind: kind, note: note, fileLeftOut: leftOut))
+        }
+        XCTAssertNil(route(.kitten, nil, false))
+        XCTAssertEqual(route(.handoff, nil, true), "Your file was left out.")
+        XCTAssertEqual(route(.handoff, "Tell me again.", true), "Your file was left out. Tell me again.")
+        XCTAssertEqual(route(.busySession, "Tell me again.", false), "Queued behind current work. Tell me again.")
+        XCTAssertEqual(route(.failed, "No reply.", false), "No reply.")
+    }
+
     func testMobileShadesKittenChipsPersistAfterLeavingAndReturning() {
         let book = ChannelBook.build(
             kittens: [steve, pepper],
