@@ -952,16 +952,7 @@ final class ChannelsView: QuietView {
             if self.isNarrow { self.setSheetOpen(false) }
             self.select(ChannelSelection(.channel(id)))
         }
-        kittensPanel.onNewThread = { [weak self] id in
-            guard let self else { return }
-            if self.isNarrow { self.setSheetOpen(false) }
-            self.select(ChannelSelection(.channel(id)))
-            if id == .shades {
-                self.shadesPage.focusComposer()
-            } else {
-                self.kittenPage.focusComposer()
-            }
-        }
+        kittensPanel.onNewThread = { [weak self] id in self?.startNewThread(in: id) }
         kittensPanel.onOpenThread = { [weak self] threadID, home in
             guard let self else { return }
             if self.isNarrow { self.setSheetOpen(false) }
@@ -985,15 +976,7 @@ final class ChannelsView: QuietView {
         }
         threadsPanel.onNewThread = { [weak self] in
             guard let self else { return }
-            if self.isNarrow { self.setSheetOpen(false) }
-            if self.selection.channelID == nil || self.selection.thread != nil {
-                self.select(.channel(self.selection.channelID ?? .shades))
-            }
-            if self.selection.channelID == .shades {
-                self.shadesPage.focusComposer()
-            } else {
-                self.kittenPage.focusComposer()
-            }
+            self.startNewThread(in: self.selection.channelID ?? .shades)
         }
         threadsPanel.onTogglePin = { [weak self] id in self?.onAction?(.togglePin(id)) }
         threadsPanel.onMarkRead = { [weak self] id in self?.markRead([id]) }
@@ -1005,6 +988,16 @@ final class ChannelsView: QuietView {
             self?.onAction?(.older(target))
         }
         threadsPanel.onSearch = { [weak self] query in self?.onAction?(.find(query)) }
+    }
+
+    func startNewThread(in id: ChannelID) {
+        if isNarrow { setSheetOpen(false) }
+        select(.channel(id))
+        if id == .shades {
+            shadesPage.focusComposer()
+        } else {
+            kittenPage.focusComposer()
+        }
     }
 
     private func wireBanners() {
@@ -1058,7 +1051,7 @@ final class ChannelsView: QuietView {
                 if isNarrow {
                     setSheetOpen(!isSheetOpen)
                 } else {
-                    animateSidebarChange { self.isSidebarHidden.toggle() }
+                    animateSidebarChange { self.isPanelShown ? self.hidePanel() : self.showPanel() }
                 }
                 return
             }
@@ -1110,14 +1103,23 @@ final class ChannelsView: QuietView {
         }
         animateSidebarChange {
             if self.isPanelShown {
-                self.isSidebarHidden = true
+                self.hidePanel()
             } else {
-                if !self.activeSection.hasPanel { self.activeSection = self.lastPanelSection }
-                self.activeCustomSection = nil
-                self.closeStripPage()
-                self.isSidebarHidden = false
+                self.showPanel()
             }
         }
+    }
+
+    private func showPanel() {
+        if !activeSection.hasPanel { activeSection = lastPanelSection }
+        activeCustomSection = nil
+        closeStripPage()
+        if isSidebarHidden { isSidebarHidden = false } else { updateChrome() }
+    }
+
+    private func hidePanel() {
+        if selection.place == .activity { activeSection = .activity }
+        isSidebarHidden = true
     }
 
     private func showSidebarFromHeader() {
@@ -1168,6 +1170,7 @@ final class ChannelsView: QuietView {
                 isSheetOpen = false
                 sheetScrim.isHidden = true
                 sheetCard.isHidden = true
+                updateChrome()
             }
         }
         arrange()
@@ -1216,12 +1219,12 @@ final class ChannelsView: QuietView {
         guard !isNarrow else { return }
         isDraggingEdge = true
         if x < Self.sidebarWidths.lowerBound / 2 {
-            isSidebarHidden = true
+            hidePanel()
             isDraggingEdge = false
             arrange()
             return
         }
-        if !activeSection.hasPanel { activeSection = lastPanelSection }
+        if !isPanelShown { showPanel() }
         isSidebarHidden = false
         chosenSidebarWidth = Self.sidebarWidth(in: bounds.width, chosen: x).rounded()
         isDraggingEdge = false
@@ -1436,7 +1439,8 @@ final class ChannelsView: QuietView {
 
     private func updateChrome() {
         guard let book else { return }
-        strip.show(book, activeSection: activeSection, activeCustomID: activeCustomSection, panelVisible: isPanelShown || (isNarrow && isSheetOpen))
+        let isListOverPage = isNarrow && isSheetOpen
+        strip.show(book, activeSection: activeSection, activeCustomID: isListOverPage ? nil : activeCustomSection, panelVisible: isPanelShown || isListOverPage)
         refreshActivePanel()
     }
 

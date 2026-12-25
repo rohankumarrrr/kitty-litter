@@ -1092,8 +1092,7 @@ extension ChannelsView {
             onSettings?()
         case .newThread:
             if isSettingsOpen { closeSettings() }
-            select(.channel(selection.channelID ?? .shades))
-            perform(.compose)
+            startNewThread(in: selection.channelID ?? .shades)
         case .select(let selection):
             if isSettingsOpen { closeSettings() }
             if let thread = selection.thread {

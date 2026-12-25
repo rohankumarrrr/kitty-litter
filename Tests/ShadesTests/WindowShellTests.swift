@@ -116,6 +116,94 @@ final class WindowShellTests: XCTestCase {
         XCTAssertFalse(view.isPanelShown, "clicking Activity folds the panel away")
     }
 
+    func testCommandBLightsTheSectionYouSeeWhateverPageYouPressItOn() throws {
+        let (_, view) = host(makeBook())
+        func lit() -> [AppSection] { [.activity, .kittens, .threads].filter { view.strip.button(for: $0)?.isOpen == true } }
+        func routinesIsLit() -> Bool { view.strip.customButtons[ChannelsView.routinesSectionID]?.isOpen == true }
+
+        XCTAssertEqual(lit(), [.activity])
+        view.perform(.toggleSidebar)
+        XCTAssertTrue(view.isPanelShown)
+        XCTAssertEqual(lit(), [.kittens], "its panel is what opened")
+        view.perform(.toggleSidebar)
+        XCTAssertFalse(view.isPanelShown)
+        XCTAssertEqual(lit(), [.activity], "the page that's left")
+
+        let kittens = try XCTUnwrap(view.strip.button(for: .kittens))
+        try press(kittens, in: view)
+        try press(kittens, in: view)
+        XCTAssertFalse(view.isPanelShown)
+        XCTAssertEqual(lit(), [.activity], "pressing a lit section puts its panel away the same way")
+
+        view.selectCustomSection(ChannelsView.routinesSectionID)
+        XCTAssertEqual(lit(), [])
+        XCTAssertTrue(routinesIsLit())
+        view.perform(.toggleSidebar)
+        XCTAssertTrue(view.isPanelShown)
+        XCTAssertNil(view.customPage)
+        XCTAssertEqual(lit(), [.kittens])
+        XCTAssertFalse(routinesIsLit())
+
+        view.selectCustomSection(ChannelsView.routinesSectionID)
+        view.dragSidebarEdge(to: 300)
+        XCTAssertTrue(view.isPanelShown, "dragging the edge out opens it as ⌘B does")
+        XCTAssertNil(view.customPage)
+        XCTAssertEqual(lit(), [.kittens])
+        XCTAssertFalse(routinesIsLit())
+    }
+
+    func testInANarrowWindowTheStripLightsTheListOverRoutinesWhileItsOpen() throws {
+        let (window, view) = host(makeBook(), size: NSSize(width: 740, height: 600))
+        let routines = ChannelsView.routinesSectionID
+        view.selectSection(.threads)
+        view.setSheetOpen(false)
+        view.selectCustomSection(routines)
+
+        view.perform(.toggleSidebar)
+        XCTAssertTrue(view.isSheetOpen)
+        XCTAssertTrue(view.isShowingCustomPage, "Routines stays under it")
+        XCTAssertEqual(view.strip.button(for: .threads)?.isOpen, true, "Threads is the list that opened")
+        XCTAssertEqual(view.strip.customButtons[routines]?.isOpen, false)
+
+        window.setContentSize(ChannelsWindow.size)
+        view.layoutSubtreeIfNeeded()
+        XCTAssertFalse(view.isSheetOpen)
+        XCTAssertTrue(view.isShowingCustomPage)
+        XCTAssertEqual(view.strip.button(for: .threads)?.isOpen, false)
+        XCTAssertEqual(view.strip.customButtons[routines]?.isOpen, true, "Routines is what's left in a wider window")
+    }
+
+    func testNewThreadInANarrowWindowAlwaysShowsTheBoxYouTypeIn() throws {
+        let (window, view) = host(makeBook(), size: NSSize(width: 740, height: 600))
+        let pages: [(name: String, open: () -> Void)] = [
+            ("Activity", { view.select(.activity) }),
+            ("Routines", { view.selectCustomSection(ChannelsView.routinesSectionID) }),
+            ("Usage", { view.openUsage() }),
+        ]
+        for place in [ChannelID.shades, .of(steve)] {
+            for page in pages {
+                view.select(.channel(place))
+                view.selectSection(.threads)
+                view.setSheetOpen(false)
+                page.open()
+                view.perform(.toggleSidebar)
+                XCTAssertTrue(view.isSheetOpen, page.name)
+                XCTAssertEqual(view.activeSection, .threads, page.name)
+                view.threadsPanel.onNewThread?()
+                view.layoutSubtreeIfNeeded()
+
+                XCTAssertFalse(view.isSheetOpen, page.name)
+                XCTAssertNil(view.customPage, "\(page.name) isn't over it")
+                let expected: ChannelID = page.name == "Activity" ? .shades : place
+                XCTAssertEqual(view.selection, .channel(expected), page.name)
+                let shown: NSView = expected == .shades ? view.shadesPage : view.kittenPage
+                let box = expected == .shades ? view.shadesPage.composer : view.kittenPage.composer
+                XCTAssertFalse(shown.isHidden, page.name)
+                XCTAssertTrue(window.firstResponder === box.textView, page.name)
+            }
+        }
+    }
+
     func testKittensPanelKeepsFixedOrderExpandsTopThreeAndShowsHangingThreads() throws {
         var manyThreads: [AgentThread] = []
         for index in 0..<7 {
