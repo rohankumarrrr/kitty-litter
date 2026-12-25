@@ -45,6 +45,45 @@ final class MessageSearchTests: XCTestCase {
         XCTAssertTrue(MessageSearch.find("pull/31", in: book, limit: 8).found.isEmpty)
     }
 
+    func testItReadsStarsUnderscoresAndTildesTheWayMessagesDrawsThem() {
+        let said = [
+            "It's 5 * 3 * 2, or about ~30.",
+            "Look in ~/kittens and ~/notes for it.",
+            "Match *.swift, *.md and `**/*.mjs` too.",
+            "Call _private, snake_case_name and __init__ here.",
+            "It's **bold**, *slanted*, ***both***, _this_, __that__ and ~~gone~~.",
+            "**Bold with *more* inside** and *one **two** three*",
+            "A star* and a dagger**, *unclosed",
+            "**It runs over\na line** and goes on.",
+            "* one *starred* item\n* two 2 * 2",
+            "> Quoted **words** and 4 * 4",
+            "Between ~5 and ~10 minutes, not ~~~that",
+            "See **https://example.com/spec** and _https://example.com/a_b_.",
+            "[a **bold** link](https://example.com) and **[another](https://example.com)**",
+            #"An escaped \*star\* and a \_line\_ stay."#,
+            "Is*it*so and a_b_c, **\"quoted\"** and (*aside*)",
+            "First *open\n\nand* next",
+        ]
+        for text in said {
+            let drawn = Markup(text).blocks.map { ($0.spans ?? []).map(\.text).joined() }.joined(separator: " ").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            XCTAssertEqual(MessageSearch.plain(text), drawn, text)
+        }
+        XCTAssertEqual(MessageSearch.plain("Look in ~/kittens, 5 * 3"), "Look in ~/kittens, 5 * 3")
+    }
+
+    func testAMessageFullOfMarksThatNeverPairTakesNoLongerThanItsLengthSays() {
+        func quickest(_ marks: Int) -> UInt64 {
+            let text = String(repeating: "*a b_ ", count: marks)
+            return (0..<5).map { _ in
+                let start = DispatchTime.now().uptimeNanoseconds
+                XCTAssertEqual(MessageSearch.plain(text).count, text.count - 1)
+                return DispatchTime.now().uptimeNanoseconds - start
+            }.min() ?? 0
+        }
+        let short = quickest(1000), long = quickest(6000)
+        XCTAssertLessThan(long, short * 15, "six times the length took \(long / max(short, 1)) times as long")
+    }
+
     func testEveryWordHasToBeThereInAnyCaseAndTheNewestComeFirst() {
         let book = book([
             "a": [exchange("old", ask: "Is the café open?", reply: "Yes, till six.", minutes: 0)],

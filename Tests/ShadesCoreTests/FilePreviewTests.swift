@@ -53,6 +53,19 @@ final class FilePreviewTests: XCTestCase {
         XCTAssertTrue(empty.rows.isEmpty)
     }
 
+    func testATableWiderThanItShowsKeepsItsLastRow() {
+        let wide = (1...3).map { row in (1...4).map { "r\(row)c\($0)" }.joined(separator: ",") }.joined(separator: "\n")
+        for ending in ["", "\n"] {
+            let table = DelimitedTable.parse(wide + ending, delimiter: ",", maxColumns: 2)
+            XCTAssertEqual(table.headers, ["r1c1", "r1c2"])
+            XCTAssertEqual(table.rows, [["r2c1", "r2c2"], ["r3c1", "r3c2"]], "ending in \(ending.debugDescription)")
+            XCTAssertTrue(table.truncated)
+        }
+        let long = DelimitedTable.parse("a\nb\nc\nd", delimiter: ",", maxRows: 2)
+        XCTAssertEqual(long.rows, [["b"], ["c"]])
+        XCTAssertTrue(long.truncated)
+    }
+
     func testPrettyJSONAndDecodeTextHandleValidBOMInvalidBinaryAndTruncation() {
         let raw = Data("\u{FEFF}{\"b\":2,\"a\":1}".utf8)
         let pretty = FilePreviewFormat.prettyJSON(from: raw)

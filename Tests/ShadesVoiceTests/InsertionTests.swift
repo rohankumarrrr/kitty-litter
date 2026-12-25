@@ -38,6 +38,23 @@ final class TextFitTests: XCTestCase {
         XCTAssertEqual(TextFit.fit("the blue one.", before: "I want ", after: "."), "the blue one")
     }
 
+    func testKeepsTheCapitalAfterASentenceThatEndsInAQuoteOrABracket() {
+        for before in ["He said \"no.\"", "He said “no.”", "She asked 'why?'", "(It's done.)", "It works. (I checked.)", "[Draft.]", "(He said \"no.\")"] {
+            XCTAssertEqual(TextFit.fit("The build is green.", before: before + " ", after: nil), "The build is green.", before)
+        }
+        for before in ["I brought fruit (apples, etc.)", "the \"blue\"", "the cats'", "see [draft]"] {
+            XCTAssertEqual(TextFit.fit("And the red one", before: before + " ", after: nil), "and the red one", before)
+        }
+    }
+
+    func testAFullStopGoesOnlyWhenTheLineCarriesOn() {
+        for (after, before) in [(" The next one is too.", "I think"), (" Mike agrees.", "Done."), (" ", "Done."), (" \nNext", "Done.")] {
+            XCTAssertEqual(TextFit.fit("It works.", before: before + " ", after: after).last, ".", after.debugDescription)
+        }
+        XCTAssertEqual(TextFit.fit("the blue one.", before: "I gave ", after: " Mike"), "the blue one")
+        XCTAssertEqual(TextFit.fit("wait...", before: "and ", after: " for it"), "wait...", "never one dot of three")
+    }
+
     func testARewriteKeepsTheSelectionsSpacingAtEachEnd() {
         XCTAssertEqual(TextFit.inPlace(of: "We wanted to say hi.\n", "Hi."), "Hi.\n")
         XCTAssertEqual(TextFit.inPlace(of: " two words ", "\nfew words\n"), " few words ")

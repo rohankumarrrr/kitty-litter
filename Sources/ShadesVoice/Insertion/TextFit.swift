@@ -6,8 +6,7 @@ enum TextFit {
         guard !result.isEmpty else { return result }
 
         if let before, !before.isEmpty {
-            let lastSolid = before.last(where: { !$0.isWhitespace })
-            if let lastSolid, !".!?:\n".contains(lastSolid), !hasNewlineTail(before), !startsWithKeptCapital(result) {
+            if !startsASentence(after: before), !startsWithKeptCapital(result) {
                 result = result.prefix(1).lowercased() + result.dropFirst()
             }
             if let last = before.last, !last.isWhitespace, !"([{\"'“‘/-".contains(last), !isPunctuationStart(result) {
@@ -16,7 +15,7 @@ enum TextFit {
         }
 
         if let after, let next = after.first, !next.isNewline {
-            if result.hasSuffix("."), !hasListShape(result) {
+            if result.hasSuffix("."), !result.hasSuffix(".."), !hasListShape(result), carriesOn(after, from: before) {
                 result.removeLast()
             }
             if !next.isWhitespace, !".,;:!?)]}\"'”’".contains(next) {
@@ -32,7 +31,30 @@ enum TextFit {
         return leading + text.trimmingCharacters(in: .whitespacesAndNewlines) + trailing
     }
 
-    private static func hasNewlineTail(_ text: String) -> Bool {
+    private static func startsASentence(after before: some StringProtocol) -> Bool {
+        if hasNewlineTail(before) { return true }
+        guard let last = before.lastIndex(where: { !$0.isWhitespace }) else { return true }
+        if ".!?:".contains(before[last]) { return true }
+        let said = before[..<last]
+        guard let stop = said.last(where: { !closers.contains($0) }), ".!?".contains(stop) else { return false }
+        switch before[last] {
+        case "\"", "”", "'", "’": return true
+        case ")": return said.lastIndex(of: "(").map { startsASentence(after: said[..<$0]) } ?? true
+        case "]": return said.lastIndex(of: "[").map { startsASentence(after: said[..<$0]) } ?? true
+        default: return false
+        }
+    }
+
+    private static let closers: Set<Character> = ["\"", "”", "'", "’", ")", "]"]
+
+    private static func carriesOn(_ after: String, from before: String?) -> Bool {
+        let rest = after.drop(while: { $0.isWhitespace && !$0.isNewline })
+        guard let next = rest.first, !next.isNewline else { return false }
+        guard next.isUppercase else { return true }
+        return startsWithKeptCapital(String(rest)) && !startsASentence(after: before ?? "")
+    }
+
+    private static func hasNewlineTail(_ text: some StringProtocol) -> Bool {
         text.last(where: { !($0 == " " || $0 == "\t") })?.isNewline ?? true
     }
 

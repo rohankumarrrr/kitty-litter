@@ -121,7 +121,9 @@ enum MailText {
     }
 
     private static let named = [
-        "nbsp": " ", "amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "zwnj": "", "zwj": "",
+        "nbsp": " ", "amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'",
+        "zwnj": "\u{200C}", "zwj": "\u{200D}", "shy": "", "zerowidthspace": "", "nobreak": "",
+        "ensp": " ", "emsp": " ", "thinsp": " ", "hairsp": " ", "numsp": " ", "puncsp": " ",
         "rsquo": "’", "lsquo": "‘", "rdquo": "”", "ldquo": "“", "ndash": "–", "mdash": "—", "hellip": "…",
         "copy": "©", "reg": "®", "trade": "™", "bull": "•", "middot": "·",
     ]
@@ -138,10 +140,29 @@ enum MailText {
         }
     }
 
+    private static let filler: Set<Unicode.Scalar> = ["\u{034F}", "\u{00AD}", "\u{200B}", "\u{2060}", "\u{FEFF}"]
+    private static let joiners: Set<Unicode.Scalar> = ["\u{200C}", "\u{200D}"]
+
+    private static func withoutFiller(_ text: String) -> String {
+        let shown = text.unicodeScalars.filter { !filler.contains($0) }
+        var kept = String.UnicodeScalarView()
+        for index in shown.indices {
+            if joiners.contains(shown[index]) {
+                let next = shown.index(after: index)
+                guard let before = kept.last, next < shown.endIndex, joins(before), joins(shown[next]) else { continue }
+            }
+            kept.append(shown[index])
+        }
+        return String(kept)
+    }
+
+    private static func joins(_ scalar: Unicode.Scalar) -> Bool {
+        !scalar.properties.isWhitespace && !joiners.contains(scalar)
+    }
+
     private static func tidy(_ text: String) -> String {
-        text
-            .replacing(#/[\x{034F}\x{00AD}\x{200B}\x{200C}\x{200D}\x{2060}\x{FEFF}]/#, with: "")
-            .replacing(#/[ \t\x{00A0}]+/#, with: " ")
+        withoutFiller(text)
+            .replacing(#/[\t\p{Zs}]+/#, with: " ")
             .split(separator: "\n", omittingEmptySubsequences: false)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .joined(separator: "\n")

@@ -24,6 +24,7 @@ public enum Drop: Sendable, Equatable {
 
     private static let fallbackMimeTypes: [String: String] = [
         "csv": "text/csv",
+        "cts": "text/typescript",
         "json": "application/json",
         "m4v": "video/x-m4v",
         "markdown": "text/markdown",
@@ -31,6 +32,7 @@ public enum Drop: Sendable, Equatable {
         "mkv": "video/x-matroska",
         "mov": "video/quicktime",
         "mp4": "video/mp4",
+        "mts": "text/typescript",
         "pdf": "application/pdf",
         "swift": "text/x-swift",
         "ts": "text/typescript",
@@ -89,7 +91,7 @@ public enum Drop: Sendable, Equatable {
             return .file
         case .bytes(let data, let named):
             let ext = URL(fileURLWithPath: named).pathExtension
-            let type = UTType(filenameExtension: ext)
+            let type = Self.contentType(of: data, extension: ext)
             if Self.isVideoType(type, extension: ext) { return .video }
             if !data.starts(with: Data("%PDF".utf8)), CGImageSourceCreateWithData(data as CFData, nil) != nil {
                 return .picture
@@ -131,7 +133,7 @@ public enum Drop: Sendable, Equatable {
         case .bytes(let data, let named):
             if data.starts(with: Data("%PDF".utf8)) { return "application/pdf" }
             let ext = URL(fileURLWithPath: named).pathExtension
-            return Self.mimeType(forExtension: ext, contentType: UTType(filenameExtension: ext))
+            return Self.mimeType(forExtension: ext, contentType: Self.contentType(of: data, extension: ext))
         }
     }
 
@@ -141,7 +143,7 @@ public enum Drop: Sendable, Equatable {
             return "Only files, photos, and videos can be attached."
         case .picture(let data):
             if data.isEmpty { return "That picture is empty." }
-            if data.count > AgentAttachment.maxFileBytes { return "Images can be up to 10 MB." }
+            if data.count > AgentAttachment.maxFileBytes { return "Images can be up to 50 MB." }
             return nil
         case .bytes(let data, _):
             if data.isEmpty { return "That file is empty." }
@@ -269,10 +271,35 @@ public enum Drop: Sendable, Equatable {
     }
 
     private static func contentType(for url: URL) -> UTType? {
+        if sharesItsNameWithVideo(url.pathExtension) {
+            let file = try? FileHandle(forReadingFrom: url)
+            defer { try? file?.close() }
+            let start = try? file?.read(upToCount: transportStreamStart)
+            if !isTransportStream(start ?? Data()) { return nil }
+        }
         if let value = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType {
             return value
         }
         return UTType(filenameExtension: url.pathExtension)
+    }
+
+    private static func contentType(of data: Data, extension ext: String) -> UTType? {
+        sharesItsNameWithVideo(ext) && !isTransportStream(data.prefix(transportStreamStart)) ? nil : UTType(filenameExtension: ext)
+    }
+
+    private static func sharesItsNameWithVideo(_ ext: String) -> Bool {
+        ["ts", "mts"].contains(ext.lowercased())
+    }
+
+    private static let transportStreamStart = 400
+
+    // Outside the repo: a transport stream is packets of 188 bytes that each start with 0x47, and a camera's has 4 bytes before each one.
+    private static func isTransportStream(_ start: Data) -> Bool {
+        let bytes = [UInt8](start)
+        return [(first: 0, length: 188), (first: 4, length: 192)].contains { packet in
+            let starts = [0, 1, 2].map { packet.first + $0 * packet.length }
+            return starts[2] < bytes.count && starts.allSatisfy { bytes[$0] == 0x47 }
+        }
     }
 
     private static func isVideoType(_ type: UTType?, extension ext: String) -> Bool {
@@ -282,8 +309,9 @@ public enum Drop: Sendable, Equatable {
 
     private static func mimeType(forExtension ext: String, contentType: UTType?) -> String {
         let lower = ext.lowercased()
+        let isTransportStream = contentType != nil && sharesItsNameWithVideo(lower)
         let raw = contentType?.preferredMIMEType
-            ?? fallbackMimeTypes[lower]
+            ?? (isTransportStream ? "video/mp2t" : fallbackMimeTypes[lower])
             ?? "application/octet-stream"
         return String(raw.lowercased().prefix(AgentAttachment.maxMimeTypeLength))
     }

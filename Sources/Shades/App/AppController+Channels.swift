@@ -349,8 +349,11 @@ extension AppController {
         landed: ((Landing) -> Void)? = nil
     ) {
         let shown = files.map(Self.shown)
+        let reading = Task.detached { Drop.snapshot(of: files) }
+        let before = attachTask
         attachTask = Task {
-            let snapshot = await Task.detached { Drop.snapshot(of: files) }.value
+            await before?.value
+            let snapshot = await reading.value
             guard let snapshot else {
                 if case .router = target {
                     recordShadesRoute(ShadesRoute(id: echoID, asked: words, at: now(), kind: .failed, note: CatWords.cantReadThat, hasFiles: true, filesFromPhone: fromPhone))

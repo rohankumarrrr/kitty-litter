@@ -111,6 +111,7 @@ final class AppController {
     var launcherAsks = LauncherAsks()
     var relayLimit = RelayLimit()
     var correctionSends = CorrectionSends()
+    var fileTurns = FileTurns()
     var inbox: Inbox
     var claudeLimit: ClaudeUsageLimit {
         didSet {

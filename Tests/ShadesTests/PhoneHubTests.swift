@@ -457,7 +457,7 @@ final class PhoneHubTests: XCTestCase {
         settings.phoneHub = PhoneHubSettings(address: try XCTUnwrap(URL(string: "https://hub.example.ts.net:4798")))
 
         var inbox = Inbox(since: noon.addingTimeInterval(-3600))
-        inbox.ask(InboxEntry(id: "rep-1", kind: .decision, text: "Approve?", threadID: "t-1", threadTitle: "Check", at: noon), startedBy: .you, held: false)
+        inbox.file(SortedReport(decision: "Approve?"), from: thread, startedBy: .you, at: noon, id: { "rep-1" })
         _ = inbox.fileIdea(IdeaEntry(id: "idea-1", idea: IdeaRequest(idea: "Add shortcut", why: "Faster", size: "small"), threadID: "t-1", threadTitle: "Check", kittenID: steve.id, at: noon), at: noon)
 
         let controller = AppController(
@@ -490,6 +490,9 @@ final class PhoneHubTests: XCTestCase {
         controller.pairPhone()
         await until { (stage.pairings.last ?? nil) != nil }
         XCTAssertEqual((stage.pairings.last ?? nil)?.address, "https://hub.example.ts.net:4798")
+
+        XCTAssertEqual(controller.inbox.entries.map(\.id), ["rep-1"])
+        XCTAssertEqual(controller.inbox.ideas.map(\.id), ["idea-1"])
 
         let applied = controller.applyPhoneHubReconcile([
             ["id": "act-seen", "kind": "seen", "threadId": "t-1"],

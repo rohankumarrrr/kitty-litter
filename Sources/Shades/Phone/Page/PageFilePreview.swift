@@ -240,9 +240,15 @@ enum PageFilePreview {
           const maxRows = 1000;
           const maxCols = 100;
           let truncated = false;
+          let stopped = false;
           function pushField() {
             if (row.length < maxCols) row.push(field); else truncated = true;
             field = '';
+          }
+          function pushRow() {
+            pushField();
+            if (parsed.length <= maxRows) parsed.push(row); else truncated = stopped = true;
+            row = [];
           }
           while (i < text.length) {
             const ch = text[i];
@@ -264,17 +270,14 @@ enum PageFilePreview {
               i += 1;
             } else if (ch === '\r' || ch === '\n') {
               if (ch === '\r' && text[i + 1] === '\n') i += 2; else i += 1;
-              pushField();
-              if (parsed.length <= maxRows) { parsed.push(row); row = []; } else { truncated = true; row = []; break; }
+              pushRow();
+              if (stopped) break;
             } else {
               field += ch;
               i += 1;
             }
           }
-          if (!truncated && (field.length || row.length)) {
-            pushField();
-            parsed.push(row);
-          }
+          if (!stopped && (field.length || row.length)) pushRow();
           while (parsed.length && parsed[parsed.length - 1].length === 1 && !parsed[parsed.length - 1][0]) parsed.pop();
           return { headers: parsed[0] || [], rows: parsed.slice(1), truncated };
         }

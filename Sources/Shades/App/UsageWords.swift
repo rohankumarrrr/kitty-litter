@@ -27,13 +27,13 @@ enum UsageWords {
     }
 
     static func tokens(_ count: Int) -> String {
-        let value = Double(count)
-        switch count {
-        case ..<1000: return "\(count)"
-        case ..<1_000_000: return trimmed(value / 1000) + "K"
-        case ..<1_000_000_000: return trimmed(value / 1_000_000) + "M"
-        default: return trimmed(value / 1_000_000_000) + "B"
+        guard count >= 1000 else { return "\(count)" }
+        var value = Double(count) / 1000
+        for unit in ["K", "M"] {
+            if value.rounded() < 1000 { return trimmed(value) + unit }
+            value /= 1000
         }
+        return trimmed(value) + "B"
     }
 
     static let unpriced = "Unpriced"

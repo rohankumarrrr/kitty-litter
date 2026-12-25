@@ -241,7 +241,7 @@ Whether a long hold avoids the action is unknown, because the physical key can't
 
 ## Inserting text
 
-`TextInserter` looks at the focused field first. It refuses password fields. It reads the text around the cursor, adding a space after a word, and dropping a capital mid-sentence or a full stop mid-line.
+`TextInserter` looks at the focused field first. It refuses password fields. It reads the text around the cursor, adding a space after a word, and dropping a capital mid-sentence or a full stop mid-line. A sentence can end inside a quote or brackets, and a full stop stays when the line ends there or a new sentence follows.
 
 Native text fields then get the text through Accessibility, which leaves your clipboard alone. The text is read back to prove it landed, because some apps report success and do nothing. Everything else gets a paste:
 

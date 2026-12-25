@@ -772,6 +772,20 @@ final class PhonePageTests: XCTestCase {
         XCTAssertEqual(phone.errors, [])
     }
 
+    func testATableTooWideToShowWholeKeepsItsLastRowAndOneTooLongStopsAtItsLimit() {
+        let phone = open(threadKey, Mac(book(reply: "Done.")))
+        func show(rows: Int, columns: Int) {
+            phone.run("renderFilePreview({ kind: 'csv', name: 'a.csv', text: Array.from({ length: \(rows) }, (_, r) => Array.from({ length: \(columns) }, (_, c) => r + ':' + c).join(',')).join('\\n') })")
+        }
+        show(rows: 3, columns: 101)
+        XCTAssertEqual(phone.read("[...document.querySelectorAll('#filebody tbody tr')].map((row) => row.querySelector('td').textContent)") as? [String], ["1:0", "2:0"])
+        XCTAssertEqual(phone.text("filenotice"), CatWords.previewTruncated)
+        show(rows: 1002, columns: 1)
+        XCTAssertEqual(phone.read("document.querySelectorAll('#filebody tbody tr').length") as? Int, 1000)
+        XCTAssertEqual(phone.text("filenotice"), CatWords.previewTruncated)
+        XCTAssertEqual(phone.errors, [])
+    }
+
     func testWorkingLinesShowInActivityAndReplyBarsAsPlainText() {
         let payload = "<img src=x onerror=alert(1)> [click](https://evil.com)"
         let working = AgentThread(id: "w", title: "Tidy", projectTitle: steve.name, status: .running, model: "m", updatedAt: noon, projectPath: steve.folder, lastRunID: "r", activeRunID: "r")

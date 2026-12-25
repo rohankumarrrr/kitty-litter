@@ -115,6 +115,19 @@ describe('Hub security boundaries & HTTP contract', () => {
     for (const code of ['report.docx', 'budget.xlsx', 'summary.pdf', 'outputs/schema.proto', 'outputs/1.4.2']) {
       assert.deepEqual(extractWorkspaceFiles(`Saved \`${code}\`.`, [], false).map((r) => r.path), [code], code);
     }
+    for (const [text, files] of [
+      ['Looked through `origin/main..HEAD`.', []],
+      ['```npm test```\nIt passed, and `outputs/plan.md` is ready.', ['outputs/plan.md']],
+      ['```sh\noutputs/plan.md\n```', []],
+      ['~~~ `sh`\noutputs/plan.md\n~~~', []],
+      ['[Done]: I saved outputs/plan.md and notes.md', ['outputs/plan.md', 'notes.md']],
+      ['[^1]: see outputs/notes.md for more', ['outputs/notes.md']],
+      ['[Plan]: <outputs/plan.md> and outputs/notes.md', ['outputs/plan.md', 'outputs/notes.md']],
+      ['[1]: outputs/plan.pdf "The plan"', ['outputs/plan.pdf']],
+      ["[1]: <outputs/My Plan.pdf> 'The plan'", ['outputs/My Plan.pdf']],
+    ]) {
+      assert.deepEqual(extractWorkspaceFiles(text, [], false).map((r) => r.path), files, text);
+    }
     const many = Array.from({ length: 35 }, (_, i) => `\`outputs/f${i + 1}.md\``).join(', ');
     assert.equal(extractWorkspaceFiles(many, [], false).length, 32);
     assert.equal(extractWorkspaceFiles(many, [], false, null).length, 35);

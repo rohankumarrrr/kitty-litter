@@ -55,9 +55,8 @@ MainActor.assumeIsolated {
         var settings = Settings.load()
         MessagesInk.picture = YourPicture.load()
         if keepsToItself { settings.phone = false }
-        if let name = DevFlags.lockdownKitten, let kitten = Kittens.load().first(where: { $0.name == name }) {
-            settings.lockdown = Lockdown(kitten: kitten.id)
-        }
+        var lockdownForThisRun = DevFlags.lockdownKitten.flatMap { name in Kittens.load().first { $0.name == name } }.map { Lockdown(kitten: $0.id) }
+        if let lockdownForThisRun { settings.lockdown = lockdownForThisRun }
         let tailscale = keepsToItself ? nil : TailscaleServe(port: PhoneLink.port)
         let server = settings.server.map {
             T3Backend(server: $0, credentials: KeychainCredentialStore(service: DevFlags.serverSignInService()), label: keepsToItself ? "Shades trial" : "Shades", revokesSignInsItDidntMake: !keepsToItself)
@@ -72,7 +71,10 @@ MainActor.assumeIsolated {
                 inserter: TextInserter(),
                 keys: keys,
                 settings: settings,
-                saveSettings: { if !DevFlags.wantsFlow { try? $0.saveKeepingWhatOnlyTheFlagsSet(isInstalledApp: !keepsToItself) } },
+                saveSettings: { changed in
+                    if changed.lockdown?.kitten != lockdownForThisRun?.kitten { lockdownForThisRun = nil }
+                    if !DevFlags.wantsFlow { try? changed.saveKeepingWhatOnlyTheFlagsSet(isInstalledApp: !keepsToItself, lockdownForThisRun: lockdownForThisRun) }
+                },
                 screenTip: { context.takeJavaScriptTip() },
                 kittens: { Kittens.load() },
                 systemFacts: { await SystemHealth.facts() },

@@ -116,6 +116,31 @@ final class DropTests: XCTestCase {
         XCTAssertEqual(snapshot.attachments.count, 1)
     }
 
+    func testATypeScriptFileIsReadAsCodeAndAVideoOfTheSameNameAsAVideo() throws {
+        let code = Data("Greeting: for (const cat of cats) { greet(cat) }\n".utf8)
+        var stream = Data(count: 188 * 3), camera = Data(count: 192 * 3)
+        for packet in 0..<3 {
+            stream[188 * packet] = 0x47
+            camera[192 * packet + 4] = 0x47
+        }
+        for (name, data, isVideo) in [("cat.ts", code, false), ("cat.mts", code, false), ("clip.ts", stream, true), ("clip.MTS", camera, true)] {
+            let file = folder.appendingPathComponent(name)
+            try data.write(to: file)
+            for drop in [Drop.file(file), Drop.bytes(data, name: name)] {
+                XCTAssertEqual(drop.isVideo, isVideo, name)
+                XCTAssertEqual(drop.mimeType, isVideo ? "video/mp2t" : "text/typescript", name)
+                XCTAssertEqual(try XCTUnwrap(drop.snapshot()).files.first?.mimeType, drop.mimeType, name)
+            }
+        }
+    }
+
+    func testWhatsTooBigIsToldTheLimitItWentOver() {
+        let tooBig = Data(count: AgentAttachment.maxFileBytes + 1)
+        XCTAssertEqual(Drop.picture(tooBig).refusalReason, "Images can be up to 50 MB.")
+        XCTAssertEqual(Drop.bytes(tooBig, name: "a.zip").refusalReason, "Files can be up to 50 MB.")
+        XCTAssertNil(Drop.picture(tooBig.dropLast()).refusalReason)
+    }
+
     func testALinkIsOnlyItsAddress() throws {
         let link = try XCTUnwrap(URL(string: "https://jobs.example.com/listing/123"))
         let snapshot = try XCTUnwrap(Drop.link(link).snapshot())

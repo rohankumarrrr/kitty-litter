@@ -380,6 +380,36 @@ final class WorkspaceFileTests: XCTestCase {
         XCTAssertEqual(WorkspaceFile.references(in: "Saved [the schema](schema.proto).").map(\.path), ["schema.proto"], "a link says it's a file")
     }
 
+    func testARangeOfCommitsIsntAFile() {
+        for code in ["origin/main..HEAD", "release/spring..release/summer.tidy"] {
+            XCTAssertEqual(WorkspaceFile.references(in: "Looked through `\(code)`.").map(\.path), [], code)
+            XCTAssertNil(WorkspaceFile.normalizeInlineCode(code), code)
+        }
+    }
+
+    func testALineOfCodeInThreeBackticksDoesntHideTheFilesAfterIt() {
+        XCTAssertEqual(WorkspaceFile.references(in: "```npm test```\nIt passed, and `outputs/plan.md` is ready.").map(\.path), ["outputs/plan.md"])
+        XCTAssertEqual(
+            WorkspaceFile.prepareSpacedMarkdownFileLinks(in: "```npm test```\n[plan](outputs/my plan.md)"),
+            "```npm test```\n[plan](outputs/my%20plan.md)"
+        )
+        XCTAssertEqual(WorkspaceFile.references(in: "```sh\noutputs/plan.md\n```").map(\.path), [], "a real block still hides what's in it")
+        XCTAssertEqual(WorkspaceFile.references(in: "~~~ `sh`\noutputs/plan.md\n~~~").map(\.path), [], "and one of tildes may have a backtick after them")
+    }
+
+    func testALineThatOnlyStartsLikeAReferenceIsReadAsWords() {
+        let replies: [(String, [String])] = [
+            ("[Done]: I saved outputs/plan.md and notes.md", ["outputs/plan.md", "notes.md"]),
+            ("[^1]: see outputs/notes.md for more", ["outputs/notes.md"]),
+            ("[Plan]: <outputs/plan.md> and outputs/notes.md", ["outputs/plan.md", "outputs/notes.md"]),
+            ("[1]: outputs/plan.pdf \"The plan\"", ["outputs/plan.pdf"]),
+            ("[1]: <outputs/My Plan.pdf> 'The plan'", ["outputs/My Plan.pdf"]),
+        ]
+        for (reply, files) in replies {
+            XCTAssertEqual(WorkspaceFile.references(in: reply).map(\.path), files, reply)
+        }
+    }
+
     func testThePhoneHubKnowsTheSameFileNames() throws {
         let hub = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("hub/src/requests.mjs"), encoding: .utf8)
         let list = try XCTUnwrap(hub.firstMatch(of: #/const OTHER_FILE_EXTENSIONS = new Set\(\[(?<items>[\s\S]*?)\]\);/#)?.output.items)

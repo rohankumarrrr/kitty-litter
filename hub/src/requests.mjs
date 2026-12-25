@@ -369,7 +369,7 @@ function stripFencedCodeBlocks(text) {
     if (ch === '`' || ch === '~') {
       let run = 0;
       while (run < trimmed.length && trimmed[run] === ch) run += 1;
-      if (run >= 3) {
+      if (run >= 3 && (ch === '~' || !trimmed.includes('`', run))) {
         fenceChar = ch;
         fenceLen = run;
         kept.push('');
@@ -516,14 +516,31 @@ function findHubClosingLinkParen(text, start) {
   return { match: -1, retry: sawClose ? firstInner : -1, next: text.length };
 }
 
+function withoutLinkTitle(target) {
+  const quote = target.at(-1);
+  if (quote !== '"' && quote !== "'") return target;
+  const open = target.lastIndexOf(quote, target.length - 2);
+  if (open < 1 || (target[open - 1] !== ' ' && target[open - 1] !== '\t')) return target;
+  return target.slice(0, open).trim();
+}
+
+function isLinkDestination(raw) {
+  const alone = withoutLinkTitle(raw);
+  if (alone.startsWith('<')) return alone.indexOf('>') === alone.length - 1;
+  return alone !== '' && !/\s/.test(alone);
+}
+
+function isNamedLikeAFile(code, ref) {
+  return ref.kind !== 'other' || (code.includes('/') && !code.includes('..')) || OTHER_FILE_EXTENSIONS.has(ref.ext);
+}
+
 function hubMarkdownTarget(raw) {
   let target = raw.trim();
   if (!target) return null;
   if (target.startsWith('<') && target.includes('>')) {
     target = target.slice(1, target.indexOf('>'));
   } else {
-    const titleMatch = /^(.*?)[ \t]+(?:"[^"]*"|'[^']*')$/.exec(target);
-    if (titleMatch) target = titleMatch[1].trim();
+    target = withoutLinkTitle(target);
   }
   const schemeIdx = target.indexOf('://');
   if (schemeIdx >= 0 && target.slice(0, schemeIdx).toLowerCase() !== 'file') return null;
@@ -577,7 +594,7 @@ export function extractWorkspaceFiles(reply, roots = [], isServer = false, limit
       const bracket = findHubClosingBracket(stripped, p + 1, false);
       if (bracket.match >= 0 && bracket.match < lineEnd && stripped[bracket.match + 1] === ':') {
         const rawDest = stripped.slice(bracket.match + 2, lineEnd).trim();
-        if (rawDest) {
+        if (isLinkDestination(rawDest)) {
           linkRanges.push([lineStart, lineEnd]);
           const target = hubMarkdownTarget(rawDest);
           if (target) {
@@ -597,7 +614,7 @@ export function extractWorkspaceFiles(reply, roots = [], isServer = false, limit
     occupied.push([span.start, span.end]);
     if (!isLikelyInlineCodePath(span.inner)) continue;
     const ref = normalizeWorkspaceFile(span.inner, preparedRoots, isServer);
-    if (!ref || (ref.kind === 'other' && !span.inner.includes('/') && !OTHER_FILE_EXTENSIONS.has(ref.ext))) continue;
+    if (!ref || !isNamedLikeAFile(span.inner, ref)) continue;
     candidates.push({ pos: span.start, ref });
   }
 
