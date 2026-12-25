@@ -140,7 +140,7 @@ final class ActivityNavigationTests: XCTestCase {
         )
         let keys = MemoryPhoneKeys()
         let link = PhoneLink(keys: keys, grace: 60, hold: { unreadBook }, release: {}, act: { _ in }, sendPush: { _ in 201 }, now: { self.start })
-        var watched: [Set<String>] = []
+        var watched: [Set<ChannelSelection>] = []
         link.onWatching = { watched.append($0) }
         let code = link.door.openPairing(now: start).code
         let token = try XCTUnwrap(link.door.pair(code, now: start))

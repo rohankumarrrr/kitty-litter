@@ -1186,7 +1186,7 @@ extension ChannelFeedTests {
         XCTAssertEqual(latest?.readingThreads.contains("mac-worker"), false)
 
         currentWaiting = Waiting(shadesWork: [phoneWorker])
-        feed.phoneLookingAt(["phone-worker"])
+        feed.phoneLookingAt([.thread("phone-worker", in: .activity)])
         await eventually { self.latest?.threads["phone-worker"]?.parent.text == "Phone worker brief" }
         feed.phoneLookingAt([])
     }
