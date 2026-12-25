@@ -385,7 +385,7 @@ final class AppStage: CatStage {
     var isSearchingChannels: Bool { _channels?.view.isJumpBoxOpen == true }
     var isChannelsOnCustomPage: Bool { _channels?.view.isShowingCustomPage == true }
     var isChannelsSeen: Bool {
-        guard let channels = _channels else { return false }
+        guard let channels = _channels, !channels.view.isShowingCustomPage else { return false }
         return NeverInFront.isKept ? channels.isOpen : (isFrontmost && channels.window.isKeyWindow && channels.isInFront)
     }
 

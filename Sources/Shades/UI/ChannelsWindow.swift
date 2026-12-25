@@ -420,6 +420,7 @@ final class ChannelsView: QuietView {
     private var threadsDirty = true
     private var wasNarrow = false
     private var isDraggingEdge = false
+    private var owesSeen = false
 
     private(set) var book: ChannelBook?
     var readPriorities: ([Kitten]) -> Priorities = { _ in Priorities() }
@@ -1029,6 +1030,7 @@ final class ChannelsView: QuietView {
 
     func setCustomPage(_ view: NSView?) {
         let leavingUsage = isUsageOpen && view !== _usagePage
+        if customPage != nil, view == nil { reportSeenOnceSettled() }
         customPage?.removeFromSuperview()
         customPage = view
         if let view { addSubview(view, positioned: .below, relativeTo: panelEdge) }
@@ -1459,13 +1461,17 @@ final class ChannelsView: QuietView {
     func show(_ book: ChannelBook, selecting initialSelection: ChannelSelection? = nil) {
         let isFresh = self.book == nil
         self.book = book
-        if let initialSelection, initialSelection != selection {
-            selection = initialSelection
-            keptUnread = []
-            if !isTravelling, initialSelection != history[historyIndex] {
-                history = Array(history[...historyIndex].suffix(Self.historyKept - 1)) + [initialSelection]
-                historyIndex = history.count - 1
+        if let initialSelection {
+            if initialSelection != selection {
+                selection = initialSelection
+                keptUnread = []
+                if !isTravelling, initialSelection != history[historyIndex] {
+                    history = Array(history[...historyIndex].suffix(Self.historyKept - 1)) + [initialSelection]
+                    historyIndex = history.count - 1
+                }
             }
+            activeCustomSection = nil
+            if isSettingsOpen { closeSettings() }
             syncSection(for: initialSelection)
         }
         draftStore?.migrate(started: book.started)
@@ -1492,7 +1498,20 @@ final class ChannelsView: QuietView {
         _threadPane?.sendParkedQueues(in: book)
         (plainWords ?? _jumpBox?.plainWords)?.readAhead(book)
         if let box = _jumpBox, !box.isHidden { box.update(book) }
+        reportSeen()
+    }
+
+    private func reportSeen() {
+        guard customPage == nil else { return }
+        owesSeen = false
         onSeen?(selection)
+    }
+
+    private func reportSeenOnceSettled() {
+        owesSeen = true
+        DispatchQueue.main.async { [weak self] in
+            if self?.owesSeen == true { self?.reportSeen() }
+        }
     }
 
     func refreshPriorities(for upcomingBook: ChannelBook? = nil, triggersLayout: Bool = true) {
@@ -1561,7 +1580,7 @@ final class ChannelsView: QuietView {
         } else {
             pane.show(selection, in: book, isNewSelection: selection.place != old.place || old.thread != nil)
         }
-        onSeen?(selection)
+        reportSeen()
     }
 
     private func syncSection(for selection: ChannelSelection) {
