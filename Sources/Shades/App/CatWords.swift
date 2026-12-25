@@ -48,6 +48,7 @@ enum CatWords {
 
     static let askAboutDrop = "Ask about it, or just press Return"
     static let summarize = "Summarize this."
+    static func moreFiles(_ count: Int) -> String { count == 1 ? "And 1 more file for that." : "And \(count) more files for that." }
     static let cantReadThat = "I couldn't read that file."
     static let answersTakeNoFiles = "An answer to a question can only be words."
     static func remove(_ name: String) -> String { "Remove \(name)" }

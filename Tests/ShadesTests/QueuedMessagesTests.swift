@@ -7,7 +7,7 @@ import XCTest
 final class QueuedMessagesTests: XCTestCase {
     private let steve = Kitten(name: "Steve", role: "Design", covers: "Design", folder: "/k/steve")
     private let now = Date(timeIntervalSince1970: 1_795_000_000)
-    private var sent: [(words: String, thread: String, files: Int)] = []
+    private var sent: [(words: String, thread: String, files: [String])] = []
     private var answered: [[[String]]] = []
 
     override func setUp() async throws {
@@ -42,7 +42,7 @@ final class QueuedMessagesTests: XCTestCase {
         view.onAction = { [weak self] action in
             if case .answer(_, let answers) = action { self?.answered.append(answers) }
             guard case .send(let words, .thread(let id, _, _), _, _, let files, _) = action else { return }
-            self?.sent.append((words, id, files.count))
+            self?.sent.append((words, id, files.map(\.name)))
         }
         view.show(book(working: working))
         view.select(at(thread))
@@ -52,6 +52,11 @@ final class QueuedMessagesTests: XCTestCase {
     private func queue(_ words: String, in view: ChannelsView) {
         view.threadPane.composer.textView.string = words
         view.threadPane.composer.textView.onCommandReturn?()
+    }
+
+    private func queue(_ words: String, with files: [String], in view: ChannelsView) {
+        for name in files { view.threadPane.composer.attach([.bytes(Data(name.utf8), name: name)]) }
+        queue(words, in: view)
     }
 
     private func queued(in view: ChannelsView) -> [String] {
@@ -87,6 +92,20 @@ final class QueuedMessagesTests: XCTestCase {
             view.show(book(working: ["b"]))
             XCTAssertEqual(sent.count, 1, "and only once")
             if elsewhere != nil { XCTAssertEqual(queued(in: view), ["Only for b"], "the one you're in keeps its own") }
+        }
+    }
+
+    func testEveryFileYouQueuedGoesHoweverManyMessagesTheyWereIn() {
+        let names = (1...13).map { "page-\($0).txt" }
+        for elsewhere in ["a", "b"] {
+            sent = []
+            let view = opened("a", working: ["a", "b"])
+            queue("Check these", with: Array(names[0..<7]), in: view)
+            queue("And these", with: Array(names[7...]) + ["page-1.txt"], in: view)
+            view.select(at(elsewhere))
+            view.show(book(working: ["b"]))
+            XCTAssertEqual(sent.map(\.words), ["Check these\nAnd these"])
+            XCTAssertEqual(sent.flatMap(\.files), names, "each one once, from \(elsewhere)")
         }
     }
 
