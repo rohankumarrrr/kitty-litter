@@ -136,7 +136,7 @@ final class ActivityAndDecisionsTests: XCTestCase {
         view.show(book([entry], []))
         view.layoutSubtreeIfNeeded()
         try press(0)
-        XCTAssertEqual(actions, [.inbox(.allow(id: "ask1"))])
+        XCTAssertEqual(actions, [.inbox(.allow(entry.shown))])
         view.show(book([entry], ["ask1"]))
         var failed = entry
         failed.answerFailedAt = now
@@ -374,7 +374,7 @@ final class ActivityAndDecisionsTests: XCTestCase {
         let doneButton = try XCTUnwrap(decisionRow.buttons.first { $0.accessibilityLabel() == "Done" })
         let replyButton = try XCTUnwrap(decisionRow.buttons.first { $0.accessibilityLabel() == "Reply" })
         try Press.click(doneButton)
-        XCTAssertEqual(actions, [.inbox(.done(id: "d1"))])
+        XCTAssertEqual(actions, [.inbox(.done(book.card("d1")))])
         try Press.click(replyButton)
         XCTAssertEqual(view.selection, .thread("t1", in: .channel(.of(steve))))
     }

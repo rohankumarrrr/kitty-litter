@@ -3669,7 +3669,7 @@ final class FlowTests: XCTestCase {
         await settle()
         XCTAssertEqual(backend.opened, ["w"])
 
-        controller.inboxAction(.done(id: decision.id))
+        controller.inboxAction(.done(controller.card(decision.id)))
         XCTAssertEqual(stage.channelsUpdated.last?.waiting.reports.map(\.text), ["The icon is live."])
         controller.inboxAction(.clear(.shipped))
         XCTAssertEqual(stage.channelsUpdated.last?.waiting.reports, [])
@@ -5706,6 +5706,65 @@ final class FlowTests: XCTestCase {
         XCTAssertTrue(controller.waiting.approvals.isEmpty)
     }
 
+    func testAnAnswerToAnApprovalCountsOnlyForTheWordsOnItsCard() async {
+        var changed = request()
+        changed.summary = "npm publish"
+        var asking = AgentThread(id: "w", title: "Work", projectTitle: nil, status: .waitingForApproval, model: "m", updatedAt: clock, pendingApprovals: [request()])
+        controller.threadsChanged([asking])
+        backend.asksNow = ["r1": changed]
+        controller.messagesAction(.approval(request(), .accept))
+        await until { controller.waiting.approvals == [changed] }
+        XCTAssertEqual(backend.responses.count, 0)
+        XCTAssertEqual(controller.waiting.approvals, [changed], "it shows what it asks for now")
+        XCTAssertEqual(stage.bubble, .approval(changed, position: 1, total: 1))
+
+        controller.messagesAction(.approval(request(), .accept))
+        XCTAssertEqual(backend.responses.count, 0, "a card still open from before answers nothing")
+        XCTAssertEqual(controller.waiting.approvals, [changed])
+
+        asking.pendingApprovals = [changed]
+        controller.threadsChanged([asking])
+        controller.messagesAction(.approval(changed, .accept))
+        await until { backend.responses.count == 1 }
+        XCTAssertEqual(backend.responses.map(\.1), [.accept])
+        XCTAssertTrue(controller.waiting.approvals.isEmpty)
+        controller.messagesAction(.approval(changed, .decline))
+        XCTAssertEqual(backend.responses.count, 1, "one answer to one request")
+    }
+
+    func testAnApprovalWhoseWordsChangeWhileItWaitsIsShownInItsNewWords() {
+        var changed = request()
+        changed.summary = "npm publish"
+        var asking = AgentThread(id: "w", title: "Work", projectTitle: nil, status: .waitingForApproval, model: "m", updatedAt: clock, pendingApprovals: [request()])
+        controller.threadsChanged([asking])
+        asking.pendingApprovals = [changed]
+        controller.threadsChanged([asking])
+        XCTAssertEqual(controller.waiting.approvals, [changed])
+    }
+
+    func testAnAnswerToAQuestionCountsOnlyForTheWordsOnItsCard() async {
+        func question(_ options: [String]) -> AgentQuestion {
+            AgentQuestion(id: "q", threadID: "w", threadTitle: "Budget", text: "Which?", form: AnswerForm(parts: [AnswerForm.Part(key: "k", text: "Which?", options: options, values: options, takesOwnWords: true)]))
+        }
+        let (old, new) = (question(["June", "July"]), question(["July", "August"]))
+        var asking = AgentThread(id: "w", title: "Budget", projectTitle: nil, status: .waitingForAnswer, model: "m", updatedAt: clock, pendingQuestion: old)
+        controller.threadsChanged([asking])
+        backend.questionsNow = ["q": new]
+        controller.messagesAction(.answer(old, [["July"]]))
+        await until { stage.bubble == .line(CatWords.changedSince, threadID: nil) }
+        XCTAssertEqual(backend.answers.count, 0)
+        XCTAssertEqual(stage.bubble, .line(CatWords.changedSince, threadID: nil))
+
+        asking.pendingQuestion = new
+        controller.threadsChanged([asking])
+        XCTAssertEqual(controller.waiting.questions, [new])
+        controller.messagesAction(.answer(old, [["June"]]))
+        XCTAssertEqual(backend.answers.count, 0)
+        controller.messagesAction(.answer(new, [["August"]]))
+        await until { backend.answers.count == 1 }
+        XCTAssertEqual(backend.answers.map(\.1), [[["August"]]])
+    }
+
     private func newRequest(_ id: String = "r1", thread: String = "w") -> ApprovalRequest {
         var request = request(id, thread: thread)
         request.createdAt = clock
@@ -5731,7 +5790,7 @@ final class FlowTests: XCTestCase {
         await finish(work(), sorted: "DECISION: Ship the fix?")
         let id = rows[0].id
         XCTAssertEqual(notified, [NeedsYouAlert(id: id, kind: .decision, who: "Clawde", threadID: "w")])
-        controller.messagesAction(.inbox(.done(id: id)))
+        controller.messagesAction(.inbox(.done(controller.card(id))))
         XCTAssertEqual(withdrawn, [id])
     }
 
@@ -6801,7 +6860,7 @@ extension FlowTests {
         controller.channelsPressed()
         await finish(work(), sorted: "DECISION: Ship the fix?")
         let decision = try XCTUnwrap(rows.first { $0.kind == .decision })
-        controller.messagesAction(.inbox(.done(id: decision.id)))
+        controller.messagesAction(.inbox(.done(controller.card(decision.id))))
         controller.messagesHotkeyPressed()
         controller.channelsClosed()
         XCTAssertNil(stage.bubble, "nothing's left to tell you about")

@@ -380,25 +380,17 @@ extension AppController {
                     changedInbox = true
                 }
             case "doneReport":
-                if inbox.entries.contains(where: { $0.id == id }) {
-                    inbox.remove(id, because: .done, at: now())
-                    changedInbox = true
-                }
+                if removeRow(id, asOf: action, at: actionAt, because: .done) { changedInbox = true }
             case "repliedReport":
                 if inbox.entries.contains(where: { $0.id == id }) {
-                    inbox.remove(id, because: .replied, at: now())
-                    changedInbox = true
+                    if removeRow(id, asOf: action, at: actionAt, because: .replied) { changedInbox = true }
                 } else if let threadID = action["threadId"] as? String {
                     for entry in inbox.entries where entry.threadID == threadID && entry.needsYou {
-                        inbox.remove(entry.id, because: .replied, at: now())
-                        changedInbox = true
+                        if removeRow(entry.id, asOf: action, at: actionAt, because: .replied) { changedInbox = true }
                     }
                 }
             case "dismissChange", "ignoreAsk", "ignoreChoose":
-                if inbox.entries.contains(where: { $0.id == id }) {
-                    inbox.remove(id, because: .ignored, at: now())
-                    changedInbox = true
-                }
+                if removeRow(id, asOf: action, at: actionAt, because: .ignored) { changedInbox = true }
                 if settle(action) { changedInbox = true }
             case "ignoreApproval":
                 let hadApprovals = !approvals.isEmpty
@@ -407,7 +399,8 @@ extension AppController {
                 approvalsChanged(hadApprovals: hadApprovals)
             case "ideaAction":
                 let value = action["value"] as? String
-                if inbox.removeIdea(id, suppressForDays: value == "no", at: now()) != nil {
+                if let idea = inbox.ideas.first(where: { $0.id == id }), Self.isAbout(idea.shown, raisedAt: idea.at, action, at: actionAt) {
+                    inbox.removeIdea(id, suppressForDays: value == "no", at: now())
                     changedInbox = true
                 }
                 if settle(action, saidNo: value == "no") { changedInbox = true }
@@ -432,7 +425,7 @@ extension AppController {
             default:
                 break
             }
-            applied.append(id)
+            applied.append(action["key"] as? String ?? id)
         }
 
         if changedInbox {
@@ -447,7 +440,17 @@ extension AppController {
 
     private func settle(_ action: [String: Any], saidNo: Bool = false) -> Bool {
         guard let request = action["request"] as? String, let threadID = action["threadId"] as? String else { return false }
-        return inbox.settle(request, in: threadID, saidNo: saidNo, at: now())
+        return inbox.settle(request, in: threadID, saidNo: saidNo, at: now(), title: title(ofThread:))
+    }
+
+    private func removeRow(_ id: String, asOf action: [String: Any], at pressed: Date, because exit: WaitingVisit.Exit) -> Bool {
+        guard let entry = inbox.entries.first(where: { $0.id == id }), Self.isAbout(entry.shown, raisedAt: entry.newsAt, action, at: pressed) else { return false }
+        inbox.remove(id, because: exit, at: now())
+        return true
+    }
+
+    private static func isAbout(_ card: ShownCard, raisedAt: Date, _ action: [String: Any], at pressed: Date) -> Bool {
+        (action["shown"] as? String).map { $0 == card.proof } ?? (raisedAt <= pressed)
     }
 
     private func recordPendingPhoneHubRead(threadID: String, readAt: Date) {

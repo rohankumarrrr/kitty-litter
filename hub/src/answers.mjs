@@ -3,15 +3,21 @@ import { extractRequestsFromReply } from './requests.mjs';
 import { stripScreenBlocks } from './t3.mjs';
 
 const PREFIX = 'shades-answer:';
-const SPACES = /[\t-\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/g;
+const SPACES = /[\t-\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+/g;
 
-export function markOf({ threadId, kind, words }) {
+export function hashOf(parts) {
   const hash = crypto.createHash('sha256');
-  for (const part of [threadId, kind, ...words]) {
-    const bytes = Buffer.from(String(part ?? '').replace(SPACES, ''), 'utf8');
+  for (const part of parts) {
+    const bytes = Buffer.from(part, 'utf8');
     hash.update(`${bytes.length}:`).update(bytes);
   }
   return hash.digest('hex').slice(0, 32);
+}
+
+const onOneLine = (text) => text.replace(SPACES, ' ').replace(/^ | $/g, '');
+
+export function markOf({ threadId, kind, words }) {
+  return hashOf([threadId, kind, ...words].map((part) => onOneLine(String(part ?? ''))));
 }
 
 function askedBy(card) {
@@ -89,29 +95,35 @@ export class ThreadRequests {
     }
   }
 
-  answerTo(run, mark) {
-    const exact = this.answers.get(answerIdOf(run, mark));
-    if (exact) return exact;
-    const asked = this.turns.get(run) ?? 0;
-    return [...this.answers.values()].find((answer) => answer.mark === mark && answer.turn > asked) || null;
+  knows(run) {
+    return this.turns.has(run);
   }
 
-  #lastAsking(mark) {
-    return this.reports.findLast((report) => report.requests.has(mark)) || null;
+  answerTo(run, mark) {
+    const exact = this.answers.get(answerIdOf(run, mark));
+    if (exact || !this.knows(run)) return exact || null;
+    return [...this.answers.values()].find((answer) => answer.mark === mark && answer.turn > this.turns.get(run)) || null;
   }
 
   isTakenBack(run, mark) {
-    const asked = this.turns.get(run) ?? 0;
-    return this.reports.some((report) => this.turns.get(report.run) > asked && report.takenBack.has(mark));
+    return this.reports.some((report) => this.turns.get(report.run) > this.turns.get(run) && report.takenBack.has(mark));
+  }
+
+  askedIn(run, mark) {
+    return this.#asking(this.reports.find((report) => report.run === run), mark);
   }
 
   newest(mark) {
-    const report = this.#lastAsking(mark);
-    return report && { run: report.run, at: report.at, mark, request: report.requests.get(mark) };
+    return this.#asking(this.reports.findLast((report) => report.requests.has(mark)), mark);
+  }
+
+  #asking(report, mark) {
+    const request = report?.requests.get(mark);
+    return request ? { run: report.run, at: report.at, mark, request } : null;
   }
 
   inLastReport() {
     const report = this.reports[this.reports.length - 1];
-    return report ? [...report.requests.keys()].map((mark) => this.newest(mark)) : [];
+    return report ? [...report.requests.keys()].map((mark) => this.#asking(report, mark)) : [];
   }
 }

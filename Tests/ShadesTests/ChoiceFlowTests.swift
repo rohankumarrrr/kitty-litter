@@ -236,7 +236,7 @@ final class ChoiceFlowTests: XCTestCase {
         XCTAssertEqual(controller.inbox.record.visits.filter(\.isOpen).map(\.row), [entry.id])
         XCTAssertTrue(notified.contains { $0.id == entry.id && $0.kind == .decision })
 
-        controller.inboxAction(.choose(id: entry.id, option: 1))
+        controller.inboxAction(.choose(controller.card(entry.id), option: 1))
         await controller.forwardTask?.value
 
         XCTAssertTrue(controller.inbox.entries.filter { $0.choice != nil }.isEmpty)
@@ -253,7 +253,7 @@ final class ChoiceFlowTests: XCTestCase {
         controller.apply(queued)
         await finish("c1-q", of: clawde, report: choiceBlock())
         let queuedEntry = try XCTUnwrap(controller.inbox.entries.first { $0.threadID == "c1-q" && $0.choice != nil })
-        controller.inboxAction(.choose(id: queuedEntry.id, option: 0))
+        controller.inboxAction(.choose(controller.card(queuedEntry.id), option: 0))
         await controller.forwardTask?.value
         let queuedForward = try XCTUnwrap(backend.sent.last { $0.mode == .forward })
         XCTAssertEqual(queuedForward.threadID, "c1-q")
@@ -326,7 +326,7 @@ final class ChoiceFlowTests: XCTestCase {
         XCTAssertNotNil(view.answerDialog)
 
         try Press.click(dialog.sendButton)
-        XCTAssertEqual(actions, [.inbox(.choose(id: "choice-ui", option: 1))])
+        XCTAssertEqual(actions, [.inbox(.choose(book.card("choice-ui"), option: 1))])
         XCTAssertNil(view.answerDialog)
 
         actions.removeAll()
@@ -357,7 +357,7 @@ final class ChoiceFlowTests: XCTestCase {
 
         window.makeFirstResponder(nil)
         try Press.click(card.submitButton)
-        XCTAssertEqual(actions, [.inbox(.choose(id: "choice-ui", option: 2))])
+        XCTAssertEqual(actions, [.inbox(.choose(book.card("choice-ui"), option: 2))])
         XCTAssertTrue(card.isFolded, "folds to a single summary line once answered")
         XCTAssertEqual(card.answeredSummary, "Chose Defer: Which path should we take?")
 
@@ -393,11 +393,11 @@ final class ChoiceFlowTests: XCTestCase {
         )
 
         let badMacChoice = PhoneAsk(act: "choose", id: "choice-mac", value: "0")
-        XCTAssertNil(badMacChoice.action(in: book, newTopic: { "x" }), "cat-screen thread choice is blocked on phone")
+        XCTAssertNil(badMacChoice.asShown(in: book).action(in: book, newTopic: { "x" }), "cat-screen thread choice is blocked on phone")
         let outOfRange = PhoneAsk(act: "choose", id: "choice-phone", value: "5")
-        XCTAssertNil(outOfRange.action(in: book, newTopic: { "x" }), "out-of-range option index rejected")
-        let validAction = try XCTUnwrap(PhoneAsk(act: "choose", id: "choice-phone", value: "1").action(in: book, newTopic: { "x" }))
-        XCTAssertEqual(validAction.action, .inbox(.choose(id: "choice-phone", option: 1)))
+        XCTAssertNil(outOfRange.asShown(in: book).action(in: book, newTopic: { "x" }), "out-of-range option index rejected")
+        let validAction = try XCTUnwrap(PhoneAsk(act: "choose", id: "choice-phone", value: "1").asShown(in: book).action(in: book, newTopic: { "x" }))
+        XCTAssertEqual(validAction.action, .inbox(.choose(book.card("choice-phone"), option: 1)))
 
         let phoneView = PhoneView(PhonePlace("activity", in: book), in: book, now: clock)
         let chooseRow = try XCTUnwrap(phoneView.rows.first { $0.id == "choice-phone" })
@@ -489,7 +489,15 @@ final class ChoiceFlowTests: XCTestCase {
         }
     }
 
-    private func rejectingRealT3Backend() async throws -> (T3Backend, ChoiceCounter) {
+    private func finishedRun(saying report: String) throws -> String {
+        let run: [String: Any] = ["id": "run-1", "userMessageId": "m-1", "status": "completed", "ordinal": 1]
+        let said: [String: Any] = ["id": "said-1", "type": "assistant_message", "status": "completed", "runId": "run-1", "text": report, "startedAt": "2026-11-05T04:00:00.000Z"]
+        let parts = try [[run], [said]].map { String(decoding: try JSONSerialization.data(withJSONObject: $0), as: UTF8.self) }
+        return #""runs":\#(parts[0]),"turnItems":\#(parts[1])"#
+    }
+
+    private func rejectingRealT3Backend(whoseThreadSaid report: String) async throws -> (T3Backend, ChoiceCounter) {
+        let run = try finishedRun(saying: report)
         let dispatches = ChoiceCounter()
         let sessionJSON = #"{"authenticated":true,"permissions":["orchestration:read","orchestration:operate","filesystem:read","access:write"],"expiresAt":"2099-01-01T00:00:00.000Z"}"#
         let local = try await ChoiceLocalT3 { asked in
@@ -506,7 +514,7 @@ final class ChoiceFlowTests: XCTestCase {
                   let id = request["id"] else { return nil }
             let tag = request["tag"] as? String
             if tag == "orchestration.subscribeThread" {
-                return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshotSequence":1,"projection":{"thread":{"title":"Rollout","runtimeMode":"full-access","modelSelection":{"instanceId":"claudeAgent","model":"m"}},"runs":[],"turnItems":[]}}]}"#
+                return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshotSequence":1,"projection":{"thread":{"title":"Rollout","runtimeMode":"full-access","modelSelection":{"instanceId":"claudeAgent","model":"m"}},\#(run)}}]}"#
             }
             if tag == "orchestration.dispatchCommand" {
                 dispatches.increment()
@@ -576,7 +584,11 @@ final class ChoiceFlowTests: XCTestCase {
     }
 
     func testRealT3RejectionKeepsChoiceCardOpenForConfirmAndReply() async throws {
-        let (realT3, dispatches) = try await rejectingRealT3Backend()
+        let asked = sampleChoice()
+        let options = asked.options.map { ["label": $0.label, "does": $0.does] }
+        let block: [String: Any] = ["choose": asked.choose, "why": asked.why, "options": options]
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: block), as: UTF8.self)
+        let (realT3, dispatches) = try await rejectingRealT3Backend(whoseThreadSaid: "Ready.\n\n```shades-request\n\(json)\n```")
         let localController = makeController(backend: realT3, kittens: [clawde])
         let replyEntry = InboxEntry(id: "choice-reject", kind: .decision, text: "The fix touches checkout retries.", threadID: "t-reject", threadTitle: "Clawde: Rollout", at: clock, choice: sampleChoice())
         localController.inbox.ask(replyEntry, startedBy: .you, held: false)
@@ -587,10 +599,10 @@ final class ChoiceFlowTests: XCTestCase {
         XCTAssertNotNil(localController.inbox.entries.first { $0.id == replyEntry.id })
         XCTAssertEqual(localController.inbox.record.visits.first { $0.row == replyEntry.id }?.isOpen, true)
 
-        let confirmEntry = InboxEntry(id: "choice-confirm-reject", kind: .decision, text: "The fix touches checkout retries.", threadID: "t-confirm-reject", threadTitle: "Clawde: Rollout", at: clock, choice: sampleChoice())
+        let confirmEntry = InboxEntry(id: "choice-confirm-reject", kind: .decision, text: "The fix touches checkout retries.", threadID: "t-confirm-reject", threadTitle: "Clawde: Rollout", at: clock, choice: sampleChoice(), askedIn: "run-1")
         localController.inbox.ask(confirmEntry, startedBy: .you, held: false)
 
-        localController.inboxAction(.choose(id: confirmEntry.id, option: 1))
+        localController.inboxAction(.choose(localController.card(confirmEntry.id), option: 1))
         await localController.forwardTask?.value
         XCTAssertEqual(dispatches.count, 4)
         XCTAssertNotNil(localController.inbox.entries.first { $0.id == confirmEntry.id })
@@ -793,6 +805,6 @@ final class ChoiceFlowTests: XCTestCase {
         let hitView = root.hitTest(root.convert(centerInWindow, from: nil))
         XCTAssertTrue(hitView === dialog.sendButton)
         try Press.click(dialog.sendButton)
-        XCTAssertEqual(actions, [.inbox(.choose(id: "choice-4opt", option: 1))])
+        XCTAssertEqual(actions, [.inbox(.choose(book.card("choice-4opt"), option: 1))])
     }
 }

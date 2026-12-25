@@ -112,12 +112,12 @@ final class IdeaFlowTests: XCTestCase {
         XCTAssertEqual(stage.needsYouBadge, 0)
 
         backend.forwardError = NSError(domain: "test", code: 1, userInfo: [NSLocalizedDescriptionKey: "Busy"])
-        controller.inboxAction(.doIdea(id: entry.id))
+        controller.inboxAction(.doIdea(controller.card(entry.id)))
         await controller.forwardTask?.value
         XCTAssertEqual(controller.inbox.ideas.count, 1, "Do it keeps idea if T3 rejects dispatch")
 
         backend.forwardError = nil
-        controller.inboxAction(.doIdea(id: entry.id))
+        controller.inboxAction(.doIdea(controller.card(entry.id)))
         await controller.forwardTask?.value
         XCTAssertTrue(controller.inbox.ideas.isEmpty)
         let doMsg = try XCTUnwrap(backend.sent.last { $0.mode == .forward })
@@ -131,7 +131,7 @@ final class IdeaFlowTests: XCTestCase {
         await until { self.controller.inbox.ideas.count == 1 }
         let laterEntry = try XCTUnwrap(controller.inbox.ideas.first)
 
-        controller.inboxAction(.deferIdea(id: laterEntry.id))
+        controller.inboxAction(.deferIdea(controller.card(laterEntry.id)))
         await controller.forwardTask?.value
         XCTAssertTrue(controller.inbox.ideas.isEmpty)
         let laterMsg = try XCTUnwrap(backend.sent.last { $0.mode == .forward })
@@ -148,7 +148,7 @@ final class IdeaFlowTests: XCTestCase {
         var queued = controller.settings
         queued.followUpBehavior = .queue
         controller.apply(queued)
-        controller.inboxAction(.dismissIdea(id: noEntry.id))
+        controller.inboxAction(.dismissIdea(controller.card(noEntry.id)))
         await controller.forwardTask?.value
         XCTAssertTrue(controller.inbox.ideas.isEmpty)
         let noMsg = try XCTUnwrap(backend.sent.last { $0.mode == .forward })
@@ -171,11 +171,11 @@ final class IdeaFlowTests: XCTestCase {
         await until { self.controller.inbox.ideas.count == 1 }
         let wanted = try XCTUnwrap(controller.inbox.ideas.first)
         backend.losesAnswersToWhatWasSent = true
-        controller.inboxAction(.doIdea(id: wanted.id))
+        controller.inboxAction(.doIdea(controller.card(wanted.id)))
         await controller.forwardTask?.value
         XCTAssertEqual(controller.inbox.ideas.count, 1)
         backend.losesAnswersToWhatWasSent = false
-        controller.inboxAction(.doIdea(id: wanted.id))
+        controller.inboxAction(.doIdea(controller.card(wanted.id)))
         await controller.forwardTask?.value
         XCTAssertTrue(controller.inbox.ideas.isEmpty)
         XCTAssertEqual(backend.sent.filter { $0.mode == .forward }.count, 1)
@@ -185,7 +185,7 @@ final class IdeaFlowTests: XCTestCase {
         await until { self.controller.inbox.ideas.count == 1 }
         controller.unsentAnswersWait = 0.01
         backend.forwardError = URLError(.cannotConnectToHost)
-        controller.inboxAction(.dismissIdea(id: try XCTUnwrap(controller.inbox.ideas.first).id))
+        controller.inboxAction(.dismissIdea(controller.card(try XCTUnwrap(controller.inbox.ideas.first).id)))
         await controller.forwardTask?.value
         XCTAssertTrue(controller.inbox.ideas.isEmpty)
         XCTAssertEqual(controller.inbox.unsentAnswers.map(\.threadID), ["t2"])
@@ -201,7 +201,7 @@ final class IdeaFlowTests: XCTestCase {
         let idea = try XCTUnwrap(controller.inbox.ideas.first)
         controller.unsentAnswersWait = 0.01
         backend.forwardError = URLError(.cannotConnectToHost)
-        controller.inboxAction(.dismissIdea(id: idea.id))
+        controller.inboxAction(.dismissIdea(controller.card(idea.id)))
         await controller.forwardTask?.value
         XCTAssertEqual(controller.inbox.unsentAnswers.map(\.id), [idea.request], "it waits under the ID your phone's answer has too")
 
@@ -212,6 +212,42 @@ final class IdeaFlowTests: XCTestCase {
         XCTAssertEqual(stage.bubble, .line(CatWords.stood(.doIt), threadID: "t1"))
         XCTAssertFalse(controller.inbox.isAppWrite(to: "t1", at: currentTime), "nothing was sent, so what the thread hears next is yours")
         XCTAssertEqual(controller.inbox.unsentAnswers, [])
+    }
+
+    func testANoTheThreadHoldsKeepsAnIdeaAwayForAMonth() async throws {
+        let report = ideaBlock("Cache kitten icons across refreshes")
+        backend.runs["t1"] = [EndedRun(id: "run-1", report: report, endedAt: currentTime)]
+        controller.threadsChanged([thread("t1", of: clawde)])
+        await until { self.controller.inbox.ideas.count == 1 }
+        let idea = try XCTUnwrap(controller.inbox.ideas.first)
+        let answer = HeldAnswer(id: idea.request, text: Prompts.ideaAnswered(idea.idea, .no))
+        backend.runs["t1"]?.append(EndedRun(id: "run-2", report: "Noted.", endedAt: currentTime, answers: [answer]))
+        controller.threadsChanged([thread("t1", of: clawde, run: "run-2")])
+        await until { self.controller.inbox.ideas.isEmpty }
+        XCTAssertTrue(controller.inbox.isIdeaSuppressed("Cache kitten icons across refreshes", by: clawde.id, at: currentTime.addingTimeInterval(29 * 24 * 3600)))
+    }
+
+    func testAnIdeaIsAnsweredOnlyInTheWordsOnItsCard() async throws {
+        let first = ideaBlock("Cache kitten icons across refreshes")
+        let again = ideaBlock("Cache kitten icons across refreshes", size: "Large (~2 days)")
+        backend.runs["t1"] = [EndedRun(id: "run-1", report: first, endedAt: currentTime)]
+        controller.threadsChanged([thread("t1", of: clawde)])
+        await until { self.controller.inbox.ideas.count == 1 }
+        let old = try XCTUnwrap(controller.inbox.ideas.first).shown
+        backend.runs["t1"]?.append(EndedRun(id: "run-2", report: again, endedAt: currentTime))
+        controller.inboxAction(.doIdea(old))
+        await controller.forwardTask?.value
+        XCTAssertEqual(backend.sent.filter { $0.mode == .forward }.count, 0)
+        XCTAssertEqual(stage.bubble, .line(CatWords.changedSince, threadID: nil))
+        await until { self.controller.inbox.ideas.first?.idea.size == "Large (~2 days)" }
+
+        controller.inboxAction(.dismissIdea(old))
+        await controller.forwardTask?.value
+        XCTAssertEqual(controller.inbox.ideas.count, 1, "a press on the old card does nothing to the new one")
+        controller.inboxAction(.doIdea(try XCTUnwrap(controller.inbox.ideas.first).shown))
+        await controller.forwardTask?.value
+        XCTAssertEqual(backend.sent.filter { $0.mode == .forward }.count, 1)
+        XCTAssertEqual(controller.inbox.ideas, [])
     }
 
     func testAKittensIdeaWithASizePastItsLimitIsFiledClippedAndCanStillBeTakenBack() async throws {
@@ -293,9 +329,9 @@ final class IdeaFlowTests: XCTestCase {
         try Press.click(laterButton)
         try Press.click(noButton)
         XCTAssertEqual(actions, [
-            .inbox(.doIdea(id: "idea-4")),
-            .inbox(.deferIdea(id: "idea-4")),
-            .inbox(.dismissIdea(id: "idea-4")),
+            .inbox(.doIdea(book.card("idea-4"))),
+            .inbox(.deferIdea(book.card("idea-4"))),
+            .inbox(.dismissIdea(book.card("idea-4"))),
         ])
     }
 
@@ -333,11 +369,11 @@ final class IdeaFlowTests: XCTestCase {
         )
 
         let macAsk = try JSONDecoder().decode(PhoneAsk.self, from: Data(#"{"act":"idea","id":"idea-mac","value":"do"}"#.utf8))
-        XCTAssertNil(macAsk.action(in: book, newTopic: { "x" }), "PhoneAsk must reject staysOnMac ideas")
+        XCTAssertNil(macAsk.asShown(in: book).action(in: book, newTopic: { "x" }), "PhoneAsk must reject staysOnMac ideas")
         let badValueAsk = try JSONDecoder().decode(PhoneAsk.self, from: Data(#"{"act":"idea","id":"idea-1","value":"allow"}"#.utf8))
-        XCTAssertNil(badValueAsk.action(in: book, newTopic: { "x" }))
+        XCTAssertNil(badValueAsk.asShown(in: book).action(in: book, newTopic: { "x" }))
         let okAsk = try JSONDecoder().decode(PhoneAsk.self, from: Data(#"{"act":"idea","id":"idea-4","value":"do"}"#.utf8))
-        XCTAssertEqual(okAsk.action(in: book, newTopic: { "x" })?.action, .inbox(.doIdea(id: "idea-4")))
+        XCTAssertEqual(okAsk.asShown(in: book).action(in: book, newTopic: { "x" })?.action, .inbox(.doIdea(book.card("idea-4"))))
 
         var acts: [PhoneAsk] = []
         let phone = PhoneScript(at: "activity")

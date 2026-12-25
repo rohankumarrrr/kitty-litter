@@ -141,6 +141,7 @@ export async function startStandby(hubOptions = {}) {
   const phoneAuth = toBase64Url(crypto.randomBytes(16));
   const pushes = [];
   const open = new Set();
+  const drawn = new Map();
   let hub = null;
   let port = null;
 
@@ -230,6 +231,7 @@ export async function startStandby(hubOptions = {}) {
             const before = views[views.length - 1]?.rows || [];
             view.rows = view.rows.map((row) => (row.kind === 'same' ? before.find((old) => old.id === row.id) : row));
             views.push(view);
+            for (const row of view.rows) if (row.shown) drawn.set(row.id, row.shown);
           }
         });
       });
@@ -250,11 +252,13 @@ export async function startStandby(hubOptions = {}) {
       return place;
     },
 
+    shownOn: (id) => drawn.get(id),
+
     async press(ask) {
       const response = await fetch(`http://127.0.0.1:${port}/act`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${PHONE}`, 'Content-Type': 'application/json', 'X-Shades': '1' },
-        body: JSON.stringify(ask),
+        body: JSON.stringify({ shown: drawn.get(ask.id), ...ask }),
       });
       const said = await response.json().catch(() => null);
       return { status: response.status, stood: said?.stood };

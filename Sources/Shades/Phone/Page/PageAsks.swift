@@ -73,6 +73,7 @@ enum PageAsks {
             return response.json();
           }
           if (response && response.status === 401) { refused(holding); return null; }
+          if (response && response.status === 409 && stream && heard < asked) listen();
           if (isAnswer && response && response.status === 409) await sayWhyNot(response, body.id);
           else if (!quiet) banner(response && response.status === 409 ? words.gone : words.unreachable);
           return null;

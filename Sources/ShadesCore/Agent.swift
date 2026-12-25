@@ -441,9 +441,9 @@ public struct EndedRun: Sendable, Equatable, Identifiable {
     public var report: String?
     public var startedAt: Date?
     public var endedAt: Date?
-    public var answers: [String]
+    public var answers: [HeldAnswer]
 
-    public init(id: String, report: String?, startedAt: Date? = nil, endedAt: Date?, answers: [String] = []) {
+    public init(id: String, report: String?, startedAt: Date? = nil, endedAt: Date?, answers: [HeldAnswer] = []) {
         self.id = id
         self.report = report
         self.startedAt = startedAt
@@ -485,6 +485,20 @@ public enum ExpectedRun: Sendable, Equatable {
 public enum AnswerTaken: Sendable, Equatable {
     case yours
     case another(String?)
+    case changed
+    case cantTell
+}
+
+public struct ApprovalChanged: Error, Equatable {
+    public let now: ApprovalRequest
+
+    public init(now: ApprovalRequest) {
+        self.now = now
+    }
+}
+
+public struct QuestionChanged: Error, Equatable {
+    public init() {}
 }
 
 public struct RefusedTries: Sendable {
@@ -505,9 +519,10 @@ public protocol AgentBackend: AnyObject, Sendable {
     func start(_ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error>
     func followUp(threadID: String, _ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error>
     func forward(threadID: String, text: String, attachments: [AgentAttachment], behavior: FollowUpBehavior) -> AsyncThrowingStream<AgentReplyEvent, Error>
-    func answer(request id: String, after refused: RefusedTries, in threadID: String, text: String, behavior: FollowUpBehavior) async throws -> AnswerTaken
+    func answer(_ answer: CardAnswer, after refused: RefusedTries, behavior: FollowUpBehavior, whileShown isShown: @escaping @Sendable () async -> Bool) async throws -> AnswerTaken
     func watchThreads() -> AsyncStream<[AgentThread]>
     func respond(to request: ApprovalRequest, with decision: ApprovalDecision) async throws
+    func turnDown(_ request: ApprovalRequest) async throws
     func answer(_ question: AgentQuestion, with answers: [[String]]) async throws
     func open(threadID: String) async throws
     func environmentID() async -> String?
@@ -616,10 +631,12 @@ public extension AgentBackend {
     func forward(threadID: String, text: String, attachments: [AgentAttachment], behavior: FollowUpBehavior) -> AsyncThrowingStream<AgentReplyEvent, Error> {
         AsyncThrowingStream { $0.finish() }
     }
-    func answer(request id: String, after refused: RefusedTries, in threadID: String, text: String, behavior: FollowUpBehavior) async throws -> AnswerTaken {
-        for try await _ in forward(threadID: threadID, text: text, attachments: [], behavior: behavior) { break }
+    func answer(_ answer: CardAnswer, after refused: RefusedTries, behavior: FollowUpBehavior, whileShown isShown: @escaping @Sendable () async -> Bool) async throws -> AnswerTaken {
+        guard await isShown() else { return .changed }
+        for try await _ in forward(threadID: answer.threadID, text: answer.text, attachments: [], behavior: behavior) { break }
         return .yours
     }
+    func turnDown(_ request: ApprovalRequest) async throws { try await respond(to: request, with: .decline) }
     func projectID(atPath path: String) async -> String? { nil }
     func repository(atPath path: String) async -> String? { nil }
     func projectPath(forRepository repository: String) async -> String? { nil }

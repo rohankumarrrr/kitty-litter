@@ -436,21 +436,58 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
     private var _answersTried: [String] = []
     var answersTried: [String] { lock.withLock { _answersTried } }
 
-    @MainActor func answer(request id: String, after refused: RefusedTries, in threadID: String, text: String, behavior: FollowUpBehavior) async throws -> AnswerTaken {
+    private var runsWhenTaken: [String: Int] = [:]
+    var whileReadingBeforeAnAnswer: (() -> Void)?
+
+    private(set) var answersTaken: [String] = []
+
+    func take(_ id: String, as text: String, in threadID: String) {
+        taken[id] = text
+        runsWhenTaken[id] = runs[threadID]?.count
+    }
+
+    private func turns(of threadID: String) -> [ThreadTurn]? {
+        runs[threadID].map { runs in
+            func heard(after count: Int) -> [ThreadTurn] {
+                let answers = taken.sorted { $0.key < $1.key }.filter { min(runsWhenTaken[$0.key] ?? .max, runs.count) == count }
+                return answers.isEmpty ? [] : [ThreadTurn(run: nil, report: nil, answers: answers.map { HeldAnswer(id: $0.key, text: $0.value) })]
+            }
+            return heard(after: 0) + runs.enumerated().flatMap { index, run in
+                [ThreadTurn(run: run.id, report: run.report, answers: run.answers)] + heard(after: index + 1)
+            }
+        }
+    }
+
+    private func standing(of answer: CardAnswer) -> ThreadRequests.Standing {
+        if let turns = turns(of: answer.threadID) { return ThreadRequests(turns).standing(of: answer) }
+        return taken[answer.request].map { .answered($0) } ?? .asks
+    }
+
+    @MainActor func answer(_ answer: CardAnswer, after refused: RefusedTries, behavior: FollowUpBehavior, whileShown isShown: @escaping @Sendable () async -> Bool) async throws -> AnswerTaken {
+        let id = answer.request
         lock.withLock { _answersTried.append(id) }
-        if let trouble = answerErrors[threadID] ?? forwardError { throw trouble }
-        if taken[id] == nil, refusesNextAnswer || refused.last < refusedNumbers[id, default: 0] {
+        if let trouble = answerErrors[answer.threadID] ?? forwardError { throw trouble }
+        let stood = standing(of: answer)
+        whileReadingBeforeAnAnswer?()
+        switch stood {
+        case .answered(let text):
+            if losesAnswersToWhatWasSent { throw T3Error.connectionLost }
+            return text == answer.text ? .yours : .another(text)
+        case .changed: return .changed
+        case .cantTell: return .cantTell
+        case .asks: guard await isShown() else { return .changed }
+        }
+        if refusesNextAnswer || refused.last < refusedNumbers[id, default: 0] {
             refusesNextAnswer = false
             refusedNumbers[id] = max(refusedNumbers[id, default: 0], refused.last + 1)
             await refused.note(refused.last + 1)
             throw T3Error.rejected("That thread takes nothing right now.")
         }
-        if taken[id] == nil {
-            for try await _ in forward(threadID: threadID, text: text, attachments: [], behavior: behavior) { break }
-            taken[id] = text
-        }
+        for try await _ in forward(threadID: answer.threadID, text: answer.text, attachments: [], behavior: behavior) { break }
+        take(id, as: answer.text, in: answer.threadID)
+        answersTaken.append(id)
         if losesAnswersToWhatWasSent { throw T3Error.connectionLost }
-        return taken[id] == text ? .yours : .another(taken[id])
+        return .yours
     }
 
     @MainActor func deliver(threadID: String, text: String) async throws {
@@ -565,8 +602,12 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
         AsyncStream { continuation in watcher = continuation }
     }
 
+    var asksNow: [String: ApprovalRequest] = [:]
+    var questionsNow: [String: AgentQuestion] = [:]
+
     @MainActor func respond(to request: ApprovalRequest, with decision: ApprovalDecision) async throws {
         if failResponses { throw URLError(.notConnectedToInternet) }
+        if let now = asksNow[request.id], now.shown != request.shown { throw ApprovalChanged(now: now) }
         lock.withLock { _responses.append((request.id, decision)) }
     }
 
@@ -575,6 +616,7 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
 
     @MainActor func answer(_ question: AgentQuestion, with answers: [[String]]) async throws {
         if failResponses { throw URLError(.notConnectedToInternet) }
+        if let now = questionsNow[question.id], now.shown != question.shown { throw QuestionChanged() }
         lock.withLock { _answers.append((question.id, answers)) }
     }
 
@@ -898,5 +940,26 @@ extension FakeBackend: ServerBackend {
 
     func start(_ prompt: ServerPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> {
         start(AgentPrompt(text: prompt.text, model: prompt.model, runtimeMode: prompt.runtimeMode, projectID: prompt.projectID))
+    }
+}
+
+extension AppController {
+    func card(_ id: String) -> ShownCard {
+        inbox.entries.first { $0.id == id }?.shown ?? inbox.ideas.first { $0.id == id }?.shown ?? ShownCard(id: id, proof: "none")
+    }
+}
+
+extension ChannelBook {
+    func card(_ id: String?) -> ShownCard {
+        let cards = waiting.approvals.map(\.shown) + waiting.questions.map(\.shown) + waiting.reports.map(\.shown) + waiting.ideas.map(\.shown)
+        return cards.first { $0.id == id } ?? ShownCard(id: id ?? "", proof: "none")
+    }
+}
+
+extension PhoneAsk {
+    func asShown(in book: ChannelBook) -> PhoneAsk {
+        var ask = self
+        ask.shown = book.card(id).proof
+        return ask
     }
 }

@@ -54,61 +54,77 @@ extension AppController {
         inboxChanged()
     }
 
-    func allowAsk(_ entry: InboxEntry) {
-        guard entry.ask?.readFromWords == true else { return answerAsk(entry, .allowed) }
-        whileAnswering(entry) { [self] in
+    func allowAsk(_ card: ShownCard) {
+        guard let entry = entry(showing: card) else { return }
+        guard entry.ask?.readFromWords == true else { return answerAsk(card, .allowed) }
+        whileAnswering(card) { [self] in
             switch await allowable(entry.threadID) {
             case .cantTell:
-                inbox.answerDidntGo(entry.id, at: now())
+                if self.entry(showing: card) != nil { inbox.answerDidntGo(entry.id, at: now()) }
                 keepInbox()
                 return CatWords.cantAllowYet
             case .no:
                 takeBack([entry])
                 return CatWords.allowNeedsYourWords
             case .yes:
-                guard inbox.entries.contains(where: { $0.id == entry.id && $0.ask == entry.ask }), let ask = entry.ask else { return nil }
-                return await tell(entry, Prompts.askAnswered(ask, .allowed), because: .allowed)
+                return await tell(card, because: .allowed) { $0.ask.map { Prompts.askAnswered($0, .allowed) } }
             }
         }
     }
 
-    func answerAsk(_ entry: InboxEntry, _ outcome: Prompts.AskOutcome) {
-        guard let ask = entry.ask else { return }
-        whileAnswering(entry) { [self] in await tell(entry, Prompts.askAnswered(ask, outcome), because: outcome == .denied ? .denied : .allowed) }
+    func answerAsk(_ card: ShownCard, _ outcome: Prompts.AskOutcome) {
+        whileAnswering(card) { [self] in
+            await tell(card, because: outcome == .denied ? .denied : .allowed) { $0.ask.map { Prompts.askAnswered($0, outcome) } }
+        }
     }
 
-    func answerChoice(_ id: String, option index: Int) {
-        guard let entry = inbox.entries.first(where: { $0.id == id }),
-              let choice = entry.choice,
-              choice.options.indices.contains(index)
-        else { return }
-        whileAnswering(entry) { [self] in await tell(entry, Prompts.choiceAnswered(choice, option: index), because: .chosen) }
+    func answerChoice(_ card: ShownCard, option index: Int) {
+        guard let choice = entry(showing: card)?.choice, choice.options.indices.contains(index) else { return }
+        whileAnswering(card) { [self] in
+            await tell(card, because: .chosen) { $0.choice.map { Prompts.choiceAnswered($0, option: index) } }
+        }
     }
 
-    private func whileAnswering(_ entry: InboxEntry, _ send: @escaping () async -> String?) {
-        guard inbox.entries.contains(where: { $0.id == entry.id }), inFlightAnswers.insert(entry.id).inserted else { return }
+    func entry(showing card: ShownCard) -> InboxEntry? {
+        inbox.entries.first { $0.id == card.id && $0.shown == card }
+    }
+
+    func idea(showing card: ShownCard) -> IdeaEntry? {
+        inbox.ideas.first { $0.id == card.id && $0.shown == card }
+    }
+
+    private func whileAnswering(_ card: ShownCard, _ send: @escaping () async -> String?) {
+        guard entry(showing: card) != nil, inFlightAnswers.insert(card.id).inserted else { return }
         inboxChanged()
         forwardTask = Task {
             let problem = await send()
-            inFlightAnswers.remove(entry.id)
+            inFlightAnswers.remove(card.id)
             inboxChanged()
             if let problem { say(problem) }
         }
     }
 
-    private func tell(_ entry: InboxEntry, _ text: String, because exit: WaitingVisit.Exit) async -> String? {
-        guard let request = entry.request else { return nil }
-        let sent = await send(text, to: entry.threadID, as: request, on: entry.choice)
-        guard inbox.stillAsks(entry) else { return sent.problem.map { CatWords.problem($0, while: .agents) } }
+    private func tell(_ card: ShownCard, because exit: WaitingVisit.Exit, _ words: (InboxEntry) -> String?) async -> String? {
+        guard let entry = entry(showing: card) else { return CatWords.changedSince }
+        guard let text = words(entry), let answer = CardAnswer(text, pressed: card, on: entry) else { return nil }
+        let sent = await send(answer, on: entry.choice) { [weak self] in await self?.entry(showing: card) != nil }
+        guard inbox.stillAsks(entry) else { return sent.words }
         switch sent {
         case .took: inbox.remove(entry.id, because: exit, at: now())
         case .stood(let button):
             stood[entry.id] = Waiting.Stood(threadID: entry.threadID, button: button)
             inbox.remove(entry.id, because: Self.exit(for: button, on: entry), at: now())
+        case .changed: readAgain(entry.threadID)
+        case .cantTell: break
         case .failed: inbox.answerDidntGo(entry.id, at: now())
         }
         keepInbox()
-        return sent.problem.map { CatWords.problem($0, while: .agents) }
+        return sent.words
+    }
+
+    private func readAgain(_ threadID: String) {
+        looks[threadID] = nil
+        lookForRequests()
     }
 
     private static func exit(for button: PressedButton?, on entry: InboxEntry) -> WaitingVisit.Exit {
@@ -118,25 +134,36 @@ extension AppController {
     }
 
     private enum Sent {
-        case took, stood(PressedButton?), failed(Error)
+        case took, stood(PressedButton?), changed, cantTell, failed(Error)
 
         var problem: Error? {
             if case .failed(let error) = self { return error }
             return nil
         }
+
+        var words: String? {
+            switch self {
+            case .took, .stood: nil
+            case .changed: CatWords.changedSince
+            case .cantTell: CatWords.cantTellIfItWaits
+            case .failed(let error): CatWords.problem(error, while: .agents)
+            }
+        }
     }
 
-    private func send(_ text: String, to threadID: String, as id: String, on choice: ChoiceRequest? = nil, unasked: Bool = false) async -> Sent {
+    private func send(_ answer: CardAnswer, on choice: ChoiceRequest? = nil, unasked: Bool = false, whileShown isShown: @escaping @Sendable () async -> Bool) async -> Sent {
+        let (id, threadID) = (answer.request, answer.threadID)
         let lastTry = answerWrites[id].flatMap { inbox.isExpectingAppWrite(to: threadID, at: $0) ? $0 : nil }
         let writeAt = lastTry ?? now()
         inbox.appWillWrite(to: threadID, at: writeAt)
         answerWrites[id] = writeAt
         do {
             let refused = RefusedTries(last: inbox.triesRefused(of: id)) { [weak self] in await self?.keepRefusedTry($0, of: id) }
-            let taken = try await backend.answer(request: id, after: refused, in: threadID, text: text, behavior: settings.followUpBehavior)
+            let taken = try await backend.answer(answer, after: refused, behavior: settings.followUpBehavior, whileShown: isShown)
             answerWrites[id] = nil
-            guard case .another(let note) = taken else { return .took }
-            if lastTry == nil { inbox.appDidntWrite(to: threadID, at: writeAt) }
+            if taken == .yours { return .took }
+            if lastTry == nil || taken == .changed { inbox.appDidntWrite(to: threadID, at: writeAt) }
+            guard case .another(let note) = taken else { return taken == .changed ? .changed : .cantTell }
             let button = PressedButton(in: note, on: choice)
             say(CatWords.stood(button), threadID: unasked ? threadID : nil, unasked: unasked)
             return .stood(button)
@@ -165,6 +192,7 @@ extension AppController {
         keepInbox()
         var refusal: Error?
         var isKept = false
+        var isUnclear = false
         for answer in answers {
             switch await sendKept(answer) {
             case .stood(let button):
@@ -172,10 +200,15 @@ extension AppController {
                 inboxChanged()
             case .failed(let problem) where Self.isRefusal(problem): refusal = problem
             case .failed: isKept = true
+            case .changed, .cantTell: isUnclear = true
             case .took, nil: break
             }
         }
-        let words = [refusal.map { CatWords.problem($0, while: .agents) }, isKept ? CatWords.willTellItLater : nil].compactMap { $0 }
+        let words = [
+            refusal.map { CatWords.problem($0, while: .agents) },
+            isUnclear ? CatWords.cantTellIfItWaits : nil,
+            isKept ? CatWords.willTellItLater : nil,
+        ].compactMap { $0 }
         guard !words.isEmpty else { return }
         say(words.joined(separator: " "))
         sendUnsentAnswers(after: unsentAnswersWait)
@@ -189,8 +222,11 @@ extension AppController {
                 if wait > 0 { do { try await Task.sleep(for: .seconds(wait)) } catch { return } }
                 guard let self, !Task.isCancelled else { return }
                 for answer in self.inbox.unsentAnswers {
-                    guard let problem = await self.sendKept(answer, unasked: true)?.problem, Self.isRefusal(problem) else { continue }
-                    self.say(CatWords.answerTurnedDown, threadID: answer.threadID, unasked: true)
+                    switch await self.sendKept(answer, unasked: true) {
+                    case .changed, .cantTell: self.say(CatWords.cantTellIfItWaits, threadID: answer.threadID, unasked: true)
+                    case .failed(let problem) where Self.isRefusal(problem): self.say(CatWords.answerTurnedDown, threadID: answer.threadID, unasked: true)
+                    case .failed, .took, .stood, nil: continue
+                    }
                 }
                 guard !self.inbox.unsentAnswers.isEmpty else {
                     self.unsentTask = nil
@@ -204,7 +240,7 @@ extension AppController {
     private func sendKept(_ answer: UnsentAnswer, unasked: Bool = false) async -> Sent? {
         guard inFlightKeptAnswers.insert(answer.id).inserted else { return nil }
         defer { inFlightKeptAnswers.remove(answer.id) }
-        let sent = await send(answer.text, to: answer.threadID, as: answer.id, unasked: unasked)
+        let sent = await send(CardAnswer(carriedOut: answer), unasked: unasked) { true }
         if sent.problem.map(Self.isRefusal) ?? true {
             inbox.sentAtLast(answer)
             keepInbox()
@@ -224,8 +260,8 @@ extension AppController {
         }
     }
 
-    func answerIdea(_ id: String, _ outcome: Prompts.IdeaOutcome) {
-        guard !inFlightIdeas.contains(id), let entry = inbox.ideas.first(where: { $0.id == id }) else { return }
+    func answerIdea(_ card: ShownCard, _ outcome: Prompts.IdeaOutcome) {
+        guard !inFlightIdeas.contains(card.id), let entry = idea(showing: card) else { return }
         if outcome == .no {
             inbox.removeIdea(entry.id, suppressForDays: true, at: now())
             keepInbox()
@@ -233,24 +269,28 @@ extension AppController {
             forwardTask = Task { await tellOrKeep(Prompts.ideaAnswered(entry.idea, .no), on: entry.id, answering: [(entry.request, entry.threadID)]) }
             return
         }
+        guard let answer = CardAnswer(Prompts.ideaAnswered(entry.idea, outcome), pressed: card, on: entry) else { return }
         inFlightIdeas.insert(entry.id)
         inboxChanged()
-        forwardTask = Task { await tellIdea(entry, outcome) }
+        forwardTask = Task { await tellIdea(entry, answer) }
     }
 
-    private func tellIdea(_ entry: IdeaEntry, _ outcome: Prompts.IdeaOutcome) async {
-        let text = Prompts.ideaAnswered(entry.idea, outcome)
-        let sent = await send(text, to: entry.threadID, as: entry.request)
+    private func tellIdea(_ entry: IdeaEntry, _ answer: CardAnswer) async {
+        let card = entry.shown
+        let sent = await send(answer) { [weak self] in await self?.idea(showing: card) != nil }
         inFlightIdeas.remove(entry.id)
-        switch sent {
-        case .took: inbox.removeIdea(entry.id, suppressForDays: false, at: now())
-        case .stood(let button):
-            stood[entry.id] = Waiting.Stood(threadID: entry.threadID, button: button)
-            inbox.removeIdea(entry.id, suppressForDays: button == .no, at: now())
-        case .failed: break
+        if idea(showing: card) != nil {
+            switch sent {
+            case .took: inbox.removeIdea(entry.id, suppressForDays: false, at: now())
+            case .stood(let button):
+                stood[entry.id] = Waiting.Stood(threadID: entry.threadID, button: button)
+                inbox.removeIdea(entry.id, suppressForDays: button == .no, at: now())
+            case .changed: readAgain(entry.threadID)
+            case .cantTell, .failed: break
+            }
         }
         keepInbox()
         inboxChanged()
-        if let problem = sent.problem { say(CatWords.problem(problem, while: .agents)) }
+        if let words = sent.words { say(words) }
     }
 }

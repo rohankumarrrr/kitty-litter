@@ -417,7 +417,7 @@ extension AppController {
             }
             guard leftoverSummaries.contains(thread.id) else { continue }
             for request in thread.pendingApprovals {
-                Task { [backend] in try? await backend.respond(to: request, with: .decline) }
+                Task { [backend] in try? await backend.turnDown(request) }
             }
             if !thread.status.isActive, thread.status != .idle {
                 leftoverSummaries.remove(thread.id)
@@ -437,7 +437,7 @@ extension AppController {
                     watch.markQuick(id)
                     hiddenThreads.insert(id)
                 case .needsApproval(let request):
-                    try? await backend.respond(to: request, with: .decline)
+                    try? await backend.turnDown(request)
                 case .finished(let fullText):
                     text = fullText
                 case .text, .failed, .usageLimited:

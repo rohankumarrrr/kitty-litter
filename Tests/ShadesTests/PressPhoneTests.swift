@@ -711,20 +711,20 @@ final class PressPhoneTests: XCTestCase {
     func testAnAsksButtonsAnswerIt() async throws {
         try await open(at: "activity")
         try await phone.tap(".card.ask button", "Allow")
-        try await did("ask", .inbox(.allow(id: "k1")))
+        try await did("ask", .inbox(.allow(phone.book.card("k1"))))
         try await expect("[...document.querySelectorAll('.card.ask button')].every((b) => b.disabled)", true)
 
         phone.open("activity")
         try await shows("activity")
         try await phone.press(.returnKey, on: ".card.ask button", "Deny")
         try await phone.until("Return denies it") { asked("ask") == 2 }
-        XCTAssertEqual(phone.acts.last?.action, .inbox(.deny(id: "k1")))
+        XCTAssertEqual(phone.acts.last?.action, .inbox(.deny(phone.book.card("k1"))))
 
         phone.open("activity")
         try await shows("activity")
         try await phone.tap(".card.ask button", "Ignore")
         try await phone.until("Ignore takes it away") { asked("ask") == 3 }
-        XCTAssertEqual(phone.acts.last?.action, .inbox(.ignore(id: "k1")))
+        XCTAssertEqual(phone.acts.last?.action, .inbox(.ignore(phone.book.card("k1"))))
     }
 
     func testASettingsChangeCardTakesRadioConfirmAndIgnoreOnAPhone() async throws {
@@ -738,7 +738,7 @@ final class PressPhoneTests: XCTestCase {
         try await expect("document.querySelector('.card.change button.capsule.go').disabled", false)
         try await expect("document.querySelector('.card.change button.capsule.go').textContent", "Allow")
         try await phone.tap(".card.change button.capsule.go", "Allow")
-        try await did("ask", .inbox(.allow(id: "c1")))
+        try await did("ask", .inbox(.allow(phone.book.card("c1"))))
         try await expect("[...document.querySelectorAll('.card.change input[type=radio]')].every((r) => r.disabled)", true)
 
         phone.open("activity")
@@ -746,13 +746,13 @@ final class PressPhoneTests: XCTestCase {
         try await phone.tap(".card.change .opt-name", "Deny")
         try await phone.tap(".card.change button.capsule.go", "Deny")
         try await phone.until("Deny answers the change") { asked("ask") == 2 }
-        XCTAssertEqual(phone.acts.last?.action, .inbox(.deny(id: "c1")))
+        XCTAssertEqual(phone.acts.last?.action, .inbox(.deny(phone.book.card("c1"))))
 
         phone.open("activity")
         try await shows("activity")
         try await phone.tap(".card.change button", "Ignore")
         try await phone.until("Ignore dismisses the change") { asked("ask") == 3 }
-        XCTAssertEqual(phone.acts.last?.action, .inbox(.ignore(id: "c1")))
+        XCTAssertEqual(phone.acts.last?.action, .inbox(.ignore(phone.book.card("c1"))))
         try await expect("[...document.querySelectorAll('.card.change button')].every((b) => b.disabled)", true)
     }
 
@@ -795,12 +795,12 @@ final class PressPhoneTests: XCTestCase {
 
         try await phone.tap(".card.decision.change .opt-name", "Allow")
         try await phone.tap(".card.decision.change button.capsule.go", "Allow")
-        try await did("ask", .inbox(.allow(id: "c-inline")))
+        try await did("ask", .inbox(.allow(phone.book.card("c-inline"))))
 
         try await phone.tap(".card.decision.ask .opt-name", "Deny")
         try await phone.tap(".card.decision.ask button.capsule.go", "Deny")
         try await phone.until("inline ask denies") { asked("ask") == 2 }
-        XCTAssertEqual(phone.acts.last?.action, .inbox(.deny(id: "k-inline")))
+        XCTAssertEqual(phone.acts.last?.action, .inbox(.deny(phone.book.card("k-inline"))))
     }
 
     func testAQuestionsChoiceAnswersItOnTheTap() async throws {
@@ -843,7 +843,7 @@ final class PressPhoneTests: XCTestCase {
     func testAReportsReplyOpensItsThreadAndDoneClearsIt() async throws {
         try await open(at: "activity")
         try await phone.tap(".card.report button", "Done")
-        try await did("done", .inbox(.done(id: "r1")))
+        try await did("done", .inbox(.done(phone.book.card("r1"))))
         try await phone.tap(".card.report button", "Reply")
         try await shows("r:r1@p")
         try await expect("$('box').hidden", false, "with a box to reply in")
@@ -1859,7 +1859,7 @@ final class PressPhoneTests: XCTestCase {
             try await phone.read("document.querySelector('.swipe.swiped .front').getBoundingClientRect().right <= document.querySelector('.swipe.swiped .act').getBoundingClientRect().left") as? Bool == true
         }
         try await phone.tap(".swipe.swiped .act")
-        try await did("done", .inbox(.done(id: "r1")))
+        try await did("done", .inbox(.done(phone.book.card("r1"))))
     }
 
     func testTypingInComposerNeverCallsWindowScrollToAndStaysInFlexFlow() async throws {

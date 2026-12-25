@@ -85,7 +85,7 @@ final class QuestionDrawerView: QuietView {
 
     func show(_ question: AgentQuestion?, kittenName: String, jacket: UInt32?, composerHasText: Bool, existingAnswers: [[String]] = []) {
         self.composerHasText = composerHasText
-        if question?.id != self.question?.id {
+        if question?.shown != self.question?.shown {
             let wasHidden = self.question == nil
             self.question = question
             self.kittenName = kittenName

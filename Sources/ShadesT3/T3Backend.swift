@@ -494,6 +494,17 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
 
     public func respond(to request: ApprovalRequest, with decision: ApprovalDecision) async throws {
         try await connect()
+        let now = try await hub.readAgain(request)
+        guard now.shown == request.shown else { throw ApprovalChanged(now: now) }
+        try await send(decision, to: request)
+    }
+
+    public func turnDown(_ request: ApprovalRequest) async throws {
+        try await connect()
+        try await send(.decline, to: request)
+    }
+
+    private func send(_ decision: ApprovalDecision, to request: ApprovalRequest) async throws {
         let command = T3Wire.RespondToRequest(
             commandId: Self.newID(),
             threadId: request.threadID,
@@ -506,6 +517,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
     public func answer(_ question: AgentQuestion, with answers: [[String]]) async throws {
         guard let form = question.form, let answers = T3Wire.answers(answers, to: form) else { throw T3Error.rejected("That question can't be answered from here.") }
         try await connect()
+        guard try await hub.readAgain(question).shown == question.shown else { throw QuestionChanged() }
         let command = T3Wire.RespondToRequest(
             commandId: Self.newID(),
             threadId: question.threadID,

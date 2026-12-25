@@ -452,6 +452,19 @@ final class InboxTests: XCTestCase {
         XCTAssertTrue(inbox.entries.isEmpty)
     }
 
+    func testClearingLeavesARowThatGotANewAnswerAfterYouPressed() throws {
+        var inbox = Inbox(since: start)
+        inbox.file(SortedReport(shipped: "A."), from: thread("s"), startedBy: .you, at: start, id: counter())
+        inbox.file(SortedReport(note: "And B."), from: thread("s", run: "r2"), startedBy: .you, at: start.addingTimeInterval(60), id: counter())
+        inbox = try JSONDecoder().decode(Inbox.self, from: JSONEncoder().encode(inbox))
+        XCTAssertEqual(inbox.entries.map(\.answer), ["And B."])
+        XCTAssertEqual(inbox.entries.map(\.newsAt), [start.addingTimeInterval(60)])
+        inbox.clear(.shipped, thereAt: start.addingTimeInterval(30), at: start.addingTimeInterval(90))
+        XCTAssertEqual(inbox.entries.map(\.text), ["A."], "you hadn't seen its answer")
+        inbox.clear(.shipped, thereAt: start.addingTimeInterval(60), at: start.addingTimeInterval(90))
+        XCTAssertEqual(inbox.entries, [])
+    }
+
     func testANoteAlongsideRowsIsntLostOrSaidTwice() {
         var inbox = Inbox(since: start)
         inbox.file(SortedReport(shipped: "A.", note: "Also this."), from: thread(), startedBy: .you, at: start, id: counter())

@@ -786,6 +786,8 @@ extension AppController {
     }
 
     func answer(_ question: AgentQuestion, with answers: [[String]]) {
+        guard !answeredQuestions.contains(question.id), let asked = latestThreads.lazy.compactMap(\.pendingQuestion).first(where: { $0.id == question.id }) else { return }
+        guard asked.shown == question.shown else { return say(CatWords.changedSince) }
         dropPhonePush(alertID: question.id)
         answeredQuestions.insert(question.id)
         channels.refresh()
@@ -795,7 +797,7 @@ extension AppController {
             } catch {
                 answeredQuestions.remove(question.id)
                 channels.refresh()
-                say(CatWords.approvalFailed)
+                say(error is QuestionChanged ? CatWords.changedSince : CatWords.approvalFailed)
             }
         }
     }

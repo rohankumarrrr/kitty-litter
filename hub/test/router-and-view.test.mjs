@@ -222,9 +222,9 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
       const ideaRow = actView.rows.find((r) => r.kind === 'idea');
       assert.ok(chooseRow && askRow && ideaRow);
 
-      assert.equal((await actPost({ act: 'choose', id: chooseRow.id, value: '1' })).status, 200);
-      assert.equal((await actPost({ act: 'ask', id: askRow.id, value: 'accept' })).status, 200);
-      assert.equal((await actPost({ act: 'idea', id: ideaRow.id, value: 'do' })).status, 200);
+      assert.equal((await actPost({ act: 'choose', id: chooseRow.id, shown: chooseRow.shown, value: '1' })).status, 200);
+      assert.equal((await actPost({ act: 'ask', id: askRow.id, shown: askRow.shown, value: 'accept' })).status, 200);
+      assert.equal((await actPost({ act: 'idea', id: ideaRow.id, shown: ideaRow.shown, value: 'do' })).status, 200);
 
       const dispatches = fakeT3.rpcLog.filter((r) => r.tag === 'orchestration.dispatchCommand' && r.payload.type === 'message.dispatch');
       const chooseDispatch = dispatches.find((d) => d.payload.text.startsWith('---\n') && d.payload.text.includes('Postgres'));
@@ -432,7 +432,7 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
       const askRow = actView.rows.find((r) => r.kind === 'ask');
       assert.ok(askRow);
       const beforeCard = fakeT3.rpcLog.length;
-      assert.equal((await actPost({ act: 'ask', id: askRow.id, value: 'accept' })).status, 200);
+      assert.equal((await actPost({ act: 'ask', id: askRow.id, shown: askRow.shown, value: 'accept' })).status, 200);
       const cardDispatches = fakeT3.rpcLog.slice(beforeCard).filter((r) => r.tag === 'orchestration.dispatchCommand' && r.payload.type === 'message.dispatch');
       assert.equal(cardDispatches.length, 1);
       assert.equal(cardDispatches[0].payload.deliveryIntent, undefined);

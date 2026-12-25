@@ -77,6 +77,11 @@ final class BothMachinesTests: XCTestCase {
         XCTAssertEqual(all.first { $0.id == "elsewhere" }?.folders, [], "and can't be told from a private one here")
     }
 
+    private func answer(_ request: String, in thread: String, text: String, behavior: FollowUpBehavior) async throws -> AnswerTaken {
+        let answer = CardAnswer(carriedOut: UnsentAnswer(id: request, threadID: thread, text: text, at: Date(), isOnServer: thread == "there"))
+        return try await both.answer(answer, after: RefusedTries(last: 0) { _ in }, behavior: behavior) { true }
+    }
+
     func testAReplyGoesToTheMachineItsThreadLivesOn() async {
         _ = await listed()
         let there = await outcome(of: both.forward(threadID: "there", text: "one more thing", attachments: [], behavior: .queue))
@@ -89,8 +94,8 @@ final class BothMachinesTests: XCTestCase {
     func testAnAnswerToACardKeepsItsIDOnTheMachineItsThreadLivesOn() async throws {
         _ = await listed()
         server.taken = ["shades-answer:run-1:a": "Allow"]
-        let onServer = try await both.answer(request: "shades-answer:run-1:a", after: RefusedTries(last: 0) { _ in }, in: "there", text: "Deny", behavior: .steer)
-        let onMac = try await both.answer(request: "shades-answer:run-1:b", after: RefusedTries(last: 0) { _ in }, in: "here", text: "Deny", behavior: .steer)
+        let onServer = try await answer("shades-answer:run-1:a", in: "there", text: "Deny", behavior: .steer)
+        let onMac = try await answer("shades-answer:run-1:b", in: "here", text: "Deny", behavior: .steer)
         XCTAssertEqual([onServer, onMac], [.another("Allow"), .yours], "your phone answered the server's first")
         XCTAssertEqual(mac.taken, ["shades-answer:run-1:b": "Deny"])
         XCTAssertEqual(sent(to: server), [])
@@ -111,7 +116,7 @@ final class BothMachinesTests: XCTestCase {
             XCTAssertEqual(error.localizedDescription, CatWords.screenStaysOnThisMac)
         }
         do {
-            _ = try await both.answer(request: "shades-answer:run-1:a", after: RefusedTries(last: 0) { _ in }, in: "there", text: screen, behavior: .steer)
+            _ = try await answer("shades-answer:run-1:a", in: "there", text: screen, behavior: .steer)
             XCTFail("it was sent as an answer")
         } catch {
             XCTAssertEqual(error.localizedDescription, CatWords.screenStaysOnThisMac)
@@ -415,8 +420,8 @@ final class BothMachinesTests: XCTestCase {
 
     func testAnAnswerSentOnceGoesToItsThreadsMachineUnderItsOwnIDAndSaysWhenTheServerIsOutOfReach() async throws {
         _ = await listed()
-        _ = try await both.answer(request: "a1", after: RefusedTries(last: 0) { _ in }, in: "here", text: "---\nYes.", behavior: .steer)
-        _ = try await both.answer(request: "a2", after: RefusedTries(last: 0) { _ in }, in: "there", text: "---\nNo.", behavior: .queue)
+        _ = try await answer("a1", in: "here", text: "---\nYes.", behavior: .steer)
+        _ = try await answer("a2", in: "there", text: "---\nNo.", behavior: .queue)
         XCTAssertEqual(mac.answersTried, ["a1"])
         XCTAssertEqual(server.answersTried, ["a2"])
         XCTAssertEqual(server.sent.last?.behavior, .queue)
@@ -424,7 +429,7 @@ final class BothMachinesTests: XCTestCase {
         for (problem, mayHaveArrived) in [(URLError(.cannotConnectToHost) as Error, false), (T3Error.notRunning, false), (T3Error.connectionLost, true), (T3Error.timedOut, true)] {
             server.forwardError = problem
             do {
-                _ = try await both.answer(request: "a3", after: RefusedTries(last: 0) { _ in }, in: "there", text: "---\nYes.", behavior: .steer)
+                _ = try await answer("a3", in: "there", text: "---\nYes.", behavior: .steer)
                 XCTFail("unreachable server did not throw")
             } catch {
                 XCTAssertEqual(error.localizedDescription, CatWords.serverOutOfReach)
@@ -432,7 +437,7 @@ final class BothMachinesTests: XCTestCase {
             }
         }
         do {
-            _ = try await both.answer(request: "a4", after: RefusedTries(last: 0) { _ in }, in: "there", text: "<screen>\nwords\n</screen>", behavior: .steer)
+            _ = try await answer("a4", in: "there", text: "<screen>\nwords\n</screen>", behavior: .steer)
             XCTFail("a screen went to the server")
         } catch {
             XCTAssertTrue(error is ScreenStaysOnThisMac)

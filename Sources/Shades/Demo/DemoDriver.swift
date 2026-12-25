@@ -779,7 +779,7 @@ final class DemoDriver {
                 controller.channelsPressed(selecting: .activity)
                 if let first { stage.channels.view.pane.reply(to: first) }
             case "done":
-                if let first { controller.inboxAction(.done(id: first.id)) }
+                if let first { controller.inboxAction(.done(first.shown)) }
             case "clear":
                 controller.inboxAction(.clear(.shipped))
             default:

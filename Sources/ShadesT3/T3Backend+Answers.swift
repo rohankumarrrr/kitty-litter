@@ -2,56 +2,64 @@ import Foundation
 import ShadesCore
 
 extension T3Backend {
-    public func answer(request id: String, after refused: RefusedTries, in threadID: String, text: String, behavior: FollowUpBehavior) async throws -> AnswerTaken {
+    public func answer(_ answer: CardAnswer, after refused: RefusedTries, behavior: FollowUpBehavior, whileShown isShown: @escaping @Sendable () async -> Bool) async throws -> AnswerTaken {
         try await connect()
-        guard let before = await reader.readWhole(threadID) else { throw T3Error.notRunning }
-        if let held = T3Wire.answer(to: id, in: before) { return held.taken(for: text) }
         var refusal: Error?
-        do {
-            try await dispatchAnswer(id, after: refused, to: threadID, text: text, steers: behavior == .steer)
-        } catch T3Error.rejected(let reason) {
-            refusal = T3Error.rejected(reason)
-        }
-        guard let after = await reader.readWhole(threadID) else { throw T3Error.connectionLost }
-        if let held = T3Wire.answer(to: id, in: after) { return held.taken(for: text) }
-        if let refusal { throw refusal }
-        return .yours
-    }
-
-    // Outside the repo: T3 runs a command ID once, forgets some refusals and keeps the rest for good, so an ID is only given up once it's refused without a steer too.
-    private func dispatchAnswer(_ id: String, after refused: RefusedTries, to threadID: String, text: String, steers: Bool) async throws {
-        let first = refused.last + 1
-        var refusal: Error?
-        let tries: [(number: Int, intent: String?)] = [(first, steers ? "steer" : nil), (first, nil), (first + 1, nil)]
-        for (number, intent) in tries {
-            let message = T3Wire.DispatchMessage(
-                commandId: number == 1 ? id : "\(id):\(number)",
-                threadId: threadID,
-                messageId: id,
-                text: text,
-                attachments: [],
-                modelSelection: nil,
-                deliveryIntent: intent
-            )
+        for (number, intent) in Self.tries(after: refused, steers: behavior == .steer) {
+            guard let before = await standing(of: answer) else { throw refusal == nil ? T3Error.notRunning : T3Error.connectionLost }
+            if let taken = before.taken(for: answer.text) { return taken }
+            guard await isShown() else { return .changed }
             do {
-                let _: T3Wire.DispatchResult = try await socket.call(T3Wire.Method.dispatchCommand, message)
-                return
+                try await dispatch(answer, number: number, intent: intent)
+                refusal = nil
+                break
             } catch T3Error.rejected(let reason) {
                 refusal = T3Error.rejected(reason)
                 if intent == nil { await refused.note(number) }
             }
         }
+        guard let after = await standing(of: answer) else { throw T3Error.connectionLost }
+        if case .answered(let text) = after { return text == answer.text ? .yours : .another(text) }
         if let refusal { throw refusal }
+        return .yours
+    }
+
+    private func standing(of answer: CardAnswer) async -> ThreadRequests.Standing? {
+        await reader.readWhole(answer.threadID).map { ThreadRequests(T3Wire.turns(in: $0)).standing(of: answer) }
+    }
+
+    // Outside the repo: T3 runs a command ID once, forgets some refusals and keeps the rest for good, so an ID is only given up once it's refused without a steer too.
+    private static func tries(after refused: RefusedTries, steers: Bool) -> [(number: Int, intent: String?)] {
+        let first = refused.last + 1
+        return (steers ? [(first, "steer")] : []) + [(first, nil), (first + 1, nil)]
+    }
+
+    private func dispatch(_ answer: CardAnswer, number: Int, intent: String?) async throws {
+        let message = T3Wire.DispatchMessage(
+            commandId: number == 1 ? answer.request : "\(answer.request):\(number)",
+            threadId: answer.threadID,
+            messageId: answer.request,
+            text: answer.text,
+            attachments: [],
+            modelSelection: nil,
+            deliveryIntent: intent
+        )
+        let _: T3Wire.DispatchResult = try await socket.call(T3Wire.Method.dispatchCommand, message)
+    }
+}
+
+extension ThreadRequests.Standing {
+    func taken(for text: String) -> AnswerTaken? {
+        switch self {
+        case .asks: nil
+        case .answered(let held): held == text ? .yours : .another(held)
+        case .changed: .changed
+        case .cantTell: .cantTell
+        }
     }
 }
 
 extension T3Wire {
-    struct HeldAnswer: Equatable {
-        let text: String?
-
-        func taken(for answer: String) -> AnswerTaken { text == answer ? .yours : .another(text) }
-    }
-
     struct SentMessage {
         let id: String
         let run: String?
@@ -67,14 +75,22 @@ extension T3Wire {
         return kept + shown + started
     }
 
-    static func answer(to request: String, in projection: Projection) -> HeldAnswer? {
-        guard let asked = AnswerID.parts(of: request) else { return nil }
-        let runs = projection.runs.compactMap(\.value)
-        let turns = Dictionary(runs.enumerated().map { ($1.id, $1.ordinal ?? $0 + 1) }, uniquingKeysWith: { first, _ in first })
-        let turnAsked = turns[asked.run] ?? 0
-        let answers = sentMessages(in: projection).filter { AnswerID.parts(of: $0.id)?.mark == asked.mark }
-        let later = answers.first { ($0.run.flatMap { turns[$0] } ?? .max) > turnAsked }
-        guard let held = answers.contains(where: { $0.id == request }) ? request : later?.id else { return nil }
-        return HeldAnswer(text: answers.first { $0.id == held && $0.text != nil }?.text)
+    static func turns(in projection: Projection) -> [ThreadTurn] {
+        let runs = projection.runs.compactMap(\.value).sorted { ($0.ordinal ?? 0) < ($1.ordinal ?? 0) }
+        let spoken = ownItems(projection.turnItems.compactMap(\.value)).filter(\.isSpoken)
+        let lastWords = Dictionary(spoken.compactMap { item in item.runId.map { ($0, item.text) } }, uniquingKeysWith: { $1 })
+        let answers = heldAnswers(in: projection, among: Set(runs.map(\.id)))
+        let asked = runs.map { run in
+            ThreadTurn(run: run.id, report: run.outcome == .completed ? lastWords[run.id] ?? nil : nil, answers: answers[run.id] ?? [])
+        }
+        return asked + (answers[nil].map { [ThreadTurn(run: nil, report: nil, answers: $0)] } ?? [])
+    }
+
+    private static func heldAnswers(in projection: Projection, among runs: Set<String>) -> [String?: [HeldAnswer]] {
+        let sent = Dictionary(grouping: sentMessages(in: projection).filter { AnswerID.parts(of: $0.id) != nil }, by: \.id)
+        let held = sent.sorted { $0.key < $1.key }.map { id, messages in
+            (run: messages.lazy.compactMap(\.run).first(where: runs.contains), answer: HeldAnswer(id: id, text: messages.lazy.compactMap(\.text).first))
+        }
+        return Dictionary(grouping: held, by: \.run).mapValues { $0.map(\.answer) }
     }
 }

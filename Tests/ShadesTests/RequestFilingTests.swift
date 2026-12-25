@@ -124,7 +124,7 @@ final class RequestFilingTests: XCTestCase {
         backend.runs["w"] = [ended(1, asking("Merge #1."))]
         controller.threadsChanged([thread(of: quiet, run: 1, .completed)])
         await until { !self.cards.isEmpty }
-        controller.inboxAction(.allow(id: try XCTUnwrap(controller.inbox.entries.first).id))
+        controller.inboxAction(.allow(controller.card(try XCTUnwrap(controller.inbox.entries.first).id)))
         await controller.forwardTask?.value
 
         controller.threadsChanged([thread(of: quiet, run: 2, .running)])
@@ -151,7 +151,7 @@ final class RequestFilingTests: XCTestCase {
         XCTAssertEqual(cards, ["Merge #1."])
 
         controller = makeController(inbox: try XCTUnwrap(savedInbox))
-        controller.inboxAction(.ignore(id: try XCTUnwrap(controller.inbox.entries.first).id))
+        controller.inboxAction(.ignore(controller.card(try XCTUnwrap(controller.inbox.entries.first).id)))
         controller.threadsChanged([thread(of: quiet, run: 1, .completed)])
         await settle()
         XCTAssertEqual(cards, [], "and a restart doesn't file it again")

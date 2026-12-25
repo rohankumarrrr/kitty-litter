@@ -385,11 +385,11 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
 
     func showQuestion(_ question: AgentQuestion?, kittenName: String, jacket: UInt32?, existingAnswers: [[String]] = []) {
         let shown = question.flatMap { dismissedQuestionIDs.contains($0.id) ? nil : $0 }
-        let had = questionDrawer.question?.id
+        let had = questionDrawer.question?.shown
         questionDrawer.show(shown, kittenName: kittenName, jacket: jacket, composerHasText: hasDraft, existingAnswers: existingAnswers)
         updatePlaceholder()
         updateActionButton()
-        if had != shown?.id {
+        if had != shown?.shown {
             needsLayout = true
             onResize?()
         }

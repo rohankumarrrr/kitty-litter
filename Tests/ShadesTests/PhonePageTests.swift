@@ -270,10 +270,10 @@ final class PhonePageTests: XCTestCase {
         )
     }
 
-    private func waitingOnBoth(_ stood: [String: Waiting.Stood] = [:], showing cards: Set<String> = ["ask", "pick", "idea"]) -> ChannelBook {
+    private func waitingOnBoth(_ stood: [String: Waiting.Stood] = [:], showing cards: Set<String> = ["ask", "pick", "idea"], asking: String = "Merge pull request #12.") -> ChannelBook {
         let options = [ChoiceRequest.Option(label: "Today", does: "Ships it now."), ChoiceRequest.Option(label: "Tomorrow", does: "Waits a day.")]
         let entries = [
-            InboxEntry(id: "ask", kind: .decision, text: "Merge it", threadID: "a", threadTitle: "Work", at: noon, ask: AskRequest(ask: "Merge pull request #12.", review: "I'd allow it.", readFromWords: false)),
+            InboxEntry(id: "ask", kind: .decision, text: "Merge it", threadID: "a", threadTitle: "Work", at: noon, ask: AskRequest(ask: asking, review: "I'd allow it.", readFromWords: false)),
             InboxEntry(id: "pick", kind: .decision, text: "Pick", threadID: "a", threadTitle: "Work", at: noon, choice: ChoiceRequest(choose: "When?", options: options, why: "It's ready.")),
         ].filter { cards.contains($0.id) }
         var waiting = Waiting(owners: ["ask": steve.id, "pick": steve.id, "idea": steve.id], reports: entries)
@@ -282,8 +282,29 @@ final class PhonePageTests: XCTestCase {
     }
 
     private func press(_ value: String, on id: String, _ phone: PhoneScript) {
-        phone.run("act({ act: '\(id == "pick" ? "choose" : id)', id: '\(id)', value: '\(value)' })")
+        let card = "(view.rows.find((row) => row.id === '\(id)') || { id: '\(id)' })"
+        phone.run("act(onCard(\(card), { act: '\(id == "pick" ? "choose" : id)', value: '\(value)' }))")
         phone.settle()
+    }
+
+    func testAButtonSendsWhatItsCardShowedAndACardThatChangedIsShownAsItIsNow() {
+        let mac = Mac(waitingOnBoth())
+        let phone = open("activity", mac)
+        let first = mac.book.card("ask").proof
+        mac.book = waitingOnBoth(asking: "Close pull request #12.")
+        phone.tap("#rows .card.ask button", "Allow")
+        phone.settle()
+        XCTAssertEqual(mac.acts.map(\.act), ["ask"])
+        XCTAssertEqual(mac.acts.last?.shown, first)
+        XCTAssertNil(mac.acts.last?.action(in: mac.book, newTopic: { "x" }), "your Mac takes nothing from it")
+        XCTAssertEqual(phone.text("banner"), CatWords.changedSince)
+        XCTAssertTrue((phone.read("\(row("ask")).textContent") as? String ?? "").contains("Close pull request #12."), "it shows what it asks now")
+
+        phone.tap("#rows .card.ask button", "Allow")
+        phone.settle()
+        XCTAssertEqual(mac.acts.last?.shown, mac.book.card("ask").proof)
+        XCTAssertEqual(mac.acts.last?.action(in: mac.book, newTopic: { "x" })?.action, .inbox(.allow(mac.book.card("ask"))))
+        XCTAssertEqual(phone.errors, [])
     }
 
     func testAPressAfterAnAnswerThatStandsSaysWhichOneStandsWhetherYourMacIsAwakeOrAsleep() {

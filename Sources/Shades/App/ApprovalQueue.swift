@@ -29,8 +29,13 @@ struct ApprovalQueue {
         pending.removeAll { gone.contains($0.id) }
         answeredIDs.subtract(gone)
         listedIDs = ids
-        for request in listed { add(request) }
+        for request in listed where !add(request) { reword(request) }
         if pending.isEmpty { answered = 0 }
+    }
+
+    private mutating func reword(_ request: ApprovalRequest) {
+        guard let index = pending.firstIndex(where: { $0.id == request.id }) else { return }
+        pending[index] = request
     }
 
     mutating func answer(_ id: String) {

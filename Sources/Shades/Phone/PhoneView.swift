@@ -387,6 +387,7 @@ struct PhoneView: Encodable, Equatable {
         var stopChildren: [String]?
         var quiet: Bool?
         var group: String?
+        var shown: String?
     }
 
     var key: String
@@ -785,7 +786,8 @@ struct PhoneView: Encodable, Equatable {
                     at: Self.millis(entry.at),
                     thread: canOpen ? PhonePlace.key(.thread(entry.threadID, in: .activity)) : nil,
                     t3: t3(environments, thread: entry.threadID, in: book),
-                    group: key
+                    group: key,
+                    shown: entry.shown.proof
                 ))
             }
         }
@@ -1242,7 +1244,7 @@ struct PhoneView: Encodable, Equatable {
             }
             choices.append(Self.ignore)
             let title = Self.title(ofThread: book.thread(holding: request.id, else: request.threadID), request.threadTitle, in: book)
-            return card("approval", id: request.id, kitten: kitten, title: title, text: request.summary, at: request.createdAt, in: book) {
+            return card("approval", request.shown, kitten: kitten, title: title, text: request.summary, at: request.createdAt, in: book) {
                 $0.choices = choices
                 $0.footer = CatWords.ignoreLeavesItWaiting
             }
@@ -1253,19 +1255,19 @@ struct PhoneView: Encodable, Equatable {
             }
             let text = question.text.isEmpty ? CatWords.unreadableQuestion : question.text
             let title = Self.title(ofThread: book.thread(holding: question.id, else: question.threadID), question.threadTitle, in: book)
-            return card("question", id: question.id, kitten: kitten, title: title, text: text, at: nil, in: book) {
+            return card("question", question.shown, kitten: kitten, title: title, text: text, at: nil, in: book) {
                 $0.parts = parts
                 $0.footer = question.form == nil ? CatWords.answerInT3 : nil
             }
         case .report(let entry) where PhonePlace.staysOnMac(entry, in: book):
-            return card("report", id: entry.id, kitten: nil, title: CatWords.shades, text: CatWords.decisionIsOnMac, at: entry.at, in: book) {
+            return card("report", entry.shown, kitten: nil, title: CatWords.shades, text: CatWords.decisionIsOnMac, at: entry.at, in: book) {
                 if entry.change == nil, entry.ask == nil, entry.choice == nil { $0.done = true }
             }
         case .report(let entry) where entry.choice != nil:
             let kitten = book.kitten(of: entry.id)
             let choice = entry.choice!
             let text = CatWords.choiceRow(choice, by: kitten?.name ?? "it")
-            return card("choose", id: entry.id, kitten: kitten, title: choice.choose, text: text, at: entry.at, in: book) {
+            return card("choose", entry.shown, kitten: kitten, title: choice.choose, text: text, at: entry.at, in: book) {
                 $0.answer = choice.review
                 $0.footer = CatWords.whereYourAnswerIs(entry)
                 $0.sending = book.waiting.sendingAnswers.contains(entry.id) ? true : nil
@@ -1279,7 +1281,7 @@ struct PhoneView: Encodable, Equatable {
             let kitten = book.kitten(of: entry.id)
             let ask = entry.ask!
             let text = CatWords.askRow(ask, decision: ask.readFromWords ? entry.text : nil, by: kitten?.name ?? "it")
-            return card("ask", id: entry.id, kitten: kitten, title: entry.threadTitle, text: text, at: entry.at, in: book) {
+            return card("ask", entry.shown, kitten: kitten, title: entry.threadTitle, text: text, at: entry.at, in: book) {
                 $0.answer = ask.review
                 $0.footer = CatWords.whereYourAnswerIs(entry)
                 $0.sending = book.waiting.sendingAnswers.contains(entry.id) ? true : nil
@@ -1293,7 +1295,7 @@ struct PhoneView: Encodable, Equatable {
             let change = entry.change!
             let title = CatWords.changeTitle(change)
             let detail = CatWords.changeCard(change, by: kitten?.name ?? "The kitten")
-            return card("change", id: entry.id, kitten: kitten, title: title, text: detail, at: entry.at, in: book) {
+            return card("change", entry.shown, kitten: kitten, title: title, text: detail, at: entry.at, in: book) {
                 $0.markup = Self.markupBlocks(for: detail, pulls: [:])
                 $0.answer = change.problem == nil ? (change.review ?? CatWords.notReviewed) : nil
                 var choices = [Choice(label: "Deny", value: ApprovalDecision.decline.rawValue, does: "Decline this settings change.")]
@@ -1305,7 +1307,7 @@ struct PhoneView: Encodable, Equatable {
             }
         case .report(let entry):
             let kitten = book.kitten(of: entry.id)
-            return card("report", id: entry.id, kitten: kitten, title: entry.threadTitle, text: CatWords.reportText(entry), at: entry.at, in: book) {
+            return card("report", entry.shown, kitten: kitten, title: entry.threadTitle, text: CatWords.reportText(entry), at: entry.at, in: book) {
                 $0.answer = CatWords.reportAnswer(entry)
                 $0.footer = entry.repliedAt == nil ? nil : CatWords.inboxSent
                 $0.done = entry.kind == .decision
@@ -1357,16 +1359,17 @@ struct PhoneView: Encodable, Equatable {
 
     static let ignore = Choice(label: CatWords.ignore, value: "ignore")
 
-    private static func card(_ kind: String, id: String, kitten: Kitten?, title: String, text: String, at: Date?, in book: ChannelBook, _ fill: (inout Row) -> Void) -> Row {
+    private static func card(_ kind: String, _ shown: ShownCard, kitten: Kitten?, title: String, text: String, at: Date?, in book: ChannelBook, _ fill: (inout Row) -> Void) -> Row {
         let look = ChannelSpeakerLook(kitten.map { .kitten($0.id) } ?? .someoneElse, in: book)
         var row = Row(
             kind: kind,
-            id: id,
+            id: shown.id,
             title: kitten.map { "\($0.name) · \(ChannelBook.title(of: title, owner: $0))" } ?? title,
             name: look.name,
             text: text,
             cat: cat(of: look, .alert),
-            at: at.map(millis)
+            at: at.map(millis),
+            shown: shown.proof
         )
         fill(&row)
         return row

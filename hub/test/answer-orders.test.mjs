@@ -18,6 +18,7 @@ const ROWS_IN_A_READ = 3;
 const MARK = markOf({ threadId: THREAD, kind: 'ask', words: [ASK] });
 const SAYS = { accept: 'pressed Allow', decline: 'pressed Deny' };
 const TRIES_IN_A_PRESS = 2;
+const REASONS = ['Its tests pass.', 'Two of its tests fail.'];
 
 class StandInT3 {
   constructor() {
@@ -28,10 +29,13 @@ class StandInT3 {
     this.receipts = new Map();
     this.mishap = null;
     this.turnedDown = 0;
+    this.problem = null;
     this.ask();
   }
 
-  get askedIn() { return this.askings.at(-1); }
+  get asking() { return this.askings.at(-1); }
+
+  get askedIn() { return this.asking.run; }
 
   get working() { return this.runs.some((run) => run.status === 'running'); }
 
@@ -46,12 +50,27 @@ class StandInT3 {
     this.items.push({ id: `item-${this.items.length}`, ordinal: this.items.length, runId, startedAt: at, ...item });
   }
 
-  ask() {
+  report(request) {
     if (!this.working) this.start(`note-${this.runs.length}`, 'Go on.');
-    this.say({ type: 'assistant_message', text: `May I?\n\n\`\`\`shades-request\n${JSON.stringify({ ask: ASK })}\n\`\`\`` });
+    this.say({ type: 'assistant_message', text: `Well.\n\n\`\`\`shades-request\n${JSON.stringify(request)}\n\`\`\`` });
     this.runs.at(-1).status = 'completed';
-    this.askings.push(this.runs.at(-1).id);
+  }
+
+  ask(why = REASONS[0]) {
+    this.report({ ask: ASK, why });
+    this.askings.push({ run: this.runs.at(-1).id, why, isTakenBack: false });
     this.story.push('asked');
+  }
+
+  takeBack() {
+    this.report({ withdraw: ASK });
+    this.asking.isTakenBack = true;
+  }
+
+  workOn() {
+    if (!this.working) this.start(`note-${this.runs.length}`, 'And tidy the rest.');
+    for (let row = 0; row < ROWS_IN_A_READ; row += 1) this.say({ type: 'command_execution', status: 'completed' });
+    this.stopWithoutAReply();
   }
 
   stopWithoutAReply() { this.runs.at(-1).status = 'interrupted'; }
@@ -87,6 +106,9 @@ class StandInT3 {
       throw Object.assign(new Error('That run cannot be steered.'), { rejected: true });
     }
     this.receipts.set(payload.commandId, 'taken');
+    const asked = readAnswerId(payload.messageId).run;
+    if (asked !== this.askedIn) this.problem = `An answer to ${asked} went once ${this.askedIn} had asked again`;
+    if (this.asking.isTakenBack) this.problem = 'An answer went to a request the thread took back';
     const said = Object.keys(SAYS).find((value) => payload.text.includes(SAYS[value]));
     if (this.working) this.say({ type: 'user_message', messageId: payload.messageId, createdBy: 'agent', text: payload.text });
     else this.start(payload.messageId, payload.text);
@@ -97,7 +119,7 @@ class StandInT3 {
   }
 
   answersTo(run) {
-    const since = this.story.join(' ').split('asked').slice(1 + this.askings.indexOf(run)).join('');
+    const since = this.story.join(' ').split('asked').slice(1 + this.askings.findIndex((asking) => asking.run === run)).join('');
     return since.split(' ').filter(Boolean);
   }
 }
@@ -124,11 +146,15 @@ class StandInMac {
     const requests = new ThreadRequests(THREAD, this.world.t3.projection());
     for (const id of requests.answers.keys()) this.settle(id);
     for (const report of requests.reports) {
-      if (this.filed.has(report.run) || !report.requests.has(MARK)) continue;
+      if (this.filed.has(report.run)) continue;
       this.filed.add(report.run);
+      if (report.takenBack.has(MARK) && this.card) this.settle(this.card.request);
+      if (!report.requests.has(MARK)) continue;
       const request = answerIdOf(report.run, MARK);
+      const { ask } = report.requests.get(MARK);
       this.entries += 1;
-      this.card = this.settled.has(request) ? null : { id: `change-${this.entries}`, request };
+      const id = `change-${this.entries}`;
+      this.card = this.settled.has(request) ? null : { id, request, ask, shown: `the Mac's ${id}, for: ${ask.why}` };
     }
   }
 
@@ -140,10 +166,10 @@ class StandInMac {
   hear() {
     for (const actions of this.heard.splice(0)) {
       for (const action of actions) {
-        if (this.card?.id === action.id) this.settle(this.card.request);
+        if (this.card?.id === action.id && this.card.shown === action.shown) this.settle(this.card.request);
         if (action.request) this.settle(action.request);
       }
-      this.link.emit('message', JSON.stringify({ type: 'reconcile_ack', ids: actions.map((action) => action.id) }));
+      this.link.emit('message', JSON.stringify({ type: 'reconcile_ack', ids: actions.map((action) => action.key) }));
     }
   }
 
@@ -154,7 +180,7 @@ class StandInMac {
       kittens: [{ id: '/k/alpha', name: 'Alpha', folder: '/k/alpha', seesScreen: true, runsOn: 'server', folderRepositoryKey: REPOSITORY }],
       listed: { [THREAD]: { machine: 'server', title: 'Alpha: Tidy', ...this.listed } },
       waiting: {
-        reports: this.card ? [{ id: this.card.id, request: this.card.request, threadID: THREAD, threadTitle: 'Alpha: Tidy', kind: 'decision', text: ASK, ask: { ask: ASK, readFromWords: false }, at: 1, machine: 'server' }] : [],
+        reports: this.card ? [{ ...this.card, ask: { ...this.card.ask, readFromWords: false }, threadID: THREAD, threadTitle: 'Alpha: Tidy', kind: 'decision', text: ASK, at: 1, machine: 'server' }] : [],
         settled: [...this.settled],
       },
     };
@@ -185,13 +211,16 @@ class StandInMac {
     link.emit('close');
   }
 
-  async press(id, value) {
-    if (this.card?.id !== id) return 409;
-    const { request } = this.card;
+  async press({ id, shown }, value) {
+    if (this.card?.id !== id || this.card.shown !== shown) return 409;
+    const { request, ask } = this.card;
     const { run, mark } = readAnswerId(request);
     const taken = () => new ThreadRequests(THREAD, this.world.t3.projection()).answerTo(run, mark);
     const text = `They ${SAYS[value]} on it.`;
     const first = (this.refused[request] || 0) + 1;
+    const requests = new ThreadRequests(THREAD, this.world.t3.projection());
+    const newest = requests.newest(mark);
+    if (!taken() && (newest.run !== run || newest.request.ask.why !== ask.why || requests.isTakenBack(run, mark))) return 409;
     for (const [number, deliveryIntent] of taken() ? [] : [[first, 'steer'], [first, null], [first + 1, null]]) {
       try {
         this.world.t3.dispatch({ commandId: number === 1 ? request : `${request}:${number}`, messageId: request, text, deliveryIntent });
@@ -241,7 +270,13 @@ class World {
         throw error;
       }
     };
-    client.subscribe = (method, payload, { onChunk }) => onChunk([{ kind: 'snapshot', projection: this.t3.projection() }]);
+    client.subscribe = (method, payload, { onChunk }) => {
+      const { duringRead } = this;
+      this.duringRead = null;
+      const during = duringRead?.();
+      const projection = this.t3.projection();
+      Promise.resolve(during?.()).then(() => onChunk([{ kind: 'snapshot', projection }]));
+    };
     const actions = new StandbyActions({ state, t3: client, router: null });
     this.hub = { state, client, actions, bridge: new MacBridge({ state }) };
     this.hearShell();
@@ -254,19 +289,23 @@ class World {
     return buildStandbyPhoneView({ key: 'activity', state, t3: client, nowMs: 1_800_000_000_000 }).rows.filter((row) => row.kind === 'ask');
   }
 
-  look() { [this.seen = this.seen] = this.cards().map((card) => card.id); }
+  look() {
+    [this.seen = this.seen] = this.cards().map(({ id, shown }) => ({ id, shown }));
+    this.first ??= this.seen;
+  }
 
-  async press(value) {
+  async press(value, card = this.hub.bridge.macAwake ? this.mac.card : this.seen) {
     const { bridge, actions, state } = this.hub;
-    const onMac = bridge.macAwake && this.mac.card;
-    const { status, json } = onMac
-      ? { status: await this.mac.press(onMac.id, value) }
-      : await actions.perform({ act: 'ask', id: this.seen, value });
+    const isOnMac = bridge.macAwake;
+    const onMac = isOnMac && this.mac.card;
+    const { status, json } = isOnMac
+      ? { status: await this.mac.press(card, value) }
+      : await actions.perform({ act: 'ask', ...card, value });
     const stood = json?.stood;
     if (stood && (stood === value || !this.t3.story.includes(stood))) this.problem = `A press on ${value} was told ${stood} stands, but T3 was told ${this.t3.story.join(', ')}`;
     if (status !== 200) return status;
     const recorded = [...(state.reconcile.takenSince?.actions || []), ...state.reconcile.actions];
-    const settled = onMac ? onMac.request : recorded.at(-1)?.request;
+    const settled = onMac ? onMac.request : recorded.findLast((action) => action.pressed === card.shown)?.request;
     if (!settled) {
       this.problem = 'An answer on your phone left nothing for your Mac to know it by';
       return status;
@@ -279,7 +318,8 @@ class World {
   }
 
   check() {
-    if (this.problem) return this.problem;
+    if (this.problem || this.t3.problem) return this.problem || this.t3.problem;
+    const { isTakenBack } = this.t3.asking;
     const answers = this.t3.answersTo(this.t3.askedIn);
     if (answers.length > 1) return `T3 took ${answers.join(' then ')} for one request`;
     const isSettled = this.settledRun === this.t3.askedIn;
@@ -290,7 +330,9 @@ class World {
     if (!bridge.macAwake && isSettled && shown && (this.hubHeardOf === this.t3.askedIn || hasReadTheThread)) return 'A card you answered is back on your phone';
     if (this.mac.link && this.macIsUpToDate && isSettled && this.mac.card) return 'A card you answered is back on your Mac';
     if (!bridge.macAwake && answers.length && hasReadTheThread && shown) return 'The hub has read your answer and still shows the card';
-    const isOpen = !isSettled && answers.length === 0 && !this.t3.working;
+    if (!bridge.macAwake && isTakenBack && hasReadTheThread && shown) return 'A request the thread took back is still on your phone';
+    if (this.mac.link && this.macIsUpToDate && isTakenBack && this.mac.card) return 'A request the thread took back is still on your Mac';
+    const isOpen = !isSettled && !isTakenBack && answers.length === 0 && !this.t3.working;
     const { isWorking, lastRunID } = this.hub.state.snapshot.listed[THREAD];
     const waitsForTheMac = !isWorking && lastRunID === this.t3.runs.at(-1).id && !this.hub.state.snapshot.waiting.reports.length;
     if (isOpen && !bridge.macAwake && hasReadTheThread && !shown && !waitsForTheMac) return 'A card nobody answered is gone from your phone';
@@ -301,8 +343,8 @@ class World {
   key() {
     const { state, client, bridge } = this.hub;
     return JSON.stringify([
-      this.t3.story, this.t3.runs.map((run) => run.status), [...this.t3.receipts], this.t3.mishap, this.seen, this.settledRun, this.hubHeardOf, this.macIsUpToDate,
-      state.reconcile.actions.map((action) => [action.id, action.request]), [...state.handled().requests].sort(), state.snapshot.waiting.reports.map((card) => [card.id, card.request]),
+      this.t3.story, this.t3.runs.map((run) => run.status), [...this.t3.receipts], this.t3.mishap, this.t3.askings, this.t3.items.length, this.seen, this.first, this.settledRun, this.hubHeardOf, this.macIsUpToDate,
+      state.reconcile.actions.map((action) => [action.id, action.request, action.shown]), [...state.handled().requests].sort(), state.snapshot.waiting.reports.map((card) => [card.id, card.request, card.shown]),
       client.connected, client.threads.get(THREAD)?.status, client.projections.get(THREAD)?.turnItems.length, state.reconcile.refused, this.mac.refused, this.t3.turnedDown,
       bridge.macAwake, state.snapshot.listed[THREAD], this.mac.listed, client.startOfRead(client.projections.get(THREAD)).isWhole, this.mac.card, [...this.mac.settled].sort(), [...this.mac.filed], this.mac.heard.length, Boolean(this.mac.link),
     ]);
@@ -317,9 +359,9 @@ class World {
     if (asleep(this) && client.connected && !this.t3.mishap && this.cards().length) {
       this.look();
       let status = 409;
-      for (let presses = 0; presses < this.pressesUntilHeard() && status === 409 && this.cards()[0]?.id === this.seen; presses += 1) status = await this.press('accept');
+      for (let presses = 0; presses < this.pressesUntilHeard() && status === 409 && this.cards()[0]?.shown === this.seen.shown; presses += 1) status = await this.press('accept');
       if (status === 503) return 'A card on your phone can never be answered';
-      if (status === 409 && this.cards().length && this.cards()[0].id === this.seen) return 'A card on your phone turns every answer away';
+      if (status === 409 && this.cards()[0]?.shown === this.seen.shown) return 'A card on your phone turns every answer away';
     }
     this.t3.mishap = null;
     if (!bridge.macAwake) this.mac.wake();
@@ -358,10 +400,28 @@ const STEPS = {
         world.mac.wake();
         world.mac.readT3();
         world.macIsUpToDate = false;
-        await world.mac.press(world.mac.card?.id, 'decline');
+        if (world.mac.card) await world.mac.press(world.mac.card, 'decline');
       };
       await world.press('accept');
       world.duringSend = null;
+    },
+  },
+  'you press Allow on the first card you saw': { can: (world) => world.first && world.first !== world.seen && asleep(world), run: (world) => world.press('accept', world.first) },
+  'you press Allow on what your phone still shows': { can: (world) => world.seen && !asleep(world), run: (world) => world.press('accept', world.seen) },
+  'you press Deny while the hub reads the end of the thread': {
+    can: (world) => world.seen && asleep(world),
+    run: async (world) => {
+      world.duringRead = () => () => world.hub.client.getThreadProjection(THREAD);
+      await world.press('decline');
+      world.duringRead = null;
+    },
+  },
+  'it takes it back as you press Allow': {
+    can: (world) => world.seen && asleep(world) && !world.t3.asking.isTakenBack,
+    run: async (world) => {
+      world.duringRead = () => world.t3.takeBack();
+      await world.press('accept');
+      world.duringRead = null;
     },
   },
   'the next message is lost': mishap('message lost'),
@@ -392,7 +452,10 @@ const STEPS = {
     run: (world) => world.hub.client.getThreadProjection(THREAD),
   },
   'the run ends without a reply': { can: (world) => world.t3.working, run: (world) => world.t3.stopWithoutAReply() },
-  'it asks the same again': { can: (world) => world.t3.story.filter((event) => event === 'asked').length < 2, run: (world) => { world.t3.ask(); world.macIsUpToDate = false; } },
+  'it asks the same again': { can: (world) => world.t3.askings.length < 2, run: (world) => { world.t3.ask(); world.macIsUpToDate = false; } },
+  'it asks the same for another reason': { can: (world) => world.t3.askings.length < 2, run: (world) => { world.t3.ask(REASONS[1]); world.macIsUpToDate = false; } },
+  'it takes it back': { can: (world) => !world.t3.asking.isTakenBack, run: (world) => { world.t3.takeBack(); world.macIsUpToDate = false; } },
+  'it works on something long': { can: (world) => world.t3.items.length < 9, run: (world) => { world.t3.workOn(); world.macIsUpToDate = false; } },
   'your Mac wakes': { can: (world) => !world.mac.link, run: (world) => { world.mac.wake(); world.macIsUpToDate = false; } },
   'your Mac reads T3 and the hub': {
     can: (world) => world.mac.link && !world.macIsUpToDate,
@@ -428,6 +491,8 @@ const STARTS = [
   ['you press Ignore on your phone', 'your Mac wakes', 'your Mac reads T3 and the hub'],
   ['T3 refuses to steer', 'you press Allow', 'it asks the same again'],
   ['T3 refuses the next press for good', 'you press Allow', 'the hub restarts'],
+  ['your Mac wakes', 'your Mac reads T3 and the hub', 'your Mac tells the hub', 'you press Allow', 'it works on something long', 'your Mac sleeps'],
+  ['your Mac wakes', 'your Mac reads T3 and the hub', 'your Mac tells the hub', 'it asks the same again', 'your Mac reads T3 and the hub', 'you press Deny', 'it works on something long', 'your Mac sleeps'],
 ];
 
 const deepest = Number(process.env.ANSWER_ORDERS_DEPTH || 3);

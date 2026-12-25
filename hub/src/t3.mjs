@@ -1148,12 +1148,23 @@ export class T3Client extends EventEmitter {
   }
 
   async #fetchPendingRequestDetail(threadId, pending) {
-    const read = (itemId) => this.call('orchestration.getTurnItem', { threadId, itemId }).then((answer) => answer?.item || null, () => null);
-    const item = await read(`turn-item:runtime-request:${encodeURIComponent(pending.id)}`);
+    await this.#readRequest(threadId, pending.id, () => null).catch(() => {});
+  }
+
+  readRequestAgain(threadId, requestId) {
+    return this.#readRequest(threadId, requestId, (error) => {
+      if (!error?.rejected) throw error;
+      return null;
+    });
+  }
+
+  async #readRequest(threadId, requestId, otherwise) {
+    const read = (itemId) => this.call('orchestration.getTurnItem', { threadId, itemId }).then((answer) => answer?.item || null, otherwise);
+    const item = await read(`turn-item:runtime-request:${encodeURIComponent(requestId)}`);
     const ref = item?.nativeItemRef;
     const related = ref ? await read(`turn-item:provider:${encodeURIComponent(ref.driver)}:native-item:${encodeURIComponent(ref.nativeId)}`) : null;
-    if (!item && this.pendingRequestDetails.has(pending.id)) return;
-    this.pendingRequestDetails.set(pending.id, { ...item, related, isWhole: Boolean(item && (related || !ref)) });
+    if (!item && this.pendingRequestDetails.has(requestId)) return;
+    this.pendingRequestDetails.set(requestId, { ...item, related, isWhole: Boolean(item && (related || !ref)) });
     this.emit('shell');
   }
 
@@ -1279,9 +1290,8 @@ export class T3Client extends EventEmitter {
     return this.call('orchestration.dispatchCommand', payload);
   }
 
-  async dispatchFollowUp({ threadId, text, attachments = [], followUpBehavior = 'steer', createdBy = 'user', answer = null }) {
+  async dispatchFollowUp({ threadId, text, attachments = [], followUpBehavior = 'steer', createdBy = 'user' }) {
     const deliveryIntent = followUpBehavior === 'queue' ? null : 'steer';
-    if (answer) return this.#dispatchAnswer({ threadId, text, attachments, deliveryIntent, createdBy }, answer);
     try {
       return await this.dispatchMessage({ threadId, text, attachments, deliveryIntent, createdBy });
     } catch (error) {
@@ -1293,14 +1303,15 @@ export class T3Client extends EventEmitter {
   }
 
   // Outside the repo: T3 runs a command ID once, forgets some refusals and keeps the rest for good, so an ID is only given up once it's refused without a steer too.
-  async #dispatchAnswer(message, { id, lastRefused, noteRefused }) {
+  async dispatchAnswer({ threadId, request, text, followUpBehavior, stillAsks, lastRefused, noteRefused }) {
     const first = lastRefused + 1;
-    const tries = [[first, message.deliveryIntent], [first, null], [first + 1, null]];
-    let refusal;
+    const tries = [[first, followUpBehavior === 'queue' ? null : 'steer'], [first, null], [first + 1, null]];
+    let refusal = null;
     for (const [number, deliveryIntent] of tries) {
-      const commandId = number === 1 ? id : `${id}:${number}`;
+      if (!await stillAsks()) return false;
       try {
-        return await this.dispatchMessage({ ...message, deliveryIntent, messageId: id, commandId });
+        await this.dispatchMessage({ threadId, text, deliveryIntent, createdBy: 'agent', messageId: request, commandId: number === 1 ? request : `${request}:${number}` });
+        return true;
       } catch (error) {
         if (!error?.rejected) throw error;
         refusal = error;
@@ -1442,7 +1453,9 @@ export class T3Client extends EventEmitter {
   }
 
   async getWholeThread(threadId) {
-    this.keepThreadProjection(threadId, await this.readWholeThread(threadId));
+    const projection = await this.readWholeThread(threadId);
+    this.keepThreadProjection(threadId, projection);
+    return projection;
   }
 
   forgetThread(threadId) {

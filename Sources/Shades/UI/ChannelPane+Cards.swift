@@ -2,8 +2,10 @@ import AppKit
 import ShadesCore
 
 final class PartAnswers {
-    var answers: [String: [[String]]] = [:]
-    var picked: [String: [String]] = [:]
+    var answers: [ShownCard: [[String]]] = [:]
+    var picked: [ShownCard: [String]] = [:]
+
+    var counts: [String: Int] { Dictionary(answers.map { ($0.key.id, $0.value.count) }, uniquingKeysWith: { max($0, $1) }) }
 }
 
 extension ChannelPane {
@@ -25,18 +27,18 @@ extension ChannelPane {
 
     func part(of question: AgentQuestion) -> (index: Int, part: AnswerForm.Part)? {
         guard let parts = question.form?.parts else { return nil }
-        let index = self.parts.answers[question.id]?.count ?? 0
+        let index = self.parts.answers[question.shown]?.count ?? 0
         return parts.indices.contains(index) ? (index, parts[index]) : nil
     }
 
     func answer(_ question: AgentQuestion, with answer: [String]) {
-        parts.picked[question.id] = nil
-        let answers = (parts.answers[question.id] ?? []) + [answer]
+        parts.picked[question.shown] = nil
+        let answers = (parts.answers[question.shown] ?? []) + [answer]
         if answers.count >= question.form?.parts.count ?? 1 {
-            parts.answers[question.id] = nil
+            parts.answers[question.shown] = nil
             onAction?(.answer(question, answers))
         } else {
-            parts.answers[question.id] = answers
+            parts.answers[question.shown] = answers
             rebuild(.question(question))
         }
         updateComposer()
@@ -254,7 +256,7 @@ extension ChannelPane {
         ]
         if entry.kind == .decision {
             secondary.append(DecisionCardView.SecondaryAction(title: "Done", style: .outlined) { [weak self] in
-                self?.onAction?(.inbox(.done(id: entry.id)))
+                self?.onAction?(.inbox(.done(entry.shown)))
             })
         }
         if let open = openSecondary(entry.threadID, in: book) { secondary.append(open) }
@@ -285,7 +287,7 @@ extension ChannelPane {
                 detail: "Apply this change to the settings file.",
                 confirmTitle: "Allow",
                 summaryVerb: "Allowed",
-                run: { [weak self] in self?.onAction?(.inbox(.allow(id: entry.id))) }
+                run: { [weak self] in self?.onAction?(.inbox(.allow(entry.shown))) }
             ))
         }
         options.append(DecisionCardView.Option(
@@ -294,7 +296,7 @@ extension ChannelPane {
             detail: "Decline this settings change.",
             confirmTitle: "Deny",
             summaryVerb: "Denied",
-            run: { [weak self] in self?.onAction?(.inbox(.deny(id: entry.id))) }
+            run: { [weak self] in self?.onAction?(.inbox(.deny(entry.shown))) }
         ))
         options.append(DecisionCardView.Option(
             id: "ignore",
@@ -302,7 +304,7 @@ extension ChannelPane {
             detail: "Dismiss this card without changing the file.",
             confirmTitle: CatWords.ignore,
             summaryVerb: "Ignored",
-            run: { [weak self] in self?.onAction?(.inbox(.ignore(id: entry.id))) }
+            run: { [weak self] in self?.onAction?(.inbox(.ignore(entry.shown))) }
         ))
         let secondary = [openSecondary(entry.threadID, in: book)].compactMap { $0 }
         let card = DecisionCardView(
@@ -330,7 +332,7 @@ extension ChannelPane {
                 detail: "Allow \(kitten?.name ?? "the kitten") to proceed.",
                 confirmTitle: "Allow",
                 summaryVerb: "Allowed",
-                run: { [weak self] in self?.onAction?(.inbox(.allow(id: entry.id))) }
+                run: { [weak self] in self?.onAction?(.inbox(.allow(entry.shown))) }
             ),
             DecisionCardView.Option(
                 id: "deny",
@@ -338,7 +340,7 @@ extension ChannelPane {
                 detail: "Decline this request.",
                 confirmTitle: "Deny",
                 summaryVerb: "Denied",
-                run: { [weak self] in self?.onAction?(.inbox(.deny(id: entry.id))) }
+                run: { [weak self] in self?.onAction?(.inbox(.deny(entry.shown))) }
             ),
             DecisionCardView.Option(
                 id: "ignore",
@@ -346,7 +348,7 @@ extension ChannelPane {
                 detail: "Dismiss this card.",
                 confirmTitle: CatWords.ignore,
                 summaryVerb: "Ignored",
-                run: { [weak self] in self?.onAction?(.inbox(.ignore(id: entry.id))) }
+                run: { [weak self] in self?.onAction?(.inbox(.ignore(entry.shown))) }
             ),
         ]
         var secondary: [DecisionCardView.SecondaryAction] = []
@@ -383,7 +385,7 @@ extension ChannelPane {
                 confirmTitle: option.label,
                 summaryVerb: "Chose \(option.label)",
                 keyNumber: index + 1,
-                run: { [weak self] in self?.onAction?(.inbox(.choose(id: entry.id, option: index))) }
+                run: { [weak self] in self?.onAction?(.inbox(.choose(entry.shown, option: index))) }
             )
         }
         var secondary: [DecisionCardView.SecondaryAction] = [
@@ -391,7 +393,7 @@ extension ChannelPane {
                 self?.reply(to: entry)
             },
             DecisionCardView.SecondaryAction(title: CatWords.ignore, style: .text) { [weak self] in
-                self?.onAction?(.inbox(.ignore(id: entry.id)))
+                self?.onAction?(.inbox(.ignore(entry.shown)))
             },
         ]
         if let open = openSecondary(entry.threadID, in: book) { secondary.append(open) }

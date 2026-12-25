@@ -1284,17 +1284,12 @@ enum T3Wire {
     }
 
     static func endedRuns(in projection: Projection) -> [EndedRun] {
-        let spoken = ownItems(projection.turnItems.compactMap(\.value)).filter(\.isSpoken)
-        let lastWords = Dictionary(spoken.compactMap { item in item.runId.map { ($0, item.text) } }, uniquingKeysWith: { $1 })
-        let answers = Dictionary(grouping: sentMessages(in: projection).filter { AnswerID.parts(of: $0.id) != nil }, by: \.run)
-        return projection.runs.compactMap(\.value)
-            .filter { $0.outcome != nil }
-            .sorted { ($0.ordinal ?? 0) < ($1.ordinal ?? 0) }
-            .map { run in
-                let report = run.outcome == .completed ? lastWords[run.id] ?? nil : nil
-                let answered = Set((answers[run.id] ?? []).map(\.id)).sorted()
-                return EndedRun(id: run.id, report: report, startedAt: run.startedAt, endedAt: run.completedAt, answers: answered)
+        let ended = Dictionary(projection.runs.compactMap(\.value).filter { $0.outcome != nil }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return turns(in: projection).compactMap { turn in
+            turn.run.flatMap { ended[$0] }.map { run in
+                EndedRun(id: run.id, report: turn.report, startedAt: run.startedAt, endedAt: run.completedAt, answers: turn.answers)
             }
+        }
     }
 
     // Outside the repo: T3 files one answer under each question ID, so questions sharing an ID take one answer.

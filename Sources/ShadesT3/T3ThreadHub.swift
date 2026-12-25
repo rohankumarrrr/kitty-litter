@@ -199,12 +199,50 @@ actor T3ThreadHub {
     }
 
     private func loadSummary(_ pending: T3ThreadList.PendingApproval) async throws -> String {
+        try await readApproval(pending).summary
+    }
+
+    private func readApproval(_ pending: T3ThreadList.PendingApproval) async throws -> (summary: String, isFound: Bool) {
         let item = try await requestItem(requestID: pending.requestID, threadID: pending.threadID)
         var related: T3Wire.TurnItem?
         if let ref = item?.nativeItemRef {
             related = try await turnItem(id: T3Wire.providerItemID(ref), threadID: pending.threadID)
         }
-        return T3Wire.approvalSummary(kind: pending.kind, item: item, related: related, provider: pending.provider)
+        return (T3Wire.approvalSummary(kind: pending.kind, item: item, related: related, provider: pending.provider), item != nil)
+    }
+
+    func readAgain(_ request: ApprovalRequest) async throws -> ApprovalRequest {
+        let listed = list.pendingApprovals.first { $0.requestID == request.id }
+        let pending = listed ?? T3ThreadList.PendingApproval(requestID: request.id, threadID: request.threadID, kind: request.kind, provider: "")
+        var now = request
+        let read = try await readApproval(pending)
+        now.summary = read.summary
+        guard now != request else { return request }
+        guard read.isFound else { throw T3Error.connectionLost }
+        if listed != nil { didLoad(read.summary, for: request.id) }
+        return now
+    }
+
+    func readAgain(_ question: AgentQuestion) async throws -> AgentQuestion {
+        var now = question
+        let read = try await readQuestion(requestID: question.id, threadID: question.threadID)
+        (now.text, now.options, now.moreCount, now.form) = (read.words.text, read.words.options, read.words.moreCount, read.words.form)
+        guard now != question else { return question }
+        guard read.isFound else { throw T3Error.connectionLost }
+        if list.pendingQuestions.contains(where: { $0.requestID == question.id }) { didLoad(read.words, for: question.id) }
+        return now
+    }
+
+    private func readQuestion(requestID: String, threadID: String) async throws -> (words: T3ThreadList.QuestionWords, isFound: Bool) {
+        let item = try await requestItem(requestID: requestID, threadID: threadID)
+        let first = item?.questions?.first
+        let words = T3ThreadList.QuestionWords(
+            text: first?.question ?? "",
+            options: first?.options?.map(\.label) ?? [],
+            moreCount: max(0, (item?.questions?.count ?? 0) - 1),
+            form: T3Wire.answerForm(item?.questions)
+        )
+        return (words, item != nil)
     }
 
     private func requestItem(requestID: String, threadID: String) async throws -> T3Wire.TurnItem? {
@@ -251,20 +289,12 @@ actor T3ThreadHub {
             fetching.insert(pending.requestID)
             Task { [weak self] in
                 guard let self else { return }
-                let item: T3Wire.TurnItem?
                 do {
-                    item = try await self.requestItem(requestID: pending.requestID, threadID: pending.threadID)
+                    let words = try await self.readQuestion(requestID: pending.requestID, threadID: pending.threadID).words
+                    await self.didLoad(words, for: pending.requestID)
                 } catch {
-                    return await self.didntLoad(pending.requestID)
+                    await self.didntLoad(pending.requestID)
                 }
-                let first = item?.questions?.first
-                let words = T3ThreadList.QuestionWords(
-                    text: first?.question ?? "",
-                    options: first?.options?.map(\.label) ?? [],
-                    moreCount: max(0, (item?.questions?.count ?? 0) - 1),
-                    form: T3Wire.answerForm(item?.questions)
-                )
-                await self.didLoad(words, for: pending.requestID)
             }
         }
     }

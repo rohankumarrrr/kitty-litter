@@ -259,9 +259,9 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
         toTheServer(threadID, text: text, attachments: attachments) { $0.forward(threadID: threadID, text: text, attachments: attachments, behavior: behavior) }
     }
 
-    func answer(request id: String, after refused: RefusedTries, in threadID: String, text: String, behavior: FollowUpBehavior) async throws -> AnswerTaken {
-        guard !isOnServer(threadID) || mayGo(to: threadID, text: text, attachments: []) else { throw ScreenStaysOnThisMac() }
-        return try await onTheServer(threadID) { try await $0.answer(request: id, after: refused, in: threadID, text: text, behavior: behavior) }
+    func answer(_ answer: CardAnswer, after refused: RefusedTries, behavior: FollowUpBehavior, whileShown isShown: @escaping @Sendable () async -> Bool) async throws -> AnswerTaken {
+        guard !isOnServer(answer.threadID) || mayGo(to: answer.threadID, text: answer.text, attachments: []) else { throw ScreenStaysOnThisMac() }
+        return try await onTheServer(answer.threadID) { try await $0.answer(answer, after: refused, behavior: behavior, whileShown: isShown) }
     }
 
     func deliver(threadID: String, text: String) async throws {
@@ -359,6 +359,10 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
 
     func respond(to request: ApprovalRequest, with decision: ApprovalDecision) async throws {
         try await onTheServer(request.threadID) { try await $0.respond(to: request, with: decision) }
+    }
+
+    func turnDown(_ request: ApprovalRequest) async throws {
+        try await onTheServer(request.threadID) { try await $0.turnDown(request) }
     }
 
     func answer(_ question: AgentQuestion, with answers: [[String]]) async throws {

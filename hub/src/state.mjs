@@ -251,10 +251,19 @@ function defaultAuth() {
 
 const REFUSALS_KEPT = 200;
 
-function defaultReconcile() {
+function sanitizeReconcile(raw) {
+  const actionsIn = (list) => arrayOfObjects(list).filter((action) => typeof action.id === 'string' && typeof action.kind === 'string');
+  const { takenSince, refused } = raw;
+  const tries = isPlainObject(refused) ? Object.entries(refused).filter(([, number]) => Number.isInteger(number)) : [];
   return {
-    actions: [],
+    actions: actionsIn(raw.actions),
+    ...(isPlainObject(takenSince) ? { takenSince: { snapshot: takenSince.snapshot, actions: actionsIn(takenSince.actions) } } : {}),
+    ...(tries.length ? { refused: Object.fromEntries(tries) } : {}),
   };
+}
+
+function madeAt(row) {
+  return typeof row.newsAt === 'number' ? row.newsAt : row.at;
 }
 
 export class HubState {
@@ -273,8 +282,7 @@ export class HubState {
     this.assets = new Map();
     this.auth = this.#readJson(this.authPath, defaultAuth());
     this.snapshot = sanitizeSnapshot(this.#readJson(this.snapshotPath, defaultSnapshot()));
-    this.reconcile = this.#readJson(this.reconcilePath, defaultReconcile());
-    if (!Array.isArray(this.reconcile.actions)) this.reconcile = defaultReconcile();
+    this.reconcile = sanitizeReconcile(this.#readJson(this.reconcilePath, {}));
     this.onRecorded = () => {};
     this.uploadedFiles = new Map();
     this.localRoutes = [];
@@ -426,6 +434,7 @@ export class HubState {
   recordReconcileAction(action) {
     const entry = {
       id: crypto.randomUUID(),
+      key: crypto.randomUUID(),
       at: this.now(),
       ...action,
     };
@@ -441,12 +450,13 @@ export class HubState {
   ackReconcileActions(ids) {
     if (!Array.isArray(ids) || ids.length === 0) return;
     const acked = new Set(ids);
+    const isAcked = (action) => acked.has(action.key) || acked.has(action.id);
     const takenByMac = this.reconcile.actions
-      .filter((a) => acked.has(a.id))
-      .map(({ id, kind, inboxKind, request, value }) => ({ id, kind, inboxKind, request, value }));
+      .filter(isAcked)
+      .map(({ id, at, kind, inboxKind, request, value, pressed, shown }) => ({ id, at, kind, inboxKind, request, value, pressed, shown }));
     this.reconcile = {
       ...this.reconcile,
-      actions: this.reconcile.actions.filter((a) => !acked.has(a.id)),
+      actions: this.reconcile.actions.filter((action) => !isAcked(action)),
       takenSince: { snapshot: this.snapshot.syncedAt, actions: [...this.#takenSinceSnapshot(), ...takenByMac] },
     };
     writePrivateFileAtomic(this.reconcilePath, JSON.stringify(this.reconcile), 0o600);
@@ -469,16 +479,19 @@ export class HubState {
 
   #takenSinceSnapshot() {
     const taken = this.reconcile.takenSince;
-    return taken && taken.snapshot === this.snapshot.syncedAt ? arrayOfObjects(taken.actions) : [];
+    return taken && taken.snapshot === this.snapshot.syncedAt ? taken.actions : [];
   }
 
   handled() {
     const actions = [...this.#takenSinceSnapshot(), ...this.reconcile.actions];
+    const onRow = Map.groupBy(actions, (action) => action.id);
+    const cleared = new Map(actions.filter((action) => action.kind === 'clearInbox').map((action) => [action.inboxKind, action.at]));
+    const isAbout = (action, row) => (action.shown && row.shown ? action.shown === row.shown : !(madeAt(row) > action.at));
     return {
-      values: new Map(actions.map((action) => [action.id, action.value])),
-      ids: new Set(actions.map((action) => action.id)),
+      presses: new Map(actions.map((action) => [action.pressed, action.value])),
+      ids: new Set(onRow.keys()),
       requests: new Set([...(this.snapshot.waiting?.settled || []), ...actions.map((action) => action.request).filter(Boolean)]),
-      kinds: new Set(actions.filter((action) => action.kind === 'clearInbox').map((action) => action.inboxKind)),
+      hides: (row) => Boolean(onRow.get(row.id)?.some((action) => isAbout(action, row))) || row.kind !== 'decision' && madeAt(row) <= cleared.get(row.kind),
     };
   }
 

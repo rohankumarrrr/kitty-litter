@@ -60,6 +60,8 @@ public struct IdeaEntry: Codable, Equatable, Sendable, Identifiable {
     }
 
     public var ownerKey: String { kittenID ?? threadID }
+
+    public func asksAgain(for earlier: IdeaEntry) -> Bool { threadID == earlier.threadID && request != earlier.request }
 }
 
 public struct SuppressedIdea: Codable, Equatable, Sendable {

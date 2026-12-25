@@ -672,7 +672,7 @@ final class WaitingOnYouTests: XCTestCase {
         await controller.runHealthCheck()
         XCTAssertEqual(health.last?.first { $0.check == "waiting on you" }?.ok, true, "none has left yet")
 
-        controller.inboxAction(.done(id: try XCTUnwrap(waiting.first { $0.threadID == "a" }).id))
+        controller.inboxAction(.done(controller.card(try XCTUnwrap(waiting.first { $0.threadID == "a" }).id)))
         clock = clock.addingTimeInterval(60)
         show(listed.map { thread in
             var settled = thread

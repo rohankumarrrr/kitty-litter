@@ -73,6 +73,7 @@ struct ActivityRowAction {
 
 struct ActivityIdeaItem {
     var id: String
+    var shown: ShownCard?
     var title: String
     var detail: String
     var review: String?
@@ -978,6 +979,7 @@ final class ActivityPageView: QuietView {
         var alwaysShowsFullDetail: Bool
         var actionTitles: [String]
         var overflowTitles: [String]
+        var shown: ShownCard?
     }
 
     private struct BoardSpec: Equatable {
@@ -1229,7 +1231,8 @@ final class ActivityPageView: QuietView {
             isStopped: true,
             alwaysShowsFullDetail: true,
             actionTitles: ["Deny", "Allow"],
-            overflowTitles: overflowTitles
+            overflowTitles: overflowTitles,
+            shown: request.shown
         )
         return ItemDraft(groupKey: owner.key, groupName: owner.name, jacket: owner.jacket, at: request.createdAt, spec: spec) { [weak self] in
             let actions: [ActivityRowAction] = [
@@ -1286,7 +1289,8 @@ final class ActivityPageView: QuietView {
             isStopped: true,
             alwaysShowsFullDetail: false,
             actionTitles: ["Answer"],
-            overflowTitles: [openTitle]
+            overflowTitles: [openTitle],
+            shown: question.shown
         )
         return ItemDraft(groupKey: owner.key, groupName: owner.name, jacket: owner.jacket, at: nil, spec: spec) { [weak self] in
             let actions = [
@@ -1337,15 +1341,16 @@ final class ActivityPageView: QuietView {
                 isStopped: true,
                 alwaysShowsFullDetail: true,
                 actionTitles: actionTitles,
-                overflowTitles: [CatWords.ignore, openTitle]
+                overflowTitles: [CatWords.ignore, openTitle],
+                shown: entry.shown
             )
             return ItemDraft(groupKey: owner.key, groupName: owner.name, jacket: owner.jacket, at: entry.at, spec: spec) { [weak self] in
-                var actions = [ActivityRowAction(title: "Deny", style: .outlined) { [weak self] in self?.onAction?(.inbox(.deny(id: entry.id))) }]
+                var actions = [ActivityRowAction(title: "Deny", style: .outlined) { [weak self] in self?.onAction?(.inbox(.deny(entry.shown))) }]
                 if change.problem == nil {
-                    actions.append(ActivityRowAction(title: "Allow", style: .filled) { [weak self] in self?.onAction?(.inbox(.allow(id: entry.id))) })
+                    actions.append(ActivityRowAction(title: "Allow", style: .filled) { [weak self] in self?.onAction?(.inbox(.allow(entry.shown))) })
                 }
                 var overflow: [OpalMenu.Entry] = [
-                    .action(.init(title: CatWords.ignore, symbol: "eye.slash", run: { [weak self] in self?.onAction?(.inbox(.ignore(id: entry.id))) })),
+                    .action(.init(title: CatWords.ignore, symbol: "eye.slash", run: { [weak self] in self?.onAction?(.inbox(.ignore(entry.shown))) })),
                     .separator,
                 ]
                 if let self { overflow.append(self.openEntry(entry.threadID, in: book)) }
@@ -1388,12 +1393,13 @@ final class ActivityPageView: QuietView {
                 isStopped: true,
                 alwaysShowsFullDetail: true,
                 actionTitles: ["Deny", "Allow"],
-                overflowTitles: overflowTitles
+                overflowTitles: overflowTitles,
+                shown: entry.shown
             )
             return ItemDraft(groupKey: owner.key, groupName: owner.name, jacket: owner.jacket, at: entry.at, spec: spec) { [weak self] in
                 let actions = [
-                    ActivityRowAction(title: "Deny", style: .outlined) { [weak self] in self?.onAction?(.inbox(.deny(id: entry.id))) },
-                    ActivityRowAction(title: "Allow", style: .filled) { [weak self] in self?.onAction?(.inbox(.allow(id: entry.id))) },
+                    ActivityRowAction(title: "Deny", style: .outlined) { [weak self] in self?.onAction?(.inbox(.deny(entry.shown))) },
+                    ActivityRowAction(title: "Allow", style: .filled) { [weak self] in self?.onAction?(.inbox(.allow(entry.shown))) },
                 ]
                 var overflow: [OpalMenu.Entry] = []
                 if ask.readFromWords {
@@ -1401,7 +1407,7 @@ final class ActivityPageView: QuietView {
                         self?.openThread(entry.threadID, in: book, typing: true, replyingTo: entry)
                     })))
                 }
-                overflow.append(.action(.init(title: CatWords.ignore, symbol: "eye.slash", run: { [weak self] in self?.onAction?(.inbox(.ignore(id: entry.id))) })))
+                overflow.append(.action(.init(title: CatWords.ignore, symbol: "eye.slash", run: { [weak self] in self?.onAction?(.inbox(.ignore(entry.shown))) })))
                 overflow.append(.separator)
                 if let self { overflow.append(self.openEntry(entry.threadID, in: book)) }
                 let row = ActivityBoardRow(
@@ -1439,7 +1445,8 @@ final class ActivityPageView: QuietView {
                 isStopped: true,
                 alwaysShowsFullDetail: true,
                 actionTitles: ["Choose"],
-                overflowTitles: [CatWords.replyWithOwnWords, CatWords.ignore, openTitle]
+                overflowTitles: [CatWords.replyWithOwnWords, CatWords.ignore, openTitle],
+                shown: entry.shown
             )
             return ItemDraft(groupKey: owner.key, groupName: owner.name, jacket: owner.jacket, at: entry.at, spec: spec) { [weak self] in
                 let actions = [
@@ -1452,7 +1459,7 @@ final class ActivityPageView: QuietView {
                         self?.openThread(entry.threadID, in: book, typing: true, replyingTo: entry)
                     })),
                     .action(.init(title: CatWords.ignore, symbol: "eye.slash", run: { [weak self] in
-                        self?.onAction?(.inbox(.ignore(id: entry.id)))
+                        self?.onAction?(.inbox(.ignore(entry.shown)))
                     })),
                     .separator,
                 ]
@@ -1492,12 +1499,13 @@ final class ActivityPageView: QuietView {
             isStopped: entry.kind == .decision,
             alwaysShowsFullDetail: false,
             actionTitles: actionTitles,
-            overflowTitles: [openTitle]
+            overflowTitles: [openTitle],
+            shown: entry.kind == .decision ? entry.shown : nil
         )
         return ItemDraft(groupKey: owner.key, groupName: owner.name, jacket: owner.jacket, at: entry.at, spec: spec) { [weak self] in
             var actions: [ActivityRowAction] = []
             if entry.kind == .decision {
-                actions.append(ActivityRowAction(title: "Done", style: .outlined) { [weak self] in self?.onAction?(.inbox(.done(id: entry.id))) })
+                actions.append(ActivityRowAction(title: "Done", style: .outlined) { [weak self] in self?.onAction?(.inbox(.done(entry.shown))) })
                 actions.append(ActivityRowAction(title: "Reply", style: .filled) { [weak self] in
                     self?.openThread(entry.threadID, in: book, typing: true, replyingTo: entry)
                 })
@@ -1722,7 +1730,8 @@ final class ActivityPageView: QuietView {
                     isStopped: false,
                     alwaysShowsFullDetail: true,
                     actionTitles: idea.actions.map(\.title),
-                    overflowTitles: Self.overflowTitles(of: idea.overflowActions)
+                    overflowTitles: Self.overflowTitles(of: idea.overflowActions),
+                    shown: idea.shown
                 )
                 return ItemDraft(groupKey: group.id, groupName: group.name, jacket: group.jacket, at: nil, spec: spec) { [weak self] in
                     let row = ActivityBoardRow(

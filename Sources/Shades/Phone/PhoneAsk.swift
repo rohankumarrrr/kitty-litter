@@ -13,6 +13,13 @@ struct PhoneAsk: Decodable {
     var kind: String?
     var also: Bool?
     var files: [String]?
+    var shown: String?
+
+    private func isOn(_ card: ShownCard) -> Bool { card.id == id && card.proof == shown }
+
+    private func report(in book: ChannelBook) -> InboxEntry? {
+        book.waiting.reports.first { $0.id == id }.flatMap { isOn($0.shown) ? $0 : nil }
+    }
 
     func action(in book: ChannelBook, newTopic: () -> String, file uploaded: (String) -> Drop? = { _ in nil }, now: () -> Date = Date.init) -> (action: MessagesAction, opens: String?)? {
         switch act {
@@ -47,50 +54,50 @@ struct PhoneAsk: Decodable {
                 return nil
             }
         case "approval":
-            guard let request = book.waiting.approvals.first(where: { $0.id == id }) else { return nil }
+            guard let request = book.waiting.approvals.first(where: { $0.id == id }), isOn(request.shown) else { return nil }
             if value == PhoneView.ignore.value { return (.ignore(request), nil) }
             guard let decision = value.flatMap(ApprovalDecision.init(rawValue:)),
                   decision != .acceptForSession || ApprovalPolicy.offersSessionAllow(request.kind)
             else { return nil }
             return (.approval(request, decision), nil)
         case "answer":
-            guard let question = book.waiting.questions.first(where: { $0.id == id }),
+            guard let question = book.waiting.questions.first(where: { $0.id == id }), isOn(question.shown),
                   let parts = question.form?.parts, let answers, answers.count == parts.count,
                   zip(parts, answers).allSatisfy({ $0.takes($1) })
             else { return nil }
             return (.answer(question, answers), nil)
         case "done":
-            guard let entry = book.waiting.reports.first(where: { $0.id == id }), entry.kind == .decision, entry.change == nil, entry.ask == nil, entry.choice == nil else { return nil }
-            return (.inbox(.done(id: entry.id)), nil)
+            guard let entry = report(in: book), entry.kind == .decision, entry.change == nil, entry.ask == nil, entry.choice == nil else { return nil }
+            return (.inbox(.done(entry.shown)), nil)
         case "choose":
-            guard let entry = book.waiting.reports.first(where: { $0.id == id }),
+            guard let entry = report(in: book),
                   let choice = entry.choice,
                   !PhonePlace.staysOnMac(entry, in: book)
             else { return nil }
-            if value == PhoneView.ignore.value { return (.inbox(.ignore(id: entry.id)), nil) }
+            if value == PhoneView.ignore.value { return (.inbox(.ignore(entry.shown)), nil) }
             guard let raw = value, let index = Int(raw), choice.options.indices.contains(index) else { return nil }
-            return (.inbox(.choose(id: entry.id, option: index)), nil)
+            return (.inbox(.choose(entry.shown, option: index)), nil)
         case "idea":
-            guard let entry = book.waiting.ideas.first(where: { $0.id == id }),
+            guard let entry = book.waiting.ideas.first(where: { $0.id == id }), isOn(entry.shown),
                   !PhonePlace.staysOnMac(.thread(entry.threadID, in: .activity), in: book)
             else { return nil }
             switch value {
-            case "do": return (.inbox(.doIdea(id: entry.id)), nil)
-            case "later": return (.inbox(.deferIdea(id: entry.id)), nil)
-            case "no": return (.inbox(.dismissIdea(id: entry.id)), nil)
+            case "do": return (.inbox(.doIdea(entry.shown)), nil)
+            case "later": return (.inbox(.deferIdea(entry.shown)), nil)
+            case "no": return (.inbox(.dismissIdea(entry.shown)), nil)
             default: return nil
             }
         case "ask":
-            guard let entry = book.waiting.reports.first(where: { $0.id == id }),
+            guard let entry = report(in: book),
                   entry.change != nil || entry.ask != nil,
                   !PhonePlace.staysOnMac(entry, in: book)
             else { return nil }
-            if value == PhoneView.ignore.value { return (.inbox(.ignore(id: entry.id)), nil) }
+            if value == PhoneView.ignore.value { return (.inbox(.ignore(entry.shown)), nil) }
             guard let decision = value.flatMap(ApprovalDecision.init(rawValue:)),
                   [.accept, .decline].contains(decision),
                   decision != .accept || entry.change?.problem == nil
             else { return nil }
-            return (.inbox(decision == .accept ? .allow(id: entry.id) : .deny(id: entry.id)), nil)
+            return (.inbox(decision == .accept ? .allow(entry.shown) : .deny(entry.shown)), nil)
         case "clear":
             guard let kind = self.kind.flatMap(InboxEntry.Kind.init(rawValue:)), kind != .decision else { return nil }
             return (.inbox(.clear(kind)), nil)

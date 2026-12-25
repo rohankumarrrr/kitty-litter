@@ -389,7 +389,8 @@ describe('Always-On Mobile Hub end-to-end lifecycle', () => {
       const opened = await sendToServerKitten.json();
       assert.ok(opened.open.startsWith('t:'));
 
-      const allowApproval = await actPost({ act: 'approval', id: 'req-approve-1', value: 'accept' });
+      const shownOn = (id) => buildStandbyPhoneView({ key: 'activity', state: hub.state, t3: hub.t3 }).rows.find((row) => row.id === id).shown;
+      const allowApproval = await actPost({ act: 'approval', id: 'req-approve-1', shown: shownOn('req-approve-1'), value: 'accept' });
       assert.equal(allowApproval.status, 200);
       assert.ok(fakeT3.rpcLog.some((r) => r.tag === 'orchestration.dispatchCommand' && r.payload.type === 'runtime-request.respond' && r.payload.decision === 'accept'));
 
@@ -400,12 +401,12 @@ describe('Always-On Mobile Hub end-to-end lifecycle', () => {
       await hub.t3.getThreadProjection('th-srv-1');
       const activity = buildStandbyPhoneView({ key: 'activity', state: hub.state, t3: hub.t3 });
       const change = activity.rows.find((row) => row.kind === 'change' && row.thread?.includes('th-srv-1'));
-      const allowChange = await actPost({ act: 'ask', id: change.id, value: 'accept' });
+      const allowChange = await actPost({ act: 'ask', id: change.id, shown: change.shown, value: 'accept' });
       assert.equal(allowChange.status, 409);
-      const ignoreChange = await actPost({ act: 'ask', id: change.id, value: 'ignore' });
+      const ignoreChange = await actPost({ act: 'ask', id: change.id, shown: change.shown, value: 'ignore' });
       assert.equal(ignoreChange.status, 200);
 
-      const markDone = await actPost({ act: 'done', id: 'rep-mac-1' });
+      const markDone = await actPost({ act: 'done', id: 'rep-mac-1', shown: shownOn('rep-mac-1') });
       assert.equal(markDone.status, 200);
 
       const searchRes = await fetch(`${base}/search`, {

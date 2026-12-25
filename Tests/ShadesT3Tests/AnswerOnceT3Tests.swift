@@ -12,8 +12,10 @@ final class AnswerOnceT3Tests: XCTestCase {
         private var messages: [(id: String, run: String, text: String)]
         private var refusals: [Refusal]
         private var beforeTaking: [(id: String, run: String, text: String)]
+        private var reports: [String: String]
 
-        init(holding messages: [(String, String, String)], refusing refusals: [Refusal], arrivingFirst: [(String, String, String)]) {
+        init(holding messages: [(String, String, String)], saying reports: [String: String], refusing refusals: [Refusal], arrivingFirst: [(String, String, String)]) {
+            self.reports = reports
             self.messages = messages.map { (id: $0.0, run: $0.1, text: $0.2) }
             self.refusals = refusals
             beforeTaking = arrivingFirst.map { (id: $0.0, run: $0.1, text: $0.2) }
@@ -21,6 +23,8 @@ final class AnswerOnceT3Tests: XCTestCase {
 
         var tried: [String] { lock.withLock { commands.map { "\($0.id)\($0.intent.map { " \($0)" } ?? "")" } } }
         var held: [String] { lock.withLock { messages.map(\.text) } }
+
+        func says(_ report: String, in run: String) { lock.withLock { reports[run] = report } }
 
         var stopsReadingOnceTold = false
         var isReadable: Bool { !stopsReadingOnceTold || lock.withLock { commands.isEmpty } }
@@ -56,16 +60,28 @@ final class AnswerOnceT3Tests: XCTestCase {
             lock.withLock {
                 let runs = (1...4).map { #"{"id":"run-\#($0)","userMessageId":"m-\#($0)","status":"completed","ordinal":\#($0)}"# }
                 let said = messages.map { #"{"id":"\#($0.id)","runId":"\#($0.run)","text":"\#($0.text)"}"# }
-                return #"{"thread":{"title":"Work"},"runs":[\#(runs.joined(separator: ","))],"turnItems":[],"messages":[\#(said.joined(separator: ","))]}"#
+                let spoken = reports.sorted { $0.key < $1.key }.map { run, report in
+                    #"{"id":"said-\#(run)","type":"assistant_message","status":"completed","runId":"\#(run)","text":\#(Self.quoted(report)),"startedAt":"2026-11-05T04:00:00.000Z"}"#
+                }
+                return #"{"thread":{"title":"Work"},"runs":[\#(runs.joined(separator: ","))],"turnItems":[\#(spoken.joined(separator: ","))],"messages":[\#(said.joined(separator: ","))]}"#
             }
+        }
+
+        private static func quoted(_ text: String) -> String {
+            String(decoding: (try? JSONEncoder().encode(text)) ?? Data(), as: UTF8.self)
         }
     }
 
     private static let session = #"{"authenticated":true,"permissions":["orchestration:read","orchestration:operate","filesystem:read","access:write"],"expiresAt":"2099-01-01T00:00:00.000Z"}"#
     private let request = "shades-answer:run-1:0123"
 
-    private func standIn(holding messages: [(String, String, String)] = [], refusing refusals: [Refusal] = [], arrivingFirst: [(String, String, String)] = []) async throws -> (T3Backend, Thread) {
-        let thread = Thread(holding: messages, refusing: refusals, arrivingFirst: arrivingFirst)
+    private func standIn(
+        holding messages: [(String, String, String)] = [],
+        saying reports: [String: String] = [:],
+        refusing refusals: [Refusal] = [],
+        arrivingFirst: [(String, String, String)] = []
+    ) async throws -> (T3Backend, Thread) {
+        let thread = Thread(holding: messages, saying: reports, refusing: refusals, arrivingFirst: arrivingFirst)
         let local = try await LocalT3 { asked in
             switch asked.path {
             case "/.well-known/t3/environment": return (200, [:], #"{"environmentId":"e","serverVersion":"1","orchestrationProtocolVersion":2}"#)
@@ -107,8 +123,22 @@ final class AnswerOnceT3Tests: XCTestCase {
 
     @MainActor
     private func press(_ text: String, on backend: T3Backend, for request: String? = nil) async throws -> AnswerTaken {
+        try await send(carriedOut(text, for: request ?? self.request), on: backend)
+    }
+
+    @MainActor
+    private func press(_ text: String, on card: InboxEntry, _ backend: T3Backend, whileShown isShown: @escaping @Sendable () async -> Bool = { true }) async throws -> AnswerTaken {
+        try await send(XCTUnwrap(CardAnswer(text, pressed: card.shown, on: card)), on: backend, whileShown: isShown)
+    }
+
+    @MainActor
+    private func send(_ answer: CardAnswer, on backend: T3Backend, whileShown isShown: @escaping @Sendable () async -> Bool = { true }) async throws -> AnswerTaken {
         let tries = RefusedTries(last: refused) { [weak self] number in await self?.note(number) }
-        return try await backend.answer(request: request ?? self.request, after: tries, in: "t", text: text, behavior: .steer)
+        return try await backend.answer(answer, after: tries, behavior: .steer, whileShown: isShown)
+    }
+
+    private func carriedOut(_ text: String, for request: String) -> CardAnswer {
+        CardAnswer(carriedOut: UnsentAnswer(id: request, threadID: "t", text: text, at: Date(timeIntervalSince1970: 0), isOnServer: false))
     }
 
     @MainActor
@@ -242,7 +272,173 @@ final class AnswerOnceT3Tests: XCTestCase {
 
     func testQueueNeverSteersAnAnswer() async throws {
         let (backend, thread) = try await standIn()
-        _ = try await backend.answer(request: request, after: RefusedTries(last: 0) { _ in }, in: "t", text: "Allow", behavior: .queue)
+        _ = try await backend.answer(carriedOut("Allow", for: request), after: RefusedTries(last: 0) { _ in }, behavior: .queue) { true }
         XCTAssertEqual(thread.tried, [request])
+    }
+
+    private let day = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func asks(_ words: String, why: String? = nil) -> String {
+        var asked = ["ask": words]
+        asked["why"] = why
+        let json = String(decoding: (try? JSONEncoder().encode(asked)) ?? Data(), as: UTF8.self)
+        return "Ready.\n\n```shades-request\n\(json)\n```"
+    }
+
+    private func card(_ words: String, why: String? = nil, in run: String?) -> InboxEntry {
+        InboxEntry(
+            id: "card", kind: .decision, text: "Asks", threadID: "t", threadTitle: "Work", at: day,
+            ask: AskRequest(ask: words, why: why, readFromWords: false), askedIn: run
+        )
+    }
+
+    func testAnAnswerGoesOnlyWhileTheThreadStillAsksWhatItsCardShowed() async throws {
+        let shown = card("Send the note", why: "It's ready.", in: "run-1")
+        let mine = try XCTUnwrap(shown.request)
+
+        let (same, asking) = try await standIn(saying: ["run-1": asks("Send the note", why: "It's ready."), "run-2": "Still here."])
+        let taken = try await press("Allow", on: shown, same)
+        XCTAssertEqual(taken, .yours)
+        XCTAssertEqual(asking.tried, ["\(mine) steer"])
+
+        let laterRuns = [
+            ("the reason is another", asks("Send the note", why: "Someone wants it.")),
+            ("it asked again in the same words", asks("Send the note", why: "It's ready.")),
+            ("it took it back", "Never mind.\n\n```shades-request\n{\"withdraw\":\"Send the note\"}\n```"),
+        ]
+        for (what, later) in laterRuns {
+            let (backend, thread) = try await standIn(saying: ["run-1": asks("Send the note", why: "It's ready."), "run-3": later])
+            let changed = try await press("Allow", on: shown, backend)
+            XCTAssertEqual(changed, .changed, what)
+            XCTAssertEqual(thread.tried, [], what)
+        }
+
+        let (elsewhere, unasked) = try await standIn(saying: ["run-1": asks("Send the letter")])
+        let gone = try await press("Allow", on: shown, elsewhere)
+        XCTAssertEqual(gone, .changed)
+        XCTAssertEqual(unasked.tried, [])
+    }
+
+    func testAChoiceAndAnIdeaAreAnsweredOnlyAsTheirCardsShowedThem() async throws {
+        let options = [ChoiceRequest.Option(label: "Today", does: "Ships it now."), ChoiceRequest.Option(label: "Tomorrow", does: "Waits a day.")]
+        let pick = InboxEntry(id: "pick", kind: .decision, text: "Pick", threadID: "t", threadTitle: "Work", at: day, choice: ChoiceRequest(choose: "When?", options: options, why: "It's ready."), askedIn: "run-1")
+        let idea = IdeaEntry(id: "idea", idea: IdeaRequest(idea: "Sort by date", why: "Faster", size: "small"), threadID: "t", threadTitle: "Work", at: day, askedIn: "run-1")
+        func pickReport(tomorrow does: String) -> String {
+            #"""
+            ```shades-request
+            {"choose":"When?","why":"It's ready.","options":[{"label":"Today","does":"Ships it now."},{"label":"Tomorrow","does":"\#(does)"}]}
+            ```
+            """#
+        }
+        func ideaReport(size: String) -> String { "```shades-request\n{\"idea\":\"Sort by date\",\"why\":\"Faster\",\"size\":\"\(size)\"}\n```" }
+
+        for (report, expected) in [(pickReport(tomorrow: "Waits a day."), AnswerTaken.yours), (pickReport(tomorrow: "Ships it tomorrow night."), .changed)] {
+            let (backend, thread) = try await standIn(saying: ["run-1": report])
+            let taken = try await press("Tomorrow", on: pick, backend)
+            XCTAssertEqual(taken, expected)
+            XCTAssertEqual(thread.held, expected == .yours ? ["Tomorrow"] : [])
+        }
+        for (report, expected) in [(ideaReport(size: "small"), AnswerTaken.yours), (ideaReport(size: "large"), .changed)] {
+            let (backend, thread) = try await standIn(saying: ["run-1": report])
+            let taken = try await send(XCTUnwrap(CardAnswer("Do it", pressed: idea.shown, on: idea)), on: backend)
+            XCTAssertEqual(taken, expected)
+            XCTAssertEqual(thread.held, expected == .yours ? ["Do it"] : [])
+        }
+        XCTAssertNil(CardAnswer("Today", pressed: ShownCard(id: "pick", proof: "another"), on: pick), "nothing answers a card without what it showed")
+        XCTAssertNil(CardAnswer("Do it", pressed: ShownCard(id: "idea", proof: "another"), on: idea))
+    }
+
+    func testACardThatChangesBetweenTwoTriesGetsNoSecondTry() async throws {
+        let shown = card("Send the note", in: "run-1")
+        let mine = try XCTUnwrap(shown.request)
+        let looks = Looks()
+        let (backend, thread) = try await standIn(saying: ["run-1": asks("Send the note")], refusing: [.keptForGood])
+        let taken = try await press("Allow", on: shown, backend) { looks.next() == 1 }
+        XCTAssertEqual(taken, .changed)
+        XCTAssertEqual(thread.tried, ["\(mine) steer"])
+        XCTAssertEqual(thread.held, [])
+
+        let (closed, untold) = try await standIn(saying: ["run-1": asks("Send the note")])
+        let gone = try await press("Allow", on: shown, closed) { false }
+        XCTAssertEqual(gone, .changed)
+        XCTAssertEqual(untold.tried, [])
+    }
+
+    private final class Looks: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+
+        func next() -> Int {
+            lock.withLock {
+                count += 1
+                return count
+            }
+        }
+    }
+
+    func testACardThatDoesntKnowItsRunIsAnsweredOnlyWhenTheThreadShowsWhichAskingItIs() async throws {
+        let unknown = card("Send the note", in: nil)
+        let mark = try XCTUnwrap(AnswerID.parts(of: try XCTUnwrap(card("Send the note", in: "run-1").request))).mark
+        let earlier = ("shades-answer:run-1:\(mark)", "run-2", "Deny")
+
+        let (asking, told) = try await standIn(holding: [earlier], saying: ["run-1": asks("Send the note"), "run-3": asks("Send the note")])
+        let answered = try await press("Allow", on: unknown, asking)
+        XCTAssertEqual(answered, .yours, "it asked again after your earlier answer")
+        XCTAssertEqual(told.held, ["Deny", "Allow"])
+
+        let (settled, holding) = try await standIn(holding: [("shades-answer:run-3:\(mark)", "run-4", "Deny")], saying: ["run-3": asks("Send the note")])
+        let late = try await press("Allow", on: unknown, settled)
+        XCTAssertEqual(late, .another("Deny"))
+        XCTAssertEqual(holding.tried, [])
+
+        for held in [[], [earlier]] {
+            let (unclear, untold) = try await standIn(holding: held, saying: ["run-1": "Ready."])
+            let taken = try await press("Allow", on: unknown, unclear)
+            XCTAssertEqual(taken, .cantTell, "nothing is sent, and nothing is called answered")
+            XCTAssertEqual(untold.tried, [])
+        }
+    }
+
+    private let change = ChangeRequest(file: "/made/up/.claude/settings.json", replace: "a", with: "b", why: "to build")
+
+    private func changeCard(_ id: String, _ thread: String, _ run: String) -> InboxEntry {
+        InboxEntry(id: id, kind: .decision, text: "Change a file", threadID: thread, threadTitle: thread, at: day, change: change, askedIn: run)
+    }
+
+    @MainActor
+    func testEveryThreadSharingACardHearsYourAnswerToItsOwnLatestAsking() async throws {
+        var alone = Inbox(since: .distantPast)
+        alone.ask(changeCard("change-t", "t", "run-3"), startedBy: .you, held: false)
+        var shared = Inbox(since: .distantPast)
+        shared.ask(changeCard("change-a", "a", "run-9"), startedBy: .you, held: false)
+        shared.ask(changeCard("change-t", "t", "run-3"), startedBy: .you, held: false)
+        XCTAssertEqual(shared.entries.map(\.id), ["change-a"])
+        shared = try JSONDecoder().decode(Inbox.self, from: JSONEncoder().encode(shared))
+        var moved = shared
+        moved.withdraw(change.file, file: change.file, by: "a", at: day)
+        XCTAssertEqual(moved.entries.map(\.threadID), ["t"])
+
+        let old = (try XCTUnwrap(changeCard("change-old", "t", "run-1").request), "run-2", "Deny")
+        for (what, inbox) in [("its own card", alone), ("another thread's card", shared), ("a card the other thread took back", moved)] {
+            let request = try XCTUnwrap(inbox.entries[0].requests.first { $0.thread == "t" }?.id, what)
+            let (backend, thread) = try await standIn(holding: [old])
+            let taken = try await press("Allow", on: backend, for: request)
+            XCTAssertEqual(taken, .yours, what)
+            XCTAssertEqual(thread.held, ["Deny", "Allow"], what)
+        }
+    }
+
+    func testAnAnswerYouveCarriedOutIsNeverTakenForAnOlderOneWhenItsAskingCantBeTold() async throws {
+        let request = try XCTUnwrap(changeCard("change-t", "t", "run-3").request)
+        let mark = try XCTUnwrap(AnswerID.parts(of: request)).mark
+        let (backend, thread) = try await standIn(holding: [("shades-answer:run-1:\(mark)", "run-2", "Deny")])
+        let taken = try await press("Allow", on: backend, for: "shades-answer:card-change-t:\(mark)")
+        XCTAssertEqual(taken, .cantTell)
+        XCTAssertEqual(thread.tried, [])
+
+        let (first, told) = try await standIn()
+        let sent = try await press("Allow", on: first, for: "shades-answer:card-change-t:\(mark)")
+        XCTAssertEqual(sent, .yours, "the thread has never heard an answer to it")
+        XCTAssertEqual(told.held, ["Allow"])
     }
 }

@@ -4,16 +4,18 @@ import Foundation
 public enum AnswerID {
     private static let prefix = "shades-answer:"
 
-    static func mark(in threadID: String, _ kind: String, _ words: [String?]) -> String {
+    static func hash(of parts: [String]) -> String {
         var hash = SHA256()
-        for part in [threadID, kind] + words.map({ $0 ?? "" }) {
-            var tight = String.UnicodeScalarView()
-            tight.append(contentsOf: part.unicodeScalars.filter { !isSpace($0) })
-            let bytes = Data(String(tight).utf8)
+        for part in parts {
+            let bytes = Data(part.utf8)
             hash.update(data: Data("\(bytes.count):".utf8))
             hash.update(data: bytes)
         }
         return hash.finalize().prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func mark(in threadID: String, _ kind: String, _ words: [String?]) -> String {
+        hash(of: ([threadID, kind] + words.map { $0 ?? "" }).map(onOneLine))
     }
 
     static func of(run: String, mark: String) -> String { "\(prefix)\(run):\(mark)" }
@@ -22,6 +24,15 @@ public enum AnswerID {
         guard id.hasPrefix(prefix), let end = id.lastIndex(of: ":") else { return nil }
         let start = id.index(id.startIndex, offsetBy: prefix.count)
         return start < end ? (String(id[start..<end]), String(id[id.index(after: end)...])) : nil
+    }
+
+    private static func onOneLine(_ text: String) -> String {
+        var line = String.UnicodeScalarView()
+        for word in text.unicodeScalars.split(whereSeparator: isSpace) {
+            if !line.isEmpty { line.append(" ") }
+            line.append(contentsOf: word)
+        }
+        return String(line)
     }
 
     private static func isSpace(_ scalar: Unicode.Scalar) -> Bool {
@@ -33,23 +44,50 @@ public enum AnswerID {
 }
 
 public extension InboxEntry {
-    var request: String? {
-        asked(in: threadID).map { AnswerID.of(run: askedIn ?? "card-\(id)", mark: $0) }
-    }
+    var request: String? { request(sharedBy: threadID) }
 
     func request(sharedBy thread: String) -> String? {
-        thread == threadID ? request : asked(in: thread).map { AnswerID.of(run: "card-\(id)", mark: $0) }
+        let run = thread == threadID ? askedIn : sharesAskedIn?[thread]
+        return mark(in: thread).map { AnswerID.of(run: run ?? "card-\(id)", mark: $0) }
     }
 
-    private func asked(in thread: String) -> String? {
-        if let change { return AnswerID.mark(in: thread, "change", [change.file, change.replace, change.with]) }
-        if let choice { return AnswerID.mark(in: thread, "choose", [choice.choose]) }
-        return ask.map { AnswerID.mark(in: thread, $0.readFromWords ? "read" : "ask", [$0.ask]) }
+    internal func mark(in thread: String) -> String? {
+        change?.mark(in: thread) ?? choice?.mark(in: thread) ?? ask?.mark(in: thread)
     }
 }
 
 public extension IdeaEntry {
-    var request: String {
-        AnswerID.of(run: askedIn ?? "card-\(id)", mark: AnswerID.mark(in: threadID, "idea", [idea.idea]))
+    var request: String { AnswerID.of(run: askedIn ?? "card-\(id)", mark: idea.mark(in: threadID)) }
+}
+
+extension ChangeRequest {
+    var words: [String?] { ["change", file, replace, with, why] }
+
+    func mark(in thread: String) -> String { AnswerID.mark(in: thread, "change", [file, replace, with]) }
+}
+
+extension ChoiceRequest {
+    var words: [String?] { ["choose", choose, why] + options.flatMap { [$0.label, $0.does] } }
+
+    func mark(in thread: String) -> String { AnswerID.mark(in: thread, "choose", [choose]) }
+}
+
+extension AskRequest {
+    var words: [String?] { [readFromWords ? "read" : "ask", ask, why] }
+
+    func mark(in thread: String) -> String { AnswerID.mark(in: thread, readFromWords ? "read" : "ask", [ask]) }
+}
+
+extension IdeaRequest {
+    var words: [String?] { ["idea", idea, why, size] }
+
+    func mark(in thread: String) -> String { AnswerID.mark(in: thread, "idea", [idea]) }
+}
+
+extension ChangeRequests.Request {
+    var words: [String?]? { change?.words ?? choice?.words ?? ask?.words ?? idea?.words }
+
+    func mark(in thread: String) -> String? {
+        change?.mark(in: thread) ?? choice?.mark(in: thread) ?? ask?.mark(in: thread) ?? idea?.mark(in: thread)
     }
 }

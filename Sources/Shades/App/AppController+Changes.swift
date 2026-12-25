@@ -44,7 +44,9 @@ extension AppController {
                 looks[thread.id] = nil
                 return
             }
-            let answered = ended.flatMap(\.answers).filter { inbox.settle($0, in: thread.id, at: now()) }
+            let answered = ended.flatMap(\.answers).filter { answer in
+                inbox.settle(answer.id, in: thread.id, saidNo: PressedButton(in: answer.text) == .no, at: now(), title: title(ofThread:))
+            }
             if !answered.isEmpty {
                 keepInbox()
                 inboxChanged()
@@ -177,7 +179,7 @@ extension AppController {
         let proposed = ChangeRequests.ideas(in: run.report ?? "")
         guard !proposed.isEmpty else { return [] }
         var entries: [IdeaEntry] = []
-        var seen = Set(inbox.ideas.filter { $0.ownerKey == kitten.id }.map { IdeaRequest.fingerprint(of: $0.idea.idea) })
+        var seen = Set(inbox.ideas.filter { $0.ownerKey == kitten.id && $0.threadID != thread.id }.map { IdeaRequest.fingerprint(of: $0.idea.idea) })
         let current = now()
         for var idea in proposed {
             let fp = IdeaRequest.fingerprint(of: idea.idea)
@@ -212,14 +214,14 @@ extension AppController {
         return said ?? nil
     }
 
-    func allow(_ id: String) {
-        guard let entry = inbox.entries.first(where: { $0.id == id }) else { return }
-        if entry.change != nil { allowChange(entry) } else if entry.ask != nil { allowAsk(entry) }
+    func allow(_ card: ShownCard) {
+        guard let entry = entry(showing: card) else { return }
+        if entry.change != nil { allowChange(entry) } else if entry.ask != nil { allowAsk(card) }
     }
 
-    func deny(_ id: String) {
-        guard let entry = inbox.entries.first(where: { $0.id == id }) else { return }
-        if entry.change != nil { answer(entry, .denied) } else if entry.ask != nil { answerAsk(entry, .denied) }
+    func deny(_ card: ShownCard) {
+        guard let entry = entry(showing: card) else { return }
+        if entry.change != nil { answer(entry, .denied) } else if entry.ask != nil { answerAsk(card, .denied) }
     }
 
     private func allowChange(_ entry: InboxEntry) {
@@ -241,9 +243,6 @@ extension AppController {
         inbox.remove(entry.id, because: outcome == .denied ? .denied : .allowed, at: now())
         keepInbox()
         inboxChanged()
-        let requests = ([entry.threadID] + change.alsoAskedIn).compactMap { thread in
-            entry.request(sharedBy: thread).map { (id: $0, thread: thread) }
-        }
-        forwardTask = Task { await tellOrKeep(Prompts.changeAnswered(change, outcome), on: entry.id, answering: requests) }
+        forwardTask = Task { await tellOrKeep(Prompts.changeAnswered(change, outcome), on: entry.id, answering: entry.requests) }
     }
 }

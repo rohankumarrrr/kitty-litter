@@ -564,7 +564,7 @@ extension BubbleContent {
         case .reply(let text, let done, let thread, _, let canReplace): return done ? "reply|\(thread ?? "")|\(canReplace)|\(text)" : ""
         case .line(_, let thread): return "line|\(thread ?? "")|\(settingsPane?.rawValue ?? "")"
         case .notice(_, _, let thread, let asks): return "notice|\(thread ?? "")|\(asks)"
-        case .approval(let request, _, _): return "approval|\(request.id)"
+        case .approval(let request, _, _): return "approval|\(request.id)|\(request.summary)"
         case .inbox: return "inbox"
         }
     }

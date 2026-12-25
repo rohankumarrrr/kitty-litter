@@ -285,6 +285,8 @@ T3 never leaves an approval pending once nothing waits on it. Its server marks a
 
 **Ignore** sends T3 nothing. The card goes from The Kitty Litter and your phone, and a copy of the thread list that still has it can't bring it back, but the turn waits in T3 until it's answered or stopped there. The card says so. The cat's bubble has no Ignore, since there isn't room for the line that says so, and Esc already puts an approval away into The Kitty Litter.
 
+What a request is for can come after the request, or change, since the command and the file are on an item of their own. So a card's words are replaced when T3's do, and The Kitty Litter reads the request again right before it answers. If it isn't what the card showed, nothing is sent and the card shows it as it is now.
+
 Testing tip: under `approval-required`, Codex runs with its `untrusted` policy, which runs commands it knows are safe without asking. A plain `echo` won't prompt, but `echo x > /tmp/file` will.
 
 ### Questions
@@ -297,7 +299,7 @@ The same command answers it, with `answers` in place of `decision`, filed under 
 {"type": "runtime-request.respond", "commandId": "<uuid>", "threadId": "…", "requestId": "…", "answers": {"<question id>": "Blue", "<another>": ["Large"]}}
 ```
 
-An option sends its `value`, or its `label` if it has none, and your own words go in as they are, unless `allowCustomAnswer` is `false`. A `multiSelect` question wants a list of the values picked, even of one, while your own words stay a string. T3's own composer won't send until every question has an answer, so The Kitty Litter asks them one at a time and sends them together. A question with no `id` has nowhere to file its answer, and is answered in T3, as is one whose turn item can't be read. T3 files one answer under each `id`, so different questions sharing one are asked together, in your own words, and the same question asked twice, which Claude's IDs make possible since they're the question's words, is asked once. As with approvals, the thread is the request's own, which for a subagent isn't the listed one. `probe-t3 question` checks it live: a thread asks two questions at once, one taking several choices, The Kitty Litter answers the first with an option and the second with two, and the thread carries on with all three.
+An option sends its `value`, or its `label` if it has none, and your own words go in as they are, unless `allowCustomAnswer` is `false`. A `multiSelect` question wants a list of the values picked, even of one, while your own words stay a string. T3's own composer won't send until every question has an answer, so The Kitty Litter asks them one at a time and sends them together. A question with no `id` has nowhere to file its answer, and is answered in T3, as is one whose turn item can't be read. T3 files one answer under each `id`, so different questions sharing one are asked together, in your own words, and the same question asked twice, which Claude's IDs make possible since they're the question's words, is asked once. As with approvals, the question is read again right before it's answered, and the thread is the request's own, which for a subagent isn't the listed one. `probe-t3 question` checks it live: a thread asks two questions at once, one taking several choices, The Kitty Litter answers the first with an option and the second with two, and the thread carries on with all three.
 
 ### Reports and settling
 

@@ -554,7 +554,7 @@ extension PressChromeTests {
             XCTAssertTrue(view.window?.firstResponder === view.threadPane.composer.textView, "\(name): ready to type")
         }
         try pressEveryWay("Done", on: "Merged. Say ship it.") { _, calls, name in
-            XCTAssertEqual(calls.actions, [.inbox(.done(id: "d"))], name)
+            XCTAssertEqual(calls.actions, [.inbox(.done(activityBook().card("d")))], name)
         }
         try pressEveryWay(CatWords.viewThread, on: "Merged. Say ship it.") { view, _, name in
             XCTAssertEqual(view.selection, .thread("s1", in: .channel(.of(steve))), name)
@@ -570,36 +570,36 @@ extension PressChromeTests {
 
     func testAChangesAllowDenyAndWayToItsThreadWork() throws {
         try pressEveryWay("Allow", on: "Only a comma.") { _, calls, name in
-            XCTAssertEqual(calls.actions, [.inbox(.allow(id: "c"))], name)
+            XCTAssertEqual(calls.actions, [.inbox(.allow(activityBook().card("c")))], name)
         }
         try pressEveryWay("Deny", on: "Only a comma.") { _, calls, name in
-            XCTAssertEqual(calls.actions, [.inbox(.deny(id: "c"))], name)
+            XCTAssertEqual(calls.actions, [.inbox(.deny(activityBook().card("c")))], name)
         }
         try pressEveryWay(CatWords.viewThread, on: "Only a comma.") { view, calls, name in
             XCTAssertEqual(view.selection, .thread("s1", in: .channel(.of(steve))), name)
             XCTAssertEqual(calls.actions, [], name)
         }
         try pressEveryWay(CatWords.ignore, on: "Only a comma.") { _, calls, name in
-            XCTAssertEqual(calls.actions, [.inbox(.ignore(id: "c"))], name)
+            XCTAssertEqual(calls.actions, [.inbox(.ignore(activityBook().card("c")))], name)
         }
         let (_, view, _) = messages(activityBook())
         XCTAssertEqual(try boardRow("Only a comma.", in: view).buttons.map { $0.accessibilityLabel() ?? "" }, ["Deny", "Allow"], "Deny comes first, and there's no Reply or Done")
         XCTAssertEqual(try boardRow("Mine too.", in: view).buttons.map { $0.accessibilityLabel() ?? "" }, ["Deny"], "one that can't be made takes no Allow")
         try pressEveryWay("Deny", on: "Mine too.") { _, calls, name in
-            XCTAssertEqual(calls.actions, [.inbox(.deny(id: "u"))], name)
+            XCTAssertEqual(calls.actions, [.inbox(.deny(activityBook().card("u")))], name)
         }
         try pressEveryWay(CatWords.ignore, on: "Mine too.") { _, calls, name in
-            XCTAssertEqual(calls.actions, [.inbox(.ignore(id: "u"))], name)
+            XCTAssertEqual(calls.actions, [.inbox(.ignore(activityBook().card("u")))], name)
         }
     }
 
     func testAnAsksAllowDenyReplyAndWayToItsThreadWork() throws {
         for (text, id) in [("Fine to send", "a1"), ("Safe to merge", "a2")] {
             try pressEveryWay("Allow", on: text) { _, calls, name in
-                XCTAssertEqual(calls.actions, [.inbox(.allow(id: id))], name)
+                XCTAssertEqual(calls.actions, [.inbox(.allow(activityBook().card(id)))], name)
             }
             try pressEveryWay("Deny", on: text) { _, calls, name in
-                XCTAssertEqual(calls.actions, [.inbox(.deny(id: id))], name)
+                XCTAssertEqual(calls.actions, [.inbox(.deny(activityBook().card(id)))], name)
             }
             try pressEveryWay(CatWords.viewThread, on: text) { view, calls, name in
                 XCTAssertEqual(view.selection, .thread("s1", in: .channel(.of(steve))), name)
@@ -613,7 +613,7 @@ extension PressChromeTests {
         }
         for (text, id) in [("Fine to send", "a1"), ("Safe to merge", "a2")] {
             try pressEveryWay(CatWords.ignore, on: text) { _, calls, name in
-                XCTAssertEqual(calls.actions, [.inbox(.ignore(id: id))], name)
+                XCTAssertEqual(calls.actions, [.inbox(.ignore(activityBook().card(id)))], name)
             }
         }
         let (_, view, _) = messages(activityBook())

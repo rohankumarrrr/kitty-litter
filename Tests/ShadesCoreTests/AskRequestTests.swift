@@ -12,7 +12,7 @@ final class AskRequestTests: XCTestCase {
     }
 
     private func attach(_ ask: AskRequest, to id: String, in inbox: inout Inbox) -> Bool {
-        inbox.entries.first { $0.id == id }.map { inbox.attach(ask, to: $0, askedIn: $0.askedIn) } ?? false
+        inbox.entries.first { $0.id == id }.map { inbox.attach(ask, to: $0, askedIn: "run-1") } ?? false
     }
 
     private func block(_ object: [String: String]) -> String {

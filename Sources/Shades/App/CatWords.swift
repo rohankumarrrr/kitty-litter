@@ -23,6 +23,8 @@ enum CatWords {
     static let cantSeeScreen = "I can't see your screen just now, but ask away."
     static let overHere = "Over here."
     static let cantPoint = "I couldn't find it on screen to point at."
+    static let changedSince = "That's changed since. Have another look."
+    static let cantTellIfItWaits = "I can't tell if that thread is still waiting for this answer, so I sent nothing. Open it to tell it yourself."
     static let approvalFailed = "That answer didn't go through. It's still waiting."
     static let frontDoorNoFolder = "I can't get the folder I answer from ready, so I can't take questions. Choose Check Myself from my menu."
     static func claudeIsOut(until reset: Date) -> String {

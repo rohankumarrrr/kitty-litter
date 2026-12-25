@@ -243,9 +243,9 @@ final class DesktopAppTests: XCTestCase {
         XCTAssertEqual(stage.needsYouBadge, 2)
         XCTAssertEqual(controller.messagesMenuLine, "2 need you", "the same count the menu shows")
 
-        controller.inboxAction(.done(id: "d1"))
+        controller.inboxAction(.done(controller.card("d1")))
         XCTAssertEqual(stage.needsYouBadge, 1)
-        controller.inboxAction(.done(id: "d2"))
+        controller.inboxAction(.done(controller.card("d2")))
         XCTAssertEqual(stage.needsYouBadge, 0, "no badge once nothing needs you")
     }
 

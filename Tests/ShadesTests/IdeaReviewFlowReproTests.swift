@@ -340,7 +340,15 @@ final class IdeaReviewFlowReproTests: XCTestCase {
         return window
     }
 
-    private func rejectingRealT3Backend() async throws -> (T3Backend, IdeaReviewCounter) {
+    private func finishedRun(saying report: String) throws -> String {
+        let run: [String: Any] = ["id": "run-1", "userMessageId": "m-1", "status": "completed", "ordinal": 1]
+        let said: [String: Any] = ["id": "said-1", "type": "assistant_message", "status": "completed", "runId": "run-1", "text": report, "startedAt": "2026-11-05T04:00:00.000Z"]
+        let parts = try [[run], [said]].map { String(decoding: try JSONSerialization.data(withJSONObject: $0), as: UTF8.self) }
+        return #""runs":\#(parts[0]),"turnItems":\#(parts[1])"#
+    }
+
+    private func rejectingRealT3Backend(whoseThreadSaid report: String) async throws -> (T3Backend, IdeaReviewCounter) {
+        let run = try finishedRun(saying: report)
         let dispatches = IdeaReviewCounter()
         let sessionJSON = #"{"authenticated":true,"permissions":["orchestration:read","orchestration:operate","filesystem:read","access:write"],"expiresAt":"2099-01-01T00:00:00.000Z"}"#
         let local = try await IdeaReviewLocalT3 { asked in
@@ -357,7 +365,7 @@ final class IdeaReviewFlowReproTests: XCTestCase {
                   let id = request["id"] else { return nil }
             let tag = request["tag"] as? String
             if tag == "orchestration.subscribeThread" {
-                return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshotSequence":1,"projection":{"thread":{"title":"Check","runtimeMode":"full-access","modelSelection":{"instanceId":"claudeAgent","model":"m"}},"runs":[],"turnItems":[]}}]}"#
+                return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshotSequence":1,"projection":{"thread":{"title":"Check","runtimeMode":"full-access","modelSelection":{"instanceId":"claudeAgent","model":"m"}},\#(run)}}]}"#
             }
             if tag == "orchestration.dispatchCommand" {
                 dispatches.increment()
@@ -481,7 +489,7 @@ final class IdeaReviewFlowReproTests: XCTestCase {
     }
 
     func testPhoneIdeaButtonsRecoverWhenRealT3RejectsDispatch() async throws {
-        let (realT3, dispatches) = try await rejectingRealT3Backend()
+        let (realT3, dispatches) = try await rejectingRealT3Backend(whoseThreadSaid: wrapped(["idea": "Cache kitten icons", "why": "Avoid redraws.", "size": "Small"]))
         let (controller, _) = makeController(backend: realT3, kittens: [steve])
         let idea = IdeaEntry(
             id: "idea-reject-phone",
@@ -489,7 +497,8 @@ final class IdeaReviewFlowReproTests: XCTestCase {
             threadID: "t-reject",
             threadTitle: "Site check",
             kittenID: steve.id,
-            at: currentTime
+            at: currentTime,
+            askedIn: "run-1"
         )
         XCTAssertTrue(controller.inbox.fileIdea(idea, at: currentTime))
         let thread = AgentThread(id: "t-reject", title: "Site check", projectTitle: steve.name, status: .completed, model: "m", updatedAt: currentTime, projectPath: steve.folder)
@@ -562,9 +571,9 @@ final class IdeaReviewFlowReproTests: XCTestCase {
         )
         XCTAssertTrue(controller.inbox.fileIdea(idea, at: currentTime))
 
-        controller.inboxAction(.doIdea(id: idea.id))
+        controller.inboxAction(.doIdea(controller.card(idea.id)))
         let firstTask = controller.forwardTask
-        controller.inboxAction(.deferIdea(id: idea.id))
+        controller.inboxAction(.deferIdea(controller.card(idea.id)))
         let secondTask = controller.forwardTask
         await until { backend.sent.filter { $0.mode == .forward }.count >= 1 }
         gate.continuation.yield()
@@ -577,7 +586,7 @@ final class IdeaReviewFlowReproTests: XCTestCase {
     }
 
     func testFailedIdeaDispatchMustNotPoisonAppWritesAndBlockUserReply() async throws {
-        let (realT3, dispatches) = try await rejectingRealT3Backend()
+        let (realT3, dispatches) = try await rejectingRealT3Backend(whoseThreadSaid: wrapped(["idea": "Cache icons", "why": "Faster.", "size": "Small"]))
         let (controller, _) = makeController(backend: realT3, kittens: [clawde])
 
         let decision = InboxEntry(
@@ -608,11 +617,12 @@ final class IdeaReviewFlowReproTests: XCTestCase {
             threadID: "t-poison",
             threadTitle: "Clawde: Check",
             kittenID: clawde.id,
-            at: currentTime
+            at: currentTime,
+            askedIn: "run-1"
         )
         XCTAssertTrue(controller.inbox.fileIdea(idea, at: currentTime))
 
-        controller.inboxAction(.doIdea(id: idea.id))
+        controller.inboxAction(.doIdea(controller.card(idea.id)))
         await controller.forwardTask?.value
         XCTAssertEqual(dispatches.count, 3)
 
@@ -658,7 +668,7 @@ final class IdeaReviewFlowReproTests: XCTestCase {
         let phoneView = PhoneView(PhonePlace("activity", in: book), in: book, now: currentTime)
         XCTAssertFalse(phoneView.rows.contains { $0.id == "idea-mac-archived" }, "Archived catsWork idea leaked onto PhoneView")
         let ask = try JSONDecoder().decode(PhoneAsk.self, from: Data(#"{"act":"idea","id":"idea-mac-archived","value":"do"}"#.utf8))
-        XCTAssertNil(ask.action(in: book, newTopic: { "x" }), "PhoneAsk accepted Do it for an archived Mac-only catsWork idea")
+        XCTAssertNil(ask.asShown(in: book).action(in: book, newTopic: { "x" }), "PhoneAsk accepted Do it for an archived Mac-only catsWork idea")
     }
 
     func testMacIdeaWhyMustEscapeMarkdownAndPreventLinkInjection() throws {
@@ -761,7 +771,7 @@ final class IdeaReviewFlowReproTests: XCTestCase {
         )
         XCTAssertTrue(controller.inbox.fileIdea(idea, at: currentTime))
 
-        controller.inboxAction(.doIdea(id: idea.id))
+        controller.inboxAction(.doIdea(controller.card(idea.id)))
         await controller.forwardTask?.value
 
         XCTAssertTrue(controller.inbox.ideas.isEmpty, "Server idea mentioning <screen> failed dispatch with ScreenStaysOnThisMac")

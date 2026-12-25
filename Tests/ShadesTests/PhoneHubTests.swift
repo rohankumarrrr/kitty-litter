@@ -631,6 +631,23 @@ final class PhoneHubTests: XCTestCase {
         XCTAssertEqual(controller.inbox.entries.map(\.id), ["row-asks"], "Clear on the Mac still takes them all")
     }
 
+    func testWhatYouHandledOnYourPhoneTakesARowOnlyIfItSaysWhatItSaidThen() throws {
+        let noon = Date(timeIntervalSince1970: 1_750_000_000)
+        let millis = { (seconds: Double) in noon.addingTimeInterval(seconds).timeIntervalSince1970 * 1000 }
+        for (isTheSame, says) in [(true, "the words it showed"), (false, "other words")] {
+            let controller = controllerWithNewsWhileAsleep(at: noon, stage: FakeStage(log: Log()))
+            let shown = isTheSame ? controller.card("row-asks").proof : "another"
+            let action: [String: Any] = ["id": "row-asks", "key": "press-1", "kind": "doneReport", "shown": shown, "at": millis(601)]
+            XCTAssertEqual(controller.applyPhoneHubReconcile([action]), ["press-1"], "it's done with either way")
+            XCTAssertEqual(controller.inbox.entries.contains { $0.id == "row-asks" }, !isTheSame, says)
+        }
+        for (pressed, goes) in [(601.0, true), (300.0, false)] {
+            let controller = controllerWithNewsWhileAsleep(at: noon, stage: FakeStage(log: Log()))
+            _ = controller.applyPhoneHubReconcile([["id": "row-asks", "kind": "doneReport", "at": millis(pressed)]])
+            XCTAssertEqual(controller.inbox.entries.contains { $0.id == "row-asks" }, !goes, "a hub that doesn't say what it showed goes by when you pressed")
+        }
+    }
+
     func testWhatYouHandledOnYourPhoneWhileTheMacSleptTakesTheBadgeAndItsNotificationAway() {
         let noon = Date(timeIntervalSince1970: 1_750_000_000)
         let stage = FakeStage(log: Log())

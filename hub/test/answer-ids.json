@@ -1,10 +1,13 @@
 [
-  {"thread":"th-1","run":"run-1","kind":"ask","words":["Merge the tidy-up"],"id":"shades-answer:run-1:b9ef76e7fb47f8eff48599fded717071"},
-  {"thread":"th-1","run":"run-1","kind":"read","words":["Merge the tidy-up"],"id":"shades-answer:run-1:8878fe700eb64f5de5c40b5553c4cf88"},
-  {"thread":"th-1","run":"run:with:colons","kind":"choose","words":["Which café — the first or second?"],"id":"shades-answer:run:with:colons:e4e9b5e35fb9d1b5ed264d995a162c2e"},
-  {"thread":"th-1","run":"run-2","kind":"idea","words":["Sort\u00a0the\u2003list \u3000by \ufeffdate 🐈\u200d⬛"],"id":"shades-answer:run-2:0346cd04543c801f7b4620a81f7373b3"},
-  {"thread":"th-2","run":"run-3","kind":"change","words":["~/k/alpha/.claude/settings.json","{\n\t\"a\": 1\r\n}","{ \"a\": 2 }"],"id":"shades-answer:run-3:fb774f1aeaeae5c49a2203e15a080b9b"},
-  {"thread":"th-2","run":"run-3","kind":"change","words":["~/k/alpha/.claude/settings.json",null,"{ \"a\": 2 }"],"id":"shades-answer:run-3:c9a0b82d65a140d3b14dfc333af46d06"},
+  {"thread":"th-1","run":"run-1","kind":"ask","words":["Merge the tidy-up"],"id":"shades-answer:run-1:d4596ae31c6495f65df57e9f77eeb7b7"},
+  {"thread":"th-1","run":"run-1","kind":"read","words":["Merge the tidy-up"],"id":"shades-answer:run-1:f0f4da091fcd6cd7b26f583a01bc87fd"},
+  {"thread":"th-1","run":"run:with:colons","kind":"choose","words":["Which café — the first or second?"],"id":"shades-answer:run:with:colons:0ec030f907c6019606288eff22f9882a"},
+  {"thread":"th-1","run":"run-2","kind":"idea","words":["Sort\u00a0the\u2003list \u3000by \ufeffdate 🐈\u200d⬛"],"id":"shades-answer:run-2:c982095860722d058cdf6a477f8645e0"},
+  {"thread":"th-2","run":"run-3","kind":"change","words":["~/k/alpha/.claude/settings.json","{\n\t\"a\": 1\r\n}","{ \"a\": 2 }"],"id":"shades-answer:run-3:f9a05031dbc0416d4181dd57dcc9f8c8"},
+  {"thread":"th-2","run":"run-3","kind":"change","words":["~/k/alpha/.claude/settings.json",null,"{ \"a\": 2 }"],"id":"shades-answer:run-3:41714fb72943de4009cc94e817862364"},
   {"thread":"th-2","run":"run-3","kind":"change","words":["",null,""],"id":"shades-answer:run-3:620e4a0d221b9db62a4ce6d054c0d4c9"},
-  {"thread":"th-2","run":"run-4","kind":"ask","words":["Send 1:2 to them\u0085\u2028now"],"id":"shades-answer:run-4:e5e7b7cf5c8a4e92cc93262613e3bc08"}
+  {"thread":"th-2","run":"run-4","kind":"ask","words":["Send 1:2 to them\u0085\u2028now"],"id":"shades-answer:run-4:a1fbb735fc2a6703d69f1de33c925c4e"},
+  {"thread":"th-2","run":"run-4","kind":"ask","words":["Merge PR 12"],"id":"shades-answer:run-4:94b5f3f3791da9deeccaedddb1719d49"},
+  {"thread":"th-2","run":"run-4","kind":"ask","words":["Merge PR 1 2"],"id":"shades-answer:run-4:6336e6877725c4d113ff980e1dcfdf60"},
+  {"thread":"th-2","run":"run-4","kind":"ask","words":[" \n Merge\t PR \u2009 12 \n"],"id":"shades-answer:run-4:94b5f3f3791da9deeccaedddb1719d49"}
 ]

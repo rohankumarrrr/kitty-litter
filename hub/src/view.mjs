@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { requestsOf, standingCards } from './cards.mjs';
+import { asTheMacShowed, requestsOf, shownOn, standingCards } from './cards.mjs';
 import { extractRequestsFromReply, extractWorkspaceFiles } from './requests.mjs';
 import { kittenMayReceiveFilesOnServer, lockdownTakesFiles, slugOf, threadMayReceiveFiles } from './router.mjs';
 import { approvalSummary, deriveAgentStatus, firstOfItsLatestRows, lastSaidAt, parseAnswerForm, parseTimestamp, transcriptOf } from './t3.mjs';
@@ -394,7 +394,7 @@ function serverFolderOf(project) {
   };
 }
 
-export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.now() }) {
+export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.now(), wholeReads = new Map() }) {
   const snap = state.snapshot;
   const kittens = kittensOf({ state, localKittens });
   const kittenById = new Map(kittens.map((k) => [k.id, k]));
@@ -445,20 +445,20 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
     const request = { id: pending.id, threadID: shown.id, kittenID: ownerOfShell(shown, { t3, kittens })?.id || null, machine: 'server' };
     if (pending.kind === 'user_input') {
       const form = parseAnswerForm(detailItem?.questions);
-      liveServerQuestions.push({
+      liveServerQuestions.push(asTheMacShowed({
         ...request,
         threadTitle: shown.title || 'Question',
         text: detailItem?.prompt || detailItem?.title || (form?.parts?.[0]?.text || 'They asked a question.'),
         form,
-      });
+      }, snap.waiting?.questions));
     } else if (detailItem && ['command', 'file-read', 'file-change', 'mcp-elicitation', 'permission'].includes(pending.kind)) {
-      liveServerApprovals.push({
+      liveServerApprovals.push(asTheMacShowed({
         ...request,
         threadTitle: shown.title || 'Approval',
         kind: pending.kind,
         summary: approvalSummary(pending.kind, detailItem, shell.providerInstanceId || shell.modelSelection?.instanceId || ''),
         createdAt: parseMs(pending.createdAt) || nowMs,
-      });
+      }, snap.waiting?.approvals));
     }
   }
 
@@ -513,6 +513,8 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
     listed.set(shell.id, listedEntry);
 
     const projection = t3.projections.get(shell.id);
+    const wholeRead = wholeReads.get(shell.id);
+    const lastRead = wholeRead || projection;
     askingThreads.set(shell.id, {
       id: shell.id,
       title: shell.title,
@@ -520,8 +522,8 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
       isWorking,
       lastRunID: listedEntry.lastRunID,
       updatedAt,
-      asking: projection ? requestsOf(shell.id, projection) : null,
-      isWhole: Boolean(projection) && t3.startOfRead(projection).isWhole,
+      asking: lastRead ? requestsOf(shell.id, lastRead) : null,
+      isWhole: Boolean(wholeRead) || Boolean(projection) && t3.startOfRead(projection).isWhole,
     });
     if (projection) {
       const parsed = transcriptOf(projection);
@@ -883,6 +885,7 @@ function buildCardRow(kind, item, model, extra = {}) {
   const row = {
     kind,
     id: item.id,
+    shown: shownOn(item),
     title,
     name: kitten?.name || 'Someone else',
     text: item.text || item.summary || '',
@@ -1070,6 +1073,7 @@ function buildActivityRows(model) {
       const row = {
         kind: 'idea',
         id: entry.id,
+        shown: shownOn(entry),
         title: entry.idea.idea,
         name: kitten?.name || 'Shades',
         detail,

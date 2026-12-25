@@ -100,6 +100,22 @@ final class IdeaRequestTests: XCTestCase {
         XCTAssertFalse(inbox.isIdeaSuppressed(try filedLongIdea(different).idea, by: "clawde", at: at))
     }
 
+    func testAnIdeaAThreadAsksAgainTakesThePlaceOfItsEarlierCard() {
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+        func entry(_ id: String, _ why: String, by thread: String = "t1", in run: String) -> IdeaEntry {
+            IdeaEntry(id: id, idea: IdeaRequest(idea: "Cache kitten icons", why: why, size: "Small"), threadID: thread, threadTitle: "Weekly", kittenID: "clawde", at: at, askedIn: run)
+        }
+        var inbox = Inbox(since: .distantPast)
+        XCTAssertTrue(inbox.fileIdea(entry("first", "Faster", in: "run-1"), at: at))
+        XCTAssertFalse(inbox.fileIdea(entry("same run", "Faster", in: "run-1"), at: at))
+        XCTAssertFalse(inbox.fileIdea(entry("other thread", "Tidier", by: "t2", in: "run-9"), at: at))
+        XCTAssertEqual(inbox.ideas.map(\.id), ["first"])
+
+        XCTAssertTrue(inbox.fileIdea(entry("again", "Tidier", in: "run-2"), at: at))
+        XCTAssertEqual(inbox.ideas.map(\.id), ["again"], "the card shows what the thread asks now")
+        XCTAssertEqual(inbox.ideas.first?.idea.why, "Tidier")
+    }
+
     func testAnOverLongIdeaIsTakenBackByItsWordsWhateverTheirSpacing() throws {
         let at = Date(timeIntervalSince1970: 1_800_000_000)
         var inbox = Inbox(since: .distantPast)
