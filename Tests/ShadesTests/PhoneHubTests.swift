@@ -500,6 +500,48 @@ final class PhoneHubTests: XCTestCase {
         }
     }
 
+    func testAHubIgnoreWithMismatchedShownOrDifferentWordsLeavesChangedCardsOnYourMac() throws {
+        let noon = Date(timeIntervalSince1970: 1_750_000_000)
+        let oldAsk = InboxEntry(id: "ask-1", kind: .decision, text: "row", threadID: "srv", threadTitle: "Check", at: noon, ask: AskRequest(ask: "Merge it", why: "Old reason.", readFromWords: false), askedIn: "run-1")
+        let newAsk = InboxEntry(id: "ask-1", kind: .decision, text: "row", threadID: "srv", threadTitle: "Check", at: noon, ask: AskRequest(ask: "Merge it", why: "New reason.", readFromWords: false), askedIn: "run-1")
+        let oldIdea = IdeaEntry(id: "idea-1", idea: IdeaRequest(idea: "Sort by date", why: "Faster", size: "small"), threadID: "srv", threadTitle: "Check", kittenID: "/k/steve", at: noon, askedIn: "run-1")
+        let newIdea = IdeaEntry(id: "idea-1", idea: IdeaRequest(idea: "Sort by date", why: "Faster", size: "large"), threadID: "srv", threadTitle: "Check", kittenID: "/k/steve", at: noon, askedIn: "run-1")
+
+        var inbox = Inbox(since: .distantPast)
+        inbox.ask(newAsk, startedBy: .you, held: false)
+        inbox.fileIdea(newIdea, at: noon)
+        let controller = hearing(inbox, at: noon)
+
+        let mismatchedAsk: [String: Any] = [
+            "id": newAsk.id, "kind": "ignoreAsk", "value": "ignore",
+            "request": try XCTUnwrap(oldAsk.request), "threadId": "srv",
+            "shown": oldAsk.shown.proof, "words": try XCTUnwrap(oldAsk.wordsMark),
+        ]
+        let mismatchedIdea: [String: Any] = [
+            "id": newIdea.id, "kind": "ideaAction", "value": "ignore",
+            "request": oldIdea.request, "threadId": "srv",
+            "shown": oldIdea.shown.proof, "words": oldIdea.wordsMark,
+        ]
+        _ = controller.applyPhoneHubReconcile([mismatchedAsk, mismatchedIdea])
+        XCTAssertEqual(controller.inbox.entries.map(\.id), ["ask-1"])
+        XCTAssertEqual(controller.inbox.ideas.map(\.id), ["idea-1"])
+        XCTAssertFalse(controller.inbox.isSettled(oldAsk.request))
+        XCTAssertFalse(controller.inbox.isSettled(oldIdea.request))
+
+        let fresh = hearing(Inbox(since: .distantPast), at: noon)
+        let hubIgnore: [String: Any] = [
+            "id": "server:srv:run-1:1", "kind": "ignoreAsk", "value": "ignore",
+            "request": try XCTUnwrap(oldAsk.request), "threadId": "srv",
+            "shown": "hub-proof", "words": try XCTUnwrap(oldAsk.wordsMark),
+        ]
+        _ = fresh.applyPhoneHubReconcile([hubIgnore])
+        XCTAssertTrue(fresh.waiting.settled.isEmpty)
+        fresh.inbox.ask(oldAsk, startedBy: .you, held: false)
+        XCTAssertEqual(fresh.inbox.entries.map(\.id), [])
+        fresh.inbox.ask(newAsk, startedBy: .you, held: false)
+        XCTAssertEqual(fresh.inbox.entries.map(\.id), ["ask-1"])
+    }
+
     func testPhoneHubHealthIsAlwaysAdviceAndNeverBreaksOverallHealth() {
         let disconnected = HealthCheck.findings(from: HealthFacts(phoneHub: .disconnected("offline")))
         let finding = disconnected.first { $0.check == HealthCheck.phoneHub }

@@ -187,6 +187,7 @@ extension AppController {
     }
 
     func ignore(_ request: ApprovalRequest) {
+        guard let asked = approvals.pending.first(where: { $0.id == request.id }), asked.shown == request.shown else { return }
         dropPhonePush(alertID: request.id)
         let hadApprovals = !approvals.isEmpty
         approvals.answer(request.id)

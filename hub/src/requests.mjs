@@ -155,17 +155,18 @@ export function fingerprintOf(written) {
   return words[0] ? lettersOf(words[0]).slice(0, CLIPPED_FINGERPRINT_LENGTH).join('') : '';
 }
 
-function clippedPrefixMatches(clippedWords, otherWords) {
+function clippedPrefixMatches(clippedIdea, clippedWords, otherWords) {
   if (clippedWords.length === 0 || otherWords.length === 0) return false;
   const prefix = clippedWords.slice(0, -1);
   if (prefix.length > 0) {
     return otherWords.length >= prefix.length && prefix.every((word, index) => otherWords[index] === word);
   }
+  const beforeEllipsis = lettersOf(clippedIdea).at(-2) ?? '';
+  const cutMidWord = wordsOf(beforeEllipsis).length > 0;
+  if (!cutMidWord) return otherWords[0] === clippedWords[0];
   const first = lettersOf(clippedWords[0]);
   const other = lettersOf(otherWords[0]);
-  return first.length >= CLIPPED_FINGERPRINT_LENGTH
-    && other.length >= CLIPPED_FINGERPRINT_LENGTH
-    && first.slice(0, CLIPPED_FINGERPRINT_LENGTH).join('') === other.slice(0, CLIPPED_FINGERPRINT_LENGTH).join('');
+  return other.length >= first.length && first.every((letter, index) => other[index] === letter);
 }
 
 export function isTheSameIdea(one, other) {
@@ -174,8 +175,8 @@ export function isTheSameIdea(one, other) {
   if (!firstPrint || !secondPrint) return false;
   if (firstPrint === secondPrint) return true;
   const [firstWords, secondWords] = [wordsOf(first), wordsOf(second)];
-  return (wasClipped(first, IDEA_LIMIT) && clippedPrefixMatches(firstWords, secondWords))
-    || (wasClipped(second, IDEA_LIMIT) && clippedPrefixMatches(secondWords, firstWords));
+  return (wasClipped(first, IDEA_LIMIT) && clippedPrefixMatches(first, firstWords, secondWords))
+    || (wasClipped(second, IDEA_LIMIT) && clippedPrefixMatches(second, secondWords, firstWords));
 }
 
 const EDGES = /^[\t\p{Zs}]+|[\t\p{Zs}]+$/gu;

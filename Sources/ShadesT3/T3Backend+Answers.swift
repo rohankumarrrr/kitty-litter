@@ -24,7 +24,7 @@ extension T3Backend {
             }
         }
         guard let after = await reader.readWhole(answer.threadID) else { throw T3Error.connectionLost }
-        if case .answered(let text) = Self.standing(of: answer, in: after) { return text == answer.text ? .yours : .another(text) }
+        if case .answered(let text?) = Self.standing(of: answer, in: after) { return text == answer.text ? .yours : .another(text) }
         if let refusal { throw refusal }
         throw T3Error.connectionLost
     }
@@ -58,7 +58,8 @@ extension ThreadRequests.Standing {
     func taken(for text: String) -> AnswerTaken? {
         switch self {
         case .asks: nil
-        case .answered(let held): held == text ? .yours : .another(held)
+        case .answered(let held?): held == text ? .yours : .another(held)
+        case .answered(nil): .cantTell
         case .changed: .changed
         case .cantTell: .cantTell
         }

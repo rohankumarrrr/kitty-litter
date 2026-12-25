@@ -53,10 +53,20 @@ struct T3ThreadList {
         self.scratchRoot = scratchRoot
     }
 
-    func namesARun(missingFrom read: T3Wire.Projection, of threadID: String) -> Bool {
+    enum Currency: Equatable {
+        case unloaded
+        case missingThread
+        case missingRun
+        case upToDate
+    }
+
+    func currency(of read: T3Wire.Projection, for threadID: String) -> Currency {
         let runs = Set(read.runs.compactMap { $0.value?.id })
-        let listed = threads[threadID]
-        return [listed?.latestRunId, listed?.activeRunId, read.thread.latestRunId].compactMap { $0 }.contains { !runs.contains($0) }
+        if let latest = read.thread.latestRunId, !runs.contains(latest) { return .missingRun }
+        guard isLoaded else { return .unloaded }
+        guard let listed = threads[threadID] else { return read.thread.latestRunId == nil ? .missingThread : .upToDate }
+        let missing = [listed.latestRunId, listed.activeRunId].compactMap { $0 }.contains { !runs.contains($0) }
+        return missing ? .missingRun : .upToDate
     }
 
     mutating func apply(_ item: T3Wire.ShellItem) {

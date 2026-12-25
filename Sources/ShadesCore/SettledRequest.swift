@@ -17,4 +17,5 @@ public struct SettledRequest: Codable, Equatable, Sendable {
     var at: Date
     var saidNo: Bool
     var idea: Idea?
+    public var ignoredWords: String?
 }

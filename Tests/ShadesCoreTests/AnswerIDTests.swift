@@ -87,6 +87,7 @@ final class AnswerIDTests: XCTestCase {
         }
         XCTAssertFalse(IdeaRequest.isSame("Sort by date", "Sort by size"))
         XCTAssertFalse(IdeaRequest.isSame(String(repeating: "w", count: 199), String(repeating: "w", count: 301)))
+        XCTAssertFalse(IdeaRequest.isSame("Sort" + String(repeating: "\u{2014}", count: 296) + "date", "Sorting date"))
     }
 
     func testAnIdeaTakenBackOrRaisedAgainLaterIsNoLongerTheOneOnItsCard() throws {
@@ -100,6 +101,10 @@ final class AnswerIDTests: XCTestCase {
         let dashedFiled = ChangeRequests.clipped(dashed, to: ChangeRequests.ideaLimit)
         let singleWord = String(repeating: "w", count: 305)
         let singleWordFiled = ChangeRequests.clipped(singleWord, to: ChangeRequests.ideaLimit)
+        let punctWord = String(repeating: "\u{2014}", count: 101) + String(repeating: "w", count: 250)
+        let punctWordFiled = ChangeRequests.clipped(punctWord, to: ChangeRequests.ideaLimit)
+        let padded = "Sort" + String(repeating: "\u{2014}", count: 296) + "date"
+        let paddedFiled = ChangeRequests.clipped(padded, to: ChangeRequests.ideaLimit)
         func block(_ fields: [String: String]) throws -> String {
             "```shades-request\n\(String(decoding: try JSONEncoder().encode(fields), as: UTF8.self))\n```"
         }
@@ -108,6 +113,8 @@ final class AnswerIDTests: XCTestCase {
             (long, filed, [String]()),
             (dashed, dashedFiled, [undashed]),
             (singleWord, singleWordFiled, ["\"\(singleWord)\""]),
+            (punctWord, punctWordFiled, [String(repeating: "w", count: 250)]),
+            (padded, paddedFiled, ["Sort date"]),
         ] {
             let entry = IdeaEntry(id: "idea-1", idea: IdeaRequest(idea: shown, why: "Faster", size: "small"), threadID: "th-1", threadTitle: "Tidy", at: noon, askedIn: "run-1")
             let answer = try XCTUnwrap(CardAnswer("Do it", pressed: entry.shown, on: entry))

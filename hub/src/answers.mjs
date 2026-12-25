@@ -82,9 +82,13 @@ function isRunInFull({ id, ordinal, status, userMessageId }) {
   return isName(id) && Number.isInteger(ordinal) && RUN_STATUSES.has(status) && isName(userMessageId);
 }
 
+function isMessageInFull({ id, role, text, textOmitted }) {
+  return isName(id) && MESSAGE_ROLES.has(role) && !textOmitted && typeof text === 'string';
+}
+
 function isItemInFull({ id, type, messageId, runId, parentItemId, text, streaming, textOmitted, startedAt, updatedAt }) {
   if (!isName(id) || !isName(type)) return false;
-  if (type === 'user_message') return isName(messageId);
+  if (type === 'user_message') return isName(messageId) && !textOmitted;
   if (type !== 'assistant_message') return true;
   return [runId, parentItemId].every(isNameOrNull) && typeof text === 'string' && typeof streaming === 'boolean' && !textOmitted && Number.isFinite(Date.parse(startedAt || updatedAt));
 }
@@ -123,19 +127,29 @@ function requestsIn(threadId, { text }) {
 
 const isAbout = ({ requests, takenBack }, card) => [...requests.values()].some((request) => asksForTheSame(request, card)) || takenBack.some((target) => takesBack(target, card));
 
-function lastRepliesIn(threadId, said) {
+const hasSameTime = (one, other) => whenSaid(one) === whenSaid(other) && whenUpdated(one) === whenUpdated(other);
+
+function lastRepliesIn(threadId, said, hasOrdinals) {
   const replies = new Map();
   for (const item of said) {
-    const before = replies.get(item.runId)?.latest;
-    replies.set(item.runId, { last: item, latest: before && isLaterThan(before, item) ? before : item });
+    const current = replies.get(item.runId);
+    const before = current?.latest;
+    const tied = Boolean(current?.tied) || (!hasOrdinals && current?.items.some((other) => hasSameTime(other, item)));
+    const items = current ? [...current.items, item] : [item];
+    replies.set(item.runId, {
+      last: item,
+      latest: before && isLaterThan(before, item) ? before : item,
+      tied,
+      items,
+    });
   }
-  return new Map([...replies].map(([run, { last, latest }]) => [run, { ...requestsIn(threadId, latest), at: whenSaid(latest), isFinished: last === latest && latest.streaming === false }]));
+  return new Map([...replies].map(([run, { last, latest, tied }]) => [run, { ...requestsIn(threadId, latest), at: whenSaid(latest), isFinished: !tied && last === latest && latest.streaming === false }]));
 }
 
 // Outside the repo: T3 sends all of these with every whole thread, but names a thread's latest run only in its list.
 function isInFull(threadId, { thread, runs, messages, turnItems }) {
   if (thread?.id !== threadId) return false;
-  if (!areAll(runs, isRunInFull) || !areAll(messages, ({ id, role }) => isName(id) && MESSAGE_ROLES.has(role)) || !areAll(turnItems, isItemInFull)) return false;
+  if (!areAll(runs, isRunInFull) || !areAll(messages, isMessageInFull) || !areAll(turnItems, isItemInFull)) return false;
   if (!areAllDifferent(runs.map(({ id }) => id)) || !areAllDifferent(runs.map(({ ordinal }) => ordinal))) return false;
   if (!areAllDifferent(messages.map(({ id }) => id)) || !areAllDifferent(turnItems.map(({ id }) => id))) return false;
   const belongs = fitsThread(threadId);
@@ -154,13 +168,17 @@ export function wholenessOf(threadId, projection) {
   const entry = (id, { runId, text }) => JSON.stringify([id, runId, text]);
   const replies = items.filter(isReply);
   const spoken = messages.filter((message) => message.role === 'assistant' && hasWords(message));
+  const silentAssistant = messages.filter((message) => message.role === 'assistant' && !hasWords(message));
   const amongRows = new Set(replies.map((item) => entry(item.messageId, item)));
+  const allAssistantRows = new Set(items.filter((item) => item.type === 'assistant_message').map((item) => entry(item.messageId, item)));
   const amongMessages = new Set(spoken.map((message) => entry(message.id, message)));
   const messageIds = new Set(messages.map(({ id }) => id));
+  const missingSilent = silentAssistant.filter((message) => !allAssistantRows.has(entry(message.id, message)));
   const missing = [...spoken.filter((message) => !amongRows.has(entry(message.id, message))), ...replies.filter((item) => !amongMessages.has(entry(item.messageId, item)))];
+  const hasUnknownSilent = missingSilent.some(({ runId }) => !known.has(runId));
   return {
-    isInFull: isInFull(threadId, projection),
-    runsInDoubt: new Set([...missing.map(({ runId }) => runId), ...runs.filter(({ userMessageId }) => !messageIds.has(userMessageId)).map(({ id }) => id)]),
+    isInFull: isInFull(threadId, projection) && !hasUnknownSilent,
+    runsInDoubt: new Set([...missing.map(({ runId }) => runId), ...missingSilent.map(({ runId }) => runId), ...runs.filter(({ userMessageId }) => !messageIds.has(userMessageId)).map(({ id }) => id)]),
     strays: [...replies, ...missing].filter(({ runId }) => !known.has(runId)).map((said) => requestsIn(threadId, said)),
   };
 }
@@ -178,7 +196,8 @@ export class ThreadRequests {
     this.runs = [...runs].sort((a, b) => this.turns.get(a.id) - this.turns.get(b.id));
     this.said = items.filter(isReply);
     this.streamingRuns = new Set(items.filter((item) => item.type === 'assistant_message' && item.streaming !== false).map(({ runId }) => runId));
-    this.replies = lastRepliesIn(threadId, this.said);
+    const hasOrdinals = items.some(({ ordinal }) => ordinal !== undefined);
+    this.replies = lastRepliesIn(threadId, this.said, hasOrdinals);
     this.reports = this.runs.filter(({ id, status }) => status === 'completed' && this.replies.has(id))
       .map(({ id, completedAt }) => ({ run: id, ...this.replies.get(id), at: Date.parse(completedAt || '') || this.replies.get(id).at || null }));
     this.runsToMakeRoom = new Set(items.filter(isToMakeRoom).map(({ messageId }) => messageId));

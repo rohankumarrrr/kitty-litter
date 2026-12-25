@@ -547,7 +547,7 @@ public struct Inbox: Codable, Equatable, Sendable {
         for index in entries.indices.reversed() where entries[index].isAsked(by: entry.threadID) && entries[index].asksForSame(as: entry) {
             leave(index, by: entry.threadID, title: title)
         }
-        guard !isSettled(entry.request) else { return }
+        guard !isSettled(entry.request, words: entry.wordsMark) else { return }
         guard let change = entry.change else { return entries.append(entry) }
         let same = entries.firstIndex { other in
             guard let asked = other.change, asked.problem == nil, change.problem == nil else { return false }
@@ -585,7 +585,7 @@ public struct Inbox: Codable, Equatable, Sendable {
         guard !fp.isEmpty else { return false }
         let owner = entry.ownerKey
         if settledRequests[entry.request]?.saidNo == true { suppress(.init(entry), at: date) }
-        guard !isSettled(entry.request), !isIdeaSuppressed(entry.idea.idea, by: owner, at: date) else { return false }
+        guard !isSettled(entry.request, words: entry.wordsMark), !isIdeaSuppressed(entry.idea.idea, by: owner, at: date) else { return false }
         var list = ideas
         if let same = list.firstIndex(where: { $0.ownerKey == owner && IdeaRequest.isSame($0.idea.idea, entry.idea.idea) }) {
             guard entry.asksAgain(for: list[same]) else { return false }
@@ -607,13 +607,13 @@ public struct Inbox: Codable, Equatable, Sendable {
     }
 
     @discardableResult
-    public mutating func removeIdea(_ id: String, suppressForDays: Bool = false, at date: Date) -> IdeaEntry? {
+    public mutating func removeIdea(_ id: String, suppressForDays: Bool = false, ignoredWords: String? = nil, at date: Date) -> IdeaEntry? {
         var list = ideas
         guard let index = list.firstIndex(where: { $0.id == id }) else { return nil }
         let removed = list.remove(at: index)
         storedIdeas = list.isEmpty ? nil : list
         let idea = SettledRequest.Idea(removed)
-        keepSettled(removed.request, in: removed.threadID, saidNo: suppressForDays, idea: idea, at: date)
+        keepSettled(removed.request, in: removed.threadID, saidNo: suppressForDays, idea: idea, ignoredWords: ignoredWords, at: date)
         if suppressForDays { suppress(idea, at: date) }
         return removed
     }
@@ -981,10 +981,10 @@ public struct Inbox: Codable, Equatable, Sendable {
         onServer = Array((threadsOnServer + new).suffix(Self.placesKept))
     }
 
-    public mutating func remove(_ id: String, because exit: WaitingVisit.Exit, at date: Date) {
+    public mutating func remove(_ id: String, because exit: WaitingVisit.Exit, ignoredWords: String? = nil, at date: Date) {
         let before = waiting
         for entry in entries where entry.id == id {
-            for (request, thread) in entry.requests { keepSettled(request, in: thread, at: date) }
+            for (request, thread) in entry.requests { keepSettled(request, in: thread, ignoredWords: ignoredWords, at: date) }
         }
         entries.removeAll { $0.id == id }
         log(since: before, at: date, leaving: exit)
@@ -992,28 +992,52 @@ public struct Inbox: Codable, Equatable, Sendable {
 
     public var settledRequests: [String: SettledRequest] { settled ?? [:] }
 
-    public func isSettled(_ request: String?) -> Bool { request.map { settledRequests[$0] != nil } ?? false }
+    public func isSettled(_ request: String?, words: String? = nil) -> Bool {
+        guard let request, let settled = settledRequests[request] else { return false }
+        guard let ignoredWords = settled.ignoredWords, let words else { return true }
+        return ignoredWords == words
+    }
 
     @discardableResult
-    public mutating func settle(_ request: String, in threadID: String, saidNo: Bool = false, at date: Date, title: (String) -> String? = { _ in nil }) -> Bool {
+    public mutating func settle(
+        _ request: String,
+        in threadID: String,
+        saidNo: Bool = false,
+        ignoredWords: String? = nil,
+        at date: Date,
+        title: (String) -> String? = { _ in nil }
+    ) -> Bool {
         if let known = settledRequests[request] {
-            guard saidNo, !known.saidNo else { return false }
-            settled?[request]?.saidNo = true
-            if let idea = known.idea { suppress(idea, at: date) }
-            return true
+            if known.ignoredWords == nil {
+                guard saidNo, !known.saidNo else { return false }
+                settled?[request]?.saidNo = true
+                if let idea = known.idea { suppress(idea, at: date) }
+                return true
+            }
+            if let ignoredWords, known.ignoredWords == ignoredWords { return false }
         }
-        for index in entries.indices.reversed() where entries[index].request(sharedBy: threadID) == request && entries[index].isAsked(by: threadID) {
-            if entries[index].requests.count > 1 { leave(index, by: threadID, title: title) } else { remove(entries[index].id, because: .ignored, at: date) }
+        let matchesWords: (String?) -> Bool = { words in ignoredWords == nil || words == ignoredWords }
+        for index in entries.indices.reversed() where entries[index].request(sharedBy: threadID) == request && entries[index].isAsked(by: threadID) && matchesWords(entries[index].wordsMark) {
+            if entries[index].requests.count > 1 { leave(index, by: threadID, title: title) } else { remove(entries[index].id, because: .ignored, ignoredWords: ignoredWords, at: date) }
         }
-        ideas.filter { $0.request == request }.forEach { removeIdea($0.id, suppressForDays: saidNo, at: date) }
-        if !isSettled(request) { keepSettled(request, in: threadID, saidNo: saidNo, at: date) }
+        ideas.filter { $0.request == request && matchesWords($0.wordsMark) }.forEach { removeIdea($0.id, suppressForDays: saidNo, ignoredWords: ignoredWords, at: date) }
+        if let known = settledRequests[request] {
+            if ignoredWords == nil {
+                keepSettled(request, in: threadID, saidNo: saidNo || known.saidNo, idea: known.idea, ignoredWords: nil, at: date)
+                if saidNo, let idea = known.idea { suppress(idea, at: date) }
+            } else if known.ignoredWords != ignoredWords {
+                keepSettled(request, in: threadID, saidNo: known.saidNo, idea: known.idea, ignoredWords: ignoredWords, at: date)
+            }
+        } else {
+            keepSettled(request, in: threadID, saidNo: saidNo, ignoredWords: ignoredWords, at: date)
+        }
         return true
     }
 
-    private mutating func keepSettled(_ request: String?, in threadID: String, saidNo: Bool = false, idea: SettledRequest.Idea? = nil, at date: Date) {
+    private mutating func keepSettled(_ request: String?, in threadID: String, saidNo: Bool = false, idea: SettledRequest.Idea? = nil, ignoredWords: String? = nil, at date: Date) {
         guard let request else { return }
         var kept = settledRequests.filter { $0.value.at >= date.addingTimeInterval(-SettledRequest.kept) }
-        kept[request] = SettledRequest(threadID: threadID, at: date, saidNo: saidNo, idea: idea)
+        kept[request] = SettledRequest(threadID: threadID, at: date, saidNo: saidNo, idea: idea, ignoredWords: ignoredWords)
         settled = kept
     }
 

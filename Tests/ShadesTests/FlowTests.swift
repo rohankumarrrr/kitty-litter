@@ -4840,6 +4840,19 @@ final class FlowTests: XCTestCase {
         XCTAssertTrue(controller.approvals.isEmpty)
     }
 
+    func testIgnoringAnApprovalWhoseWordsChangedDoesNothing() async {
+        let waiting = thread(.waitingForApproval, approvals: [request()])
+        controller.threadsChanged([waiting])
+        XCTAssertEqual(controller.approvals.pending.map(\.id), ["r1"])
+        let stale = ApprovalRequest(id: "r1", threadID: "w", threadTitle: "Work", kind: .command, summary: "git status", createdAt: Date(timeIntervalSince1970: 1))
+        controller.messagesAction(.ignore(stale))
+        await settle()
+        XCTAssertEqual(controller.approvals.pending.map(\.id), ["r1"])
+        controller.messagesAction(.ignore(request()))
+        await settle()
+        XCTAssertTrue(controller.approvals.isEmpty)
+    }
+
     func testTheCatComesOverThenAsks() async {
         stage.arriveImmediately = false
         controller.threadsChanged([thread(.waitingForApproval, approvals: [request()])])

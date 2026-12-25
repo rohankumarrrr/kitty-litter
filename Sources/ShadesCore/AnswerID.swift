@@ -18,6 +18,10 @@ public enum AnswerID {
         hash(of: ([threadID, kind] + words.map { $0 ?? "" }).map(onOneLine))
     }
 
+    public static func wordsMark(of words: [String?]) -> String {
+        hash(of: words.map { $0.map { "+\($0)" } ?? "-" })
+    }
+
     static func of(run: String, mark: String) -> String { "\(prefix)\(run):\(mark)" }
 
     public static func parts(of id: String) -> (run: String, mark: String)? {
@@ -58,10 +62,16 @@ public extension InboxEntry {
     internal func mark(in thread: String) -> String? {
         change?.mark(in: thread) ?? choice?.mark(in: thread) ?? ask?.mark(in: thread)
     }
+
+    var wordsMark: String? {
+        (change?.words ?? choice?.words ?? ask?.words).map(AnswerID.wordsMark(of:))
+    }
 }
 
 public extension IdeaEntry {
     var request: String { AnswerID.of(run: askedIn ?? "card-\(id)", mark: idea.mark(in: threadID)) }
+
+    var wordsMark: String { AnswerID.wordsMark(of: idea.words) }
 }
 
 extension ChangeRequest {

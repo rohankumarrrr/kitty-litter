@@ -669,7 +669,7 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
   const seenApprovalIds = new Set(liveServerApprovals.map((a) => a.id));
   const fallbackApprovals = (snap.waiting?.approvals || [])
     .filter((a) => a && !seenApprovalIds.has(a.id) && stillPending(a))
-    .map((a) => (a.machine === 'server' && t3.threads.size > 0 ? { ...a, canAnswer: false } : a));
+    .map((a) => (a.machine === 'server' ? { ...a, canAnswer: false } : a));
   const approvals = [
     ...liveServerApprovals.filter((a) => !a.isHandled),
     ...fallbackApprovals,

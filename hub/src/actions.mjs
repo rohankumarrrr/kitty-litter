@@ -320,11 +320,11 @@ export class StandbyActions {
     const { run, mark } = readAnswerId(card.request) ?? {};
     const asking = requestsOf(card.threadID, whole);
     const answer = asking.answerTo(run, mark);
-    if (answer) return { answer };
+    if (answer) return answer.text === null ? { incompleteAnswer: true } : { answer };
     const isUpToDate = asking.isUpToDateWith(this.t3.threads.get(card.threadID), this.state.snapshot.listed?.[card.threadID]);
     const isStillAsked = isUpToDate && asking.stillAsks(run, card);
     const now = isStillAsked && this.#asShown(ask, find(this.#model(new Map([[card.threadID, whole]]))));
-    return { card: now?.canAnswer ? now : null };
+    return { card: now?.canAnswer ? now : null, isComplete: isUpToDate && !asking.mayHaveAnAnswer(run, mark) };
   }
 
   #alreadyTold({ ask, kind, card, notes, answer }) {
@@ -338,12 +338,7 @@ export class StandbyActions {
     const card = this.#asShown(ask, find(this.#model())) || unsure;
     if (!card) return this.#pressedBefore(ask);
     if (ask.value === 'ignore') {
-      return this.#inTurn(card.threadID, () => {
-        const current = this.#asShown(ask, find(this.#model())) || this.unsure.get(ask.shown);
-        if (!current) return this.#pressedBefore(ask);
-        this.unsure.delete(ask.shown);
-        return this.#ignoreCard(kind, current);
-      });
+      return this.#inTurn(card.threadID, () => this.#ignoreInTurn({ ask, kind, find, notesOf }));
     }
     if (!notesOf(card).has(ask.value)) return { status: 409 };
     if (!card.canAnswer && !unsure) {
@@ -358,12 +353,32 @@ export class StandbyActions {
     return this.#inTurn(card.threadID, () => this.#sendAnswer({ ask, kind, card, find, notesOf }));
   }
 
+  async #ignoreInTurn({ ask, kind, find, notesOf }) {
+    const unsure = this.unsure.get(ask.shown);
+    const current = this.#asShown(ask, find(this.#model())) || unsure;
+    if (!current) return this.#pressedBefore(ask);
+    if (!unsure) return this.#ignoreCard(kind, current);
+    let standing = null;
+    const trouble = await this.#reachT3(async () => {
+      standing = this.#standing({ ask, card: current, find, whole: await this.t3.getWholeThread(current.threadID) });
+    });
+    if (trouble || standing.incompleteAnswer) return { status: 503 };
+    if (standing.answer) {
+      this.unsure.delete(ask.shown);
+      return this.#alreadyTold({ ask, kind, card: current, notes: notesOf(current), answer: standing.answer });
+    }
+    if (!standing.isComplete) return { status: 503 };
+    this.unsure.delete(ask.shown);
+    return this.#ignoreCard(kind, current);
+  }
+
   async #checkAlreadyAnswered({ ask, kind, card, find, notesOf }) {
     let standing = null;
     const trouble = await this.#reachT3(async () => {
       standing = this.#standing({ ask, card, find, whole: await this.t3.getWholeThread(card.threadID) });
     });
     if (trouble) return { status: 409 };
+    if (standing.incompleteAnswer) return { status: 503 };
     if (standing.answer) return this.#alreadyTold({ ask, kind, card, notes: notesOf(card), answer: standing.answer });
     return { status: 409 };
   }
@@ -391,6 +406,10 @@ export class StandbyActions {
     if (!hasTried && !standing) return { status: 503 };
     if (hasTried && await this.#reachT3(async () => lookAt(await this.t3.getWholeThread(threadId)))) {
       this.unsure.set(ask.shown, card);
+      return { status: 503 };
+    }
+    if (standing.incompleteAnswer) {
+      if (isTaken || hasTried) this.unsure.set(ask.shown, card);
       return { status: 503 };
     }
     if (standing.answer) {

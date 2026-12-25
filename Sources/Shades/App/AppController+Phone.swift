@@ -394,20 +394,49 @@ extension AppController {
                     }
                 }
             case "dismissChange", "ignoreAsk", "ignoreChoose":
-                if removeRow(id, asOf: action, at: actionAt, because: .ignored) { changedInbox = true }
-                if settle(action) { changedInbox = true }
+                let isIgnore = (action["value"] as? String ?? "ignore") == "ignore"
+                if isIgnore {
+                    let words = action["words"] as? String
+                    if let existing = inbox.entries.first(where: { $0.id == id }) {
+                        if Self.isAbout(existing.shown, raisedAt: existing.newsAt, action, at: actionAt) {
+                            inbox.remove(id, because: .ignored, ignoredWords: words ?? (action["shown"] != nil ? existing.wordsMark : nil), at: now())
+                            changedInbox = true
+                        }
+                    } else if action["shown"] == nil || words != nil {
+                        if settle(action, ignoredWords: words) { changedInbox = true }
+                    }
+                } else {
+                    if removeRow(id, asOf: action, at: actionAt, because: .ignored) { changedInbox = true }
+                    if settle(action) { changedInbox = true }
+                }
             case "ignoreApproval":
+                let isIgnore = (action["value"] as? String ?? "ignore") == "ignore"
+                if isIgnore, let asked = approvals.pending.first(where: { $0.id == id }), !Self.isAbout(asked.shown, raisedAt: asked.createdAt, action, at: actionAt) {
+                    break
+                }
                 let hadApprovals = !approvals.isEmpty
                 dropPhonePush(alertID: id)
                 approvals.ignore(id)
                 approvalsChanged(hadApprovals: hadApprovals)
             case "ideaAction":
                 let value = action["value"] as? String
-                if let idea = inbox.ideas.first(where: { $0.id == id }), Self.isAbout(idea.shown, raisedAt: idea.at, action, at: actionAt) {
-                    inbox.removeIdea(id, suppressForDays: value == "no", at: now())
-                    changedInbox = true
+                if value == "ignore" {
+                    let words = action["words"] as? String
+                    if let idea = inbox.ideas.first(where: { $0.id == id }) {
+                        if Self.isAbout(idea.shown, raisedAt: idea.at, action, at: actionAt) {
+                            inbox.removeIdea(id, suppressForDays: false, ignoredWords: words ?? (action["shown"] != nil ? idea.wordsMark : nil), at: now())
+                            changedInbox = true
+                        }
+                    } else if action["shown"] == nil || words != nil {
+                        if settle(action, ignoredWords: words) { changedInbox = true }
+                    }
+                } else {
+                    if let idea = inbox.ideas.first(where: { $0.id == id }), Self.isAbout(idea.shown, raisedAt: idea.at, action, at: actionAt) {
+                        inbox.removeIdea(id, suppressForDays: value == "no", at: now())
+                        changedInbox = true
+                    }
+                    if settle(action, saidNo: value == "no") { changedInbox = true }
                 }
-                if settle(action, saidNo: value == "no") { changedInbox = true }
             case "shadesRoute":
                 if let routeDict = action["route"] as? [String: Any], let route = decodeReconcileRoute(routeDict) {
                     if !inbox.shadesRoutes.contains(where: { $0.id == route.id }) {
@@ -442,9 +471,9 @@ extension AppController {
         return applied
     }
 
-    private func settle(_ action: [String: Any], saidNo: Bool = false) -> Bool {
+    private func settle(_ action: [String: Any], saidNo: Bool = false, ignoredWords: String? = nil) -> Bool {
         guard let request = action["request"] as? String, let threadID = action["threadId"] as? String else { return false }
-        return inbox.settle(request, in: threadID, saidNo: saidNo, at: now(), title: title(ofThread:))
+        return inbox.settle(request, in: threadID, saidNo: saidNo, ignoredWords: ignoredWords, at: now(), title: title(ofThread:))
     }
 
     private func removeRow(_ id: String, asOf action: [String: Any], at pressed: Date, because exit: WaitingVisit.Exit) -> Bool {

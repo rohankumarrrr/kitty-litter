@@ -17,6 +17,8 @@ final class AnswerOnceT3Tests: XCTestCase {
         private var runStatuses: [String: String] = [:]
         private var extraSpoken: [String: [String]] = [:]
         private var staleAfterSend = false
+        private var omitAnswerText = false
+        private var runUserMessageIDs: [String: String] = [:]
         private var corruptPart: String?
 
         init(holding messages: [(String, String, String)], saying reports: [String: String], refusing refusals: [Refusal], arrivingFirst: [(String, String, String)]) {
@@ -28,12 +30,15 @@ final class AnswerOnceT3Tests: XCTestCase {
 
         var tried: [String] { lock.withLock { commands.map { "\($0.id)\($0.intent.map { " \($0)" } ?? "")" } } }
         var held: [String] { lock.withLock { messages.map(\.text) } }
+        var runCount: Int { lock.withLock { runs } }
 
         func says(_ report: String, in run: String) { lock.withLock { reports[run] = report } }
         func holds(runs count: Int) { lock.withLock { runs = count } }
         func setStatus(_ status: String, for run: String) { lock.withLock { runStatuses[run] = status } }
         func speak(_ words: [String], in run: String) { lock.withLock { extraSpoken[run] = words } }
         func setStaleAfterSend(_ isStale: Bool) { lock.withLock { staleAfterSend = isStale } }
+        func setOmitAnswerText(_ omit: Bool) { lock.withLock { omitAnswerText = omit } }
+        func setUserMessageID(_ messageID: String, for run: String) { lock.withLock { runUserMessageIDs[run] = messageID } }
         func setCorruptPart(_ part: String?) { lock.withLock { corruptPart = part } }
 
         var stopsReadingOnceTold = false
@@ -71,9 +76,12 @@ final class AnswerOnceT3Tests: XCTestCase {
                 var runs = (1...self.runs).map { number in
                     let id = "run-\(number)"
                     let status = runStatuses[id] ?? "completed"
-                    return #"{"id":"\#(id)","userMessageId":"m-\#(number)","status":"\#(status)","ordinal":\#(number)}"#
+                    let userMessage = runUserMessageIDs[id]
+                        ?? (omitAnswerText && !commands.isEmpty ? messages.first { $0.run == id }?.id : nil)
+                        ?? "m-\(number)"
+                    return #"{"id":"\#(id)","userMessageId":"\#(userMessage)","status":"\#(status)","ordinal":\#(number)}"#
                 }
-                let shownMessages = staleAfterSend && !commands.isEmpty ? [] : messages
+                let shownMessages = (staleAfterSend || omitAnswerText) && !commands.isEmpty ? [] : messages
                 var said = shownMessages.map { #"{"id":"\#($0.id)","runId":"\#($0.run)","text":"\#($0.text)"}"# }
                 var spoken = reports.sorted { $0.key < $1.key }.map { run, report in
                     #"{"id":"said-\#(run)","type":"assistant_message","status":"completed","runId":"\#(run)","text":\#(Self.quoted(report)),"startedAt":"2026-11-05T04:00:00.000Z"}"#
@@ -103,7 +111,9 @@ final class AnswerOnceT3Tests: XCTestCase {
         saying reports: [String: String] = [:],
         refusing refusals: [Refusal] = [],
         arrivingFirst: [(String, String, String)] = [],
-        listing: (latest: String, active: String?)? = nil
+        listing: (latest: String, active: String?)? = nil,
+        shellLoaded: Bool = true,
+        omitsThread: Bool = false
     ) async throws -> (T3Backend, Thread) {
         let thread = Thread(holding: messages, saying: reports, refusing: refusals, arrivingFirst: arrivingFirst)
         let local = try await LocalT3 { asked in
@@ -119,9 +129,13 @@ final class AnswerOnceT3Tests: XCTestCase {
             guard let asked = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any], let id = asked["id"] else { return nil }
             switch asked["tag"] as? String {
             case "orchestration.subscribeShell":
-                guard let listing else { return nil }
-                let active = listing.active.map { #""\#($0)""# } ?? "null"
-                let listed = #"{"id":"t","projectId":"p","title":"Work","status":"completed","updatedAt":"2026-01-01T00:00:00.000Z","modelSelection":{"instanceId":"claudeAgent","model":"claude-opus-5-6"},"lineage":{},"latestRunId":"\#(listing.latest)","activeRunId":\#(active)}"#
+                guard shellLoaded else { return nil }
+                if omitsThread {
+                    return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshot":{"projects":[{"id":"p","title":"P","workspaceRoot":"/p"}],"threads":[]}}]}"#
+                }
+                let listedRun = listing ?? (latest: "run-\(thread.runCount)", active: nil)
+                let active = listedRun.active.map { #""\#($0)""# } ?? "null"
+                let listed = #"{"id":"t","projectId":"p","title":"Work","status":"completed","updatedAt":"2026-01-01T00:00:00.000Z","modelSelection":{"instanceId":"claudeAgent","model":"claude-opus-5-6"},"lineage":{},"latestRunId":"\#(listedRun.latest)","activeRunId":\#(active)}"#
                 return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshot":{"projects":[{"id":"p","title":"P","workspaceRoot":"/p"}],"threads":[\#(listed)]}}]}"#
             case "orchestration.subscribeThread":
                 guard thread.isReadable else { return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Failure","cause":[{"_tag":"Fail","error":{"message":"Not now."}}]}}"# }
@@ -561,6 +575,44 @@ final class AnswerOnceT3Tests: XCTestCase {
             let taken = try await press("Allow", on: shown, backend)
             XCTAssertEqual(taken, .changed, status)
             XCTAssertEqual(thread.tried, [], status)
+        }
+    }
+
+    func testAnAnswerReadWithUserMessageIDButNoTextNeverClaimsAnotherOrDispatches() async throws {
+        let shown = card("Send the note", in: "run-1")
+        let mine = try XCTUnwrap(shown.request)
+        let (preBackend, preThread) = try await standIn(saying: ["run-1": asks("Send the note")])
+        preThread.setUserMessageID(mine, for: "run-2")
+        let pre = try await press("Deny", on: shown, preBackend)
+        XCTAssertEqual(pre, .cantTell)
+        XCTAssertEqual(preThread.tried, [])
+
+        let (postBackend, postThread) = try await standIn(arrivingFirst: [(request, "run-2", "Allow")])
+        postThread.setOmitAnswerText(true)
+        do {
+            _ = try await press("Deny", on: postBackend)
+            XCTFail("a post-send read lacking the answer text must never claim another")
+        } catch {
+            XCTAssertEqual(error as? T3Error, .connectionLost)
+        }
+        postThread.setOmitAnswerText(false)
+        let recovered = try await press("Deny", on: postBackend)
+        XCTAssertEqual(recovered, .another("Allow"))
+    }
+
+    func testAnAnswerFailsClosedWhenTheShellHasNotLoadedOrOmitsTheThread() async throws {
+        let shown = card("Send the note", in: "run-1")
+        for (shellLoaded, omitsThread) in [(false, false), (true, true)] {
+            let (backend, thread) = try await standIn(saying: ["run-1": asks("Send the note")], shellLoaded: shellLoaded, omitsThread: omitsThread)
+            let taken = try await press("Allow", on: shown, backend)
+            XCTAssertEqual(taken, .cantTell)
+            do {
+                _ = try await press("Deny", on: backend)
+                XCTFail("carried-out answers should throw so they retry")
+            } catch {
+                XCTAssertEqual(error as? T3Error, .notRunning)
+            }
+            XCTAssertEqual(thread.tried, [])
         }
     }
 }

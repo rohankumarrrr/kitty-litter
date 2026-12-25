@@ -153,6 +153,26 @@ function spoiltByWhatCameLater({ request }) {
       read.messages.push({ id: 'm-child-w', runId: 'later', role: 'assistant', text: back });
     }],
     ['invalid message role', ({ read }) => { read.messages[0].role = 'tool'; }],
+    ['message with textOmitted', ({ read }) => { read.messages[0].textOmitted = true; }],
+    ['user_message turnItem with textOmitted', ({ read }) => { read.turnItems.find((item) => item.type === 'user_message').textOmitted = true; }],
+    ['message with non-string text', ({ read }) => { read.messages[0].text = null; }],
+    ['empty assistant message without turnItem in known run', ({ read }) => { read.messages.push({ id: 'm-empty-known', runId: 'run-2', role: 'assistant', text: '   ' }); }],
+    ['empty assistant message without turnItem in unknown run', ({ read }) => { read.messages.push({ id: 'm-empty-unknown', runId: null, role: 'assistant', text: '' }); }],
+    ['ordinal-less equal-timestamp replies in asking run', ({ read }) => {
+      for (const item of read.turnItems) delete item.ordinal;
+      for (const item of read.turnItems.filter((row) => row.runId === 'run-2' && row.type === 'assistant_message')) {
+        item.startedAt = LATER;
+        item.updatedAt = LATER;
+      }
+    }],
+    ['ordinal-less equal-timestamp replies in later run', ({ read, listed }) => {
+      withALaterRun({}, 'First.', 'Second.')({ read, listed });
+      for (const item of read.turnItems) delete item.ordinal;
+      for (const item of read.turnItems.filter((row) => row.runId === 'later' && row.type === 'assistant_message')) {
+        item.startedAt = LATER;
+        item.updatedAt = LATER;
+      }
+    }],
     ['rolled_back later run in doubt', ({ read, listed }) => {
       withALaterRun({ status: 'rolled_back' }, 'All done.')({ read, listed });
       read.messages = read.messages.filter(({ id }) => id !== 'm-later');
@@ -171,7 +191,8 @@ const RESTS_ON_NONE_OF_IT = [
   /\brun-1\b/,
   / (startedAt|updatedAt|completedAt) /,
   /^turnItems without u-/,
-  /^(turnItems u|messages m)-run-\d (text|createdBy|runId|parentItemId) /,
+  /^turnItems u-run-\d (text|createdBy|runId|parentItemId) /,
+  /^messages m-run-\d (createdBy|runId|parentItemId) /,
   /^the same run asks again$/,
 ];
 

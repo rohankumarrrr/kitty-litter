@@ -580,48 +580,92 @@ export function approvalSummary(kind, item, provider = '') {
 
 const HAS_TO_SAY_WHAT = new Set(['command', 'file-change', 'file-read']);
 const ONE_WORD = /^[\p{L}\p{N}_-]*$/u;
-const NO_FILE_YET = /(?:^$|^file$|\bresult$)/i;
-const GENERIC_PROMPT = /^(?:run(?:\s+a)?\s+command|(?:edit|change|read)\s+(?:a\s+file|some\s+files))$/i;
-const LABELED_ACT = /^(?:run|change|edit|read|write)\s*:\s*([\s\S]*)$/i;
-const plainShown = (text) => (typeof text === 'string' ? withoutWhatHides(text).trim() : '');
+const EDGE_PUNCTUATION = /^[\p{P}\p{S}\s]+|[\p{P}\p{S}\s]+$/gu;
+const PLACEHOLDER_FILE = /^(?:(?:a|an|the|some|this)\s+)?files?$/i;
+const RESULT_LABEL = /\bresult$/i;
+const GENERIC_FILE_PROMPT = /^(?:edit|change|write|modify|update|create|delete|remove|read|view|open)(?:\s+(?:a|an|the|some|this))?\s+files?$/i;
+const PLACEHOLDER_COMMAND = /^(?:(?:a|an|the|this)\s+)?(?:command|shell|terminal|tool|bash|zsh|sh)$/i;
+const GENERIC_COMMAND_PROMPT = /^(?:run|execute|invoke|use|call)(?:\s+(?:a|an|the|this))?\s+(?:command|shell|terminal|tool|bash|zsh|sh)$/i;
+const COMMAND_VERB = /^(?:run|execute|invoke|use|call)\s+([\s\S]+)$/i;
+const FILE_LABELS = /^(?:(?:run|change|edit|write|read)\s*:\s*)+/i;
+const COMMAND_LABELS = /^(?:(?:run|execute)\s*:\s*)+/i;
+const plainShown = (text) => (typeof text === 'string' ? withoutWhatHides(text).replace(/\s+/g, ' ').trim() : '');
 
-function plainWhatItWouldDo(kind, item, provider) {
+function normalizedAct(text, labels) {
+  let value = plainShown(text);
+  while (value) {
+    const next = value.replace(labels, '').replace(EDGE_PUNCTUATION, '').replace(/\s+/g, ' ').trim();
+    if (next === value) break;
+    value = next;
+  }
+  return value;
+}
+
+function chosenAct(kind, item, provider) {
   const { input, fileName } = item?.related || {};
   const isCodex = (item?.nativeItemRef?.driver || provider).startsWith('codex');
   const isEitherOne = isCodex && !item?.reason;
-  const said = plainShown(item?.prompt || item?.title);
-  const prompt = isEitherOne ? '' : said;
-  const own = plainShown(kind === 'command' ? input : fileName);
-  const act = isCodex
-    ? (kind === 'command' ? unwrappedAround(own, prompt) : prompt || own)
-    : own || prompt;
-  return { act, own, prompt: isEitherOne ? '' : plainShown(item?.prompt) };
+  const rawSaid = typeof (item?.prompt || item?.title) === 'string' ? (item?.prompt || item?.title) : '';
+  const rawPrompt = isEitherOne ? '' : rawSaid;
+  const rawOwn = kind === 'command' ? input : fileName;
+  const shownOwn = shownWhole(rawOwn);
+  const shownPrompt = shownWhole(rawPrompt);
+  const own = plainShown(rawOwn);
+  const prompt = isEitherOne ? '' : plainShown(item?.prompt);
+  if (!isCodex) {
+    return shownOwn
+      ? { act: own, usesOwn: true, hasPrompt: Boolean(prompt) }
+      : { act: plainShown(rawPrompt), usesOwn: false, hasPrompt: Boolean(prompt) };
+  }
+  if (kind !== 'command') {
+    return shownPrompt
+      ? { act: plainShown(rawPrompt), usesOwn: false, hasPrompt: Boolean(prompt) }
+      : { act: own, usesOwn: Boolean(shownOwn), hasPrompt: Boolean(prompt) };
+  }
+  if (!shownOwn) return { act: plainShown(unwrappedCommand(rawPrompt)), usesOwn: false, hasPrompt: Boolean(prompt) };
+  if (!shownPrompt || shownPrompt === shownOwn || shownPrompt.startsWith(shownOwn)) {
+    return { act: plainShown(unwrappedCommand(typeof rawOwn === 'string' ? rawOwn : '')), usesOwn: true, hasPrompt: Boolean(prompt) };
+  }
+  return { act: plainShown(rawPrompt), usesOwn: false, hasPrompt: Boolean(prompt) };
 }
 
-function isPlainGeneric(kind, text, toolName) {
-  const compact = text.replace(/\s+/g, ' ').trim();
-  if (!compact || ONE_WORD.test(compact) || GENERIC_PROMPT.test(compact)) return true;
-  if (kind !== 'command' && NO_FILE_YET.test(compact)) return true;
-  if (toolName && compact.toLowerCase() === toolName.toLowerCase()) return true;
-  const labeled = LABELED_ACT.exec(compact)?.[1]?.trim();
-  if (labeled !== undefined) {
-    return !labeled
-      || ONE_WORD.test(labeled)
-      || GENERIC_PROMPT.test(labeled)
-      || (kind !== 'command' && NO_FILE_YET.test(labeled))
-      || (Boolean(toolName) && labeled.toLowerCase() === toolName.toLowerCase());
-  }
-  return false;
+function isPlaceholderFile(text) {
+  const value = normalizedAct(text, FILE_LABELS);
+  return !value || PLACEHOLDER_FILE.test(value) || RESULT_LABEL.test(value);
+}
+
+function isGenericFilePrompt(text, tool) {
+  const value = normalizedAct(text, FILE_LABELS);
+  if (!value || ONE_WORD.test(value) || PLACEHOLDER_FILE.test(value) || RESULT_LABEL.test(value) || GENERIC_FILE_PROMPT.test(value)) return true;
+  return Boolean(tool) && value.toLowerCase() === tool.toLowerCase();
+}
+
+function isGenericCommand(value, tool) {
+  if (!value || PLACEHOLDER_COMMAND.test(value) || GENERIC_COMMAND_PROMPT.test(value)) return true;
+  const loweredTool = tool.toLowerCase();
+  if (loweredTool && value.toLowerCase() === loweredTool) return true;
+  const afterVerb = COMMAND_VERB.exec(value)?.[1]?.trim();
+  return Boolean(afterVerb && loweredTool && afterVerb.toLowerCase() === loweredTool);
+}
+
+function isGenericCommandInput(text, tool) {
+  return isGenericCommand(normalizedAct(text, COMMAND_LABELS), tool);
+}
+
+function isGenericCommandPrompt(text, tool) {
+  const value = normalizedAct(text, COMMAND_LABELS);
+  return ONE_WORD.test(value) || isGenericCommand(value, tool);
 }
 
 // Outside the repo: where T3 has no file to name it says "file", or "Edit result" for a tool such as Edit, and some providers' prompts are only a tool's name.
 export function saysWhatItWouldDo(kind, item, provider = '') {
   if (!HAS_TO_SAY_WHAT.has(kind)) return true;
-  const { act, own, prompt } = plainWhatItWouldDo(kind, item, provider);
-  if (own && kind === 'command') return true;
-  if (kind !== 'command' && act === own) return !NO_FILE_YET.test(own);
+  const { act, usesOwn, hasPrompt } = chosenAct(kind, item, provider);
   const tool = plainShown(item?.related?.toolName);
-  return Boolean(prompt) && !isPlainGeneric(kind, act, tool);
+  if (kind === 'command') {
+    return usesOwn ? !isGenericCommandInput(act, tool) : (hasPrompt && !isGenericCommandPrompt(act, tool));
+  }
+  return usesOwn ? !isPlaceholderFile(act) : (hasPrompt && !isGenericFilePrompt(act, tool));
 }
 
 export function parseAnswerForm(questions) {

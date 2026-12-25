@@ -776,4 +776,17 @@ final class AskFlowTests: XCTestCase {
             XCTAssertEqual(told.count, 1, decision)
         }
     }
+
+    func testIgnoreAndDoneDoNothingWhileAnAnswerIsInFlight() async throws {
+        sorted = "NOTE: The fix is ready."
+        await finishClawde(block(["ask": "Delete the old branch."]))
+        let entry = try XCTUnwrap(controller.inbox.entries.first { $0.ask != nil })
+        controller.inFlightAnswers.insert(entry.id)
+        controller.inboxAction(.ignore(entry.shown))
+        controller.inboxAction(.done(entry.shown))
+        XCTAssertTrue(controller.inbox.entries.contains { $0.id == entry.id })
+        controller.inFlightAnswers.remove(entry.id)
+        controller.inboxAction(.ignore(entry.shown))
+        XCTAssertFalse(controller.inbox.entries.contains { $0.id == entry.id })
+    }
 }

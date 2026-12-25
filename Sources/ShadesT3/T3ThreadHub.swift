@@ -80,8 +80,30 @@ actor T3ThreadHub {
         list.workspaceRoot(of: threadID)
     }
 
-    func namesARun(missingFrom read: T3Wire.Projection, of threadID: String) -> Bool {
-        list.namesARun(missingFrom: read, of: threadID)
+    func currency(of read: T3Wire.Projection, for threadID: String) -> T3ThreadList.Currency {
+        list.currency(of: read, for: threadID)
+    }
+
+    func waitForList(timeout: Duration = .seconds(1)) async {
+        guard isStarted, !list.isLoaded, !Task.isCancelled else { return }
+        let id = UUID()
+        let timer = Task { [weak self] in
+            try? await Task.sleep(for: timeout)
+            await self?.cancelWaiter(id)
+        }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if list.isLoaded || Task.isCancelled {
+                    continuation.resume()
+                } else {
+                    loadWaiters[id] = continuation
+                }
+            }
+        } onCancel: {
+            timer.cancel()
+            Task { await self.cancelWaiter(id) }
+        }
+        timer.cancel()
     }
 
     func effortOptionID(for provider: String) -> String? {

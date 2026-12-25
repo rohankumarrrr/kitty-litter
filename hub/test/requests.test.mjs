@@ -32,6 +32,7 @@ describe('A request as the phone hub reads it', () => {
     }
     assert.equal(isTheSameIdea('Sort by date', 'Sort by size'), false);
     assert.equal(isTheSameIdea('w'.repeat(199), 'w'.repeat(301)), false);
+    assert.equal(isTheSameIdea(`Sort${'\u2014'.repeat(296)}date`, 'Sorting date'), false);
   });
 
   it('knows the same hidden letters as your Mac, over all of Unicode', () => {

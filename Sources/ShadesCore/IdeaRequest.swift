@@ -38,8 +38,8 @@ public struct IdeaRequest: Codable, Equatable, Sendable {
         if firstPrint == secondPrint { return true }
         let firstWords = words(in: first)
         let secondWords = words(in: second)
-        return (ChangeRequests.wasClipped(first, to: ChangeRequests.ideaLimit) && clippedPrefixMatches(firstWords, secondWords))
-            || (ChangeRequests.wasClipped(second, to: ChangeRequests.ideaLimit) && clippedPrefixMatches(secondWords, firstWords))
+        return (ChangeRequests.wasClipped(first, to: ChangeRequests.ideaLimit) && clippedPrefixMatches(first, firstWords, secondWords))
+            || (ChangeRequests.wasClipped(second, to: ChangeRequests.ideaLimit) && clippedPrefixMatches(second, secondWords, firstWords))
     }
 
     private static func words(in idea: String) -> [String] {
@@ -50,17 +50,18 @@ public struct IdeaRequest: Codable, Equatable, Sendable {
             .filter { !$0.isEmpty }
     }
 
-    private static func clippedPrefixMatches(_ clippedWords: [String], _ otherWords: [String]) -> Bool {
+    private static func clippedPrefixMatches(_ clippedIdea: String, _ clippedWords: [String], _ otherWords: [String]) -> Bool {
         guard !clippedWords.isEmpty, !otherWords.isEmpty else { return false }
         let prefix = clippedWords.dropLast()
         if !prefix.isEmpty {
             return otherWords.count >= prefix.count && zip(prefix, otherWords).allSatisfy { $0 == $1 }
         }
+        let beforeEllipsis = clippedIdea.dropLast().last.map(String.init) ?? ""
+        let cutMidWord = !words(in: beforeEllipsis).isEmpty
         let first = clippedWords[0]
         let other = otherWords[0]
-        return first.count >= clippedFingerprintLength
-            && other.count >= clippedFingerprintLength
-            && first.prefix(clippedFingerprintLength) == other.prefix(clippedFingerprintLength)
+        if !cutMidWord { return other == first }
+        return other.count >= first.count && other.prefix(first.count) == Substring(first)
     }
 }
 

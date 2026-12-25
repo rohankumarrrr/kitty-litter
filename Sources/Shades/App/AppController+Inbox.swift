@@ -184,10 +184,12 @@ extension AppController {
         case .open(let threadID):
             openThread(threadID)
         case .done(let card):
+            guard !inFlightAnswers.contains(card.id) else { return }
             inbox.remove(card.id, because: .done, at: now())
             keepInbox()
             inboxChanged()
         case .ignore(let card):
+            guard !inFlightAnswers.contains(card.id) else { return }
             inbox.remove(card.id, because: .ignored, at: now())
             keepInbox()
             inboxChanged()

@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { answerIdOf, markOf } from '../src/answers.mjs';
-import { formatAskAnswerNote } from '../src/requests.mjs';
+import { answerIdOf, markOf, ThreadRequests } from '../src/answers.mjs';
+import { extractRequestsFromReply, formatAskAnswerNote } from '../src/requests.mjs';
 import { HubState } from '../src/state.mjs';
 import { makeTempDir } from './helpers.mjs';
 import { startStandby, until } from './standby.mjs';
@@ -1274,6 +1274,109 @@ describe('Cards you answer on your phone while the Mac sleeps', () => {
     await readThread();
     assert.deepEqual(await night.press({ act: 'idea', id: wordCard.id, shown: wordCard.shown, value: 'do' }), { status: 409, stood: undefined });
     assert.deepEqual(told(), []);
+
+    const punctWord = `${'\u2014'.repeat(101)}${'w'.repeat(250)}`;
+    asks({ idea: punctWord, why: 'Punctuated token.', size: 'small' });
+    await lookAgain();
+    const [punctCard] = cards(['idea']);
+    asks({ withdraw: 'w'.repeat(250) });
+    await readThread();
+    assert.deepEqual(await night.press({ act: 'idea', id: punctCard.id, shown: punctCard.shown, value: 'do' }), { status: 409, stood: undefined });
+    assert.deepEqual(told(), []);
+
+    const padded = `Sort${'\u2014'.repeat(296)}date`;
+    asks({ idea: padded, why: 'Padded words.', size: 'small' });
+    const paddedRun = thread.shell.latestRunId;
+    await lookAgain();
+    const [paddedCard] = cards(['idea']);
+    asks({ withdraw: 'Sorting date' });
+    const afterUnrelated = await night.hub.t3.getWholeThread('th-1');
+    const [{ idea: paddedIdea }] = extractRequestsFromReply(`\`\`\`shades-request\n${JSON.stringify({ idea: padded, why: 'Padded words.', size: 'small' })}\n\`\`\``);
+    assert.equal(new ThreadRequests('th-1', afterUnrelated).stillAsks(paddedRun, { idea: paddedIdea }), true);
+    asks({ withdraw: 'Sort date' });
+    await readThread();
+    assert.deepEqual(await night.press({ act: 'idea', id: paddedCard.id, shown: paddedCard.shown, value: 'do' }), { status: 409, stood: undefined });
+    assert.deepEqual(told(), []);
+  });
+
+  it('offers only Ignore on a fallback server approval even when T3 has no listed threads yet', async () => {
+    night.t3.threads.clear();
+    const fallback = { id: 'ap-empty', threadID: 'th-1', threadTitle: 'Tidy up', kind: 'command', summary: 'Run: Terminal', createdAt: Date.now(), machine: 'server' };
+    await night.startHub();
+    await night.sleep(await night.wake(), night.snapshot({ waiting: { approvals: [fallback] } }));
+    assert.equal(night.hub.t3.threads.size, 0);
+    phone = night.look('activity');
+    const shown = await phone.until('fallback approval', () => phone.rows.find((row) => row.kind === 'approval' && row.id === 'ap-empty'));
+    assert.deepEqual(shown.choices.map(({ value }) => value), ['ignore']);
+    assert.equal(await night.act({ act: 'approval', id: 'ap-empty', shown: shown.shown, value: 'accept' }), 409);
+  });
+
+  it('returns 503 and never settles when an answer read has userMessageId without message text', async () => {
+    asks(ASK);
+    await sleepWith();
+    const [{ id }] = cards();
+    const { t3 } = night.hub;
+    const readWhole = t3.readWholeThread.bind(t3);
+    const stripAnswerText = (read) => {
+      const stripped = structuredClone(read);
+      stripped.messages = stripped.messages.filter((m) => m.id !== ASKED);
+      stripped.turnItems = stripped.turnItems.filter((item) => item.messageId !== ASKED);
+      if (!stripped.runs.some((r) => r.userMessageId === ASKED)) {
+        stripped.runs.push({ id: 'run-2', ordinal: 2, status: 'completed', userMessageId: ASKED, completedAt: '2026-11-05T04:01:00.000Z' });
+      }
+      return stripped;
+    };
+
+    t3.readWholeThread = async (threadId) => stripAnswerText(await readWhole(threadId));
+    assert.deepEqual(await night.press({ act: 'ask', id, value: 'decline' }), { status: 503, stood: undefined });
+    assert.deepEqual([told(), settledAs()], [[], []]);
+
+    let calls = 0;
+    t3.readWholeThread = async (threadId) => {
+      calls += 1;
+      const read = await readWhole(threadId);
+      return calls === 2 ? stripAnswerText(read) : read;
+    };
+    night.t3.messageTakers.set('th-1', (message) => {
+      thread.start(`run-${thread.runs.length + 1}`, formatAskAnswerNote(ASK, true));
+      thread.runs.at(-1).userMessageId = message.messageId;
+      thread.items.at(-1).messageId = message.messageId;
+      thread.end();
+    });
+    assert.deepEqual(await night.press({ act: 'ask', id, value: 'decline' }), { status: 503, stood: undefined });
+    assert.deepEqual(settledAs(), []);
+    assert.deepEqual(await night.press({ act: 'ask', id, value: 'decline' }), { status: 409, stood: 'accept' });
+    assert.deepEqual(settledAs(), ['accept']);
+  });
+
+  it('checks T3 before settling Ignore queued behind an unsure Allow', async () => {
+    asks(ASK);
+    await sleepWith();
+    const [{ id }] = cards();
+    night.t3.mishaps.push('reply lost');
+    const allow = night.press({ act: 'ask', id, value: 'accept' });
+    const queuedIgnore = night.press({ act: 'ask', id, value: 'ignore' });
+    assert.deepEqual(await allow, { status: 503, stood: undefined });
+    const queuedResult = await queuedIgnore;
+    assert.equal(settledAs().includes('ignore'), false);
+    if (queuedResult.status === 503) {
+      assert.deepEqual(settledAs(), []);
+      await isBackWithT3();
+      assert.deepEqual(await night.press({ act: 'ask', id, value: 'ignore' }), { status: 409, stood: 'accept' });
+    } else {
+      assert.deepEqual(queuedResult, { status: 409, stood: 'accept' });
+    }
+    assert.deepEqual(settledAs(), ['accept']);
+
+    const SECOND = { ask: 'Delete the scratch file', why: 'Not needed.' };
+    asks(SECOND);
+    await lookAgain();
+    const [secondCard] = cards();
+    night.t3.mishaps.push('message lost');
+    assert.deepEqual(await night.press({ act: 'ask', id: secondCard.id, shown: secondCard.shown, value: 'accept' }), { status: 503, stood: undefined });
+    await isBackWithT3();
+    assert.deepEqual(await night.press({ act: 'ask', id: secondCard.id, shown: secondCard.shown, value: 'ignore' }), { status: 200, stood: undefined });
+    assert.deepEqual(settledAs(), ['accept', 'ignore']);
   });
 });
 

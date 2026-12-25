@@ -50,7 +50,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         func snapshot() -> T3ThreadList { lock.withLock { list } }
         func runtimeMode(of threadID: String) -> String? { lock.withLock { list.runtimeMode(of: threadID) } }
         func workspaceRoot(of threadID: String) -> String? { lock.withLock { list.workspaceRoot(of: threadID) } }
-        func namesARun(missingFrom read: T3Wire.Projection, of threadID: String) -> Bool { lock.withLock { list.namesARun(missingFrom: read, of: threadID) } }
+        func currency(of read: T3Wire.Projection, for threadID: String) -> T3ThreadList.Currency { lock.withLock { list.currency(of: read, for: threadID) } }
         func effortOptionID(for provider: String) -> String? { lock.withLock { list.effortOptionID(for: provider) } }
     }
 
@@ -217,8 +217,16 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
     }
 
     func listsARun(missingFrom read: T3Wire.Projection, of threadID: String) async -> Bool {
-        if await hub.namesARun(missingFrom: read, of: threadID) { return true }
-        return catalog.namesARun(missingFrom: read, of: threadID)
+        var hubState = await hub.currency(of: read, for: threadID)
+        let catalogState = catalog.currency(of: read, for: threadID)
+        if hubState == .missingRun || catalogState == .missingRun { return true }
+        if hubState == .unloaded && catalogState == .unloaded && read.thread.latestRunId == nil {
+            await hub.waitForList()
+            hubState = await hub.currency(of: read, for: threadID)
+            if hubState == .missingRun { return true }
+        }
+        if hubState == .upToDate || catalogState == .upToDate { return false }
+        return read.thread.latestRunId == nil
     }
 
     public func followUp(threadID: String, _ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> {
