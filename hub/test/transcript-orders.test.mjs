@@ -5,17 +5,19 @@ import path from 'node:path';
 import { it, mock } from 'node:test';
 import { createHubServer } from '../src/server.mjs';
 import { sha256Hex } from '../src/state.mjs';
-import { T3Client } from '../src/t3.mjs';
-import { makeTempDir } from './helpers.mjs';
+import { parseTranscript, T3Client } from '../src/t3.mjs';
+import { latestRowsOf, makeTempDir } from './helpers.mjs';
 
 const THREAD = 'th-1';
 const PHONE = 'phone-token';
 const REREAD_MS = 5_000;
+const ROWS_IN_A_READ = 3;
+const LONGEST_WAIT_HERE_MS = 40_000;
 const BEGINNING = Date.UTC(2026, 0, 1);
 const REPOSITORY = 'github.com/example/alpha';
 
 const wordsOf = (number) => `words ${number} end`;
-const newestIn = (view) => Math.max(0, ...[...JSON.stringify(view?.rows || []).matchAll(/words (\d+) end/g)].map((match) => Number(match[1])));
+const numbersIn = (shown) => [...new Set([...JSON.stringify(shown).matchAll(/words (\d+) end/g)].map((match) => Number(match[1])))].sort((a, b) => a - b);
 
 function link(sendJson) {
   return Object.assign(new EventEmitter(), {
@@ -58,7 +60,24 @@ class StandInT3 {
 
   say(isQuiet = false) { this.add('assistant_message', {}, isQuiet); }
 
+  work() {
+    for (let row = 0; row < ROWS_IN_A_READ; row += 1) {
+      this.items.push({ id: `item-${this.said}-${this.items.length}`, type: 'command_execution', nativeItemRef: {}, runId: this.runs.at(-1).id, status: 'completed', startedAt: this.now(), updatedAt: this.now() });
+    }
+    this.tell();
+  }
+
+  ask() {
+    this.items.push({ id: 'question', type: 'user_input_request', requestId: 'question', runId: this.runs.at(-1).id, status: 'pending', startedAt: this.now(), updatedAt: this.now() });
+    this.tell();
+  }
+
+  get hasAsked() { return this.items.some((item) => item.type === 'user_input_request'); }
+
+  get latest() { return this.items.findLast((item) => !item.type.endsWith('_request')).type; }
+
   end(status) {
+    if (status === 'interrupted') this.items.push({ id: `stop-${this.runs.length}`, type: 'run_interrupt_request', runId: this.runs.at(-1).id, status: 'completed', startedAt: this.now(), updatedAt: this.now() });
     Object.assign(this.runs.at(-1), { status, completedAt: this.now() });
     this.tell();
   }
@@ -71,7 +90,7 @@ class StandInT3 {
   }
 
   projection() {
-    return { thread: { title: 'Alpha: Tidy', projectId: 'p', latestRunId: this.runs.at(-1).id }, runs: this.runs.map((run) => ({ ...run })), turnItems: [...this.items], plans: [] };
+    return { thread: { title: 'Alpha: Tidy', projectId: 'p', latestRunId: this.runs.at(-1).id }, runs: this.runs.map((run) => ({ ...run })), turnItems: [...this.items], runtimeRequests: this.isWorking && this.hasAsked ? [{ id: 'question', status: 'pending' }] : [], plans: [] };
   }
 
   tell() {
@@ -89,25 +108,33 @@ class StandInT3 {
   }
 
   hear({ _tag, id, tag }) {
+    if (_tag === 'Ping') setImmediate(() => this.socket.emit('message', JSON.stringify({ _tag: 'Pong' })));
     if (_tag !== 'Request') return;
     if (tag === 'orchestration.subscribeShell') {
       this.shellRequest = id;
       const projects = [{ id: 'p', title: 'Alpha', workspaceRoot: '/srv/alpha', repositoryIdentity: { canonicalKey: REPOSITORY } }];
       setImmediate(() => this.send(id, [{ kind: 'snapshot', snapshot: { projects, threads: [this.shell()] } }]));
     } else if (tag === 'orchestration.getThreadProjection') {
-      this.held.push({ id, said: this.said, shell: this.shellTheHubHas(), projection: this.projection() });
-      this.onRead();
+      this.hold({ id, isWhole: false, projection: latestRowsOf(this.projection(), ROWS_IN_A_READ) });
+    } else if (tag === 'orchestration.subscribeThread') {
+      this.hold({ id, isWhole: true, projection: this.projection() });
     }
   }
 
+  hold(read) {
+    this.held.push({ ...read, said: this.said, shell: this.shellTheHubHas(), asked: this.onRead(read.isWhole) });
+  }
+
   answer(index, isFine) {
-    const [{ id, projection }] = this.held.splice(index, 1);
+    const [{ id, isWhole, projection }] = this.held.splice(index, 1);
+    if (isWhole && isFine) return this.send(id, [{ kind: 'snapshot', projection }]);
     const exit = isFine ? { _tag: 'Success', value: projection } : { _tag: 'Failure', cause: [{ error: { message: 'No.' } }] };
     this.socket.emit('message', JSON.stringify({ _tag: 'Exit', requestId: id, exit }));
   }
 
   drop() {
     this.isUp = false;
+    for (const { asked } of this.held) asked.wasCutOff = true;
     this.held = [];
     this.shellRequest = null;
     this.socket.isOpen = false;
@@ -119,6 +146,8 @@ class Page {
   constructor(hub, key) {
     this.view = null;
     this.shows = 0;
+    this.words = [];
+    this.asks = new Set();
     this.request = Object.assign(new EventEmitter(), { method: 'GET', url: `/events?key=${encodeURIComponent(key)}&page=${encodeURIComponent(key)}`, headers: { authorization: `Bearer ${PHONE}` } });
     const page = this;
     hub.httpServer.emit('request', this.request, {
@@ -136,7 +165,8 @@ class Page {
     view.rows = view.rows.map((row) => (row.kind === 'same' ? before.find((old) => old.id === row.id) : row));
     this.view = view;
     const saysOnlyThatItsWorking = view.rows.some((row) => row.reply?.text === '');
-    this.shows = saysOnlyThatItsWorking ? null : newestIn(view);
+    this.words = numbersIn(view.rows);
+    this.shows = saysOnlyThatItsWorking ? null : Math.max(0, ...this.words);
   }
 
   close() { this.request.emit('close'); }
@@ -146,7 +176,10 @@ class World {
   constructor(dir) {
     for (const name of fs.readdirSync(dir)) if (name.endsWith('.json')) fs.rmSync(path.join(dir, name));
     this.t3 = new StandInT3();
-    this.t3.onRead = () => this.reads.push({ at: Date.now(), ran: this.ran(), isAsleep: this.isAsleep, slept: this.slept, isWanted: this.isOpen || !this.client.threads.get(THREAD).activeRunId });
+    this.t3.onRead = (isWhole) => {
+      this.reads.push({ isWhole, at: Date.now(), ran: this.ran(), isAsleep: this.isAsleep, slept: this.slept, isWanted: this.isOpen || !this.client.threads.get(THREAD).activeRunId });
+      return this.reads.at(-1);
+    };
     this.t3.shellTheHubHas = () => this.client.threads.get(THREAD);
     this.reads = [];
     this.slept = 0;
@@ -183,7 +216,11 @@ class World {
   }
 
   tellHub() {
-    const messages = this.t3.items.slice(0, this.macKnows).map((item) => ({ id: item.id, kind: item.type === 'user_message' ? 'ask' : 'reply', speaker: item.type === 'user_message' ? 'you' : 'kitten:/k/alpha', text: item.text, at: Date.parse(item.updatedAt) }));
+    const { runs, turnItems } = this.t3.projection();
+    const messages = parseTranscript({ runs, turnItems: turnItems.filter((item) => item.text && numbersIn(item.text)[0] <= this.macKnows) }).exchanges.flatMap(({ id, ask, askedAt, reply, repliedAt }) => [
+      { id: `${id}:ask`, exchangeID: id, kind: 'ask', speaker: 'you', text: ask, at: askedAt },
+      ...(reply ? [{ id: `${id}:reply`, exchangeID: id, kind: 'reply', speaker: 'kitten:/k/alpha', text: reply, at: repliedAt }] : []),
+    ]);
     const thread = { id: THREAD, title: 'Alpha: Tidy', machine: 'server', ownerId: '/k/alpha', hasYou: true, updatedAt: messages.at(-1).at };
     this.mac.emit('message', JSON.stringify({
       type: 'snapshot_sync',
@@ -210,15 +247,28 @@ class World {
         if (page.shows < this.oldest) return `The phone went back from words ${this.oldest} to ${page.shows}`;
         this.oldest = page.shows;
       }
+      const lost = this.asksLostFrom(this.list, (ask) => ask === 1) ?? this.asksLostFrom(this.open, () => true);
+      if (lost) return `The phone lost words ${lost}, which you had asked`;
     }
-    if (new Set(this.t3.held.map((read) => read.shell)).size < this.t3.held.length) return 'The hub has two reads of one thread under way for one change';
-    for (const [index, read] of this.reads.entries()) {
+    if (this.t3.held.some((read, index) => this.t3.held.slice(0, index).some((other) => other.shell === read.shell && other.isWhole === read.isWhole))) return 'The hub has two reads of one thread under way for one change';
+    for (const read of this.reads) {
       if (!read.isAsleep) return 'The hub read a thread your Mac was already showing';
       if (!read.isWanted) return 'The hub read a thread nobody has open while it works';
-      const before = this.reads[index - 2];
+    }
+    const answered = this.reads.filter((read) => !read.wasCutOff);
+    for (const [index, read] of answered.entries()) {
+      const before = answered[index - 2];
       if (before && before.slept === read.slept && before.ran === read.ran && read.at - before.at < REREAD_MS) return 'The hub reads one thread over and over';
     }
     return null;
+  }
+
+  asksLostFrom(page, isAlwaysThere) {
+    if (!page?.view) return null;
+    const asks = this.t3.items.filter((item) => item.type === 'user_message').map((item) => Number(item.text.split(' ')[1])).filter(isAlwaysThere);
+    const lost = [...page.asks].find((ask) => !page.words.includes(ask));
+    for (const ask of asks) if (page.words.includes(ask)) page.asks.add(ask);
+    return lost ?? null;
   }
 
   async letTimePass(ms = REREAD_MS) {
@@ -231,18 +281,21 @@ class World {
     this.t3.isUp = true;
     for (let wait = 0; wait < 12 && !(this.client.connected && this.client.threads.size); wait += 1) await this.letTimePass(1000);
     const wasOpened = this.open || this.wasOpened;
-    for (let round = 0; round < 3; round += 1) {
+    for (let round = 0; round < 4; round += 1) {
       while (this.t3.held.length) {
         this.t3.answer(0, true);
         await this.settle();
       }
       const problem = this.check();
       if (problem) return problem;
-      if (round < 2) await this.letTimePass();
+      for (let wait = 0; round < 3 && wait < LONGEST_WAIT_HERE_MS; wait += REREAD_MS) await this.letTimePass();
     }
     const reads = this.reads.length;
     if (this.open && this.open.shows !== this.t3.said) return `The open thread is stuck on words ${this.open.shows} of ${this.t3.said}`;
-    if (wasOpened && !this.t3.isWorking && this.list.shows !== this.t3.said) return `The list of threads is stuck on words ${this.list.shows} of ${this.t3.said}`;
+    const missing = this.open && numbersIn(parseTranscript(this.t3.projection()).exchanges).find((number) => !this.open.words.includes(number));
+    if (missing) return `The open thread has words ${this.t3.said}, but not words ${missing}`;
+    const hasWordsInARead = numbersIn(latestRowsOf(this.t3.projection(), ROWS_IN_A_READ)).length > 0;
+    if (wasOpened && hasWordsInARead && !this.t3.isWorking && this.list.shows !== this.t3.said) return `The list of threads is stuck on words ${this.list.shows} of ${this.t3.said}`;
     if (!this.t3.isWorking) {
       await this.letTimePass();
       if (this.reads.length > reads) return 'The hub goes on reading a thread nothing is happening in';
@@ -258,7 +311,7 @@ class World {
     const last = this.reads.at(-1);
     return JSON.stringify([
       this.t3.said, this.t3.runs.map((run) => run.status), this.t3.isUp, this.t3.held.map((each) => each.said), client.connected, shell && [shell.latestRunId, shell.status, Date.parse(shell.updatedAt) - Date.now()],
-      read && read.turnItems.length, read && client.startOfRead(read).order > this.toldAfterReads, last && [last.ran, last.slept === this.slept, since(last.at)],
+      this.t3.items.map((item) => item.type), read && [read.turnItems.map((item) => item.id), client.startOfRead(read).isWhole, client.startOfRead(read).order > this.toldAfterReads], last && [last.isWhole, last.ran, last.slept === this.slept, since(last.at)],
       this.isAsleep, this.macKnows, this.told, this.oldest, Boolean(this.open), this.wasOpened, this.list.shows, this.open?.shows,
     ]);
   }
@@ -272,9 +325,11 @@ class World {
 
 const STEPS = {
   'a run starts': { can: ({ t3 }) => !t3.isWorking && t3.runs.length < 3, run: ({ t3 }) => t3.start() },
-  'it says more': { can: ({ t3 }) => t3.isWorking && t3.items.at(-1).type === 'user_message', run: ({ t3 }) => t3.say() },
-  'it says more, and T3 mentions nothing new': { can: ({ t3 }) => t3.isWorking && t3.items.at(-1).type === 'user_message', run: ({ t3 }) => t3.say(true) },
-  'words come in after the run is over': { can: ({ t3 }) => !t3.isWorking && t3.items.at(-1).type === 'user_message', run: ({ t3 }) => t3.say() },
+  'it says more': { can: ({ t3 }) => t3.isWorking && t3.latest === 'user_message', run: ({ t3 }) => t3.say() },
+  'it says more, and T3 mentions nothing new': { can: ({ t3 }) => t3.isWorking && t3.latest === 'user_message', run: ({ t3 }) => t3.say(true) },
+  'words come in after the run is over': { can: ({ t3 }) => !t3.isWorking && t3.latest === 'user_message', run: ({ t3 }) => t3.say() },
+  'it asks you something': { can: ({ t3 }) => t3.isWorking && !t3.hasAsked, run: ({ t3 }) => t3.ask() },
+  'it works on without a word': { can: ({ t3 }) => t3.isWorking && t3.latest !== 'command_execution', run: ({ t3 }) => t3.work() },
   'the run ends': { can: ({ t3 }) => t3.isWorking, run: ({ t3 }) => t3.end('completed') },
   'you stop the run': { can: ({ t3 }) => t3.isWorking, run: ({ t3 }) => t3.end('interrupted') },
   'a read lands': { can: ({ t3 }) => t3.held.length > 0, run: ({ t3 }) => t3.answer(0, true) },
@@ -317,6 +372,7 @@ const STARTS = [
   [],
   ['you open the thread', 'a read lands'],
   ['you open the thread', 'a read lands', 'a run starts', 'a read lands', 'it says more'],
+  ['you open the thread', 'a read lands', 'a run starts', 'a read lands', 'it asks you something', 'it says more', 'five seconds pass', 'a read lands'],
   ['you open the thread', 'a read lands', 'a run starts', 'your Mac wakes'],
   ['you open the thread', 'a run starts', 'your Mac wakes', 'your Mac hears T3', 'your Mac tells the hub'],
   ['you open the thread', 'a run starts', 'the run ends'],

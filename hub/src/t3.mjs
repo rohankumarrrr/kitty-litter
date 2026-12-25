@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { writePrivateFileAtomic } from './config.mjs';
+import { SteadyLines } from './steady-lines.mjs';
 import { connectWebSocket } from './ws.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -282,6 +283,52 @@ export function parseRunsWork(items, runs, plans, exchangeForRun) {
   return out;
 }
 
+const SAID = new Set(['user_message', 'assistant_message', 'error']);
+
+export function isSaid(item) {
+  return SAID.has(item?.type);
+}
+
+function startOf(item) {
+  return parseTimestamp(item.startedAt || item.updatedAt);
+}
+
+function rowsOf(projection) {
+  return (Array.isArray(projection.turnItems) ? projection.turnItems : []).filter(Boolean);
+}
+
+// Outside the repo: T3 adds to its latest rows every stop request, and every question and approval still waiting, however old.
+const SENT_HOWEVER_OLD = new Set(['run_interrupt_request', 'user_input_request', 'approval_request']);
+
+export function startOfItsLatestRows(projection) {
+  return rowsOf(projection).reduce((oldest, item) => (SENT_HOWEVER_OLD.has(item.type) ? oldest : Math.min(oldest, startOf(item))), Infinity);
+}
+
+function reachesBackTo(kept, read) {
+  const start = startOfItsLatestRows(read);
+  return rowsOf(kept).some((item) => startOf(item) >= start);
+}
+
+function withoutWhatItDid({ id, type, runId, toolName, nativeItemRef, status, startedAt, completedAt, updatedAt }) {
+  return { id, type, runId, toolName, nativeItemRef, status, startedAt, completedAt, updatedAt };
+}
+
+function wordsAndSteps(read) {
+  const turnItems = rowsOf(read).filter((item) => !item.parentItemId).map((item) => (isSaid(item) ? item : withoutWhatItDid(item)));
+  return { thread: read.thread, runs: read.runs || [], plans: read.plans || [], turnItems };
+}
+
+function withOlderRows(kept, read) {
+  if (read.turnItems.length === 0) return read;
+  const start = startOfItsLatestRows(read);
+  const inBoth = new Set(read.turnItems.map((item) => item.id));
+  const older = rowsOf(kept)
+    .filter((item) => startOf(item) <= start && !inBoth.has(item.id))
+    .map((item) => (item.status === 'running' ? { ...item, status: 'completed' } : item));
+  const olderRuns = (kept.runs || []).filter((run) => older.some((item) => item.runId === run.id) && !read.runs.some(({ id }) => id === run.id));
+  return { ...read, runs: [...olderRuns, ...read.runs], turnItems: [...older, ...read.turnItems] };
+}
+
 export function parseTranscript(projection) {
   const runs = Array.isArray(projection?.runs) ? projection.runs : [];
   const items = Array.isArray(projection?.turnItems) ? projection.turnItems : [];
@@ -389,6 +436,13 @@ export function parseTranscript(projection) {
   });
 
   return { exchanges, runs: runsWork };
+}
+
+const transcripts = new WeakMap();
+
+export function transcriptOf(projection) {
+  if (!transcripts.has(projection)) transcripts.set(projection, parseTranscript(projection));
+  return transcripts.get(projection);
 }
 
 export function deriveAgentStatus(shell) {
@@ -737,6 +791,7 @@ export class T3Client extends EventEmitter {
     this.readsStarted = 0;
     this.startsOfReads = new WeakMap();
     this.readsUnderWay = new Map();
+    this.workingLines = new SteadyLines();
     this.pendingRequestDetails = new Map();
     this.scratchProjectId = null;
     this.usageLimits = null;
@@ -1140,7 +1195,7 @@ export class T3Client extends EventEmitter {
   async launchThread({ projectId, title = '', generateTitle = true, modelChoice, runtimeMode = 'full-access', text, attachments = [] }) {
     const threadId = crypto.randomUUID();
     const messageId = crypto.randomUUID();
-    const start = this.#startRead(threadId);
+    const start = this.#startRead(threadId, { isWhole: true });
     const result = await this.call('orchestration.launchThread', {
       commandId: crypto.randomUUID(),
       threadId,
@@ -1247,13 +1302,40 @@ export class T3Client extends EventEmitter {
     });
   }
 
-  #startRead(threadId) {
+  #startRead(threadId, { isWhole = false } = {}) {
     this.readsStarted += 1;
-    return { order: this.readsStarted, shell: this.threads.get(threadId) || null };
+    return { order: this.readsStarted, at: this.now(), shell: this.threads.get(threadId) || null, isWhole };
   }
 
   startOfRead(projection) {
-    return this.startsOfReads.get(projection) || { order: 0, shell: null };
+    return this.startsOfReads.get(projection) || { order: 0, at: this.now(), shell: null, isWhole: false };
+  }
+
+  // Outside the repo: T3's getThreadProjection answers with only a thread's latest 75 or so rows.
+  readWholeThread(threadId) {
+    const start = this.#startRead(threadId, { isWhole: true });
+    let subId;
+    let timer;
+    let drop;
+    return new Promise((resolve, reject) => {
+      drop = () => reject(new Error('T3 connection lost'));
+      this.on('connection', drop);
+      timer = setTimeout(() => reject(new Error('T3 took too long over a whole thread')), CALL_TIMEOUT_MS);
+      timer.unref?.();
+      subId = this.subscribe('orchestration.subscribeThread', { threadId, acceptBoundedSnapshot: false }, {
+        onChunk: (items) => {
+          const projection = items.find((item) => item?.kind === 'snapshot')?.projection;
+          if (!projection) return;
+          this.startsOfReads.set(projection, start);
+          resolve(projection);
+        },
+        onEnd: () => reject(new Error('T3 Code turned that down.')),
+      });
+    }).finally(() => {
+      clearTimeout(timer);
+      this.off('connection', drop);
+      this.unsubscribe(subId);
+    });
   }
 
   readThreadProjection(threadId) {
@@ -1272,15 +1354,25 @@ export class T3Client extends EventEmitter {
 
   keepThreadProjection(threadId, projection) {
     const kept = this.projections.get(threadId);
-    if (kept && this.startOfRead(kept).order > this.startOfRead(projection).order) return;
-    this.projections.set(threadId, projection);
-    this.emit('projection', { threadId, projection });
+    const start = this.startOfRead(projection);
+    if (kept && this.startOfRead(kept).order > start.order) return;
+    const read = wordsAndSteps(projection);
+    const joined = kept && !start.isWhole ? withOlderRows(kept, read) : read;
+    const isWhole = start.isWhole || Boolean(kept) && this.startOfRead(kept).isWhole && reachesBackTo(kept, projection);
+    this.startsOfReads.set(joined, { ...start, isWhole });
+    this.projections.set(threadId, joined);
+    this.emit('projection', { threadId, projection: joined });
   }
 
   async getThreadProjection(threadId) {
     const projection = await this.readThreadProjection(threadId);
     if (projection) this.keepThreadProjection(threadId, projection);
     return projection;
+  }
+
+  forgetThread(threadId) {
+    this.projections.delete(threadId);
+    this.workingLines.forget(threadId);
   }
 
   async searchThreads(query, limit = 50) {
@@ -1455,7 +1547,7 @@ export class T3Client extends EventEmitter {
 
       subId = this.subscribe(
         'orchestration.subscribeThread',
-        () => ({ threadId, afterSequence: null, acceptBoundedSnapshot: false }),
+        () => ({ threadId, acceptBoundedSnapshot: false }),
         {
           onChunk: (chunks) => {
             for (const entry of chunks) {

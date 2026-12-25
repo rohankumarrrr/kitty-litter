@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it, mock } from 'node:test';
-import { T3Client } from '../src/t3.mjs';
+import { SteadyLines } from '../src/steady-lines.mjs';
+import { parseTranscript, T3Client } from '../src/t3.mjs';
 import { Transcripts } from '../src/transcripts.mjs';
 import { startStandby, until } from './standby.mjs';
 
@@ -23,7 +24,15 @@ describe('Replies while the Mac sleeps', () => {
     await night.stop();
   });
 
-  const readsOf = (threadId) => night.t3.rpcLog.filter((call) => call.tag === 'orchestration.getThreadProjection' && call.payload.threadId === threadId).length;
+  const askedFor = (tag, threadId) => night.t3.rpcLog.filter((call) => call.tag === tag && call.payload.threadId === threadId);
+  const readsOf = (threadId) => askedFor('orchestration.getThreadProjection', threadId).length + askedFor('orchestration.subscribeThread', threadId).length;
+  const said = (id, kind, speaker, text, at) => ({ id, exchangeID: id, kind, speaker, text, at });
+  const whatTheMacHas = (messages, changes = {}) => night.snapshot({
+    threads: {
+      'th-1': { id: 'th-1', title: 'Alpha: Tidy up', machine: 'server', ownerId: '/kittens/alpha', home: 'c:/kittens/alpha', hasYou: true, updatedAt: Date.now(), messages },
+    },
+    ...changes,
+  });
   const fallAsleep = async (last) => night.sleep(await night.wake(), last);
 
   it('shows each new reply in a thread that stays open on the phone', async () => {
@@ -63,15 +72,10 @@ describe('Replies while the Mac sleeps', () => {
     thread.say('The drawers are tidy.');
     thread.end();
     await until('the hub hears the run end', () => night.hub.t3.threads.get('th-1').latestRunId === 'run-2');
-    const said = (id, kind, speaker, text) => ({ id, exchangeID: id, kind, speaker, text, at: Date.now() });
-    await night.sleep(mac, night.snapshot({
-      threads: {
-        'th-1': {
-          id: 'th-1', title: 'Alpha: Tidy up', machine: 'server', ownerId: '/kittens/alpha', home: 'c:/kittens/alpha', hasYou: true, updatedAt: Date.now(),
-          messages: [said('a', 'ask', 'you', 'And the drawers'), said('b', 'reply', 'kitten:/kittens/alpha', 'The drawers are tidy.')],
-        },
-      },
-    }));
+    await night.sleep(mac, whatTheMacHas([
+      said('a', 'ask', 'you', 'And the drawers', Date.now()),
+      said('b', 'reply', 'kitten:/kittens/alpha', 'The drawers are tidy.', Date.now()),
+    ]));
 
     const threads = night.look('threads');
     await threads.until('the list of threads', () => threads.rows.length > 0);
@@ -100,6 +104,229 @@ describe('Replies while the Mac sleeps', () => {
     started.say('Swept.');
     started.end();
     await phone.until('its reply', () => phone.shows('Swept.'));
+  });
+
+  it('keeps every word of a long thread while it works, open or in the list of threads', async () => {
+    await fallAsleep(whatTheMacHas([said('u-run-1:ask', 'ask', 'you', 'Tidy up', 1), said('u-run-1:reply', 'reply', 'kitten:/kittens/alpha', 'The first reply.', 2)]));
+    const phone = night.look(THREAD);
+    await phone.until('the reply from before', () => phone.shows('The first reply.'));
+    const threads = night.look('threads');
+
+    thread.start('run-2', 'And the drawers');
+    for (const drawer of ['first', 'second', 'third']) {
+      thread.work(80);
+      thread.say(`The ${drawer} drawer is tidy.`);
+      await phone.until(`the words after the ${drawer} 80 commands`, () => phone.shows(`The ${drawer} drawer is tidy.`));
+      await threads.until('them in the list, too', () => threads.shows(`The ${drawer} drawer is tidy.`));
+    }
+    thread.end();
+    await phone.until('all it did', () => phone.shows('240 commands'));
+    assert.deepEqual(phone.lost('Tidy up', 'The first reply.', 'And the drawers'), []);
+    assert.deepEqual(threads.lost('Tidy up'), []);
+  });
+
+  for (const [what, happens] of [
+    ['a question waits', () => thread.needs('question-1', 'user_input')],
+    ['an approval waits', () => thread.needs('approval-1')],
+    ['the run before it was stopped', () => { thread.end('interrupted'); thread.start('run-3', 'Then the shelves'); }],
+  ]) {
+    it(`keeps every word of a long thread while ${what}`, async () => {
+      const words = ['Tidy up', 'The first reply.', 'And the drawers', 'Skip the top one', 'Skipped it.', 'And the next one'];
+      await fallAsleep();
+      const phone = night.look(THREAD);
+      await phone.until('the reply from before', () => phone.shows('The first reply.'));
+      thread.start('run-2', 'And the drawers');
+      await phone.until('what you asked', () => phone.shows('And the drawers'));
+
+      happens();
+      thread.hear('Skip the top one');
+      thread.say('Skipped it.');
+      thread.hear('And the next one');
+      await phone.until('what it says next', () => words.every((said) => phone.shows(said)));
+      thread.work(80);
+      thread.say('Still tidying.');
+      await phone.until('what it says after 80 commands', () => phone.shows('Still tidying.'));
+      assert.deepEqual(phone.lost(...words), []);
+      phone.close();
+
+      const again = night.look(THREAD);
+      await again.until('the thread', () => again.shows('Still tidying.'));
+      assert.deepEqual(again.lost(...words), []);
+      thread.say('All tidy.');
+      thread.end();
+      await again.until('the reply its run ended on', () => again.shows('All tidy.'));
+      assert.deepEqual(again.lost(...words), []);
+    });
+  }
+
+  it('keeps every word when a read has room only for the question it asked', async () => {
+    await fallAsleep();
+    const phone = night.look(THREAD);
+    await phone.until('the reply from before', () => phone.shows('The first reply.'));
+    thread.start('run-2', 'And the drawers');
+    thread.say('Which drawer first?');
+    await phone.until('what it says', () => phone.shows('Which drawer first?'));
+    night.t3.setRowsInARead(1);
+    const reads = askedFor('orchestration.getThreadProjection', 'th-1').length;
+    thread.needs('question-1', 'user_input');
+    await until('a short read', () => askedFor('orchestration.getThreadProjection', 'th-1').length > reads);
+    thread.say('I started with the top one.');
+    await phone.until('what it says next', () => phone.shows('I started with the top one.'));
+    assert.deepEqual(phone.lost('Tidy up', 'The first reply.', 'And the drawers'), []);
+  });
+
+  it('shows what came and went while nobody had the thread open', async () => {
+    await fallAsleep();
+    const phone = night.look(THREAD);
+    await phone.until('the reply from before', () => phone.shows('The first reply.'));
+    phone.close();
+    for (const [run, asked, reply] of [['run-2', 'And the drawers', 'The drawers are tidy.'], ['run-3', 'And the shelves', 'The shelves are tidy.']]) {
+      thread.start(run, asked);
+      thread.say(reply);
+      thread.work(80);
+      thread.end();
+    }
+    const threads = night.look('threads');
+    await threads.until('the thread', () => threads.shows('Tidy up'));
+
+    const again = night.look(THREAD);
+    await again.until('every word', () => ['Tidy up', 'The first reply.', 'And the drawers', 'The drawers are tidy.', 'And the shelves', 'The shelves are tidy.'].every(again.shows));
+    for (const { payload } of askedFor('orchestration.subscribeThread', 'th-1')) assert.deepEqual(payload, { threadId: 'th-1', acceptBoundedSnapshot: false });
+    assert.deepEqual([...night.hub.t3.subscriptions.values()].filter(({ method }) => method === 'orchestration.subscribeThread'), [], 'it goes on listening to a thread it has read');
+  });
+
+  it('shows once a message that both your Mac and T3 have', async () => {
+    await fallAsleep(whatTheMacHas([said('u-run-1:ask', 'ask', 'you', 'Tidy up', Date.parse(thread.items[0].startedAt))]));
+    const phone = night.look(THREAD);
+    await phone.until('the reply', () => phone.shows('The first reply.'));
+    assert.equal(phone.rows.filter((row) => JSON.stringify(row).includes('Tidy up')).length, 1);
+  });
+
+  it('puts what your Mac had above the latest words of a thread too long to read whole', async () => {
+    night.t3.tooLongToReadWhole.add('th-1');
+    await fallAsleep(whatTheMacHas([said('u-run-1:ask', 'ask', 'you', 'Tidy up', 1), said('u-run-1:reply', 'reply', 'kitten:/kittens/alpha', 'The first reply.', 2)]));
+    thread.start('run-2', 'And the drawers');
+    thread.work(80);
+    thread.say('Halfway through the drawers.');
+    const phone = night.look(THREAD);
+    await phone.until('its latest words', () => phone.shows('Halfway through the drawers.'));
+    for (const words of ['Tidy up', 'The first reply.']) assert.ok(phone.shows(words), `lost: ${words}`);
+    thread.say('The drawers are tidy.');
+    thread.end();
+    await phone.until('the reply its run ended on', () => phone.shows('The drawers are tidy.'));
+  });
+
+  describe('what your Mac last had of a run in a thread too long to read whole', () => {
+    const unfinished = (text, at) => ({ ...said('u-run-2:reply', 'reply', 'kitten:/kittens/alpha', text, at), isStillGoing: true, working: 'Running a command, 2 minutes' });
+    const isGoing = (place) => place.rows.some((row) => row.faded || row.working);
+    let phone;
+
+    beforeEach(() => {
+      night.t3.tooLongToReadWhole.add('th-1');
+      thread.start('run-2', 'And the drawers');
+      thread.work(80);
+    });
+
+    const lookAfter = async (text, at = 4) => {
+      await fallAsleep(whatTheMacHas([said('u-run-1:ask', 'ask', 'you', 'Tidy up', 1), said('u-run-1:reply', 'reply', 'kitten:/kittens/alpha', 'The first reply.', 2), said('u-run-2:ask', 'ask', 'you', 'And the drawers', 3), unfinished(text, at)]));
+      phone = night.look(THREAD);
+      await until('the hub reads it', () => night.hub.t3.projections.has('th-1'));
+      await phone.until('what you asked', () => phone.shows('And the drawers'));
+    };
+
+    it('makes way for the reply it ended on', async () => {
+      await lookAfter('Halfway through the drawers.');
+      thread.say('The drawers are tidy.');
+      thread.end();
+      await phone.until('the reply its run ended on', () => phone.shows('The drawers are tidy.'));
+      assert.ok(!phone.shows('Halfway through the drawers.'), 'the unfinished reply stays above the finished one');
+      assert.ok(!isGoing(phone));
+    });
+
+    it('stays while the hub has nothing newer, without the step it was on', async () => {
+      await lookAfter('Halfway through the drawers.', Date.now());
+      await phone.until('the words from before, and not the old step', () => phone.shows('Halfway through the drawers.') && !phone.shows('2 minutes'));
+      assert.ok(isGoing(phone));
+      thread.end();
+      await phone.until('the run over', () => !isGoing(phone));
+      assert.ok(phone.shows('Halfway through the drawers.'));
+    });
+
+    it('goes with its run when it never said a word', async () => {
+      await lookAfter(null);
+      assert.ok(isGoing(phone));
+      thread.end();
+      await phone.until('the run over', () => !isGoing(phone));
+      assert.equal(phone.rows.filter(({ kind }) => kind === 'message').length, 3);
+    });
+  });
+
+  it('says what a working thread is on for ten seconds at least, and only while it knows', async () => {
+    await night.stop();
+    let later = 0;
+    night = await startStandby({ rereadMs: 20, now: () => Date.now() + later });
+    thread = night.thread('th-1', 'Alpha: Tidy up');
+    thread.clock = Date.now();
+    thread.start('run-1', 'Tidy up');
+    thread.work(1);
+    await night.startHub();
+    await fallAsleep();
+    const phone = night.look(THREAD);
+    await phone.until('its step', () => phone.shows('Running a command'));
+
+    thread.work(1, 'file_change');
+    await until('the hub reads its next step', () => night.hub.t3.projections.get('th-1').turnItems.some((item) => item.type === 'file_change'));
+    assert.ok(phone.shows('Running a command'));
+    assert.equal(phone.shows('Editing a file'), false);
+    later = 10_000;
+    await phone.until('its next step', () => phone.shows('Editing a file'));
+
+    night.t3.projections.delete('th-1');
+    later = 71_000;
+    night.thread('th-2', 'Alpha: Something else').start('other-1', 'Go on');
+    await phone.until('that it works, and no old step', () => phone.shows('Working on it') && !phone.shows('Editing a file'));
+  });
+
+  describe('when a run ended on a request', () => {
+    const ASK = '```shades-request\n{"ask": "Throw out the odd socks", "why": "They match nothing."}\n```';
+
+    const readOnceThenAskedByDay = async (last) => {
+      await fallAsleep();
+      const phone = night.look(THREAD);
+      await phone.until('the reply from before', () => phone.shows('The first reply.'));
+      phone.close();
+      const mac = await night.wake();
+      thread.start('run-2', 'And the socks');
+      thread.say(ASK);
+      thread.end();
+      await until('the hub hears the run end', () => night.hub.t3.threads.get('th-1').latestRunId === 'run-2');
+      const before = readsOf('th-1');
+      await night.sleep(mac, whatTheMacHas([said('u-run-1:ask', 'ask', 'you', 'Tidy up', 1)], last));
+      await until('the hub reads it again', () => readsOf('th-1') > before && night.hub.t3.projections.get('th-1')?.runs.some((run) => run.id === 'run-2'));
+      const activity = night.look('activity');
+      await activity.until('Activity', () => true);
+      return activity;
+    };
+    const listed = (changes = {}) => ({ 'th-1': { id: 'th-1', title: 'Alpha: Tidy up', machine: 'server', isWorking: false, lastRunID: 'run-2', ...changes } });
+
+    it('leaves out one you dealt with on your Mac', async () => {
+      const activity = await readOnceThenAskedByDay({ listed: listed() });
+      assert.equal(activity.shows('Throw out the odd socks'), false);
+    });
+
+    it('shows one that still waits on your Mac once', async () => {
+      const ask = { ask: 'Throw out the odd socks', why: 'They match nothing.' };
+      const report = { id: 'mac-card', threadID: 'th-1', threadTitle: 'Alpha: Tidy up', kittenID: '/kittens/alpha', kind: 'decision', text: ask.ask, ask, at: Date.now(), machine: 'server' };
+      const activity = await readOnceThenAskedByDay({ listed: listed(), waiting: { approvals: [], questions: [], reports: [report], ideas: [] } });
+      assert.equal(activity.rows.filter((row) => JSON.stringify(row).includes('Throw out the odd socks')).length, 1);
+    });
+
+    for (const [when, changes] of [['your Mac had only heard of the run before', { lastRunID: 'run-1' }], ['the run was still going when your Mac slept', { isWorking: true }]]) {
+      it(`shows one your Mac never saw, when ${when}`, async () => {
+        const activity = await readOnceThenAskedByDay({ listed: listed(changes) });
+        await activity.until('the card', () => activity.shows('Throw out the odd socks'));
+      });
+    }
   });
 
   it('reads a thread nothing is happening in only once', async () => {
@@ -133,15 +360,45 @@ describe('Replies while the Mac sleeps', () => {
     assert.equal(readsOf('th-1'), 1);
   });
 
+  it('goes through a read once, however many pages show it and however often they are drawn', async () => {
+    await fallAsleep();
+    const pages = [night.look(THREAD), night.look(THREAD)];
+    for (const page of pages) await page.until('the reply from before', () => page.shows('The first reply.'));
+    const read = night.hub.t3.projections.get('th-1');
+    let times = 0;
+    const reply = read.turnItems.find((item) => item.type === 'assistant_message');
+    Object.defineProperty(reply, 'text', { get: () => { times += 1; return 'The first reply.'; } });
+
+    pages.push(night.look(THREAD), night.look('threads'));
+    const other = night.thread('th-2', 'Alpha: Something else');
+    other.start('other-1', 'Go on');
+    for (const page of pages) await page.until('the thread', () => page.shows('Tidy up'));
+    await pages[3].until('the other thread', () => pages[3].shows('Something else'));
+    assert.equal(night.hub.t3.projections.get('th-1'), read);
+    assert.equal(times, 0);
+  });
+
+  it('looks for the files a reply names in the folder its project is in now', async () => {
+    thread.start('run-2', 'Where is the plan?');
+    thread.say('It is in [the plan](/srv/kittens/moved/outputs/plan.md).');
+    thread.end();
+    await fallAsleep();
+    const phone = night.look(THREAD);
+    const hasTheFile = () => phone.rows.some((row) => row.workspaceFiles?.some(({ path }) => path === 'outputs/plan.md'));
+    await phone.until('the reply', () => phone.shows('the plan'));
+    assert.ok(!hasTheFile());
+    const project = { ...night.t3.projects.get('proj-alpha'), workspaceRoot: '/srv/kittens/moved' };
+    night.t3.projects.set('proj-alpha', project);
+    night.t3.broadcastShell({ kind: 'project.updated', project });
+    await phone.until('the file', hasTheFile);
+  });
+
   it('shows a thread as it is now, not as your Mac last had it, once its last run is taken back', async () => {
-    const words = [['a', 'ask', 'you', 'Tidy up'], ['b', 'reply', 'kitten:/kittens/alpha', 'The first reply.'], ['c', 'ask', 'you', 'Taken back']];
-    await fallAsleep(night.snapshot({
-      threads: {
-        'th-1': {
-          id: 'th-1', title: 'Alpha: Tidy up', machine: 'server', ownerId: '/kittens/alpha', hasYou: true, updatedAt: Date.now(), messages: words.map(([id, kind, speaker, text]) => ({ id, kind, speaker, text, at: Date.now() })),
-        },
-      },
-    }));
+    await fallAsleep(whatTheMacHas([
+      said('a', 'ask', 'you', 'Tidy up', Date.now()),
+      said('b', 'reply', 'kitten:/kittens/alpha', 'The first reply.', Date.now()),
+      said('c', 'ask', 'you', 'Taken back', Date.now()),
+    ]));
     const phone = night.look(THREAD);
     await phone.until('the thread without it', () => phone.shows('The first reply.') && !phone.shows('Taken back'));
     thread.tell({});
@@ -151,23 +408,45 @@ describe('Replies while the Mac sleeps', () => {
     assert.ok(!phone.shows('Taken back'));
     assert.ok(readsOf('th-1') <= 2, `read ${readsOf('th-1')} times`);
   });
+
+  it('shows nothing of a thread once every run in it is taken back', async () => {
+    await fallAsleep(whatTheMacHas([said('a', 'ask', 'you', 'Tidy up', 1), said('b', 'reply', 'kitten:/kittens/alpha', 'The first reply.', 2)]));
+    const phone = night.look(THREAD);
+    await phone.until('the thread', () => phone.shows('The first reply.') && night.hub.t3.projections.has('th-1'));
+    night.t3.tooLongToReadWhole.add('th-1');
+    thread.runs = [];
+    thread.items = [];
+    thread.tell({ latestRunId: null });
+    await phone.until('nothing', () => !phone.rows.some((row) => row.kind === 'message'));
+  });
 });
 
 describe('When the hub reads a thread', () => {
-  const shell = (id, changes = {}) => ({ id, status: 'running', latestRunId: 'run-1', activeRunId: 'run-1', updatedAt: '2026-01-01T00:00:00.000Z', ...changes });
+  const START = Date.UTC(2026, 0, 1);
+  const at = (seconds) => new Date(START + seconds * 1000).toISOString();
+  const shell = (id, changes = {}) => ({ id, status: 'running', latestRunId: 'run-1', activeRunId: 'run-1', updatedAt: at(0), ...changes });
+  const over = (status = 'completed') => ({ status, activeRunId: null });
+  const words = (id, seconds, changes = {}) => ({ id, type: 'assistant_message', runId: 'run-1', text: id, startedAt: at(seconds), updatedAt: at(seconds), ...changes });
+  const settle = () => new Promise((resolve) => { setImmediate(resolve); });
   let t3;
   let asked;
   let open;
+  let state;
   let transcripts;
 
   beforeEach(() => {
-    mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    mock.timers.enable({ apis: ['setTimeout', 'Date'], now: START });
     asked = [];
-    open = ['open'];
+    open = [];
+    state = { snapshot: {} };
     t3 = new T3Client({ origin: 'http://127.0.0.1:1', stateDir: '/nowhere' });
     t3.connected = true;
-    t3.call = (_, { threadId }) => new Promise((resolve, reject) => { asked.push({ threadId, resolve, reject }); });
-    transcripts = new Transcripts({ t3, state: { snapshot: {} }, isAsleep: () => true, openThreads: () => new Set(open), rereadMs: 5000 });
+    t3.call = (_, { threadId }) => new Promise((resolve, reject) => { asked.push({ threadId, isWhole: false, resolve, reject: () => reject(new Error('No.')) }); });
+    t3.subscribe = (_, { threadId }, { onChunk, onEnd }) => {
+      asked.push({ threadId, isWhole: true, resolve: (projection) => onChunk([{ kind: 'snapshot', projection }]), reject: onEnd });
+      return `whole-${asked.length}`;
+    };
+    transcripts = new Transcripts({ t3, state, isAsleep: () => true, openThreads: () => new Set(open) });
   });
 
   afterEach(() => {
@@ -176,23 +455,50 @@ describe('When the hub reads a thread', () => {
   });
 
   const threads = () => asked.map((each) => each.threadId);
-  const answered = async (index) => {
-    asked[index].resolve({ runs: [], turnItems: [] });
-    await new Promise((resolve) => { setImmediate(resolve); });
+  const answered = async (index, turnItems = []) => {
+    asked[index].resolve({ runs: [], turnItems });
+    await settle();
+  };
+  const refused = async (index) => {
+    asked[index].reject();
+    await settle();
+  };
+  const pass = async (ms) => {
+    mock.timers.tick(ms);
+    await settle();
+  };
+  const alreadyRead = async (id, changes) => {
+    t3.threads.set(id, shell(id, changes));
+    const read = t3.getThreadProjection(id);
+    asked.pop().resolve({ runs: [], turnItems: [words(`${id} before`, 0)] });
+    await read;
   };
 
   it('never asks again while it waits for an answer', async () => {
     open = ['slow'];
     t3.threads.set('slow', shell('slow'));
     transcripts.look();
-    for (let second = 0; second < 30; second += 1) {
-      t3.threads.set('slow', shell('slow', { updatedAt: `2026-01-01T00:00:${10 + second}.000Z` }));
+    for (let second = 0; second < 20; second += 1) {
+      t3.threads.set('slow', shell('slow', { updatedAt: at(10 + second) }));
       transcripts.look();
-      mock.timers.tick(1000);
+      await pass(1000);
     }
     assert.deepEqual(threads(), ['slow']);
     await answered(0);
+    await pass(5000);
     assert.deepEqual(threads(), ['slow', 'slow']);
+  });
+
+  it('waits five seconds after one read of a thread before the next', async () => {
+    open = ['open'];
+    t3.threads.set('open', shell('open'));
+    transcripts.look();
+    await pass(2000);
+    await answered(0);
+    await pass(4999);
+    assert.equal(asked.length, 1);
+    await pass(1);
+    assert.equal(asked.length, 2);
   });
 
   it('looks again for whichever thread is due first', async () => {
@@ -201,35 +507,224 @@ describe('When the hub reads a thread', () => {
       open = [id, ...open];
       transcripts.look();
       await answered(index);
-      mock.timers.tick(1000);
+      await pass(1000);
     }
     open = ['third', 'second'];
-    mock.timers.tick(2000);
+    await pass(2000);
     assert.deepEqual(threads(), ['first', 'second', 'third']);
-    mock.timers.tick(1000);
+    await pass(1000);
     assert.deepEqual(threads(), ['first', 'second', 'third', 'second']);
   });
 
   it('stops for good when the hub does', async () => {
+    open = ['open'];
     t3.threads.set('open', shell('open'));
     transcripts.look();
     await answered(0);
     transcripts.stop();
-    mock.timers.tick(60_000);
+    await pass(60_000);
     transcripts.look();
     assert.deepEqual(threads(), ['open']);
+  });
+
+  it('reads a thread whole once when you open it, and its latest rows after that', async () => {
+    await alreadyRead('open');
+    open = ['open'];
+    transcripts.look();
+    assert.deepEqual(asked.map((each) => each.isWhole), [true]);
+    await answered(0, [words('first', 0), words('second', 1)]);
+    await pass(5000);
+    await answered(1, [words('second', 1), words('third', 2)]);
+    await pass(5000);
+    assert.deepEqual(asked.map((each) => each.isWhole), [true, false, false]);
+    assert.deepEqual(t3.projections.get('open').turnItems.map((item) => item.id), ['first', 'second', 'third']);
+  });
+
+  it('still knows which message an older reply answered', async () => {
+    const asks = (id, seconds) => ({ id, type: 'user_message', messageId: `m-${id}`, runId: `run-${id}`, createdBy: 'user', text: id, startedAt: at(seconds) });
+    const runs = [{ id: 'run-first', userMessageId: 'm-first', startedAt: at(0) }, { id: 'run-queued', userMessageId: 'm-queued', startedAt: at(3) }];
+    open = ['open'];
+    t3.threads.set('open', shell('open'));
+    transcripts.look();
+    asked[0].resolve({ runs, turnItems: [asks('first', 0), asks('queued', 1), words('answers the first', 2, { runId: 'run-first' })] });
+    await settle();
+    await pass(5000);
+    asked[1].resolve({ runs: runs.slice(1), turnItems: [words('answers the queued one', 4, { runId: 'run-queued' })] });
+    await settle();
+    const answers = parseTranscript(t3.projections.get('open')).exchanges.map(({ ask, reply }) => [ask, reply]);
+    assert.deepEqual(answers, [['first', 'answers the first'], ['queued', 'answers the queued one']]);
+  });
+
+  it('keeps of an older step only its kind, and never says it still runs', async () => {
+    const step = (id, type, seconds) => ({ id, type, nativeItemRef: {}, runId: 'run-1', status: 'running', input: 'secret', output: 'secret', startedAt: at(seconds), updatedAt: at(seconds) });
+    const runs = [{ id: 'run-1', startedAt: at(0) }];
+    open = ['open'];
+    t3.threads.set('open', shell('open'));
+    transcripts.look();
+    asked[0].resolve({ runs, turnItems: [step('older', 'subagent', 0), step('newer', 'command_execution', 1)] });
+    await settle();
+    assert.equal(JSON.stringify(t3.projections.get('open')).includes('secret'), false);
+    assert.equal(parseTranscript(t3.projections.get('open')).runs[0].subtasks.inARow, 1);
+    await pass(5000);
+    asked[1].resolve({ runs, turnItems: [step('newer', 'command_execution', 1)] });
+    await settle();
+    const [run] = parseTranscript(t3.projections.get('open')).runs;
+    assert.equal(run.subtasks, null);
+    assert.deepEqual(run.taken, { subtask: 1, command: 1 });
+  });
+
+  it('reads it whole again when more came than one read holds', async () => {
+    open = ['open'];
+    t3.threads.set('open', shell('open'));
+    transcripts.look();
+    await answered(0, [words('first', 0)]);
+    await pass(5000);
+    await answered(1, [words('third', 2)]);
+    await pass(5000);
+    assert.deepEqual(asked.map((each) => each.isWhole), [true, false, true]);
+  });
+
+  it('reads the latest rows of a thread it could not read whole, and tries the whole of it again after twice as long each time', async () => {
+    open = ['open'];
+    t3.threads.set('open', shell('open', over()));
+    transcripts.look();
+    const seen = [];
+    for (let second = 0; second <= 1200; second += 1) {
+      for (let next = seen.length; next < asked.length; next = seen.length) {
+        seen.push([second, asked[next].isWhole]);
+        if (asked[next].isWhole) await refused(next);
+        else await answered(next, [words('latest', 0)]);
+      }
+      await pass(1000);
+    }
+    assert.deepEqual(seen, [[0, true], [5, false], ...[10, 30, 70, 150, 310, 610, 910].map((second) => [second, true])]);
+  });
+
+  it('waits twice as long after each read T3 refuses, up to five minutes, and reads four at once', async () => {
+    for (let count = 0; count < 50; count += 1) {
+      await alreadyRead(`refused-${count}`);
+      t3.threads.set(`refused-${count}`, shell(`refused-${count}`, over()));
+    }
+    let most = 0;
+    let refusedSoFar = 0;
+    const refuseAll = async () => {
+      while (refusedSoFar < asked.length) {
+        most = Math.max(most, asked.length - refusedSoFar);
+        await refused(refusedSoFar);
+        refusedSoFar += 1;
+      }
+    };
+    transcripts.look();
+    const readsBy = [];
+    for (let second = 0; second <= 3600; second += 1) {
+      await refuseAll();
+      if ([0, 60, 3600].includes(second)) readsBy.push(asked.length / 50);
+      mock.timers.tick(1000);
+    }
+    assert.equal(most, 4);
+    assert.deepEqual(readsBy, [1, 3, 16]);
+  });
+
+  it('waits five seconds again once T3 has answered', async () => {
+    open = ['open'];
+    t3.threads.set('open', shell('open'));
+    transcripts.look();
+    await answered(0, [words('first', 0)]);
+    await pass(5000);
+    await refused(1);
+    await pass(9999);
+    assert.equal(asked.length, 2);
+    await pass(1);
+    await answered(2, [words('first', 0)]);
+    await pass(4999);
+    assert.equal(asked.length, 3);
+    await pass(1);
+    assert.equal(asked.length, 4);
+  });
+
+  it('forgets a thread that leaves the list T3 gives', async () => {
+    await alreadyRead('gone');
+    await alreadyRead('launched');
+    t3.workingLines.hold('gone', 'run-1', 'Thinking', START);
+    open = ['gone'];
+    transcripts.look();
+    t3.threads.delete('gone');
+    t3.threads.delete('launched');
+    t3.notListedYet.add('launched');
+    await answered(0);
+    assert.deepEqual([...t3.projections.keys()], ['launched']);
+    assert.deepEqual([...transcripts.tries.keys()], []);
+    assert.equal(t3.workingLines.shown.size, 0);
+  });
+
+  for (const status of ['completed', 'failed', 'interrupted', 'cancelled', 'rolled_back']) {
+    it(`reads a thread you've closed once more when its run ends as ${status}`, async () => {
+      await alreadyRead('closed');
+      transcripts.look();
+      t3.threads.set('closed', shell('closed', { status, updatedAt: at(1) }));
+      transcripts.look();
+      assert.deepEqual(threads(), [], 'another run in it still works');
+      t3.threads.set('closed', shell('closed', { ...over(status), updatedAt: at(2) }));
+      transcripts.look();
+      assert.deepEqual(threads(), ['closed']);
+    });
+  }
+
+  it('reads a thread it started for you once its run ends, though you never opened it', async () => {
+    t3.call = async (_, { threadId }) => ({ threadId, projection: { runs: [], turnItems: [words('sent', 0)] } });
+    const { threadId } = await t3.launchThread({ projectId: 'p', modelChoice: 'claude-opus-5-6', text: 'Tidy up' });
+    t3.threads.set(threadId, shell(threadId, over()));
+    t3.call = async (_, asks) => { asked.push(asks); };
+    transcripts.look();
+    assert.deepEqual(threads(), [threadId]);
+  });
+
+  it('has the whole of a thread it started for you, so opening it reads only what is new', async () => {
+    const launch = async (_, { threadId }) => ({ threadId, projection: { runs: [], turnItems: [words('sent', 0)] } });
+    const { call } = t3;
+    t3.call = launch;
+    const { threadId } = await t3.launchThread({ projectId: 'p', modelChoice: 'claude-opus-5-6', text: 'Tidy up' });
+    t3.call = call;
+    t3.threads.set(threadId, shell(threadId));
+    open = [threadId];
+    transcripts.look();
+    assert.deepEqual(asked.map((each) => each.isWhole), [false]);
+  });
+
+  describe('chooses between its own copy and the one your Mac sent', () => {
+    const lastFromTheMac = 10;
+    for (const [what, item, isKept] of [
+      ['newer words', words('mine', 11), true],
+      ['older words', words('mine', 9), false],
+      ['a newer error', { id: 'mine', type: 'error', startedAt: at(11), updatedAt: at(11) }, true],
+      ["a subagent's newer words", words('mine', 11, { parentItemId: 'task' }), false],
+      ['a newer command', { id: 'mine', type: 'command_execution', startedAt: at(11), updatedAt: at(11) }, false],
+      ['a message of yours from before, changed since', { id: 'mine', type: 'user_message', startedAt: at(9), updatedAt: at(11) }, false],
+      ['a reply begun before and finished since', words('mine', 9, { updatedAt: at(11) }), true],
+    ]) {
+      it(`${isKept ? 'keeps its own with' : "takes your Mac's over"} ${what}`, async () => {
+        t3.threads.set('th', shell('th'));
+        const read = t3.getThreadProjection('th');
+        asked[0].resolve({ runs: [], turnItems: [item] });
+        await read;
+        transcripts.macSpoke();
+        state.snapshot = { threads: { th: { messages: [{ id: 'a', at: START }, { id: 'b', at: START + lastFromTheMac * 1000 }] } } };
+        transcripts.macSlept();
+        assert.equal(t3.projections.has('th'), isKept);
+      });
+    }
   });
 
   it('keeps the newer of two reads, whichever lands last', async () => {
     t3.threads.set('open', shell('open'));
     const older = t3.getThreadProjection('open');
-    t3.threads.set('open', shell('open', { status: 'completed', activeRunId: null }));
+    t3.threads.set('open', shell('open', over()));
     const newer = t3.getThreadProjection('open');
-    asked[1].resolve({ turnItems: ['what it ended on'] });
+    asked[1].resolve({ turnItems: [words('what it ended on', 1)] });
     await newer;
-    asked[0].resolve({ turnItems: ['halfway'] });
+    asked[0].resolve({ turnItems: [words('halfway', 0)] });
     await older;
-    assert.deepEqual(t3.projections.get('open').turnItems, ['what it ended on']);
+    assert.deepEqual(t3.projections.get('open').turnItems.map((item) => item.id), ['what it ended on']);
   });
 
   it('never takes a read from before a run ended for one from after it', () => {
@@ -237,8 +732,33 @@ describe('When the hub reads a thread', () => {
     t3.readThreadProjection('open');
     t3.readThreadProjection('open');
     assert.equal(asked.length, 1, 'one change, one read');
-    t3.threads.set('open', shell('open', { status: 'completed', activeRunId: null }));
+    t3.threads.set('open', shell('open', over()));
     t3.readThreadProjection('open');
     assert.equal(asked.length, 2);
+  });
+
+  it('gives up on a whole thread when T3 drops, and never picks it up again by itself', async () => {
+    const read = t3.readWholeThread('open');
+    t3.emit('connection', false);
+    await assert.rejects(read);
+    assert.equal(t3.listenerCount('connection'), 0);
+  });
+});
+
+describe('What a working thread is on', () => {
+  const lines = (...shown) => {
+    const steady = new SteadyLines();
+    return shown.map(([seconds, runId, line]) => steady.hold('th-1', runId, line, seconds * 1000));
+  };
+
+  it('changes at most once every ten seconds while a run goes', () => {
+    assert.deepEqual(
+      lines([0, 'run-1', 'Searching'], [5, 'run-1', 'Editing files'], [9.9, 'run-1', 'Thinking'], [10, 'run-1', 'Thinking'], [19, 'run-1', 'Searching'], [20, 'run-1', 'Searching']),
+      ['Searching', 'Searching', 'Searching', 'Thinking', 'Thinking', 'Searching'],
+    );
+  });
+
+  it("is never another run's", () => {
+    assert.deepEqual(lines([0, 'run-1', 'Searching'], [1, 'run-2', 'Thinking']), ['Searching', 'Thinking']);
   });
 });

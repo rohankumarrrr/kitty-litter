@@ -1,8 +1,9 @@
-import { parseTimestamp } from './t3.mjs';
+import { isSaid, parseTimestamp } from './t3.mjs';
 
 const REREAD_MS = 5_000;
+const LONGEST_WAIT_MS = 5 * 60_000;
+const MOST_AT_ONCE = 4;
 const OVER = new Set(['completed', 'failed', 'interrupted', 'cancelled', 'rolled_back']);
-const SAID = new Set(['user_message', 'assistant_message', 'error']);
 
 function isOver(shell) {
   return !shell.activeRunId && OVER.has(shell.status);
@@ -19,7 +20,7 @@ function newest(times) {
 function lastSaidIn(projection) {
   const items = Array.isArray(projection.turnItems) ? projection.turnItems : [];
   return newest(items
-    .filter((item) => item && !item.parentItemId && SAID.has(item.type))
+    .filter(isSaid)
     .map((item) => parseTimestamp(item.type === 'user_message' ? item.startedAt || item.updatedAt : item.updatedAt || item.startedAt)));
 }
 
@@ -32,6 +33,7 @@ export class Transcripts {
     this.now = now;
     this.rereadMs = rereadMs;
     this.tries = new Map();
+    this.underWay = 0;
     this.readsWhenTheMacSpoke = 0;
     this.timer = null;
     this.due = 0;
@@ -53,6 +55,7 @@ export class Transcripts {
 
   look() {
     if (this.isStopped || !this.t3.connected || !this.isAsleep()) return;
+    this.#forgetTheGone();
     const open = this.openThreads();
     for (const threadId of new Set([...open, ...this.t3.projections.keys(), ...this.tries.keys()])) {
       this.#keepFresh(threadId, open.has(threadId));
@@ -63,6 +66,14 @@ export class Transcripts {
     this.isStopped = true;
     clearTimeout(this.timer);
     this.timer = null;
+  }
+
+  #forgetTheGone() {
+    for (const threadId of new Set([...this.t3.projections.keys(), ...this.tries.keys()])) {
+      if (this.t3.threads.has(threadId) || this.t3.notListedYet.has(threadId)) continue;
+      this.t3.forgetThread(threadId);
+      this.tries.delete(threadId);
+    }
   }
 
   #keepTheNewer(threadId) {
@@ -76,10 +87,20 @@ export class Transcripts {
   #keepFresh(threadId, isOpen) {
     const shell = this.t3.threads.get(threadId);
     const last = this.tries.get(threadId);
-    if (!shell || last?.isUnderWay || !this.#mayHaveMore(threadId, shell, isOpen)) return;
-    const due = last && last.ran === runOf(shell) ? last.at + this.rereadMs : this.now();
+    if (!shell || last?.isUnderWay) return;
+    const needsWhole = isOpen && !this.#hasWhole(threadId);
+    const isWhole = needsWhole && !(last?.wholeDue > this.now());
+    if (needsWhole && !isWhole) this.#lookAgain(last.wholeDue);
+    if (!isWhole && !this.#mayHaveMore(threadId, shell, isOpen)) return;
+    const isSameAgain = last && last.ran === runOf(shell) && (last.isWhole || !isWhole);
+    const due = isSameAgain ? last.endedAt + last.waitMs : this.now();
     if (due > this.now()) this.#lookAgain(due);
-    else this.#read(threadId, shell);
+    else if (this.underWay < MOST_AT_ONCE) this.#read(threadId, shell, isWhole);
+  }
+
+  #hasWhole(threadId) {
+    const read = this.t3.projections.get(threadId);
+    return Boolean(read) && this.t3.startOfRead(read).isWhole;
   }
 
   #mayHaveMore(threadId, shell, isOpen) {
@@ -100,13 +121,30 @@ export class Transcripts {
     this.timer.unref?.();
   }
 
-  async #read(threadId, shell) {
-    const attempt = { ran: runOf(shell), at: this.now(), isUnderWay: true };
+  #longerThan(waitMs) {
+    return Math.min(waitMs * 2, LONGEST_WAIT_MS);
+  }
+
+  async #read(threadId, shell, isWhole) {
+    const { waitMs = this.rereadMs, wholeWaitMs = this.rereadMs, wholeDue = 0 } = this.tries.get(threadId) || {};
+    const attempt = { ran: runOf(shell), isWhole, isUnderWay: true, waitMs, wholeWaitMs, wholeDue };
     this.tries.set(threadId, attempt);
+    this.underWay += 1;
     try {
-      await this.t3.getThreadProjection(threadId);
+      const read = await (isWhole ? this.t3.readWholeThread(threadId) : this.t3.readThreadProjection(threadId));
+      if (read) this.t3.keepThreadProjection(threadId, read);
+      if (isWhole) attempt.wholeWaitMs = this.rereadMs;
+      attempt.waitMs = this.rereadMs;
     } catch {
+      if (isWhole) {
+        attempt.wholeWaitMs = this.#longerThan(wholeWaitMs);
+        attempt.wholeDue = this.now() + attempt.wholeWaitMs;
+      } else {
+        attempt.waitMs = this.#longerThan(waitMs);
+      }
     }
+    this.underWay -= 1;
+    attempt.endedAt = this.now();
     attempt.isUnderWay = false;
     this.look();
   }

@@ -14,6 +14,22 @@ export function makeSignedToken(sessionId) {
   return `${claims}.fakesig`;
 }
 
+const ROWS_IN_A_READ = 75;
+
+// Outside the repo: T3 adds to a short read each stop request, and each question and approval still waiting, however old.
+function comesHoweverOld(item, projection) {
+  if (item.type === 'run_interrupt_request') return true;
+  return ['user_input_request', 'approval_request'].includes(item.type) && (projection.runtimeRequests || []).some(({ id, status }) => id === item.requestId && status === 'pending');
+}
+
+export function latestRowsOf(projection, count = ROWS_IN_A_READ) {
+  const rows = projection.turnItems || [];
+  const older = rows.slice(0, -count).filter((item) => comesHoweverOld(item, projection));
+  const turnItems = [...rows.slice(-count), ...older];
+  const runs = (projection.runs || []).filter((run) => turnItems.some((item) => item.runId === run.id));
+  return { ...projection, runs, turnItems };
+}
+
 export function createFakeT3Server({ environmentId = 'env-server-1', serverVersion = '0.1.14' } = {}) {
   const validTokens = new Map();
   const revokedSessions = [];
@@ -34,6 +50,8 @@ export function createFakeT3Server({ environmentId = 'env-server-1', serverVersi
   let rejectSteerReason = null;
   let troubleWith = () => null;
   const held = new Map();
+  const tooLongToReadWhole = new Set();
+  let rowsInARead = ROWS_IN_A_READ;
 
   const unlessHeld = (tag, answer) => {
     if (held.has(tag)) held.get(tag).push(answer);
@@ -311,6 +329,9 @@ export function createFakeT3Server({ environmentId = 'env-server-1', serverVersi
       }
 
       if (tag === 'orchestration.subscribeThread') {
+        // Outside the repo: T3 takes a number for afterSequence or no key at all, and turns null down.
+        if ('afterSequence' in payload && !Number.isInteger(payload.afterSequence)) return replyFailure('Expected a number at afterSequence');
+        if (tooLongToReadWhole.has(payload.threadId)) return replyFailure('Too long');
         threadSubs.set(id, { ws, requestId: id, threadId: payload.threadId });
         const projection = projections.get(payload.threadId);
         if (projection) {
@@ -326,7 +347,7 @@ export function createFakeT3Server({ environmentId = 'env-server-1', serverVersi
       if (tag === 'orchestration.getThreadProjection') {
         const projection = projections.get(payload.threadId);
         if (!projection) return replyFailure('Thread not found');
-        replySuccess(projection);
+        replySuccess(latestRowsOf(projection, rowsInARead));
         return;
       }
 
@@ -428,6 +449,10 @@ export function createFakeT3Server({ environmentId = 'env-server-1', serverVersi
     uploadedBlobs,
     rpcLog,
     acks,
+    tooLongToReadWhole,
+    setRowsInARead(count) {
+      rowsInARead = count;
+    },
     revokedSessions,
     registerToken,
     broadcastShell,

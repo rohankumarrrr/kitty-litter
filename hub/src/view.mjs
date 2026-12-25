@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { extractRequestsFromReply, extractWorkspaceFiles } from './requests.mjs';
 import { kittenMayReceiveFilesOnServer, lockdownTakesFiles, slugOf, threadMayReceiveFiles } from './router.mjs';
-import { approvalSummary, deriveAgentStatus, parseAnswerForm, parseTranscript } from './t3.mjs';
+import { approvalSummary, deriveAgentStatus, parseAnswerForm, startOfItsLatestRows, transcriptOf } from './t3.mjs';
 
 export const REACTION_MARKS = [
   { label: '👍', value: 'thumbsUp' },
@@ -19,6 +19,7 @@ const COLOR_STALLED = '#f5a524';
 const CARRY_ON_WINDOW_MS = 24 * 60 * 60 * 1000;
 const NO_FILES_HERE = '… no files here';
 const NO_FILES_NOW = '… no files now';
+const OLDEST_STEP_MS = 60_000;
 
 export function escapePlacePart(text) {
   if (/^[A-Za-z0-9\-_]+$/.test(text)) return text;
@@ -245,6 +246,36 @@ function formatWorkingPhrase(run, nowMs) {
   return 'Thinking';
 }
 
+function workingLine(threadId, run, projection, { t3, nowMs }) {
+  if (!run || nowMs - t3.startOfRead(projection).at > OLDEST_STEP_MS) return formatWorkingPhrase(null, nowMs);
+  return t3.workingLines.hold(threadId, run.id, formatWorkingPhrase(run, nowMs), nowMs);
+}
+
+function whatTheMacHasFromBefore(projection, messages, macs, working) {
+  if (projection.turnItems.length === 0) return [];
+  const [next] = messages;
+  const start = next ? startOfItsLatestRows(projection) : Infinity;
+  const hasNewerWords = next?.kind === 'reply' && Boolean(next.text || next.failure);
+  const ids = new Set(messages.map(({ id }) => id));
+  return (macs || [])
+    .filter(({ id, at, isStillGoing }) => at <= start && !ids.has(id) && !(isStillGoing && hasNewerWords))
+    .map((message) => asItIsNow(message, working))
+    .filter(Boolean);
+}
+
+function asItIsNow(message, working) {
+  if (!message.isStillGoing) return message;
+  return message.text || working ? { ...message, isStillGoing: Boolean(working), working } : null;
+}
+
+const filesNamed = new WeakMap();
+
+function filesNamedIn(exchange, roots) {
+  const from = roots.join('\n');
+  if (filesNamed.get(exchange)?.from !== from) filesNamed.set(exchange, { from, files: extractWorkspaceFiles(exchange.reply, roots, true, null) });
+  return filesNamed.get(exchange).files;
+}
+
 function encodeT3Path(envId, threadId) {
   if (!envId || !threadId) return null;
   return `/${encodeURIComponent(envId)}/${encodeURIComponent(threadId)}`;
@@ -322,7 +353,7 @@ function reportsToYou(shell) {
 async function endsWithACard(shell, t3) {
   const projection = await t3.readThreadProjection(shell.id).catch(() => null);
   if (!projection) return false;
-  const reply = parseTranscript(projection).exchanges.at(-1)?.reply || '';
+  const reply = transcriptOf(projection).exchanges.at(-1)?.reply || '';
   const hasCard = extractRequestsFromReply(reply).some((request) => request.type !== 'idea');
   if (hasCard || t3.projections.has(shell.id)) t3.keepThreadProjection(shell.id, projection);
   return hasCard;
@@ -471,7 +502,7 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
 
     const projection = t3.projections.get(shell.id);
     if (projection) {
-      const parsed = parseTranscript(projection);
+      const parsed = transcriptOf(projection);
       const msgs = [];
       for (const ex of parsed.exchanges) {
         if (ex.ask || (ex.files && ex.files.length > 0)) {
@@ -491,7 +522,7 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
           const run = parsed.runs.find((r) => r.exchangeID === ex.id) || (isLastWorking ? parsed.runs.find((r) => !r.endedAt) : null);
           const ownRoots = [shell.worktreePath, project?.workspaceRoot].filter(Boolean);
           const threadRoots = ownRoots.length > 0 ? ownRoots : [owner?.folder, owner?.project].filter(Boolean);
-          const allRefs = ex.reply ? extractWorkspaceFiles(ex.reply, threadRoots, true, null) : [];
+          const allRefs = ex.reply ? filesNamedIn(ex, threadRoots) : [];
           msgs.push({
             id: `${ex.id}:reply`,
             exchangeID: ex.id,
@@ -501,7 +532,7 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
             failure: ex.failure,
             at: ex.repliedAt || updatedAt,
             isStillGoing: isLastWorking,
-            working: isLastWorking ? formatWorkingPhrase(run, nowMs) : null,
+            working: isLastWorking ? workingLine(shell.id, run, projection, { t3, nowMs }) : null,
             steps: formatRunSteps(run),
             earlierNotes: ex.earlierNotes || 0,
             files: [],
@@ -512,7 +543,9 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
       }
 
       const lastReplyMsg = [...msgs].reverse().find((m) => m.kind === 'reply' && m.text);
-      if (lastReplyMsg && !isWorking) {
+      const macs = snap.listed?.[shell.id];
+      const isFiledByTheMac = Boolean(macs) && !macs.isWorking && macs.lastRunID === shell.latestRunId;
+      if (lastReplyMsg && !isWorking && !isFiledByTheMac) {
         const requests = extractRequestsFromReply(lastReplyMsg.text);
         let reqIdx = 0;
         for (const req of requests) {
@@ -569,14 +602,16 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
         }
       }
 
+      const working = isWorking && msgs.length === 0 ? workingLine(shell.id, parsed.runs.find((run) => !run.endedAt), projection, { t3, nowMs }) : null;
+      const messages = [...whatTheMacHasFromBefore(projection, msgs, snap.threads?.[shell.id]?.messages, working), ...msgs];
       threads.set(shell.id, {
         id: shell.id,
         title: shell.title || 'New thread',
         home: owner ? `c:${owner.id}` : 'threads',
         ownerId: owner?.id || null,
         machine: 'server',
-        hasYou: msgs.some((m) => m.speaker === 'you'),
-        messages: msgs,
+        hasYou: messages.some((m) => m.speaker === 'you'),
+        messages,
         updatedAt,
         runs: parsed.runs,
       });

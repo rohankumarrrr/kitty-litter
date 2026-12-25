@@ -49,11 +49,12 @@ export class StandInThread {
   }
 
   save() {
-    const { id, title, projectId, latestRunId } = this.shell;
+    const { id, title, projectId, latestRunId, pendingRuntimeRequest } = this.shell;
     this.t3.projections.set(id, {
       thread: { title, projectId, createdBy: 'user', latestRunId },
       runs: this.runs.map((run) => ({ ...run })),
       turnItems: [...this.items],
+      runtimeRequests: pendingRuntimeRequest ? [{ id: pendingRuntimeRequest.id, status: 'pending' }] : [],
       plans: [],
     });
   }
@@ -71,6 +72,12 @@ export class StandInThread {
     this.tell({ status: 'running', latestRunId: runId, activeRunId: runId, pendingRuntimeRequest: null });
   }
 
+  hear(text) {
+    const id = `u-${this.items.length}`;
+    this.items.push({ id, type: 'user_message', runId: this.shell.latestRunId, messageId: `m-${id}`, createdBy: 'user', text, startedAt: this.tick() });
+    this.tell({});
+  }
+
   say(text) {
     const at = this.tick();
     const runId = this.shell.latestRunId;
@@ -78,11 +85,27 @@ export class StandInThread {
     this.tell({});
   }
 
+  work(steps, type = 'command_execution') {
+    const runId = this.shell.latestRunId;
+    for (let count = 0; count < steps; count += 1) {
+      const at = this.tick();
+      this.items.push({ id: `c-${runId}-${this.items.length}`, type, nativeItemRef: { driver: 'claudeAgent', nativeId: at }, runId, status: 'completed', input: 'made up', startedAt: at, updatedAt: at });
+    }
+    this.tell({});
+  }
+
+  asks(type, fields = {}) {
+    const at = this.tick();
+    this.items.push({ id: `r-${this.items.length}`, type, runId: this.shell.latestRunId, status: 'pending', startedAt: at, updatedAt: at, ...fields });
+  }
+
   needs(requestId, kind = 'command') {
+    if (requestId) this.asks(kind === 'user_input' ? 'user_input_request' : 'approval_request', { requestId });
     this.tell({ pendingRuntimeRequest: requestId && { id: requestId, kind, createdAt: this.tick(), blocking: true } });
   }
 
   end(status = 'completed') {
+    if (status === 'interrupted') this.asks('run_interrupt_request');
     const run = this.runs[this.runs.length - 1];
     run.status = status;
     run.completedAt = this.tick();
@@ -203,6 +226,10 @@ export async function startStandby(hubOptions = {}) {
       const place = {
         get rows() { return views[views.length - 1]?.rows || []; },
         shows: (words) => JSON.stringify(place.rows).includes(words),
+        lost: (...words) => words.filter((said) => {
+          const shown = views.map(({ rows }) => JSON.stringify(rows).includes(said));
+          return !shown.includes(true) || shown.lastIndexOf(false) > shown.indexOf(true);
+        }),
         until: (what, check) => until(what, () => views.length > 0 && check(place)),
         close: () => { open.delete(place); request.destroy(); },
       };
