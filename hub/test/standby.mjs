@@ -25,6 +25,7 @@ export class StandInThread {
     this.t3 = t3;
     this.runs = [];
     this.items = [];
+    this.stored = 0;
     this.clock = Date.now() - 3_600_000;
     this.shell = {
       id,
@@ -48,6 +49,11 @@ export class StandInThread {
     return new Date(this.clock).toISOString();
   }
 
+  store(item) {
+    this.items.push({ ordinal: this.stored, ...item });
+    this.stored += 1;
+  }
+
   save() {
     const { id, title, projectId, latestRunId, pendingRuntimeRequest } = this.shell;
     this.t3.projections.set(id, {
@@ -68,35 +74,35 @@ export class StandInThread {
   start(runId, asked) {
     const at = this.tick();
     this.runs.push({ id: runId, userMessageId: `m-${runId}`, status: 'running', ordinal: this.runs.length + 1, startedAt: at });
-    this.items.push({ id: `u-${runId}`, type: 'user_message', runId, messageId: `m-${runId}`, createdBy: 'user', text: asked, startedAt: at });
+    this.store({ id: `u-${runId}`, type: 'user_message', runId, messageId: `m-${runId}`, createdBy: 'user', text: asked, startedAt: at });
     this.tell({ status: 'running', latestRunId: runId, activeRunId: runId, pendingRuntimeRequest: null });
   }
 
   hear(text) {
     const id = `u-${this.items.length}`;
-    this.items.push({ id, type: 'user_message', runId: this.shell.latestRunId, messageId: `m-${id}`, createdBy: 'user', text, startedAt: this.tick() });
+    this.store({ id, type: 'user_message', runId: this.shell.latestRunId, messageId: `m-${id}`, createdBy: 'user', text, startedAt: this.tick() });
     this.tell({});
   }
 
-  say(text) {
+  say(text, { began = null } = {}) {
     const at = this.tick();
     const runId = this.shell.latestRunId;
-    this.items.push({ id: `a-${runId}-${this.items.length}`, type: 'assistant_message', runId, text, startedAt: at, updatedAt: at });
+    this.store({ id: `a-${runId}-${this.items.length}`, type: 'assistant_message', runId, text, startedAt: began || at, updatedAt: at });
     this.tell({});
   }
 
-  work(steps, type = 'command_execution') {
+  work(steps, type = 'command_execution', fields = {}) {
     const runId = this.shell.latestRunId;
     for (let count = 0; count < steps; count += 1) {
       const at = this.tick();
-      this.items.push({ id: `c-${runId}-${this.items.length}`, type, nativeItemRef: { driver: 'claudeAgent', nativeId: at }, runId, status: 'completed', input: 'made up', startedAt: at, updatedAt: at });
+      this.store({ id: `c-${runId}-${this.items.length}`, type, nativeItemRef: { driver: 'claudeAgent', nativeId: at }, runId, status: 'completed', input: 'made up', startedAt: at, updatedAt: at, ...fields });
     }
     this.tell({});
   }
 
   asks(type, fields = {}) {
     const at = this.tick();
-    this.items.push({ id: `r-${this.items.length}`, type, runId: this.shell.latestRunId, status: 'pending', startedAt: at, updatedAt: at, ...fields });
+    this.store({ id: `r-${this.items.length}`, type, runId: this.shell.latestRunId, status: 'pending', startedAt: at, updatedAt: at, ...fields });
   }
 
   needs(requestId, kind = 'command') {
@@ -110,6 +116,12 @@ export class StandInThread {
     run.status = status;
     run.completedAt = this.tick();
     this.tell({ status, activeRunId: null, pendingRuntimeRequest: null });
+  }
+
+  takeBack() {
+    const run = this.runs.findLast(({ status }) => status !== 'rolled_back');
+    run.status = 'rolled_back';
+    this.tell({ status: 'completed', latestRunId: this.runs.findLast(({ status }) => status !== 'rolled_back')?.id || null, activeRunId: null, pendingRuntimeRequest: null });
   }
 }
 
@@ -201,10 +213,10 @@ export async function startStandby(hubOptions = {}) {
       mac.ws.close();
     },
 
-    look(key) {
+    look(key, page = key) {
       const views = [];
       const request = http.request({
-        hostname: '127.0.0.1', port, path: `/events?key=${encodeURIComponent(key)}&page=${encodeURIComponent(key)}`, headers: { Authorization: `Bearer ${PHONE}` },
+        hostname: '127.0.0.1', port, path: `/events?key=${encodeURIComponent(key)}&page=${encodeURIComponent(page)}`, headers: { Authorization: `Bearer ${PHONE}` },
       }, (response) => {
         let text = '';
         response.setEncoding('utf8');
@@ -230,6 +242,7 @@ export async function startStandby(hubOptions = {}) {
           const shown = views.map(({ rows }) => JSON.stringify(rows).includes(said));
           return !shown.includes(true) || shown.lastIndexOf(false) > shown.indexOf(true);
         }),
+        everShown: (words) => views.some(({ rows }) => JSON.stringify(rows).includes(words)),
         until: (what, check) => until(what, () => views.length > 0 && check(place)),
         close: () => { open.delete(place); request.destroy(); },
       };

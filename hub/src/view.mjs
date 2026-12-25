@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { extractRequestsFromReply, extractWorkspaceFiles } from './requests.mjs';
 import { kittenMayReceiveFilesOnServer, lockdownTakesFiles, slugOf, threadMayReceiveFiles } from './router.mjs';
-import { approvalSummary, deriveAgentStatus, parseAnswerForm, startOfItsLatestRows, transcriptOf } from './t3.mjs';
+import { approvalSummary, deriveAgentStatus, firstOfItsLatestRows, lastSaidAt, parseAnswerForm, parseTimestamp, transcriptOf } from './t3.mjs';
 
 export const REACTION_MARKS = [
   { label: '👍', value: 'thumbsUp' },
@@ -251,14 +251,24 @@ function workingLine(threadId, run, projection, { t3, nowMs }) {
   return t3.workingLines.hold(threadId, run.id, formatWorkingPhrase(run, nowMs), nowMs);
 }
 
-function whatTheMacHasFromBefore(projection, messages, macs, working) {
-  if (projection.turnItems.length === 0) return [];
-  const [next] = messages;
-  const start = next ? startOfItsLatestRows(projection) : Infinity;
-  const hasNewerWords = next?.kind === 'reply' && Boolean(next.text || next.failure);
+function hasNewerWords(next, runs, macsLastRunID) {
+  if (next?.kind !== 'reply' || !(next.text || next.failure)) return false;
+  return !macsLastRunID || runs.some(({ id, exchangeID }) => id === macsLastRunID && exchangeID === next.exchangeID);
+}
+
+function whatTheMacHasFromBefore(projection, { messages, runs }, { macs, macsLastRunID }, working) {
   const ids = new Set(messages.map(({ id }) => id));
-  return (macs || [])
-    .filter(({ id, at, isStillGoing }) => at <= start && !ids.has(id) && !(isStillGoing && hasNewerWords))
+  const missing = (macs || []).filter(({ id }) => !ids.has(id));
+  if (projection.isEmpty || missing.length === 0) return [];
+  const first = messages.length > 0 ? firstOfItsLatestRows(projection) : null;
+  const began = first ? parseTimestamp(first.startedAt || first.updatedAt) : Infinity;
+  const stored = first?.type === 'assistant_message' ? lastSaidAt(first) : began;
+  const repliesInTheRead = new Set(projection.turnItems.filter(({ type }) => type === 'assistant_message').map(lastSaidAt));
+  const isReplaced = hasNewerWords(messages[0], runs, macsLastRunID);
+  const askedBefore = new Set(missing.filter(({ kind, at }) => kind === 'ask' && at <= stored).map(({ exchangeID }) => exchangeID));
+  return missing
+    .filter(({ kind, exchangeID, at }) => askedBefore.has(exchangeID) || (kind === 'reply' && at <= began))
+    .filter(({ kind, at, isStillGoing }) => kind === 'ask' || !(repliesInTheRead.has(at) || (isStillGoing && isReplaced)))
     .map((message) => asItIsNow(message, working))
     .filter(Boolean);
 }
@@ -603,7 +613,8 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
       }
 
       const working = isWorking && msgs.length === 0 ? workingLine(shell.id, parsed.runs.find((run) => !run.endedAt), projection, { t3, nowMs }) : null;
-      const messages = [...whatTheMacHasFromBefore(projection, msgs, snap.threads?.[shell.id]?.messages, working), ...msgs];
+      const macsMessages = { macs: snap.threads?.[shell.id]?.messages, macsLastRunID: macs?.lastRunID };
+      const messages = [...whatTheMacHasFromBefore(projection, { messages: msgs, runs: parsed.runs }, macsMessages, working), ...msgs];
       threads.set(shell.id, {
         id: shell.id,
         title: shell.title || 'New thread',

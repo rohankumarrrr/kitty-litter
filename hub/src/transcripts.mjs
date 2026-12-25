@@ -1,9 +1,8 @@
-import { isSaid, parseTimestamp } from './t3.mjs';
+import { isSaid, OVER, parseTimestamp } from './t3.mjs';
 
 const REREAD_MS = 5_000;
 const LONGEST_WAIT_MS = 5 * 60_000;
 const MOST_AT_ONCE = 4;
-const OVER = new Set(['completed', 'failed', 'interrupted', 'cancelled', 'rolled_back']);
 
 function isOver(shell) {
   return !shell.activeRunId && OVER.has(shell.status);

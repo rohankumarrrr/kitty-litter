@@ -196,6 +196,8 @@ export function parseTimestamp(value) {
   return 0;
 }
 
+export const OVER = new Set(['completed', 'failed', 'interrupted', 'cancelled', 'rolled_back']);
+
 export function parseRunsWork(items, runs, plans, exchangeForRun) {
   const ownItems = (items || [])
     .filter((i) => i && !i.parentItemId && i.runId && i.type !== 'user_message')
@@ -236,7 +238,7 @@ export function parseRunsWork(items, runs, plans, exchangeForRun) {
         stepEntries.push({ kind, idx, item });
       }
     }
-    const isOver = ['completed', 'failed', 'interrupted', 'cancelled', 'rolled_back'].includes(run.status);
+    const isOver = OVER.has(run.status);
     let latest = null;
     if (stepEntries.length > 0) {
       let currentPos = -1;
@@ -289,8 +291,8 @@ export function isSaid(item) {
   return SAID.has(item?.type);
 }
 
-function startOf(item) {
-  return parseTimestamp(item.startedAt || item.updatedAt);
+export function lastSaidAt(item) {
+  return parseTimestamp(item.updatedAt || item.startedAt);
 }
 
 function rowsOf(projection) {
@@ -300,33 +302,70 @@ function rowsOf(projection) {
 // Outside the repo: T3 adds to its latest rows every stop request, and every question and approval still waiting, however old.
 const SENT_HOWEVER_OLD = new Set(['run_interrupt_request', 'user_input_request', 'approval_request']);
 
-export function startOfItsLatestRows(projection) {
-  return rowsOf(projection).reduce((oldest, item) => (SENT_HOWEVER_OLD.has(item.type) ? oldest : Math.min(oldest, startOf(item))), Infinity);
+function isOneOfItsLatest(item) {
+  return !SENT_HOWEVER_OLD.has(item.type);
 }
 
-function reachesBackTo(kept, read) {
-  const start = startOfItsLatestRows(read);
-  return rowsOf(kept).some((item) => startOf(item) >= start);
+export function firstOfItsLatestRows(projection) {
+  return projection.turnItems.find(isOneOfItsLatest) || null;
 }
 
-function withoutWhatItDid({ id, type, runId, toolName, nativeItemRef, status, startedAt, completedAt, updatedAt }) {
-  return { id, type, runId, toolName, nativeItemRef, status, startedAt, completedAt, updatedAt };
+// Outside the repo: T3 leaves out of a short read the rows of a run you took back, and a message still in line for its turn. A whole one has both.
+function isLeftOutOfAShortRead(item, run) {
+  if (!run) return false;
+  if (run.status === 'rolled_back') return true;
+  return item.type === 'user_message' && item.inputIntent === 'queued_turn' && (run.status === 'queued' || (run.status === 'cancelled' && !run.startedAt));
+}
+
+function withoutWhatItDid({ id, ordinal, type, runId, toolName, nativeItemRef, status, startedAt, completedAt, updatedAt }) {
+  return { id, ordinal, type, runId, toolName, nativeItemRef, status, startedAt, completedAt, updatedAt };
 }
 
 function wordsAndSteps(read) {
-  const turnItems = rowsOf(read).filter((item) => !item.parentItemId).map((item) => (isSaid(item) ? item : withoutWhatItDid(item)));
-  return { thread: read.thread, runs: read.runs || [], plans: read.plans || [], turnItems };
+  const runs = read.runs || [];
+  const runsById = new Map(runs.map((run) => [run.id, run]));
+  const rows = rowsOf(read).filter((item) => !isLeftOutOfAShortRead(item, runsById.get(item.runId)));
+  const latest = rows.filter(isOneOfItsLatest).map(({ ordinal }) => ordinal);
+  return {
+    thread: read.thread,
+    runs,
+    isEmpty: rows.length === 0,
+    start: latest.reduce((least, ordinal) => Math.min(least, ordinal), Infinity),
+    end: latest.reduce((most, ordinal) => Math.max(most, ordinal), -Infinity),
+    turnItems: rows.filter((item) => !item.parentItemId).map((item) => (isSaid(item) ? item : withoutWhatItDid(item))),
+  };
 }
 
+function asOver(each) {
+  return OVER.has(each.status) ? each : { ...each, status: 'completed' };
+}
+
+// Outside the repo: T3 numbers a thread's rows as it stores them and sends them in that order. A reply is dated from its first word and stored later, after anything you wrote meanwhile.
 function withOlderRows(kept, read) {
-  if (read.turnItems.length === 0) return read;
-  const start = startOfItsLatestRows(read);
+  if (read.isEmpty) return read;
   const inBoth = new Set(read.turnItems.map((item) => item.id));
-  const older = rowsOf(kept)
-    .filter((item) => startOf(item) <= start && !inBoth.has(item.id))
-    .map((item) => (item.status === 'running' ? { ...item, status: 'completed' } : item));
-  const olderRuns = (kept.runs || []).filter((run) => older.some((item) => item.runId === run.id) && !read.runs.some(({ id }) => id === run.id));
-  return { ...read, runs: [...olderRuns, ...read.runs], turnItems: [...older, ...read.turnItems] };
+  const older = kept.turnItems
+    .filter((item) => item.ordinal < read.start && !inBoth.has(item.id))
+    .map((item) => (item.status === 'running' ? asOver(item) : item));
+  const olderRuns = kept.runs.filter((run) => older.some((item) => item.runId === run.id) && !read.runs.some(({ id }) => id === run.id));
+  return {
+    ...read,
+    runs: [...olderRuns.map(asOver), ...read.runs],
+    start: Math.min(kept.start, read.start),
+    turnItems: [...older, ...read.turnItems],
+  };
+}
+
+function leavesAReplyHalfWritten(kept, read) {
+  return kept.turnItems.some((item) => item.streaming && item.ordinal < read.start);
+}
+
+function markingRunsAskedInAGap(joined, kept, hasGap) {
+  const sent = new Set(joined.turnItems.map(({ messageId }) => messageId));
+  const ranBefore = new Set((kept?.turnItems || []).map(({ runId }) => runId));
+  const inAGapBefore = new Set((kept?.runs || []).filter(({ wasAskedInAGap }) => wasAskedInAGap).map(({ id }) => id));
+  const wasAskedInAGap = ({ id, userMessageId }) => Boolean(userMessageId) && !sent.has(userMessageId) && (ranBefore.has(id) ? inAGapBefore.has(id) : hasGap);
+  return { ...joined, runs: joined.runs.map((run) => ({ ...run, wasAskedInAGap: wasAskedInAGap(run) })) };
 }
 
 export function parseTranscript(projection) {
@@ -337,6 +376,7 @@ export function parseTranscript(projection) {
   for (const run of runs) {
     if (run && run.id && run.userMessageId) askedInRun.set(run.id, run.userMessageId);
   }
+  const askedInAGap = new Set(runs.filter((run) => run?.wasAskedInAGap).map(({ id }) => id));
 
   const ownItems = items
     .filter((i) => i && !i.parentItemId)
@@ -356,7 +396,9 @@ export function parseTranscript(projection) {
   const ensureExchange = (item) => {
     const idx = item.runId ? exchangeForRun(item.runId) : null;
     if (idx !== null && idx !== undefined) return idx;
-    if (exchanges.length > 0) return exchanges.length - 1;
+    const isItsOwn = askedInAGap.has(item.runId);
+    if (exchanges.length > 0 && !isItsOwn) return exchanges.length - 1;
+    if (isItsOwn) byMessage.set(askedInRun.get(item.runId), exchanges.length);
     exchanges.push({
       id: item.id,
       asker: 'you',
@@ -368,7 +410,7 @@ export function parseTranscript(projection) {
       earlierNotes: 0,
       files: [],
     });
-    return 0;
+    return exchanges.length - 1;
   };
 
   for (const item of ownItems) {
@@ -418,7 +460,7 @@ export function parseTranscript(projection) {
         : words;
       if (exchanges[idx].reply !== null) exchanges[idx].earlierNotes += 1;
       exchanges[idx].reply = capped;
-      exchanges[idx].repliedAt = parseTimestamp(item.updatedAt || item.startedAt);
+      exchanges[idx].repliedAt = lastSaidAt(item);
       exchanges[idx].failure = null;
     } else if (item.type === 'error') {
       const idx = ensureExchange(item);
@@ -1353,12 +1395,14 @@ export class T3Client extends EventEmitter {
   }
 
   keepThreadProjection(threadId, projection) {
-    const kept = this.projections.get(threadId);
     const start = this.startOfRead(projection);
-    if (kept && this.startOfRead(kept).order > start.order) return;
+    const last = this.projections.get(threadId);
+    if (last && this.startOfRead(last).order > start.order) return;
     const read = wordsAndSteps(projection);
-    const joined = kept && !start.isWhole ? withOlderRows(kept, read) : read;
-    const isWhole = start.isWhole || Boolean(kept) && this.startOfRead(kept).isWhole && reachesBackTo(kept, projection);
+    const kept = start.isWhole ? null : last;
+    const hasGap = !start.isWhole && !(kept && kept.end >= read.start);
+    const joined = markingRunsAskedInAGap(kept ? withOlderRows(kept, read) : read, kept, hasGap);
+    const isWhole = start.isWhole || !hasGap && this.startOfRead(kept).isWhole && !leavesAReplyHalfWritten(kept, read);
     this.startsOfReads.set(joined, { ...start, isWhole });
     this.projections.set(threadId, joined);
     this.emit('projection', { threadId, projection: joined });

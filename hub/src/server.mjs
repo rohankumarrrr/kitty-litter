@@ -728,6 +728,7 @@ export function createHubServer(options = {}) {
     push,
     router,
     actions,
+    transcripts,
     watchers,
     bridgeToken,
     async start() {

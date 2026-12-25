@@ -22,11 +22,24 @@ function comesHoweverOld(item, projection) {
   return ['user_input_request', 'approval_request'].includes(item.type) && (projection.runtimeRequests || []).some(({ id, status }) => id === item.requestId && status === 'pending');
 }
 
-export function latestRowsOf(projection, count = ROWS_IN_A_READ) {
-  const rows = projection.turnItems || [];
+// Outside the repo: a short read leaves out what you took back and what still waits in line. The whole thread has both.
+function isLeftOut(item, projection) {
+  const run = (projection.runs || []).find(({ id }) => id === item.runId);
+  return run?.status === 'rolled_back' || (run?.status === 'queued' && item.type === 'user_message' && item.inputIntent === 'queued_turn');
+}
+
+export function numbered(projection) {
+  const turnItems = (projection.turnItems || []).map((item, ordinal) => ({ ordinal, ...item }));
+  return { ...projection, turnItems: turnItems.sort((a, b) => a.ordinal - b.ordinal) };
+}
+
+export function latestRowsOf(whole, count = ROWS_IN_A_READ) {
+  const projection = numbered(whole);
+  const rows = projection.turnItems.filter((item) => !isLeftOut(item, projection));
   const older = rows.slice(0, -count).filter((item) => comesHoweverOld(item, projection));
-  const turnItems = [...rows.slice(-count), ...older];
-  const runs = (projection.runs || []).filter((run) => turnItems.some((item) => item.runId === run.id));
+  const turnItems = [...older, ...rows.slice(-count)];
+  const isAtWork = ({ status }) => ['queued', 'running'].includes(status);
+  const runs = (projection.runs || []).filter((run) => isAtWork(run) || turnItems.some((item) => item.runId === run.id));
   return { ...projection, runs, turnItems };
 }
 
@@ -333,7 +346,7 @@ export function createFakeT3Server({ environmentId = 'env-server-1', serverVersi
         if ('afterSequence' in payload && !Number.isInteger(payload.afterSequence)) return replyFailure('Expected a number at afterSequence');
         if (tooLongToReadWhole.has(payload.threadId)) return replyFailure('Too long');
         threadSubs.set(id, { ws, requestId: id, threadId: payload.threadId });
-        const projection = projections.get(payload.threadId);
+        const projection = projections.has(payload.threadId) && numbered(projections.get(payload.threadId));
         if (projection) {
           ws.sendJson({
             _tag: 'Chunk',
