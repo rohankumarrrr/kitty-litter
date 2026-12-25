@@ -115,6 +115,7 @@ scripts/install.sh --pull           # stop if there's uncommitted work, pull, th
 scripts/install.sh --rollback       # put the last working copy back
 scripts/install.sh --ad-hoc         # allow a build with no stable signature, losing permissions
 scripts/install.sh --change-team    # allow a build not signed by the installed copy's team
+scripts/test-in-parts.sh           # what GitHub runs: every test once, in three parts at the same time, and it fails if any test didn't run
 scripts/make-dev-cert.sh            # a self-signed "Shades Dev" certificate in your login keychain
 scripts/install-kitten-skills.sh [folder]   # the skills kittens work by, into ~/kittens/_skills or the folder you give
 scripts/triage.sh logs --start "2026-01-31 09:00:00" --end "2026-01-31 10:00:00" [--process codesign]...
