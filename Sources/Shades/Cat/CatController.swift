@@ -119,8 +119,10 @@ final class CatController {
     }
 
     func pet() -> String {
+        let wasRunning = brain.state == .run
         let word = brain.pet(roll: Int.random(in: 0..<CatBrain.pettingWords.count))
         poke()
+        if wasRunning { finishArrival() }
         return word
     }
 

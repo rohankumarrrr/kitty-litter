@@ -186,6 +186,7 @@ struct CatBrain {
     }
 
     mutating func pet(roll: Int) -> String {
+        target = position
         state = .sit
         idle = 0
         pose = CatPose(frame: .sit, glint: glint)
