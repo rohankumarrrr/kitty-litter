@@ -11,6 +11,15 @@ final class UsageWordsTests: XCTestCase {
         return totals
     }
 
+    func testTokensRoundUpIntoTheNextUnit() {
+        let said = [
+            0: "0", 999: "999", 1000: "1K", 1500: "1.5K", 9960: "10K", 999_499: "999K",
+            999_500: "1M", 999_999: "1M", 1_000_000: "1M", 22_000_000: "22M", 999_499_999: "999M",
+            999_500_000: "1B", 1_200_000_000: "1.2B", 1_500_000_000_000: "1500B",
+        ]
+        for (count, words) in said { XCTAssertEqual(UsageWords.tokens(count), words, "\(count)") }
+    }
+
     func testUseWithNoAPIPriceIsNeverCalledZeroDollars() throws {
         let none = totals(priced: 0, tokens: 22_000_000, unpriced: 22_000_000)
         XCTAssertEqual(UsageWords.value(none, .cost), "Unpriced")
