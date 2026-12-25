@@ -201,6 +201,57 @@ final class FilePreviewOverlayTests: XCTestCase {
         XCTAssertNil(shown.view.threadPane.filePreview, "clicking backdrop dismisses the preview")
     }
 
+    private func overlay(_ name: String, _ data: Data, _ mimeType: String, in size: NSSize) -> (window: KeyWindow, overlay: FilePreviewOverlay) {
+        let frame = NSRect(origin: .zero, size: size)
+        let window = KeyWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let overlay = FilePreviewOverlay(request: .attachment(threadID: "t1", file: ChannelFile(name: name, mimeType: mimeType)), onClose: {})
+        overlay.frame = frame
+        window.contentView = overlay
+        overlay.showLoaded(FilePreviewOverlay.Loaded(name: name, data: data, mimeType: mimeType))
+        overlay.layoutSubtreeIfNeeded()
+        return (window, overlay)
+    }
+
+    func testAPDFsZoomSaysTheSizeItsReallyShownAt() throws {
+        let bytes = try Data(contentsOf: try XCTUnwrap(Demo.samplePDF()))
+        let (window, overlay) = overlay("spec.pdf", bytes, "application/pdf", in: NSSize(width: 1100, height: 700))
+        let pdf = try XCTUnwrap(overlay.pdfView)
+        func shown() -> String? { overlay.zoomResetButton.accessibilityLabel() }
+        func real() -> String { "\(Int((pdf.scaleFactor * 100).rounded()))%" }
+
+        let fitted = pdf.scaleFactor
+        XCTAssertNotEqual(real(), "100%", "it opens as wide as the preview, which isn't its real size")
+        XCTAssertEqual(shown(), real())
+
+        try clickCenter(of: overlay.zoomInButton)
+        XCTAssertGreaterThan(pdf.scaleFactor, fitted)
+        XCTAssertEqual(shown(), real())
+        try clickCenter(of: overlay.zoomResetButton)
+        overlay.layoutSubtreeIfNeeded()
+        XCTAssertEqual(pdf.scaleFactor, fitted, accuracy: 0.01)
+        XCTAssertEqual(shown(), real())
+
+        window.setContentSize(NSSize(width: 760, height: 700))
+        overlay.layoutSubtreeIfNeeded()
+        pdf.layoutSubtreeIfNeeded()
+        overlay.layoutSubtreeIfNeeded()
+        XCTAssertLessThan(pdf.scaleFactor, fitted)
+        XCTAssertEqual(shown(), real(), "and follows the window")
+    }
+
+    func testCopyPressedTwiceStillLosesItsTick() throws {
+        let (window, overlay) = overlay("notes.txt", Data("Plain words".utf8), "text/plain", in: NSSize(width: 1100, height: 700))
+        let before = overlay.copyButton.leadingSymbol
+        try clickCenter(of: overlay.copyButton)
+        XCTAssertEqual(overlay.copyButton.leadingSymbol, "checkmark")
+        try clickCenter(of: overlay.copyButton)
+        XCTAssertEqual(overlay.copyButton.leadingSymbol, "checkmark")
+        XCTAssertTrue(runMainLoop { overlay.copyButton.leadingSymbol != "checkmark" })
+        XCTAssertEqual(overlay.copyButton.leadingSymbol, before)
+        withExtendedLifetime(window) {}
+    }
+
     func testImagePreviewAndExternalAttachmentWriteUsesSafeExtensionAndMode() throws {
         let opener = WorkspaceFileOpener()
         defer { opener.cleanup() }

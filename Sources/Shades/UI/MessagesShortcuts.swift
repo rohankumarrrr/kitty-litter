@@ -548,10 +548,14 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
     private(set) var highlighted = 0
     private(set) var hasMore = false
     private struct StaticListsStamp: Equatable {
-        var threadCount: Int
-        var latestAt: Date?
-        var kittenIDs: [String]
-        var newestTitle: String?
+        struct Thread: Equatable {
+            var title: String
+            var home: ChannelID?
+            var latestAt: Date
+        }
+
+        var threads: [String: Thread]
+        var kittens: [JumpItem]
     }
 
     private var book: ChannelBook?
@@ -560,6 +564,7 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
     private var cachedKittens: [JumpItem.Indexed] = []
     private var cachedThreads: [JumpItem.Indexed] = []
     private var asking: Timer?
+    private var hasAskedT3 = false
     var plainWords = PlainWords()
     private var listHeight: CGFloat = Opal.Space.section
 
@@ -608,8 +613,7 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
         get { field.stringValue }
         set {
             field.stringValue = newValue
-            refilter()
-            askSoon()
+            search()
         }
     }
 
@@ -622,8 +626,7 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
         field.placeholderAttributedString = TypeRole.said.placeholder("Jump to a kitten, thread, or search messages…")
         setAccessibilityLabel(CatWords.jumpTitle)
         listView.resetPointerTracking()
-        refilter()
-        askSoon()
+        search()
     }
 
     func readAhead(_ book: ChannelBook) {
@@ -638,32 +641,38 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
         if let current, let index = items.firstIndex(where: { $0.action == current.action && $0.found?.message.id == current.found?.message.id }) {
             highlighted = index
             listView.highlighted = index
+        } else {
+            scrollToTop()
         }
     }
 
     private func cacheStaticLists(for book: ChannelBook) {
-        var latestAt: Date?
-        var newestTitle: String?
-        var activeCount = 0
+        var threads: [String: StaticListsStamp.Thread] = [:]
+        threads.reserveCapacity(book.threads.count)
         for thread in book.threads.values where !thread.isStarting {
-            activeCount += 1
-            let at = thread.latest.at
-            if latestAt == nil || at > latestAt! {
-                latestAt = at
-                newestTitle = thread.title
-            }
+            threads[thread.id] = StaticListsStamp.Thread(
+                title: book.title(ofThread: thread.id),
+                home: book.home(ofThread: thread.id),
+                latestAt: thread.latest.at
+            )
         }
-        let stamp = StaticListsStamp(
-            threadCount: activeCount,
-            latestAt: latestAt,
-            kittenIDs: book.statuses.filter { !$0.kitten.planned }.map(\.kitten.id),
-            newestTitle: newestTitle
-        )
+        let stamp = StaticListsStamp(threads: threads, kittens: JumpItem.kittens(in: book))
         guard stamp != staticListsStamp else { return }
         staticListsStamp = stamp
         cachedPlaces = JumpItem.places(in: book).map(JumpItem.Indexed.init)
-        cachedKittens = JumpItem.kittens(in: book).map(JumpItem.Indexed.init)
+        cachedKittens = stamp.kittens.map(JumpItem.Indexed.init)
         cachedThreads = JumpItem.threads(in: book).map(JumpItem.Indexed.init)
+    }
+
+    private func search() {
+        refilter()
+        scrollToTop()
+        askSoon()
+    }
+
+    private func scrollToTop() {
+        scroll.contentView.scroll(to: .zero)
+        scroll.reflectScrolledClipView(scroll.contentView)
     }
 
     private func refilter() {
@@ -694,16 +703,25 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
         asking?.invalidate()
         asking = nil
         let words = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard words.count >= 2 else { return }
+        guard words.count >= 2 else {
+            if hasAskedT3 {
+                hasAskedT3 = false
+                onFind?("")
+            }
+            return
+        }
         let timer = Timer(timeInterval: Self.debounceSeconds, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, !self.isHidden else { return }
+                self.hasAskedT3 = true
                 self.onFind?(words)
             }
         }
         RunLoop.main.add(timer, forMode: .common)
         asking = timer
     }
+
+    var saysItsLookingInT3: Bool { cardChrome.footerLeft == CatWords.searchingT3 }
 
     private var nothing: String {
         if book?.searchingT3 != nil { return CatWords.searchingT3 }
@@ -782,8 +800,7 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
     }
 
     func controlTextDidChange(_ notification: Notification) {
-        refilter()
-        askSoon()
+        search()
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -1072,8 +1089,8 @@ extension ChannelsView {
         let box = jumpBox
         box.frame = bounds
         box.field.stringValue = ""
-        box.show(book, mode: mode)
         box.isHidden = false
+        box.show(book, mode: mode)
         box.layoutSubtreeIfNeeded()
         window?.makeFirstResponder(box.field)
     }
@@ -1092,8 +1109,7 @@ extension ChannelsView {
             onSettings?()
         case .newThread:
             if isSettingsOpen { closeSettings() }
-            select(.channel(selection.channelID ?? .shades))
-            perform(.compose)
+            startNewThread(in: selection.channelID ?? .shades)
         case .select(let selection):
             if isSettingsOpen { closeSettings() }
             if let thread = selection.thread {
@@ -1101,8 +1117,12 @@ extension ChannelsView {
             } else {
                 select(selection)
             }
-            guard let message = item.found?.message.id else { return }
-            (selection.thread == nil ? pane : threadPane).reveal(message)
+            guard let message = item.found?.message else { return }
+            if selection.thread != nil {
+                threadPane.reveal(message.id)
+            } else if selection.channelID == .shades {
+                shadesPage.reveal(route: message.exchangeID)
+            }
         }
     }
 

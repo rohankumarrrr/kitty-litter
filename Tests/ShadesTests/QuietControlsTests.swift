@@ -157,6 +157,64 @@ final class QuietControlsTests: XCTestCase {
         XCTAssertEqual(ChannelImages.png(of: button), plain, "no ring once the window gives up the keyboard")
     }
 
+    func testEveryControlsRingGoesWithTheKeyboard() throws {
+        QuietFocus.fullKeyboardAccess = { true }
+        let picture = NSImage(size: NSSize(width: 8, height: 8))
+        let controls: [NSView & FocusUpdating] = [
+            QuietButton("Theme"),
+            QuietCheckbox(),
+            QuietSwitch(),
+            QuietSegments(["Small", "Large"], selected: 0),
+            OpalSelect(["One", "Two"], selected: 0),
+            OpalBadge("Shipped", onPress: {}),
+            WorkFoldTrigger(frame: NSRect(x: 0, y: 0, width: 80, height: 24)),
+            ScrollToBottomButton(frame: .zero),
+            TranscriptRailMark(messageID: "m", previewText: "Hello"),
+            ComposerMicButton(frame: NSRect(x: 0, y: 0, width: 32, height: 32)),
+            ImageTileButton(picture: picture, name: "a.png", onPress: {}),
+            AttachedFileTileButton(file: ChannelFile(name: "a.pdf"), isArmed: true, onPress: {}),
+            QuestionChoiceRow(title: "Yes", keyNumber: 1, picksSeveral: false, isChosen: false),
+            DecisionOptionRow(optionID: "0", title: "Yes", detail: nil, keyNumber: 1, picksSeveral: false, isPicked: false),
+        ]
+        func hasRing(_ view: NSView) -> Bool {
+            (view.layer?.sublayers ?? []).contains { ($0 as? CAShapeLayer)?.lineWidth == Opal.focusBandWidth && $0.opacity > 0 }
+        }
+        for control in controls {
+            let name = "\(type(of: control))"
+            if control.frame.isEmpty { control.frame.size = NSSize(width: 80, height: 24) }
+            let window = window(with: control)
+            window.key = true
+            XCTAssertFalse(hasRing(control), name)
+            XCTAssertTrue(window.makeFirstResponder(control), name)
+            XCTAssertTrue(hasRing(control), name)
+            window.makeFirstResponder(nil)
+            XCTAssertFalse(hasRing(control), name)
+        }
+    }
+
+    func testARowsRingGoesWhenTheWindowGivesUpTheKeyboard() throws {
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let run = RunWork(id: "r", exchangeID: "e", startedAt: start, endedAt: start.addingTimeInterval(60), movedAt: start.addingTimeInterval(60), taken: [.read: 2])
+        let steve = Kitten(name: "Steve", role: "Website", covers: "", folder: "/k/steve")
+        let book = ChannelBook.build(kittens: [steve], threads: [], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false)
+        let rows: [ChannelRowView] = [
+            WorkStepRow(run: run, look: ChannelSpeakerLook(.kitten(steve.id), in: book), isGoing: false, now: start.addingTimeInterval(120)),
+            StoppedNoticeRow(id: "s", text: "It stopped before it was done.", canTryAgain: true),
+        ]
+        for row in rows {
+            let name = "\(type(of: row))"
+            row.frame = NSRect(x: 0, y: 0, width: 720, height: row.fit(width: 720))
+            let window = window(with: row)
+            window.key = true
+            row.layoutSubtreeIfNeeded()
+            let plain = try XCTUnwrap(ChannelImages.png(of: row))
+            row.isFocused = true
+            XCTAssertNotEqual(ChannelImages.png(of: row), plain, name)
+            window.key = false
+            XCTAssertEqual(ChannelImages.png(of: row), plain, name)
+        }
+    }
+
     func testPressingAButtonGivesWithoutChangingColour() throws {
         let button = QuietButton("Theme", style: .plain)
         button.mouseEntered(with: mouseEntered)

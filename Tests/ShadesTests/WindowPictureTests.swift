@@ -90,6 +90,28 @@ final class WindowPictureTests: XCTestCase {
         XCTAssertGreaterThan(searched, 0)
     }
 
+    func testOpeningSettingsFromAClosedWindowNeverCountsWhatsUnderItAsSeen() {
+        let stage = AppStage(cat: CatController())
+        let controller = makeController(stage: stage)
+        let channels = stage.channels
+        channels.window.alphaValue = 0
+        channels.resize(to: ChannelsWindow.size, centeredIn: NSRect(x: -20_000, y: -20_000, width: 1_440, height: 900))
+        defer { channels.window.close() }
+        var seen: [ChannelSelection] = []
+        channels.view.onSeen = { seen.append($0) }
+
+        stage.showSettings(form, overMessages: false)
+        XCTAssertTrue(channels.isOpen)
+        XCTAssertTrue(channels.view.isSettingsOpen)
+        XCTAssertEqual(seen, [], "it was never on the screen")
+        XCTAssertEqual(channels.view.inWindowSettings.page.kittens.map(\.name), ["Pepper"], "and Settings still lists the kittens")
+
+        channels.view.closeSettings()
+        runMainLoop { !seen.isEmpty }
+        XCTAssertEqual(seen, [.activity], "closing Settings shows it")
+        withExtendedLifetime(controller) {}
+    }
+
     func testClosingSettingsGoesBackToThePageItWasOpenedOver() {
         let stage = AppStage(cat: CatController())
         let view = stage.channels.view

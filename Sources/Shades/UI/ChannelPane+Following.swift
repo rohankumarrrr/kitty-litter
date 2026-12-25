@@ -62,8 +62,7 @@ final class ScrollToBottomButton: QuietView, FocusUpdating {
     }
 
     override func resignFirstResponder() -> Bool {
-        needsDisplay = true
-        focusChanged()
+        QuietFocus.left(self)
         return true
     }
 

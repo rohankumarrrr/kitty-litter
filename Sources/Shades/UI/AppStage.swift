@@ -491,10 +491,10 @@ final class AppStage: CatStage {
     }
 
     func showSettings(_ form: SettingsForm, overMessages: Bool) {
-        if !isChannelsOpen {
-            controller?.channelsPressed(selecting: nil)
-        }
         channels.view.openSettings(form)
+        guard !isChannelsOpen else { return }
+        controller?.channelsPressed(selecting: nil)
+        channels.view.updateSettings(form)
     }
 
     func settingsChanged(_ form: SettingsForm) {

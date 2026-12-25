@@ -38,6 +38,7 @@ final class KittensPanel: QuietView {
     private var hasInitializedExpansion = false
     private var visibleLimits: [ChannelID: Int] = [:]
     private var query = ""
+    private var foldedInSearch: Set<ChannelID> = []
     private var snapshot: Snapshot?
     private var lastLayoutWidth: CGFloat = -1
     private var listNeedsLayout = true
@@ -74,14 +75,12 @@ final class KittensPanel: QuietView {
         super.init(frame: frame)
         searchField.onChange = { [weak self] text in
             guard let self else { return }
-            self.query = text
-            self.rebuild(force: false)
+            self.search(text)
         }
         searchField.onEscape = { [weak self] in
             guard let self else { return }
             self.searchField.text = ""
-            self.query = ""
-            self.rebuild(force: false)
+            self.search("")
             self.window?.makeFirstResponder(nil)
         }
         scroll.documentView = list
@@ -102,19 +101,30 @@ final class KittensPanel: QuietView {
         rebuild(force: true)
     }
 
+    private var searchWords: [String] {
+        MessageSearch.words(in: query).map { $0.lowercased() }
+    }
+
+    private func search(_ text: String) {
+        if text != query { foldedInSearch = [] }
+        query = text
+        rebuild(force: false)
+    }
+
     func isExpanded(_ id: ChannelID) -> Bool {
-        expandedKeys.contains(id.settingsKey)
+        searchWords.isEmpty ? expandedKeys.contains(id.settingsKey) : !foldedInSearch.contains(id)
     }
 
     func toggleExpanded(_ id: ChannelID) {
-        let key = id.settingsKey
-        if expandedKeys.contains(key) {
-            expandedKeys.remove(key)
+        let hadKeyboard = caretButtons[id].map { window?.firstResponder === $0 } ?? false
+        if searchWords.isEmpty {
+            expandedKeys.formSymmetricDifference([id.settingsKey])
+            onExpandedChanged?(expandedKeys)
         } else {
-            expandedKeys.insert(key)
+            foldedInSearch.formSymmetricDifference([id])
         }
-        onExpandedChanged?(expandedKeys)
         rebuild(force: true)
+        if hadKeyboard { window?.makeFirstResponder(caretButtons[id]) }
     }
 
     func kittenButton(for id: ChannelID) -> KittenRowButton? {
@@ -161,7 +171,7 @@ final class KittensPanel: QuietView {
     }
 
     private func entries(in book: ChannelBook) -> [KittenEntry] {
-        let terms = MessageSearch.words(in: query).map { $0.lowercased() }
+        let terms = searchWords
         let ordered = orderedIDs(in: book)
         let neededHomes: Set<ChannelID>? = terms.isEmpty
             ? Set(ordered.filter { expandedKeys.contains($0.settingsKey) })
@@ -189,8 +199,8 @@ final class KittensPanel: QuietView {
             let jacket: UInt32? = status.flatMap { ChannelSpeakerLook.color(of: $0.kitten) }
             let needsYou = id == .shades ? 0 : book.badge(of: id)
             let unread = unreadByHome[id] ?? 0
-            let expanded = !terms.isEmpty || expandedKeys.contains(id.settingsKey)
-            let raw = expanded ? (byHome[id] ?? []) : []
+            let expanded = isExpanded(id)
+            let raw = expanded || !terms.isEmpty ? (byHome[id] ?? []) : []
             let matchingThreads: [SidebarThreadEntry]
             if terms.isEmpty {
                 matchingThreads = raw

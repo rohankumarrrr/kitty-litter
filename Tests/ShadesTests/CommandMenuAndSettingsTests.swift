@@ -124,6 +124,96 @@ final class CommandMenuAndSettingsTests: XCTestCase {
         XCTAssertFalse(view.jumpBox.isHidden)
     }
 
+    private func smallBook(titles: [String: String] = ["old": "Older", "new": "Newer"], kitten: String = "Steve Pawsniak", searching: String? = nil) -> ChannelBook {
+        let steve = Kitten(name: kitten, role: "Website", covers: "Your site", folder: steve.folder)
+        let threads = titles.sorted { $0.key < $1.key }.map { id, title in
+            AgentThread(id: id, title: title, projectTitle: "Steve", status: .completed, model: "m", updatedAt: id == "new" ? now : now.addingTimeInterval(-60), projectPath: steve.folder)
+        }
+        let transcripts = Dictionary(uniqueKeysWithValues: threads.map { thread in
+            (thread.id, [Exchange(id: "e-\(thread.id)", asker: .you, askedAt: thread.updatedAt, ask: "Go on", reply: "Done.", repliedAt: thread.updatedAt)])
+        })
+        return ChannelBook.build(kittens: [steve, clawde], threads: threads, transcripts: transcripts, isReading: false, unreadable: 0, cantReachT3: false, searchingT3: searching)
+    }
+
+    func testTheCommandMenuFollowsANewNameForAnOlderThreadOrAKitten() {
+        let view = ChannelsView()
+        let window = host(view)
+        view.show(smallBook())
+        view.perform(.jump)
+        func titles(_ group: JumpItem.Group) -> [String] { view.jumpBox.items.filter { $0.group == group }.map(\.title) }
+        XCTAssertEqual(titles(.threads), ["Newer", "Older"])
+
+        view.show(smallBook(titles: ["old": "Renamed", "new": "Newer"]))
+        XCTAssertEqual(titles(.threads), ["Newer", "Renamed"])
+        view.show(smallBook(titles: ["other": "Another", "new": "Newer"]))
+        XCTAssertEqual(titles(.threads), ["Newer", "Another"], "one thread in place of another")
+        view.show(smallBook(titles: ["other": "Another", "new": "Newer"], kitten: "Steven"))
+        XCTAssertEqual(titles(.kittens), ["Shades", "Steven", "Clawde"])
+        XCTAssertEqual(view.jumpBox.items.first { $0.group == .threads }?.detail, "Steven")
+        withExtendedLifetime(window) {}
+    }
+
+    func testTheCommandMenuShowsItsFirstRowForNewWordsAndEachTimeItOpens() {
+        let view = ChannelsView()
+        let window = host(view, size: ChannelsWindow.minimumSize)
+        view.show(makeBook())
+        view.perform(.jump)
+        view.layoutSubtreeIfNeeded()
+        let box = view.jumpBox
+        func top() -> CGFloat { box.scroll.documentVisibleRect.minY }
+
+        box.jumpToEdge(first: false)
+        XCTAssertGreaterThan(top(), 0)
+        view.show(makeBook())
+        XCTAssertGreaterThan(top(), 0, "an update leaves you where you are")
+        box.query = "t"
+        XCTAssertEqual(box.highlighted, 0)
+        XCTAssertEqual(top(), 0)
+
+        box.query = ""
+        view.layoutSubtreeIfNeeded()
+        box.jumpToEdge(first: false)
+        XCTAssertGreaterThan(top(), 0)
+        view.perform(.jump)
+        view.perform(.jump)
+        XCTAssertEqual(box.highlighted, 0)
+        XCTAssertEqual(top(), 0)
+        withExtendedLifetime(window) {}
+    }
+
+    func testTheCommandMenuStopsLookingInT3OnceYourWordsAreGone() {
+        let view = ChannelsView()
+        let window = host(view)
+        var asked: [String] = []
+        view.onAction = { if case .find(let words) = $0 { asked.append(words) } }
+        view.show(smallBook())
+        view.perform(.jump)
+        view.jumpBox.query = "o"
+        view.jumpBox.query = ""
+        XCTAssertEqual(asked, [], "nothing to stop")
+
+        view.jumpBox.query = "older"
+        runMainLoop { !asked.isEmpty }
+        view.jumpBox.query = "o"
+        XCTAssertEqual(asked, ["older", ""])
+        view.jumpBox.query = ""
+        XCTAssertEqual(asked, ["older", ""], "once is enough")
+
+        view.jumpBox.query = "newer"
+        runMainLoop { asked.count == 3 }
+        view.perform(.jump)
+        view.show(smallBook(searching: "newer"))
+        view.onAction = { [weak view] in
+            guard case .find(let words) = $0 else { return }
+            asked.append(words)
+            view?.show(self.smallBook())
+        }
+        view.perform(.jump)
+        XCTAssertEqual(asked, ["older", "", "newer", ""], "opening it again starts with nothing typed")
+        XCTAssertFalse(view.jumpBox.saysItsLookingInT3)
+        withExtendedLifetime(window) {}
+    }
+
     func testHealthSaysWhatMacOSAllowsNowEachTimeYouComeBackToIt() {
         let window = ChannelsWindow(defaults: nil)
         window.update(makeBook())
