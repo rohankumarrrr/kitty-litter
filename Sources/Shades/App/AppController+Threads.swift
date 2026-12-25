@@ -56,7 +56,7 @@ extension AppController {
         guard !stoppedChildrenNotices.isEmpty else { return }
         let byID = Dictionary(threads.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for (parent, children) in stoppedChildrenNotices {
-            if byID[parent]?.isWorking == true {
+            if let listed = byID[parent], listed.isWorking, inbox.userStoppedRuns[parent] != listed.activeRunID ?? listed.lastRunID {
                 stoppedChildrenNotices[parent] = nil
                 continue
             }
