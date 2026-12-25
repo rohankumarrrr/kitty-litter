@@ -52,13 +52,17 @@ extension AppController {
         if approvals.pending != previousApprovals {
             approvalsChanged(hadApprovals: hadApprovals)
         } else {
-            if threads.compactMap(\.pendingQuestion) != previousQuestions { channels.refresh() }
+            if threads.compactMap(\.pendingQuestion) != previousQuestions {
+                channels.refresh()
+                renderBubble()
+            }
             notifyNeedsYou()
         }
         dropAnsweredQuestions(threads)
 
         stage.catAgentsBusy(watch.isBusy)
         stage.showStatus(watch.summary, needsYou: watch.needsYouCount > 0)
+        refreshStatus()
         if stage.isKittensVisible { stage.showKittens(kittenStatuses) }
         channels.threadsChanged(threads)
         if phoneHub != nil, phoneHubRepositories.isEmpty, !threads.isEmpty {

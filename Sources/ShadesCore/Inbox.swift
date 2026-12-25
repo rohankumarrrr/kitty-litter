@@ -649,21 +649,21 @@ public struct Inbox: Codable, Equatable, Sendable {
         guard !threads.isEmpty else { return false }
         let listed = Dictionary(threads.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let before = waiting
+        let rows = entries
         var exits: [String: WaitingVisit.Exit] = [:]
-        var changed = toServer?.forgetOld(at: date) == true
+        let forgot = toServer?.forgetOld(at: date) == true
         for index in entries.indices.reversed() where !entries[index].isStanding {
             let entry = entries[index]
             guard let thread = listed[entry.threadID] else {
-                if entry.followsItsThread { entries.remove(at: index) } else { entries[index].repliedAt = nil }
+                letGo(index)
                 exits[entry.id] = .archived
-                changed = true
                 continue
             }
             switch Self.moved(entry, thread, appWroteAt: appWrites[entry.threadID]?.min()) {
             case nil:
                 continue
             case .left(let exit):
-                if entry.followsItsThread { entries.remove(at: index) } else { entries[index].repliedAt = nil }
+                letGo(index)
                 exits[entry.id] = exit
             case .answered(let words):
                 entries[index].turnSeenAt = words
@@ -672,17 +672,23 @@ public struct Inbox: Codable, Equatable, Sendable {
                 exits[entry.id] = .replied
             case .notYours(let seen):
                 entries[index].turnSeenAt = seen
-                guard entry.repliedAt != nil else { break }
-                if entry.followsItsThread { entries.remove(at: index) } else { entries[index].repliedAt = nil }
+                if entry.repliedAt != nil { letGo(index) }
             }
-            changed = true
         }
         for (threadID, wrote) in appWrites {
             let waiting = wrote.filter { $0 >= listed[threadID]?.lastRunStartedAt ?? .distantPast }
             appWrites[threadID] = waiting.isEmpty ? nil : waiting
         }
         log(since: before, at: date, leaving: .settled, exits: exits)
-        return changed
+        return forgot || entries != rows
+    }
+
+    private mutating func letGo(_ index: Int) {
+        if entries[index].followsItsThread {
+            entries.remove(at: index)
+        } else if entries[index].repliedAt != nil {
+            entries[index].repliedAt = nil
+        }
     }
 
     enum Move: Equatable {

@@ -94,6 +94,94 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(inbox.record.visits.map(\.exit), [nil])
     }
 
+    private enum Filed: CaseIterable {
+        case decision, shipped, note, saidInBubble
+    }
+
+    private enum Ending: CaseIterable {
+        case archived, settled, merged, closed, answeredByYou, notedByTheApp, wokenByAnother
+    }
+
+    private func row(_ filed: Filed, repliedTo: Bool) -> (Inbox, AgentThread) {
+        var inbox = Inbox(since: start)
+        var asking = thread()
+        asking.pullRequest = ThreadPullRequest(number: 7, state: "open")
+        let at = start.addingTimeInterval(10)
+        switch filed {
+        case .decision: inbox.file(SortedReport(decision: "Pick one?"), from: asking, startedBy: .you, at: at, id: { "row" })
+        case .shipped: inbox.file(SortedReport(shipped: "It's live."), from: asking, startedBy: .you, at: at, id: { "row" })
+        case .note: inbox.file(SortedReport(note: "By the way."), from: asking, startedBy: .you, at: at, id: { "row" })
+        case .saidInBubble: _ = inbox.fileSaid(SortedReport(shipped: "It's live."), from: asking, at: at, id: { "row" })
+        }
+        if repliedTo { inbox.markReplied("row", at: start.addingTimeInterval(20)) }
+        return (inbox, asking)
+    }
+
+    private func end(_ thread: AgentThread, _ ending: Ending, in inbox: inout Inbox) -> AgentThread {
+        var ended = thread
+        let at = start.addingTimeInterval(30)
+        switch ending {
+        case .archived: return self.thread("another")
+        case .settled: ended.settledAt = at
+        case .merged: ended.pullRequest?.state = "merged"
+        case .closed: ended.pullRequest?.state = "closed"
+        case .answeredByYou, .notedByTheApp, .wokenByAnother:
+            if ending == .notedByTheApp { inbox.appWillWrite(to: ended.id, at: at) }
+            if ending != .wokenByAnother { ended.lastWordsFromYouAt = at }
+            ended.lastMessageAt = at
+            ended.lastRunStartedAt = at.addingTimeInterval(1)
+        }
+        return ended
+    }
+
+    func testFollowingTheThreadsSaysTheInboxChangedOnlyWhenItDidHoweverARowEnds() throws {
+        for filed in Filed.allCases {
+            for repliedTo in [false, true] {
+                for ending in Ending.allCases {
+                    let name = "a \(filed) row \(repliedTo ? "you replied to" : "you left"), \(ending)"
+                    var (inbox, thread) = row(filed, repliedTo: repliedTo)
+                    let threads = [end(thread, ending, in: &inbox)]
+                    let rows = inbox.entries
+                    let changed = inbox.follow(threads, at: start.addingTimeInterval(40))
+                    XCTAssertEqual(changed, inbox.entries != rows, name)
+
+                    let settled = inbox
+                    let changedAgain = inbox.follow(threads, at: start.addingTimeInterval(50))
+                    XCTAssertFalse(changedAgain, "\(name): the same threads again changed nothing, and saying they did writes the whole inbox on every update from T3")
+                    XCTAssertEqual(inbox, settled, name)
+
+                    var loaded = try JSONDecoder().decode(Inbox.self, from: JSONEncoder().encode(inbox))
+                    XCTAssertFalse(loaded.follow(threads, at: start.addingTimeInterval(60)), "\(name), after a restart")
+                }
+            }
+        }
+    }
+
+    func testARowYouAskedOnStopsWaitingToHearBackOnceItsThreadEnds() {
+        let exits: [Ending: WaitingVisit.Exit] = [.archived: .archived, .settled: .settled, .merged: .pullRequestMerged, .closed: .pullRequestClosed]
+        for (ending, exit) in exits {
+            var (shipped, thread) = row(.shipped, repliedTo: true)
+            XCTAssertNotNil(shipped.entries.first?.repliedAt)
+            XCTAssertTrue(shipped.follow([end(thread, ending, in: &shipped)], at: start.addingTimeInterval(40)), "\(ending)")
+            XCTAssertEqual(shipped.entries.map(\.repliedAt), [nil], "\(ending): the row stays and stops waiting to hear back")
+
+            var (asked, asking) = row(.decision, repliedTo: false)
+            XCTAssertTrue(asked.follow([end(asking, ending, in: &asked)], at: start.addingTimeInterval(40)), "\(ending)")
+            XCTAssertEqual(asked.entries, [], "\(ending)")
+            XCTAssertEqual(asked.record.visits.map(\.exit), [exit], "the record says how it left")
+        }
+    }
+
+    func testForgettingWhatYouSentTheServerIsAChangeOnlyOnce() {
+        var (inbox, thread) = row(.shipped, repliedTo: false)
+        inbox.sentToServer.sent(SentToServer.Message("Fix it.", in: "t", for: "builder", withScreen: false, correction: false, at: start))
+        let tomorrow = start.addingTimeInterval(25 * 3600)
+        XCTAssertTrue(inbox.follow([thread], at: tomorrow))
+        XCTAssertFalse(inbox.follow([thread], at: tomorrow))
+        thread.settledAt = tomorrow
+        XCTAssertFalse(inbox.follow([thread], at: tomorrow))
+    }
+
     func testAnotherDecisionFromTheSameThreadUpdatesItsRow() {
         var (inbox, thread) = asked(at: start)
         thread.lastRunID = "run-2"

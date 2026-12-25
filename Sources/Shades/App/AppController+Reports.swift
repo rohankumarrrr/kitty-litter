@@ -86,7 +86,10 @@ extension AppController {
             return .dealtWith
         }
         if !firstRead, heardBy != .you { return .dealtWith }
-        inbox.passUp(current.id, nil)
+        if inbox.passedUp[current.id] != nil {
+            inbox.passUp(current.id, nil)
+            keepInbox()
+        }
 
         let links = report.map(ReportDigest.linkedThreadIDs(in:))?.filter { $0 != current.id && !inbox.sentToServer.cameHere(current.id, from: $0) } ?? []
         let link = links.count == 1 ? links[0] : nil
@@ -153,7 +156,10 @@ extension AppController {
                 }
                 if let decision = sorted?.decision { flag(decision, of: ran, report: run.report) }
             }
-            if together.isEmpty { inbox.skip(ran) }
+            if together.isEmpty {
+                inbox.skip(ran)
+                keepInbox()
+            }
         }
         return (together, false)
     }
@@ -350,6 +356,7 @@ extension AppController {
     func passedOn(_ thread: AgentThread, to next: String) {
         dispatchers.insert(next)
         inbox.startedForYou(next, at: now())
+        keepInbox()
         moveScreenWarnings(from: thread.id, to: next)
         if let since = messagesThreads[thread.id] { messagesThreads[next] = min(since, messagesThreads[next] ?? since) }
         if let since = catsWork[thread.id] { catsWork[next] = min(since, catsWork[next] ?? since) }

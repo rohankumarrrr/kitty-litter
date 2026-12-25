@@ -281,7 +281,9 @@ private struct World {
     }
 
     private mutating func follow() {
-        inbox.follow(Array(threads.values), at: clock)
+        let rows = inbox.entries
+        let changed = inbox.follow(Array(threads.values), at: clock)
+        if changed != (inbox.entries != rows) { violation = "following the threads said the inbox \(changed ? "changed when it hadn't" : "hadn't changed when it had")" }
     }
 
     func broken() -> String? {
