@@ -16,6 +16,31 @@ import {
 import { HubState } from '../src/state.mjs';
 import { makeTempDir } from './helpers.mjs';
 
+function claimsSignedBy(publicKey, header) {
+  const match = /^vapid t=([^.]+)\.([^.]+)\.([^,]+), k=([A-Za-z0-9_-]+)$/.exec(header);
+  assert.ok(match);
+  const [, hB64, bB64, sigB64, kB64] = match;
+  assert.equal(kB64, publicKey);
+  const rawPub = Buffer.from(kB64, 'base64url');
+  const pubKey = crypto.createPublicKey({
+    key: {
+      kty: 'EC',
+      crv: 'P-256',
+      x: rawPub.subarray(1, 33).toString('base64url'),
+      y: rawPub.subarray(33, 65).toString('base64url'),
+    },
+    format: 'jwk',
+  });
+  const verified = crypto.verify(
+    'sha256',
+    Buffer.from(`${hB64}.${bB64}`, 'utf8'),
+    { key: pubKey, dsaEncoding: 'ieee-p1363' },
+    Buffer.from(sigB64, 'base64url'),
+  );
+  assert.equal(verified, true);
+  return JSON.parse(Buffer.from(bB64, 'base64url').toString('utf8'));
+}
+
 describe('Web Push RFC 8291 & RFC 8292', () => {
   it('encrypts and decrypts aes128gcm payloads across padding boundaries', () => {
     const phone = crypto.createECDH('prime256v1');
@@ -45,34 +70,47 @@ describe('Web Push RFC 8291 & RFC 8292', () => {
     assert.equal(vapidPublicKeyFromRaw(keys.privateKey), keys.publicKey);
     const nowMs = Date.UTC(2026, 11, 6, 12, 0, 0);
     const header = vapidHeader('https://web.push.apple.com/QABCD123', keys.privateKey, nowMs);
-    const match = /^vapid t=([^.]+)\.([^.]+)\.([^,]+), k=([A-Za-z0-9_-]+)$/.exec(header);
-    assert.ok(match);
-    const [, hB64, bB64, sigB64, kB64] = match;
-    assert.equal(kB64, keys.publicKey);
-
-    const claims = JSON.parse(Buffer.from(bB64, 'base64url').toString('utf8'));
+    const claims = claimsSignedBy(keys.publicKey, header);
     assert.equal(claims.aud, 'https://web.push.apple.com');
     assert.equal(claims.exp, Math.floor(nowMs / 1000) + 12 * 3600);
     assert.equal(claims.sub, 'https://github.com/rohankumarrrr/kitty-litter');
-
-    const rawPub = Buffer.from(kB64, 'base64url');
-    const pubKey = crypto.createPublicKey({
-      key: {
-        kty: 'EC',
-        crv: 'P-256',
-        x: rawPub.subarray(1, 33).toString('base64url'),
-        y: rawPub.subarray(33, 65).toString('base64url'),
-      },
-      format: 'jwk',
-    });
-    const verified = crypto.verify(
-      'sha256',
-      Buffer.from(`${hB64}.${bB64}`, 'utf8'),
-      { key: pubKey, dsaEncoding: 'ieee-p1363' },
-      Buffer.from(sigB64, 'base64url'),
-    );
-    assert.equal(verified, true);
   });
+
+  for (const zeros of [1, 2]) {
+    it(`signs and sends with a key it makes that starts with ${zeros} zero byte${zeros > 1 ? 's' : ''}`, async (t) => {
+      const dir = makeTempDir();
+      try {
+        const made = Buffer.concat([Buffer.alloc(zeros), Buffer.alloc(32 - zeros, 7)]);
+        const { createECDH } = crypto;
+        t.mock.method(crypto, 'createECDH', (curve) => {
+          const ecdh = createECDH(curve);
+          ecdh.generateKeys = () => ecdh.setPrivateKey(made);
+          return ecdh;
+        }, { times: 1 });
+        const keys = generateVapidKeyPair();
+
+        const phone = crypto.createECDH('prime256v1');
+        phone.generateKeys();
+        const state = new HubState({ stateDir: dir, bridgeToken: 'bridge-secret-token-1234' });
+        state.syncAuth({
+          pairedHashes: [],
+          vapidPrivateKey: keys.privateKey,
+          vapidPublicKey: keys.publicKey,
+          pushSubscriptions: [{ endpoint: 'https://web.push.apple.com/sub1', p256dh: toBase64Url(phone.getPublicKey()), auth: toBase64Url(crypto.randomBytes(16)) }],
+        });
+        state.syncSnapshot({ notifyFinished: 'on', doNotDisturb: false });
+        const requests = [];
+        const dispatcher = new PushDispatcher({ state, sendHttp: async (request) => { requests.push(request); return 201; } });
+        const { sent } = await dispatcher.notify({ alertId: 'a1', kitten: { name: 'Builder' }, kind: 'approval', openKey: 'activity' });
+
+        assert.equal(sent, 1, `the push was never sent, with a private key of ${Buffer.from(keys.privateKey, 'base64url').length} bytes`);
+        assert.equal(keys.privateKey, toBase64Url(made));
+        assert.equal(claimsSignedBy(keys.publicKey, requests[0].headers.Authorization).aud, 'https://web.push.apple.com');
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
 
   it('validates push subscriptions strictly against allowed push services', () => {
     const phone = crypto.createECDH('prime256v1');

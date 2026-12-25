@@ -62,8 +62,10 @@ export function isValidSubscription(subscription) {
 export function generateVapidKeyPair() {
   const ecdh = crypto.createECDH('prime256v1');
   ecdh.generateKeys();
+  // Outside the repo: Node leaves out the zero bytes a private key starts with.
+  const key = ecdh.getPrivateKey();
   return {
-    privateKey: toBase64Url(ecdh.getPrivateKey()),
+    privateKey: toBase64Url(Buffer.concat([Buffer.alloc(32 - key.length), key])),
     publicKey: toBase64Url(ecdh.getPublicKey()),
   };
 }
