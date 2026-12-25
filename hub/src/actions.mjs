@@ -1,8 +1,5 @@
 import crypto from 'node:crypto';
 import {
-  formatAskAnswerNote,
-  formatChoiceAnswerNote,
-  formatIdeaAnswerNote,
   formatManualCarryOnNote,
   isValidWorkspaceContent,
   safeAttachmentName,
@@ -118,7 +115,7 @@ export class StandbyActions {
       case 'choose':
         return this.#handleChooseCard(ask, model);
       case 'idea':
-        return this.#handleIdeaCard(ask, model);
+        return { status: 409 };
       case 'done':
         return this.#handleDone(ask, model);
       case 'clear':
@@ -301,9 +298,7 @@ export class StandbyActions {
     if (!entry) return { status: 409 };
 
     if (entry.change) {
-      if (ask.value !== 'ignore' && ask.value !== 'decline') {
-        return { status: 409 };
-      }
+      if (ask.value !== 'ignore') return { status: 409 };
       this.state.localAnsweredCards.add(entry.id);
       this.state.recordReconcileAction({ kind: 'dismissChange', id: entry.id, value: ask.value });
       this.onChange();
@@ -317,19 +312,7 @@ export class StandbyActions {
       return { status: 200, json: {} };
     }
 
-    if (entry.machine !== 'server') return { status: 409 };
-    if (ask.value !== 'accept' && ask.value !== 'decline') return { status: 409 };
-
-    const note = formatAskAnswerNote(entry.ask, ask.value === 'accept');
-    await this.t3.dispatchFollowUp({
-      threadId: entry.threadID,
-      text: note,
-      followUpBehavior: model.snap.followUpBehavior,
-      createdBy: 'agent',
-    });
-    this.state.localAnsweredCards.add(entry.id);
-    this.onChange();
-    return { status: 200, json: {} };
+    return { status: 409 };
   }
 
   async #handleChooseCard(ask, model) {
@@ -341,38 +324,7 @@ export class StandbyActions {
       this.onChange();
       return { status: 200, json: {} };
     }
-    if (entry.machine !== 'server') return { status: 409 };
-    const idx = Number.parseInt(String(ask.value), 10);
-    if (!Number.isInteger(idx) || idx < 0 || idx >= entry.choice.options.length) return { status: 409 };
-    const note = formatChoiceAnswerNote(entry.choice, idx);
-    await this.t3.dispatchFollowUp({
-      threadId: entry.threadID,
-      text: note,
-      followUpBehavior: model.snap.followUpBehavior,
-      createdBy: 'agent',
-    });
-    this.state.localAnsweredCards.add(entry.id);
-    this.onChange();
-    return { status: 200, json: {} };
-  }
-
-  async #handleIdeaCard(ask, model) {
-    const entry = model.ideas.find((i) => i.id === ask.id);
-    if (!entry) return { status: 409 };
-    if (!['do', 'later', 'no'].includes(ask.value)) return { status: 409 };
-    if (entry.machine !== 'server') return { status: 409 };
-
-    const note = formatIdeaAnswerNote(entry.idea, ask.value);
-    await this.t3.dispatchFollowUp({
-      threadId: entry.threadID,
-      text: note,
-      followUpBehavior: model.snap.followUpBehavior,
-      createdBy: 'agent',
-    });
-    this.state.localDismissedIdeas.add(entry.id);
-    this.state.recordReconcileAction({ kind: 'ideaAction', id: entry.id, value: ask.value, threadId: entry.threadID });
-    this.onChange();
-    return { status: 200, json: {} };
+    return { status: 409 };
   }
 
   async #handleDone(ask, model) {

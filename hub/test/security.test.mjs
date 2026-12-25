@@ -210,6 +210,22 @@ describe('Hub security boundaries & HTTP contract', () => {
     }
   });
 
+  it('reads a request the way your Mac does', () => {
+    const block = (request) => extractRequestsFromReply(['```shades-request', JSON.stringify(request), '```'].join('\n'));
+    const requests = (extra) => [
+      { ask: `Send the note${extra}`, why: 'Reason' },
+      { ask: 'Send the note', why: `Reason${extra}` },
+      { idea: `Tidy${extra} up`, why: 'Reason', size: 'Small' },
+      { choose: `Which${extra} one`, why: 'Reason', options: [{ label: 'One', does: 'First' }, { label: 'Two', does: 'Second' }] },
+      { choose: 'Which one', why: 'Reason', options: [{ label: `On${extra}e`, does: 'First' }, { label: 'Two', does: 'Second' }] },
+      { choose: 'Which one', why: 'Reason', options: [{ label: 'One', does: `Fir${extra}st` }, { label: 'Two', does: 'Second' }] },
+    ];
+    for (const request of requests('')) assert.equal(block(request).length, 1, JSON.stringify(request));
+    for (const code of [0x00ad, 0x034f, 0x061c, 0x115f, 0x180e, 0x200b, 0x200d, 0x200e, 0x202e, 0x2060, 0x2064, 0x2069, 0x3164, 0xe000, 0xfe0f, 0xffa0, 0xfffe, 0xe0041, 0xe0100]) {
+      for (const request of requests(`${String.fromCodePoint(code)}x`)) assert.deepEqual(block(request), [], `${code.toString(16)} ${Object.keys(request)[0]}`);
+    }
+  });
+
   it('refuses cross-origin T3 upload and asset URLs', () => {
     assert.equal(sameOriginUrl('http://127.0.0.1:3773', '/upload/123'), 'http://127.0.0.1:3773/upload/123');
     assert.throws(() => sameOriginUrl('http://127.0.0.1:3773', 'https://evil.example.com/upload/123'));

@@ -956,6 +956,12 @@ function buildCardRow(kind, item, model, extra = {}) {
   return row;
 }
 
+const ANSWERED_ON_YOUR_MAC = "Answer this one on your Mac, once it's awake.";
+
+function optionsToRead(choice) {
+  return [...choice.options.map(({ label, does }) => `${label}: ${does}`), choice.review].filter(Boolean).join('\n');
+}
+
 function buildActivityRows(model) {
   const rows = [];
   const waitingRows = [];
@@ -994,13 +1000,10 @@ function buildActivityRows(model) {
       waitingRows.push(buildCardRow('choose', { ...entry, threadTitle: entry.choice.choose }, model, {
         title: entry.choice.choose,
         text: entry.choice.why,
-        ...(entry.choice.review ? { answer: entry.choice.review } : {}),
+        answer: optionsToRead(entry.choice),
         open: `r:${escapePlacePart(entry.id)}@${escapePlacePart(entry.threadID)}`,
-        choices: entry.choice.options.map((opt, idx) => ({
-          label: opt.label,
-          value: String(idx),
-          does: opt.does,
-        })),
+        footer: ANSWERED_ON_YOUR_MAC,
+        choices: [],
       }));
     } else if (entry.change) {
       waitingRows.push(buildCardRow('change', entry, model, {
@@ -1010,14 +1013,13 @@ function buildActivityRows(model) {
       }));
     } else if (entry.ask) {
       const choices = [
-        { label: 'Deny', value: 'decline' },
-        { label: 'Allow', value: 'accept' },
         ...(entry.ask.readFromWords ? [{ label: 'Reply', value: 'reply' }] : []),
         { label: 'Ignore', value: 'ignore' },
       ];
       waitingRows.push(buildCardRow('ask', entry, model, {
         ...(entry.ask.review ? { answer: entry.ask.review } : {}),
         ...(entry.ask.readFromWords ? { open: `r:${escapePlacePart(entry.id)}@${escapePlacePart(entry.threadID)}` } : {}),
+        footer: ANSWERED_ON_YOUR_MAC,
         choices,
       }));
     } else {
@@ -1106,12 +1108,12 @@ function buildActivityRows(model) {
       const cleanTitle = stripOwnerPrefix(entry.threadTitle || '', kitten);
       const detail = [kitten?.name, entry.idea.size, cleanTitle].filter(Boolean).join(' · ');
       const row = {
-        kind: 'idea',
+        kind: 'report',
         id: entry.id,
-        title: entry.idea.idea,
+        title: kitten?.name || 'Shades',
         name: kitten?.name || 'Shades',
-        detail,
-        text: entry.idea.why,
+        footer: `${detail}. ${ANSWERED_ON_YOUR_MAC}`,
+        text: `${entry.idea.idea}\n\n${entry.idea.why}`,
         cat: catKeyFor('sit', kitten?.color),
         at: Math.round(entry.at || model.nowMs),
         group: kitten?.id || 'shades',
@@ -1344,7 +1346,9 @@ function buildThreadRows(thread, model) {
       rows.push(buildCardRow('choose', { ...entry, threadTitle: entry.choice.choose }, model, {
         title: entry.choice.choose,
         text: entry.choice.why,
-        choices: entry.choice.options.map((opt, idx) => ({ label: opt.label, value: String(idx), does: opt.does })),
+        answer: optionsToRead(entry.choice),
+        footer: ANSWERED_ON_YOUR_MAC,
+        choices: [{ label: 'Ignore', value: 'ignore' }],
       }));
     } else if (entry.change) {
       rows.push(buildCardRow('change', entry, model, {
@@ -1353,11 +1357,8 @@ function buildThreadRows(thread, model) {
       }));
     } else if (entry.ask) {
       rows.push(buildCardRow('ask', entry, model, {
-        choices: [
-          { label: 'Deny', value: 'decline' },
-          { label: 'Allow', value: 'accept' },
-          { label: 'Ignore', value: 'ignore' },
-        ],
+        footer: ANSWERED_ON_YOUR_MAC,
+        choices: [{ label: 'Ignore', value: 'ignore' }],
       }));
     }
   }

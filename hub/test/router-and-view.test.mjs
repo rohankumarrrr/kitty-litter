@@ -216,23 +216,29 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
       assert.equal(fakeT3.rpcLog.some((r) => r.tag === 'orchestration.launchThread'), false);
 
       const actView = buildStandbyPhoneView({ key: 'activity', state: hub.state, t3: hub.t3 });
-      const chooseRow = actView.rows.find((r) => r.kind === 'choose');
-      const askRow = actView.rows.find((r) => r.kind === 'ask');
-      const ideaRow = actView.rows.find((r) => r.kind === 'idea');
-      assert.ok(chooseRow && askRow && ideaRow);
+      const cards = actView.rows.filter((r) => ['choose', 'ask', 'idea', 'report'].includes(r.kind));
+      assert.deepEqual(cards.map((r) => r.kind), ['choose', 'ask', 'report']);
+      for (const row of cards) {
+        assert.match(row.footer, /on your Mac/);
+        assert.deepEqual((row.choices || []).map((c) => c.value).filter((value) => !['ignore', 'reply'].includes(value)), []);
+      }
+      const [chooseRow, askRow, ideaRow] = cards;
+      assert.match(chooseRow.answer, /Postgres/);
+      assert.match(ideaRow.text, /Add metrics endpoint/);
 
-      assert.equal((await actPost({ act: 'choose', id: chooseRow.id, value: '1' })).status, 200);
-      assert.equal((await actPost({ act: 'ask', id: askRow.id, value: 'accept' })).status, 200);
-      assert.equal((await actPost({ act: 'idea', id: ideaRow.id, value: 'do' })).status, 200);
+      for (const [act, id, values] of [
+        ['choose', chooseRow.id, ['0', '1']],
+        ['ask', askRow.id, ['accept', 'decline']],
+        ['idea', ideaRow.id, ['do', 'later', 'no']],
+      ]) {
+        for (const value of values) assert.equal((await actPost({ act, id, value })).status, 409, `${act} ${value}`);
+      }
+      assert.equal(fakeT3.rpcLog.some((r) => r.tag === 'orchestration.dispatchCommand' && r.payload.type === 'message.dispatch'), false);
 
-      const dispatches = fakeT3.rpcLog.filter((r) => r.tag === 'orchestration.dispatchCommand' && r.payload.type === 'message.dispatch');
-      const chooseDispatch = dispatches.find((d) => d.payload.text.startsWith('---\n') && d.payload.text.includes('Postgres'));
-      const askDispatch = dispatches.find((d) => d.payload.text.startsWith('---\n') && d.payload.text.includes('Publish release v1'));
-      const ideaDispatch = dispatches.find((d) => d.payload.text.startsWith('---\n') && d.payload.text.includes('Add metrics endpoint'));
-      assert.ok(chooseDispatch && askDispatch && ideaDispatch);
-      assert.equal(chooseDispatch.payload.deliveryIntent, 'steer');
-      assert.equal(askDispatch.payload.deliveryIntent, 'steer');
-      assert.equal(ideaDispatch.payload.deliveryIntent, 'steer');
+      assert.equal((await actPost({ act: 'choose', id: chooseRow.id, value: 'ignore' })).status, 200);
+      assert.equal((await actPost({ act: 'ask', id: askRow.id, value: 'ignore' })).status, 200);
+      const after = buildStandbyPhoneView({ key: 'activity', state: hub.state, t3: hub.t3 });
+      assert.equal(after.rows.some((r) => r.id === chooseRow.id || r.id === askRow.id), false);
 
       fakeT3.threads.get('th-card').status = 'running';
       fakeT3.threads.get('th-card').activeRunId = 'run-card-2';
@@ -259,7 +265,7 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
     }
   });
 
-  it('steers hub router forwards and cards by default, honors queue setting, and falls back when T3 rejects steer', async () => {
+  it('steers hub router forwards by default, honors queue setting, and falls back when T3 rejects steer', async () => {
     const dir = makeTempDir();
     const fakeT3 = createFakeT3Server({ environmentId: 'env-srv-steer' });
     const { origin: t3Origin } = await fakeT3.start();
@@ -425,15 +431,6 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
       const queuedDispatches = fakeT3.rpcLog.slice(beforeQueue).filter((r) => r.tag === 'orchestration.dispatchCommand' && r.payload.type === 'message.dispatch');
       assert.equal(queuedDispatches.length, 1);
       assert.equal(queuedDispatches[0].payload.deliveryIntent, undefined);
-
-      const actView = buildStandbyPhoneView({ key: 'activity', state: hub.state, t3: hub.t3 });
-      const askRow = actView.rows.find((r) => r.kind === 'ask');
-      assert.ok(askRow);
-      const beforeCard = fakeT3.rpcLog.length;
-      assert.equal((await actPost({ act: 'ask', id: askRow.id, value: 'accept' })).status, 200);
-      const cardDispatches = fakeT3.rpcLog.slice(beforeCard).filter((r) => r.tag === 'orchestration.dispatchCommand' && r.payload.type === 'message.dispatch');
-      assert.equal(cardDispatches.length, 1);
-      assert.equal(cardDispatches[0].payload.deliveryIntent, undefined);
     } finally {
       await hub.stop();
       await fakeT3.stop();
