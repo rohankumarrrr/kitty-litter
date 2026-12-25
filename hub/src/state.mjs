@@ -45,6 +45,11 @@ function arrayOfStrings(value) {
   return Array.isArray(value) ? value.filter((item) => typeof item === 'string') : [];
 }
 
+function wholeFolderList(value) {
+  const isWhole = Array.isArray(value) && value.every((folder) => typeof folder === 'string' && folder.startsWith('/'));
+  return isWhole ? value : null;
+}
+
 function defaultSnapshot() {
   return {
     syncedAt: null,
@@ -160,18 +165,13 @@ export function sanitizeSnapshot(raw, fallbackSyncedAt = null) {
   if (!isPlainObject(raw)) return base;
   const waitingRaw = isPlainObject(raw.waiting) ? raw.waiting : {};
   const prioritiesRaw = isPlainObject(raw.priorities) ? raw.priorities : {};
-  const privateFolders = Array.isArray(raw.privateFolders)
-    ? arrayOfStrings(raw.privateFolders)
-    : isPlainObject(raw.privateFolders) && Array.isArray(raw.privateFolders.folders)
-      ? arrayOfStrings(raw.privateFolders.folders)
-      : null;
 
   return {
     ...base,
     syncedAt: typeof raw.syncedAt === 'number' && Number.isFinite(raw.syncedAt) ? raw.syncedAt : fallbackSyncedAt,
     macEnvironmentId: typeof raw.macEnvironmentId === 'string' ? raw.macEnvironmentId : null,
     serverSendsScreen: raw.serverSendsScreen === true,
-    privateFolders,
+    privateFolders: wholeFolderList(isPlainObject(raw.privateFolders) ? raw.privateFolders.folders : raw.privateFolders),
     kittens: arrayOfObjects(raw.kittens).filter((k) => typeof k.id === 'string' && typeof k.name === 'string'),
     threads: isPlainObject(raw.threads) ? raw.threads : {},
     listed: isPlainObject(raw.listed) ? raw.listed : {},
