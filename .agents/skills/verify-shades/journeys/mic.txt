@@ -23,14 +23,21 @@ channels
 wait 2
 channel shades
 wait 1
-voiceover box
+voiceover shadesbox
 voiceover press Speak
 wait 1.6
-voiceover box
+voiceover shadesbox
 draw .verify/shades/mic/4-shades-listening
 windows
 voiceover press Done speaking
 wait 2.5
 draw .verify/shades/mic/5-shades-sent
+mic-limit 2
+voiceover press Speak
+wait 1
+voiceover press Done speaking
+wait 4
+voiceover shadesbox
+draw .verify/shades/mic/6-past-the-limit
 front
 windows
