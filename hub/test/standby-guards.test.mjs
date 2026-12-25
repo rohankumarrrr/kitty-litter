@@ -84,6 +84,9 @@ describe('Files and the thread a thread came from', () => {
     assert.deepEqual(takesAny(gone({}), kitten('Garden')), ['yours']);
     assert.deepEqual(takesAny(gone({ repositoryKey: 'example.com/garden' }), kitten('Garden')), ['yours', 'from-a-gone-one']);
     assert.deepEqual(takesAny(gone({ machine: 'mac' }), kitten('Garden')), ['yours', 'from-a-gone-one']);
+    projects.set('garden-copy', { ...projects.get('garden'), id: 'garden-copy', workspaceRoot: '/srv/garden-copy' });
+    assert.deepEqual(takesAny(new Map(), kitten('Garden')), []);
+    projects.delete('garden-copy');
   });
 
   it('go only to a thread whose mode takes them, as on the Mac', () => {
@@ -266,9 +269,7 @@ describe('What your phone shows and sends while the Mac sleeps', { timeout: 20_0
 
   describe('What a box says about files', () => {
     const placeholder = (key) => buildStandbyPhoneView({ key, state: hub.state, t3: hub.t3 }).box.placeholder;
-    const NONE = '… no files while your Mac sleeps';
-
-    it("is that they can't go while your Mac sleeps, where they can't", async () => {
+    it("is that they can't go, where they could if this were somewhere else or your Mac were awake", async () => {
       t3.projects.set('orchard', { id: 'orchard', title: 'orchard', workspaceRoot: '/srv/orchard', repositoryIdentity: { canonicalKey: 'example.com/orchard' } });
       t3.broadcastShell({ kind: 'project.updated', project: t3.projects.get('orchard') });
       t3.threads.set('elsewhere', { ...t3.threads.get('pinned'), id: 'elsewhere', projectId: 'orchard', title: 'Pick apples', status: 'running', activeRunId: 'run-2', updatedAt: new Date(Date.now() + 60_000).toISOString() });
@@ -276,9 +277,9 @@ describe('What your phone shows and sends while the Mac sleeps', { timeout: 20_0
       await until(() => hub.t3.threads.has('elsewhere') && hub.t3.projects.has('orchard'));
       const all = () => ['t:pinned@threads', 't:elsewhere@threads', 'c:/mac/alpha'].map(placeholder);
       lockTo(null, { serverSendsScreen: true });
-      assert.deepEqual(all(), ['Reply…', `Reply${NONE}`, 'Message Alpha']);
+      assert.deepEqual(all(), ['Reply…', 'Reply… no files here', 'Message Alpha']);
       lockTo(null, { serverSendsScreen: false });
-      assert.deepEqual(all(), [`Reply${NONE}`, `Reply${NONE}`, `Message Alpha${NONE}`]);
+      assert.deepEqual(all(), ['Reply…', 'Reply…', 'Message Alpha… no files now']);
     });
 
     it('and what you sent Shades says when its file was left out', async () => {
@@ -289,6 +290,25 @@ describe('What your phone shows and sends while the Mac sleeps', { timeout: 20_0
       assert.deepEqual(sent.filter((message) => message.threadId === 'elsewhere').map((message) => message.attachments.length), [0]);
       assert.equal(route.fileLeftOut, true);
       assert.deepEqual(cards(), ['Your file was left out.']);
+    });
+  });
+
+  describe("A kitten whose folder has no repository your Mac knows", () => {
+    const loose = kitten('Loose', { folder: '/srv/garden', project: '/srv/garden', workspace: '/srv/garden', folderRepositoryKey: undefined, projectRepositoryKey: undefined });
+    const box = () => buildStandbyPhoneView({ key: 'c:/mac/loose', state: hub.state, t3: hub.t3 }).box;
+
+    it('takes words on the server and no file', async () => {
+      const changes = { kittens: [kitten('Alpha'), loose], serverSendsScreen: true };
+      const refused = await send('@Loose add this up', null, { file: 'bill.png', ...changes });
+      assert.deepEqual([refused.started, refused.route.kind], [[], 'failed']);
+      assert.deepEqual([box().files, box().placeholder], [false, 'Message Loose… no files now']);
+      assert.deepEqual((await send('@Loose add this up', null, changes)).started.map((thread) => thread.projectId), ['garden']);
+    });
+
+    it("isn't mixed up with another folder at the same path", async () => {
+      const changes = { kittens: [{ ...loose, projectRepositoryKey: 'example.com/elsewhere' }], serverSendsScreen: true };
+      const { route, started } = await send('@Loose add this up', null, changes);
+      assert.deepEqual([started, route.kind], [[], 'failed']);
     });
   });
 
@@ -360,10 +380,15 @@ describe('What your phone shows and sends while the Mac sleeps', { timeout: 20_0
 
     it('is held, in plain words, when Lockdown goes off while it waits its turn', async () => {
       hub.state.clearStandbyOverlay();
-      const sent = Promise.all([send('Add up the bills', { kitten: '/mac/alpha' }), send('And the rent', { kitten: '/mac/alpha' })]);
+      const release = t3.hold('orchestration.launchThread');
+      const calls = t3.rpcLog.length;
+      const first = send('Add up the bills', { kitten: '/mac/alpha' });
+      await until(() => t3.rpcLog.slice(calls).some((call) => call.tag === 'orchestration.launchThread'));
+      const second = send('And the rent', { kitten: '/mac/alpha' });
       await until(() => hub.state.localRoutes.length === 2);
       lockTo(null);
-      await sent;
+      release();
+      await Promise.all([first, second]);
       await until(() => hub.state.localRoutes.every((route) => route.kind !== 'routing'));
       assert.deepEqual(hub.state.localRoutes.map((route) => route.kind), ['lockdown', 'answered']);
       assert.match(hub.state.localRoutes[1].answer, /^You turned Lockdown off/);

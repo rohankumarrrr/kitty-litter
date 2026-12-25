@@ -17,7 +17,8 @@ const COLOR_NEEDS_YOU = '#ff5c72';
 const COLOR_IDLE = '#3dd68c';
 const COLOR_STALLED = '#f5a524';
 const CARRY_ON_WINDOW_MS = 24 * 60 * 60 * 1000;
-const NO_FILES_NOW = '… no files while your Mac sleeps';
+const NO_FILES_HERE = '… no files here';
+const NO_FILES_NOW = '… no files now';
 
 export function escapePlacePart(text) {
   if (/^[A-Za-z0-9\-_]+$/.test(text)) return text;
@@ -1634,7 +1635,7 @@ export function buildStandbyPhoneView({ key, state, t3, localKittens = [], nowMs
       const box = isServerThread
         ? {
             label: thread.title ? `Replies in ${thread.title}` : 'Replies in this thread',
-            placeholder: files ? 'Reply…' : `Reply${NO_FILES_NOW}`,
+            placeholder: files || !model.snap.serverSendsScreen ? 'Reply…' : `Reply${NO_FILES_HERE}`,
             ready: true,
             files,
             ...(stoppable ? { stoppable: true, threadID: thread.id } : {}),

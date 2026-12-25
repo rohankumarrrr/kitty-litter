@@ -140,7 +140,7 @@ export function kittensSharingWorkspace(kitten, kittens = []) {
 }
 
 export function kittenMayReceiveFilesOnServer({ kitten, kittens = [], serverSendsScreen = false }) {
-  if (!serverSendsScreen || !kitten) return false;
+  if (!serverSendsScreen || !kitten?.projectRepositoryKey) return false;
   const all = kittensSharingWorkspace(kitten, kittens);
   return all.every((k) => kittenSeesScreen(k) && !kittenRefusesAttachedFiles(k));
 }
@@ -162,6 +162,11 @@ function isOnYourMac(repositoryKey, kittens) {
   return Boolean(repositoryKey) && kittens.some((k) => [k.folderRepositoryKey, k.projectRepositoryKey].includes(repositoryKey));
 }
 
+function isTheOnlyOne(project, projects) {
+  const key = project?.repositoryIdentity?.canonicalKey;
+  return [...projects.values()].filter((other) => other?.repositoryIdentity?.canonicalKey === key).length === 1;
+}
+
 export function threadMayReceiveFiles({ threadId, title = '', projectPath = null, repositoryKey = null, kittens = [], t3 = null, listed = null, serverSendsScreen = false }) {
   const target = t3?.threads?.get(threadId);
   if (!serverSendsScreen || !target || !modeTakesFiles(target)) return false;
@@ -177,7 +182,7 @@ export function threadMayReceiveFiles({ threadId, title = '', projectPath = null
     const entry = listed?.get ? listed.get(currentId) : null;
     if (!shell && !entry) return false;
     const proj = shell && t3?.projects ? t3.projects.get(shell.projectId) : null;
-    if (shell && !isOnYourMac(proj?.repositoryIdentity?.canonicalKey, kittens)) return false;
+    if (shell && !(isOnYourMac(proj?.repositoryIdentity?.canonicalKey, kittens) && isTheOnlyOne(proj, t3.projects))) return false;
     if (!shell && entry.machine === 'server' && !isOnYourMac(entry.repositoryKey, kittens)) return false;
     const curMatches = kittensBelongingToThread(
       {
@@ -450,15 +455,14 @@ export class ServerRouter {
     const repoKey = kitten.projectRepositoryKey || kitten.repositoryKey || null;
     if (repoKey) {
       const matched = this.t3.projectForRepository(repoKey);
-      if (matched) {
-        const folderProject = kitten.folderRepositoryKey && kitten.folderRepositoryKey !== repoKey
-          ? this.t3.projectForRepository(kitten.folderRepositoryKey)
-          : matched;
-        return {
-          projectId: matched.id,
-          serverFolder: folderProject?.workspaceRoot || matched.workspaceRoot,
-        };
-      }
+      if (!matched) return null;
+      const folderProject = kitten.folderRepositoryKey && kitten.folderRepositoryKey !== repoKey
+        ? this.t3.projectForRepository(kitten.folderRepositoryKey)
+        : matched;
+      return {
+        projectId: matched.id,
+        serverFolder: folderProject?.workspaceRoot || matched.workspaceRoot,
+      };
     }
     const byPath = this.t3.projectAtPath(kitten.workspace || kitten.project || kitten.folder);
     if (byPath) {

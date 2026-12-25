@@ -302,7 +302,7 @@ export function createFakeT3Server({ environmentId = 'env-server-1', serverVersi
         threads.set(shell.id, shell);
         projections.set(shell.id, projection);
         unlessHeld('thread.updated', () => broadcastShell({ kind: 'thread.updated', location: 'active', thread: shell }));
-        replySuccess({ threadId: shell.id, projection, sequence: 1 });
+        unlessHeld(tag, () => replySuccess({ threadId: shell.id, projection, sequence: 1 }));
         return;
       }
 
