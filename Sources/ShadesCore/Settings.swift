@@ -358,8 +358,11 @@ public struct Settings: Codable, Sendable, Equatable {
         }
     }
 
-    public func saveKeepingWhatOnlyTheFlagsSet(isInstalledApp: Bool = true, to file: URL = fileURL) throws {
+    public func saveKeepingWhatOnlyTheFlagsSet(isInstalledApp: Bool = true, lockdownForThisRun: Lockdown? = nil, to file: URL = fileURL) throws {
         var next = self
+        if let lockdownForThisRun, lockdown?.kitten == lockdownForThisRun.kitten {
+            next.lockdown = FileManager.default.fileExists(atPath: file.path) ? Self.load(from: file).lockdown : nil
+        }
         if FileManager.default.fileExists(atPath: file.path) {
             let onDisk = Self.load(from: file)
             if onDisk.read(.server) { next.server = onDisk.server } else { next.server?.sendsScreen = false }

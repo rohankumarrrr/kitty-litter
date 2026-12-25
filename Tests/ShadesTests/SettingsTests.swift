@@ -124,6 +124,30 @@ final class SettingsTests: XCTestCase {
         }
     }
 
+    func testLockdownSetByItsFlagIsForThatRunOnlyAndOneYouPickIsKept() throws {
+        let flag = Lockdown(kitten: "steve")
+        for already in [nil, Lockdown(kitten: "cali")] {
+            let file = try settingsFolder().appendingPathComponent("settings.json")
+            try Settings(lockdown: already).save(to: file)
+            var running = Settings.load(from: file)
+            running.lockdown = Lockdown(kitten: "steve", thread: "t")
+            running.textSize = .larger
+            try running.saveKeepingWhatOnlyTheFlagsSet(lockdownForThisRun: flag, to: file)
+            XCTAssertEqual(Settings.load(from: file).lockdown, already, "what the flag set isn't kept")
+            XCTAssertEqual(Settings.load(from: file).textSize, .larger, "what you changed is")
+
+            running.lockdown = Lockdown(kitten: "penny")
+            try running.saveKeepingWhatOnlyTheFlagsSet(lockdownForThisRun: flag, to: file)
+            XCTAssertEqual(Settings.load(from: file).lockdown, Lockdown(kitten: "penny"))
+            running.lockdown = nil
+            try running.saveKeepingWhatOnlyTheFlagsSet(lockdownForThisRun: flag, to: file)
+            XCTAssertNil(Settings.load(from: file).lockdown, "and turning it off is yours too")
+        }
+        let none = try settingsFolder().appendingPathComponent("settings.json")
+        try Settings(lockdown: flag).saveKeepingWhatOnlyTheFlagsSet(lockdownForThisRun: flag, to: none)
+        XCTAssertNil(Settings.load(from: none).lockdown, "nor with no settings saved yet")
+    }
+
     func testTheSyncCommandFlagKeepsItsWordsAndTurnsAwayOneThatIsntAFullPath() throws {
         let file = try settingsFolder().appendingPathComponent("settings.json")
         var before = Settings()
