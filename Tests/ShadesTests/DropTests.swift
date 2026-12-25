@@ -116,6 +116,13 @@ final class DropTests: XCTestCase {
         XCTAssertEqual(snapshot.attachments.count, 1)
     }
 
+    func testWhatsTooBigIsToldTheLimitItWentOver() {
+        let tooBig = Data(count: AgentAttachment.maxFileBytes + 1)
+        XCTAssertEqual(Drop.picture(tooBig).refusalReason, "Images can be up to 50 MB.")
+        XCTAssertEqual(Drop.bytes(tooBig, name: "a.zip").refusalReason, "Files can be up to 50 MB.")
+        XCTAssertNil(Drop.picture(tooBig.dropLast()).refusalReason)
+    }
+
     func testALinkIsOnlyItsAddress() throws {
         let link = try XCTUnwrap(URL(string: "https://jobs.example.com/listing/123"))
         let snapshot = try XCTUnwrap(Drop.link(link).snapshot())

@@ -141,7 +141,7 @@ public enum Drop: Sendable, Equatable {
             return "Only files, photos, and videos can be attached."
         case .picture(let data):
             if data.isEmpty { return "That picture is empty." }
-            if data.count > AgentAttachment.maxFileBytes { return "Images can be up to 10 MB." }
+            if data.count > AgentAttachment.maxFileBytes { return "Images can be up to 50 MB." }
             return nil
         case .bytes(let data, _):
             if data.isEmpty { return "That file is empty." }
