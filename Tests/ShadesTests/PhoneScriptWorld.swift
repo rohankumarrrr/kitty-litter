@@ -480,6 +480,7 @@ enum PhoneScriptWorld {
             headers: { get: () => null },
             json: async () => JSON.parse(text),
             text: async () => text,
+            blob: async () => ({ size: text.length, type: '' }),
             body: call ? { pipeThrough: () => ({ getReader: () => ({ read: () => read(call) }) }) } : null,
           });
           const read = (call) => new Promise((resolve, reject) => {

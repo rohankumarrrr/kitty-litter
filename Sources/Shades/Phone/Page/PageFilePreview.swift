@@ -500,9 +500,9 @@ enum PageFilePreview {
           if (!activeFilePreview || activeFilePreview.source === 'inline' || activeFilePreview.source === 'remote') return;
           const btn = $('fileshare');
           if (btn.disabled) return;
-          const seq = previewSeq;
           const holding = pass;
           const target = activeFilePreview;
+          const isShown = () => target === activeFilePreview && $('filesheet').open && pass && pass === holding;
           const name = (activePreviewData && activePreviewData.name) || target.name;
           const serverMime = activePreviewData && activePreviewData.mime;
           const previous = btn.textContent;
@@ -515,23 +515,27 @@ enum PageFilePreview {
               : { thread: target.thread, id: target.id };
             const response = await request(endpoint, body);
             if (response && response.status === 401) { refused(holding); return; }
-            if (seq !== previewSeq || !pass || pass !== holding || !$('filesheet').open) return;
+            if (!isShown()) return;
             if (!response || !response.ok) { banner(words.couldntOpenFile); return; }
             const blob = await response.blob();
-            if (seq !== previewSeq || !pass || pass !== holding || !$('filesheet').open) return;
+            if (!isShown()) return;
             const type = blob.type || serverMime || 'application/octet-stream';
             await shareBlob(blob, name, type);
           } catch (error) {
-            if (seq === previewSeq && pass === holding) banner(words.couldntOpenFile);
+            if (isShown()) banner(words.couldntOpenFile);
           } finally {
-            if (seq === previewSeq) {
+            if (target === activeFilePreview) {
               btn.disabled = false;
               btn.textContent = previous;
             }
           }
         }
 
-        $('fileclose').onclick = () => { previewSeq += 1; closeSheet($('filesheet')); };
+        $('fileclose').onclick = () => {
+          previewSeq += 1;
+          activeFilePreview = null;
+          closeSheet($('filesheet'));
+        };
         $('filecopy').onclick = () => copyPreviewText();
         $('fileshare').onclick = () => sharePreviewFile();
         """#

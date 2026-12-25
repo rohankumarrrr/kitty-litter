@@ -1615,4 +1615,35 @@ final class PhonePageTests: XCTestCase {
         XCTAssertEqual(phone.errors, [])
     }
 
+    func testSharingAFileGoesOnWhileMoreOfItLoadsAndStopsWhenYouCloseIt() {
+        let phone = open(steveKey, Mac(book()))
+        let served = phone.mac
+        var isSlow = true
+        phone.mac = { [unowned self] request in
+            switch request.path {
+            case "/file-preview": return pages(request)
+            case "/workspace-file": return isSlow ? nil : .json([:])
+            default: return served(request)
+            }
+        }
+        phone.run("window.shared = 0; window.File = class {}; navigator.share = async () => { shared += 1; }")
+        openPDF(phone)
+        phone.tap("#fileshare")
+        phone.tap(".file-more-pages")
+        isSlow = false
+        phone.settle()
+        XCTAssertEqual(phone.read("shared") as? Int, 1, "loading more pages meanwhile doesn't lose the file you're sharing")
+        XCTAssertEqual(phone.text("fileshare"), "Share")
+        isSlow = true
+        phone.tap("#fileshare")
+        phone.tap("#fileclose")
+        isSlow = false
+        phone.settle()
+        XCTAssertEqual(phone.read("shared") as? Int, 1, "and a file you've closed isn't shared")
+        openPDF(phone)
+        phone.tap("#fileshare")
+        XCTAssertEqual(phone.read("shared") as? Int, 2)
+        XCTAssertEqual(phone.errors, [])
+    }
+
 }
