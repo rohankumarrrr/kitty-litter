@@ -531,8 +531,8 @@ extension AppController {
                             if errand != .correctionCopy {
                                 inbox.sentToServer.sent(SentToServer.Message(prompt.words, in: threadID, for: kitten.id, withScreen: snapshot != nil, correction: errand == .correction, at: now()))
                             }
-                            keepInbox()
                         }
+                        keepInbox()
                         onStarted?(.reached(threadID))
                         if errand == .work, projectID == nil, messagesThreads[threadID] == nil { catsWork[threadID] = now() }
                         let said = if let reason = place.ranHereSince {

@@ -40,6 +40,7 @@ After every event it checks:
 - **Rows match the threads.** Each thread has exactly one row waiting on you when the reference says it's stopped on you, and none otherwise. The reference, `Expected`, is the rule written plainly: a decision or failure stops it on you. Shipped, a note, settling, its pull request merging, archiving or Done clear that. A turn you didn't start never does. Your words dim the row, and the next note answers you only if no turn you didn't start ran in between.
 - **A row says it's waiting to hear back only while you are.** Once you've replied, one row of that thread is dimmed until the thread answers, whichever way its answer is filed, and none after.
 - **A turn you didn't start never takes a row out**, and **a second decision updates the row it has**, keeping its ID, rather than adding one.
+- **Following the threads says the inbox changed only when it did.** `Inbox.follow` answers whether a row came, went or changed. A yes when nothing had would write `inbox.json` and `waiting-on-you.json` whole on every update from T3.
 - **The record matches the rows.** The rows open in `inbox.record` are exactly the rows waiting on you, none is open twice, and none left before it came.
 
 ## Proving it can fail
@@ -50,6 +51,7 @@ After every event it checks:
 | The note path in `Inbox.file` keeping the thread's open decision | Nothing here, since `follow` closes the row as the turn starts. `InboxTests.testFilingRules` catches it, which covers T3 not sending a run's start |
 | `Inbox.fileSaid` leaving the decision you replied to alone, as before | `testARowLeftSayingSentAfterItsThreadAnsweredInTheBubbleIsCaught` at "a ends with decision, you reply to a's row, your reply reaches a, a ends with shipped: a has 1 rows saying it's waiting to hear back, but it has answered you", and the exhaustive walk on paths such as "a ends with decision, another thread or a check starts a turn in a, a ends with decision, you write to a in T3, a ends with note" |
 | `Inbox.moved` closing a row on any turn you didn't start, as before the coordinator fix | `testACoordinatorsQuestionWaitsThroughTurnsItsWorkersAndTheAppStart`: "a turn a didn't get from you took a row out" on its second step, and `WaitingOnYouTests.testACoordinatorsQuestionWaitsUntilYouAnswerThroughAnAppNotesTurn` |
+| `Inbox.follow` saying a Shipped or Also row changed each time its thread is gone, settled or merged, as before | The exhaustive walk: "following the threads said the inbox changed when it hadn't", and `InboxTests.testFollowingTheThreadsSaysTheInboxChangedOnlyWhenItDidHoweverARowEnds`, which names the row and how it ended |
 
 `testARowLeftSayingSentAfterItsThreadAnsweredInTheBubbleIsCaught` replays a row that kept saying "Sent. Waiting to hear back." after its thread had answered in the bubble. The other two replays are the audit's bugs: `testTheReRaiseFromTheAuditIsCaught` (a note from a turn you didn't start brought back a row you'd replied to) and `testAStaleRowFromTheAuditIsCaught` (a row stayed after its pull request merged).
 

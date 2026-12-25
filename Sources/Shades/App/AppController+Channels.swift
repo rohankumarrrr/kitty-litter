@@ -508,7 +508,7 @@ extension AppController {
             return
         }
         talk = threadID
-        inbox.updateRoute(echoID, at: now()) { $0.talkThreadID = threadID }
+        updateShadesRoute(echoID, refresh: false) { $0.talkThreadID = threadID }
         let publishesImmediately: Bool = {
             switch reading.outcome {
             case .answer(let text, _) where !text.isEmpty || reading.corrections.isEmpty:
