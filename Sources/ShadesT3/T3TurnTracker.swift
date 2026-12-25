@@ -8,6 +8,7 @@ struct T3TurnTracker {
     private(set) var runID: String?
     private(set) var isFinished = false
 
+    private var provider: String
     private var messages: [(id: String, text: String)] = []
     private var askedRequests: Set<String> = []
     private var commandsAndFileChanges: [String: T3Wire.TurnItem] = [:]
@@ -15,11 +16,12 @@ struct T3TurnTracker {
     private var lastErrorClass: String?
     private var lastUsageLimitResetAt: Date?
 
-    init(threadID: String, messageID: String, threadTitle: String, runID: String? = nil) {
+    init(threadID: String, messageID: String, threadTitle: String, runID: String? = nil, provider: String = "") {
         self.threadID = threadID
         self.messageID = messageID
         self.threadTitle = threadTitle
         self.runID = runID
+        self.provider = provider
     }
 
     mutating func apply(_ item: T3Wire.ThreadItem) -> [AgentReplyEvent] {
@@ -27,6 +29,7 @@ struct T3TurnTracker {
         switch item {
         case let .snapshot(projection, _):
             threadTitle = projection.thread.title
+            provider = projection.thread.modelSelection?.instanceId ?? provider
             var events: [AgentReplyEvent] = []
             let runs = projection.runs.compactMap(\.value)
             if let run = runs.first(where: { $0.userMessageId == messageID }) { runID = run.id }
@@ -97,7 +100,8 @@ struct T3TurnTracker {
                 summary: T3Wire.approvalSummary(
                     kind: kind,
                     item: item,
-                    related: item.nativeItemRef.flatMap { commandsAndFileChanges[$0.nativeId] }
+                    related: item.nativeItemRef.flatMap { commandsAndFileChanges[$0.nativeId] },
+                    provider: provider
                 ),
                 createdAt: item.startedAt ?? item.updatedAt ?? Date()
             ))]

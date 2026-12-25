@@ -161,7 +161,7 @@ actor T3ThreadHub {
         if let ref = item?.nativeItemRef {
             related = await turnItem(id: T3Wire.providerItemID(ref), threadID: pending.threadID)
         }
-        return T3Wire.approvalSummary(kind: pending.kind, item: item, related: related)
+        return T3Wire.approvalSummary(kind: pending.kind, item: item, related: related, provider: pending.provider)
     }
 
     private func requestItem(requestID: String, threadID: String) async -> T3Wire.TurnItem? {

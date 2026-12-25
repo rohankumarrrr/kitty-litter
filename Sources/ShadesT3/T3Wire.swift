@@ -1319,38 +1319,50 @@ enum T3Wire {
         return Dictionary(filed) { first, _ in first }
     }
 
-    // Outside the repo: Claude puts the command in prompt, but Codex puts its reason there, so the command comes from related.
-    static func approvalSummary(kind: ApprovalKind, item: TurnItem?, related: TurnItem? = nil) -> String {
-        let said = item?.prompt ?? item?.title ?? item?.reason
+    // Outside the repo: prompt says what would be done, and so does Codex's when its reason comes apart, in reason. An older T3 put Codex's reason in prompt, so with no reason there's no telling which it is.
+    static func approvalSummary(kind: ApprovalKind, item: TurnItem?, related: TurnItem? = nil, provider: String = "") -> String {
+        let said = shown(item?.prompt ?? item?.title)
+        let isCodex = (item?.nativeItemRef?.driver ?? provider).hasPrefix("codex")
+        let isEitherOne = isCodex && item?.reason == nil
+        let wouldDo = isEitherOne ? nil : said
+        let aside = isEitherOne ? said.map { "\nCodex says: \($0)" } ?? "" : ""
         switch kind {
         case .command:
-            let command = related?.input?.value.map(unwrappedCommand) ?? said
-            return shortened(command).map { "Run: \($0)" } ?? "Run a command"
+            let command = shown(related?.input?.value)
+            let act = isCodex ? unwrapped(wouldDo, around: command) : command ?? wouldDo
+            return (act.map { "Run: \($0)" } ?? "Run a command") + aside
         case .fileChange:
-            return shortened(related?.fileName ?? said).map { "Change: \($0)" } ?? "Change some files"
+            let file = shown(related?.fileName)
+            return ((isCodex ? wouldDo ?? file : file ?? wouldDo).map { "Change: \($0)" } ?? "Change some files") + aside
         case .fileRead:
-            return shortened(said).map { "Read: \($0)" } ?? "Read a file"
+            let file = shown(related?.fileName)
+            return ((isCodex ? wouldDo ?? file : file ?? wouldDo).map { "Read: \($0)" } ?? "Read a file") + aside
         case .mcpElicitation:
             let asker = item?.appName ?? "A tool"
-            return shortened(said).map { "\(asker) asks: \($0)" } ?? "\(asker) has a question"
+            return said.map { "\(asker) asks: \($0)" } ?? "\(asker) has a question"
         case .permission:
-            return shortened(said) ?? "Get more permissions"
+            return said ?? shown(item?.reason) ?? "Get more permissions"
         }
     }
 
-    // Outside the repo: Codex wraps commands as /bin/zsh -lc '...'.
+    // Outside the repo: Codex wraps a command as /bin/zsh -lc '...', and its prompt can go on after it with the folder and the network it wants.
+    private static func unwrapped(_ prompt: String?, around command: String?) -> String? {
+        guard let command else { return prompt.map(unwrappedCommand) }
+        guard let prompt, prompt != command else { return unwrappedCommand(command) }
+        return prompt.hasPrefix(command) ? unwrappedCommand(command) + prompt.dropFirst(command.count) : prompt
+    }
+
     static func unwrappedCommand(_ input: String) -> String {
         let wrapped = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let match = wrapped.wholeMatch(of: #/(?:\S*\/)?(?:zsh|bash|sh) -l?c '((?s).*)'/#) else { return wrapped }
+        guard let match = wrapped.wholeMatch(of: #/(?:/usr)?/bin/(?:zsh|bash|sh) -l?c '((?s).*)'/#) else { return wrapped }
         let inner = String(match.1).replacingOccurrences(of: "'\\''", with: "\u{0}")
         guard !inner.contains("'") else { return wrapped }
         return inner.replacingOccurrences(of: "\u{0}", with: "'")
     }
 
-    private static func shortened(_ text: String?) -> String? {
-        guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
-        guard trimmed.count > summaryLimit else { return trimmed }
-        return String(trimmed.prefix(summaryLimit)) + "…"
+    private static func shown(_ text: String?) -> String? {
+        let whole = ChangeRequests.showingWhatHides(in: text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return whole.isEmpty ? nil : whole
     }
 
     struct ServerConfig: Decodable {
@@ -1576,8 +1588,6 @@ enum T3Wire {
             )
         }
     }
-
-    private static let summaryLimit = 400
 }
 
 extension T3Wire.Lossy: Equatable where Value: Equatable {}

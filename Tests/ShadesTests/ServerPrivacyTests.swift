@@ -293,7 +293,7 @@ final class ServerPrivacyTests: XCTestCase {
         let threads = await listed(everyThread, by: both)
         let (controller, stage) = makeController(both, ["kettle"])
         controller.threadsChanged(Array(threads.values))
-        stage.isChannelsOnSettingsOrCustomSection = false
+        stage.isChannelsOnCustomPage = false
         for (id, mayCapture) in ["steves-own": true, "one-of-two-copies": true, "a-private-copy": false, "kept-in-another-repository": false, "no-repository": false, "no-project": false] {
             controller.channelsPressed(selecting: .thread(id, in: .channel(.of(steve))))
             XCTAssertEqual(controller.mayCaptureChannelsWindow(), mayCapture, id)

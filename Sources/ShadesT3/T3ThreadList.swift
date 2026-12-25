@@ -28,6 +28,7 @@ struct T3ThreadList {
         let requestID: String
         let threadID: String
         let kind: ApprovalKind
+        let provider: String
     }
 
     struct PendingQuestion: Equatable {
@@ -146,7 +147,7 @@ struct T3ThreadList {
     var pendingApprovals: [PendingApproval] {
         threads.values.compactMap { thread in
             guard let pending = thread.pendingRuntimeRequest, let kind = T3Wire.approvalKind(pending.kind) else { return nil }
-            return PendingApproval(requestID: pending.id, threadID: thread.id, kind: kind)
+            return PendingApproval(requestID: pending.id, threadID: thread.id, kind: kind, provider: thread.providerInstanceId ?? thread.modelSelection.instanceId ?? "")
         }
     }
 

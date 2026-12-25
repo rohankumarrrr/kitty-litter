@@ -309,16 +309,27 @@ final class ChannelsView: QuietView {
         if isShowingStripPage { setCustomPage(nil) }
     }
 
+    private func showStripPage() {
+        switch activeCustomSection {
+        case Self.routinesSectionID:
+            setCustomPage(routinesPage)
+            if let book { routinesPage.show(book) }
+        case Self.usageSectionID:
+            setCustomPage(usagePage)
+            onUsageOpened?()
+        default:
+            setCustomPage(nil)
+        }
+    }
+
     func openUsage() {
         strip.dismissAccountMenu()
         hideOverlays()
-        if isSettingsOpen { closeSettings() }
         activeCustomSection = Self.usageSectionID
-        setCustomPage(usagePage)
+        if isSettingsOpen { closeSettings() } else { showStripPage() }
         if isNarrow { setSheetOpen(false) }
         updateChrome()
         animateSidebarChange { self.arrange() }
-        onUsageOpened?()
     }
 
     var shadesPage: ShadesChannelView {
@@ -398,6 +409,7 @@ final class ChannelsView: QuietView {
     private(set) var customSidebar: NSView?
     private var customSidebarHidesStrip = false
     private(set) var customPage: NSView?
+    var isShowingCustomPage: Bool { customPage != nil }
 
     private(set) var selection: ChannelSelection = .activity
     private(set) var activeSection: AppSection = .activity
@@ -805,7 +817,7 @@ final class ChannelsView: QuietView {
         guard isSettingsOpen else { return }
         if isSheetOpen { setSheetOpen(false) }
         setCustomSidebar(nil)
-        setCustomPage(nil)
+        showStripPage()
         layoutSubtreeIfNeeded()
     }
 
@@ -1073,9 +1085,7 @@ final class ChannelsView: QuietView {
         strip.dismissAccountMenu()
         activeCustomSection = id
         if id == Self.routinesSectionID {
-            let page = routinesPage
-            setCustomPage(page)
-            if let book { page.show(book) }
+            showStripPage()
             onAction?(.refreshRoutines)
         } else {
             closeStripPage()

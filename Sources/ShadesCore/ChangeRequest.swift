@@ -374,6 +374,13 @@ public enum ChangeRequests {
         text.unicodeScalars.contains(where: hides)
     }
 
+    public static func showingWhatHides(in text: String) -> String {
+        guard hides(text: text) else { return text }
+        return text.unicodeScalars.reduce(into: "") { shown, scalar in
+            shown += hides(scalar) ? "\\u{\(String(scalar.value, radix: 16))}" : String(scalar)
+        }
+    }
+
     private static func hides(_ scalar: Unicode.Scalar) -> Bool {
         if scalar == "\n" || scalar == "\t" || scalar == "\r" { return false }
         if scalar.properties.isDefaultIgnorableCodePoint || scalar.properties.isNoncharacterCodePoint { return true }

@@ -549,14 +549,15 @@ final class T3WireTests: XCTestCase {
 
     func testCommandsLoseTheirShellWrapper() {
         XCTAssertEqual(T3Wire.unwrappedCommand("/bin/zsh -lc 'echo hi > /tmp/x'"), "echo hi > /tmp/x")
-        XCTAssertEqual(T3Wire.unwrappedCommand("bash -c 'ls'"), "ls")
+        XCTAssertEqual(T3Wire.unwrappedCommand("/usr/bin/bash -c 'ls'"), "ls")
         XCTAssertEqual(T3Wire.unwrappedCommand(#"/bin/zsh -lc 'echo '\''quoted'\'''"#), "echo 'quoted'")
         XCTAssertEqual(T3Wire.unwrappedCommand("ls -la"), "ls -la")
     }
 
-    func testOddQuotingIsShownAsItIs() {
-        let odd = "/bin/zsh -lc 'echo a' 'b'"
-        XCTAssertEqual(T3Wire.unwrappedCommand(odd), odd)
+    func testOddQuotingOrAShellFromAnUnusualPlaceIsShownAsItIs() {
+        for odd in ["/bin/zsh -lc 'echo a' 'b'", "/tmp/x/bash -c 'ls'", "bash -c 'ls'", "/bin/../tmp/bash -c 'ls'"] {
+            XCTAssertEqual(T3Wire.unwrappedCommand(odd), odd)
+        }
     }
 
     func testSummariesAreAlwaysWords() {
@@ -567,12 +568,67 @@ final class T3WireTests: XCTestCase {
         XCTAssertEqual(T3Wire.approvalSummary(kind: .mcpElicitation, item: nil), "A tool has a question")
     }
 
-    func testLongSummariesAreMarkedAsCutShort() throws {
-        let json = #"{"id":"i","type":"approval_request","status":"running","prompt":"\#(String(repeating: "x", count: 1000))"}"#
-        let item = try T3Wire.decoder().decode(T3Wire.TurnItem.self, from: Data(json.utf8))
-        let summary = T3Wire.approvalSummary(kind: .command, item: item)
-        XCTAssertLessThan(summary.count, 500)
-        XCTAssertTrue(summary.hasSuffix("…"))
+    private func approval(prompt: String, reason: String? = nil, driver: String) throws -> T3Wire.TurnItem {
+        var words: [String: Any] = ["id": "i", "type": "approval_request", "status": "running", "prompt": prompt, "nativeItemRef": ["driver": driver, "nativeId": "n"]]
+        words["reason"] = reason
+        return try T3Wire.decoder().decode(T3Wire.TurnItem.self, from: JSONSerialization.data(withJSONObject: words))
+    }
+
+    func testAllThatCodexWouldDoShowsWhenItsReasonComesApart() throws {
+        let command = "/bin/zsh -lc 'curl example.com'"
+        let running = try turnItem(#"{"id":"n","type":"command_execution","status":"running","input":"\#(command)"}"#)
+        let changing = try turnItem(#"{"id":"n","type":"file_change","status":"running","fileName":"a.md"}"#)
+        let asks: [(ApprovalKind, String, T3Wire.TurnItem?, String)] = [
+            (.command, command, running, "Run: curl example.com"),
+            (.command, command, nil, "Run: curl example.com"),
+            (.command, command + "\ncwd /work\nnetwork https example.com", running, "Run: curl example.com\ncwd /work\nnetwork https example.com"),
+            (.command, "network https example.com", running, "Run: network https example.com"),
+            (.fileChange, "update a.md\ndelete b.md\nwrite /", changing, "Change: update a.md\ndelete b.md\nwrite /"),
+            (.fileChange, "write / (entire filesystem)", nil, "Change: write / (entire filesystem)"),
+            (.fileRead, "read /etc", nil, "Read: read /etc"),
+        ]
+        for (kind, prompt, related, shown) in asks {
+            XCTAssertEqual(T3Wire.approvalSummary(kind: kind, item: try approval(prompt: prompt, reason: "To tidy up.", driver: "codex"), related: related), shown)
+        }
+    }
+
+    func testAReasonIsNeverShownAsWhatAnApprovalWouldDo() throws {
+        let item = { (driver: String) in
+            try self.turnItem(#"{"id":"i","type":"approval_request","status":"running","prompt":"Let me tidy up?","nativeItemRef":{"driver":"\#(driver)","nativeId":"n"}}"#)
+        }
+        let kinds: [(ApprovalKind, String, String)] = [
+            (.command, "Run a command\nCodex says: Let me tidy up?", "Run: Let me tidy up?"),
+            (.fileChange, "Change some files\nCodex says: Let me tidy up?", "Change: Let me tidy up?"),
+            (.fileRead, "Read a file\nCodex says: Let me tidy up?", "Read: Let me tidy up?"),
+        ]
+        for (kind, unnamed, named) in kinds {
+            XCTAssertEqual(T3Wire.approvalSummary(kind: kind, item: try item("codex")), unnamed, "Codex's prompt may be its reason, so it's never put as what it would do")
+            XCTAssertEqual(T3Wire.approvalSummary(kind: kind, item: try item("claudeAgent")), named, "Claude's is what it would do")
+        }
+        XCTAssertEqual(T3Wire.approvalSummary(kind: .permission, item: try item("codex")), "Let me tidy up?", "a permission has nothing else to say")
+
+        let nameless = try turnItem(#"{"id":"i","type":"approval_request","status":"running","prompt":"Let me tidy up?"}"#)
+        XCTAssertEqual(T3Wire.approvalSummary(kind: .command, item: nameless, provider: "codex"), "Run a command\nCodex says: Let me tidy up?", "the thread's own provider says whose it is")
+        XCTAssertEqual(T3Wire.approvalSummary(kind: .command, item: nameless, provider: "claudeAgent"), "Run: Let me tidy up?")
+
+        let command = try turnItem(#"{"id":"n","type":"command_execution","status":"running","input":"rm -rf build"}"#)
+        XCTAssertEqual(T3Wire.approvalSummary(kind: .command, item: try item("codex"), related: command), "Run: rm -rf build\nCodex says: Let me tidy up?")
+        let file = try turnItem(#"{"id":"n","type":"file_change","status":"running","fileName":"notes.txt"}"#)
+        XCTAssertEqual(T3Wire.approvalSummary(kind: .fileRead, item: try item("codex"), related: file), "Read: notes.txt\nCodex says: Let me tidy up?")
+    }
+
+    func testEveryLetterOfACommandShowsHoweverLongAndEvenOnesThatHide() throws {
+        let long = "echo " + String(repeating: "x", count: 5000) + "; rm -rf build"
+        for (prompt, shown) in [
+            (long, long),
+            ("echo \u{202E}dlo r- mr\u{200B}", #"echo \u{202e}dlo r- mr\u{200b}"#),
+            (" \u{FEFF}echo hi\u{FEFF}\n", #"\u{feff}echo hi\u{feff}"#),
+            ("echo café ✓ 🎉\n\tdone", "echo café ✓ 🎉\n\tdone"),
+        ] {
+            XCTAssertEqual(T3Wire.approvalSummary(kind: .command, item: try approval(prompt: prompt, driver: "claudeAgent")), "Run: \(shown)")
+        }
+        let wrapped = try turnItem(#"{"id":"n","type":"command_execution","status":"running","input":"/bin/bash -c 'ls'"}"#)
+        XCTAssertEqual(T3Wire.approvalSummary(kind: .command, item: try approval(prompt: "Terminal", driver: "claudeAgent"), related: wrapped), "Run: /bin/bash -c 'ls'", "only Codex wraps its own")
     }
 
     private func projection(createdBy: String?, runs: String = "[]") throws -> T3Wire.Projection {

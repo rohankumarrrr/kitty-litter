@@ -123,7 +123,8 @@ final class FakeStage: CatStage {
     var visibleChannelsWindowID: CGWindowID? = nil
     var isViewingChannelsWindow = false
     var channelsSelection: ChannelSelection? = nil
-    var isChannelsOnSettingsOrCustomSection = false
+    var isSearchingChannels = false
+    var isChannelsOnCustomPage = false
     var selections: [ChannelSelection?] = []
     func showChannels(_ book: ChannelBook, selecting selection: ChannelSelection?) {
         channelsShown.append(book)

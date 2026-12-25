@@ -138,10 +138,13 @@ extension CatWords {
             + old.dropFirst(head).dropLast(tail).map { "- \($0)" }
             + new.dropFirst(head).dropLast(tail).map { "+ \($0)" }
             + old.suffix(tail).map { "  \($0)" }
-        let body = lines.joined(separator: "\n")
-        let longest = body.split(omittingEmptySubsequences: true) { $0 != "`" }.map(\.count).max() ?? 0
+        return codeBlock(lines.joined(separator: "\n"))
+    }
+
+    static func codeBlock(_ text: String) -> String {
+        let longest = text.split(omittingEmptySubsequences: true) { $0 != "`" }.map(\.count).max() ?? 0
         let fence = String(repeating: "`", count: max(3, longest + 1))
-        return "\(fence)\n\(body)\n\(fence)"
+        return "\(fence)\n\(text)\n\(fence)"
     }
 
     static func literal(_ text: String) -> String {
