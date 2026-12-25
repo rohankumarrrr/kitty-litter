@@ -62,6 +62,45 @@ final class WorkStepAndStoppedTests: XCTestCase {
         withExtendedLifetime(window) {}
     }
 
+    func testEveryRunOfAnAnswerSitsAtItRatherThanUnderWhatWasSaidLater() throws {
+        let first = RunWork(id: "r1", exchangeID: "e1", startedAt: ago(300), endedAt: ago(280), movedAt: ago(280), taken: [.read: 4])
+        let second = RunWork(id: "r2", exchangeID: "e1", startedAt: ago(270), endedAt: ago(250), movedAt: ago(250), taken: [.edit: 2])
+        let thread = AgentThread(id: "t1", title: "Tidy", projectTitle: "Steve", status: .completed, model: "m", updatedAt: now, projectPath: steve.folder)
+        let said = [
+            Exchange(id: "e1", asker: .you, askedAt: ago(310), ask: "Tidy it.", reply: "Tidied.", repliedAt: ago(240)),
+            Exchange(id: "e2", asker: .you, askedAt: ago(100), ask: "Thanks.", reply: "Any time.", repliedAt: ago(90)),
+        ]
+        let book = ChannelBook.build(kittens: [steve], threads: [thread], transcripts: ["t1": said], runs: ["t1": [first, second]], isReading: false, unreadable: 0, cantReachT3: false, now: now)
+        let pane = ChannelPane(role: .thread)
+        let window = host(pane)
+        pane.show(.thread("t1", in: .channel(.of(steve))), in: book, isNewSelection: true)
+        pane.layoutSubtreeIfNeeded()
+
+        let work = pane.views.compactMap { $0 as? WorkStepRow }.sorted { $0.frame.minY < $1.frame.minY }
+        XCTAssertEqual(work.map(\.summary), ["Worked through 4 steps", "Worked through 2 steps"])
+        let reply = try XCTUnwrap(pane.shownMessageRows.first { $0.message.id == "e1:reply" })
+        for row in work { XCTAssertLessThan(row.frame.minY, reply.frame.minY, "\(row.summary) is over the answer it led to") }
+        withExtendedLifetime(window) {}
+    }
+
+    func testASecondRunUnderWayIsShownInsteadOfThinking() {
+        let first = RunWork(id: "r1", exchangeID: "e1", startedAt: ago(300), endedAt: ago(280), movedAt: ago(280), taken: [.read: 4])
+        let second = RunWork(id: "r2", exchangeID: "e1", startedAt: ago(30), movedAt: ago(5), taken: [.command: 1], latest: RunWork.Latest(kind: .command, since: ago(10)))
+        let thread = AgentThread(id: "t1", title: "Tidy", projectTitle: "Steve", status: .running, model: "m", updatedAt: now, projectPath: steve.folder)
+        let exchange = Exchange(id: "e1", asker: .you, askedAt: ago(310), ask: "Tidy it.", reply: nil, repliedAt: nil)
+        let book = ChannelBook.build(kittens: [steve], threads: [thread], transcripts: ["t1": [exchange]], runs: ["t1": [first, second]], isReading: false, unreadable: 0, cantReachT3: false, now: now)
+        let pane = ChannelPane(role: .thread)
+        let window = host(pane)
+        pane.show(.thread("t1", in: .channel(.of(steve))), in: book, isNewSelection: true)
+        pane.layoutSubtreeIfNeeded()
+
+        let work = pane.views.compactMap { $0 as? WorkStepRow }
+        XCTAssertEqual(work.count, 2, "the finished run and the one under way")
+        XCTAssertFalse(work.contains { $0.summary == CatWords.thinking }, "what it's doing says it's working")
+        XCTAssertEqual(work.last?.isCatPresent, true)
+        withExtendedLifetime(window) {}
+    }
+
     func testActiveRunShowsShimmerLiveSublinesAndStopsUnderReduceMotion() throws {
         Motion.forced = false
         let run = RunWork(
