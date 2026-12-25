@@ -125,6 +125,7 @@ extension AppController {
         var waiting = Waiting(approvals: approvals.pending, reports: inbox.entries, ideas: inbox.ideas, sendingIdeas: inFlightIdeas, away: away, doNotDisturb: settings.doNotDisturb, lockdown: settings.lockdown)
         waiting.notifications = settings.channelNotifications
         waiting.phone = settings.phone
+        waiting.followUpBehavior = settings.followUpBehavior
         waiting.shadesWork = watch.rows(at: now()).filter { !hiddenThreads.contains($0.id) && owners.of($0) == nil }
         for thread in latestThreads where (!thread.pendingApprovals.isEmpty || thread.pendingQuestion != nil) && !hiddenThreads.contains(thread.id) {
             let owner = owners.of(thread)?.id
