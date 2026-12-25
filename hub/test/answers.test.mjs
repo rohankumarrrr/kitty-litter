@@ -5,7 +5,7 @@ import { answersTo } from '../src/actions.mjs';
 import { answerIdOf, markOf, readAnswerId, ThreadRequests } from '../src/answers.mjs';
 import { shownOn } from '../src/cards.mjs';
 import { formatAskAnswerNote, formatChoiceAnswerNote, formatIdeaAnswerNote } from '../src/requests.mjs';
-import { approvalSummary, parseAnswerForm, T3Client } from '../src/t3.mjs';
+import { approvalSummary, parseAnswerForm, saysWhatItWouldDo, T3Client } from '../src/t3.mjs';
 import { makeTempDir } from './helpers.mjs';
 
 const read = (name) => JSON.parse(fs.readFileSync(new URL(name, import.meta.url), 'utf8'));
@@ -45,13 +45,49 @@ describe('What your Mac and the phone hub both have to say the same', () => {
   });
 
   it('tells the thread the same words for one button', () => {
-    for (const { ask, readFromWords = false, choice, idea, value, note } of read('answer-notes.json')) {
+    for (const { ask, choice, idea, value, note } of read('answer-notes.json').filter(({ readFromWords }) => !readFromWords)) {
       const said = (choice && formatChoiceAnswerNote(choice, Number(value)))
         || (idea && formatIdeaAnswerNote(idea, value))
-        || formatAskAnswerNote({ ask, readFromWords }, value === 'accept');
+        || formatAskAnswerNote({ ask }, value === 'accept');
       assert.equal(said, note, 'hub/src/requests.mjs and Prompts+Changes.swift must say one answer the same, or neither can tell which button stood');
     }
   });
+});
+
+describe('An approval on your phone while the Mac sleeps', () => {
+  const claude = (fields, related) => ({ title: null, nativeItemRef: { driver: 'claudeAgent', nativeId: 'n-1' }, ...fields, related });
+  const codex = (fields, related) => ({ title: null, nativeItemRef: { driver: 'codex', nativeId: 'n-1' }, ...fields, related });
+
+  // Outside the repo: these are the shapes T3 stores for Claude Code's and Codex's approvals.
+  for (const [what, kind, item] of [
+    ["a command of Claude's", 'command', claude({ prompt: 'npm test' }, { type: 'command_execution', input: 'npm test' })],
+    ["a command of Claude's in one word", 'command', claude({ prompt: 'make' }, { type: 'command_execution', input: 'make' })],
+    ["a command of Claude's that only its prompt has", 'command', claude({ prompt: 'npm test' }, { type: 'command_execution' })],
+    ["an edit of Claude's", 'file-change', claude({ prompt: 'Edit: /srv/alpha/notes.md' }, { type: 'file_change', fileName: '/srv/alpha/notes.md' })],
+    ["a read of Claude's", 'file-read', claude({ prompt: 'Read: /srv/alpha/notes.md' }, { type: 'dynamic_tool', toolName: 'Read', input: { file_path: '/srv/alpha/notes.md' } })],
+    ["a connected tool of Claude's", 'command', claude({ prompt: 'mcp__notes__add: {"text":"Milk"}' }, { type: 'dynamic_tool', toolName: 'mcp__notes__add', input: { text: 'Milk' } })],
+    ["a page Claude would fetch", 'command', claude({ prompt: 'WebFetch: {"url":"https://example.com"}' }, { type: 'web_search' })],
+    ["a command of Codex's with a reason", 'command', codex({ prompt: 'npm test\ncwd /srv/alpha', reason: 'It needs the network.' }, { type: 'command_execution', input: 'npm test' })],
+    ["a command of Codex's without one", 'command', codex({ prompt: 'npm test' }, { type: 'command_execution', input: 'npm test' })],
+    ["files of Codex's with a reason", 'file-change', codex({ prompt: 'notes.md\nletters.md', reason: 'It tidies both.' }, { type: 'file_change', fileName: 'notes.md' })],
+    ["a file of Codex's without one", 'file-change', codex({ prompt: 'Makefile' }, { type: 'file_change', fileName: 'Makefile' })],
+    ['more permissions', 'permission', codex({ prompt: 'Use the network' })],
+    ["a tool's question", 'mcp-elicitation', claude({ prompt: 'Which day?', appName: 'Calendar' })],
+  ]) it(`takes your yes to ${what}`, () => assert.equal(saysWhatItWouldDo(kind, item), true));
+
+  for (const [what, kind, item] of [
+    ['nothing at all', 'command', claude({}, {})],
+    ["only a command tool's name", 'command', claude({ prompt: 'Terminal' }, { type: 'command_execution' })],
+    ["only a connected tool's name", 'command', claude({ prompt: 'mcp__notes__add' }, { type: 'dynamic_tool', toolName: 'mcp__notes__add' })],
+    ["only a tool's name in two words", 'command', claude({ prompt: 'Add note' }, { type: 'dynamic_tool', toolName: 'Add note' })],
+    ["only the title of a tool", 'command', claude({ title: 'Run a script' }, { type: 'command_execution' })],
+    ["an edit's name", 'file-change', claude({ prompt: 'Edit' }, { type: 'file_change' })],
+    ['an edit that has no file yet', 'file-change', claude({ prompt: 'Edit' }, { type: 'file_change', fileName: 'file' })],
+    ["an edit that has only its tool's result", 'file-change', claude({ prompt: 'Edit' }, { type: 'file_change', fileName: 'Edit result' })],
+    ["a read's name", 'file-read', claude({ prompt: 'Read' }, { type: 'dynamic_tool', toolName: 'Read' })],
+    ["what may be only Codex's reason", 'command', codex({ prompt: 'It needs the network.' }, { type: 'command_execution' })],
+    ["what may be only Codex's reason for files", 'file-change', codex({ prompt: 'It tidies both.' }, { type: 'file_change' })],
+  ]) it(`takes no yes when it shows ${what}`, () => assert.equal(saysWhatItWouldDo(kind, item), false));
 });
 
 describe('An answer the phone hub finds in a thread', () => {

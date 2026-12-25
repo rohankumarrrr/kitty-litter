@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { extractRequestsFromReply } from './requests.mjs';
+import { extractRequestsFromReply, fingerprintOf } from './requests.mjs';
 
 const PREFIX = 'shades-answer:';
 const SPACES = /[\t-\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+/g;
@@ -32,6 +32,33 @@ export function markOfCard(threadId, card) {
   return asked && markOf({ threadId, ...asked });
 }
 
+export function wordsAsked({ change, choice, ask, idea }) {
+  if (change) return ['change', change.file, change.replace, change.with, change.why];
+  if (choice) return ['choose', choice.choose, choice.why, ...choice.options.flatMap((option) => [option.label, option.does])];
+  if (ask) return [ask.readFromWords ? 'read' : 'ask', ask.ask, ask.why];
+  return idea ? ['idea', idea.idea, idea.why, idea.size] : null;
+}
+
+export const inFull = (part) => (part === undefined || part === null ? '-' : `+${part}`);
+
+export function markOfWords(card) {
+  return hashOf(wordsAsked(card).map(inFull));
+}
+
+function asksForTheSame(one, other) {
+  const [first, second] = [one, other].map(askedBy);
+  if (first?.kind !== second?.kind) return false;
+  return first.kind === 'idea' ? isTheSameIdea(...first.words, ...second.words) : markOf({ threadId: '', ...first }) === markOf({ threadId: '', ...second });
+}
+
+const isTheSameIdea = (one, other) => fingerprintOf(one) === fingerprintOf(other);
+
+function takesBack(target, card) {
+  const { kind, words: [asked] } = askedBy(card);
+  if (kind === 'idea') return isTheSameIdea(target, asked);
+  return kind !== 'read' && onOneLine(target).normalize() === onOneLine(asked).normalize();
+}
+
 export function answerIdOf(run, mark) {
   return `${PREFIX}${run}:${mark}`;
 }
@@ -43,44 +70,104 @@ export function readAnswerId(id) {
   return run ? { run, mark: id.slice(end + 1) } : null;
 }
 
+const STOPPED = ['interrupted', 'failed', 'cancelled'];
+const RUN_STATUSES = new Set([...STOPPED, 'preparing', 'queued', 'starting', 'running', 'waiting', 'completed', 'rolled_back']);
+
+const isName = (value) => typeof value === 'string' && value !== '';
+const isNameOrNull = (value) => value === null || isName(value);
+const areAll = (values, isRight) => Array.isArray(values) && values.every((value) => Boolean(value) && isRight(value));
+const areAllDifferent = (values) => new Set(values).size === values.length;
+
+function isRunInFull({ id, ordinal, status, userMessageId }) {
+  return isName(id) && Number.isInteger(ordinal) && RUN_STATUSES.has(status) && isName(userMessageId);
+}
+
+function isItemInFull({ id, type, messageId, runId, parentItemId, text, streaming, textOmitted, startedAt, updatedAt }) {
+  if (!isName(id) || !isName(type)) return false;
+  if (type === 'user_message') return isName(messageId);
+  if (type !== 'assistant_message') return true;
+  return [runId, parentItemId].every(isNameOrNull) && typeof text === 'string' && typeof streaming === 'boolean' && !textOmitted && Number.isFinite(Date.parse(startedAt || updatedAt));
+}
+
 function list(value) {
   return Array.isArray(value) ? value.filter((item) => item && typeof item === 'object') : [];
 }
 
-function reportsOf(threadId, projection, runs) {
-  const said = new Map();
-  for (const item of list(projection.turnItems)) {
-    if (item.type !== 'assistant_message' || item.parentItemId || !item.runId) continue;
-    if (String(item.id || '').includes('thinking') || typeof item.text !== 'string' || !item.text.trim()) continue;
-    const at = Date.parse(item.startedAt || item.updatedAt || '') || 0;
-    if (at >= (said.get(item.runId)?.at ?? 0)) said.set(item.runId, { at, text: item.text });
-  }
-  return runs.filter((run) => run.status === 'completed' && said.has(run.id)).map((run) => {
-    const requests = new Map();
-    const takenBack = new Set();
-    for (const request of extractRequestsFromReply(said.get(run.id).text)) {
-      if (request.type === 'withdraw') {
-        for (const kind of ['ask', 'choose', 'idea']) takenBack.add(markOf({ threadId, kind, words: [request.target] }));
-        continue;
-      }
-      const mark = markOfCard(threadId, request);
-      if (mark) requests.set(mark, request);
-    }
-    return { run: run.id, at: Date.parse(run.completedAt || '') || said.get(run.id).at || null, requests, takenBack };
-  });
+const hasWords = ({ text }) => typeof text === 'string' && text.trim() !== '';
+const whenSaid = ({ startedAt, updatedAt }) => Date.parse(startedAt || updatedAt || '') || 0;
+
+function isReply(item) {
+  return item.type === 'assistant_message' && !item.parentItemId && !String(item.id || '').includes('thinking') && hasWords(item);
 }
+
+function requestsIn(threadId, { text }) {
+  const written = extractRequestsFromReply(text);
+  return {
+    requests: new Map(written.flatMap((request) => (askedBy(request) ? [[markOfCard(threadId, request), request]] : []))),
+    takenBack: written.filter(({ type }) => type === 'withdraw').map(({ target }) => target),
+  };
+}
+
+const isAbout = ({ requests, takenBack }, card) => [...requests.values()].some((request) => asksForTheSame(request, card)) || takenBack.some((target) => takesBack(target, card));
+
+function lastRepliesIn(threadId, said) {
+  const replies = new Map();
+  for (const item of said) {
+    const before = replies.get(item.runId)?.latest;
+    replies.set(item.runId, { last: item, latest: before && whenSaid(before) > whenSaid(item) ? before : item });
+  }
+  return new Map([...replies].map(([run, { last, latest }]) => [run, { ...requestsIn(threadId, latest), at: whenSaid(latest), isFinished: last === latest && latest.streaming === false }]));
+}
+
+// Outside the repo: T3 sends all of these with every whole thread, but names a thread's latest run only in its list.
+function isInFull(threadId, { thread, runs, messages, turnItems }) {
+  return thread?.id === threadId && areAll(runs, isRunInFull) && areAll(messages, ({ id }) => isName(id)) && areAll(turnItems, isItemInFull)
+    && areAllDifferent(runs.map(({ id }) => id)) && areAllDifferent(runs.map(({ ordinal }) => ordinal))
+    && (thread.latestRunId === undefined || runs.some(({ id }) => id === thread.latestRunId));
+}
+
+export const IN_PART = { isInFull: false, runsInDoubt: new Set(), strays: [] };
+
+// Outside the repo: T3 stores every reply twice, once among a thread's rows and once among its messages, and the message that starts a run among both.
+export function wholenessOf(threadId, projection) {
+  const [runs, messages, items] = [projection.runs, projection.messages, projection.turnItems].map(list);
+  const known = new Set(runs.map(({ id }) => id));
+  const entry = (id, { runId, text }) => JSON.stringify([id, runId, text]);
+  const replies = items.filter(isReply);
+  const spoken = messages.filter((message) => message.role === 'assistant' && hasWords(message));
+  const amongRows = new Set(items.filter(hasWords).map((item) => entry(item.messageId, item)));
+  const amongMessages = new Set(spoken.map((message) => entry(message.id, message)));
+  const messageIds = new Set(messages.map(({ id }) => id));
+  const missing = [...spoken.filter((message) => !amongRows.has(entry(message.id, message))), ...replies.filter((item) => !amongMessages.has(entry(item.messageId, item)))];
+  return {
+    isInFull: isInFull(threadId, projection),
+    runsInDoubt: new Set([...missing.map(({ runId }) => runId), ...runs.filter(({ userMessageId }) => !messageIds.has(userMessageId)).map(({ id }) => id)]),
+    strays: [...replies, ...missing].filter(({ runId }) => !known.has(runId)).map((said) => requestsIn(threadId, said)),
+  };
+}
+
+const isToMakeRoom = ({ type, text }) => type === 'user_message' && String(text).trim().toLowerCase() === '/compact';
 
 export class ThreadRequests {
   constructor(threadId, projection) {
     const runs = list(projection.runs);
+    const messages = list(projection.messages);
+    const items = list(projection.turnItems);
+    this.threadId = threadId;
+    Object.assign(this, projection.wholeness ?? wholenessOf(threadId, projection));
     this.turns = new Map(runs.map((run, index) => [run.id, typeof run.ordinal === 'number' ? run.ordinal : index + 1]));
-    this.lastRun = projection.thread?.latestRunId || runs[runs.length - 1]?.id || null;
-    this.reports = reportsOf(threadId, projection, [...runs].sort((a, b) => this.turns.get(a.id) - this.turns.get(b.id)));
+    this.runs = [...runs].sort((a, b) => this.turns.get(a.id) - this.turns.get(b.id));
+    this.said = items.filter(isReply);
+    this.replies = lastRepliesIn(threadId, this.said);
+    this.reports = this.runs.filter(({ id, status }) => status === 'completed' && this.replies.has(id))
+      .map(({ id, completedAt }) => ({ run: id, ...this.replies.get(id), at: Date.parse(completedAt || '') || this.replies.get(id).at || null }));
+    this.runsToMakeRoom = new Set(items.filter(isToMakeRoom).map(({ messageId }) => messageId));
+
     this.answers = new Map();
     const sent = [
-      ...list(projection.messages).map((message) => [message.id, message.runId, message.text]),
+      ...messages.map((message) => [message.id, message.runId, message.text]),
       ...runs.map((run) => [run.userMessageId, run.id]),
-      ...list(projection.turnItems).filter((item) => item.type === 'user_message').map((item) => [item.messageId, item.runId, item.text]),
+      ...items.filter((item) => item.type === 'user_message').map((item) => [item.messageId, item.runId, item.text]),
     ];
     for (const [id, run, text] of sent) {
       const answer = readAnswerId(id);
@@ -112,16 +199,40 @@ export class ThreadRequests {
     return [...this.answers.values()].filter((answer) => answer.mark === mark);
   }
 
-  isTakenBack(run, mark) {
-    return this.reports.some((report) => this.turns.get(report.run) > this.turns.get(run) && report.takenBack.has(mark));
+  isTakenBack(run, card) {
+    return this.reports.some((report) => this.turns.get(report.run) > this.turns.get(run) && report.takenBack.some((target) => takesBack(target, card)));
+  }
+
+  isUpToDateWith(listed, macsLastRun) {
+    return this.isInFull && this.knows(listed?.latestRunId) && (listed.activeRunId === null || this.knows(listed.activeRunId)) && (!macsLastRun || this.knows(macsLastRun));
+  }
+
+  stillAsks(run, card) {
+    const mark = markOfCard(this.threadId, card);
+    const asked = this.askedIn(run, mark);
+    if (!this.isInFull || !asked || markOfWords(asked.request) !== markOfWords(card)) return false;
+    if (!this.replies.get(run).isFinished || this.runsInDoubt.has(run)) return false;
+    if (this.answerTo(run, mark) || this.mayHaveAnAnswer(run, mark)) return false;
+    const since = this.runs.filter(({ id }) => this.turns.get(id) > this.turns.get(run));
+    return since.every((later) => this.#leavesAlone(later, card)) && !this.strays.some((words) => isAbout(words, card));
+  }
+
+  #leavesAlone({ id, status, userMessageId }, card) {
+    if (status === 'rolled_back') return true;
+    const speaksOfIt = this.said.some((item) => item.runId === id && isAbout(requestsIn(this.threadId, item), card));
+    if (speaksOfIt || this.runsInDoubt.has(id)) return false;
+    const reply = this.replies.get(id);
+    return STOPPED.includes(status) || status === 'completed' && (reply ? reply.isFinished : this.runsToMakeRoom.has(userMessageId));
   }
 
   askedIn(run, mark) {
     return this.#asking(this.reports.find((report) => report.run === run), mark);
   }
 
-  newest(mark) {
-    return this.#asking(this.reports.findLast((report) => report.requests.has(mark)), mark);
+  newest(card) {
+    const report = this.reports.findLast(({ requests }) => [...requests.values()].some((request) => asksForTheSame(request, card)));
+    const [mark] = [...(report?.requests ?? [])].findLast(([, request]) => asksForTheSame(request, card)) ?? [];
+    return this.#asking(report, mark);
   }
 
   #asking(report, mark) {

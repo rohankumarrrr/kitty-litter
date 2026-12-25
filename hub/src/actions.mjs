@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
-import { readAnswerId } from './answers.mjs';
-import { markOfWords, requestsOf, shownOn } from './cards.mjs';
+import { hashOf, markOfWords, readAnswerId } from './answers.mjs';
+import { requestsOf, shownOn } from './cards.mjs';
 import {
   formatAskAnswerNote,
   formatChoiceAnswerNote,
@@ -313,14 +313,17 @@ export class StandbyActions {
     if (!ask.shown || !presses.has(ask.shown)) return { status: 409 };
     const value = presses.get(ask.shown);
     if (value === ask.value) return { status: 200 };
-    return value === 'ignore' ? { status: 409 } : anotherStands(value);
+    return value === 'ignore' ? { status: 409 } : anotherStands(ask.act === 'answer' ? '' : value);
   }
 
   #standing({ ask, card, find, whole }) {
-    const { run, mark } = readAnswerId(card.request);
-    const answer = requestsOf(card.threadID, whole).answerTo(run, mark);
+    const { run, mark } = readAnswerId(card.request) ?? {};
+    const asking = requestsOf(card.threadID, whole);
+    const answer = asking.answerTo(run, mark);
     if (answer) return { answer };
-    const now = this.#asShown(ask, find(this.#model(new Map([[card.threadID, whole]]))));
+    const isUpToDate = asking.isUpToDateWith(this.t3.threads.get(card.threadID), this.state.snapshot.listed?.[card.threadID]?.lastRunID);
+    const isStillAsked = isUpToDate && asking.stillAsks(run, card);
+    const now = isStillAsked && this.#asShown(ask, find(this.#model(new Map([[card.threadID, whole]]))));
     return { card: now?.canAnswer ? now : null };
   }
 
@@ -403,7 +406,7 @@ export class StandbyActions {
 
   async #handleAnswer(ask) {
     return this.#respond({
-      ask: { ...ask, value: undefined },
+      ask: { ...ask, value: hashOf([JSON.stringify(ask.answers ?? null)]) },
       answersOf: ({ form }) => {
         const answers = answersTo(form, ask.answers);
         return answers && { answers };

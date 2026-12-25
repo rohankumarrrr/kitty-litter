@@ -612,6 +612,32 @@ final class PhoneServerTests: XCTestCase {
         XCTAssertTrue(backend.sent.contains { $0.threadID == "w" && $0.prompt.text.hasPrefix("Keep it under 400") }, "and it reached its thread")
     }
 
+    func testAPressOnThePhoneWhileYourMacIsSendingAnAnswerIsTakenOnlyIfItsTheSameOne() async throws {
+        let key = try await pair()
+        let card = InboxEntry(
+            id: "card", kind: .decision, text: "Asks to send the note", threadID: "w", threadTitle: "Budget", at: Date(),
+            ask: AskRequest(ask: "Send the note", readFromWords: false), askedIn: "run-1"
+        )
+        let (going, letGo) = AsyncStream<Void>.makeStream()
+        backend.heldBeforeStarted = Task { for await _ in going {} }
+        controller.inbox.ask(card, startedBy: .you, held: false)
+        let (_, stream) = try await watch("activity", key: key)
+        defer { stream.cancel() }
+        func press(_ value: String) async throws -> Int {
+            try await page(#"{"act":"ask","id":"card","value":"\#(value)","shown":"\#(card.shown.proof)"}"#, key: key).status
+        }
+        var answers: [Int] = []
+        for value in ["accept", "accept", "decline", "ignore"] { answers.append(try await press(value)) }
+        XCTAssertEqual(answers, [200, 200, 409, 409], "a press that did nothing never looks as if it was taken")
+        letGo.finish()
+        await until { controller.inbox.entries.isEmpty }
+        let told = backend.sent.filter { $0.threadID == "w" }
+        XCTAssertEqual(told.count, 1)
+        XCTAssertTrue(told.last?.prompt.text.contains("pressed Allow") == true)
+        let late = try await press("decline")
+        XCTAssertEqual(late, 409)
+    }
+
     func testAChangeSendsOnlyTheRowsThatChanged() async throws {
         let key = try await pair()
         let budget = AgentThread(id: "w", title: "Budget", projectTitle: "Penny", status: .completed, model: "m", updatedAt: Date(), projectPath: penny.folder)

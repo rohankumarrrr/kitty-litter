@@ -133,6 +133,8 @@ struct Waiting: Equatable {
 
     var count: Int { approvals.count + questions.count + reports.filter(\.needsYou).count }
 
+    func isSending(_ card: String) -> Bool { sendingAnswers.contains(card) || sendingIdeas.contains(card) }
+
     var threadIDs: Set<String> {
         var ids: Set<String> = []
         for request in approvals { ids.insert(listed[request.id] ?? request.threadID) }

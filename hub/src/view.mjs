@@ -3,7 +3,7 @@ import { requestsOf, shownOn, standingCards } from './cards.mjs';
 import { showingWhatHides } from './hidden.mjs';
 import { extractRequestsFromReply, extractWorkspaceFiles } from './requests.mjs';
 import { kittenMayReceiveFilesOnServer, lockdownTakesFiles, slugOf, threadMayReceiveFiles } from './router.mjs';
-import { approvalSummary, deriveAgentStatus, firstOfItsLatestRows, lastSaidAt, parseAnswerForm, parseTimestamp, transcriptOf } from './t3.mjs';
+import { approvalSummary, deriveAgentStatus, firstOfItsLatestRows, lastSaidAt, parseAnswerForm, parseTimestamp, saysWhatItWouldDo, transcriptOf } from './t3.mjs';
 
 export const REACTION_MARKS = [
   { label: '👍', value: 'thumbsUp' },
@@ -403,17 +403,18 @@ export function liveRequest(shell, item, { state, t3, localKittens = [], nowMs =
   if (pending.blocking === false || !isQuestion && !(item && APPROVALS.has(pending.kind))) return null;
   const shown = shownThreadOf(shell, t3);
   if (!shown || [shell, shown].some((one) => one.archivedAt || one.deletedAt || isRouterThread(one, t3))) return null;
+  const provider = shell.providerInstanceId || shell.modelSelection?.instanceId || '';
   const asked = {
     id: pending.id,
     threadID: shown.id,
     askedIn: shell.id,
     kittenID: ownerOfShell(shown, { t3, kittens: kittensOf({ state, localKittens }) })?.id || null,
     machine: 'server',
-    canAnswer: Boolean(item?.isWhole),
+    canAnswer: Boolean(item?.isWhole) && saysWhatItWouldDo(pending.kind, item, provider),
     ...(isQuestion ? questionIn(item, shown) : {
       threadTitle: shown.title || 'Approval',
       kind: pending.kind,
-      summary: approvalSummary(pending.kind, item, shell.providerInstanceId || shell.modelSelection?.instanceId || ''),
+      summary: approvalSummary(pending.kind, item, provider),
       createdAt: parseMs(pending.createdAt) || nowMs,
     }),
   };
@@ -535,18 +536,25 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
     const wholeRead = wholeReads.get(shell.id);
     const lastRead = wholeRead || projection;
     const asking = lastRead ? requestsOf(shell.id, lastRead) : null;
-    const isWhole = Boolean(wholeRead) || Boolean(projection) && t3.startOfRead(projection).isWhole;
+    const start = projection ? t3.startOfRead(projection) : null;
+    const isWhole = Boolean(wholeRead) || Boolean(start?.isWhole);
     const lacks = (run) => Boolean(run) && !asking.knows(run);
+    const isAtWork = Boolean(shell.activeRunId);
+    const macsLastRun = snap.listed?.[shell.id]?.lastRunID;
+    const isStillAsListed = ['latestRunId', 'activeRunId'].every((run) => start?.shell?.[run] === shell[run]);
+    const isBehind = !wholeRead && Boolean(asking) && (lacks(listedEntry.lastRunID) || isWhole && lacks(macsLastRun));
     askingThreads.set(shell.id, {
       id: shell.id,
       title: shell.title,
       ownerId: owner?.id || null,
       isWorking,
-      lastRunID: listedEntry.lastRunID,
+      isAtWork,
       updatedAt,
       asking,
       isWhole,
-      isBehind: !wholeRead && Boolean(asking) && (lacks(listedEntry.lastRunID) || isWhole && lacks(snap.listed?.[shell.id]?.lastRunID)),
+      isBehind,
+      isUpToDate: Boolean(asking?.isUpToDateWith(shell, macsLastRun)),
+      isWholeNow: Boolean(wholeRead) || Boolean(start?.isInOneRead) && isStillAsListed,
     });
     if (projection) {
       const parsed = transcriptOf(projection);
@@ -1035,7 +1043,6 @@ function buildActivityRows(model) {
       const choices = [
         { label: 'Deny', value: 'decline' },
         { label: 'Allow', value: 'accept' },
-        ...(entry.ask.readFromWords ? [{ label: 'Reply', value: 'reply' }] : []),
         { label: 'Ignore', value: 'ignore' },
       ];
       waitingRows.push(buildCardRow('ask', entry, model, {

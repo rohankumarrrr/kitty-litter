@@ -6,8 +6,13 @@ extension T3Backend {
         try await connect()
         var refusal: Error?
         for (number, intent) in Self.tries(after: refused, steers: behavior == .steer) {
-            guard let before = await standing(of: answer) else { throw refusal == nil ? T3Error.notRunning : T3Error.connectionLost }
-            if let taken = before.taken(for: answer.text) { return taken }
+            let unread = refusal == nil ? T3Error.notRunning : T3Error.connectionLost
+            guard let read = await reader.readWhole(answer.threadID) else { throw unread }
+            if let taken = Self.standing(of: answer, in: read).taken(for: answer.text) { return taken }
+            if listsARun(missingFrom: read, of: answer.threadID) {
+                guard answer.isCarriedOut else { return .cantTell }
+                throw unread
+            }
             guard await isShown() else { return .changed }
             do {
                 try await dispatch(answer, number: number, intent: intent)
@@ -18,14 +23,14 @@ extension T3Backend {
                 if intent == nil { await refused.note(number) }
             }
         }
-        guard let after = await standing(of: answer) else { throw T3Error.connectionLost }
-        if case .answered(let text) = after { return text == answer.text ? .yours : .another(text) }
+        guard let after = await reader.readWhole(answer.threadID) else { throw T3Error.connectionLost }
+        if case .answered(let text) = Self.standing(of: answer, in: after) { return text == answer.text ? .yours : .another(text) }
         if let refusal { throw refusal }
         return .yours
     }
 
-    private func standing(of answer: CardAnswer) async -> ThreadRequests.Standing? {
-        await reader.readWhole(answer.threadID).map { ThreadRequests(T3Wire.turns(in: $0)).standing(of: answer) }
+    private static func standing(of answer: CardAnswer, in read: T3Wire.Projection) -> ThreadRequests.Standing {
+        ThreadRequests(T3Wire.turns(in: read)).standing(of: answer)
     }
 
     // Outside the repo: T3 runs a command ID once, forgets some refusals and keeps the rest for good, so an ID is only given up once it's refused without a steer too.

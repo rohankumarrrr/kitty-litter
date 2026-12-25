@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { readAnswerId } from './answers.mjs';
+import { IN_PART, readAnswerId, wholenessOf } from './answers.mjs';
 import { writePrivateFileAtomic } from './config.mjs';
 import { showingWhatHides } from './hidden.mjs';
 import { SteadyLines } from './steady-lines.mjs';
@@ -323,13 +323,14 @@ function withoutWhatItDid({ id, ordinal, type, runId, toolName, nativeItemRef, s
   return { id, ordinal, type, runId, toolName, nativeItemRef, status, startedAt, completedAt, updatedAt };
 }
 
-function wordsAndSteps(read) {
+function wordsAndSteps(threadId, read, isWhole) {
   const runs = read.runs || [];
   const runsById = new Map(runs.map((run) => [run.id, run]));
   const rows = rowsOf(read).filter((item) => !isLeftOutOfAShortRead(item, runsById.get(item.runId)));
   const latest = rows.filter(isOneOfItsLatest).map(({ ordinal }) => ordinal);
   return {
     thread: read.thread,
+    wholeness: isWhole ? wholenessOf(threadId, read) : IN_PART,
     runs,
     messages: (read.messages || []).filter((message) => message?.role !== 'assistant').map(({ id, runId, text }) => ({ id, runId, text })),
     isEmpty: rows.length === 0,
@@ -546,24 +547,26 @@ function unwrappedAround(command, prompt) {
 const shownWhole = (text) => (typeof text === 'string' ? showingWhatHides(text).trim() : '');
 
 // Outside the repo: prompt says what would be done, and so does Codex's when its reason comes apart, in reason. An older T3 put Codex's reason in prompt, so with no reason there's no telling which it is.
-export function approvalSummary(kind, item, provider = '') {
-  const said = shownWhole(item?.prompt || item?.title);
+function whatItWouldDo(kind, item, provider) {
+  const { input, fileName } = item?.related || {};
   const isCodex = (item?.nativeItemRef?.driver || provider).startsWith('codex');
   const isEitherOne = isCodex && !item?.reason;
-  const wouldDo = isEitherOne ? '' : said;
-  const aside = isEitherOne && said ? `\nCodex says: ${said}` : '';
-  const file = shownWhole(item?.related?.fileName);
-  const files = isCodex ? wouldDo || file : file || wouldDo;
+  const said = shownWhole(item?.prompt || item?.title);
+  const prompt = isEitherOne ? '' : said;
+  const own = shownWhole(kind === 'command' ? input : fileName);
+  const asCodexSaysIt = () => (kind === 'command' ? unwrappedAround(own, prompt) : prompt || own);
+  return { act: isCodex ? asCodexSaysIt() : own || prompt, own, said, aside: isEitherOne && said ? `\nCodex says: ${said}` : '' };
+}
+
+export function approvalSummary(kind, item, provider = '') {
+  const { act, said, aside } = whatItWouldDo(kind, item, provider);
   switch (kind) {
-    case 'command': {
-      const command = shownWhole(item?.related?.input);
-      const act = isCodex ? unwrappedAround(command, wouldDo) : command || wouldDo;
+    case 'command':
       return (act ? `Run: ${act}` : 'Run a command') + aside;
-    }
     case 'file-change':
-      return (files ? `Change: ${files}` : 'Change some files') + aside;
+      return (act ? `Change: ${act}` : 'Change some files') + aside;
     case 'file-read':
-      return (files ? `Read: ${files}` : 'Read a file') + aside;
+      return (act ? `Read: ${act}` : 'Read a file') + aside;
     case 'mcp-elicitation': {
       const asker = shownWhole(item?.appName) || 'A tool';
       return said ? `${asker} asks: ${said}` : `${asker} has a question`;
@@ -573,6 +576,19 @@ export function approvalSummary(kind, item, provider = '') {
     default:
       return 'Needs approval';
   }
+}
+
+const HAS_TO_SAY_WHAT = new Set(['command', 'file-change', 'file-read']);
+const ONE_WORD = /^[\p{L}\p{N}_-]*$/u;
+const NO_FILE_YET = /^(?:file|\S+ result)?$/;
+
+// Outside the repo: where T3 has no file to name it says "file", or "Edit result" for a tool such as Edit, and some providers' prompts are only a tool's name.
+export function saysWhatItWouldDo(kind, item, provider = '') {
+  if (!HAS_TO_SAY_WHAT.has(kind)) return true;
+  const { act, own } = whatItWouldDo(kind, item, provider);
+  if (own && kind === 'command') return true;
+  if (act === own) return !NO_FILE_YET.test(own);
+  return Boolean(shownWhole(item?.prompt)) && !ONE_WORD.test(act) && act !== shownWhole(item?.related?.toolName);
 }
 
 export function parseAnswerForm(questions) {
@@ -801,7 +817,6 @@ export class T3AuthClient {
   }
 }
 
-const IS_SAID_ELSEWHERE = new Set(['command', 'file-change', 'file-read']);
 const unanswered = (message) => Object.assign(new Error(message), { unanswered: true });
 
 export class T3Client extends EventEmitter {
@@ -1162,7 +1177,7 @@ export class T3Client extends EventEmitter {
     const item = await read(`turn-item:runtime-request:${encodeURIComponent(id)}`);
     const ref = item?.nativeItemRef;
     const related = ref ? await read(`turn-item:provider:${encodeURIComponent(ref.driver)}:native-item:${encodeURIComponent(ref.nativeId)}`).catch(() => null) : null;
-    return { ...item, related, isWhole: Boolean(item && (related || !ref || !IS_SAID_ELSEWHERE.has(kind))) };
+    return { ...item, related, isWhole: Boolean(item && (related || !ref || !HAS_TO_SAY_WHAT.has(kind))) };
   }
 
   #threadAsking(requestId) {
@@ -1449,8 +1464,9 @@ export class T3Client extends EventEmitter {
   }
 
   keepThreadProjection(threadId, projection) {
-    const read = wordsAndSteps(projection);
-    this.startsOfReads.set(read, this.startOfRead(projection));
+    const startOfThis = this.startOfRead(projection);
+    const read = wordsAndSteps(threadId, projection, startOfThis.isWhole);
+    this.startsOfReads.set(read, startOfThis);
     const last = this.projections.get(threadId);
     const isLate = last && this.startOfRead(last).order > this.startOfRead(read).order;
     const [older, newer] = isLate ? [read, last] : [last, read];
@@ -1461,7 +1477,7 @@ export class T3Client extends EventEmitter {
     const joined = markingRunsAskedInAGap(kept ? withOlderRows(kept, newer) : newer, kept, hasGap);
     const isWhole = start.isWhole || !hasGap && this.startOfRead(kept).isWhole && !leavesAReplyHalfWritten(kept, newer);
     const hasAGapInside = Boolean(kept) && (hasGap || Boolean(this.startOfRead(kept).hasAGapInside));
-    this.startsOfReads.set(joined, { ...start, isWhole, hasAGapInside });
+    this.startsOfReads.set(joined, { ...start, isWhole, hasAGapInside, isInOneRead: start.isWhole });
     this.projections.set(threadId, joined);
     this.emit('projection', { threadId, projection: joined });
   }

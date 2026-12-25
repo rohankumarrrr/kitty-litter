@@ -9,7 +9,7 @@ import { MacBridge } from '../src/bridge.mjs';
 import { HubState } from '../src/state.mjs';
 import { T3Client } from '../src/t3.mjs';
 import { buildStandbyPhoneView } from '../src/view.mjs';
-import { latestRowsOf, makeTempDir } from './helpers.mjs';
+import { asT3SendsIt, latestRowsOf, makeTempDir } from './helpers.mjs';
 
 const THREAD = 'th-1';
 const ASK = 'Merge the tidy-up';
@@ -93,7 +93,7 @@ class StandInT3 {
   }
 
   projection() {
-    return { thread: { title: 'Alpha: Tidy', projectId: 'p', latestRunId: this.runs.at(-1).id }, runs: this.runs.map((run) => ({ ...run })), turnItems: [...this.items], plans: [] };
+    return asT3SendsIt({ thread: { id: THREAD, title: 'Alpha: Tidy', projectId: 'p' }, runs: this.runs.map((run) => ({ ...run })), turnItems: this.items, plans: [] });
   }
 
   dispatch(payload) {
@@ -158,7 +158,7 @@ class StandInMac {
     for (const report of requests.reports) {
       if (this.filed.has(report.run)) continue;
       this.filed.add(report.run);
-      if (report.takenBack.has(MARK) && this.card) this.settle(this.card.request);
+      if (report.takenBack.includes(ASK) && this.card) this.settle(this.card.request);
       if (!report.requests.has(MARK)) continue;
       const request = answerIdOf(report.run, MARK);
       const { ask } = report.requests.get(MARK);
@@ -228,8 +228,8 @@ class StandInMac {
     const text = `They ${SAYS[value]} on it.`;
     const first = (this.refused[request] || 0) + 1;
     const requests = new ThreadRequests(THREAD, this.world.t3.projection());
-    const newest = requests.newest(mark);
-    if (!taken() && (newest.run !== run || newest.request.ask.why !== ask.why || requests.isTakenBack(run, mark))) return 409;
+    const newest = requests.newest({ ask });
+    if (!taken() && (newest.run !== run || newest.request.ask.why !== ask.why || requests.isTakenBack(run, { ask }))) return 409;
     for (const [number, deliveryIntent] of taken() ? [] : [[first, 'steer'], [first, null], [first + 1, null]]) {
       try {
         this.world.t3.dispatch({ commandId: number === 1 ? request : `${request}:${number}`, messageId: request, text, deliveryIntent });
@@ -368,6 +368,10 @@ class World {
 
   async pressEverythingLeft() {
     const { bridge, client } = this.hub;
+    if (asleep(this) && client.connected && this.t3.working) {
+      this.t3.stopWithoutAReply();
+      this.hearShell();
+    }
     if (asleep(this) && client.connected && !this.t3.mishap && this.cards().length) {
       this.look();
       let status = 409;

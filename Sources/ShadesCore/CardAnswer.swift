@@ -5,6 +5,7 @@ public struct CardAnswer: Sendable, Equatable {
     public let threadID: String
     public let text: String
     let words: [String?]?
+    public var isCarriedOut: Bool { words == nil }
 
     public init?(_ text: String, pressed: ShownCard, on entry: InboxEntry) {
         guard entry.shown == pressed, let request = entry.request, let words = entry.choice?.words ?? entry.ask?.words else { return nil }
@@ -82,9 +83,8 @@ public struct ThreadRequests: Sendable {
     private func stillAsks(_ words: [String?], marked mark: String, in turn: Int, of thread: String) -> Bool {
         let since = turns[(turn + 1)...]
         if words.first == "read" { return since.allSatisfy { $0.report == nil } }
-        let isAskedAgain = (turn + 1..<turns.count).contains { request(mark, in: $0, of: thread) != nil }
-        let isTakenBack = since.contains { isTakingBack(mark, in: $0, of: thread) }
-        return request(mark, in: turn, of: thread)?.words == words && !isAskedAgain && !isTakenBack
+        let idea = words.first == "idea" ? words[1].map(IdeaRequest.fingerprint) : nil
+        return request(mark, in: turn, of: thread)?.words == words && !since.contains { speaks(of: mark, idea, in: $0, of: thread) }
     }
 
     private func request(_ mark: String, in turn: Int, of thread: String) -> ChangeRequests.Request? {
@@ -93,10 +93,13 @@ public struct ThreadRequests: Sendable {
         }
     }
 
-    private func isTakingBack(_ mark: String, in turn: ThreadTurn, of thread: String) -> Bool {
-        ChangeRequests.withdrawals(in: turn.report ?? "").contains { asked in
-            let idea = ChangeRequests.clipped(asked, to: ChangeRequests.ideaLimit)
-            return [("ask", asked), ("choose", asked), ("idea", idea)].contains { AnswerID.mark(in: thread, $0, [$1]) == mark }
+    private func speaks(of mark: String, _ idea: String?, in turn: ThreadTurn, of thread: String) -> Bool {
+        ChangeRequests.all(in: turn.report ?? "").compactMap { try? $0.get() }.contains { request in
+            if let idea, let named = request.idea?.idea ?? request.withdrawn {
+                return IdeaRequest.fingerprint(of: ChangeRequests.clipped(named, to: ChangeRequests.ideaLimit)) == idea
+            }
+            guard let asked = request.withdrawn else { return request.mark(in: thread) == mark }
+            return ["ask", "choose"].contains { AnswerID.mark(in: thread, $0, [asked]) == mark }
         }
     }
 }

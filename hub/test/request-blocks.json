@@ -100,5 +100,10 @@
   {"what":"a hidden letter in a size","reply":"Done.\n\n```shades-request\n{\"idea\":\"Sort by date\",\"why\":\"Faster.\",\"size\":\"a\udb40\udc41\"}\n```\n\nBye.","requests":[]},
   {"what":"a hidden letter in what is taken back","reply":"Done.\n\n```shades-request\n{\"withdraw\":\"a\udb40\udc41\"}\n```\n\nBye.","requests":[]},
   {"what":"a hidden letter in old words","reply":"Done.\n\n```shades-request\n{\"file\":\"notes.json\",\"replace\":\"a\udb40\udc41\",\"with\":\"a\"}\n```\n\nBye.","requests":[]},
-  {"what":"a hidden letter in new words","reply":"Done.\n\n```shades-request\n{\"file\":\"notes.json\",\"create\":\"a\udb40\udc41\"}\n```\n\nBye.","requests":[]}
+  {"what":"a hidden letter in new words","reply":"Done.\n\n```shades-request\n{\"file\":\"notes.json\",\"create\":\"a\udb40\udc41\"}\n```\n\nBye.","requests":[]},
+  {"what":"marks that only look like ticks","reply":"Done.\n\n\u1fef\u1fef\u1fefshades-request\n{\"ask\":\"Merge it\"}\n```\n\nBye.","requests":[]},
+  {"what":"a tick and two marks that look like it","reply":"Done.\n\n`\u1fef\u1fefshades-request\n{\"ask\":\"Merge it\"}\n```\n\nBye.","requests":[]},
+  {"what":"a mark that looks like a tick before its name","reply":"Done.\n\n```\u1fefshades-request\n{\"ask\":\"Merge it\"}\n```\n\nBye.","requests":[]},
+  {"what":"a close in marks that look like ticks","reply":"Done.\n\n```shades-request\n{\"ask\":\"Merge it\"}\n\u1fef\u1fef\u1fef\n```\n\nBye.","requests":[]},
+  {"what":"a mark that looks like a tick after its name","reply":"Done.\n\n```shades-request \u1fef\n{\"ask\":\"Merge it\"}\n```\n\nBye.","requests":[["ask","Merge it",null]]}
 ]

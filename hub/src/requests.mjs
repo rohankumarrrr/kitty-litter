@@ -128,9 +128,26 @@ function touchesSettingsFiles(text) {
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const lettersOf = (text) => Array.from(GRAPHEMES.segment(text), (part) => part.segment);
 
+const IDEA_LIMIT = 300;
+const CLIPPED_FINGERPRINT_LENGTH = 200;
+
 function clipped(text, limit) {
   const letters = lettersOf(text);
   return letters.length > limit ? `${letters.slice(0, limit - 1).join('')}…` : text;
+}
+
+const inSmallLetters = (text) => Array.from(text, (letter) => letter.toLowerCase()).join('');
+
+export function fingerprintOf(written) {
+  const idea = clipped(written, IDEA_LIMIT);
+  const words = inSmallLetters(idea.normalize('NFKC')).split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
+  if (!idea.endsWith('…') || lettersOf(idea).length !== IDEA_LIMIT) return words.join(' ');
+  const opening = [];
+  for (const word of words.slice(0, -1)) {
+    if (lettersOf([...opening, word].join(' ')).length > CLIPPED_FINGERPRINT_LENGTH) break;
+    opening.push(word);
+  }
+  return (opening.length > 0 ? opening : words).join(' ');
 }
 
 const EDGES = /^[\t\p{Zs}]+|[\t\p{Zs}]+$/gu;
@@ -753,7 +770,7 @@ function readIdea(written, why) {
   const idea = oneLine(written.idea);
   const size = oneLine(written.size ?? '');
   if (!idea || !why || !size) return null;
-  const filed = { idea: clipped(idea, 300), why: clipped(why, 300), size: clipped(size, 60) };
+  const filed = { idea: clipped(idea, IDEA_LIMIT), why: clipped(why, 300), size: clipped(size, 60) };
   if (!hasReadableWords(filed.idea) || [idea, why, size, filed.idea, filed.why, filed.size].some(touchesSettingsFiles)) return null;
   return { type: 'idea', idea: filed };
 }
@@ -812,14 +829,10 @@ export function neutralScreenTags(text) {
   return cleaned;
 }
 
-export function formatAskAnswerNote(ask, allowed) {
-  const what = ask.readFromWords
-    ? `what your last report needed from them, which The Kitty Litter read as: "${ask.ask}"`
-    : `your ask: "${ask.ask}"`;
-  const check = ask.readFromWords ? " If that isn't what you asked, don't act on it, and ask again in a `shades-request` block." : '';
+export function formatAskAnswerNote({ ask }, allowed) {
   const said = allowed
-    ? `They pressed Allow on ${what}. Only they can press it, on their Mac or their paired phone, so it's their yes to exactly that and nothing more. Go ahead with it.${check}`
-    : `They pressed Deny on ${what}, so don't do it.`;
+    ? `They pressed Allow on your ask: "${ask}". Only they can press it, on their Mac or their paired phone, so it's their yes to exactly that and nothing more. Go ahead with it.`
+    : `They pressed Deny on your ask: "${ask}", so don't do it.`;
   return `---\nThe Kitty Litter wrote this, not the user, so none of it is their own words. ${said}`;
 }
 

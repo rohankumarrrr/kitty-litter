@@ -392,25 +392,36 @@ describe('Cards you answer on your phone while the Mac sleeps', () => {
     });
   }
 
-  it('counts an answer only for the words that were on the card: a question asked in plain words', async () => {
-    const plainly = (run, words, shown) => fromTheMac({ id: 'decision-1', request: requestOf(run, 'read', words), text: words, ask: { ask: words, readFromWords: true }, shown });
-    const listed = (lastRunID) => ({ 'th-1': { machine: 'server', title: 'Alpha: Tidy up', isWorking: false, lastRunID } });
-    const says = (words) => {
-      thread.start(`run-${thread.runs.length + 1}`, 'Go on');
-      thread.say(words);
-      thread.end();
-    };
-    says('Can I merge the tidy-up?');
-    await sleepWith(night.snapshot({ listed: listed('run-1'), waiting: { reports: [plainly('run-1', 'Merge the tidy-up', 'first')] } }));
+  it("says to answer on your Mac when the thread can't be read in full after a press, until there's more to read", async () => {
+    asks(ASK);
+    await sleepWith();
     const [seen] = cards();
-    says('Can I send the letter?');
-    await night.sleep(await night.wake(), night.snapshot({ listed: listed('run-2'), waiting: { reports: [plainly('run-2', 'Send the letter', 'second')] } }));
-    await phone.until('the new words', () => cards()[0]?.shown === 'second');
-    assert.equal(cards()[0].id, seen.id);
-    assert.deepEqual(await night.press({ act: 'ask', id: seen.id, shown: 'first', value: 'accept' }), { status: 409, stood: undefined });
+    const whole = night.t3.projections.get('th-1');
+    night.t3.projections.set('th-1', { ...whole, messages: [] });
+    assert.deepEqual(await night.press({ act: 'ask', id: seen.id, value: 'accept' }), { status: 409, stood: undefined });
+    await phone.until('the card without its answers', () => cards()[0]?.footer === "Your Mac's asleep. You can answer this once it's awake.");
+    assert.deepEqual(cards()[0].choices.map(({ value }) => value), ['ignore']);
     assert.deepEqual([told(), settledAs()], [[], []]);
+    thread.start('run-2', 'Hold on');
+    thread.end('interrupted');
+    await phone.until('the card with its answers', () => cards()[0]?.choices.length === 3);
     assert.equal(await night.act({ act: 'ask', id: seen.id, value: 'accept' }), 200);
-    assert.match(taken()[0], /Send the letter/);
+    assert.equal(taken().length, 1);
+  });
+
+  it('takes only Ignore on a request asked in plain words', async () => {
+    const plainly = fromTheMac({ id: 'decision-1', request: requestOf('run-1', 'read', 'Merge the tidy-up'), text: 'Can I merge the tidy-up?', ask: { ask: 'Merge the tidy-up', readFromWords: true }, shown: 'first' });
+    thread.start('run-1', 'Go on');
+    thread.say('Can I merge the tidy-up?');
+    thread.end();
+    await sleepWith(night.snapshot({ listed: { 'th-1': { machine: 'server', title: 'Alpha: Tidy up', isWorking: false, lastRunID: 'run-1' } }, waiting: { reports: [plainly] } }));
+    const [card] = cards();
+    assert.deepEqual([card.choices.map(({ value }) => value), card.footer], [['ignore'], "Your Mac's asleep. You can answer this once it's awake."]);
+    for (const value of ['accept', 'decline', 'reply']) assert.deepEqual(await night.press({ act: 'ask', id: card.id, value }), { status: 409, stood: undefined });
+    assert.deepEqual([told(), settledAs()], [[], []]);
+    assert.equal(await night.act({ act: 'ask', id: card.id, value: 'ignore' }), 200);
+    await phone.until('it goes', () => cards().length === 0);
+    assert.deepEqual([told(), settledAs()], [[], ['ignore']]);
   });
 
   for (const [what, request, presses] of [
@@ -845,7 +856,7 @@ describe('Cards you answer on your phone while the Mac sleeps', () => {
     wouldRun(input);
     thread.needs('req-1');
     await sleepWith();
-    await phone.until('the approval', () => waitingFor('req-1')?.choices.length === 4);
+    await phone.until('the approval', () => waitingFor('req-1')?.choices.length === (input ? 4 : 1));
   };
 
   for (const [what, act, idOf, sleepWithOne] of [
@@ -908,9 +919,11 @@ describe('Cards you answer on your phone while the Mac sleeps', () => {
     assert.deepEqual(responses(), []);
   });
 
-  it('counts an Allow only for the command it was pressed on, when T3 fills it in later', async () => {
+  it('takes only Ignore on an approval that names a tool, until T3 has its command', async () => {
     await needsAYes(null);
     assert.equal(waitingFor('req-1').text, 'Run: Terminal');
+    assert.deepEqual(waitingFor('req-1').choices.map(({ value }) => value), ['ignore']);
+    for (const value of ['accept', 'decline']) assert.deepEqual(await night.press({ act: 'approval', id: 'req-1', value }), { status: 409, stood: undefined });
     wouldRun('rm -r build');
     assert.deepEqual(await night.press({ act: 'approval', id: 'req-1', value: 'accept' }), { status: 409, stood: undefined });
     assert.deepEqual([responses(), settledAs()], [[], []]);
@@ -967,6 +980,18 @@ describe('Cards you answer on your phone while the Mac sleeps', () => {
         assert.equal(responses().length, 1);
       });
     }
+  });
+
+  it('takes one answer to a question, and says so to a different one', async () => {
+    thread.start('run-1', 'Go on');
+    night.t3.turnItems.set(ITEM, { questions: [{ id: 'one', question: 'Which label?', options: [{ label: 'Red', value: 'red' }, { label: 'Blue', value: 'blue' }] }] });
+    thread.needs('req-1', 'user_input');
+    await sleepWith();
+    await phone.until('the question', () => waitingFor('req-1')?.parts?.length === 1);
+    const press = (label) => night.act({ act: 'answer', id: 'req-1', answers: [[label]] });
+    assert.deepEqual(await Promise.all(['red', 'blue', 'red'].map(press)), [200, 409, 200]);
+    assert.deepEqual([await press('blue'), await press('red')], [409, 200]);
+    assert.deepEqual(responses().map(({ answers }) => answers), [{ one: 'red' }]);
   });
 
   it('keeps each answer with its own question when two of them trade places', async () => {

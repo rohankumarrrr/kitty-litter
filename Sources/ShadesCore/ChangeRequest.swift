@@ -416,21 +416,24 @@ public enum ChangeRequests {
 
         init?(opening line: Substring) {
             let indent = line.prefix { $0 == " " }
-            guard indent.count < 4, let mark = line.dropFirst(indent.count).first, mark == "`" || mark == "~" else { return nil }
+            guard indent.count < 4, let mark = line.dropFirst(indent.count).first, Self.isTick(mark) || mark == "~" else { return nil }
             let rest = line.dropFirst(indent.count)
-            let marks = rest.prefix { $0 == mark }
+            let marks = rest.prefix { Self.isSame($0, mark) }
             guard marks.count >= 3 else { return nil }
             let info = rest.dropFirst(marks.count).trimmingCharacters(in: .whitespaces)
-            guard mark == "~" || !info.contains("`") else { return nil }
+            guard mark == "~" || !info.contains(where: Self.isTick) else { return nil }
             self.mark = mark
             count = marks.count
             self.info = String(info.prefix { !$0.isWhitespace })
         }
 
+        private static func isTick(_ letter: Character) -> Bool { isSame(letter, "`") }
+        private static func isSame(_ one: Character, _ other: Character) -> Bool { one.unicodeScalars.elementsEqual(other.unicodeScalars) }
+
         func closes(_ line: Substring) -> Bool {
             let indent = line.prefix { $0 == " " }
             let rest = line.dropFirst(indent.count)
-            let marks = rest.prefix { $0 == mark }
+            let marks = rest.prefix { Self.isSame($0, mark) }
             return indent.count < 4 && marks.count >= count && rest.dropFirst(marks.count).allSatisfy { $0 == " " || $0 == "\t" }
         }
     }

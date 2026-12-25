@@ -50,6 +50,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         func snapshot() -> T3ThreadList { lock.withLock { list } }
         func runtimeMode(of threadID: String) -> String? { lock.withLock { list.runtimeMode(of: threadID) } }
         func workspaceRoot(of threadID: String) -> String? { lock.withLock { list.workspaceRoot(of: threadID) } }
+        func namesARun(missingFrom read: T3Wire.Projection, of threadID: String) -> Bool { lock.withLock { list.namesARun(missingFrom: read, of: threadID) } }
         func effortOptionID(for provider: String) -> String? { lock.withLock { list.effortOptionID(for: provider) } }
     }
 
@@ -214,6 +215,8 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
             await follow(threadID: threadID, afterSequence: result.sequence, tracker: tracker, continuation: continuation)
         }
     }
+
+    func listsARun(missingFrom read: T3Wire.Projection, of threadID: String) -> Bool { catalog.namesARun(missingFrom: read, of: threadID) }
 
     public func followUp(threadID: String, _ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> {
         stream { [self] continuation in

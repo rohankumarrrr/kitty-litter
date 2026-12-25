@@ -8,7 +8,7 @@ import { loadLocalKittens, loadOrCreateBridgeToken, parseArgs } from '../src/con
 import { createHubServer } from '../src/server.mjs';
 import { sha256Hex } from '../src/state.mjs';
 import { buildStandbyPhoneView, diffPhoneView } from '../src/view.mjs';
-import { connectFakeMacBridge, createFakeT3Server, makeSignedToken, makeTempDir } from './helpers.mjs';
+import { asT3SendsIt, connectFakeMacBridge, createFakeT3Server, makeSignedToken, makeTempDir } from './helpers.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -109,11 +109,12 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
       modelSelection: { instanceId: 'claudeAgent', model: 'claude-opus-5-5' },
       lineage: {},
       latestRunId: 'run-card-1',
+      activeRunId: null,
       createdBy: 'user',
       updatedAt: new Date().toISOString(),
     });
-    fakeT3.projections.set('th-card', {
-      thread: { title: 'Strict: Review options', projectId: proj.id, createdBy: 'user', latestRunId: 'run-card-1' },
+    fakeT3.projections.set('th-card', asT3SendsIt({
+      thread: { id: 'th-card', title: 'Strict: Review options', projectId: proj.id, createdBy: 'user' },
       runs: [{ id: 'run-card-1', userMessageId: 'u-1', status: 'completed', ordinal: 1, startedAt: new Date().toISOString() }],
       turnItems: [
         { id: 'u-1', type: 'user_message', runId: 'run-card-1', messageId: 'u-1', createdBy: 'user', text: 'Review', startedAt: new Date().toISOString() },
@@ -137,7 +138,7 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
         },
       ],
       plans: [],
-    });
+    }));
 
     const phoneToken = 'phone-tok-2';
     const bridgeToken = 'bridge-tok-2';
@@ -306,11 +307,12 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
       modelSelection: { instanceId: 'claudeAgent', model: 'claude-opus-5-5' },
       lineage: {},
       latestRunId: 'run-ask-1',
+      activeRunId: null,
       createdBy: 'user',
       updatedAt: new Date().toISOString(),
     });
-    fakeT3.projections.set('th-ask', {
-      thread: { title: 'Alpha: Tag release', projectId: proj.id, createdBy: 'user', runtimeMode: 'full-access', latestRunId: 'run-ask-1' },
+    fakeT3.projections.set('th-ask', asT3SendsIt({
+      thread: { id: 'th-ask', title: 'Alpha: Tag release', projectId: proj.id, createdBy: 'user', runtimeMode: 'full-access' },
       runs: [{ id: 'run-ask-1', userMessageId: 'u-ask-1', status: 'completed', ordinal: 1, startedAt: new Date().toISOString() }],
       turnItems: [
         { id: 'u-ask-1', type: 'user_message', runId: 'run-ask-1', messageId: 'u-ask-1', createdBy: 'user', text: 'Prepare release', startedAt: new Date().toISOString() },
@@ -324,7 +326,7 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
         },
       ],
       plans: [],
-    });
+    }));
 
     const phoneToken = 'phone-tok-steer';
     const hub = createHubServer({

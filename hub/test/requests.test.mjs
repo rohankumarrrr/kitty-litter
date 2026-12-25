@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { describe, it } from 'node:test';
 import { hides, showingWhatHides } from '../src/hidden.mjs';
-import { extractRequestsFromReply } from '../src/requests.mjs';
+import { extractRequestsFromReply, fingerprintOf } from '../src/requests.mjs';
 
 const read = (name) => JSON.parse(fs.readFileSync(new URL(name, import.meta.url), 'utf8'));
 
@@ -20,6 +20,10 @@ describe('A request as the phone hub reads it', () => {
     for (const { what, reply, requests } of read('request-blocks.json')) {
       assert.deepEqual(extractRequestsFromReply(reply).map(wordsOf), requests, `${what}: hub/src/requests.mjs and ChangeRequest.swift must read one reply the same, or one request could be two cards`);
     }
+  });
+
+  it('takes two ideas for one when your Mac does', () => {
+    for (const { idea, fingerprint } of read('idea-fingerprints.json')) assert.equal(fingerprintOf(idea), fingerprint, `hub/src/requests.mjs and IdeaRequest.swift must tell ideas apart the same way, or one taken back on your Mac could still be answered here: ${idea}`);
   });
 
   it('knows the same hidden letters as your Mac, over all of Unicode', () => {

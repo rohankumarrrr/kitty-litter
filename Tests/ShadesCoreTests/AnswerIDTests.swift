@@ -68,6 +68,44 @@ final class AnswerIDTests: XCTestCase {
         XCTAssertNil(PressedButton(in: nil))
     }
 
+    private struct Fingerprinted: Decodable {
+        var idea: String
+        var fingerprint: String
+    }
+
+    func testYourMacAndThePhoneHubTellIdeasApartTheSameWay() throws {
+        let ideas = try JSONDecoder().decode([Fingerprinted].self, from: Data(contentsOf: repoFile("hub/test/idea-fingerprints.json")))
+        XCTAssertGreaterThan(ideas.count, 20)
+        for one in ideas {
+            let filed = ChangeRequests.clipped(one.idea, to: ChangeRequests.ideaLimit)
+            XCTAssertEqual(IdeaRequest.fingerprint(of: filed), one.fingerprint, "IdeaRequest.swift and hub/src/requests.mjs must tell ideas apart the same way, or one taken back could still be answered: \(one.idea)")
+        }
+    }
+
+    func testAnIdeaTakenBackOrRaisedAgainLaterIsNoLongerTheOneOnItsCard() throws {
+        let long = String(repeating: "Sort the list by date and then by name. ", count: 9)
+        let filed = ChangeRequests.clipped(long, to: ChangeRequests.ideaLimit)
+        XCTAssertNotEqual(filed, long)
+        func block(_ fields: [String: String]) throws -> String {
+            "```shades-request\n\(String(decoding: try JSONEncoder().encode(fields), as: UTF8.self))\n```"
+        }
+        for (written, shown) in [("Sort by date", "Sort by date"), (long, filed)] {
+            let entry = IdeaEntry(id: "idea-1", idea: IdeaRequest(idea: shown, why: "Faster", size: "small"), threadID: "th-1", threadTitle: "Tidy", at: noon, askedIn: "run-1")
+            let answer = try XCTUnwrap(CardAnswer("Do it", pressed: entry.shown, on: entry))
+            let asked = try block(["idea": written, "why": "Faster", "size": "small"])
+            func standing(_ later: String?) -> ThreadRequests.Standing {
+                ThreadRequests([ThreadTurn(run: "run-1", report: asked, answers: []), ThreadTurn(run: "run-2", report: later, answers: [])]).standing(of: answer)
+            }
+            XCTAssertEqual(standing(nil), .asks)
+            XCTAssertEqual(standing(try block(["withdraw": "Sort by size"])), .asks, "that's another idea")
+            for later in [written, shown, written.uppercased() + "!"] {
+                XCTAssertEqual(standing(try block(["withdraw": later])), .changed, later)
+            }
+            XCTAssertEqual(standing(asked), .changed)
+            XCTAssertEqual(standing(try block(["idea": written.uppercased(), "why": "Tidier", "size": "large"])), .changed)
+        }
+    }
+
     private struct Written: Decodable {
         var what: String
         var reply: String

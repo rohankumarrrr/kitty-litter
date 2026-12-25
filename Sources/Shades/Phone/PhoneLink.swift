@@ -66,6 +66,7 @@ final class PhoneLink {
     private var letting: Task<Void, Never>?
     private var clock: Task<Void, Never>?
     private var files: [String: (file: Drop, at: Date)] = [:]
+    private var presses: [String: Press] = [:]
     private let plainWords: PlainWords
     private static let filesKept = Drop.mostAtOnce
     private static let fileMinutes: TimeInterval = 10
@@ -356,6 +357,11 @@ final class PhoneLink {
         var open: String?
     }
 
+    private struct Press: Equatable {
+        var value: String?
+        var shown: String?
+    }
+
     private func perform(_ request: PhoneServer.Request) -> PhoneServer.Response {
         guard Self.isFromPage(request), let ask = try? JSONDecoder().decode(PhoneAsk.self, from: request.body) else { return .status(400) }
         if ask.act == "unattach" {
@@ -363,8 +369,12 @@ final class PhoneLink {
             return .status(204)
         }
         guard let book else { return .status(503) }
+        let press = Press(value: ask.value, shown: ask.shown)
+        if let id = ask.id, book.waiting.isSending(id) { return presses[id] == press ? .json(Opened()) : .status(409) }
         guard let (action, opens) = ask.action(in: book, newTopic: { "\(PhonePlace.startingPrefix)\(UUID().uuidString)" }, file: { [files] in files[$0]?.file }, now: now) else { return .status(409) }
         for id in ask.files ?? [] { files[id] = nil }
+        presses = presses.filter { book.waiting.isSending($0.key) }
+        if case .inbox = action, let id = ask.id { presses[id] = press }
         act(action)
         return .json(Opened(open: opens))
     }

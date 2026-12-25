@@ -13,6 +13,7 @@ final class AnswerOnceT3Tests: XCTestCase {
         private var refusals: [Refusal]
         private var beforeTaking: [(id: String, run: String, text: String)]
         private var reports: [String: String]
+        private var runs = 4
 
         init(holding messages: [(String, String, String)], saying reports: [String: String], refusing refusals: [Refusal], arrivingFirst: [(String, String, String)]) {
             self.reports = reports
@@ -25,6 +26,7 @@ final class AnswerOnceT3Tests: XCTestCase {
         var held: [String] { lock.withLock { messages.map(\.text) } }
 
         func says(_ report: String, in run: String) { lock.withLock { reports[run] = report } }
+        func holds(runs count: Int) { lock.withLock { runs = count } }
 
         var stopsReadingOnceTold = false
         var isReadable: Bool { !stopsReadingOnceTold || lock.withLock { commands.isEmpty } }
@@ -58,7 +60,7 @@ final class AnswerOnceT3Tests: XCTestCase {
 
         var projection: String {
             lock.withLock {
-                let runs = (1...4).map { #"{"id":"run-\#($0)","userMessageId":"m-\#($0)","status":"completed","ordinal":\#($0)}"# }
+                let runs = (1...self.runs).map { #"{"id":"run-\#($0)","userMessageId":"m-\#($0)","status":"completed","ordinal":\#($0)}"# }
                 let said = messages.map { #"{"id":"\#($0.id)","runId":"\#($0.run)","text":"\#($0.text)"}"# }
                 let spoken = reports.sorted { $0.key < $1.key }.map { run, report in
                     #"{"id":"said-\#(run)","type":"assistant_message","status":"completed","runId":"\#(run)","text":\#(Self.quoted(report)),"startedAt":"2026-11-05T04:00:00.000Z"}"#
@@ -79,7 +81,8 @@ final class AnswerOnceT3Tests: XCTestCase {
         holding messages: [(String, String, String)] = [],
         saying reports: [String: String] = [:],
         refusing refusals: [Refusal] = [],
-        arrivingFirst: [(String, String, String)] = []
+        arrivingFirst: [(String, String, String)] = [],
+        listing: (latest: String, active: String?)? = nil
     ) async throws -> (T3Backend, Thread) {
         let thread = Thread(holding: messages, saying: reports, refusing: refusals, arrivingFirst: arrivingFirst)
         let local = try await LocalT3 { asked in
@@ -94,6 +97,11 @@ final class AnswerOnceT3Tests: XCTestCase {
             if frame.contains("Ping") { return #"{"_tag":"Pong"}"# }
             guard let asked = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any], let id = asked["id"] else { return nil }
             switch asked["tag"] as? String {
+            case "orchestration.subscribeShell":
+                guard let listing else { return nil }
+                let active = listing.active.map { #""\#($0)""# } ?? "null"
+                let listed = #"{"id":"t","projectId":"p","title":"Work","status":"completed","updatedAt":"2026-01-01T00:00:00.000Z","modelSelection":{"instanceId":"claudeAgent","model":"claude-opus-5-6"},"lineage":{},"latestRunId":"\#(listing.latest)","activeRunId":\#(active)}"#
+                return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshot":{"projects":[{"id":"p","title":"P","workspaceRoot":"/p"}],"threads":[\#(listed)]}}]}"#
             case "orchestration.subscribeThread":
                 guard thread.isReadable else { return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Failure","cause":[{"_tag":"Fail","error":{"message":"Not now."}}]}}"# }
                 return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshotSequence":1,"projection":\#(thread.projection)}]}"#
@@ -362,6 +370,42 @@ final class AnswerOnceT3Tests: XCTestCase {
         let gone = try await press("Allow", on: shown, closed) { false }
         XCTAssertEqual(gone, .changed)
         XCTAssertEqual(untold.tried, [])
+    }
+
+    func testAnAnswerWaitsForAReadWithEveryRunTheListOfThreadsNames() async throws {
+        let shown = card("Send the note", in: "run-1")
+        let mine = try XCTUnwrap(shown.request)
+        let listings: [(latest: String, active: String?)] = [("run-5", nil), ("run-4", "run-5")]
+        for listing in listings {
+            let (backend, thread) = try await standIn(saying: ["run-1": asks("Send the note")], listing: listing)
+            let listed = await backend.allThreads()
+            XCTAssertEqual(listed?.map(\.id), ["t"])
+
+            let early = try await press("Allow", on: shown, backend)
+            XCTAssertEqual(early, .cantTell, "the read is older than the list: \(listing)")
+            do {
+                _ = try await press("Deny", on: backend)
+                XCTFail("an answer you've carried out is kept and tried again")
+            } catch {
+                XCTAssertEqual(error as? T3Error, .notRunning)
+            }
+            XCTAssertEqual(thread.tried, [])
+
+            thread.holds(runs: 5)
+            let taken = try await press("Allow", on: shown, backend)
+            XCTAssertEqual(taken, .yours)
+            XCTAssertEqual(thread.tried, ["\(mine) steer"])
+        }
+    }
+
+    func testAnAnswerAlreadyThereStandsHoweverOldTheReadIs() async throws {
+        let shown = card("Send the note", in: "run-1")
+        let mine = try XCTUnwrap(shown.request)
+        let (backend, thread) = try await standIn(holding: [(mine, "run-2", "Allow")], saying: ["run-1": asks("Send the note")], listing: (latest: "run-5", active: nil))
+        _ = await backend.allThreads()
+        let taken = try await press("Deny", on: shown, backend)
+        XCTAssertEqual(taken, .another("Allow"))
+        XCTAssertEqual(thread.tried, [])
     }
 
     private final class Looks: @unchecked Sendable {

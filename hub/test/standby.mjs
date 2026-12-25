@@ -4,7 +4,7 @@ import http from 'node:http';
 import { decryptPayload, generateVapidKeyPair, toBase64Url } from '../src/push.mjs';
 import { createHubServer } from '../src/server.mjs';
 import { sha256Hex } from '../src/state.mjs';
-import { connectFakeMacBridge, createFakeT3Server, makeSignedToken, makeTempDir } from './helpers.mjs';
+import { asT3SendsIt, connectFakeMacBridge, createFakeT3Server, makeSignedToken, makeTempDir } from './helpers.mjs';
 
 const PHONE = 'phone-standby-token';
 const BRIDGE = 'bridge-standby-token';
@@ -55,14 +55,14 @@ export class StandInThread {
   }
 
   save() {
-    const { id, title, projectId, latestRunId, pendingRuntimeRequest } = this.shell;
-    this.t3.projections.set(id, {
-      thread: { title, projectId, createdBy: 'user', latestRunId },
+    const { id, title, projectId, pendingRuntimeRequest } = this.shell;
+    this.t3.projections.set(id, asT3SendsIt({
+      thread: { id, title, projectId, createdBy: 'user' },
       runs: this.runs.map((run) => ({ ...run })),
-      turnItems: [...this.items],
+      turnItems: this.items,
       runtimeRequests: pendingRuntimeRequest ? [{ id: pendingRuntimeRequest.id, status: 'pending' }] : [],
       plans: [],
-    });
+    }));
   }
 
   tell(changes) {

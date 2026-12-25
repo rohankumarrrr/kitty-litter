@@ -53,6 +53,12 @@ struct T3ThreadList {
         self.scratchRoot = scratchRoot
     }
 
+    func namesARun(missingFrom read: T3Wire.Projection, of threadID: String) -> Bool {
+        let runs = Set(read.runs.compactMap { $0.value?.id })
+        let listed = threads[threadID]
+        return [listed?.latestRunId, listed?.activeRunId, read.thread.latestRunId].compactMap { $0 }.contains { !runs.contains($0) }
+    }
+
     mutating func apply(_ item: T3Wire.ShellItem) {
         switch item {
         case let .snapshot(threads, projects):
