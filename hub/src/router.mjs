@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { ensurePrivateDir } from './config.mjs';
 import { formatOffClaudeLimits } from './requests.mjs';
 
@@ -200,37 +201,50 @@ export function threadMayReceiveFiles({ threadId, title = '', projectPath = null
   return false;
 }
 
+function asOneSpelling(name) {
+  return name.normalize('NFC').toLowerCase();
+}
+
+// Outside the repo: an account's home folder is /home/<name> on Linux, /root for root, and /Users/<name> on a Mac.
+function partsBelowHome(folder) {
+  const parts = asOneSpelling(folder).split('/').filter(Boolean);
+  if (['home', 'users'].includes(parts[0])) return parts.slice(2);
+  return parts[0] === 'root' ? parts.slice(1) : parts;
+}
+
 function isInside(folder, place) {
   if (!folder || !place) return false;
-  const [outer, inner] = [folder, place].map((name) => path.resolve(name).toLowerCase());
+  const [outer, inner] = [folder, place].map((name) => asOneSpelling(path.resolve(name)));
   return inner === outer || inner.startsWith(outer.endsWith(path.sep) ? outer : `${outer}${path.sep}`);
 }
 
-function foldersOnMac({ projectPath, repositoryKey }, kitten) {
-  const isAt = (folder, key) => (Boolean(repositoryKey) && key === repositoryKey) || sameResolvedPath(projectPath, folder);
+function ownsOnMac(kitten, { title, projectPath, repositoryKey }, snapshot) {
+  if (!kitten || !snapshot.kittens?.some((known) => known.id === kitten.id)) return false;
   const places = [[kitten.folder, kitten.folderRepositoryKey], [kitten.project, kitten.projectRepositoryKey]];
-  return places.filter(([folder, key]) => folder && isAt(folder, key)).map(([folder]) => folder);
+  const isAt = ([folder, key]) => folder && ((Boolean(repositoryKey) && key === repositoryKey) || sameResolvedPath(projectPath, folder));
+  return places.some(isAt) || String(title || '').startsWith(`${kitten.name}:`);
 }
 
-function ownsOnMac(kitten, thread, snapshot) {
-  if (!kitten || !snapshot.kittens?.some((known) => known.id === kitten.id)) return false;
-  return foldersOnMac(thread, kitten).length > 0 || String(thread.title || '').startsWith(`${kitten.name}:`);
+function macLetsItBeRead(thread, { listed, threads, privateFolders, readableServerFolders }) {
+  const isKnown = [listed, threads].some((known) => Object.hasOwn(known || {}, thread.id));
+  if (isKnown && listed?.[thread.id]?.mayBeRead !== true) return false;
+  if (thread.machine !== 'server') return isKnown;
+  const names = privateFolders.map((folder) => asOneSpelling(path.basename(folder)));
+  if (partsBelowHome(thread.worktreePath || '').some((part) => names.includes(part))) return false;
+  return readableServerFolders.some((folder) => isDeepStrictEqual(folder, thread.serverFolder));
 }
 
 export function mayReadThread(thread, { kitten = null, snapshot }) {
-  const { privateFolders } = snapshot;
-  if (!privateFolders) return false;
+  const { privateFolders, readableServerFolders } = snapshot;
+  const hasAnswers = Boolean(readableServerFolders);
+  if (!privateFolders || (privateFolders.length > 0 && !hasAnswers)) return false;
   const isPrivate = (place) => privateFolders.some((folder) => isInside(folder, place));
   if (isPrivate(thread.projectPath) || isPrivate(snapshot.listed?.[thread.id]?.projectPath)) return false;
+  if (hasAnswers && !macLetsItBeRead(thread, snapshot)) return false;
   const fromMac = snapshot.threads?.[thread.id];
   const macSentWords = Array.isArray(fromMac?.messages) && fromMac.messages.length > 0;
   if (thread.machine !== 'server' || (fromMac && !macSentWords)) return macSentWords;
-  const owner = ownsOnMac(kitten, thread, snapshot) ? kitten : null;
-  if (fromMac && (fromMac.ownerId || null) === (owner?.id || null)) return true;
-  if (!owner) return false;
-  if (privateFolders.length === 0) return true;
-  const places = foldersOnMac(thread, owner);
-  return places.length > 0 && !places.some(isPrivate);
+  return ownsOnMac(kitten, thread, snapshot) || (macSentWords && (hasAnswers || !fromMac.ownerId));
 }
 
 export function isUserFacingThread(entry, { approvals = [], questions = [], reports = [] } = {}) {

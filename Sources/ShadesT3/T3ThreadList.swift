@@ -128,6 +128,14 @@ struct T3ThreadList {
             .modelSelection.effortOption?.id
     }
 
+    func folder(ofProject id: String) -> ProjectFolder? {
+        projectsByID[id]?.folder
+    }
+
+    var projectFolders: [ProjectFolder] {
+        projectsByID.values.map(\.folder)
+    }
+
     var projects: [T3Project] {
         projectsByID.values
             .filter { !scratchProjectIDs.contains($0.id) }
@@ -192,6 +200,7 @@ struct T3ThreadList {
             }
         }
 
+        let folders = projectsByID.mapValues(\.folder)
         var result: [AgentThread] = []
         result.reserveCapacity(listedCount)
         for thread in threads.values where thread.isListed {
@@ -230,6 +239,7 @@ struct T3ThreadList {
                 activeRunID: thread.activeRunId
             )
             if let project {
+                listed.project = folders[project.id]
                 if let worktree = thread.worktreePath {
                     listed.folders = [project.workspaceRoot, worktree]
                 } else {

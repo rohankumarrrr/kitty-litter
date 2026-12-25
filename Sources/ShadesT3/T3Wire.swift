@@ -771,13 +771,32 @@ enum T3Wire {
 
     struct ProjectShell: Decodable {
         struct Repository: Decodable {
+            struct Origin: Decodable {
+                let canonicalKey: String
+            }
+
             let canonicalKey: String
+            let origin: Lossy<Origin>?
+        }
+
+        struct TrackedFolder: Decodable {
+            let path: String
         }
 
         let id: String
         let title: String
         let workspaceRoot: String
         let repositoryIdentity: Lossy<Repository>?
+        let trackedFolders: Lossy<[TrackedFolder]>?
+
+        var folder: ProjectFolder {
+            let repository = repositoryIdentity?.value
+            return ProjectFolder(
+                path: workspaceRoot,
+                repositories: [repository?.canonicalKey, repository?.origin?.value?.canonicalKey].compactMap { $0 },
+                otherFolders: trackedFolders.map { $0.value?.map(\.path) } ?? []
+            )
+        }
     }
 
     struct ThreadShell: Decodable {

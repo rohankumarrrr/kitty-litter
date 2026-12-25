@@ -255,6 +255,8 @@ public struct AgentThread: Identifiable, Sendable, Hashable {
     public var mayBeSentScreen = true
     public var folders: [String] = []
     public var remoteFolders: [String] = []
+    public var project: ProjectFolder?
+    public var isPrivateOnServer: Bool?
     public var isClaude: Bool {
         if let provider { return provider == "claudeAgent" }
         return model.lowercased().hasPrefix("claude")
@@ -459,11 +461,17 @@ public struct ThreadOrigin: Sendable, Equatable {
     public var title: String
     public var projectPath: String?
     public var startedBy: Starter
+    public var machine = Machine.mac
+    public var folders: [String]
+    public var project: ProjectFolder?
+    public var isPrivateOnServer: Bool?
 
-    public init(title: String, projectPath: String?, startedBy: Starter) {
+    public init(title: String, projectPath: String?, worktreePath: String? = nil, startedBy: Starter, project: ProjectFolder? = nil) {
         self.title = title
         self.projectPath = projectPath
         self.startedBy = startedBy
+        self.project = project
+        folders = [projectPath, worktreePath].compactMap { $0 }
     }
 }
 
@@ -549,6 +557,7 @@ public protocol ServerBackend: AnyObject, Sendable {
     func signedInUntil(tryingAgain: Bool) async throws -> Date?
     func projectID(forRepository repository: String) async throws -> String?
     func folder(forRepository repository: String) async throws -> String?
+    func projectFolders() async -> [ProjectFolder]
     func start(_ prompt: ServerPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error>
 }
 

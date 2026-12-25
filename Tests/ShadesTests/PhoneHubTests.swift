@@ -1015,6 +1015,7 @@ final class PhoneHubTests: XCTestCase {
 
         func projectID(forRepository repository: String) async throws -> String? { nil }
         func folder(forRepository repository: String) async throws -> String? { nil }
+        func projectFolders() async -> [ProjectFolder] { [] }
         func start(_ prompt: ServerPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> { AsyncThrowingStream { $0.finish() } }
     }
 

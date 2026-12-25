@@ -64,7 +64,7 @@ MainActor.assumeIsolated {
         }
         let real = AppController(
             dependencies: AppDependencies(
-                backend: server.map { BothMachines(mac: backend, server: $0, sendsScreen: settings.server?.sendsScreen == true) } ?? backend,
+                backend: server.map { BothMachines(mac: backend, server: $0, sendsScreen: settings.server?.sendsScreen == true, privacy: ServerPrivacy(settings.privateFolders)) } ?? backend,
                 server: server,
                 runSync: { await SyncCommand.run($0) },
                 context: context,

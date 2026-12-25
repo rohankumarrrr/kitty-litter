@@ -347,7 +347,7 @@ final class AppController {
         self.now = now
         launchedAt = now()
         if !claudeLimit.serverThreads.isEmpty { backend.rememberOnServer(claudeLimit.serverThreads) }
-        inbox.readYourThreads(settings.privateFolders != nil, from: launchedAt)
+        inbox.readYourThreads(settings.privateFolders?.folders != nil, from: launchedAt)
         channels = ChannelFeed(backend: dependencies.backend, kittens: dependencies.kittens, web: dependencies.webPicture)
         channels.onChange = { [weak self] in self?.channelsChanged($0) }
         channels.waiting = { [weak self] in self?.waiting ?? Waiting() }

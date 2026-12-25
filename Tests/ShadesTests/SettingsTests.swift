@@ -119,7 +119,7 @@ final class SettingsTests: XCTestCase {
         XCTAssertNil(Settings.load(from: file).syncCommand)
     }
 
-    func testOnlyTheFlagChangesThePrivateFoldersAndAListThatCantBeReadIsNoList() throws {
+    func testOnlyTheFlagChangesThePrivateFolders() throws {
         let folder = try settingsFolder()
         let file = folder.appendingPathComponent("settings.json")
         XCTAssertNil(Settings().privateFolders, "nothing of yours is read until you say")
@@ -135,14 +135,48 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(Settings.load(from: file).privateFolders, PrivateFolders([]))
         _ = try DevFlags.keepPrivateFolders(["off"], in: file)
         XCTAssertNil(Settings.load(from: file).privateFolders)
+    }
 
-        for broken in [#"{"phone": true, "privateFolders": "/code/secret"}"#, #"{"phone": true, "privateFolders": ["/code/a", 7]}"#, #"{"phone": true, "privateFolders": ["secret"]}"#] {
-            try Data(broken.utf8).write(to: file)
-            XCTAssertNil(Settings.load(from: file).privateFolders, broken)
-            XCTAssertTrue(Settings.load(from: file).phone)
+    private func savedList(in file: URL) throws -> NSObject? {
+        try (JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])?["privateFolders"] as? NSObject
+    }
+
+    func testAPrivateListThatCantBeReadIsKeptAsItWasUntilYouGiveAGoodOne() throws {
+        let folder = try settingsFolder()
+        let file = folder.appendingPathComponent("settings.json")
+        let lists = [#""/code/secret""#, #"["/code/a", 7]"#, #"["secret"]"#, #"{"folders": ["/code/a"], "on": true, "since": 1.5, "by": null}"#, "false"]
+        for list in lists {
+            let wanted = try JSONSerialization.jsonObject(with: Data(list.utf8), options: .fragmentsAllowed) as? NSObject
+            try Data(#"{"phone": true, "privateFolders": \#(list)}"#.utf8).write(to: file)
+            let read = Settings.load(from: file)
+            XCTAssertTrue(read.phone)
+            XCTAssertNotNil(read.privateFolders, "\(list) isn't the same as no list")
+            XCTAssertNil(read.privateFolders?.folders, list)
+
+            Settings.saveModelsMovedToNewDefaults(in: file)
+            XCTAssertEqual(try savedList(in: file), wanted, "moving models over at launch")
+            try Settings().saveKeepingWhatOnlyTheFlagsSet(to: file)
+            XCTAssertEqual(try savedList(in: file), wanted, "the running app")
+            _ = try DevFlags.keepSyncCommand(["off"], in: file)
+            XCTAssertEqual(try savedList(in: file), wanted, "another flag")
+            try Settings.load(from: file).save(to: file)
+            XCTAssertEqual(Settings.load(from: file), Settings.load(from: file))
+            XCTAssertNil(Settings.load(from: file).privateFolders?.folders)
         }
-        try Data("{".utf8).write(to: file)
-        XCTAssertNil(Settings.load(from: file).privateFolders)
+        _ = try DevFlags.keepPrivateFolders([folder.path], in: file)
+        XCTAssertEqual(Settings.load(from: file).privateFolders, PrivateFolders([folder.path]))
+    }
+
+    func testSettingsThatCantBeReadHoldTheirPrivateListBackAndKeepWhatItSaid() throws {
+        let file = try settingsFolder().appendingPathComponent("settings.json")
+        XCTAssertNil(Settings.load(from: file).privateFolders, "none saved yet")
+        for (saved, list) in [("{", "unreadable" as NSObject), (#"{"phone": 7, "privateFolders": ["/code/a"]}"#, ["/code/a"] as NSArray), (#"{"phone": 7}"#, NSNull())] {
+            try Data(saved.utf8).write(to: file)
+            XCTAssertNotNil(Settings.load(from: file).privateFolders, saved)
+            XCTAssertNil(Settings.load(from: file).privateFolders?.folders, saved)
+            try Settings().saveKeepingWhatOnlyTheFlagsSet(to: file)
+            XCTAssertEqual(try savedList(in: file), list, saved)
+        }
     }
 
     func testAServerThatCantBeReadLeavesTheRestOfTheSettingsAsTheyWere() throws {

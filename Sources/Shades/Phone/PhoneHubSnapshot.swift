@@ -28,6 +28,7 @@ enum PhoneHubSnapshot {
         var you: String?
         var userStoppedRuns: [String: String]
         var repositoryByPath: [String: String]
+        var serverFolders: [ProjectFolder] = []
         var now: Date
         var timeZone = TimeZone.current
     }
@@ -57,8 +58,10 @@ enum PhoneHubSnapshot {
         if let macEnv = config.macEnvironmentID, !macEnv.isEmpty {
             snapshot["macEnvironmentId"] = macEnv
         }
-        if let privateFolders = config.privateFolders {
+        let privateFolders = config.privateFolders.flatMap { $0.folders == nil ? nil : $0 }
+        if let privateFolders {
             snapshot["privateFolders"] = privateFolders.folders
+            snapshot["readableServerFolders"] = readableServerFolders(in: book, andOf: config.serverFolders, privateFolders: privateFolders)
         }
         if let usageLine = config.usageLine, !usageLine.isEmpty {
             snapshot["usageLine"] = sanitize(usageLine)
@@ -95,6 +98,7 @@ enum PhoneHubSnapshot {
                 home: book.home(ofThread: thread.id),
                 repositoryByPath: config.repositoryByPath
             )
+            if let privateFolders { listedEntries[thread.id]?["mayBeRead"] = !privateFolders.holdsBack(thread) }
         }
 
         var encodedThreads: [String: [String: Any]] = [:]
@@ -115,7 +119,7 @@ enum PhoneHubSnapshot {
         snapshot["threads"] = encodedThreads
         snapshot["unreadThreads"] = book.unreadThreads.filter { allowedThreadIDs.contains($0) }.sorted()
         snapshot["schedules"] = book.schedules
-            .filter { $0.machine == .mac }
+            .filter { task in task.machine == .mac && hasKitten(task, kittens: kittens, listed: book.listed, repositoryByPath: config.repositoryByPath) }
             .map { encodeSchedule($0, repositoryByPath: config.repositoryByPath) }
         snapshot["waiting"] = encodeWaiting(
             book.waiting,
@@ -128,6 +132,37 @@ enum PhoneHubSnapshot {
         return snapshot
     }
 
+    private static func readableServerFolders(in book: ChannelBook, andOf projects: [ProjectFolder], privateFolders: PrivateFolders) -> [[String: Any]] {
+        var isHeldBack: [ProjectFolder: Bool] = [:]
+        for var thread in book.listed.values where thread.machine == .server {
+            guard let project = thread.project, isHeldBack[project] == nil else { continue }
+            thread.isPrivateOnServer = project.isPrivate
+            isHeldBack[project] = privateFolders.holdsBack(thread)
+        }
+        let withThreads = Set(isHeldBack.keys.map(\.withoutTheAnswer))
+        for project in projects where !withThreads.contains(project.withoutTheAnswer) {
+            isHeldBack[project] = privateFolders.holdsBack(project)
+        }
+        let heldBack = isHeldBack.filter(\.value).keys.map(\.withoutTheAnswer)
+        let readable = Set(isHeldBack.keys.map(\.withoutTheAnswer)).subtracting(heldBack)
+        return readable.sorted { $0.path < $1.path }.compactMap { project in
+            project.otherFolders.map { others -> [String: Any] in ["path": project.path, "repositories": project.repositories, "otherFolders": others] }
+        }
+    }
+
+    private static func hasKitten(_ task: ScheduledTask, kittens: [Kitten], listed: [String: AgentThread], repositoryByPath: [String: String]) -> Bool {
+        let repository = { (path: String) in repositoryByPath[FolderPath.standard(path)] }
+        let ran = task.threadID.flatMap { listed[$0] }
+        let title = task.title.lowercased()
+        return kittens.contains { kitten in
+            if kitten.planned { return false }
+            if KittenBoard.belongs(title: task.title, projectPath: task.projectPath, to: kitten) { return true }
+            if title.hasPrefix("\(kitten.name.lowercased()):") || ran.map({ KittenBoard.belongs($0, to: kitten) }) == true { return true }
+            guard let shared = task.projectPath.flatMap(repository) else { return false }
+            return [kitten.folder, kitten.project].contains { repository($0) == shared }
+        }
+    }
+
     static func staysOnMac(threadID: String, thread: AgentThread?, in book: ChannelBook) -> Bool {
         if thread?.projectTitle == "Shades router" { return true }
         return PhonePlace.staysOnMac(.thread(threadID, in: .threads), in: book)
@@ -135,7 +170,7 @@ enum PhoneHubSnapshot {
 
     static func isPrivateThread(_ thread: AgentThread, hasKittenOwner: Bool, privateFolders: PrivateFolders?) -> Bool {
         if let privateFolders {
-            if let held = privateFolders.hold(thread) { return held }
+            if let held = privateFolders.holdHere(thread) { return held }
             return !hasKittenOwner
         }
         return !hasKittenOwner
@@ -429,28 +464,10 @@ enum PhoneHubSnapshot {
     }
 
     private static func encodeSchedule(_ task: ScheduledTask, repositoryByPath: [String: String]) -> [String: Any] {
-        var scheduleDict: [String: Any]
-        switch task.schedule {
-        case .interval(let everyMs):
-            scheduleDict = ["type": "interval", "everyMs": everyMs]
-        case .fixedTime(let timeOfDay, let weekdays):
-            scheduleDict = ["type": "fixed_time", "timeOfDay": timeOfDay]
-            if let weekdays { scheduleDict["weekdays"] = weekdays }
-        case .once(let runAt):
-            scheduleDict = ["type": "once"]
-            if let runAt { scheduleDict["runAt"] = millis(runAt) }
-        case .webhook:
-            scheduleDict = ["type": "webhook"]
-        case .other:
-            scheduleDict = ["type": "other"]
-        }
         var entry: [String: Any] = [
             "id": task.id,
             "title": sanitize(task.title),
-            "projectID": task.projectID,
             "enabled": task.enabled,
-            "schedule": scheduleDict,
-            "lastRunStatus": task.lastRunStatus.rawValue,
             "machine": task.machine.rawValue,
         ]
         if let projectPath = task.projectPath {
@@ -460,10 +477,6 @@ enum PhoneHubSnapshot {
             }
         }
         if let threadID = task.threadID { entry["threadID"] = threadID }
-        if let nextRunAt = task.nextRunAt { entry["nextRunAt"] = millis(nextRunAt) }
-        if let lastRunAt = task.lastRunAt { entry["lastRunAt"] = millis(lastRunAt) }
-        if let lastRunError = task.lastRunError { entry["lastRunError"] = sanitize(lastRunError) }
-        if let blocked = task.blockedByPolicy { entry["blockedByPolicy"] = sanitize(blocked) }
         return entry
     }
 

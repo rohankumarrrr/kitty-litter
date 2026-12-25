@@ -3,7 +3,11 @@ import ShadesCore
 
 extension AppController {
     func mayRead(_ thread: AgentThread, by kitten: Kitten?) -> Bool {
-        kitten == nil ? settings.privateFolders?.hold(thread) == false : !isPrivate(thread)
+        kitten == nil ? !thread.folders.isEmpty && settings.privateFolders?.hold(thread) == false : !isHeldBack(thread)
+    }
+
+    func isHeldBack(_ thread: AgentThread) -> Bool {
+        settings.privateFolders?.holdsBack(thread) == true
     }
 
     func isPrivate(_ thread: AgentThread) -> Bool {
@@ -14,7 +18,9 @@ extension AppController {
         if let listed = latestThreads.first(where: { $0.id == id }) { return mayRead(listed, by: kitten(of: listed)) }
         guard let origin = await backend.origin(of: id) else { return false }
         var thread = AgentThread(id: id, title: origin.title, projectTitle: nil, status: .completed, model: "", updatedAt: now(), projectPath: origin.projectPath)
-        thread.folders = [origin.projectPath].compactMap { $0 }
+        thread.machine = origin.machine
+        thread.folders = origin.folders
+        thread.isPrivateOnServer = origin.isPrivateOnServer
         return mayRead(thread, by: kitten(of: thread))
     }
 

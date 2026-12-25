@@ -174,6 +174,7 @@ private final class IdeaReviewServerBackend: AgentBackend, ServerBackend, @unche
     func signedInUntil(tryingAgain: Bool) async throws -> Date? { .distantFuture }
     func projectID(forRepository repository: String) async throws -> String? { "srv-proj" }
     func folder(forRepository repository: String) async throws -> String? { repoByPath.first { $0.value == repository }?.key }
+    func projectFolders() async -> [ProjectFolder] { [] }
 }
 
 @MainActor

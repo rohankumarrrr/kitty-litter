@@ -7416,7 +7416,8 @@ extension FlowTests {
         let pepperThread = AgentThread(id: "pep", title: "Budget", projectTitle: nil, status: .completed, model: "m", updatedAt: clock, runtimeMode: .fullAccess, projectPath: pepper.folder)
         let talkThread = AgentThread(id: "talk-1", title: "Pricing question", projectTitle: "Shades router", status: .completed, model: "m", updatedAt: clock, runtimeMode: .approvalRequired, projectPath: "/shades/router")
         let privateThread = AgentThread(id: "priv", title: "Private notes", projectTitle: nil, status: .completed, model: "m", updatedAt: clock, runtimeMode: .fullAccess, projectPath: "/private/vault")
-        let clawdeThread = AgentThread(id: "clw", title: "Fix sidebar", projectTitle: nil, status: .completed, model: "m", updatedAt: clock, runtimeMode: .fullAccess, projectPath: clawde.folder)
+        var clawdeThread = AgentThread(id: "clw", title: "Fix sidebar", projectTitle: nil, status: .completed, model: "m", updatedAt: clock, runtimeMode: .fullAccess, projectPath: clawde.folder)
+        clawdeThread.folders = [NSTemporaryDirectory()]
         var settings = controller.settings
         settings.privateFolders = PrivateFolders(["/private/vault"])
         controller.apply(settings)

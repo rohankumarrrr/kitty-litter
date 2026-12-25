@@ -315,6 +315,8 @@ private final class Wave4BenchBackend: AgentBackend, ServerBackend, @unchecked S
         }
     }
 
+    func projectFolders() async -> [ProjectFolder] { [] }
+
     func folder(forRepository repository: String) async throws -> String? {
         await BenchTimer.wait(milliseconds: serverLookupDelayMs)
         return lock.withLock {

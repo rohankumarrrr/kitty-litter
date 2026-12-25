@@ -75,7 +75,7 @@ extension AppController {
 
     func briefs(for threads: [AgentThread]) async -> [SessionBrief] {
         let backend = self.backend
-        let readable = threads.filter { !isPrivate($0) }
+        let readable = threads.filter { !isHeldBack($0) }
         var reports: [String: String] = [:]
         var missing: [AgentThread] = []
         for thread in readable {
