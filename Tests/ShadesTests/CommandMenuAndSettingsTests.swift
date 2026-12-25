@@ -178,6 +178,24 @@ final class CommandMenuAndSettingsTests: XCTestCase {
         withExtendedLifetime(window) {}
     }
 
+    func testALockdownWhoseKittenIsntKnownSaysSoInSettingsAndTurnsOff() throws {
+        let view = ChannelsView()
+        let window = host(view, size: NSSize(width: 1120, height: 820))
+        defer { window.close() }
+        view.show(makeBook())
+        var turnedOff = 0
+        view.inWindowSettings.page.onLockdownOff = { turnedOff += 1 }
+        view.openSettings(SettingsForm(settings: Settings(lockdown: .holdingEverything), channels: [.init(id: .of(steve), title: steve.name)]))
+        view.inWindowSettings.select(.privacy)
+        view.layoutSubtreeIfNeeded()
+        let shown = allSubviews(of: view.inWindowSettings.page)
+        let notes = shown.compactMap { ($0 as? SettingsFlatRow)?.note }
+        XCTAssertTrue(notes.contains { $0.contains(CatWords.lockdownHoldsEverything) }, "\(notes)")
+        let off = try XCTUnwrap(shown.first { $0.accessibilityIdentifier() == "Turn Off Lockdown" } as? QuietButton)
+        try Press.click(off)
+        XCTAssertEqual(turnedOff, 1)
+    }
+
     func testInWindowSettingsSwapsSidebarAppliesChangesInstantlyAndRestoresOnBackOrEscape() throws {
         defer {
             MessagesInk.textSize = .standard
