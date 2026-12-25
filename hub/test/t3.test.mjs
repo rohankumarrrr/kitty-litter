@@ -71,8 +71,7 @@ describe('T3 Effect-RPC v2 client & auth', () => {
       assert.equal(client.environmentId, 'env-server-1');
       assert.equal(client.threads.size, 1);
       assert.equal(client.scheduledTasks.size, 1);
-      await new Promise((r) => setTimeout(r, 30));
-      assert.ok(fakeT3.acks.length >= 2);
+      while (fakeT3.acks.length < 2) await new Promise(setImmediate);
 
       const savedPath = path.join(dir, 't3-session.json');
       assert.equal(fs.lstatSync(savedPath).mode & 0o777, 0o600);

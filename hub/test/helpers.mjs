@@ -32,6 +32,7 @@ export function createFakeT3Server({ environmentId = 'env-server-1', serverVersi
   const threadSubs = new Map();
   let nextRouterReply = 'Here is a quick answer.';
   let rejectSteerReason = null;
+  let troubleWith = () => null;
   const held = new Map();
 
   const unlessHeld = (tag, answer) => {
@@ -195,6 +196,9 @@ export function createFakeT3Server({ environmentId = 'env-server-1', serverVersi
         });
       };
 
+      const trouble = troubleWith(tag, payload);
+      if (trouble === 'refused') return replyFailure('Not today.');
+
       if (tag === 'orchestration.subscribeShell') {
         shellSubs.set(id, { ws, requestId: id });
         ws.sendJson({
@@ -302,7 +306,7 @@ export function createFakeT3Server({ environmentId = 'env-server-1', serverVersi
         threads.set(shell.id, shell);
         projections.set(shell.id, projection);
         unlessHeld('thread.updated', () => broadcastShell({ kind: 'thread.updated', location: 'active', thread: shell }));
-        unlessHeld(tag, () => replySuccess({ threadId: shell.id, projection, sequence: 1 }));
+        unlessHeld(tag, () => (trouble === 'answer lost' ? ws.terminate() : replySuccess({ threadId: shell.id, projection, sequence: 1 })));
         return;
       }
 
@@ -433,6 +437,9 @@ export function createFakeT3Server({ environmentId = 'env-server-1', serverVersi
     },
     setRejectSteer(reason) {
       rejectSteerReason = reason;
+    },
+    setTrouble(trouble) {
+      troubleWith = trouble;
     },
     hold(tag) {
       held.set(tag, []);

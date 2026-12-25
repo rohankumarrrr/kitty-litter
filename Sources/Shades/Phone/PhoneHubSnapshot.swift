@@ -29,6 +29,7 @@ enum PhoneHubSnapshot {
         var userStoppedRuns: [String: String]
         var repositoryByPath: [String: String]
         var now: Date
+        var timeZone = TimeZone.current
     }
 
     static func build(
@@ -39,6 +40,7 @@ enum PhoneHubSnapshot {
     ) -> [String: Any] {
         var snapshot: [String: Any] = [
             "syncedAt": millis(config.now),
+            "timeZone": config.timeZone.identifier,
             "serverSendsScreen": config.serverSendsScreen,
             "kittens": kittens.map { encodeKitten($0, repositoryByPath: config.repositoryByPath) },
             "quickModel": encodeModel(config.quickModel),

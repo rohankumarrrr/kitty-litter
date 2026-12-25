@@ -185,7 +185,7 @@ enum CatWords {
     static let shadesEmpty = "Ask Shades anything — it answers quickly or routes to the right kitten."
     static let routing = "Routing…"
     static let routeQueuedNote = "Queued behind current work."
-    static let routeFileLeftOutNote = "File left out — this kitten can't see your screen."
+    static let routeFileLeftOutNote = "Your file was left out."
     static let routeOpenThread = "Open thread"
     static let routeOnMacNote = "Saved on your Mac."
     static func routeAction(_ route: ShadesRoute, kittenName: String?) -> String {
@@ -202,9 +202,8 @@ enum CatWords {
         }
     }
     static func routeNote(_ route: ShadesRoute) -> String? {
-        if route.fileLeftOut { return routeFileLeftOutNote }
-        if route.kind == .busySession { return routeQueuedNote }
-        return route.note
+        let said = [route.fileLeftOut ? routeFileLeftOutNote : nil, route.kind == .busySession ? routeQueuedNote : nil, route.note].compactMap { $0 }
+        return said.isEmpty ? nil : said.joined(separator: " ")
     }
     static func handedOff(_ task: String) -> String { "I started on that: \(task)" }
     static let passedOnToSession = "I passed that on to the work it carries on from."
