@@ -93,19 +93,23 @@ final class ActivityAndDecisionsTests: XCTestCase {
         XCTAssertTrue(card.optionRows.allSatisfy(\.isReadOnly))
     }
 
+    private func aBook(about thread: AgentThread, _ waiting: Waiting) -> ChannelBook {
+        ChannelBook.build(
+            kittens: [steve, clawde],
+            threads: [thread],
+            transcripts: [thread.id: [Exchange(id: "e1", asker: .you, askedAt: now.addingTimeInterval(-600), ask: "Fix it.", reply: "Fixed.", repliedAt: now.addingTimeInterval(-300))]],
+            isReading: false,
+            unreadable: 0,
+            cantReachT3: false,
+            waiting: waiting
+        )
+    }
+
     func testAThreadOnlySaysWhatYouAnsweredOnceItWentAndNeverWhatWasPressedTooLate() throws {
         let thread = AgentThread(id: "t1", title: "Deploy site", projectTitle: "Steve", status: .completed, model: "m", updatedAt: now, projectPath: "/k/steve")
         let entry = InboxEntry(id: "ask1", kind: .decision, text: "Merge it", threadID: "t1", threadTitle: "Deploy site", at: now, ask: AskRequest(ask: "Merge pull request #12.", review: "I'd allow it.", readFromWords: false))
         let book = { [unowned self] (entries: [InboxEntry], sending: Set<String>) in
-            ChannelBook.build(
-                kittens: [steve, clawde],
-                threads: [thread],
-                transcripts: ["t1": [Exchange(id: "e1", asker: .you, askedAt: now.addingTimeInterval(-600), ask: "Fix it.", reply: "Fixed.", repliedAt: now.addingTimeInterval(-300))]],
-                isReading: false,
-                unreadable: 0,
-                cantReachT3: false,
-                waiting: Waiting(owners: ["ask1": steve.id], reports: entries, sendingAnswers: sending)
-            )
+            aBook(about: thread, Waiting(owners: ["ask1": steve.id], reports: entries, sendingAnswers: sending))
         }
         let view = ChannelsView()
         _ = hostWindow(view)
@@ -132,7 +136,7 @@ final class ActivityAndDecisionsTests: XCTestCase {
         view.show(book([entry], []))
         view.layoutSubtreeIfNeeded()
         try press(0)
-        XCTAssertEqual(actions, [.inbox(.allow(id: "ask1"))])
+        XCTAssertEqual(actions, [.inbox(.allow(entry.shown))])
         view.show(book([entry], ["ask1"]))
         var failed = entry
         failed.answerFailedAt = now
@@ -150,6 +154,14 @@ final class ActivityAndDecisionsTests: XCTestCase {
         view.show(book([], []))
         view.layoutSubtreeIfNeeded()
         XCTAssertEqual(saidAnswers(), ["Allowed: Merge pull request #12."])
+
+        view.show(book([entry], []))
+        view.layoutSubtreeIfNeeded()
+        try press(1)
+        view.show(book([entry], ["ask1"]))
+        view.show(aBook(about: thread, Waiting(owners: ["ask1": steve.id], stood: ["ask1": Waiting.Stood(threadID: "t1", button: .allow)])))
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(saidAnswers(), ["“Allow” stands: Merge pull request #12."], "the thread heard Allow first, so it never says Denied")
     }
 
     func testNumberKeysOnlyTargetTheNewestWaitingDecisionCard() throws {
@@ -362,7 +374,7 @@ final class ActivityAndDecisionsTests: XCTestCase {
         let doneButton = try XCTUnwrap(decisionRow.buttons.first { $0.accessibilityLabel() == "Done" })
         let replyButton = try XCTUnwrap(decisionRow.buttons.first { $0.accessibilityLabel() == "Reply" })
         try Press.click(doneButton)
-        XCTAssertEqual(actions, [.inbox(.done(id: "d1"))])
+        XCTAssertEqual(actions, [.inbox(.done(book.card("d1")))])
         try Press.click(replyButton)
         XCTAssertEqual(view.selection, .thread("t1", in: .channel(.of(steve))))
     }

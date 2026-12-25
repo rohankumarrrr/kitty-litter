@@ -196,7 +196,7 @@ extension ChannelPane {
             return (leaving.questionID, leaving.part)
         }
         if case .question(let question) = target {
-            return (question.id, parts.answers[question.id]?.count ?? 0)
+            return (question.id, parts.answers[question.shown]?.count ?? 0)
         }
         return nil
     }
@@ -225,7 +225,7 @@ extension ChannelPane {
         case .thread(_, _, let report):
             return SavedDraft(text: text, updatedAt: now(), reportID: report)
         case .question(let question):
-            return SavedDraft(text: text, updatedAt: now(), questionID: question.id, questionPart: parts.answers[question.id]?.count ?? 0)
+            return SavedDraft(text: text, updatedAt: now(), questionID: question.id, questionPart: parts.answers[question.shown]?.count ?? 0)
         case .starting:
             return nil
         }
@@ -233,7 +233,7 @@ extension ChannelPane {
 
     private func questionPartMatches(_ question: AgentQuestion, savedPart: Int?, in book: ChannelBook) -> Bool {
         guard book.waiting.questions.contains(where: { $0.id == question.id }) else { return false }
-        let livePart = parts.answers[question.id]?.count ?? 0
+        let livePart = parts.answers[question.shown]?.count ?? 0
         guard (savedPart ?? 0) == livePart else { return false }
         if let form = question.form {
             return form.parts.indices.contains(livePart) && form.parts[livePart].takesOwnWords
@@ -340,8 +340,8 @@ extension ChannelPane {
         if composer.onAnswerQuestion == nil {
             composer.onAnswerQuestion = { [weak self] question, answers in
                 guard let self else { return }
-                self.parts.picked[question.id] = nil
-                self.parts.answers[question.id] = nil
+                self.parts.picked[question.shown] = nil
+                self.parts.answers[question.shown] = nil
                 self.onAction?(.answer(question, answers))
                 self.updateComposer()
                 self.arrange(force: true)
@@ -354,7 +354,7 @@ extension ChannelPane {
                 target = MessageTarget.standard(for: selection.place, in: book)
             case .thread:
                 if let thread = selection.thread {
-                    target = MessageTarget.reply(in: thread, of: book, answered: parts.answers.mapValues(\.count))
+                    target = MessageTarget.reply(in: thread, of: book, answered: parts.counts)
                     if let replyingTo, replyingTo.threadID == thread, !book.talks.contains(thread) {
                         let title = book.title(ofThread: thread)
                         target = .thread(id: thread, title: title.isEmpty ? replyingTo.threadTitle : title, report: replyingTo.id)
@@ -438,7 +438,7 @@ extension ChannelPane {
         if showDrawer, let question = pendingQuestion, let book {
             let kitten = book.kitten(of: question.id)
             let look = ChannelSpeakerLook(kitten.map { .kitten($0.id) } ?? .someoneElse, in: book)
-            let existing = parts.answers[question.id] ?? []
+            let existing = parts.answers[question.shown] ?? []
             composer.showQuestion(question, kittenName: kitten?.name ?? look.name, jacket: look.jacket, existingAnswers: existing)
         } else {
             composer.showQuestion(nil, kittenName: "", jacket: nil)
@@ -452,7 +452,7 @@ extension ChannelPane {
             return AnsweringPart(questionID: question.id, part: drawer.partIndex, isInDrawer: true)
         }
         guard let question = targeted else { return nil }
-        return AnsweringPart(questionID: question.id, part: parts.answers[question.id]?.count ?? 0, isInDrawer: false)
+        return AnsweringPart(questionID: question.id, part: parts.answers[question.shown]?.count ?? 0, isInDrawer: false)
     }
 
     func startSpeaking() {

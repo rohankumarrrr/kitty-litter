@@ -127,14 +127,20 @@ extension AppController {
         waiting.notifications = settings.channelNotifications
         waiting.phone = settings.phone
         waiting.followUpBehavior = settings.followUpBehavior
+        waiting.settled = inbox.settledRequests.filter { $0.value.ignoredWords == nil }.mapValues(\.threadID)
+        let open = Set(inbox.entries.map(\.id) + inbox.ideas.map(\.id))
+        waiting.stood = stood.filter { !open.contains($0.key) }
         waiting.shadesWork = watch.rows(at: now()).filter { !hiddenThreads.contains($0.id) && owners.of($0) == nil }
         for thread in latestThreads where (!thread.pendingApprovals.isEmpty || thread.pendingQuestion != nil) && !hiddenThreads.contains(thread.id) {
             let owner = owners.of(thread)?.id
             for request in thread.pendingApprovals {
                 waiting.owners[request.id] = owner
                 waiting.listed[request.id] = thread.id
+                if approvals.hasAnswer(to: request.id) { waiting.settled[request.id] = thread.id }
             }
-            if let question = thread.pendingQuestion, !answeredQuestions.contains(question.id) {
+            if let question = thread.pendingQuestion, answeredQuestions.contains(question.id) {
+                waiting.settled[question.id] = thread.id
+            } else if let question = thread.pendingQuestion {
                 waiting.questions.append(question)
                 waiting.owners[question.id] = owner
                 waiting.listed[question.id] = thread.id
@@ -783,6 +789,8 @@ extension AppController {
     }
 
     func answer(_ question: AgentQuestion, with answers: [[String]]) {
+        guard !answeredQuestions.contains(question.id), let asked = latestThreads.lazy.compactMap(\.pendingQuestion).first(where: { $0.id == question.id }) else { return }
+        guard asked.shown == question.shown else { return say(CatWords.changedSince) }
         dropPhonePush(alertID: question.id)
         answeredQuestions.insert(question.id)
         channels.refresh()
@@ -792,7 +800,7 @@ extension AppController {
             } catch {
                 answeredQuestions.remove(question.id)
                 channels.refresh()
-                say(CatWords.approvalFailed)
+                say(error is QuestionChanged ? CatWords.changedSince : CatWords.approvalFailed)
             }
         }
     }

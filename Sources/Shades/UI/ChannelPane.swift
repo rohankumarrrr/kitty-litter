@@ -500,10 +500,10 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
         let wasCached = isConversationCached(selectionKey)
         if let thread = selection.thread, thread == replyingTo?.threadID {} else { replyingTo = nil }
         if !parts.answers.isEmpty {
-            parts.answers = parts.answers.filter { id, _ in book.waiting.questions.contains { $0.id == id } }
+            parts.answers = parts.answers.filter { card, _ in book.waiting.questions.contains { $0.shown == card } }
         }
         if !parts.picked.isEmpty {
-            parts.picked = parts.picked.filter { id, _ in book.waiting.questions.contains { $0.id == id } }
+            parts.picked = parts.picked.filter { card, _ in book.waiting.questions.contains { $0.shown == card } }
         }
         for (topic, thread) in book.started {
             if let draft = drafts.removeValue(forKey: .thread(topic)) { drafts[.thread(thread)] = draft }

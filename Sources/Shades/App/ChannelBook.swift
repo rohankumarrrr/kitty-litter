@@ -108,6 +108,11 @@ struct SentMessage: Equatable {
 }
 
 struct Waiting: Equatable {
+    struct Stood: Equatable {
+        var threadID: String
+        var button: PressedButton?
+    }
+
     var approvals: [ApprovalRequest] = []
     var questions: [AgentQuestion] = []
     var owners: [String: String] = [:]
@@ -116,6 +121,8 @@ struct Waiting: Equatable {
     var ideas: [IdeaEntry] = []
     var sendingIdeas: Set<String> = []
     var sendingAnswers: Set<String> = []
+    var stood: [String: Stood] = [:]
+    var settled: [String: String] = [:]
     var shadesWork: [AgentThread] = []
     var away: [Missed] = []
     var doNotDisturb = false
@@ -125,6 +132,8 @@ struct Waiting: Equatable {
     var followUpBehavior = FollowUpBehavior.steer
 
     var count: Int { approvals.count + questions.count + reports.filter(\.needsYou).count }
+
+    func isSending(_ card: String) -> Bool { sendingAnswers.contains(card) || sendingIdeas.contains(card) }
 
     var threadIDs: Set<String> {
         var ids: Set<String> = []

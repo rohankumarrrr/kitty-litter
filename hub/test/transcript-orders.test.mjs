@@ -100,7 +100,7 @@ class StandInT3 {
   }
 
   projection() {
-    return { thread: { title: 'Alpha: Tidy', projectId: 'p', latestRunId: this.runs.at(-1).id }, runs: this.runs.map((run) => ({ ...run })), turnItems: [...this.items], runtimeRequests: this.isWorking && this.hasAsked ? [{ id: 'question', status: 'pending' }] : [], plans: [] };
+    return { thread: { id: THREAD, title: 'Alpha: Tidy', projectId: 'p', latestRunId: this.runs.at(-1).id }, runs: this.runs.map((run) => ({ ...run })), turnItems: [...this.items], runtimeRequests: this.isWorking && this.hasAsked ? [{ id: 'question', status: 'pending' }] : [], plans: [] };
   }
 
   tell() {

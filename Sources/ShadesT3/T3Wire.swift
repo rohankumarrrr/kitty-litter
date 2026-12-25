@@ -1075,6 +1075,7 @@ enum T3Wire {
 
     struct Projection: Decodable, Equatable {
         struct Thread: Decodable, Equatable {
+            let id: String?
             let title: String
             let runtimeMode: String?
             let projectId: String?
@@ -1087,10 +1088,81 @@ enum T3Wire {
         let thread: Thread
         let runs: [Lossy<Run>]
         let turnItems: [Lossy<TurnItem>]
+        let messages: [Lossy<Message>]?
         let plans: [Lossy<Plan>]?
 
         var isFromPerson: Bool { thread.createdBy == "user" }
         var isWorking: Bool { runs.compactMap(\.value).contains { $0.outcome == nil && $0.status != "queued" } }
+        var hasDroppedItems: Bool {
+            runs.contains { $0.value == nil }
+                || turnItems.contains { $0.value == nil || $0.value?.textOmitted == true }
+                || (messages ?? []).contains { $0.value == nil || $0.value?.textOmitted == true }
+        }
+        var hasIncompleteRunsOrSpoken: Bool {
+            let decodedRuns = runs.compactMap(\.value)
+            var ordinals: Set<Int> = []
+            var runIDs: Set<String> = []
+            for run in decodedRuns {
+                guard let ordinal = run.ordinal, ordinal >= 1, ordinal <= decodedRuns.count, ordinals.insert(ordinal).inserted else { return true }
+                guard runIDs.insert(run.id).inserted else { return true }
+            }
+            let spoken = T3Wire.ownItems(turnItems.compactMap(\.value)).filter(\.isSpoken)
+            return spoken.contains { item in
+                guard let runID = item.runId else { return true }
+                return !runIDs.contains(runID)
+            }
+        }
+        func matchesThread(_ threadID: String) -> Bool {
+            guard thread.id == nil || thread.id == threadID else { return false }
+            let fits: (String?) -> Bool = { $0 == nil || $0 == threadID }
+            return runs.compactMap(\.value).allSatisfy { fits($0.threadId) }
+                && (messages ?? []).compactMap(\.value).allSatisfy { fits($0.threadId) }
+                && turnItems.compactMap(\.value).allSatisfy { fits($0.threadId) }
+        }
+        func isIncomplete(for threadID: String) -> Bool {
+            guard matchesThread(threadID), let messages else { return true }
+            if hasDroppedItems || hasIncompleteRunsOrSpoken { return true }
+            let knownRuns = Set(runs.compactMap(\.value).map(\.id))
+            let decodedItems = turnItems.compactMap(\.value)
+            let decodedMessages = messages.compactMap(\.value)
+            if decodedItems.contains(where: { item in
+                guard item.streaming == true else { return false }
+                guard item.isAssistantMessage, let runID = item.runId else { return true }
+                return !knownRuns.contains(runID)
+            }) { return true }
+            if decodedMessages.contains(where: { message in
+                if let runID = message.runId, !knownRuns.contains(runID) { return true }
+                guard message.streaming == true else { return false }
+                guard message.role == "assistant", let runID = message.runId else { return true }
+                return !knownRuns.contains(runID)
+            }) { return true }
+            let messageCounts = Dictionary(decodedMessages.map { ($0.id, 1) }, uniquingKeysWith: +)
+            let validUserMessageIDs = Set(decodedMessages.compactMap { message -> String? in
+                guard message.role == nil || message.role == "user",
+                      message.streaming != true,
+                      message.textOmitted != true,
+                      (messageCounts[message.id] ?? 0) == 1,
+                      let text = message.text, !text.isEmpty
+                else { return nil }
+                return message.id
+            })
+            if decodedItems.contains(where: { item in
+                guard item.isUserMessage, let messageID = item.messageId, AnswerID.parts(of: messageID) != nil else { return false }
+                guard let runID = item.runId, knownRuns.contains(runID) else { return true }
+                return !validUserMessageIDs.contains(messageID)
+            }) { return true }
+            let spokenItems = Set(T3Wire.ownItems(decodedItems).filter(\.isSpoken).compactMap { item -> String? in
+                guard let messageID = item.messageId, let text = item.text else { return nil }
+                return "\(messageID)\u{0}\(item.runId ?? "")\u{0}\(text)"
+            })
+            let spokenMessages = decodedMessages.filter {
+                $0.role == "assistant" && $0.streaming != true && $0.text?.contains(where: { !$0.isWhitespace }) == true
+            }
+            return spokenMessages.contains { message in
+                guard let text = message.text else { return true }
+                return !spokenItems.contains("\(message.id)\u{0}\(message.runId ?? "")\u{0}\(text)")
+            }
+        }
         var latestRunID: String? {
             if let id = thread.latestRunId { return id }
             let valid = runs.compactMap(\.value)
@@ -1114,12 +1186,23 @@ enum T3Wire {
         }
     }
 
+    struct Message: Decodable, Equatable {
+        let id: String
+        let threadId: String?
+        let runId: String?
+        let role: String?
+        let text: String?
+        let textOmitted: Bool?
+        let streaming: Bool?
+    }
+
     struct Run: Decodable, Equatable {
         enum Outcome {
             case completed, failed, stopped
         }
 
         let id: String
+        let threadId: String?
         let userMessageId: String
         let status: String
         let ordinal: Int?
@@ -1174,6 +1257,7 @@ enum T3Wire {
         }
 
         let id: String
+        let threadId: String?
         let type: String
         let status: String
         let runId: String?
@@ -1187,6 +1271,8 @@ enum T3Wire {
         let toolName: String?
         let messageId: String?
         let text: String?
+        let textOmitted: Bool?
+        let streaming: Bool?
         let requestId: String?
         let requestKind: String?
         let prompt: String?
@@ -1277,12 +1363,12 @@ enum T3Wire {
     }
 
     static func endedRuns(in projection: Projection) -> [EndedRun] {
-        let spoken = ownItems(projection.turnItems.compactMap(\.value)).filter(\.isSpoken)
-        let lastWords = Dictionary(spoken.compactMap { item in item.runId.map { ($0, item.text) } }, uniquingKeysWith: { $1 })
-        return projection.runs.compactMap(\.value)
-            .filter { $0.outcome != nil }
-            .sorted { ($0.ordinal ?? 0) < ($1.ordinal ?? 0) }
-            .map { EndedRun(id: $0.id, report: $0.outcome == .completed ? lastWords[$0.id] ?? nil : nil, startedAt: $0.startedAt, endedAt: $0.completedAt) }
+        let ended = Dictionary(projection.runs.compactMap(\.value).filter { $0.outcome != nil }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return turns(in: projection).compactMap { turn in
+            turn.run.flatMap { ended[$0] }.map { run in
+                EndedRun(id: run.id, report: turn.report, startedAt: run.startedAt, endedAt: run.completedAt, answers: turn.answers.filter { $0.text != nil })
+            }
+        }
     }
 
     // Outside the repo: T3 files one answer under each question ID, so questions sharing an ID take one answer.
@@ -1321,9 +1407,9 @@ enum T3Wire {
 
     // Outside the repo: prompt says what would be done, and so does Codex's when its reason comes apart, in reason. An older T3 put Codex's reason in prompt, so with no reason there's no telling which it is.
     static func approvalSummary(kind: ApprovalKind, item: TurnItem?, related: TurnItem? = nil, provider: String = "") -> String {
-        let said = shown(item?.prompt ?? item?.title)
+        let said = shown(item?.prompt) ?? shown(item?.title)
         let isCodex = (item?.nativeItemRef?.driver ?? provider).hasPrefix("codex")
-        let isEitherOne = isCodex && item?.reason == nil
+        let isEitherOne = isCodex && plainShown(item?.reason) == nil
         let wouldDo = isEitherOne ? nil : said
         let aside = isEitherOne ? said.map { "\nCodex says: \($0)" } ?? "" : ""
         switch kind {
@@ -1338,7 +1424,7 @@ enum T3Wire {
             let file = shown(related?.fileName)
             return ((isCodex ? wouldDo ?? file : file ?? wouldDo).map { "Read: \($0)" } ?? "Read a file") + aside
         case .mcpElicitation:
-            let asker = item?.appName ?? "A tool"
+            let asker = shown(item?.appName) ?? "A tool"
             return said.map { "\(asker) asks: \($0)" } ?? "\(asker) has a question"
         case .permission:
             return said ?? shown(item?.reason) ?? "Get more permissions"
@@ -1363,6 +1449,11 @@ enum T3Wire {
     private static func shown(_ text: String?) -> String? {
         let whole = ChangeRequests.showingWhatHides(in: text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return whole.isEmpty ? nil : whole
+    }
+
+    private static func plainShown(_ text: String?) -> String? {
+        let plain = ChangeRequests.withoutWhatHides(in: text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return plain.isEmpty ? nil : plain
     }
 
     struct ServerConfig: Decodable {

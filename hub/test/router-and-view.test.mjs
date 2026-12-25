@@ -8,7 +8,7 @@ import { loadLocalKittens, loadOrCreateBridgeToken, parseArgs } from '../src/con
 import { createHubServer } from '../src/server.mjs';
 import { sha256Hex } from '../src/state.mjs';
 import { buildStandbyPhoneView, diffPhoneView } from '../src/view.mjs';
-import { connectFakeMacBridge, createFakeT3Server, makeSignedToken, makeTempDir } from './helpers.mjs';
+import { asT3SendsIt, connectFakeMacBridge, createFakeT3Server, makeSignedToken, makeTempDir } from './helpers.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -109,11 +109,12 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
       modelSelection: { instanceId: 'claudeAgent', model: 'claude-opus-5-5' },
       lineage: {},
       latestRunId: 'run-card-1',
+      activeRunId: null,
       createdBy: 'user',
       updatedAt: new Date().toISOString(),
     });
-    fakeT3.projections.set('th-card', {
-      thread: { title: 'Strict: Review options', projectId: proj.id, createdBy: 'user', latestRunId: 'run-card-1' },
+    fakeT3.projections.set('th-card', asT3SendsIt({
+      thread: { id: 'th-card', title: 'Strict: Review options', projectId: proj.id, createdBy: 'user' },
       runs: [{ id: 'run-card-1', userMessageId: 'u-1', status: 'completed', ordinal: 1, startedAt: new Date().toISOString() }],
       turnItems: [
         { id: 'u-1', type: 'user_message', runId: 'run-card-1', messageId: 'u-1', createdBy: 'user', text: 'Review', startedAt: new Date().toISOString() },
@@ -137,6 +138,11 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
         },
       ],
       plans: [],
+    }));
+    fakeT3.messageTakers.set('th-card', (message) => {
+      const projection = fakeT3.projections.get('th-card');
+      projection.messages.push({ id: message.messageId, runId: 'run-card-1', role: 'user', text: message.text });
+      projection.turnItems.push({ id: `u-${projection.turnItems.length}`, type: 'user_message', runId: 'run-card-1', messageId: message.messageId, parentItemId: null, createdBy: 'user', text: message.text, startedAt: new Date().toISOString() });
     });
 
     const phoneToken = 'phone-tok-2';
@@ -155,6 +161,7 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
     });
     hub.state.syncAuth({ pairedHashes: [sha256Hex(phoneToken)] });
     hub.state.syncSnapshot({
+      waiting: { settled: [] },
       claudeFallback: { resetAt: Date.now() + 3600_000 },
       kittens: [
         {
@@ -216,29 +223,23 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
       assert.equal(fakeT3.rpcLog.some((r) => r.tag === 'orchestration.launchThread'), false);
 
       const actView = buildStandbyPhoneView({ key: 'activity', state: hub.state, t3: hub.t3 });
-      const cards = actView.rows.filter((r) => ['choose', 'ask', 'idea', 'report'].includes(r.kind));
-      assert.deepEqual(cards.map((r) => r.kind), ['choose', 'ask', 'report']);
-      for (const row of cards) {
-        assert.match(row.footer, /on your Mac/);
-        assert.deepEqual((row.choices || []).map((c) => c.value).filter((value) => !['ignore', 'reply'].includes(value)), []);
-      }
-      const [chooseRow, askRow, ideaRow] = cards;
-      assert.match(chooseRow.answer, /Postgres/);
-      assert.match(ideaRow.text, /Add metrics endpoint/);
+      const chooseRow = actView.rows.find((r) => r.kind === 'choose');
+      const askRow = actView.rows.find((r) => r.kind === 'ask');
+      const ideaRow = actView.rows.find((r) => r.kind === 'idea');
+      assert.ok(chooseRow && askRow && ideaRow);
 
-      for (const [act, id, values] of [
-        ['choose', chooseRow.id, ['0', '1']],
-        ['ask', askRow.id, ['accept', 'decline']],
-        ['idea', ideaRow.id, ['do', 'later', 'no']],
-      ]) {
-        for (const value of values) assert.equal((await actPost({ act, id, value })).status, 409, `${act} ${value}`);
-      }
-      assert.equal(fakeT3.rpcLog.some((r) => r.tag === 'orchestration.dispatchCommand' && r.payload.type === 'message.dispatch'), false);
+      assert.equal((await actPost({ act: 'choose', id: chooseRow.id, shown: chooseRow.shown, value: '1' })).status, 200);
+      assert.equal((await actPost({ act: 'ask', id: askRow.id, shown: askRow.shown, value: 'accept' })).status, 200);
+      assert.equal((await actPost({ act: 'idea', id: ideaRow.id, shown: ideaRow.shown, value: 'do' })).status, 200);
 
-      assert.equal((await actPost({ act: 'choose', id: chooseRow.id, value: 'ignore' })).status, 200);
-      assert.equal((await actPost({ act: 'ask', id: askRow.id, value: 'ignore' })).status, 200);
-      const after = buildStandbyPhoneView({ key: 'activity', state: hub.state, t3: hub.t3 });
-      assert.equal(after.rows.some((r) => r.id === chooseRow.id || r.id === askRow.id), false);
+      const dispatches = fakeT3.rpcLog.filter((r) => r.tag === 'orchestration.dispatchCommand' && r.payload.type === 'message.dispatch');
+      const chooseDispatch = dispatches.find((d) => d.payload.text.startsWith('---\n') && d.payload.text.includes('Postgres'));
+      const askDispatch = dispatches.find((d) => d.payload.text.startsWith('---\n') && d.payload.text.includes('Publish release v1'));
+      const ideaDispatch = dispatches.find((d) => d.payload.text.startsWith('---\n') && d.payload.text.includes('Add metrics endpoint'));
+      assert.ok(chooseDispatch && askDispatch && ideaDispatch);
+      assert.equal(chooseDispatch.payload.deliveryIntent, 'steer');
+      assert.equal(askDispatch.payload.deliveryIntent, 'steer');
+      assert.equal(ideaDispatch.payload.deliveryIntent, 'steer');
 
       fakeT3.threads.get('th-card').status = 'running';
       fakeT3.threads.get('th-card').activeRunId = 'run-card-2';
@@ -265,7 +266,7 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
     }
   });
 
-  it('steers hub router forwards by default, honors queue setting, and falls back when T3 rejects steer', async () => {
+  it('steers hub router forwards and cards by default, honors queue setting, and falls back when T3 rejects steer', async () => {
     const dir = makeTempDir();
     const fakeT3 = createFakeT3Server({ environmentId: 'env-srv-steer' });
     const { origin: t3Origin } = await fakeT3.start();
@@ -294,7 +295,7 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
       updatedAt: new Date().toISOString(),
     });
     fakeT3.projections.set('th-busy', {
-      thread: { title: 'Alpha: Deploy API', projectId: proj.id, createdBy: 'user', runtimeMode: 'full-access', latestRunId: 'run-busy-1' },
+      thread: { id: 'th-busy', title: 'Alpha: Deploy API', projectId: proj.id, createdBy: 'user', runtimeMode: 'full-access', latestRunId: 'run-busy-1' },
       runs: [{ id: 'run-busy-1', userMessageId: 'u-1', status: 'running', ordinal: 1, startedAt: new Date().toISOString() }],
       turnItems: [
         { id: 'u-1', type: 'user_message', runId: 'run-busy-1', messageId: 'u-1', createdBy: 'user', text: 'Deploy', startedAt: new Date().toISOString() },
@@ -311,11 +312,12 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
       modelSelection: { instanceId: 'claudeAgent', model: 'claude-opus-5-5' },
       lineage: {},
       latestRunId: 'run-ask-1',
+      activeRunId: null,
       createdBy: 'user',
       updatedAt: new Date().toISOString(),
     });
-    fakeT3.projections.set('th-ask', {
-      thread: { title: 'Alpha: Tag release', projectId: proj.id, createdBy: 'user', runtimeMode: 'full-access', latestRunId: 'run-ask-1' },
+    fakeT3.projections.set('th-ask', asT3SendsIt({
+      thread: { id: 'th-ask', title: 'Alpha: Tag release', projectId: proj.id, createdBy: 'user', runtimeMode: 'full-access' },
       runs: [{ id: 'run-ask-1', userMessageId: 'u-ask-1', status: 'completed', ordinal: 1, startedAt: new Date().toISOString() }],
       turnItems: [
         { id: 'u-ask-1', type: 'user_message', runId: 'run-ask-1', messageId: 'u-ask-1', createdBy: 'user', text: 'Prepare release', startedAt: new Date().toISOString() },
@@ -329,6 +331,11 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
         },
       ],
       plans: [],
+    }));
+    fakeT3.messageTakers.set('th-ask', (message) => {
+      const projection = fakeT3.projections.get('th-ask');
+      projection.messages.push({ id: message.messageId, runId: 'run-ask-1', role: 'user', text: message.text });
+      projection.turnItems.push({ id: `u-${projection.turnItems.length}`, type: 'user_message', runId: 'run-ask-1', messageId: message.messageId, parentItemId: null, createdBy: 'user', text: message.text, startedAt: new Date().toISOString() });
     });
 
     const phoneToken = 'phone-tok-steer';
@@ -344,6 +351,7 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
     });
     hub.state.syncAuth({ pairedHashes: [sha256Hex(phoneToken)] });
     const baseSnapshot = {
+      waiting: { settled: [] },
       followUpBehavior: 'steer',
       kittens: [
         {
@@ -431,6 +439,15 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
       const queuedDispatches = fakeT3.rpcLog.slice(beforeQueue).filter((r) => r.tag === 'orchestration.dispatchCommand' && r.payload.type === 'message.dispatch');
       assert.equal(queuedDispatches.length, 1);
       assert.equal(queuedDispatches[0].payload.deliveryIntent, undefined);
+
+      const actView = buildStandbyPhoneView({ key: 'activity', state: hub.state, t3: hub.t3 });
+      const askRow = actView.rows.find((r) => r.kind === 'ask');
+      assert.ok(askRow);
+      const beforeCard = fakeT3.rpcLog.length;
+      assert.equal((await actPost({ act: 'ask', id: askRow.id, shown: askRow.shown, value: 'accept' })).status, 200);
+      const cardDispatches = fakeT3.rpcLog.slice(beforeCard).filter((r) => r.tag === 'orchestration.dispatchCommand' && r.payload.type === 'message.dispatch');
+      assert.equal(cardDispatches.length, 1);
+      assert.equal(cardDispatches[0].payload.deliveryIntent, undefined);
     } finally {
       await hub.stop();
       await fakeT3.stop();

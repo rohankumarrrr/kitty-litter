@@ -79,7 +79,7 @@ final class ActivityRowLayoutTests: XCTestCase {
         let done = try XCTUnwrap(first.buttons.first { $0.accessibilityLabel() == "Done" })
         XCTAssertTrue(try Press.hit(done) === done, "a click at Done's centre lands on Done")
         try Press.click(done)
-        XCTAssertEqual(actions, [.inbox(.done(id: "dec-1"))])
+        XCTAssertEqual(actions, [.inbox(.done(waitingBook().card("dec-1")))])
 
         let second = try XCTUnwrap(rows.first { $0.rowID == "dec-2" })
         let reply = try XCTUnwrap(second.buttons.first { $0.accessibilityLabel() == "Reply" })

@@ -151,6 +151,7 @@ final class AppController {
     var inFlightAnswers: Set<String> = []
     var inFlightKeptAnswers: Set<String> = []
     var answerWrites: [String: Date] = [:]
+    var stood: [String: Waiting.Stood] = [:]
     var unsentTask: Task<Void, Never>?
     var unsentAnswersWait: TimeInterval = 30
     var notKittens: Set<String> = []

@@ -167,6 +167,8 @@ extension AppController {
     }
 
     func answer(_ request: ApprovalRequest, _ decision: ApprovalDecision) {
+        guard let asked = approvals.pending.first(where: { $0.id == request.id }) else { return }
+        guard asked.shown == request.shown else { return say(CatWords.changedSince) }
         dropPhonePush(alertID: request.id)
         let hadApprovals = !approvals.isEmpty
         approvals.answer(request.id)
@@ -175,15 +177,17 @@ extension AppController {
             do {
                 try await backend.respond(to: request, with: decision)
             } catch {
+                let changed = error as? ApprovalChanged
                 let hadApprovals = !approvals.isEmpty
-                approvals.restore(request)
+                approvals.restore(changed?.now ?? request)
                 approvalsChanged(hadApprovals: hadApprovals)
-                say(CatWords.approvalFailed)
+                say(changed == nil ? CatWords.approvalFailed : CatWords.changedSince)
             }
         }
     }
 
     func ignore(_ request: ApprovalRequest) {
+        guard let asked = approvals.pending.first(where: { $0.id == request.id }), asked.shown == request.shown else { return }
         dropPhonePush(alertID: request.id)
         let hadApprovals = !approvals.isEmpty
         approvals.answer(request.id)

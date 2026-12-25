@@ -370,6 +370,7 @@ enum PagePlaces {
             history.replaceState({ key, from: history.state ? history.state.from : null }, '', address(key));
           }
           view = next;
+          sayWhatStands(next);
           olderAsked = null;
           if (next.places && next.places.length) lastPlaces = next.places;
           renderHeader(next);

@@ -44,14 +44,22 @@ extension AppController {
                 looks[thread.id] = nil
                 return
             }
+            let answered = ended.flatMap(\.answers).filter { answer in
+                guard let text = answer.text else { return false }
+                return inbox.settle(answer.id, in: thread.id, saidNo: PressedButton(in: text) == .no, at: now(), title: title(ofThread:))
+            }
+            if !answered.isEmpty {
+                keepInbox()
+                inboxChanged()
+            }
             let runs = inbox.missingRequests(in: ended, at: now())
             guard !runs.isEmpty else { return }
             _ = await launcher(of: thread)
             var asked: [Asked] = []
             var proposed: [[IdeaEntry]] = []
             for run in runs {
-                asked.append(await changeRequests(in: run.report, of: thread, by: kitten))
-                proposed.append(await ideaRequests(in: run.report, of: thread, by: kitten))
+                asked.append(await changeRequests(in: run, of: thread, by: kitten))
+                proposed.append(await ideaRequests(in: run, of: thread, by: kitten))
             }
             let coming: ComingHere?
             do {
@@ -133,14 +141,14 @@ extension AppController {
         inboxChanged()
     }
 
-    private func changeRequests(in report: String?, of thread: AgentThread, by kitten: Kitten) async -> Asked {
-        let blocks = ChangeRequests.cards(in: report ?? "")
+    private func changeRequests(in run: EndedRun, of thread: AgentThread, by kitten: Kitten) async -> Asked {
+        let blocks = ChangeRequests.cards(in: run.report ?? "")
         guard !blocks.isEmpty else { return Asked() }
         let files = settingsFiles
         var asked = Asked()
         for found in blocks {
             let entry = { (idPrefix: String, text: String, change: ChangeRequest?, ask: AskRequest?, choice: ChoiceRequest?) in
-                InboxEntry(id: "\(idPrefix)-\(UUID().uuidString)", kind: .decision, text: text, threadID: thread.id, threadTitle: thread.title, at: self.now(), change: change, ask: ask, choice: choice)
+                InboxEntry(id: "\(idPrefix)-\(UUID().uuidString)", kind: .decision, text: text, threadID: thread.id, threadTitle: thread.title, at: self.now(), change: change, ask: ask, choice: choice, askedIn: run.id)
             }
             switch found {
             case .success(.change(var request)) where thread.machine == .server:
@@ -168,11 +176,11 @@ extension AppController {
         return asked
     }
 
-    private func ideaRequests(in report: String?, of thread: AgentThread, by kitten: Kitten) async -> [IdeaEntry] {
-        let proposed = ChangeRequests.ideas(in: report ?? "")
+    private func ideaRequests(in run: EndedRun, of thread: AgentThread, by kitten: Kitten) async -> [IdeaEntry] {
+        let proposed = ChangeRequests.ideas(in: run.report ?? "")
         guard !proposed.isEmpty else { return [] }
         var entries: [IdeaEntry] = []
-        var seen = Set(inbox.ideas.filter { $0.ownerKey == kitten.id }.map { IdeaRequest.fingerprint(of: $0.idea.idea) })
+        var seen = Set(inbox.ideas.filter { $0.ownerKey == kitten.id && $0.threadID != thread.id }.map { IdeaRequest.fingerprint(of: $0.idea.idea) })
         let current = now()
         for var idea in proposed {
             let fp = IdeaRequest.fingerprint(of: idea.idea)
@@ -185,7 +193,8 @@ extension AppController {
                 threadID: thread.id,
                 threadTitle: thread.title,
                 kittenID: kitten.id,
-                at: now()
+                at: now(),
+                askedIn: run.id
             ))
         }
         return entries
@@ -206,14 +215,14 @@ extension AppController {
         return said ?? nil
     }
 
-    func allow(_ id: String) {
-        guard let entry = inbox.entries.first(where: { $0.id == id }) else { return }
-        if entry.change != nil { allowChange(entry) } else if entry.ask != nil { allowAsk(entry) }
+    func allow(_ card: ShownCard) {
+        guard let entry = entry(showing: card) else { return }
+        if entry.change != nil { allowChange(entry) } else if entry.ask != nil { allowAsk(card) }
     }
 
-    func deny(_ id: String) {
-        guard let entry = inbox.entries.first(where: { $0.id == id }) else { return }
-        if entry.change != nil { answer(entry, .denied) } else if entry.ask != nil { answerAsk(entry, .denied) }
+    func deny(_ card: ShownCard) {
+        guard let entry = entry(showing: card) else { return }
+        if entry.change != nil { answer(entry, .denied) } else if entry.ask != nil { answerAsk(card, .denied) }
     }
 
     private func allowChange(_ entry: InboxEntry) {
@@ -235,6 +244,6 @@ extension AppController {
         inbox.remove(entry.id, because: outcome == .denied ? .denied : .allowed, at: now())
         keepInbox()
         inboxChanged()
-        forwardTask = Task { await tellOrKeep(Prompts.changeAnswered(change, outcome), for: [entry.threadID] + change.alsoAskedIn) }
+        forwardTask = Task { await tellOrKeep(Prompts.changeAnswered(change, outcome), on: entry.id, answering: entry.requests) }
     }
 }

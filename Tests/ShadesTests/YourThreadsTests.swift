@@ -232,7 +232,7 @@ final class YourThreadsTests: XCTestCase {
 
         await turn("new", run: 1, openedBy: .you, says: report)
         XCTAssertEqual(waiting.map(\.threadID), ["new"])
-        controller.inboxAction(.done(id: waiting[0].id))
+        controller.inboxAction(.done(controller.card(waiting[0].id)))
         let saved = try JSONDecoder().decode(Inbox.self, from: JSONEncoder().encode(try XCTUnwrap(savedInbox)))
         clock = clock.addingTimeInterval(60)
         controller = makeController(inbox: saved)
@@ -337,7 +337,7 @@ final class YourThreadsTests: XCTestCase {
         XCTAssertEqual(card.buttons.compactMap { $0.accessibilityLabel() }, ["Done", "Reply"])
         did = []
         try Press.click(card.buttons[0])
-        XCTAssertEqual(did, [.inbox(.done(id: row.id))])
+        XCTAssertEqual(did, [.inbox(.done(row.shown))])
         let overflow = try XCTUnwrap(card.overflowButton)
         try Press.click(overflow)
         let menu = try XCTUnwrap(card.openMenu)

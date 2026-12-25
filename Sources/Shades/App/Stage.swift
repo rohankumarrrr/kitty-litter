@@ -25,15 +25,22 @@ enum BubbleAction: Equatable {
 
 enum InboxAction: Equatable {
     case open(threadID: String)
-    case done(id: String)
-    case ignore(id: String)
+    case done(ShownCard)
+    case ignore(ShownCard)
     case clear(InboxEntry.Kind)
-    case allow(id: String)
-    case deny(id: String)
-    case choose(id: String, option: Int)
-    case doIdea(id: String)
-    case deferIdea(id: String)
-    case dismissIdea(id: String)
+    case allow(ShownCard)
+    case deny(ShownCard)
+    case choose(ShownCard, option: Int)
+    case doIdea(ShownCard)
+    case deferIdea(ShownCard)
+    case dismissIdea(ShownCard)
+
+    var card: ShownCard? {
+        switch self {
+        case .open, .clear: nil
+        case .done(let card), .ignore(let card), .allow(let card), .deny(let card), .choose(let card, _), .doIdea(let card), .deferIdea(let card), .dismissIdea(let card): card
+        }
+    }
 }
 
 struct InputRequest {

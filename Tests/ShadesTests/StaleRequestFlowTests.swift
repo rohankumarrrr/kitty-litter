@@ -87,7 +87,7 @@ final class StaleRequestFlowTests: XCTestCase {
         let drop = try XCTUnwrap(cards.first { $0.change?.why == "Curl can reach anywhere." })
         XCTAssertNil(drop.change?.problem)
 
-        controller.inboxAction(.allow(id: add.id))
+        controller.inboxAction(.allow(controller.card(add.id)))
         await controller.forwardTask?.value
 
         XCTAssertTrue(clawdeContents.contains("\"Bash(curl *)\""), "curl is still allowed")
@@ -184,7 +184,7 @@ final class StaleRequestFlowTests: XCTestCase {
         XCTAssertEqual(clawdeContents, listed, "the file never changed")
         let after = try XCTUnwrap(controller.inbox.entries.first { $0.id == card.id })
         XCTAssertNil(after.change?.problem, "it still offers Allow")
-        controller.inboxAction(.allow(id: card.id))
+        controller.inboxAction(.allow(controller.card(card.id)))
         await controller.forwardTask?.value
         XCTAssertTrue(clawdeContents.contains("\"Bash(ls)\""), "the file is byte for byte what the card was shown against, so Allow should still make it")
     }

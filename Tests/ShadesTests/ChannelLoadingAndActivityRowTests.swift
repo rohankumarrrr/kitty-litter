@@ -553,7 +553,7 @@ final class ChannelLoadingAndActivityRowTests: XCTestCase {
         let doneHit = try Press.hit(row2.buttons[0])
         XCTAssertTrue(doneHit === row2.buttons[0])
         try Press.click(row2.buttons[0])
-        XCTAssertEqual(actions, [.inbox(.done(id: "dec-1"))])
+        XCTAssertEqual(actions, [.inbox(.done(entry.shown))])
 
         let replyHit = try Press.hit(row2.buttons[1])
         XCTAssertTrue(replyHit === row2.buttons[1])

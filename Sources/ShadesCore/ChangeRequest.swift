@@ -185,6 +185,12 @@ public enum ChangeRequests {
             withdraw = try container.decodeIfPresent(String.self, forKey: .withdraw)
             needs = try container.decodeIfPresent(String.self, forKey: .needs)
         }
+
+        var hidesSomething: Bool {
+            let fields: [String?] = [replace, with, create, ask, choose, idea, size, why, withdraw, needs]
+            let offered: [String?] = (options ?? []).flatMap { [$0.label, $0.does] }
+            return (fields + offered).contains { $0.map(ChangeRequests.hides(text:)) ?? false }
+        }
     }
 
     private struct AnyKey: CodingKey {
@@ -204,15 +210,18 @@ public enum ChangeRequests {
         }
         let written: Written
         do {
+            try StrictJSON.validate(Data(block.utf8))
             written = try JSONDecoder().decode(Written.self, from: Data(block.utf8))
+        } catch StrictJSON.Failure.repeatedKey {
+            return .failure(Problem("It has the same key twice, so it could be read two ways."))
         } catch let problem as Problem {
             return .failure(problem)
         } catch {
             return .failure(Problem("It isn't JSON in The Kitty Litter's request form, with a `file`, an `ask`, a `choose`, an `idea`, a `withdraw` or a `needs`."))
         }
+        guard !written.hidesSomething else { return .failure(hidden) }
         let why = written.why.map(oneLine)
         let shortWhy = why.map { clipped($0, to: whyLimit) }.flatMap { $0.isEmpty ? nil : $0 }
-        guard !(why ?? "").unicodeScalars.contains(where: hides) else { return .failure(hidden) }
         if let needs = written.needs {
             guard written.file == nil, written.replace == nil, written.with == nil, written.create == nil, written.ask == nil, written.choose == nil, written.options == nil, written.idea == nil, written.size == nil, written.withdraw == nil else {
                 return .failure(Problem("A `needs` goes alone, with only a `why`. What starts on the Mac is the person's own message, so it takes no other words."))
@@ -225,7 +234,6 @@ public enum ChangeRequests {
                 return .failure(Problem("A `withdraw` goes alone, naming the `file`, `ask`, `choose` or `idea` it takes back."))
             }
             guard !withdraw.isEmpty else { return .failure(Problem("Its `withdraw` is empty, so there's nothing to take back.")) }
-            guard !withdraw.unicodeScalars.contains(where: hides) else { return .failure(hidden) }
             return .success(.withdraw(withdraw))
         }
         if let idea = written.idea.map(oneLine) {
@@ -236,14 +244,12 @@ public enum ChangeRequests {
             guard !IdeaRequest.fingerprint(of: clipped(idea, to: ideaLimit)).isEmpty else {
                 return .failure(Problem("Its `idea` needs readable words to propose."))
             }
-            guard !idea.unicodeScalars.contains(where: hides) else { return .failure(hidden) }
             guard let rawWhy = why, !rawWhy.isEmpty else {
                 return .failure(Problem("An `idea` needs a `why` saying why it matters."))
             }
             guard let size = written.size.map(oneLine), !size.isEmpty else {
                 return .failure(Problem("An `idea` needs a `size` saying how big the work is."))
             }
-            guard !size.unicodeScalars.contains(where: hides) else { return .failure(hidden) }
             let filed = IdeaRequest(idea: clipped(idea, to: ideaLimit), why: clipped(rawWhy, to: whyLimit), size: clipped(size, to: sizeLimit))
             if [idea, rawWhy, size, filed.idea, filed.why, filed.size].contains(where: touchesSettingsFiles) {
                 return .failure(Problem("A settings change never goes in an `idea` block. Use a `file` change block instead."))
@@ -259,7 +265,6 @@ public enum ChangeRequests {
             }
             guard !choose.isEmpty else { return .failure(Problem("Its `choose` is empty, so there's no question to answer.")) }
             guard choose.count <= askLimit else { return .failure(Problem("Its `choose` is \(choose.count) characters, and it takes at most \(askLimit).")) }
-            guard !choose.unicodeScalars.contains(where: hides) else { return .failure(hidden) }
             guard let rawWhy = why, !rawWhy.isEmpty else {
                 return .failure(Problem("A `choose` needs a `why` saying why the decision matters."))
             }
@@ -283,9 +288,6 @@ public enum ChangeRequests {
                 guard does.count <= doesLimit else {
                     return .failure(Problem("An option's `does` is \(does.count) characters, and it takes at most \(doesLimit)."))
                 }
-                guard !label.unicodeScalars.contains(where: hides), !does.unicodeScalars.contains(where: hides) else {
-                    return .failure(hidden)
-                }
                 guard seenLabels.insert(label.lowercased()).inserted else {
                     return .failure(Problem("Two options share the same label `\(label)`."))
                 }
@@ -306,7 +308,6 @@ public enum ChangeRequests {
             }
             guard !ask.isEmpty else { return .failure(Problem("Its `ask` is empty, so there's nothing to say yes to.")) }
             guard ask.count <= askLimit else { return .failure(Problem("Its `ask` is \(ask.count) characters, and it takes at most \(askLimit).")) }
-            guard !ask.unicodeScalars.contains(where: hides) else { return .failure(hidden) }
             return .success(.ask(AskRequest(ask: ask, why: shortWhy, readFromWords: false)))
         }
         guard let file = written.file else { return .failure(Problem("It needs a `file` to change, an `ask`, a `choose`, or an `idea`.")) }
@@ -322,7 +323,6 @@ public enum ChangeRequests {
         }
         for text in [request.replace, request.with].compactMap({ $0 }) {
             guard text.count <= longest else { return .failure(Problem("It's longer than a settings change needs to be.")) }
-            guard !text.unicodeScalars.contains(where: hides) else { return .failure(hidden) }
         }
         return .success(.change(request))
     }
@@ -381,6 +381,11 @@ public enum ChangeRequests {
         }
     }
 
+    public static func withoutWhatHides(in text: String) -> String {
+        guard hides(text: text) else { return text }
+        return String(String.UnicodeScalarView(text.unicodeScalars.filter { !hides($0) }))
+    }
+
     private static func hides(_ scalar: Unicode.Scalar) -> Bool {
         if scalar == "\n" || scalar == "\t" || scalar == "\r" { return false }
         if scalar.properties.isDefaultIgnorableCodePoint || scalar.properties.isNoncharacterCodePoint { return true }
@@ -416,21 +421,24 @@ public enum ChangeRequests {
 
         init?(opening line: Substring) {
             let indent = line.prefix { $0 == " " }
-            guard indent.count < 4, let mark = line.dropFirst(indent.count).first, mark == "`" || mark == "~" else { return nil }
+            guard indent.count < 4, let mark = line.dropFirst(indent.count).first, Self.isTick(mark) || mark == "~" else { return nil }
             let rest = line.dropFirst(indent.count)
-            let marks = rest.prefix { $0 == mark }
+            let marks = rest.prefix { Self.isSame($0, mark) }
             guard marks.count >= 3 else { return nil }
             let info = rest.dropFirst(marks.count).trimmingCharacters(in: .whitespaces)
-            guard mark == "~" || !info.contains("`") else { return nil }
+            guard mark == "~" || !info.contains(where: Self.isTick) else { return nil }
             self.mark = mark
             count = marks.count
             self.info = String(info.prefix { !$0.isWhitespace })
         }
 
+        private static func isTick(_ letter: Character) -> Bool { isSame(letter, "`") }
+        private static func isSame(_ one: Character, _ other: Character) -> Bool { one.unicodeScalars.elementsEqual(other.unicodeScalars) }
+
         func closes(_ line: Substring) -> Bool {
             let indent = line.prefix { $0 == " " }
             let rest = line.dropFirst(indent.count)
-            let marks = rest.prefix { $0 == mark }
+            let marks = rest.prefix { Self.isSame($0, mark) }
             return indent.count < 4 && marks.count >= count && rest.dropFirst(marks.count).allSatisfy { $0 == " " || $0 == "\t" }
         }
     }

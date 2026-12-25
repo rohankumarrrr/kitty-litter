@@ -45,12 +45,44 @@ struct T3ThreadList {
 
     let scratchRoot: String?
     private(set) var isLoaded = false
+    private(set) var isCurrencyFresh = false
     private var threads: [String: T3Wire.ThreadShell] = [:]
     private var projectsByID: [String: T3Wire.ProjectShell] = [:]
     private var scratchProjectIDs: Set<String> = []
 
     init(scratchRoot: String? = nil) {
         self.scratchRoot = scratchRoot
+    }
+
+    enum Currency: Equatable {
+        case unloaded
+        case missingThread
+        case missingRun
+        case upToDate
+    }
+
+    private static let idleStatuses: Set<String> = ["idle", "completed", "failed", "interrupted", "cancelled", "rolled_back"]
+
+    mutating func markCurrencyStale() {
+        isCurrencyFresh = false
+    }
+
+    func currency(of read: T3Wire.Projection, for threadID: String) -> Currency {
+        let decodedRuns = read.runs.compactMap(\.value)
+        let runs = Set(decodedRuns.map(\.id))
+        if let latest = read.thread.latestRunId, !runs.contains(latest) { return .missingRun }
+        guard isLoaded, isCurrencyFresh else { return .unloaded }
+        guard let listed = threads[threadID] else { return .missingThread }
+        guard let latest = listed.latestRunId, runs.contains(latest) else { return .missingRun }
+        if listed.pendingRuntimeRequest != nil { return .missingRun }
+        if let active = listed.activeRunId {
+            guard let run = decodedRuns.first(where: { $0.id == active }),
+                  run.outcome == nil else { return .missingRun }
+        }
+        if !Self.idleStatuses.contains(listed.status), !decodedRuns.contains(where: { $0.outcome == nil }) {
+            return .missingRun
+        }
+        return .upToDate
     }
 
     mutating func apply(_ item: T3Wire.ShellItem) {
@@ -60,6 +92,7 @@ struct T3ThreadList {
             projectsByID = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
             rebuildScratchProjectIDs()
             isLoaded = true
+            isCurrencyFresh = true
         case let .projectsOnly(projects):
             for project in projects {
                 projectsByID[project.id] = project
@@ -88,6 +121,7 @@ struct T3ThreadList {
                 projectsByID[project.id] = project
                 updateScratchProjectID(project)
             }
+            isCurrencyFresh = true
         case let .projectsOnly(projects):
             for project in projects {
                 projectsByID[project.id] = project
@@ -110,6 +144,12 @@ struct T3ThreadList {
 
     func runtimeMode(of threadID: String) -> String? {
         threads[threadID]?.runtimeMode
+    }
+
+    func provider(of threadID: String) -> String? {
+        guard let thread = threads[threadID] else { return nil }
+        let name = thread.providerInstanceId ?? thread.modelSelection.instanceId ?? ""
+        return name.isEmpty ? nil : name
     }
 
     func workspaceRoot(of threadID: String) -> String? {

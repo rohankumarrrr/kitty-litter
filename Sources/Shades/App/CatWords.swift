@@ -23,6 +23,8 @@ enum CatWords {
     static let cantSeeScreen = "I can't see your screen just now, but ask away."
     static let overHere = "Over here."
     static let cantPoint = "I couldn't find it on screen to point at."
+    static let changedSince = "That's changed since. Have another look."
+    static let cantTellIfItWaits = "I can't tell if that thread is still waiting for this answer, so I sent nothing. Open it to tell it yourself."
     static let approvalFailed = "That answer didn't go through. It's still waiting."
     static let frontDoorNoFolder = "I can't get the folder I answer from ready, so I can't take questions. Choose Check Myself from my menu."
     static func claudeIsOut(until reset: Date) -> String {
@@ -404,6 +406,13 @@ enum CatWords {
     static func notSetUp(_ kitten: Kitten) -> String {
         "\(kitten.name) isn't a T3 project yet. Add \(kitten.workspace) in T3 and try again."
     }
+    static func stood(_ button: PressedButton?) -> String {
+        guard let button else { return "The thread already has your answer to that one, so the first one stands." }
+        return "The thread had already heard “\(button.label)” from you, so that one stands."
+    }
+    static func stood(_ button: PressedButton?, on title: String) -> String {
+        "\(button.map { "“\($0.label)” stands" } ?? "Your first answer stands"): \(title)"
+    }
     static let cantAllowYet = "I can't check that with T3 yet. Try Allow again in a moment."
     static let allowNeedsYourWords = "An Allow can't answer that one. Reply in your own words instead."
     static let lostTheSession = "I lost track of which session that was for. Try asking again?"
@@ -442,6 +451,7 @@ enum CatWords {
 
     static let inboxCaption = appName
     static let inboxSent = "Sent. Waiting to hear back."
+    static let openThePageAgain = "Close this page and open it again to answer."
     static let answerDidntGo = "Your answer may not have got there. Press the same one again."
 
     static func whereYourAnswerIs(_ entry: InboxEntry) -> String? {

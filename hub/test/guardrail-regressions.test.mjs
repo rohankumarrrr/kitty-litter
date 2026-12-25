@@ -124,7 +124,7 @@ describe('Interrogate guardrail regression tests', () => {
       updatedAt: nowIso,
     });
     fakeT3.projections.set('th-money', {
-      thread: { title: 'Check account', projectId: moneyProj.id, createdBy: 'user' },
+      thread: { id: 'th-money', title: 'Check account', projectId: moneyProj.id, createdBy: 'user' },
       runs: [{ id: 'r-m', userMessageId: 'u-m', status: 'completed', ordinal: 1, startedAt: nowIso }],
       turnItems: [
         { id: 'u-m', type: 'user_message', runId: 'r-m', messageId: 'u-m', createdBy: 'user', text: 'balance', startedAt: nowIso },

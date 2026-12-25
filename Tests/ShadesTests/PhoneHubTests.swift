@@ -428,6 +428,181 @@ final class PhoneHubTests: XCTestCase {
         XCTAssertTrue(controller.inbox.isUnread(newerRun), "a run finishing after the phone read timestamp stays unread")
     }
 
+    func testTheHubHearsWhatYouAnsweredOnYourMacAndOnlyForServerThreadsItMayKnowOf() throws {
+        let noon = Date(timeIntervalSince1970: 1_750_000_000)
+        let steve = Kitten(name: "Steve", role: "Helper", covers: "help", folder: "/k/steve", runsOn: .server)
+        func thread(_ id: String, _ machine: Machine, at folder: String = "/k/steve") -> AgentThread {
+            var thread = AgentThread(id: id, title: "Steve: Check", projectTitle: "Steve", status: .completed, model: "m", updatedAt: noon, projectPath: folder)
+            thread.folders = [folder]
+            thread.machine = machine
+            return thread
+        }
+        let ask = InboxEntry(id: "change-1", kind: .decision, text: "row", threadID: "srv", threadTitle: "Check", at: noon, ask: AskRequest(ask: "Merge it", readFromWords: false), askedIn: "run-1")
+        let idea = IdeaEntry(id: "idea-1", idea: IdeaRequest(idea: "Sort by date", why: "Faster", size: "small"), threadID: "srv", threadTitle: "Check", at: noon, askedIn: "run-1")
+        var waiting = Waiting(reports: [ask], ideas: [idea])
+        waiting.settled = ["on-server": "srv", "on-mac": "mac", "in-private": "secret", "unlisted": "gone"]
+        let book = ChannelBook.build(
+            kittens: [steve], threads: [thread("srv", .server), thread("mac", .mac), thread("secret", .server, at: "/secret")],
+            transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false, waiting: waiting
+        )
+        let config = PhoneHubSnapshot.Config(
+            macEnvironmentID: "mac-1", serverSendsScreen: false, privateFolders: PrivateFolders(["/secret"]), quickModel: .quick, frontierModel: .frontier,
+            fallbackModel: .fallback, workMode: .fullAccess, channelNotifications: [:], notifyFinished: .off, doNotDisturb: false, followUpBehavior: .steer,
+            lockdown: nil, usageLine: nil, claudeFallbackResetAt: nil, you: nil, userStoppedRuns: [:], repositoryByPath: [:], now: noon
+        )
+        let sent = try XCTUnwrap(PhoneHubSnapshot.build(book: book, kittens: [steve], priorities: Priorities(), config: config)["waiting"] as? [String: Any])
+        XCTAssertEqual(sent["settled"] as? [String], ["on-server"])
+        XCTAssertEqual((sent["reports"] as? [[String: Any]])?.map { $0["request"] as? String }, [ask.request])
+        XCTAssertEqual((sent["ideas"] as? [[String: Any]])?.map { $0["request"] as? String }, [idea.request])
+    }
+
+    private func hearing(_ inbox: Inbox, at noon: Date) -> AppController {
+        AppController(
+            dependencies: AppDependencies(
+                backend: FakeBackend(), context: FakeContext(log: Log()), voice: FakeVoice(), inserter: FakeInserter(), keys: FakeKeys(),
+                settings: Settings(), saveSettings: { _ in }, inbox: inbox
+            ),
+            stage: FakeStage(log: Log()),
+            now: { noon }
+        )
+    }
+
+    func testARequestTheHubReadItselfAndYouDismissedOnYourPhoneIsNeverFiledByYourMacUnlessTheHubIsTooOldToNameIt() throws {
+        let noon = Date(timeIntervalSince1970: 1_750_000_000)
+        func card(change: ChangeRequest? = nil, ask: AskRequest? = nil, choice: ChoiceRequest? = nil) -> InboxEntry {
+            InboxEntry(id: "on-the-mac", kind: .decision, text: "row", threadID: "srv", threadTitle: "Check", at: noon, change: change, ask: ask, choice: choice, askedIn: "run-1")
+        }
+        let options = [ChoiceRequest.Option(label: "Tonight", does: "Ship it tonight."), ChoiceRequest.Option(label: "Monday", does: "Wait for Monday.")]
+        let cards = [
+            "ignoreAsk": card(ask: AskRequest(ask: "Merge it", readFromWords: false)),
+            "ignoreChoose": card(choice: ChoiceRequest(choose: "When?", options: options, why: "Both work.")),
+            "dismissChange": card(change: ChangeRequest(file: "~/k/.claude/settings.json", replace: "x", with: "y", why: nil)),
+        ]
+        for (kind, card) in cards {
+            for hubNamesRequests in [true, false] {
+                let controller = hearing(Inbox(since: .distantPast), at: noon)
+                var action: [String: Any] = ["id": "server:srv:run-1:1", "kind": kind, "value": "ignore"]
+                if hubNamesRequests { action.merge(["request": try XCTUnwrap(card.request), "threadId": "srv"]) { $1 } }
+                XCTAssertEqual(controller.applyPhoneHubReconcile([action]), ["server:srv:run-1:1"])
+                controller.inbox.ask(card, startedBy: .you, held: false)
+                XCTAssertEqual(controller.inbox.entries.map(\.id), hubNamesRequests ? [] : ["on-the-mac"], kind)
+            }
+        }
+
+        let idea = IdeaEntry(id: "idea-1", idea: IdeaRequest(idea: "Sort by date", why: "Faster", size: "small"), threadID: "srv", threadTitle: "Check", kittenID: "/k/steve", at: noon, askedIn: "run-1")
+        for hubNamesRequests in [true, false] {
+            let controller = hearing(Inbox(since: .distantPast), at: noon)
+            var action: [String: Any] = ["id": "server:srv:run-1:1", "kind": "ideaAction", "value": "no", "threadId": "srv"]
+            if hubNamesRequests { action["request"] = idea.request }
+            _ = controller.applyPhoneHubReconcile([action])
+            XCTAssertEqual(controller.inbox.fileIdea(idea, at: noon), !hubNamesRequests)
+            XCTAssertEqual(controller.inbox.isIdeaSuppressed("Sort by date", by: "/k/steve", at: noon.addingTimeInterval(29 * 86_400)), hubNamesRequests, "a No holds for 30 days")
+        }
+    }
+
+    func testAHubIgnoreWithMismatchedShownOrDifferentWordsLeavesChangedCardsOnYourMac() throws {
+        let noon = Date(timeIntervalSince1970: 1_750_000_000)
+        let oldAsk = InboxEntry(id: "ask-1", kind: .decision, text: "row", threadID: "srv", threadTitle: "Check", at: noon, ask: AskRequest(ask: "Merge it", why: "Old reason.", readFromWords: false), askedIn: "run-1")
+        let newAsk = InboxEntry(id: "ask-1", kind: .decision, text: "row", threadID: "srv", threadTitle: "Check", at: noon, ask: AskRequest(ask: "Merge it", why: "New reason.", readFromWords: false), askedIn: "run-1")
+        let oldIdea = IdeaEntry(id: "idea-1", idea: IdeaRequest(idea: "Sort by date", why: "Faster", size: "small"), threadID: "srv", threadTitle: "Check", kittenID: "/k/steve", at: noon, askedIn: "run-1")
+        let newIdea = IdeaEntry(id: "idea-1", idea: IdeaRequest(idea: "Sort by date", why: "Faster", size: "large"), threadID: "srv", threadTitle: "Check", kittenID: "/k/steve", at: noon, askedIn: "run-1")
+
+        var inbox = Inbox(since: .distantPast)
+        inbox.ask(newAsk, startedBy: .you, held: false)
+        inbox.fileIdea(newIdea, at: noon)
+        let controller = hearing(inbox, at: noon)
+
+        let mismatchedAsk: [String: Any] = [
+            "id": newAsk.id, "kind": "ignoreAsk", "value": "ignore",
+            "request": try XCTUnwrap(oldAsk.request), "threadId": "srv",
+            "shown": oldAsk.shown.proof, "words": try XCTUnwrap(oldAsk.wordsMark),
+        ]
+        let mismatchedIdea: [String: Any] = [
+            "id": newIdea.id, "kind": "ideaAction", "value": "ignore",
+            "request": oldIdea.request, "threadId": "srv",
+            "shown": oldIdea.shown.proof, "words": oldIdea.wordsMark,
+        ]
+        _ = controller.applyPhoneHubReconcile([mismatchedAsk, mismatchedIdea])
+        XCTAssertEqual(controller.inbox.entries.map(\.id), ["ask-1"])
+        XCTAssertEqual(controller.inbox.ideas.map(\.id), ["idea-1"])
+        XCTAssertFalse(controller.inbox.isSettled(oldAsk.request))
+        XCTAssertFalse(controller.inbox.isSettled(oldIdea.request))
+
+        let fresh = hearing(Inbox(since: .distantPast), at: noon)
+        let hubIgnore: [String: Any] = [
+            "id": "server:srv:run-1:1", "kind": "ignoreAsk", "value": "ignore",
+            "request": try XCTUnwrap(oldAsk.request), "threadId": "srv",
+            "shown": "hub-proof", "words": try XCTUnwrap(oldAsk.wordsMark),
+        ]
+        _ = fresh.applyPhoneHubReconcile([hubIgnore])
+        XCTAssertTrue(fresh.waiting.settled.isEmpty)
+        fresh.inbox.ask(oldAsk, startedBy: .you, held: false)
+        XCTAssertEqual(fresh.inbox.entries.map(\.id), [])
+        fresh.inbox.ask(newAsk, startedBy: .you, held: false)
+        XCTAssertEqual(fresh.inbox.entries.map(\.id), ["ask-1"])
+
+        let unseenApproval: [String: Any] = [
+            "id": "ap-unseen", "kind": "ignoreApproval", "value": "ignore",
+            "threadId": "srv", "shown": "hub-proof",
+        ]
+        _ = fresh.applyPhoneHubReconcile([unseenApproval])
+        var approvalThread = AgentThread(id: "srv", title: "Check", projectTitle: "Steve", status: .waitingForApproval, model: "m", updatedAt: noon)
+        approvalThread.pendingApprovals = [
+            ApprovalRequest(id: "ap-unseen", threadID: "srv", threadTitle: "Check", kind: .command, summary: "npm test", createdAt: noon),
+        ]
+        fresh.threadsChanged([approvalThread])
+        XCTAssertEqual(fresh.approvals.pending.map(\.id), ["ap-unseen"])
+    }
+
+    func testAHubReconcileSettlesReaskedIgnoreAndRecordsMatchingWaitingExit() throws {
+        let noon = Date(timeIntervalSince1970: 1_750_000_000)
+        let firstAsk = InboxEntry(id: "ask-1", kind: .decision, text: "row", threadID: "srv", threadTitle: "Check", at: noon, ask: AskRequest(ask: "Merge it", why: "Tests pass.", readFromWords: false), askedIn: "run-1")
+        let reaskedAsk = InboxEntry(id: "ask-2", kind: .decision, text: "row", threadID: "srv", threadTitle: "Check", at: noon, ask: AskRequest(ask: "Merge it", why: "Tests pass.", readFromWords: false), askedIn: "run-2")
+        let firstIdea = IdeaEntry(id: "idea-1", idea: IdeaRequest(idea: "Sort by date", why: "Faster", size: "small"), threadID: "srv", threadTitle: "Check", kittenID: "/k/steve", at: noon, askedIn: "run-1")
+        let reaskedIdea = IdeaEntry(id: "idea-2", idea: IdeaRequest(idea: "Sort by date", why: "Faster", size: "small"), threadID: "srv", threadTitle: "Check", kittenID: "/k/steve", at: noon, askedIn: "run-2")
+
+        var inbox = Inbox(since: .distantPast)
+        inbox.ask(firstAsk, startedBy: .you, held: false)
+        inbox.fileIdea(firstIdea, at: noon)
+        let controller = hearing(inbox, at: noon)
+
+        let reaskIgnore: [String: Any] = [
+            "id": firstAsk.id, "kind": "ignoreAsk", "value": "ignore",
+            "request": try XCTUnwrap(reaskedAsk.request), "threadId": "srv",
+            "shown": reaskedAsk.shown.proof, "words": try XCTUnwrap(reaskedAsk.wordsMark),
+        ]
+        let reaskIdeaIgnore: [String: Any] = [
+            "id": firstIdea.id, "kind": "ideaAction", "value": "ignore",
+            "request": reaskedIdea.request, "threadId": "srv",
+            "shown": reaskedIdea.shown.proof, "words": reaskedIdea.wordsMark,
+        ]
+        _ = controller.applyPhoneHubReconcile([reaskIgnore, reaskIdeaIgnore])
+        XCTAssertEqual(controller.inbox.entries.map(\.id), ["ask-1"])
+        XCTAssertEqual(controller.inbox.ideas.map(\.id), ["idea-1"])
+        controller.inbox.ask(reaskedAsk, startedBy: .you, held: false)
+        XCTAssertEqual(controller.inbox.entries.map(\.id), [], "re-asked run ignored on hub supersedes the old card and must not re-file on wake")
+        XCTAssertFalse(controller.inbox.fileIdea(reaskedIdea, at: noon))
+
+        let options = [ChoiceRequest.Option(label: "Tonight", does: "Ship it."), ChoiceRequest.Option(label: "Monday", does: "Wait.")]
+        let allowedCard = InboxEntry(id: "allow-1", kind: .decision, text: "row", threadID: "srv", threadTitle: "Check", at: noon, ask: AskRequest(ask: "Ship A", readFromWords: false), askedIn: "run-3")
+        let deniedCard = InboxEntry(id: "deny-1", kind: .decision, text: "row", threadID: "srv", threadTitle: "Check", at: noon, ask: AskRequest(ask: "Ship B", readFromWords: false), askedIn: "run-4")
+        let chosenCard = InboxEntry(id: "choose-1", kind: .decision, text: "row", threadID: "srv", threadTitle: "Check", at: noon, choice: ChoiceRequest(choose: "When?", options: options, why: "Pick."), askedIn: "run-5")
+        var exitsInbox = Inbox(since: .distantPast)
+        for card in [allowedCard, deniedCard, chosenCard] {
+            exitsInbox.ask(card, startedBy: .you, held: false)
+        }
+        let exitsController = hearing(exitsInbox, at: noon)
+        _ = exitsController.applyPhoneHubReconcile([
+            ["id": allowedCard.id, "kind": "ignoreAsk", "value": "accept", "request": try XCTUnwrap(allowedCard.request), "threadId": "srv", "shown": allowedCard.shown.proof],
+            ["id": deniedCard.id, "kind": "ignoreAsk", "value": "decline", "request": try XCTUnwrap(deniedCard.request), "threadId": "srv", "shown": deniedCard.shown.proof],
+            ["id": chosenCard.id, "kind": "ignoreChoose", "value": "0", "request": try XCTUnwrap(chosenCard.request), "threadId": "srv", "shown": chosenCard.shown.proof],
+        ])
+        let exits = Dictionary(uniqueKeysWithValues: exitsController.inbox.record.visits.map { ($0.row, $0.exit) })
+        XCTAssertEqual(exits[allowedCard.id], .allowed)
+        XCTAssertEqual(exits[deniedCard.id], .denied)
+        XCTAssertEqual(exits[chosenCard.id], .chosen)
+    }
+
     func testPhoneHubHealthIsAlwaysAdviceAndNeverBreaksOverallHealth() {
         let disconnected = HealthCheck.findings(from: HealthFacts(phoneHub: .disconnected("offline")))
         let finding = disconnected.first { $0.check == HealthCheck.phoneHub }
@@ -562,6 +737,35 @@ final class PhoneHubTests: XCTestCase {
         XCTAssertEqual(controller.inbox.entries.map(\.id), ["row-asks"], "Clear on the Mac still takes them all")
     }
 
+    func testClearingOnYourPhoneTakesTheRowsItShowedWhateverTheClocksSay() {
+        let noon = Date(timeIntervalSince1970: 1_750_000_000)
+        for hours in [-1.0, 1] {
+            let controller = controllerWithNewsWhileAsleep(at: noon, stage: FakeStage(log: Log()))
+            let shown = ["row-before", "row-asks"].map { ["id": $0, "shown": controller.card($0).proof] }
+            let rows = shown + [["id": "row-after", "shown": "what it said before"], ["id": "row-gone"]]
+            let pressed = noon.addingTimeInterval(hours * 3600).timeIntervalSince1970 * 1000
+            _ = controller.applyPhoneHubReconcile([["id": "act-clear", "kind": "clearInbox", "inboxKind": "shipped", "rows": rows, "at": pressed]])
+            XCTAssertEqual(controller.inbox.entries.map(\.id), ["row-after", "row-asks"], "one says something newer, and one was never news")
+        }
+    }
+
+    func testWhatYouHandledOnYourPhoneTakesARowOnlyIfItSaysWhatItSaidThen() throws {
+        let noon = Date(timeIntervalSince1970: 1_750_000_000)
+        let millis = { (seconds: Double) in noon.addingTimeInterval(seconds).timeIntervalSince1970 * 1000 }
+        for (isTheSame, says) in [(true, "the words it showed"), (false, "other words")] {
+            let controller = controllerWithNewsWhileAsleep(at: noon, stage: FakeStage(log: Log()))
+            let shown = isTheSame ? controller.card("row-asks").proof : "another"
+            let action: [String: Any] = ["id": "row-asks", "key": "press-1", "kind": "doneReport", "shown": shown, "at": millis(601)]
+            XCTAssertEqual(controller.applyPhoneHubReconcile([action]), ["press-1"], "it's done with either way")
+            XCTAssertEqual(controller.inbox.entries.contains { $0.id == "row-asks" }, !isTheSame, says)
+        }
+        for (pressed, goes) in [(601.0, true), (300.0, false)] {
+            let controller = controllerWithNewsWhileAsleep(at: noon, stage: FakeStage(log: Log()))
+            _ = controller.applyPhoneHubReconcile([["id": "row-asks", "kind": "doneReport", "at": millis(pressed)]])
+            XCTAssertEqual(controller.inbox.entries.contains { $0.id == "row-asks" }, !goes, "a hub that doesn't say what it showed goes by when you pressed")
+        }
+    }
+
     func testWhatYouHandledOnYourPhoneWhileTheMacSleptTakesTheBadgeAndItsNotificationAway() {
         let noon = Date(timeIntervalSince1970: 1_750_000_000)
         let stage = FakeStage(log: Log())
@@ -662,7 +866,7 @@ final class PhoneHubTests: XCTestCase {
             allowsLoopbackHTTP: true,
             readToken: { bridgeToken },
             respondHTTP: { link.respond(to: $0) },
-            openSSE: { link.openBridgeStream(key: $0, page: $1) },
+            openSSE: { link.openBridgeStream(key: $0, page: $1, sendsProof: $2) },
             buildAssets: {
                 link.staticAssets(for: [macKitten, serverKitten]).map {
                     PhoneHubClient.AssetEntry(path: $0.path, type: $0.type, body: $0.body)
@@ -883,7 +1087,7 @@ final class PhoneHubTests: XCTestCase {
             allowsLoopbackHTTP: true,
             readToken: { bridgeToken },
             respondHTTP: { link.respond(to: $0) },
-            openSSE: { link.openBridgeStream(key: $0, page: $1) },
+            openSSE: { link.openBridgeStream(key: $0, page: $1, sendsProof: $2) },
             buildAssets: {
                 link.staticAssets(for: [macKitten, serverKitten]).map {
                     PhoneHubClient.AssetEntry(path: $0.path, type: $0.type, body: $0.body)
@@ -926,7 +1130,7 @@ final class PhoneHubTests: XCTestCase {
             allowsLoopbackHTTP: true,
             readToken: { bridgeToken },
             respondHTTP: { _ in .status(503) },
-            openSSE: { _, _ in PhoneStream() },
+            openSSE: { _, _, _ in PhoneStream() },
             buildAssets: { [] },
             buildAuth: { PhoneHubClient.AuthPayload(pairedHashes: [], vapidPrivateKey: "", vapidPublicKey: "", pushSubscriptions: []) },
             buildSnapshot: { nil },
@@ -1120,7 +1324,7 @@ final class PhoneHubTests: XCTestCase {
             settings: PhoneHubSettings(address: try XCTUnwrap(URL(string: "https://hub.example.ts.net:4798"))),
             readToken: { "test-bridge-token" },
             respondHTTP: { _ in .status(200) },
-            openSSE: { _, _ in PhoneStream() },
+            openSSE: { _, _, _ in PhoneStream() },
             buildAssets: { [] },
             buildAuth: { PhoneHubClient.AuthPayload(pairedHashes: [], vapidPrivateKey: "", vapidPublicKey: "", pushSubscriptions: []) },
             buildSnapshot: { ["version": 1] },
@@ -1140,6 +1344,27 @@ final class PhoneHubTests: XCTestCase {
         client.heartbeatTimeout = 0.08
         client.snapshotDebounce = 0.02
         return (client, { opened })
+    }
+
+    func testTheHubSaysWhetherAPhonesPageSendsWhatItShowed() async throws {
+        let socket = FakePhoneHubSocket(behavior: .healthy)
+        let (client, _) = try makeScriptedClient(sockets: [socket])
+        client.heartbeatTimeout = 30
+        defer { client.stop() }
+        var asked: [String] = []
+        client.openSSE = { key, _, sendsProof in
+            asked.append("\(key) \(sendsProof)")
+            return PhoneStream()
+        }
+        client.start()
+        let isConnected = await until(seconds: 2) { client.isConnected }
+        XCTAssertTrue(isConnected)
+        for (key, proof) in [("new", ",\"proof\":true"), ("old", ",\"proof\":false"), ("unsaid", "")] {
+            socket.answer("{\"type\":\"sse_open\",\"id\":\"\(key)\",\"key\":\"\(key)\"\(proof)}")
+        }
+        let opened = await until(seconds: 2) { asked.count == 3 }
+        XCTAssertTrue(opened)
+        XCTAssertEqual(asked, ["new true", "old false", "unsaid true"], "a hub that doesn't say is asked for nothing more")
     }
 
     func testWedgedSendContinuationDoesNotBlockVerifyTimeoutOrDidWakeRecovery() async throws {
@@ -1507,7 +1732,7 @@ final class PhoneHubTests: XCTestCase {
             settings: try XCTUnwrap(settings.phoneHub),
             readToken: { "tok" },
             respondHTTP: { _ in .status(200) },
-            openSSE: { _, _ in PhoneStream() },
+            openSSE: { _, _, _ in PhoneStream() },
             buildAssets: { [] },
             buildAuth: { PhoneHubClient.AuthPayload(pairedHashes: [], vapidPrivateKey: "", vapidPublicKey: "", pushSubscriptions: []) },
             buildSnapshot: { ["version": 1] },
@@ -1613,7 +1838,7 @@ final class PhoneHubTests: XCTestCase {
             settings: PhoneHubSettings(address: try XCTUnwrap(URL(string: "https://hub.example.ts.net:4798"))),
             readToken: { "test-bridge-token" },
             respondHTTP: { _ in .status(200) },
-            openSSE: { _, _ in PhoneStream() },
+            openSSE: { _, _, _ in PhoneStream() },
             buildAssets: { [] },
             buildAuth: { PhoneHubClient.AuthPayload(pairedHashes: [], vapidPrivateKey: "", vapidPublicKey: "", pushSubscriptions: []) },
             buildSnapshot: {
@@ -1684,7 +1909,7 @@ final class PhoneHubTests: XCTestCase {
             settings: PhoneHubSettings(address: try XCTUnwrap(URL(string: "https://hub.example.ts.net:4798"))),
             readToken: { "test-bridge-token" },
             respondHTTP: { _ in .status(200) },
-            openSSE: { _, _ in PhoneStream() },
+            openSSE: { _, _, _ in PhoneStream() },
             buildAssets: { [] },
             buildAuth: { PhoneHubClient.AuthPayload(pairedHashes: [], vapidPrivateKey: "", vapidPublicKey: "", pushSubscriptions: []) },
             buildSnapshot: {

@@ -4,7 +4,9 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { fitsThread, IN_PART, readAnswerId, wholenessOf } from './answers.mjs';
 import { writePrivateFileAtomic } from './config.mjs';
+import { showingWhatHides, withoutWhatHides } from './hidden.mjs';
 import { SteadyLines } from './steady-lines.mjs';
 import { connectWebSocket } from './ws.mjs';
 
@@ -307,7 +309,7 @@ function isOneOfItsLatest(item) {
 }
 
 export function firstOfItsLatestRows(projection) {
-  return projection.turnItems.find(isOneOfItsLatest) || null;
+  return projection.turnItems.find((item) => !item.parentItemId && isOneOfItsLatest(item)) || null;
 }
 
 // Outside the repo: T3 leaves out of a short read the rows of a run you took back, and a message still in line for its turn. A whole one has both.
@@ -321,18 +323,56 @@ function withoutWhatItDid({ id, ordinal, type, runId, toolName, nativeItemRef, s
   return { id, ordinal, type, runId, toolName, nativeItemRef, status, startedAt, completedAt, updatedAt };
 }
 
-function wordsAndSteps(read) {
-  const runs = read.runs || [];
+function isCollidingSubagentAnswer(item) {
+  return Boolean(item.parentItemId)
+    && (item.type === 'user_message' || item.type === 'assistant_message')
+    && Boolean(readAnswerId(item.messageId));
+}
+
+function wordsAndSteps(threadId, read, isWhole) {
+  const belongs = fitsThread(threadId);
+  const runs = (read.runs || []).filter((run) => run && typeof run === 'object' && belongs(run));
   const runsById = new Map(runs.map((run) => [run.id, run]));
-  const rows = rowsOf(read).filter((item) => !isLeftOutOfAShortRead(item, runsById.get(item.runId)));
+  const rows = rowsOf(read).filter((item) => belongs(item) && !isLeftOutOfAShortRead(item, runsById.get(item.runId)));
   const latest = rows.filter(isOneOfItsLatest).map(({ ordinal }) => ordinal);
   return {
     thread: read.thread,
+    wholeness: isWhole ? wholenessOf(threadId, read) : IN_PART,
     runs,
+    messages: (read.messages || [])
+      .filter((message) => message && typeof message === 'object' && belongs(message)
+        && (message.role === 'user' || message.streaming === true || Boolean(readAnswerId(message.id))))
+      .map(({ id, threadId: messageThreadId, runId, role, text, streaming, textOmitted, createdAt }) => ({
+        id,
+        ...(messageThreadId !== undefined ? { threadId: messageThreadId } : {}),
+        runId,
+        role,
+        text: role === 'user' ? text : '',
+        ...(streaming !== undefined ? { streaming } : {}),
+        ...(textOmitted !== undefined ? { textOmitted } : {}),
+        ...(createdAt !== undefined ? { createdAt } : {}),
+      })),
     isEmpty: rows.length === 0,
     start: latest.reduce((least, ordinal) => Math.min(least, ordinal), Infinity),
     end: latest.reduce((most, ordinal) => Math.max(most, ordinal), -Infinity),
-    turnItems: rows.filter((item) => !item.parentItemId).map((item) => (isSaid(item) ? item : withoutWhatItDid(item))),
+    turnItems: rows
+      .filter((item) => !item.parentItemId || isCollidingSubagentAnswer(item))
+      .map((item) => {
+        if (item.parentItemId) {
+          const { id, ordinal, type, threadId: itemThreadId, runId, messageId, parentItemId } = item;
+          return {
+            id,
+            ordinal,
+            type,
+            ...(itemThreadId !== undefined ? { threadId: itemThreadId } : {}),
+            runId,
+            messageId,
+            parentItemId,
+            ...(type === 'user_message' ? { text: '' } : { streaming: false }),
+          };
+        }
+        return isSaid(item) ? item : withoutWhatItDid(item);
+      }),
   };
 }
 
@@ -348,21 +388,24 @@ function withOlderRows(kept, read) {
     .filter((item) => item.ordinal < read.start && !inBoth.has(item.id))
     .map((item) => (item.status === 'running' ? asOver(item) : item));
   const olderRuns = kept.runs.filter((run) => older.some((item) => item.runId === run.id) && !read.runs.some(({ id }) => id === run.id));
+  const olderMessages = kept.messages.filter((message) => (message.role === 'user' || Boolean(readAnswerId(message.id)))
+    && !read.messages.some(({ id }) => id === message.id));
   return {
     ...read,
     runs: [...olderRuns.map(asOver), ...read.runs],
+    messages: [...olderMessages, ...read.messages],
     start: Math.min(kept.start, read.start),
     turnItems: [...older, ...read.turnItems],
   };
 }
 
 function leavesAReplyHalfWritten(kept, read) {
-  return kept.turnItems.some((item) => item.streaming && item.ordinal < read.start);
+  return kept.turnItems.some((item) => !item.parentItemId && item.streaming && item.ordinal < read.start);
 }
 
 function markingRunsAskedInAGap(joined, kept, hasGap) {
-  const sent = new Set(joined.turnItems.map(({ messageId }) => messageId));
-  const ranBefore = new Set((kept?.turnItems || []).map(({ runId }) => runId));
+  const sent = new Set(joined.turnItems.filter((item) => !item.parentItemId).map(({ messageId }) => messageId));
+  const ranBefore = new Set((kept?.turnItems || []).filter((item) => !item.parentItemId).map(({ runId }) => runId));
   const inAGapBefore = new Set((kept?.runs || []).filter(({ wasAskedInAGap }) => wasAskedInAGap).map(({ id }) => id));
   const wasAskedInAGap = ({ id, userMessageId }) => Boolean(userMessageId) && !sent.has(userMessageId) && (ranBefore.has(id) ? inAGapBefore.has(id) : hasGap);
   return { ...joined, runs: joined.runs.map((run) => ({ ...run, wasAskedInAGap: wasAskedInAGap(run) })) };
@@ -538,36 +581,31 @@ function unwrappedAround(command, prompt) {
   return prompt.startsWith(command) ? unwrappedCommand(command) + prompt.slice(command.length) : prompt;
 }
 
-const HIDES = /(?![\n\t\r])[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
-
-export const hasHiddenChars = (text) => text.search(HIDES) !== -1;
-
-function shownWhole(text) {
-  if (typeof text !== 'string') return '';
-  return text.replace(HIDES, (hidden) => `\\u{${hidden.codePointAt(0).toString(16)}}`).trim();
-}
+const shownWhole = (text) => (typeof text === 'string' ? showingWhatHides(text).trim() : '');
 
 // Outside the repo: prompt says what would be done, and so does Codex's when its reason comes apart, in reason. An older T3 put Codex's reason in prompt, so with no reason there's no telling which it is.
-export function approvalSummary(kind, item, provider = '') {
-  const said = shownWhole(item?.prompt || item?.title);
+function whatItWouldDo(kind, item, provider) {
+  const { input, fileName } = item?.related || {};
   const isCodex = (item?.nativeItemRef?.driver || provider).startsWith('codex');
-  const isEitherOne = isCodex && !item?.reason;
-  const wouldDo = isEitherOne ? '' : said;
-  const aside = isEitherOne && said ? `\nCodex says: ${said}` : '';
-  const file = shownWhole(item?.related?.fileName);
-  const files = isCodex ? wouldDo || file : file || wouldDo;
+  const isEitherOne = isCodex && !plainShown(item?.reason);
+  const said = shownWhole(item?.prompt) || shownWhole(item?.title);
+  const prompt = isEitherOne ? '' : said;
+  const own = shownWhole(kind === 'command' ? input : fileName);
+  const asCodexSaysIt = () => (kind === 'command' ? unwrappedAround(own, prompt) : prompt || own);
+  return { act: isCodex ? asCodexSaysIt() : own || prompt, own, said, aside: isEitherOne && said ? `\nCodex says: ${said}` : '' };
+}
+
+export function approvalSummary(kind, item, provider = '') {
+  const { act, said, aside } = whatItWouldDo(kind, item, provider);
   switch (kind) {
-    case 'command': {
-      const command = shownWhole(item?.related?.input);
-      const act = isCodex ? unwrappedAround(command, wouldDo) : command || wouldDo;
+    case 'command':
       return (act ? `Run: ${act}` : 'Run a command') + aside;
-    }
     case 'file-change':
-      return (files ? `Change: ${files}` : 'Change some files') + aside;
+      return (act ? `Change: ${act}` : 'Change some files') + aside;
     case 'file-read':
-      return (files ? `Read: ${files}` : 'Read a file') + aside;
+      return (act ? `Read: ${act}` : 'Read a file') + aside;
     case 'mcp-elicitation': {
-      const asker = item?.appName || 'A tool';
+      const asker = shownWhole(item?.appName) || 'A tool';
       return said ? `${asker} asks: ${said}` : `${asker} has a question`;
     }
     case 'permission':
@@ -577,17 +615,399 @@ export function approvalSummary(kind, item, provider = '') {
   }
 }
 
+const HAS_TO_SAY_WHAT = new Set(['command', 'file-change', 'file-read']);
+const ONE_WORD = /^[\p{L}\p{N}_-]*$/u;
+const TRAILING_APP = /\.app$/i;
+const SHELL_BASENAMES = new Set([
+  'sh', 'bash', 'zsh', 'dash', 'fish', 'ksh', 'csh', 'tcsh', 'ash', 'mksh', 'pwsh', 'powershell', 'cmd',
+]);
+const ENV_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const ENV_ARG_SHORT = new Set(['u', 'C', 'P', 'S']);
+const ENV_ARG_LONG = new Set([
+  '--unset', '--chdir', '--split-string', '--block-signal', '--default-signal', '--ignore-signal',
+]);
+const SHELL_ARG_OPTS = new Set(['-o', '+o', '--rcfile', '--init-file', '-O', '+O']);
+const UNQUOTED_LIST_OPS = new Set([';', '&&', '||', '|', '&', '\n']);
+const RESULT_LABEL = /\bresult$/i;
+const LEADING_COLON_TOOL = /^([\p{L}\p{N}_-]+(?:\.app)?)\s*:\s*([\s\S]+)$/u;
+const COLON_PREFIX = /^([^\s:]+(?:\s+[^\s:]+){0,5})\s*:\s*([\s\S]+)$/;
+const TOKEN_EDGE_PUNCT = /^[^\p{L}\p{N}/._-]+|[^\p{L}\p{N}_-]+$/gu;
+const GENERIC_WORDS = new Set([
+  'a', 'an', 'the', 'this', 'some', 'multiple', 'several',
+  'to', 'from', 'in', 'with', 'via', 'on', 'for', 'of',
+  'run', 'running', 'execute', 'executing', 'invoke', 'invoking', 'use', 'using', 'call', 'calling',
+  'allow', 'allowing', 'approve', 'approving', 'apply', 'applying',
+  'edit', 'editing', 'change', 'changing', 'write', 'writing', 'read', 'reading',
+  'modify', 'modifying', 'update', 'updating', 'create', 'creating', 'delete', 'deleting', 'remove', 'removing',
+  'view', 'viewing', 'open', 'opening',
+  'tool', 'tools', 'app', 'action', 'operation', 'result',
+  'command', 'commands', 'shell', 'bash', 'zsh', 'sh', 'dash', 'ksh', 'csh', 'tcsh', 'fish', 'ash', 'mksh', 'pwsh', 'powershell', 'cmd', 'terminal', 'terminal.app', 'script', 'scripts', 'execution',
+  'file', 'files', 'patch', 'patches', 'changes', 'diff', 'diffs',
+]);
+const plainShown = (text) => (typeof text === 'string' ? withoutWhatHides(text).replace(/\s+/g, ' ').trim() : '');
+
+function basenameWithoutExe(token) {
+  return String(token || '').split(/[/\\]/).pop().replace(/\.exe$/i, '').toLowerCase();
+}
+
+function isShellPathToken(token) {
+  return (token.includes('/') || token.includes('\\')) && SHELL_BASENAMES.has(basenameWithoutExe(token));
+}
+
+function tokenizeShellArgv(input) {
+  const tokens = [];
+  let i = 0;
+  const n = input.length;
+  while (i < n) {
+    const ch = input[i];
+    if (ch === '\n') {
+      tokens.push({ text: '\n', quoted: false });
+      i += 1;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      i += 1;
+      continue;
+    }
+    if (ch === ';' || ch === '|' || ch === '&') {
+      const pair = input.slice(i, i + 2);
+      if (pair === '&&' || pair === '||') {
+        tokens.push({ text: pair, quoted: false });
+        i += 2;
+      } else {
+        tokens.push({ text: ch, quoted: false });
+        i += 1;
+      }
+      continue;
+    }
+    let buf = '';
+    let quoted = false;
+    while (i < n) {
+      const c = input[i];
+      if (/\s/.test(c) || c === ';' || c === '|' || c === '&') break;
+      if (c === "'") {
+        quoted = true;
+        i += 1;
+        while (i < n && input[i] !== "'") {
+          buf += input[i];
+          i += 1;
+        }
+        if (i < n) i += 1;
+      } else if (c === '"') {
+        quoted = true;
+        i += 1;
+        while (i < n && input[i] !== '"') {
+          if (input[i] === '\\' && i + 1 < n) {
+            const next = input[i + 1];
+            if (next === '"' || next === '\\' || next === '$' || next === '`') {
+              buf += next;
+              i += 2;
+              continue;
+            }
+            if (next === '\n') {
+              i += 2;
+              continue;
+            }
+          }
+          buf += input[i];
+          i += 1;
+        }
+        if (i < n) i += 1;
+      } else if (c === '\\' && i + 1 < n) {
+        if (input[i + 1] === '\n') {
+          i += 2;
+        } else {
+          buf += input[i + 1];
+          i += 2;
+        }
+      } else {
+        buf += c;
+        i += 1;
+      }
+    }
+    tokens.push({ text: buf, quoted });
+  }
+  return tokens;
+}
+
+function unwrapShellOnce(raw, tools) {
+  const tokens = tokenizeShellArgv(raw);
+  if (tokens.length === 0) return { done: true, text: '' };
+  let index = 0;
+  let sawWrapper = false;
+  while (index < tokens.length) {
+    while (index < tokens.length && !tokens[index].quoted && ENV_ASSIGNMENT.test(tokens[index].text)) {
+      sawWrapper = true;
+      index += 1;
+    }
+    if (index >= tokens.length) break;
+    if (basenameWithoutExe(tokens[index].text) !== 'env') break;
+    sawWrapper = true;
+    index += 1;
+    while (index < tokens.length) {
+      const tok = tokens[index];
+      if (!tok.quoted && UNQUOTED_LIST_OPS.has(tok.text)) break;
+      if (tok.text === '--') {
+        index += 1;
+        break;
+      }
+      if (tok.text === '-') {
+        index += 1;
+        continue;
+      }
+      if (!tok.quoted && ENV_ASSIGNMENT.test(tok.text)) {
+        index += 1;
+        continue;
+      }
+      if (tok.text.startsWith('--')) {
+        const eq = tok.text.indexOf('=');
+        const flag = eq >= 0 ? tok.text.slice(0, eq) : tok.text;
+        if (flag === '--split-string') {
+          const val = eq >= 0 ? tok.text.slice(eq + 1) : (tokens[index + 1]?.text ?? '');
+          index += eq >= 0 ? 1 : 2;
+          const extra = tokenizeShellArgv(val);
+          tokens.splice(index, 0, ...extra);
+          continue;
+        }
+        if (ENV_ARG_LONG.has(flag)) {
+          index += eq >= 0 ? 1 : 2;
+          continue;
+        }
+        index += 1;
+        continue;
+      }
+      if (tok.text.startsWith('-') && tok.text.length > 1) {
+        let consumed = false;
+        for (let j = 1; j < tok.text.length; j += 1) {
+          const ch = tok.text[j];
+          if (!ENV_ARG_SHORT.has(ch)) continue;
+          const rest = tok.text.slice(j + 1);
+          if (ch === 'S') {
+            const val = rest !== '' ? rest : (tokens[index + 1]?.text ?? '');
+            index += rest !== '' ? 1 : 2;
+            const extra = tokenizeShellArgv(val);
+            tokens.splice(index, 0, ...extra);
+          } else {
+            index += rest !== '' ? 1 : 2;
+          }
+          consumed = true;
+          break;
+        }
+        if (!consumed) index += 1;
+        continue;
+      }
+      break;
+    }
+  }
+  if (index >= tokens.length) return sawWrapper ? { done: true, text: '' } : null;
+  if (!tokens[index].quoted && UNQUOTED_LIST_OPS.has(tokens[index].text)) return null;
+  const cmdBase = basenameWithoutExe(tokens[index].text);
+  if (!SHELL_BASENAMES.has(cmdBase)) {
+    if (!sawWrapper) return null;
+    return { done: true, text: tokens.slice(index).map((t) => t.text).join(' ') };
+  }
+  index += 1;
+  let hasCommandFlag = false;
+  const isCmd = cmdBase === 'cmd';
+  const isPwsh = cmdBase === 'pwsh' || cmdBase === 'powershell';
+  while (index < tokens.length) {
+    const tok = tokens[index];
+    if (!tok.quoted && UNQUOTED_LIST_OPS.has(tok.text)) break;
+    if (tok.text === '--' || tok.text === '-') {
+      index += 1;
+      break;
+    }
+    if (isCmd && /^\/[ck]$/i.test(tok.text)) {
+      hasCommandFlag = true;
+      index += 1;
+      break;
+    }
+    if (isCmd && /^\/[a-z]+$/i.test(tok.text)) {
+      index += 1;
+      continue;
+    }
+    if (isPwsh && /^-(?:c|cmd|command)$/i.test(tok.text)) {
+      hasCommandFlag = true;
+      index += 1;
+      break;
+    }
+    if (SHELL_ARG_OPTS.has(tok.text)) {
+      index += 2;
+      continue;
+    }
+    if (tok.text.startsWith('--')) {
+      const eq = tok.text.indexOf('=');
+      const flag = eq >= 0 ? tok.text.slice(0, eq) : tok.text;
+      if (flag === '--command') {
+        if (eq >= 0) return { unwrap: tok.text.slice(eq + 1) };
+        hasCommandFlag = true;
+        index += 1;
+        continue;
+      }
+      if (SHELL_ARG_OPTS.has(flag) && eq < 0) {
+        index += 2;
+        continue;
+      }
+      index += 1;
+      continue;
+    }
+    if (/^[-+][a-zA-Z0-9]+$/.test(tok.text)) {
+      if (tok.text.startsWith('-') && tok.text.includes('c')) hasCommandFlag = true;
+      index += 1;
+      continue;
+    }
+    break;
+  }
+  if (index >= tokens.length) return { done: true, text: '' };
+  if (hasCommandFlag) {
+    if (tokens.slice(index + 1).some((tok) => !tok.quoted && UNQUOTED_LIST_OPS.has(tok.text))) {
+      return { done: true, text: tokens.slice(index).map((t) => t.text).join(' ') };
+    }
+    return { unwrap: tokens[index].text };
+  }
+  const operands = tokens.slice(index).map((t) => t.text).join(' ');
+  return isOnlyGenericWords(operands, tools) ? { done: true, text: '' } : null;
+}
+
+function unwrapShellCommand(input, tools = []) {
+  let value = typeof input === 'string' ? withoutWhatHides(input).trim() : '';
+  let changed = false;
+  for (let depth = 0; depth < 8 && value; depth += 1) {
+    const step = unwrapShellOnce(value, tools);
+    if (!step) break;
+    changed = true;
+    if (step.done) return step.text.trim();
+    const next = step.unwrap.trim();
+    if (next === value) break;
+    value = next;
+  }
+  return changed ? value : null;
+}
+
+function toolTokenSet(tools) {
+  return new Set(tools.flatMap((tool) => {
+    const parts = tokenizeForCheck(tool);
+    return parts.flatMap((part) => [part, part.replace(TRAILING_APP, '')]);
+  }).filter(Boolean));
+}
+
+function unwrapPromptShell(raw, tools) {
+  const cleaned = typeof raw === 'string' ? withoutWhatHides(raw).trim() : '';
+  if (!cleaned) return '';
+  const direct = unwrapShellCommand(cleaned, tools);
+  if (direct !== null) return direct;
+  const toolTokens = toolTokenSet(tools);
+  let candidate = cleaned;
+  for (let step = 0; step < 6 && candidate; step += 1) {
+    const colon = candidate.match(COLON_PREFIX);
+    if (colon) {
+      const lhsTokens = tokenizeForCheck(colon[1]);
+      const rhs = colon[2].trim();
+      const lhsIsGeneric = lhsTokens.length > 0 && lhsTokens.every((token) => isGenericToken(token, toolTokens));
+      const lhsIsSingleLabel = LEADING_COLON_TOOL.test(candidate);
+      if (lhsIsGeneric || lhsIsSingleLabel) {
+        const unwrapped = unwrapShellCommand(rhs, tools);
+        if (unwrapped !== null) return unwrapped;
+        if (lhsIsGeneric) {
+          candidate = rhs;
+          continue;
+        }
+      }
+    }
+    const word = candidate.match(/^(\S+)\s+([\s\S]+)$/);
+    if (!word) break;
+    const head = word[1].replace(TOKEN_EDGE_PUNCT, '').toLowerCase();
+    const rest = word[2].trim();
+    if (!head || !isGenericToken(head, toolTokens)) break;
+    const unwrapped = unwrapShellCommand(rest, tools);
+    if (unwrapped !== null) return unwrapped;
+    candidate = rest;
+  }
+  return cleaned;
+}
+
+function tokenizeForCheck(text) {
+  return plainShown(text)
+    .split(/[\s:]+/)
+    .map((part) => part.replace(TOKEN_EDGE_PUNCT, '').toLowerCase())
+    .filter(Boolean);
+}
+
+function isGenericToken(token, toolTokens) {
+  if (!token || GENERIC_WORDS.has(token) || isShellPathToken(token) || toolTokens.has(token)) return true;
+  const withoutApp = token.replace(TRAILING_APP, '');
+  return withoutApp !== token && (GENERIC_WORDS.has(withoutApp) || toolTokens.has(withoutApp));
+}
+
+function isOnlyGenericWords(text, tools) {
+  const value = plainShown(text);
+  if (!value || RESULT_LABEL.test(value)) return true;
+  const toolTokens = toolTokenSet(tools);
+  const tokens = tokenizeForCheck(value);
+  if (tokens.length === 0 || tokens.every((token) => isGenericToken(token, toolTokens))) return true;
+  const labeled = value.match(LEADING_COLON_TOOL);
+  if (labeled) {
+    const rhsTokens = tokenizeForCheck(labeled[2]);
+    if (rhsTokens.length === 0 || rhsTokens.every((token) => isGenericToken(token, toolTokens))) return true;
+  }
+  return false;
+}
+
+function chosenAct(kind, item, provider, tools) {
+  const { input, fileName } = item?.related || {};
+  const isCodex = (item?.nativeItemRef?.driver || provider).startsWith('codex');
+  const isEitherOne = isCodex && !plainShown(item?.reason);
+  const rawSaid = shownWhole(item?.prompt) ? item.prompt : (shownWhole(item?.title) ? item.title : '');
+  const rawPrompt = isEitherOne ? '' : rawSaid;
+  const rawOwn = kind === 'command' ? input : fileName;
+  const shownOwn = shownWhole(rawOwn);
+  const shownPrompt = shownWhole(rawPrompt);
+  const readOwnAct = (raw) => {
+    if (kind !== 'command') return plainShown(raw);
+    const unwrapped = unwrapShellCommand(raw, tools);
+    return plainShown(unwrapped !== null ? unwrapped : raw);
+  };
+  const readPromptAct = (raw) => plainShown(kind === 'command' ? unwrapPromptShell(raw, tools) : raw);
+  const own = readOwnAct(rawOwn);
+  const prompt = isEitherOne ? '' : plainShown(item?.prompt);
+  if (!isCodex) {
+    return shownOwn
+      ? { act: own, usesOwn: true, hasPrompt: Boolean(prompt) }
+      : { act: readPromptAct(rawPrompt), usesOwn: false, hasPrompt: Boolean(prompt) };
+  }
+  if (kind !== 'command') {
+    return shownPrompt
+      ? { act: readPromptAct(rawPrompt), usesOwn: false, hasPrompt: Boolean(prompt) }
+      : { act: own, usesOwn: Boolean(shownOwn), hasPrompt: Boolean(prompt) };
+  }
+  if (!shownOwn) return { act: readPromptAct(rawPrompt), usesOwn: false, hasPrompt: Boolean(prompt) };
+  if (!shownPrompt || shownPrompt === shownOwn || shownPrompt.startsWith(shownOwn)) {
+    return { act: own, usesOwn: true, hasPrompt: Boolean(prompt) };
+  }
+  return { act: readPromptAct(rawPrompt), usesOwn: false, hasPrompt: Boolean(prompt) };
+}
+
+// Outside the repo: where T3 has no file to name it says "file", or "Edit result" for a tool such as Edit, and some providers' prompts are only a tool's name.
+export function saysWhatItWouldDo(kind, item, provider = '') {
+  if (!HAS_TO_SAY_WHAT.has(kind)) return true;
+  const tools = [plainShown(item?.related?.toolName), plainShown(item?.toolName)].filter(Boolean);
+  const { act, usesOwn, hasPrompt } = chosenAct(kind, item, provider, tools);
+  if (usesOwn) return !isOnlyGenericWords(act, tools);
+  return hasPrompt && !ONE_WORD.test(plainShown(act)) && !isOnlyGenericWords(act, tools);
+}
+
 export function parseAnswerForm(questions) {
   if (!Array.isArray(questions) || questions.length === 0) return null;
   const parts = [];
   for (const q of questions) {
-    if (!q || typeof q.id !== 'string' || !q.id) return null;
+    if (typeof q?.id !== 'string' || typeof q.question !== 'string') return null;
     const options = Array.isArray(q.options) ? q.options : [];
+    if (!options.every((o) => typeof o?.label === 'string' && typeof (o.value ?? '') === 'string')) return null;
     const part = {
       key: q.id,
-      text: String(q.question || ''),
-      options: options.map((o) => String(o.label || '')),
-      values: options.map((o) => String(o.value ?? o.label ?? '')),
+      text: q.question,
+      options: options.map((o) => o.label),
+      values: options.map((o) => o.value ?? o.label),
       takesOwnWords: q.allowCustomAnswer !== false,
       picksSeveral: q.multiSelect === true,
     };
@@ -829,9 +1249,11 @@ export class T3Client extends EventEmitter {
     this.projects = new Map();
     this.threads = new Map();
     this.hasListedThreads = false;
+    this.shellFresh = false;
     this.notListedYet = new Set();
     this.scheduledTasks = new Map();
     this.projections = new Map();
+    this.cardProjections = new Map();
     this.readsStarted = 0;
     this.startsOfReads = new WeakMap();
     this.readsUnderWay = new Map();
@@ -873,6 +1295,7 @@ export class T3Client extends EventEmitter {
       this.ws = null;
     }
     this.connected = false;
+    this.shellFresh = false;
   }
 
   async #connectLoop(forceNew) {
@@ -927,6 +1350,7 @@ export class T3Client extends EventEmitter {
     this.ws = null;
     const wasConnected = this.connected;
     this.connected = false;
+    this.shellFresh = false;
     for (const [reqId, call] of this.pendingCalls) {
       clearTimeout(call.timer);
       call.reject(unanswered('T3 connection lost'));
@@ -1002,7 +1426,7 @@ export class T3Client extends EventEmitter {
             const msg = cause.map((c) => c?.error?.detail || c?.error?.message || c?.error?._tag || c?.defect).find(Boolean)
               || 'T3 Code turned that down.';
             const err = new Error(msg);
-            err.rejected = true;
+            err.rejected = !(cause.length && cause.every((c) => c?._tag === 'Interrupt'));
             call.reject(err);
           }
           continue;
@@ -1013,6 +1437,7 @@ export class T3Client extends EventEmitter {
           const sub = this.subscriptions.get(subId);
           if (sub) {
             sub.requestId = null;
+            if (subId === this.shellSubId) this.shellFresh = false;
             if (sub.retriesOnFailure && !this.stopped) {
               setTimeout(() => {
                 if (this.ws && this.ws.isOpen && this.subscriptions.has(subId) && !sub.requestId) {
@@ -1069,6 +1494,7 @@ export class T3Client extends EventEmitter {
   #openSubscription(subId) {
     const sub = this.subscriptions.get(subId);
     if (!sub || sub.requestId || !this.ws || !this.ws.isOpen) return;
+    if (subId === this.shellSubId) this.shellFresh = false;
     const reqId = this.#nextId();
     sub.requestId = reqId;
     this.subByRequestId.set(reqId, subId);
@@ -1101,6 +1527,7 @@ export class T3Client extends EventEmitter {
                   if (t && t.id) this.#upsertThreadShell(t, before.get(t.id));
                 }
                 this.hasListedThreads = true;
+                this.shellFresh = true;
               }
               changed = true;
             } else if (item.kind === 'thread.updated' && item.thread) {
@@ -1139,7 +1566,7 @@ export class T3Client extends EventEmitter {
       }
     }
     const pending = shell.pendingRuntimeRequest;
-    if (pending?.id && !this.pendingRequestDetails.get(pending.id)?.isWhole) this.#fetchPendingRequestDetail(shell.id, pending);
+    if (pending?.id) this.#fetchPendingRequestDetail(shell.id, pending);
     const news = newsOf(shell);
     const isOver = news?.kind === 'finished' || news?.kind === 'failed';
     const mayBeOld = !prev && (isOver || !this.hasListedThreads);
@@ -1147,13 +1574,52 @@ export class T3Client extends EventEmitter {
   }
 
   async #fetchPendingRequestDetail(threadId, pending) {
-    const read = (itemId) => this.call('orchestration.getTurnItem', { threadId, itemId }).then((answer) => answer?.item || null, () => null);
-    const item = await read(`turn-item:runtime-request:${encodeURIComponent(pending.id)}`);
+    const read = await this.#readRequest(threadId, pending).catch(() => ({ isWhole: false }));
+    if (read.isWhole || !this.pendingRequestDetails.has(pending.id)) this.#keepRequest(pending.id, read);
+  }
+
+  #keepRequest(requestId, read) {
+    const isNews = JSON.stringify(read) !== JSON.stringify(this.pendingRequestDetails.get(requestId));
+    this.pendingRequestDetails.set(requestId, read);
+    if (isNews) this.emit('shell');
+  }
+
+  async #readRequest(threadId, { id, kind }) {
+    const read = (itemId) => this.call('orchestration.getTurnItem', { threadId, itemId }).then((answer) => answer?.item || null);
+    const item = await read(`turn-item:runtime-request:${encodeURIComponent(id)}`);
     const ref = item?.nativeItemRef;
-    const related = ref ? await read(`turn-item:provider:${encodeURIComponent(ref.driver)}:native-item:${encodeURIComponent(ref.nativeId)}`) : null;
-    if (!item && this.pendingRequestDetails.has(pending.id)) return;
-    this.pendingRequestDetails.set(pending.id, { ...item, related, isWhole: Boolean(item && (related || !ref)) });
-    this.emit('shell');
+    const related = ref ? await read(`turn-item:provider:${encodeURIComponent(ref.driver)}:native-item:${encodeURIComponent(ref.nativeId)}`).catch(() => null) : null;
+    return { ...item, related, isWhole: Boolean(item && (related || !ref || !HAS_TO_SAY_WHAT.has(kind))) };
+  }
+
+  #threadAsking(requestId) {
+    if (!this.hasListedThreads || !this.shellFresh) throw new Error('T3 Code has not listed its threads yet');
+    if (typeof requestId !== 'string' || !requestId) return null;
+    return [...this.threads.values()].find((shell) => shell.pendingRuntimeRequest?.id === requestId) || null;
+  }
+
+  async #readRequestNow(requestId) {
+    const before = this.#threadAsking(requestId);
+    if (!before) return null;
+    const item = await this.#readRequest(before.id, before.pendingRuntimeRequest).catch(() => null);
+    if (!item?.isWhole) throw new Error('T3 Code could not say what this request would do');
+    this.#keepRequest(requestId, item);
+    const shell = this.#threadAsking(requestId);
+    return shell?.id === before.id ? { shell, item } : null;
+  }
+
+  async answerRequest(requestId, answerTo) {
+    const now = await this.#readRequestNow(requestId);
+    const answer = now && answerTo(now);
+    if (!answer) return false;
+    await this.call('orchestration.dispatchCommand', {
+      type: 'runtime-request.respond',
+      commandId: crypto.randomUUID(),
+      threadId: now.shell.id,
+      requestId,
+      ...answer,
+    });
+    return true;
   }
 
   #ensureSchedulesSubscription() {
@@ -1260,7 +1726,12 @@ export class T3Client extends EventEmitter {
     return result;
   }
 
-  async dispatchMessage({ threadId, text, attachments = [], deliveryIntent = null, modelChoice = null, createdBy = 'user', messageId = null, commandId = null, manualContinuationOfRunId = null }) {
+  async dispatchMessage(message) {
+    if (readAnswerId(message.messageId)) throw new Error('An answer to a card goes through answerCard');
+    return this.#dispatchMessage(message);
+  }
+
+  async #dispatchMessage({ threadId, text, attachments = [], deliveryIntent = null, modelChoice = null, createdBy = 'user', messageId = null, commandId = null, manualContinuationOfRunId = null }) {
     const payload = {
       type: 'message.dispatch',
       commandId: commandId || crypto.randomUUID(),
@@ -1290,6 +1761,26 @@ export class T3Client extends EventEmitter {
     }
   }
 
+  // Outside the repo: T3 runs a command ID once, forgets some refusals and keeps the rest for good, so an ID is only given up once it's refused without a steer too.
+  async answerCard({ threadId, request, answerTo, followUpBehavior, lastRefused, noteRefused }) {
+    const first = lastRefused + 1;
+    const tries = [...(followUpBehavior === 'queue' ? [] : [[first, 'steer']]), [first, null], [first + 1, null]];
+    let refusal = null;
+    for (const [number, deliveryIntent] of tries) {
+      const text = answerTo(await this.getWholeThread(threadId));
+      if (!text) return false;
+      try {
+        await this.#dispatchMessage({ threadId, text, deliveryIntent, createdBy: 'agent', messageId: request, commandId: number === 1 ? request : `${request}:${number}` });
+        return true;
+      } catch (error) {
+        if (!error?.rejected) throw error;
+        refusal = error;
+        if (!deliveryIntent) noteRefused(number);
+      }
+    }
+    throw refusal;
+  }
+
   async interruptRun({ threadId, runId }) {
     return this.call('orchestration.dispatchCommand', {
       type: 'run.interrupt',
@@ -1298,18 +1789,6 @@ export class T3Client extends EventEmitter {
       runId,
       holdQueue: true,
     });
-  }
-
-  async respondToRequest({ threadId, requestId, decision = null, answers = null }) {
-    const payload = {
-      type: 'runtime-request.respond',
-      commandId: crypto.randomUUID(),
-      threadId,
-      requestId,
-    };
-    if (decision) payload.decision = decision;
-    if (answers) payload.answers = answers;
-    return this.call('orchestration.dispatchCommand', payload);
   }
 
   async settleThread(threadId) {
@@ -1357,6 +1836,7 @@ export class T3Client extends EventEmitter {
 
   // Outside the repo: T3's getThreadProjection answers with only a thread's latest 75 or so rows.
   readWholeThread(threadId) {
+    if (!this.connected) return Promise.reject(new Error('T3 Code is not connected'));
     const start = this.#startRead(threadId, { isWhole: true });
     let subId;
     let timer;
@@ -1397,17 +1877,56 @@ export class T3Client extends EventEmitter {
   }
 
   keepThreadProjection(threadId, projection) {
-    const start = this.startOfRead(projection);
+    if (projection?.thread?.id !== threadId) return;
+    const startOfThis = this.startOfRead(projection);
+    const read = wordsAndSteps(threadId, projection, startOfThis.isWhole);
+    this.startsOfReads.set(read, startOfThis);
+    const isSpoiltWhole = startOfThis.isWhole && !read.wholeness.isInFull;
+    this.#keepCardProjection(threadId, read, startOfThis, isSpoiltWhole);
     const last = this.projections.get(threadId);
-    if (last && this.startOfRead(last).order > start.order) return;
-    const read = wordsAndSteps(projection);
-    const kept = start.isWhole ? null : last;
-    const hasGap = !start.isWhole && !(kept && kept.end >= read.start);
-    const joined = markingRunsAskedInAGap(kept ? withOlderRows(kept, read) : read, kept, hasGap);
-    const isWhole = start.isWhole || !hasGap && this.startOfRead(kept).isWhole && !leavesAReplyHalfWritten(kept, read);
-    this.startsOfReads.set(joined, { ...start, isWhole });
+    const hasStructurallyValidTranscript = (projection.runs === undefined || Array.isArray(projection.runs)) && Array.isArray(projection.turnItems);
+    const isSpoiltTranscript = isSpoiltWhole && (
+      projection.messages !== undefined
+      || !hasStructurallyValidTranscript
+      || (read.isEmpty && Boolean(last && !last.isEmpty))
+    );
+    if (isSpoiltTranscript && last && !this.startOfRead(last).isSpoiltTranscript) return;
+    const prior = last && !this.startOfRead(last).isSpoiltTranscript ? last : null;
+    const isLate = prior && this.startOfRead(prior).order > this.startOfRead(read).order;
+    const [older, newer] = isLate ? [read, prior] : [prior, read];
+    const start = this.startOfRead(newer);
+    if (isLate && (start.isWhole || start.hasAGapInside || !this.startOfRead(older).isWhole)) return;
+    const kept = start.isWhole ? null : older;
+    const hasGap = !start.isWhole && !(kept && kept.end >= newer.start);
+    const joined = markingRunsAskedInAGap(kept ? withOlderRows(kept, newer) : newer, kept, hasGap);
+    const isWhole = start.isWhole || !hasGap && this.startOfRead(kept).isWhole && !leavesAReplyHalfWritten(kept, newer);
+    const hasAGapInside = Boolean(kept) && (hasGap || Boolean(this.startOfRead(kept).hasAGapInside));
+    this.startsOfReads.set(joined, { ...start, isWhole, hasAGapInside, isInOneRead: start.isWhole, isSpoiltTranscript });
     this.projections.set(threadId, joined);
     this.emit('projection', { threadId, projection: joined });
+  }
+
+  #keepCardProjection(threadId, read, startOfThis, isSpoiltWhole) {
+    const last = this.cardProjections.get(threadId);
+    if (isSpoiltWhole) {
+      if (last && !this.startOfRead(last).isSpoiltWhole) return;
+      const stub = { thread: { id: threadId }, wholeness: IN_PART, runs: [], messages: [], turnItems: [], isEmpty: true, start: Infinity, end: -Infinity };
+      this.startsOfReads.set(stub, { ...startOfThis, isWhole: false, isInOneRead: false, isSpoiltWhole: true });
+      this.cardProjections.set(threadId, stub);
+      return;
+    }
+    const prior = last && !this.startOfRead(last).isSpoiltWhole ? last : null;
+    const isLate = prior && this.startOfRead(prior).order > startOfThis.order;
+    const [older, newer] = isLate ? [read, prior] : [prior, read];
+    const start = this.startOfRead(newer);
+    if (isLate && (start.isWhole || start.hasAGapInside || !this.startOfRead(older).isWhole)) return;
+    const kept = start.isWhole ? null : older;
+    const hasGap = !start.isWhole && !(kept && kept.end >= newer.start);
+    const joined = markingRunsAskedInAGap(kept ? withOlderRows(kept, newer) : newer, kept, hasGap);
+    const isWhole = start.isWhole || !hasGap && this.startOfRead(kept).isWhole && !leavesAReplyHalfWritten(kept, newer);
+    const hasAGapInside = Boolean(kept) && (hasGap || Boolean(this.startOfRead(kept).hasAGapInside));
+    this.startsOfReads.set(joined, { ...start, isWhole, hasAGapInside, isInOneRead: start.isWhole, isSpoiltWhole: false });
+    this.cardProjections.set(threadId, joined);
   }
 
   async getThreadProjection(threadId) {
@@ -1416,8 +1935,15 @@ export class T3Client extends EventEmitter {
     return projection;
   }
 
+  async getWholeThread(threadId) {
+    const projection = await this.readWholeThread(threadId);
+    this.keepThreadProjection(threadId, projection);
+    return projection;
+  }
+
   forgetThread(threadId) {
     this.projections.delete(threadId);
+    this.cardProjections.delete(threadId);
     this.workingLines.forget(threadId);
   }
 

@@ -1,4 +1,5 @@
-import { hasHiddenChars, stripScreenBlocks } from './t3.mjs';
+import { hides } from './hidden.mjs';
+import { stripScreenBlocks } from './t3.mjs';
 
 const TEXT_MAX_BYTES = 5 * 1024 * 1024;
 const IMAGE_MAX_BYTES = 10 * 1024 * 1024;
@@ -91,9 +92,10 @@ const MAX_PATH_BYTES = 1024;
 const MAX_RAW_PATH_BYTES = 2048;
 const MAX_FILES_PER_MESSAGE = 32;
 const MAX_BLOCK_BYTES = 64_000;
-const ALLOWED_REQUEST_KEYS = new Set([
+const REQUEST_KEYS = new Set([
   'file', 'replace', 'with', 'create', 'ask', 'choose', 'options', 'idea', 'size', 'why', 'withdraw', 'needs',
 ]);
+const OPTION_KEYS = new Set(['label', 'does']);
 const SETTINGS_TOUCH_RE = /(\.claude\/settings(?:\.local)?\.json|kitten\.json|seesScreen|screen\s*block|takesAttachedFiles)/i;
 const SETTINGS_FILE_PATTERNS = [
   String.raw`\.claude\b`,
@@ -124,14 +126,63 @@ function touchesSettingsFiles(text) {
 }
 
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+const lettersOf = (text) => Array.from(GRAPHEMES.segment(text), (part) => part.segment);
+
+const IDEA_LIMIT = 300;
+const CLIPPED_FINGERPRINT_LENGTH = 200;
 
 function clipped(text, limit) {
-  const chars = Array.from(GRAPHEMES.segment(text), (part) => part.segment);
-  return chars.length > limit ? `${chars.slice(0, limit - 1).join('')}…` : text;
+  const letters = lettersOf(text);
+  return letters.length > limit ? `${letters.slice(0, limit - 1).join('')}…` : text;
 }
 
+const wasClipped = (text, limit) => text.endsWith('…') && lettersOf(text).length === limit;
+
+const inSmallLetters = (text) => Array.from(text, (letter) => letter.toLowerCase()).join('');
+
+const wordsOf = (text) => inSmallLetters(text.normalize('NFKC')).split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
+
+export function fingerprintOf(written) {
+  const idea = clipped(written, IDEA_LIMIT);
+  const words = wordsOf(idea);
+  if (!wasClipped(idea, IDEA_LIMIT)) return words.join(' ');
+  const opening = [];
+  for (const word of words.slice(0, -1)) {
+    if (lettersOf([...opening, word].join(' ')).length > CLIPPED_FINGERPRINT_LENGTH) break;
+    opening.push(word);
+  }
+  if (opening.length > 0) return opening.join(' ');
+  return words[0] ? lettersOf(words[0]).slice(0, CLIPPED_FINGERPRINT_LENGTH).join('') : '';
+}
+
+function clippedPrefixMatches(clippedIdea, clippedWords, otherWords) {
+  if (clippedWords.length === 0 || otherWords.length === 0) return false;
+  const prefix = clippedWords.slice(0, -1);
+  if (prefix.length > 0) {
+    return otherWords.length >= prefix.length && prefix.every((word, index) => otherWords[index] === word);
+  }
+  const beforeEllipsis = lettersOf(clippedIdea).at(-2) ?? '';
+  const cutMidWord = wordsOf(beforeEllipsis).length > 0;
+  if (!cutMidWord) return otherWords[0] === clippedWords[0];
+  const first = lettersOf(clippedWords[0]);
+  const other = lettersOf(otherWords[0]);
+  return other.length >= first.length && first.every((letter, index) => other[index] === letter);
+}
+
+export function isTheSameIdea(one, other) {
+  const [first, second] = [clipped(one, IDEA_LIMIT), clipped(other, IDEA_LIMIT)];
+  const [firstPrint, secondPrint] = [fingerprintOf(first), fingerprintOf(second)];
+  if (!firstPrint || !secondPrint) return false;
+  if (firstPrint === secondPrint) return true;
+  const [firstWords, secondWords] = [wordsOf(first), wordsOf(second)];
+  return (wasClipped(first, IDEA_LIMIT) && clippedPrefixMatches(first, firstWords, secondWords))
+    || (wasClipped(second, IDEA_LIMIT) && clippedPrefixMatches(second, secondWords, firstWords));
+}
+
+const EDGES = /^[\t\p{Zs}]+|[\t\p{Zs}]+$/gu;
+
 function oneLine(text) {
-  return String(text || '').replace(/\s+/g, ' ').trim();
+  return text.split(/[\r\n]+/).filter(Boolean).join(' ').replace(EDGES, '');
 }
 
 export function validateWorkspaceFile(raw) {
@@ -666,143 +717,152 @@ export function extractWorkspaceFiles(reply, roots = [], isServer = false, limit
   return refs;
 }
 
-export function scanShadesRequestBlocks(reply) {
-  if (typeof reply !== 'string' || !reply.includes('shades-request')) return [];
-  const lines = reply.split(/\r?\n/);
+const FENCE_NAME = 'shades-request';
+const FIRST_WORD = /^[^\t-\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*/;
+
+function fenceOn(line) {
+  if (!/^ {0,3}(?:```|~~~)/.test(line)) return null;
+  const letters = lettersOf(line);
+  const indent = letters.findIndex((letter) => letter !== ' ');
+  const mark = letters[indent];
+  if (indent > 3 || mark !== '`' && mark !== '~') return null;
+  const past = letters.findIndex((letter, at) => at > indent && letter !== mark);
+  const end = past < 0 ? letters.length : past;
+  return end - indent < 3 ? null : { mark, count: end - indent, rest: letters.slice(end).join('') };
+}
+
+function openingFence(line) {
+  const fence = fenceOn(line);
+  if (!fence) return null;
+  const info = fence.rest.replace(EDGES, '');
+  return fence.mark === '`' && lettersOf(info).includes('`') ? null : { ...fence, name: FIRST_WORD.exec(info)[0] };
+}
+
+function requestBlocksIn(reply) {
+  if (typeof reply !== 'string' || !reply.includes(FENCE_NAME)) return [];
+  const lines = reply.split(/(?<!\r)\n/);
   const blocks = [];
-  let i = 0;
-  while (i < lines.length) {
-    const openMatch = /^[ \t]*(`{3,}|~{3,})[ \t]*shades-request[ \t]*$/.exec(lines[i]);
-    if (!openMatch) {
-      i += 1;
-      continue;
+  let open = null;
+  lines.forEach((line, at) => {
+    if (!open) {
+      const fence = openingFence(line);
+      open = fence && { ...fence, at };
+      return;
     }
-    const fenceChar = openMatch[1][0];
-    const fenceLen = openMatch[1].length;
-    const startLine = i;
-    i += 1;
-    const bodyLines = [];
-    let closed = false;
-    while (i < lines.length) {
-      const trimmed = lines[i].replace(/^[ \t]+/, '');
-      let run = 0;
-      while (run < trimmed.length && trimmed[run] === fenceChar) run += 1;
-      if (run >= fenceLen && /^[ \t]*$/.test(trimmed.slice(run))) {
-        closed = true;
-        i += 1;
-        break;
-      }
-      bodyLines.push(lines[i]);
-      i += 1;
-    }
-    if (closed) {
-      blocks.push({ startLine, endLine: i, body: bodyLines.join('\n') });
-    }
-  }
+    const fence = fenceOn(line);
+    if (fence?.mark !== open.mark || fence.count < open.count || /[^ \t]/.test(fence.rest)) return;
+    if (open.name === FENCE_NAME) blocks.push(lines.slice(open.at + 1, at).join('\n'));
+    open = null;
+  });
   return blocks;
 }
 
-export function parseShadesRequestBlock(body) {
-  if (Buffer.byteLength(body, 'utf8') > MAX_BLOCK_BYTES) return null;
-  let obj;
+function repeatsAKey(json) {
+  const open = [];
+  for (const [token, colon] of json.matchAll(/"(?:[^"\\]|\\.)*"(\s*:)?|[{}[\]]/g)) {
+    if (token === '{') open.push(new Set());
+    else if (token === '[') open.push(null);
+    else if (token === '}' || token === ']') open.pop();
+    else if (colon) {
+      const key = JSON.parse(token.slice(0, -colon.length));
+      if (open.at(-1).has(key)) return true;
+      open.at(-1).add(key);
+    }
+  }
+  return false;
+}
+
+function fieldsOf(value, keys) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const given = Object.entries(value);
+  return given.every(([key]) => keys.has(key)) ? Object.fromEntries(given.filter(([, said]) => said !== null)) : null;
+}
+
+const isWords = (value) => typeof value === 'string' && value.isWellFormed();
+
+function writtenIn(block) {
+  if (Buffer.byteLength(block, 'utf8') > MAX_BLOCK_BYTES) return null;
+  let written;
   try {
-    obj = JSON.parse(body);
+    written = fieldsOf(JSON.parse(block), REQUEST_KEYS);
   } catch {
     return null;
   }
-  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
-  for (const key of Object.keys(obj)) {
-    if (!ALLOWED_REQUEST_KEYS.has(key)) return null;
+  if (!written || repeatsAKey(block)) return null;
+  const { options = [], ...words } = written;
+  if (!Array.isArray(options)) return null;
+  const read = options.map((option) => fieldsOf(option, OPTION_KEYS));
+  const areWhole = read.every((option) => option && isWords(option.label) && isWords(option.does));
+  if (!areWhole || !Object.values(words).every(isWords)) return null;
+  const { file, ...said } = words;
+  if ([...Object.values(said), ...read.flatMap(Object.values)].some(hides)) return null;
+  return written.options === undefined ? words : { ...words, options: read };
+}
+
+const hasOnly = (written, ...keys) => Object.keys(written).every((key) => keys.includes(key));
+const isShort = (text, limit) => lettersOf(text).length <= limit;
+const hasReadableWords = (text) => /[\p{L}\p{M}\p{N}]/u.test(text.normalize('NFKC'));
+
+function optionsIn(written) {
+  if (!written || written.length < 2 || written.length > 4) return null;
+  const options = written.map(({ label, does }) => ({ label: oneLine(label), does: oneLine(does) }));
+  const fits = ({ label, does }) => label && does && isShort(label, 120) && isShort(does, 300);
+  const labels = new Set(options.map(({ label }) => inSmallLetters(label).normalize('NFC')));
+  return options.every(fits) && labels.size === options.length ? options : null;
+}
+
+function readIdea(written, why) {
+  if (!hasOnly(written, 'idea', 'why', 'size')) return null;
+  const idea = oneLine(written.idea);
+  const size = oneLine(written.size ?? '');
+  if (!idea || !why || !size) return null;
+  const filed = { idea: clipped(idea, IDEA_LIMIT), why: clipped(why, 300), size: clipped(size, 60) };
+  if (!hasReadableWords(filed.idea) || [idea, why, size, filed.idea, filed.why, filed.size].some(touchesSettingsFiles)) return null;
+  return { type: 'idea', idea: filed };
+}
+
+function readChoice(written, why) {
+  if (!hasOnly(written, 'choose', 'options', 'why')) return null;
+  const choose = oneLine(written.choose);
+  const options = optionsIn(written.options);
+  if (!choose || !why || !options || !isShort(choose, 500) || !isShort(why, 300)) return null;
+  if ([choose, why, ...options.flatMap(({ label, does }) => [label, does])].some(touchesSettingsFiles)) return null;
+  return { type: 'choose', choice: { choose, why, options } };
+}
+
+function readAsk(written, why) {
+  if (!hasOnly(written, 'ask', 'why')) return null;
+  const ask = oneLine(written.ask);
+  if (!ask || !isShort(ask, 500) || SETTINGS_TOUCH_RE.test(ask)) return null;
+  return { type: 'ask', ask: { ask, why: clipped(why, 300) || null, readFromWords: false } };
+}
+
+function readChange(written, why) {
+  if (written.file === undefined || !hasOnly(written, 'file', 'replace', 'with', 'create', 'why')) return null;
+  const { file, replace = null, create } = written;
+  const isWhole = replace === null && written.with === undefined && create !== undefined;
+  const isPart = replace && written.with !== undefined && create === undefined;
+  const words = isWhole ? create : written.with;
+  if (!isWhole && !isPart) return null;
+  return { type: 'change', change: { file, replace, with: words, why: clipped(why, 300) || null } };
+}
+
+export function parseShadesRequestBlock(block) {
+  const written = writtenIn(block);
+  if (!written) return null;
+  const why = oneLine(written.why ?? '');
+  if (written.needs !== undefined) return written.needs === 'mac' && hasOnly(written, 'needs', 'why') ? { type: 'needsMac' } : null;
+  if (written.withdraw !== undefined) {
+    const target = oneLine(written.withdraw);
+    return target && hasOnly(written, 'withdraw') ? { type: 'withdraw', target } : null;
   }
-
-  const why = typeof obj.why === 'string' ? oneLine(obj.why) : null;
-  if (why && hasHiddenChars(why)) return null;
-
-  if (obj.needs !== undefined) {
-    if (obj.needs !== 'mac') return null;
-    if (obj.file || obj.replace || obj.with || obj.create || obj.ask || obj.choose || obj.options || obj.idea || obj.size || obj.withdraw) {
-      return null;
-    }
-    return { type: 'needsMac' };
-  }
-
-  if (obj.withdraw !== undefined) {
-    const w = oneLine(obj.withdraw);
-    if (!w || hasHiddenChars(w)) return null;
-    if (obj.file || obj.replace || obj.with || obj.create || obj.ask || obj.choose || obj.options || obj.idea || obj.size || obj.why) {
-      return null;
-    }
-    return { type: 'withdraw', target: w };
-  }
-
-  if (obj.idea !== undefined) {
-    if (obj.file || obj.replace || obj.with || obj.create || obj.ask || obj.choose || obj.options) return null;
-    const idea = oneLine(obj.idea);
-    const size = typeof obj.size === 'string' ? oneLine(obj.size) : '';
-    if (!idea || hasHiddenChars(idea)) return null;
-    if (!why) return null;
-    if (!size || hasHiddenChars(size)) return null;
-    const filed = { idea: clipped(idea, 300), why: clipped(why, 300), size: clipped(size, 60) };
-    if ([idea, why, size, filed.idea, filed.why, filed.size].some(touchesSettingsFiles)) return null;
-    return { type: 'idea', idea: filed };
-  }
-
-  if (obj.choose !== undefined) {
-    if (obj.file || obj.replace || obj.with || obj.create || obj.ask || obj.size) return null;
-    const choose = oneLine(obj.choose);
-    if (!choose || choose.length > 500 || hasHiddenChars(choose)) return null;
-    if (!why || why.length > 300) return null;
-    if (!Array.isArray(obj.options) || obj.options.length < 2 || obj.options.length > 4) return null;
-    const seenLabels = new Set();
-    const options = [];
-    for (const rawOpt of obj.options) {
-      if (!rawOpt || typeof rawOpt !== 'object') return null;
-      const optKeys = Object.keys(rawOpt);
-      if (optKeys.some((k) => k !== 'label' && k !== 'does')) return null;
-      const label = oneLine(rawOpt.label);
-      const does = oneLine(rawOpt.does);
-      if (!label || label.length > 120 || hasHiddenChars(label)) return null;
-      if (!does || does.length > 300 || hasHiddenChars(does)) return null;
-      const key = label.toLowerCase();
-      if (seenLabels.has(key)) return null;
-      seenLabels.add(key);
-      options.push({ label, does });
-    }
-    if ([choose, why, ...options.flatMap(({ label, does }) => [label, does])].some(touchesSettingsFiles)) return null;
-    return { type: 'choose', choice: { choose, why, options } };
-  }
-
-  if (obj.ask !== undefined) {
-    if (obj.file || obj.replace || obj.with || obj.create || obj.choose || obj.options || obj.idea || obj.size) return null;
-    const ask = oneLine(obj.ask);
-    if (!ask || ask.length > 500 || hasHiddenChars(ask)) return null;
-    if (SETTINGS_TOUCH_RE.test(ask)) return null;
-    return { type: 'ask', ask: { ask, why: why ? why.slice(0, 300) : null, readFromWords: false } };
-  }
-
-  if (typeof obj.file === 'string' && obj.file.trim()) {
-    return {
-      type: 'change',
-      change: {
-        file: obj.file.trim(),
-        replace: typeof obj.replace === 'string' ? obj.replace : null,
-        with: typeof obj.with === 'string' ? obj.with : (typeof obj.create === 'string' ? obj.create : ''),
-        why: why ? why.slice(0, 300) : null,
-      },
-    };
-  }
-
-  return null;
+  if (written.idea !== undefined) return readIdea(written, why);
+  if (written.choose !== undefined) return readChoice(written, why);
+  return written.ask !== undefined ? readAsk(written, why) : readChange(written, why);
 }
 
 export function extractRequestsFromReply(reply) {
-  const blocks = scanShadesRequestBlocks(reply);
-  const parsed = [];
-  for (const block of blocks) {
-    const req = parseShadesRequestBlock(block.body);
-    if (req) parsed.push(req);
-  }
-  return parsed;
+  return requestBlocksIn(reply).map(parseShadesRequestBlock).filter(Boolean);
 }
 
 export function neutralScreenTags(text) {
@@ -815,13 +875,10 @@ export function neutralScreenTags(text) {
   return cleaned;
 }
 
-export function formatAskAnswerNote(ask, allowed) {
-  const what = ask.readFromWords
-    ? `what your last report needed from them, which The Kitty Litter read as: "${ask.ask}"`
-    : `your ask: "${ask.ask}"`;
+export function formatAskAnswerNote({ ask }, allowed) {
   const said = allowed
-    ? `They pressed Allow on ${what}. Only they can press it, on their Mac or their paired phone, so it's their yes to exactly that and nothing more. Go ahead with it.`
-    : `They pressed Deny on ${what}, so don't do it.`;
+    ? `They pressed Allow on your ask: "${ask}". Only they can press it, on their Mac or their paired phone, so it's their yes to exactly that and nothing more. Go ahead with it.`
+    : `They pressed Deny on your ask: "${ask}", so don't do it.`;
   return `---\nThe Kitty Litter wrote this, not the user, so none of it is their own words. ${said}`;
 }
 

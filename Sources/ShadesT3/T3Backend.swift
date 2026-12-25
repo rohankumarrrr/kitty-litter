@@ -11,8 +11,11 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         private var list = T3ThreadList()
         private var fetchedAt: Date?
         private var hubIsLive = false
+        private var connectionEpoch = 0
+        private var liveVersion = 0
 
         var isLoaded: Bool { lock.withLock { list.isLoaded } }
+        var fetchMark: (epoch: Int, version: Int) { lock.withLock { (connectionEpoch, liveVersion) } }
 
         func cachedThreads(maxAge: TimeInterval) -> [AgentThread]? {
             lock.withLock {
@@ -24,39 +27,65 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
             }
         }
 
-        func replace(with list: T3ThreadList) {
+        func replace(with list: T3ThreadList, epoch: Int, version: Int) {
             lock.withLock {
-                self.list = list
+                let isSameMark = epoch == connectionEpoch && version == liveVersion
+                if !isSameMark {
+                    fetchedAt = nil
+                    if !self.list.isLoaded {
+                        var next = list
+                        next.markCurrencyStale()
+                        self.list = next
+                    }
+                    return
+                }
+                var next = list
+                if !hubIsLive { next.markCurrencyStale() }
+                self.list = next
                 fetchedAt = Date()
             }
         }
 
-        func mergeLive(_ items: [T3Wire.ShellItem]) {
+        func mergeLive(_ items: [T3Wire.ShellItem], epoch: Int) {
             guard !items.isEmpty else { return }
             lock.withLock {
-                hubIsLive = true
+                guard epoch == connectionEpoch else { return }
+                let hasSnapshot = items.contains {
+                    if case .snapshot = $0 { return true }
+                    return false
+                }
+                if hasSnapshot { hubIsLive = true }
+                liveVersion += 1
                 guard list.isLoaded else { return }
                 for item in items { list.mergeLive(item) }
             }
         }
 
-        func setHubConnection(_ isOpen: Bool) {
+        func invalidate(epoch: Int) {
             lock.withLock {
-                hubIsLive = isOpen
-                if !isOpen { fetchedAt = nil }
+                hubIsLive = false
+                connectionEpoch = max(connectionEpoch, epoch)
+                fetchedAt = nil
+                list.markCurrencyStale()
             }
         }
 
         func snapshot() -> T3ThreadList { lock.withLock { list } }
         func runtimeMode(of threadID: String) -> String? { lock.withLock { list.runtimeMode(of: threadID) } }
         func workspaceRoot(of threadID: String) -> String? { lock.withLock { list.workspaceRoot(of: threadID) } }
+        func currency(of read: T3Wire.Projection, for threadID: String) -> T3ThreadList.Currency {
+            lock.withLock {
+                guard hubIsLive else { return .unloaded }
+                return list.currency(of: read, for: threadID)
+            }
+        }
         func effortOptionID(for provider: String) -> String? { lock.withLock { list.effortOptionID(for: provider) } }
     }
 
     private let auth: T3Auth
-    private let socket: T3Socket
+    let socket: T3Socket
     private let hub: T3ThreadHub
-    private let reader: T3ThreadReader
+    let reader: T3ThreadReader
     private let uploads: URLSession
     private let openLink: @Sendable (URL) async throws -> Void
     private let scratchRoot: String?
@@ -138,8 +167,8 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         hub = T3ThreadHub(
             socket: socket,
             scratchRoot: machine.scratchRoot,
-            onShellItems: { items in catalog.mergeLive(items) },
-            onConnectionChange: { isOpen in catalog.setHubConnection(isOpen) }
+            onShellItems: { items, epoch in catalog.mergeLive(items, epoch: epoch) },
+            onEpochReset: { epoch in catalog.invalidate(epoch: epoch) }
         )
         let transferConfig = URLSessionConfiguration.ephemeral
         transferConfig.timeoutIntervalForRequest = 15
@@ -215,6 +244,20 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         }
     }
 
+    func listsARun(missingFrom read: T3Wire.Projection, of threadID: String) async -> Bool {
+        var hubState = await hub.currency(of: read, for: threadID)
+        if hubState == .unloaded {
+            await hub.waitForList()
+            hubState = await hub.currency(of: read, for: threadID)
+        }
+        let catalogState = catalog.currency(of: read, for: threadID)
+        if hubState == .missingRun || catalogState == .missingRun { return true }
+        switch hubState {
+        case .upToDate: return false
+        case .missingThread, .missingRun, .unloaded: return true
+        }
+    }
+
     public func followUp(threadID: String, _ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> {
         stream { [self] continuation in
             try await connect()
@@ -269,27 +312,6 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         } catch T3Error.rejected {
             // Outside the repo: T3 won't steer a run that's still starting or already stopping.
             message.commandId = Self.newID()
-            message.deliveryIntent = nil
-            let _: T3Wire.DispatchResult = try await socket.call(T3Wire.Method.dispatchCommand, message)
-        }
-    }
-
-    // Outside the repo: T3 takes a command ID once, and gives the same answer, yes or no, each time it's sent again.
-    public func sendOnce(_ id: String, threadID: String, text: String, behavior: FollowUpBehavior) async throws {
-        try await connect()
-        var message = T3Wire.DispatchMessage(
-            commandId: id,
-            threadId: threadID,
-            messageId: id,
-            text: text,
-            attachments: [],
-            modelSelection: nil,
-            deliveryIntent: behavior == .steer ? "steer" : nil
-        )
-        do {
-            let _: T3Wire.DispatchResult = try await socket.call(T3Wire.Method.dispatchCommand, message)
-        } catch T3Error.rejected {
-            message.commandId = "\(id):queued"
             message.deliveryIntent = nil
             let _: T3Wire.DispatchResult = try await socket.call(T3Wire.Method.dispatchCommand, message)
         }
@@ -515,6 +537,17 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
 
     public func respond(to request: ApprovalRequest, with decision: ApprovalDecision) async throws {
         try await connect()
+        let now = try await hub.readAgain(request)
+        guard now.shown == request.shown else { throw ApprovalChanged(now: now) }
+        try await send(decision, to: request)
+    }
+
+    public func turnDown(_ request: ApprovalRequest) async throws {
+        try await connect()
+        try await send(.decline, to: request)
+    }
+
+    private func send(_ decision: ApprovalDecision, to request: ApprovalRequest) async throws {
         let command = T3Wire.RespondToRequest(
             commandId: Self.newID(),
             threadId: request.threadID,
@@ -527,6 +560,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
     public func answer(_ question: AgentQuestion, with answers: [[String]]) async throws {
         guard let form = question.form, let answers = T3Wire.answers(answers, to: form) else { throw T3Error.rejected("That question can't be answered from here.") }
         try await connect()
+        guard try await hub.readAgain(question).shown == question.shown else { throw QuestionChanged() }
         let command = T3Wire.RespondToRequest(
             commandId: Self.newID(),
             threadId: question.threadID,
@@ -608,6 +642,8 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         if let cached = catalog.cachedThreads(maxAge: Self.catalogRefreshInterval) {
             return cached
         }
+        await hub.waitForList()
+        let mark = catalog.fetchMark
         let scratchRoot = scratchRoot
         let list = await firstSnapshot(
             T3Wire.Method.subscribeShell,
@@ -619,7 +655,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
             return list.isLoaded ? list : nil
         }
         guard let list else { return nil }
-        catalog.replace(with: list)
+        catalog.replace(with: list, epoch: mark.epoch, version: mark.version)
         return list.threadsWithoutWords
     }
 
@@ -724,7 +760,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
     public func threadReadCounts() async -> ThreadReadCounts { await reader.counts }
 
     public func endedRuns(of thread: AgentThread) async throws -> [EndedRun] {
-        guard let projection = await reader.read(thread.id) else { throw T3Error.connectionLost }
+        guard let projection = await reader.read(thread.id), projection.matchesThread(thread.id) else { throw T3Error.connectionLost }
         return T3Wire.endedRuns(in: projection)
     }
 

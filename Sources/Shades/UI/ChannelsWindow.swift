@@ -199,7 +199,7 @@ final class ChannelsView: QuietView {
     var isBacklogSheetOpen: Bool { _backlogSheet?.isHidden == false }
     func hideCheatsheet() { _cheatsheet?.isHidden = true }
     func hideBacklogSheet() { _backlogSheet?.isHidden = true }
-    var sharedPartAnswerCounts: [String: Int] { sharedParts.answers.mapValues(\.count) }
+    var sharedPartAnswerCounts: [String: Int] { sharedParts.counts }
     var loadedThreadPane: ChannelPane? { _threadPane }
     var loadedShadesPage: ShadesChannelView? { _shadesPage }
     var loadedKittenPage: KittenPageView? { _kittenPage }
@@ -752,19 +752,20 @@ final class ChannelsView: QuietView {
                 ]
                 return ActivityIdeaItem(
                     id: entry.id,
+                    shown: entry.shown,
                     title: entry.idea.idea,
                     detail: CatWords.ideaDetail(entry.idea),
                     review: CatWords.ideaReview(entry.idea),
                     metadata: meta,
                     actions: [
                         ActivityRowAction(title: CatWords.no, style: .text) { [weak self] in
-                            self?.onAction?(.inbox(.dismissIdea(id: entry.id)))
+                            self?.onAction?(.inbox(.dismissIdea(entry.shown)))
                         },
                         ActivityRowAction(title: CatWords.later, style: .outlined) { [weak self] in
-                            self?.onAction?(.inbox(.deferIdea(id: entry.id)))
+                            self?.onAction?(.inbox(.deferIdea(entry.shown)))
                         },
                         ActivityRowAction(title: CatWords.doIt, style: .outlined) { [weak self] in
-                            self?.onAction?(.inbox(.doIdea(id: entry.id)))
+                            self?.onAction?(.inbox(.doIdea(entry.shown)))
                         },
                     ],
                     overflowActions: overflow,
@@ -867,14 +868,14 @@ final class ChannelsView: QuietView {
             canViewThread: canView
         )
         dialog.onChooseOption = { [weak self] option in
-            self?.onAction?(.inbox(.choose(id: entry.id, option: option)))
+            self?.onAction?(.inbox(.choose(entry.shown, option: option)))
         }
         dialog.onReplyOwnWords = { [weak self] in
             let place: ChannelPlace = (book.home(ofThread: entry.threadID) ?? kitten.map(ChannelID.of)).map(ChannelPlace.channel) ?? .activity
             self?.open(thread: entry.threadID, from: place, typing: true, replyingTo: entry)
         }
         dialog.onIgnoreChoice = { [weak self] in
-            self?.onAction?(.inbox(.ignore(id: entry.id)))
+            self?.onAction?(.inbox(.ignore(entry.shown)))
         }
         dialog.onViewThread = { [weak self] in
             let place: ChannelPlace = book.home(ofThread: entry.threadID).map(ChannelPlace.channel) ?? .activity

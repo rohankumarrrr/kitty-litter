@@ -12,6 +12,8 @@ struct ApprovalQueue {
     var position: Int { answered + 1 }
     var total: Int { answered + pending.count }
 
+    func hasAnswer(to id: String) -> Bool { answeredIDs.contains(id) }
+
     @discardableResult
     mutating func add(_ request: ApprovalRequest) -> Bool {
         guard !answeredIDs.contains(request.id), !pending.contains(where: { $0.id == request.id }) else { return false }
@@ -27,8 +29,13 @@ struct ApprovalQueue {
         pending.removeAll { gone.contains($0.id) }
         answeredIDs.subtract(gone)
         listedIDs = ids
-        for request in listed { add(request) }
+        for request in listed where !add(request) { reword(request) }
         if pending.isEmpty { answered = 0 }
+    }
+
+    private mutating func reword(_ request: ApprovalRequest) {
+        guard let index = pending.firstIndex(where: { $0.id == request.id }) else { return }
+        pending[index] = request
     }
 
     mutating func answer(_ id: String) {

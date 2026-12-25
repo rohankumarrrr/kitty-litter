@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 public struct InboxEntry: Codable, Equatable, Sendable, Identifiable {
@@ -25,7 +24,9 @@ public struct InboxEntry: Codable, Equatable, Sendable, Identifiable {
     public var pullRequest: Int?
     public var saidInBubble: Bool?
     public var answerFailedAt: Date?
-    public var answersRefused: Int?
+    public var askedIn: String?
+    var sharesAskedIn: [String: String]?
+    var answeredAt: Date?
 
     public init(
         id: String,
@@ -43,7 +44,8 @@ public struct InboxEntry: Codable, Equatable, Sendable, Identifiable {
         raisedAt: Date? = nil,
         turnSeenAt: Date? = nil,
         pullRequest: Int? = nil,
-        saidInBubble: Bool? = nil
+        saidInBubble: Bool? = nil,
+        askedIn: String? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -61,6 +63,7 @@ public struct InboxEntry: Codable, Equatable, Sendable, Identifiable {
         self.turnSeenAt = turnSeenAt
         self.pullRequest = pullRequest
         self.saidInBubble = saidInBubble
+        self.askedIn = askedIn
     }
 
     public var needsYou: Bool { kind == .decision && repliedAt == nil }
@@ -68,6 +71,8 @@ public struct InboxEntry: Codable, Equatable, Sendable, Identifiable {
     public var saysSomethingNewerThanItsText: Bool { kind != .decision && (answer != nil || isEarlier == true) }
 
     public var isStanding: Bool { change != nil || ask?.readFromWords == false || choice != nil }
+
+    public var newsAt: Date { [at, raisedAt, answeredAt].compactMap { $0 }.max()! }
 
     func isAsked(by thread: String) -> Bool {
         threadID == thread || change?.alsoAskedIn.contains(thread) == true
@@ -77,14 +82,20 @@ public struct InboxEntry: Codable, Equatable, Sendable, Identifiable {
         if let change, let asked = other.change {
             return !change.file.isEmpty && (change.file, change.replace) == (asked.file, asked.replace)
         }
-        if let choice, let asked = other.choice {
-            return choice.choose == asked.choose
-        }
-        guard let ask, let asked = other.ask else { return false }
-        return !ask.readFromWords && !asked.readFromWords && ask.ask == asked.ask
+        return isStanding && other.isStanding && change == nil && other.change == nil && mark(in: threadID) == other.mark(in: threadID)
     }
 
     var followsItsThread: Bool { kind == .decision && !isStanding }
+
+    public var requests: [(id: String, thread: String)] {
+        ([threadID] + (change?.alsoAskedIn ?? [])).compactMap { thread in request(sharedBy: thread).map { ($0, thread) } }
+    }
+
+    mutating func noteShare(_ thread: String, askedIn run: String?) {
+        var runs = sharesAskedIn ?? [:]
+        runs[thread] = run
+        sharesAskedIn = runs.isEmpty ? nil : runs
+    }
 }
 
 public struct UnsentAnswer: Codable, Hashable, Sendable {
@@ -132,13 +143,15 @@ public struct Inbox: Codable, Equatable, Sendable {
     private var appRelays: [String: AppRelay]?
     private var onServer: [String]?
     private var unsent: [UnsentAnswer]?
+    private var settled: [String: SettledRequest]?
+    private var refused: [String: Int]?
     public private(set) var yourThreadsSince: Date?
     public var record = WaitingRecord()
     private var appWrites: [String: [Date]] = [:]
 
     private enum CodingKeys: String, CodingKey {
         case entries, since, handled, read, readTo, markedUnread, corrections, general, withShades, answeredInGeneral
-        case alsoShownInGeneral, missed, alsoShown, shownOnPhone, reacted, forYou, requests, upward, readingsAreChecked, toServer, pinned, routes, stoppedByYou, storedIdeas, dismissedIdeas, appRelays, onServer, unsent, yourThreadsSince
+        case alsoShownInGeneral, missed, alsoShown, shownOnPhone, reacted, forYou, requests, upward, readingsAreChecked, toServer, pinned, routes, stoppedByYou, storedIdeas, dismissedIdeas, appRelays, onServer, unsent, settled, refused, yourThreadsSince
     }
 
     public static let placesKept = 300
@@ -404,7 +417,7 @@ public struct Inbox: Codable, Equatable, Sendable {
             guard let note = sorted.note else { return false }
             newerWordsCame(from: thread.id)
             if let row = rowYouAskedOn(from: thread.id) {
-                answer(row, with: note, youAsked: true)
+                answer(row, with: note, youAsked: true, at: at)
                 entries[row].repliedAt = nil
                 entries[row].answerFailedAt = nil
                 entries[row].raisedAt = Self.raised(thread, filedAt: at)
@@ -413,7 +426,7 @@ public struct Inbox: Codable, Equatable, Sendable {
             }
             if !sorted.isOpening { entries.removeAll { $0.threadID == thread.id && $0.followsItsThread } }
             if let row = entries.lastIndex(where: { $0.threadID == thread.id && $0.kind != .decision && !$0.isStanding && $0.ask == nil }) {
-                answer(row, with: note, youAsked: false)
+                answer(row, with: note, youAsked: false, at: at)
             } else {
                 add(.note, note)
             }
@@ -465,12 +478,12 @@ public struct Inbox: Codable, Equatable, Sendable {
                 entries[row].kind = .note
                 entries[row].saidInBubble = true
             }
-            answer(row, with: note, youAsked: true)
+            answer(row, with: note, youAsked: true, at: at)
             entries[row].repliedAt = nil
         } else if bumped(note) {
             return true
         } else if let row = entries.lastIndex(where: { $0.threadID == thread.id && $0.kind != .decision && !$0.isStanding && $0.ask == nil }) {
-            answer(row, with: note, youAsked: false)
+            answer(row, with: note, youAsked: false, at: at)
         } else {
             entries.append(InboxEntry(id: id(), kind: .note, text: note, threadID: thread.id, threadTitle: thread.title, at: at, saidInBubble: true))
         }
@@ -500,10 +513,11 @@ public struct Inbox: Codable, Equatable, Sendable {
         }
     }
 
-    private mutating func answer(_ index: Int, with note: String, youAsked: Bool) {
+    private mutating func answer(_ index: Int, with note: String, youAsked: Bool, at date: Date) {
         let before = youAsked ? [] : [entries[index].answer].compactMap { $0 } + (entries[index].earlierAnswers ?? [])
         entries[index].earlierAnswers = before.isEmpty ? nil : before
         entries[index].answer = note
+        entries[index].answeredAt = date
         entries[index].isEarlier = nil
     }
 
@@ -533,6 +547,7 @@ public struct Inbox: Codable, Equatable, Sendable {
         for index in entries.indices.reversed() where entries[index].isAsked(by: entry.threadID) && entries[index].asksForSame(as: entry) {
             leave(index, by: entry.threadID, title: title)
         }
+        guard !isSettled(entry.request, words: entry.wordsMark) else { return }
         guard let change = entry.change else { return entries.append(entry) }
         let same = entries.firstIndex { other in
             guard let asked = other.change, asked.problem == nil, change.problem == nil else { return false }
@@ -541,6 +556,7 @@ public struct Inbox: Codable, Equatable, Sendable {
         guard let same else { return entries.append(entry) }
         if entries[same].threadID != entry.threadID, entries[same].change?.alsoAskedIn.contains(entry.threadID) == false {
             entries[same].change?.alsoAskedIn.append(entry.threadID)
+            entries[same].noteShare(entry.threadID, askedIn: entry.askedIn)
         }
     }
 
@@ -549,7 +565,7 @@ public struct Inbox: Codable, Equatable, Sendable {
         for index in entries.indices.reversed() where entries[index].isAsked(by: thread) {
             let entry = entries[index]
             let named = entry.change.map { !$0.file.isEmpty && ($0.file == asked || $0.file == file) }
-                ?? (entry.isStanding && (entry.ask?.ask == asked || entry.choice?.choose == asked))
+                ?? (entry.isStanding && (entry.ask.map { AnswerID.sameText($0.ask, asked) } == true || entry.choice.map { AnswerID.sameText($0.choose, asked) } == true))
             if named { leave(index, by: thread, title: title) }
         }
         log(since: before, at: date, leaving: .withdrawn)
@@ -568,10 +584,12 @@ public struct Inbox: Codable, Equatable, Sendable {
         let fp = IdeaRequest.fingerprint(of: entry.idea.idea)
         guard !fp.isEmpty else { return false }
         let owner = entry.ownerKey
-        guard !isIdeaSuppressed(entry.idea.idea, by: owner, at: date) else { return false }
+        if settledRequests[entry.request]?.saidNo == true { suppress(.init(entry), at: date) }
+        guard !isSettled(entry.request, words: entry.wordsMark), !isIdeaSuppressed(entry.idea.idea, by: owner, at: date) else { return false }
         var list = ideas
-        if list.contains(where: { $0.ownerKey == owner && IdeaRequest.fingerprint(of: $0.idea.idea) == fp }) {
-            return false
+        if let same = list.firstIndex(where: { $0.ownerKey == owner && IdeaRequest.isSame($0.idea.idea, entry.idea.idea) }) {
+            guard entry.asksAgain(for: list[same]) else { return false }
+            list.remove(at: same)
         }
         list.append(entry)
         let owned = list.enumerated().filter { $0.element.ownerKey == owner }
@@ -589,31 +607,32 @@ public struct Inbox: Codable, Equatable, Sendable {
     }
 
     @discardableResult
-    public mutating func removeIdea(_ id: String, suppressForDays: Bool = false, at date: Date) -> IdeaEntry? {
+    public mutating func removeIdea(_ id: String, suppressForDays: Bool = false, ignoredWords: String? = nil, at date: Date) -> IdeaEntry? {
         var list = ideas
         guard let index = list.firstIndex(where: { $0.id == id }) else { return nil }
         let removed = list.remove(at: index)
         storedIdeas = list.isEmpty ? nil : list
-        if suppressForDays {
-            pruneSuppressedIdeas(at: date)
-            let fp = IdeaRequest.fingerprint(of: removed.idea.idea)
-            if !fp.isEmpty {
-                var suppressed = suppressedIdeas
-                suppressed.removeAll { $0.kittenID == removed.ownerKey && $0.fingerprint == fp }
-                suppressed.append(SuppressedIdea(kittenID: removed.ownerKey, fingerprint: fp, until: date.addingTimeInterval(Self.ideaSuppressionDays)))
-                dismissedIdeas = suppressed
-            }
-        }
+        let idea = SettledRequest.Idea(removed)
+        keepSettled(removed.request, in: removed.threadID, saidNo: suppressForDays, idea: idea, ignoredWords: ignoredWords, at: date)
+        if suppressForDays { suppress(idea, at: date) }
         return removed
+    }
+
+    private mutating func suppress(_ idea: SettledRequest.Idea, at date: Date) {
+        pruneSuppressedIdeas(at: date)
+        guard !idea.fingerprint.isEmpty else { return }
+        var suppressed = suppressedIdeas
+        suppressed.removeAll { $0.kittenID == idea.owner && $0.fingerprint == idea.fingerprint }
+        suppressed.append(SuppressedIdea(kittenID: idea.owner, fingerprint: idea.fingerprint, until: date.addingTimeInterval(Self.ideaSuppressionDays)))
+        dismissedIdeas = suppressed
     }
 
     public mutating func withdrawIdea(_ written: String, by thread: String) {
         var list = ideas
         guard !list.isEmpty else { return }
         let asked = ChangeRequests.clipped(written, to: ChangeRequests.ideaLimit)
-        let fp = IdeaRequest.fingerprint(of: asked)
         list.removeAll { entry in
-            entry.threadID == thread && (entry.idea.idea == asked || (!fp.isEmpty && IdeaRequest.fingerprint(of: entry.idea.idea) == fp))
+            entry.threadID == thread && (entry.idea.idea == asked || IdeaRequest.isSame(entry.idea.idea, written))
         }
         storedIdeas = list.isEmpty ? nil : list
     }
@@ -638,20 +657,24 @@ public struct Inbox: Codable, Equatable, Sendable {
         }
         if let share = change.alsoAskedIn.firstIndex(of: thread) {
             change.alsoAskedIn.remove(at: share)
+            entries[index].noteShare(thread, askedIn: nil)
         } else {
             let next = change.alsoAskedIn.removeFirst()
             entries[index].threadID = next
             entries[index].threadTitle = title(next) ?? entries[index].threadTitle
+            entries[index].askedIn = entries[index].sharesAskedIn?[next]
+            entries[index].noteShare(next, askedIn: nil)
         }
         entries[index].change = change
     }
 
     @discardableResult
-    public mutating func attach(_ ask: AskRequest, to asked: InboxEntry) -> Bool {
+    public mutating func attach(_ ask: AskRequest, to asked: InboxEntry, askedIn run: String?) -> Bool {
         guard let index = entries.firstIndex(where: { $0.id == asked.id }), entries[index].kind == .decision, !entries[index].isStanding,
               entries[index].text == asked.text, entries[index].raisedAt == asked.raisedAt,
               entries[index].ask == nil, entries[index].repliedAt == nil, entries[index].answer == nil else { return false }
         entries[index].ask = ask
+        entries[index].askedIn = run
         return true
     }
 
@@ -932,27 +955,20 @@ public struct Inbox: Codable, Equatable, Sendable {
         unsent = left.isEmpty ? nil : left
     }
 
-    public mutating func answerDidntGo(_ id: String, wasRefused: Bool, at date: Date) {
-        if let index = entries.firstIndex(where: { $0.id == id }) {
-            entries[index].answerFailedAt = date
-            let refused = entries[index].answersRefused ?? 0
-            if wasRefused { entries[index].answersRefused = refused + 1 }
-        } else if wasRefused, let index = ideas.firstIndex(where: { $0.id == id }) {
-            let refused = ideas[index].answersRefused ?? 0
-            storedIdeas?[index].answersRefused = refused + 1
-        }
+    public func triesRefused(of request: String) -> Int { refused?[request] ?? 0 }
+
+    public mutating func refusedTry(_ number: Int, of request: String) {
+        let open = Set(entries.flatMap(\.requests).map(\.id) + ideas.map(\.request) + unsentAnswers.map(\.id))
+        refused = (refused ?? [:]).filter { open.contains($0.key) }.merging([request: number]) { $1 }
     }
 
-    public func answerID(to card: String, saying text: String) -> String {
-        let entry = entries.first { $0.id == card }
-        let refused = entry?.answersRefused ?? ideas.first { $0.id == card }?.answersRefused ?? 0
-        let asked = entry?.raisedAt.map { String(Int(($0.timeIntervalSince1970 * 1000).rounded())) } ?? ""
-        let digest = SHA256.hash(data: Data("\(card)\n\(asked)\n\(refused)\n\(text)".utf8))
-        return "shades-answer:" + digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+    public mutating func answerDidntGo(_ id: String, at date: Date) {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        entries[index].answerFailedAt = date
     }
 
     public func stillAsks(_ entry: InboxEntry) -> Bool {
-        entries.contains { $0.id == entry.id && $0.raisedAt == entry.raisedAt }
+        entries.contains { $0.shown == entry.shown && $0.raisedAt == entry.raisedAt }
     }
 
     public var threadsOnServer: [String] { onServer ?? [] }
@@ -965,15 +981,77 @@ public struct Inbox: Codable, Equatable, Sendable {
         onServer = Array((threadsOnServer + new).suffix(Self.placesKept))
     }
 
-    public mutating func remove(_ id: String, because exit: WaitingVisit.Exit, at date: Date) {
+    public mutating func remove(_ id: String, because exit: WaitingVisit.Exit, ignoredWords: String? = nil, at date: Date) {
         let before = waiting
+        for entry in entries where entry.id == id {
+            for (request, thread) in entry.requests { keepSettled(request, in: thread, ignoredWords: ignoredWords, at: date) }
+        }
         entries.removeAll { $0.id == id }
         log(since: before, at: date, leaving: exit)
     }
 
+    public var settledRequests: [String: SettledRequest] { settled ?? [:] }
+
+    public func isSettled(_ request: String?, words: String? = nil) -> Bool {
+        guard let request, let settled = settledRequests[request] else { return false }
+        guard let ignoredWords = settled.ignoredWords, let words else { return true }
+        return ignoredWords == words
+    }
+
+    @discardableResult
+    public mutating func settle(
+        _ request: String,
+        in threadID: String,
+        saidNo: Bool = false,
+        ignoredWords: String? = nil,
+        at date: Date,
+        title: (String) -> String? = { _ in nil }
+    ) -> Bool {
+        if let known = settledRequests[request] {
+            if known.ignoredWords == nil {
+                guard saidNo, !known.saidNo else { return false }
+                settled?[request]?.saidNo = true
+                if let idea = known.idea { suppress(idea, at: date) }
+                return true
+            }
+            if let ignoredWords, known.ignoredWords == ignoredWords { return false }
+        }
+        let matchesWords: (String?) -> Bool = { words in ignoredWords == nil || words == ignoredWords }
+        for index in entries.indices.reversed() where entries[index].request(sharedBy: threadID) == request && entries[index].isAsked(by: threadID) && matchesWords(entries[index].wordsMark) {
+            if entries[index].requests.count > 1 { leave(index, by: threadID, title: title) } else { remove(entries[index].id, because: .ignored, ignoredWords: ignoredWords, at: date) }
+        }
+        ideas.filter { $0.request == request && matchesWords($0.wordsMark) }.forEach { removeIdea($0.id, suppressForDays: saidNo, ignoredWords: ignoredWords, at: date) }
+        if let known = settledRequests[request] {
+            if ignoredWords == nil {
+                keepSettled(request, in: threadID, saidNo: saidNo || known.saidNo, idea: known.idea, ignoredWords: nil, at: date)
+                if saidNo, let idea = known.idea { suppress(idea, at: date) }
+            } else if known.ignoredWords != ignoredWords {
+                keepSettled(request, in: threadID, saidNo: known.saidNo, idea: known.idea, ignoredWords: ignoredWords, at: date)
+            }
+        } else {
+            keepSettled(request, in: threadID, saidNo: saidNo, ignoredWords: ignoredWords, at: date)
+        }
+        return true
+    }
+
+    private mutating func keepSettled(_ request: String?, in threadID: String, saidNo: Bool = false, idea: SettledRequest.Idea? = nil, ignoredWords: String? = nil, at date: Date) {
+        guard let request else { return }
+        var kept = settledRequests.filter { $0.value.at >= date.addingTimeInterval(-SettledRequest.kept) }
+        kept[request] = SettledRequest(threadID: threadID, at: date, saidNo: saidNo, idea: idea, ignoredWords: ignoredWords)
+        settled = kept
+    }
+
     public mutating func clear(_ kind: InboxEntry.Kind, thereAt pressed: Date = .distantFuture, at date: Date) {
+        clear(at: date) { $0.kind == kind && $0.newsAt <= pressed }
+    }
+
+    public mutating func clear(_ kind: InboxEntry.Kind, showing proofs: Set<String>, at date: Date) {
+        clear(at: date) { $0.kind == kind && proofs.contains($0.shown.proof) }
+    }
+
+    private mutating func clear(at date: Date, where isCleared: (InboxEntry) -> Bool) {
         let before = waiting
-        entries.removeAll { $0.kind == kind && max($0.at, $0.raisedAt ?? $0.at) <= pressed }
+        entries.removeAll(where: isCleared)
         log(since: before, at: date, leaving: .done)
     }
 
@@ -1010,6 +1088,7 @@ public struct Inbox: Codable, Equatable, Sendable {
                 for entry in inbox.entries { inbox.takeBackReading(of: entry.id) }
                 inbox.readingsAreChecked = true
             }
+            for entry in inbox.entries where entry.askedIn == nil { inbox.takeBackReading(of: entry.id) }
             return inbox
         }
 

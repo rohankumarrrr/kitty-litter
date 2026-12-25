@@ -175,17 +175,22 @@ extension AppController {
     }
 
     func inboxAction(_ action: InboxAction) {
+        if let card = action.card {
+            guard isShowing(card) else { return sayWhatChanged(on: card) }
+            stood[card.id] = nil
+            dropPhonePush(alertID: card.id)
+        }
         switch action {
         case .open(let threadID):
             openThread(threadID)
-        case .done(let id):
-            dropPhonePush(alertID: id)
-            inbox.remove(id, because: .done, at: now())
+        case .done(let card):
+            guard !inFlightAnswers.contains(card.id) else { return }
+            inbox.remove(card.id, because: .done, at: now())
             keepInbox()
             inboxChanged()
-        case .ignore(let id):
-            dropPhonePush(alertID: id)
-            inbox.remove(id, because: .ignored, at: now())
+        case .ignore(let card):
+            guard !inFlightAnswers.contains(card.id) else { return }
+            inbox.remove(card.id, because: .ignored, at: now())
             keepInbox()
             inboxChanged()
         case .clear(let kind):
@@ -196,22 +201,28 @@ extension AppController {
             inbox.clear(kind, at: now())
             keepInbox()
             inboxChanged()
-        case .allow(let id):
-            dropPhonePush(alertID: id)
-            allow(id)
-        case .deny(let id):
-            dropPhonePush(alertID: id)
-            deny(id)
-        case .choose(let id, let option):
-            dropPhonePush(alertID: id)
-            answerChoice(id, option: option)
-        case .doIdea(let id):
-            answerIdea(id, .doIt)
-        case .deferIdea(let id):
-            answerIdea(id, .later)
-        case .dismissIdea(let id):
-            answerIdea(id, .no)
+        case .allow(let card):
+            allow(card)
+        case .deny(let card):
+            deny(card)
+        case .choose(let card, let option):
+            answerChoice(card, option: option)
+        case .doIdea(let card):
+            answerIdea(card, .doIt)
+        case .deferIdea(let card):
+            answerIdea(card, .later)
+        case .dismissIdea(let card):
+            answerIdea(card, .no)
         }
+    }
+
+    private func isShowing(_ card: ShownCard) -> Bool {
+        entry(showing: card) != nil || idea(showing: card) != nil
+    }
+
+    private func sayWhatChanged(on card: ShownCard) {
+        guard inbox.entries.contains(where: { $0.id == card.id }) || inbox.ideas.contains(where: { $0.id == card.id }) else { return }
+        say(CatWords.changedSince)
     }
 
     func reply(_ words: String, toThread threadID: String, marking report: String? = nil, echoID: String, behavior: FollowUpBehavior) {

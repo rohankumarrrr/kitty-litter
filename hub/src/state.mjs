@@ -209,6 +209,7 @@ export function sanitizeSnapshot(raw, fallbackSyncedAt = null) {
       ideas: arrayOfObjects(waitingRaw.ideas),
       lockdown: isPlainObject(waitingRaw.lockdown) ? waitingRaw.lockdown : null,
       sendingIdeas: arrayOfStrings(waitingRaw.sendingIdeas),
+      settled: Array.isArray(waitingRaw.settled) ? arrayOfStrings(waitingRaw.settled) : null,
     },
     shadesRoutes: arrayOfObjects(raw.shadesRoutes),
     priorities: {
@@ -248,10 +249,23 @@ function defaultAuth() {
   };
 }
 
-function defaultReconcile() {
+const REFUSALS_KEPT = 200;
+
+function sanitizeReconcile(raw) {
+  const actionsIn = (list) => arrayOfObjects(list).filter((action) => typeof action.id === 'string' && typeof action.kind === 'string');
+  const { takenSince, refused } = raw;
+  const tries = isPlainObject(refused) ? Object.entries(refused).filter(([, number]) => Number.isInteger(number)) : [];
   return {
-    actions: [],
+    actions: actionsIn(raw.actions),
+    takenSince: actionsIn(takenSince),
+    ...(tries.length ? { refused: Object.fromEntries(tries) } : {}),
   };
+}
+
+const nameOf = ({ id, shown }) => JSON.stringify([id, shown]);
+
+function madeAt(row) {
+  return typeof row.newsAt === 'number' ? row.newsAt : row.at;
 }
 
 export class HubState {
@@ -270,23 +284,18 @@ export class HubState {
     this.assets = new Map();
     this.auth = this.#readJson(this.authPath, defaultAuth());
     this.snapshot = sanitizeSnapshot(this.#readJson(this.snapshotPath, defaultSnapshot()));
-    this.reconcile = this.#readJson(this.reconcilePath, defaultReconcile());
-    if (!Array.isArray(this.reconcile.actions)) this.reconcile = defaultReconcile();
+    this.reconcile = sanitizeReconcile(this.#readJson(this.reconcilePath, {}));
+    this.onRecorded = () => {};
     this.uploadedFiles = new Map();
     this.localRoutes = [];
     this.localReadThreads = new Set();
     this.localUnreadFrom = new Map();
-    this.localDismissedReports = new Set();
-    this.localClearedKinds = new Set();
-    this.localDismissedIdeas = new Set();
     this.localDismissedStoppedChildren = new Set();
     this.localUserStopped = new Map();
     this.localCarriedOnRuns = new Set();
     this.localStartedTopics = new Map();
     this.localStartingThreads = new Map();
-    this.localIgnoredApprovals = new Set();
     this.localLockdownThread = null;
-    this.localAnsweredCards = new Set();
 
     this.#loadAssetsFromDisk();
   }
@@ -422,11 +431,15 @@ export class HubState {
     const merged = sanitizeSnapshot(payload, this.now());
     this.snapshot = merged;
     writePrivateFileAtomic(this.snapshotPath, JSON.stringify(merged), 0o600);
+    if (this.reconcile.takenSince.length === 0) return;
+    this.reconcile = { ...this.reconcile, takenSince: [] };
+    writePrivateFileAtomic(this.reconcilePath, JSON.stringify(this.reconcile), 0o600);
   }
 
   recordReconcileAction(action) {
     const entry = {
       id: crypto.randomUUID(),
+      key: crypto.randomUUID(),
       at: this.now(),
       ...action,
     };
@@ -435,18 +448,54 @@ export class HubState {
       this.reconcile.actions = this.reconcile.actions.slice(-500);
     }
     writePrivateFileAtomic(this.reconcilePath, JSON.stringify(this.reconcile), 0o600);
+    this.onRecorded(entry);
     return entry;
   }
 
   ackReconcileActions(ids) {
     if (!Array.isArray(ids) || ids.length === 0) return;
     const acked = new Set(ids);
-    this.reconcile.actions = this.reconcile.actions.filter((a) => !acked.has(a.id));
+    const isAcked = (action) => acked.has(action.key) || acked.has(action.id);
+    const takenByMac = this.reconcile.actions
+      .filter(isAcked)
+      .map(({ id, at, kind, rows, request, value, pressed, shown, words }) => ({ id, at, kind, rows, request, value, pressed, shown, words }));
+    this.reconcile = {
+      ...this.reconcile,
+      actions: this.reconcile.actions.filter((action) => !isAcked(action)),
+      takenSince: [...this.reconcile.takenSince, ...takenByMac],
+    };
+    writePrivateFileAtomic(this.reconcilePath, JSON.stringify(this.reconcile), 0o600);
+  }
+
+  refusedTries(request) {
+    const last = this.reconcile.refused?.[request];
+    return Number.isInteger(last) ? last : 0;
+  }
+
+  noteRefusedTry(request, number) {
+    const others = Object.entries(this.reconcile.refused || {}).filter(([id]) => id !== request);
+    this.reconcile.refused = Object.fromEntries([...others, [request, number]].slice(-REFUSALS_KEPT));
     writePrivateFileAtomic(this.reconcilePath, JSON.stringify(this.reconcile), 0o600);
   }
 
   pendingReconcileActions() {
     return [...this.reconcile.actions];
+  }
+
+  handled() {
+    const actions = [...this.reconcile.takenSince, ...this.reconcile.actions];
+    const onRow = Map.groupBy(actions, (action) => action.id);
+    const cleared = new Set(actions.flatMap((action) => arrayOfObjects(action.rows).map(nameOf)));
+    const isAbout = (action, row) => (action.shown && row.shown ? action.shown === row.shown : !(madeAt(row) > action.at));
+    const settledOnYourMac = new Set(this.snapshot.waiting?.settled || []);
+    const onRequests = actions.filter((action) => action.request);
+    return {
+      presses: new Map(actions.map((action) => [action.pressed, action.value])),
+      requests: new Set([...settledOnYourMac, ...onRequests.filter((action) => !action.words).map((action) => action.request)]),
+      ignored: new Set(onRequests.filter((action) => action.words).map((action) => `${action.request} ${action.words}`)),
+      hidesApproval: (row) => settledOnYourMac.has(row.id) || Boolean(onRow.get(row.id)?.some((action) => action.value !== 'ignore' || isAbout(action, row))),
+      hides: (row) => Boolean(onRow.get(row.id)?.some((action) => isAbout(action, row))) || cleared.has(nameOf(row)),
+    };
   }
 
   verifyBridgeBearer(authHeader) {
@@ -512,16 +561,11 @@ export class HubState {
     this.localRoutes = [];
     this.localReadThreads.clear();
     this.localUnreadFrom.clear();
-    this.localDismissedReports.clear();
-    this.localClearedKinds.clear();
-    this.localDismissedIdeas.clear();
     this.localDismissedStoppedChildren.clear();
     this.localUserStopped.clear();
     this.localCarriedOnRuns.clear();
     this.localStartedTopics.clear();
     this.localStartingThreads.clear();
-    this.localIgnoredApprovals.clear();
     this.localLockdownThread = null;
-    this.localAnsweredCards.clear();
   }
 }

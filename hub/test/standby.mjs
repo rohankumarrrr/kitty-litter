@@ -4,7 +4,7 @@ import http from 'node:http';
 import { decryptPayload, generateVapidKeyPair, toBase64Url } from '../src/push.mjs';
 import { createHubServer } from '../src/server.mjs';
 import { sha256Hex } from '../src/state.mjs';
-import { connectFakeMacBridge, createFakeT3Server, makeSignedToken, makeTempDir } from './helpers.mjs';
+import { asT3SendsIt, connectFakeMacBridge, createFakeT3Server, makeSignedToken, makeTempDir } from './helpers.mjs';
 
 const PHONE = 'phone-standby-token';
 const BRIDGE = 'bridge-standby-token';
@@ -55,14 +55,14 @@ export class StandInThread {
   }
 
   save() {
-    const { id, title, projectId, latestRunId, pendingRuntimeRequest } = this.shell;
-    this.t3.projections.set(id, {
-      thread: { title, projectId, createdBy: 'user', latestRunId },
+    const { id, title, projectId, pendingRuntimeRequest } = this.shell;
+    this.t3.projections.set(id, asT3SendsIt({
+      thread: { id, title, projectId, createdBy: 'user' },
       runs: this.runs.map((run) => ({ ...run })),
-      turnItems: [...this.items],
+      turnItems: this.items,
       runtimeRequests: pendingRuntimeRequest ? [{ id: pendingRuntimeRequest.id, status: 'pending' }] : [],
       plans: [],
-    });
+    }));
   }
 
   tell(changes) {
@@ -106,7 +106,9 @@ export class StandInThread {
   }
 
   needs(requestId, kind = 'command') {
+    const item = `${this.shell.id}:turn-item:runtime-request:${requestId}`;
     if (requestId) this.asks(kind === 'user_input' ? 'user_input_request' : 'approval_request', { requestId });
+    if (requestId && !this.t3.turnItems.has(item)) this.t3.turnItems.set(item, { id: 'item', prompt: 'make tidy' });
     this.tell({ pendingRuntimeRequest: requestId && { id: requestId, kind, createdAt: this.tick(), blocking: true } });
   }
 
@@ -141,6 +143,7 @@ export async function startStandby(hubOptions = {}) {
   const phoneAuth = toBase64Url(crypto.randomBytes(16));
   const pushes = [];
   const open = new Set();
+  const drawn = new Map();
   let hub = null;
   let port = null;
 
@@ -180,11 +183,11 @@ export async function startStandby(hubOptions = {}) {
     }],
     threads: {},
     listed: {},
-    waiting: { approvals: [], questions: [], reports: [], ideas: [] },
     ...changes,
+    waiting: { approvals: [], questions: [], reports: [], ideas: [], settled: [], ...changes.waiting },
   });
 
-  return {
+  const night = {
     t3,
     pushes,
     stateDir,
@@ -213,10 +216,10 @@ export async function startStandby(hubOptions = {}) {
       mac.ws.close();
     },
 
-    look(key, page = key) {
+    look(key, page = key, { sendsProof = true } = {}) {
       const views = [];
       const request = http.request({
-        hostname: '127.0.0.1', port, path: `/events?key=${encodeURIComponent(key)}&page=${encodeURIComponent(page)}`, headers: { Authorization: `Bearer ${PHONE}` },
+        hostname: '127.0.0.1', port, path: `/events?key=${encodeURIComponent(key)}&page=${encodeURIComponent(page)}${sendsProof ? '&proof=1' : ''}`, headers: { Authorization: `Bearer ${PHONE}` },
       }, (response) => {
         let text = '';
         response.setEncoding('utf8');
@@ -230,6 +233,7 @@ export async function startStandby(hubOptions = {}) {
             const before = views[views.length - 1]?.rows || [];
             view.rows = view.rows.map((row) => (row.kind === 'same' ? before.find((old) => old.id === row.id) : row));
             views.push(view);
+            for (const row of view.rows) if (row.shown) drawn.set(row.id, row.shown);
           }
         });
       });
@@ -250,14 +254,19 @@ export async function startStandby(hubOptions = {}) {
       return place;
     },
 
-    async act(ask) {
+    shownOn: (id) => drawn.get(id),
+
+    async press(ask) {
       const response = await fetch(`http://127.0.0.1:${port}/act`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${PHONE}`, 'Content-Type': 'application/json', 'X-Shades': '1' },
-        body: JSON.stringify(ask),
+        body: JSON.stringify({ shown: drawn.get(ask.id), ...ask }),
       });
-      return response.status;
+      const said = await response.json().catch(() => null);
+      return { status: response.status, stood: said?.stood };
     },
+
+    act: async (ask) => (await night.press(ask)).status,
 
     async stop() {
       for (const place of [...open]) place.close();
@@ -266,4 +275,5 @@ export async function startStandby(hubOptions = {}) {
       fs.rmSync(stateDir, { recursive: true, force: true });
     },
   };
+  return night;
 }

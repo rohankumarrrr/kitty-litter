@@ -211,15 +211,93 @@ final class PhoneTests: XCTestCase {
         let command = ApprovalRequest(id: "ap", threadID: "a", threadTitle: "Work", kind: .command, summary: "Run: ls", createdAt: noon)
         let permission = ApprovalRequest(id: "perm", threadID: "a", threadTitle: "Work", kind: .permission, summary: "Full access", createdAt: noon)
         let book = book(waiting: Waiting(approvals: [command, permission]))
-        XCTAssertEqual(ask("approval", id: "ap", value: "accept").action(in: book) { "x" }?.action, .approval(command, .accept))
-        XCTAssertEqual(ask("approval", id: "ap", value: "acceptForSession").action(in: book) { "x" }?.action, .approval(command, .acceptForSession))
-        XCTAssertEqual(ask("approval", id: "perm", value: "decline").action(in: book) { "x" }?.action, .approval(permission, .decline))
-        XCTAssertNil(ask("approval", id: "perm", value: "acceptForSession").action(in: book) { "x" }, "the window doesn't offer it for this kind")
-        XCTAssertEqual(ask("approval", id: "perm", value: "ignore").action(in: book) { "x" }?.action, .ignore(permission))
-        XCTAssertNil(ask("approval", id: "made-up", value: "accept").action(in: book) { "x" })
-        XCTAssertNil(ask("approval", id: "made-up", value: "ignore").action(in: book) { "x" })
-        XCTAssertNil(ask("approval", id: "ap", value: "always").action(in: book) { "x" })
-        XCTAssertNil(ask("approval", id: "ap").action(in: book) { "x" })
+        XCTAssertEqual(ask("approval", id: "ap", value: "accept").asShown(in: book).action(in: book) { "x" }?.action, .approval(command, .accept))
+        XCTAssertEqual(ask("approval", id: "ap", value: "acceptForSession").asShown(in: book).action(in: book) { "x" }?.action, .approval(command, .acceptForSession))
+        XCTAssertEqual(ask("approval", id: "perm", value: "decline").asShown(in: book).action(in: book) { "x" }?.action, .approval(permission, .decline))
+        XCTAssertNil(ask("approval", id: "perm", value: "acceptForSession").asShown(in: book).action(in: book) { "x" }, "the window doesn't offer it for this kind")
+        XCTAssertEqual(ask("approval", id: "perm", value: "ignore").asShown(in: book).action(in: book) { "x" }?.action, .ignore(permission))
+        XCTAssertNil(ask("approval", id: "made-up", value: "accept").asShown(in: book).action(in: book) { "x" })
+        XCTAssertNil(ask("approval", id: "made-up", value: "ignore").asShown(in: book).action(in: book) { "x" })
+        XCTAssertNil(ask("approval", id: "ap", value: "always").asShown(in: book).action(in: book) { "x" })
+        XCTAssertNil(ask("approval", id: "ap").asShown(in: book).action(in: book) { "x" })
+    }
+
+    private func cards(changed: Bool) -> Waiting {
+        let command = ApprovalRequest(id: "approval", threadID: "a", threadTitle: "Work", kind: .command, summary: changed ? "Run: make all" : "Run: make", createdAt: noon)
+        let form = AnswerForm(parts: [AnswerForm.Part(key: "font", text: "Which font?", options: changed ? ["Serif", "Sans"] : ["Sans", "Serif"], values: ["1", "2"], takesOwnWords: false)])
+        let question = AgentQuestion(id: "question", threadID: "a", threadTitle: "Work", text: "Which font?", form: form)
+        let options = [ChoiceRequest.Option(label: "Today", does: "Ships it now."), ChoiceRequest.Option(label: "Tomorrow", does: changed ? "Waits a week." : "Waits a day.")]
+        let reports = [
+            InboxEntry(id: "report", kind: .decision, text: changed ? "Ship both?" : "Ship it?", threadID: "a", threadTitle: "Work", at: noon),
+            InboxEntry(id: "ask", kind: .decision, text: "Asks", threadID: "a", threadTitle: "Work", at: noon, ask: AskRequest(ask: "Send it.", why: changed ? "It's late." : "It's ready.", readFromWords: false)),
+            InboxEntry(id: "read", kind: .decision, text: changed ? "Send all of them?" : "Send it?", threadID: "a", threadTitle: "Work", at: noon, ask: AskRequest(ask: "Send it.", readFromWords: true)),
+            InboxEntry(id: "choose", kind: .decision, text: "Pick", threadID: "a", threadTitle: "Work", at: noon, choice: ChoiceRequest(choose: "When?", options: options, why: "It's ready.")),
+            InboxEntry(id: "change", kind: .decision, text: "Change", threadID: "a", threadTitle: "Work", at: noon, change: ChangeRequest(file: "~/k/.claude/settings.json", replace: "a", with: changed ? "c" : "b", why: "To build.")),
+        ]
+        let idea = IdeaEntry(id: "idea", idea: IdeaRequest(idea: "Sort by date", why: "Faster", size: changed ? "large" : "small"), threadID: "a", threadTitle: "Work", at: noon)
+        return Waiting(approvals: [command], questions: [question], reports: reports, ideas: [idea])
+    }
+
+    func testAPressOnThePhoneCountsOnlyForTheWordsOnItsCard() throws {
+        let (before, after) = (book(waiting: cards(changed: false)), book(waiting: cards(changed: true)))
+        let presses = [
+            ask("approval", id: "approval", value: "accept"), ask("approval", id: "approval", value: "decline"), ask("approval", id: "approval", value: "ignore"),
+            ask("answer", id: "question", answers: [["1"]]), ask("done", id: "report"),
+            ask("ask", id: "ask", value: "accept"), ask("ask", id: "ask", value: "decline"), ask("ask", id: "ask", value: "ignore"),
+            ask("ask", id: "read", value: "accept"), ask("ask", id: "read", value: "decline"),
+            ask("choose", id: "choose", value: "1"), ask("choose", id: "choose", value: "ignore"),
+            ask("ask", id: "change", value: "accept"), ask("ask", id: "change", value: "decline"), ask("ask", id: "change", value: "ignore"),
+            ask("idea", id: "idea", value: "do"), ask("idea", id: "idea", value: "later"), ask("idea", id: "idea", value: "no"),
+        ]
+        for press in presses {
+            let what = "\(press.act) \(press.id ?? "") \(press.value ?? "")"
+            let pressed = press.asShown(in: before)
+            XCTAssertNotNil(pressed.action(in: before) { "x" }, what)
+            XCTAssertNil(pressed.action(in: after) { "x" }, "\(what), once its words are others")
+            XCTAssertNil(press.action(in: before) { "x" }, "\(what), from a page that doesn't say what it showed")
+        }
+        let rows = { (book: ChannelBook) in PhoneView(PhonePlace("activity", in: book), in: book, now: self.noon).rows }
+        for id in ["approval", "question", "report", "ask", "read", "choose", "change", "idea"] {
+            let (old, new) = (try XCTUnwrap(rows(before).first { $0.id == id }, id), try XCTUnwrap(rows(after).first { $0.id == id }, id))
+            XCTAssertEqual(old.shown, before.card(id).proof, id)
+            XCTAssertNotEqual(old.shown, new.shown, id)
+        }
+    }
+
+    func testAPageThatDoesntSayWhatItShowedGetsItsCardsWithoutButtonsAndOneLineInTheirPlace() throws {
+        let book = book(waiting: cards(changed: false))
+        let link = PhoneLink(keys: MemoryPhoneKeys(), grace: 20, hold: { book }, release: {}, act: { _ in }, sendPush: { _ in nil }, now: { self.noon })
+        link.refreshEvery = 0
+        func shown(at key: String, sendsProof: Bool) throws -> [String: [String: Any]] {
+            var sent: [String] = []
+            let stream = link.openBridgeStream(key: key, page: nil, sendsProof: sendsProof)
+            defer { stream.close() }
+            stream.attach(sink: { sent.append($0) }, onEnd: {})
+            let view = try JSONSerialization.jsonObject(with: Data(XCTUnwrap(sent.first).utf8)) as? [String: Any]
+            let rows = (view?["rows"] as? [[String: Any]] ?? []).filter { $0["id"] is String }
+            return Dictionary(rows.map { ($0["id"] as! String, $0) }, uniquingKeysWith: { first, _ in first })
+        }
+        func presses(_ row: [String: Any]) -> [String] {
+            let kind = row["kind"] as? String
+            let choices = (row["choices"] as? [[String: Any]] ?? []).compactMap { $0["value"] as? String }.filter { $0 != "reply" }
+            let own = kind == "idea" ? ["do", "later", "no"] : kind == "choose" ? ["ignore"] : row["done"] as? Bool == true ? ["done"] : []
+            return choices + own + (row["parts"] as? [Any] ?? []).map { _ in "answer" }
+        }
+        let thread = PhonePlace.key(.thread("a", in: .activity))
+        for (key, ids) in [("activity", ["approval", "question", "report", "ask", "read", "choose", "change", "idea"]), (thread, ["approval", "question", "ask", "choose", "change"])] {
+            let (now, before) = (try shown(at: key, sendsProof: true), try shown(at: key, sendsProof: false))
+            for id in ids {
+                let (row, old) = (try XCTUnwrap(now[id], id), try XCTUnwrap(before[id], id))
+                XCTAssertFalse(presses(row).isEmpty, "\(id) at \(key)")
+                XCTAssertNotEqual(row["footer"] as? String, "Close this page and open it again to answer.", id)
+                XCTAssertEqual(presses(old), [], "\(id) at \(key)")
+                XCTAssertEqual(old["footer"] as? String, "Close this page and open it again to answer.", "\(id) at \(key)")
+                XCTAssertEqual(old["title"] as? String, row["title"] as? String, id)
+                XCTAssertEqual(old["text"] as? String, row["text"] as? String, id)
+                XCTAssertEqual(old["thread"] as? String, row["thread"] as? String, "\(id) still opens its thread")
+            }
+            XCTAssertEqual(before["read"]?["choices"] as? [[String: String]], now["read"].map { _ in [["label": "Reply", "value": "reply"]] }, "you can still write to it")
+        }
     }
 
     func testAnAnswerHasToFitEveryPartOfTheQuestion() throws {
@@ -230,14 +308,14 @@ final class PhoneTests: XCTestCase {
         let question = AgentQuestion(id: "q", threadID: "a", threadTitle: "Work", text: "Which month?", form: form)
         let unreadable = AgentQuestion(id: "u", threadID: "a", threadTitle: "Work", text: "Hmm?", form: nil)
         let book = book(waiting: Waiting(questions: [question, unreadable]))
-        XCTAssertEqual(ask("answer", id: "q", answers: [["7"], ["It's warmer"]]).action(in: book) { "x" }?.action, .answer(question, [["7"], ["It's warmer"]]))
-        XCTAssertNil(ask("answer", id: "q", answers: [["August"], ["It's warmer"]]).action(in: book) { "x" }, "only its own choices where it doesn't take words")
-        XCTAssertNil(ask("answer", id: "q", answers: [["6", "7"], ["It's warmer"]]).action(in: book) { "x" }, "one choice where it takes one")
-        XCTAssertNil(ask("answer", id: "q", answers: [["7"], [" "]]).action(in: book) { "x" })
-        XCTAssertNil(ask("answer", id: "q", answers: [["7"], ["Hot", "Dry"]]).action(in: book) { "x" }, "your own words are one answer")
-        XCTAssertNil(ask("answer", id: "q", answers: [["7"]]).action(in: book) { "x" }, "T3 takes every part at once")
-        XCTAssertNil(ask("answer", id: "u", answers: [["Yes"]]).action(in: book) { "x" }, "one Shades can't read is answered in T3")
-        XCTAssertNil(ask("answer", id: "gone", answers: [["7"], ["x"]]).action(in: book) { "x" })
+        XCTAssertEqual(ask("answer", id: "q", answers: [["7"], ["It's warmer"]]).asShown(in: book).action(in: book) { "x" }?.action, .answer(question, [["7"], ["It's warmer"]]))
+        XCTAssertNil(ask("answer", id: "q", answers: [["August"], ["It's warmer"]]).asShown(in: book).action(in: book) { "x" }, "only its own choices where it doesn't take words")
+        XCTAssertNil(ask("answer", id: "q", answers: [["6", "7"], ["It's warmer"]]).asShown(in: book).action(in: book) { "x" }, "one choice where it takes one")
+        XCTAssertNil(ask("answer", id: "q", answers: [["7"], [" "]]).asShown(in: book).action(in: book) { "x" })
+        XCTAssertNil(ask("answer", id: "q", answers: [["7"], ["Hot", "Dry"]]).asShown(in: book).action(in: book) { "x" }, "your own words are one answer")
+        XCTAssertNil(ask("answer", id: "q", answers: [["7"]]).asShown(in: book).action(in: book) { "x" }, "T3 takes every part at once")
+        XCTAssertNil(ask("answer", id: "u", answers: [["Yes"]]).asShown(in: book).action(in: book) { "x" }, "one Shades can't read is answered in T3")
+        XCTAssertNil(ask("answer", id: "gone", answers: [["7"], ["x"]]).asShown(in: book).action(in: book) { "x" })
     }
 
     func testAQuestionThatTakesSeveralChoicesTakesThemFromThePhone() throws {
@@ -246,11 +324,11 @@ final class PhoneTests: XCTestCase {
         ])
         let question = AgentQuestion(id: "q", threadID: "a", threadTitle: "Work", text: "Which days?", form: form)
         let book = book(waiting: Waiting(questions: [question]))
-        XCTAssertEqual(ask("answer", id: "q", answers: [["1", "3"]]).action(in: book) { "x" }?.action, .answer(question, [["1", "3"]]))
-        XCTAssertEqual(ask("answer", id: "q", answers: [["2"]]).action(in: book) { "x" }?.action, .answer(question, [["2"]]))
-        XCTAssertNil(ask("answer", id: "q", answers: [[]]).action(in: book) { "x" }, "at least one")
-        XCTAssertNil(ask("answer", id: "q", answers: [["1", "1"]]).action(in: book) { "x" })
-        XCTAssertNil(ask("answer", id: "q", answers: [["1", "Fri"]]).action(in: book) { "x" }, "only its own choices")
+        XCTAssertEqual(ask("answer", id: "q", answers: [["1", "3"]]).asShown(in: book).action(in: book) { "x" }?.action, .answer(question, [["1", "3"]]))
+        XCTAssertEqual(ask("answer", id: "q", answers: [["2"]]).asShown(in: book).action(in: book) { "x" }?.action, .answer(question, [["2"]]))
+        XCTAssertNil(ask("answer", id: "q", answers: [[]]).asShown(in: book).action(in: book) { "x" }, "at least one")
+        XCTAssertNil(ask("answer", id: "q", answers: [["1", "1"]]).asShown(in: book).action(in: book) { "x" })
+        XCTAssertNil(ask("answer", id: "q", answers: [["1", "Fri"]]).asShown(in: book).action(in: book) { "x" }, "only its own choices")
     }
 
     func testAChangeAKittenAskedForShowsItsDiffAndTakesAllowOrDenyOnAPhone() throws {
@@ -315,18 +393,18 @@ final class PhoneTests: XCTestCase {
         }
 
         for act in ["done", "approval", "allow", "deny"] {
-            XCTAssertNil(ask(act, id: "c", value: "accept").action(in: book) { "x" }, act)
+            XCTAssertNil(ask(act, id: "c", value: "accept").asShown(in: book).action(in: book) { "x" }, act)
         }
-        XCTAssertEqual(ask("ask", id: "c", value: "accept").action(in: book) { "x" }?.action, .inbox(.allow(id: "c")))
-        XCTAssertEqual(ask("ask", id: "c", value: "decline").action(in: book) { "x" }?.action, .inbox(.deny(id: "c")))
-        XCTAssertEqual(ask("ask", id: "c", value: "ignore").action(in: book) { "x" }?.action, .inbox(.ignore(id: "c")))
-        XCTAssertNil(ask("ask", id: "c", value: "acceptForSession").action(in: book) { "x" })
-        XCTAssertNil(ask("ask", id: "stale", value: "accept").action(in: book) { "x" }, "problematic change refuses accept")
-        XCTAssertEqual(ask("ask", id: "stale", value: "decline").action(in: book) { "x" }?.action, .inbox(.deny(id: "stale")))
-        XCTAssertEqual(ask("ask", id: "stale", value: "ignore").action(in: book) { "x" }?.action, .inbox(.ignore(id: "stale")))
+        XCTAssertEqual(ask("ask", id: "c", value: "accept").asShown(in: book).action(in: book) { "x" }?.action, .inbox(.allow(book.card("c"))))
+        XCTAssertEqual(ask("ask", id: "c", value: "decline").asShown(in: book).action(in: book) { "x" }?.action, .inbox(.deny(book.card("c"))))
+        XCTAssertEqual(ask("ask", id: "c", value: "ignore").asShown(in: book).action(in: book) { "x" }?.action, .inbox(.ignore(book.card("c"))))
+        XCTAssertNil(ask("ask", id: "c", value: "acceptForSession").asShown(in: book).action(in: book) { "x" })
+        XCTAssertNil(ask("ask", id: "stale", value: "accept").asShown(in: book).action(in: book) { "x" }, "problematic change refuses accept")
+        XCTAssertEqual(ask("ask", id: "stale", value: "decline").asShown(in: book).action(in: book) { "x" }?.action, .inbox(.deny(book.card("stale"))))
+        XCTAssertEqual(ask("ask", id: "stale", value: "ignore").asShown(in: book).action(in: book) { "x" }?.action, .inbox(.ignore(book.card("stale"))))
         for hiddenID in ["mac-only", "shared-mac-only"] {
             for value in ["accept", "decline", "ignore"] {
-                XCTAssertNil(ask("ask", id: hiddenID, value: value).action(in: book) { "x" }, "staysOnMac change \(hiddenID) refuses \(value)")
+                XCTAssertNil(ask("ask", id: hiddenID, value: value).asShown(in: book).action(in: book) { "x" }, "staysOnMac change \(hiddenID) refuses \(value)")
             }
         }
         XCTAssertNil(ask("send", key: PhonePlace.reply(to: change), text: "yes").action(in: book) { "x" }, "nor a reply that would stand in for it")
@@ -380,25 +458,25 @@ final class PhoneTests: XCTestCase {
         let serverCard = try XCTUnwrap(rows.first { $0.id == "c-server" })
         XCTAssertEqual(serverCard.choices?.map(\.label), ["Deny", "Ignore"])
 
-        XCTAssertEqual(ask("ask", id: "a1", value: "accept").action(in: book) { "x" }?.action, .inbox(.allow(id: "a1")))
-        XCTAssertEqual(ask("ask", id: "a2", value: "decline").action(in: book) { "x" }?.action, .inbox(.deny(id: "a2")))
-        XCTAssertNil(ask("ask", id: "a1", value: "acceptForSession").action(in: book) { "x" })
-        XCTAssertEqual(ask("ask", id: "a2", value: "ignore").action(in: book) { "x" }?.action, .inbox(.ignore(id: "a2")))
-        XCTAssertNil(ask("ask", id: "d", value: "ignore").action(in: book) { "x" }, "a plain decision takes Done")
-        XCTAssertEqual(ask("ask", id: "c", value: "accept").action(in: book) { "x" }?.action, .inbox(.allow(id: "c")))
-        XCTAssertEqual(ask("ask", id: "c", value: "decline").action(in: book) { "x" }?.action, .inbox(.deny(id: "c")))
-        XCTAssertNil(ask("ask", id: "c-server", value: "accept").action(in: book) { "x" }, "server-origin change refuses Allow")
-        XCTAssertEqual(ask("ask", id: "c-server", value: "decline").action(in: book) { "x" }?.action, .inbox(.deny(id: "c-server")))
-        XCTAssertNil(ask("ask", id: "d", value: "accept").action(in: book) { "x" }, "a decision with nothing to say yes to")
-        XCTAssertNil(ask("done", id: "a2").action(in: book) { "x" }, "Deny is how you say no to one")
+        XCTAssertEqual(ask("ask", id: "a1", value: "accept").asShown(in: book).action(in: book) { "x" }?.action, .inbox(.allow(book.card("a1"))))
+        XCTAssertEqual(ask("ask", id: "a2", value: "decline").asShown(in: book).action(in: book) { "x" }?.action, .inbox(.deny(book.card("a2"))))
+        XCTAssertNil(ask("ask", id: "a1", value: "acceptForSession").asShown(in: book).action(in: book) { "x" })
+        XCTAssertEqual(ask("ask", id: "a2", value: "ignore").asShown(in: book).action(in: book) { "x" }?.action, .inbox(.ignore(book.card("a2"))))
+        XCTAssertNil(ask("ask", id: "d", value: "ignore").asShown(in: book).action(in: book) { "x" }, "a plain decision takes Done")
+        XCTAssertEqual(ask("ask", id: "c", value: "accept").asShown(in: book).action(in: book) { "x" }?.action, .inbox(.allow(book.card("c"))))
+        XCTAssertEqual(ask("ask", id: "c", value: "decline").asShown(in: book).action(in: book) { "x" }?.action, .inbox(.deny(book.card("c"))))
+        XCTAssertNil(ask("ask", id: "c-server", value: "accept").asShown(in: book).action(in: book) { "x" }, "server-origin change refuses Allow")
+        XCTAssertEqual(ask("ask", id: "c-server", value: "decline").asShown(in: book).action(in: book) { "x" }?.action, .inbox(.deny(book.card("c-server"))))
+        XCTAssertNil(ask("ask", id: "d", value: "accept").asShown(in: book).action(in: book) { "x" }, "a decision with nothing to say yes to")
+        XCTAssertNil(ask("done", id: "a2").asShown(in: book).action(in: book) { "x" }, "Deny is how you say no to one")
     }
 
     func testTheInboxOnlyTakesWhatItsButtonsDo() {
         let decision = InboxEntry(id: "d", kind: .decision, text: "Ship it?", threadID: "a", threadTitle: "Work", at: noon)
         let shipped = InboxEntry(id: "s", kind: .shipped, text: "Live.", threadID: "a", threadTitle: "Work", at: noon)
         let book = book(waiting: Waiting(reports: [decision, shipped]))
-        XCTAssertEqual(ask("done", id: "d").action(in: book) { "x" }?.action, .inbox(.done(id: "d")))
-        XCTAssertNil(ask("done", id: "s").action(in: book) { "x" }, "only a decision has Done")
+        XCTAssertEqual(ask("done", id: "d").asShown(in: book).action(in: book) { "x" }?.action, .inbox(.done(book.card("d"))))
+        XCTAssertNil(ask("done", id: "s").asShown(in: book).action(in: book) { "x" }, "only a decision has Done")
         XCTAssertEqual(ask("clear", kind: "shipped").action(in: book) { "x" }?.action, .inbox(.clear(.shipped)))
         XCTAssertNil(ask("clear", kind: "decision").action(in: book) { "x" }, "decisions aren't cleared in bulk")
         XCTAssertEqual(ask("seen", key: PhonePlace.key(.channel(.of(steve)))).action(in: book) { "x" }?.action, .seen(.channel(.of(steve))))
@@ -1099,6 +1177,43 @@ extension PhoneTests {
 
         link.fontFamily = "Avenir Next"
         XCTAssertEqual(try css(from: link), defaultCSS)
+    }
+
+    func testPhoneLinkPrunesStalePressesWhenBookStopsSending() throws {
+        let entry = InboxEntry(id: "ask-1", kind: .decision, text: "Merge it?", threadID: "a", threadTitle: "Work", at: noon, ask: AskRequest(ask: "Merge it", readFromWords: false), askedIn: "run-1")
+        let idle = book(waiting: Waiting(reports: [entry]))
+        let sending = book(waiting: Waiting(reports: [entry], sendingAnswers: [entry.id]))
+        let keys = MemoryPhoneKeys()
+        var actions: [MessagesAction] = []
+        let link = PhoneLink(keys: keys, grace: 20, hold: { idle }, release: {}, act: { actions.append($0) }, sendPush: { _ in nil }, now: { self.noon })
+        let code = link.door.openPairing(now: noon).code
+        let token = try XCTUnwrap(link.door.pair(code, now: noon))
+        let stream = link.openBridgeStream(key: "activity", page: nil, sendsProof: true)
+        defer { stream.close() }
+        func status(for payload: [String: Any]) throws -> Int {
+            let body = try JSONSerialization.data(withJSONObject: payload)
+            let req = PhoneServer.Request(
+                method: "POST",
+                path: "/act",
+                query: [:],
+                headers: ["authorization": "Bearer \(token)", "x-shades": "1", "content-type": "application/json"],
+                body: body
+            )
+            guard case .full(let code, _, _) = link.respond(to: req) else {
+                XCTFail("expected full response")
+                return 0
+            }
+            return code
+        }
+        let allow: [String: Any] = ["act": "ask", "id": entry.id, "value": "accept", "shown": entry.shown.proof]
+        XCTAssertEqual(try status(for: allow), 200)
+        XCTAssertEqual(actions.count, 1)
+        link.publish(sending)
+        XCTAssertEqual(try status(for: allow), 200)
+        link.publish(idle)
+        link.publish(sending)
+        XCTAssertEqual(try status(for: allow), 409)
+        XCTAssertEqual(actions.count, 1)
     }
 
     private func css(from link: PhoneLink) throws -> String {

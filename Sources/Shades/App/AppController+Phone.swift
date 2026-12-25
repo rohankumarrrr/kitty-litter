@@ -162,7 +162,7 @@ extension AppController {
             allowsLoopbackHTTP: phoneHubAllowsLoopbackHTTP,
             readToken: { [weak self] in self?.phoneHubTokens.load() },
             respondHTTP: { _ in .status(503) },
-            openSSE: { _, _ in PhoneStream() },
+            openSSE: { _, _, _ in PhoneStream() },
             buildAssets: { [] },
             buildAuth: { PhoneHubClient.AuthPayload(pairedHashes: [], vapidPrivateKey: "", vapidPublicKey: "", pushSubscriptions: []) },
             buildSnapshot: { nil },
@@ -190,8 +190,8 @@ extension AppController {
             respondHTTP: { [weak link] request in
                 link?.respond(to: request) ?? .status(503)
             },
-            openSSE: { [weak link] key, page in
-                link?.openBridgeStream(key: key, page: page) ?? PhoneStream()
+            openSSE: { [weak link] key, page, sendsProof in
+                link?.openBridgeStream(key: key, page: page, sendsProof: sendsProof) ?? PhoneStream()
             },
             buildAssets: { [weak self, weak link] in
                 guard let self, let link else { return [] }
@@ -376,38 +376,75 @@ extension AppController {
                 }
             case "clearInbox":
                 if let rawKind = action["inboxKind"] as? String, let inboxKind = InboxEntry.Kind(rawValue: rawKind) {
-                    inbox.clear(inboxKind, thereAt: actionAt, at: now())
+                    if let rows = action["rows"] as? [[String: Any]] {
+                        inbox.clear(inboxKind, showing: Set(rows.compactMap { $0["shown"] as? String }), at: now())
+                    } else {
+                        inbox.clear(inboxKind, thereAt: actionAt, at: now())
+                    }
                     changedInbox = true
                 }
             case "doneReport":
-                if inbox.entries.contains(where: { $0.id == id }) {
-                    inbox.remove(id, because: .done, at: now())
-                    changedInbox = true
-                }
+                if removeRow(id, asOf: action, at: actionAt, because: .done) { changedInbox = true }
             case "repliedReport":
                 if inbox.entries.contains(where: { $0.id == id }) {
-                    inbox.remove(id, because: .replied, at: now())
-                    changedInbox = true
+                    if removeRow(id, asOf: action, at: actionAt, because: .replied) { changedInbox = true }
                 } else if let threadID = action["threadId"] as? String {
                     for entry in inbox.entries where entry.threadID == threadID && entry.needsYou {
-                        inbox.remove(entry.id, because: .replied, at: now())
-                        changedInbox = true
+                        if removeRow(entry.id, asOf: action, at: actionAt, because: .replied) { changedInbox = true }
                     }
                 }
             case "dismissChange", "ignoreAsk", "ignoreChoose":
-                if inbox.entries.contains(where: { $0.id == id }) {
-                    inbox.remove(id, because: .ignored, at: now())
-                    changedInbox = true
+                let isIgnore = (action["value"] as? String ?? "ignore") == "ignore"
+                if isIgnore {
+                    let words = action["words"] as? String
+                    if let existing = inbox.entries.first(where: { $0.id == id }) {
+                        if Self.isAbout(existing.shown, raisedAt: existing.newsAt, action, at: actionAt) {
+                            inbox.remove(id, because: .ignored, ignoredWords: words ?? (action["shown"] != nil ? existing.wordsMark : nil), at: now())
+                            changedInbox = true
+                        }
+                        if action["request"] as? String != existing.request, action["shown"] == nil || words != nil {
+                            if settle(action, ignoredWords: words) { changedInbox = true }
+                        }
+                    } else if action["shown"] == nil || words != nil {
+                        if settle(action, ignoredWords: words) { changedInbox = true }
+                    }
+                } else {
+                    let exit = Self.reconcileExit(kind: kind, value: action["value"] as? String)
+                    if removeRow(id, asOf: action, at: actionAt, because: exit) { changedInbox = true }
+                    if settle(action) { changedInbox = true }
                 }
             case "ignoreApproval":
+                let isIgnore = (action["value"] as? String ?? "ignore") == "ignore"
+                if isIgnore, action["shown"] as? String != nil {
+                    guard let asked = approvals.pending.first(where: { $0.id == id }),
+                          Self.isAbout(asked.shown, raisedAt: asked.createdAt, action, at: actionAt)
+                    else { break }
+                }
                 let hadApprovals = !approvals.isEmpty
                 dropPhonePush(alertID: id)
                 approvals.ignore(id)
                 approvalsChanged(hadApprovals: hadApprovals)
             case "ideaAction":
                 let value = action["value"] as? String
-                if inbox.removeIdea(id, suppressForDays: value == "no", at: now()) != nil {
-                    changedInbox = true
+                if value == "ignore" {
+                    let words = action["words"] as? String
+                    if let idea = inbox.ideas.first(where: { $0.id == id }) {
+                        if Self.isAbout(idea.shown, raisedAt: idea.at, action, at: actionAt) {
+                            inbox.removeIdea(id, suppressForDays: false, ignoredWords: words ?? (action["shown"] != nil ? idea.wordsMark : nil), at: now())
+                            changedInbox = true
+                        }
+                        if action["request"] as? String != idea.request, action["shown"] == nil || words != nil {
+                            if settle(action, ignoredWords: words) { changedInbox = true }
+                        }
+                    } else if action["shown"] == nil || words != nil {
+                        if settle(action, ignoredWords: words) { changedInbox = true }
+                    }
+                } else {
+                    if let idea = inbox.ideas.first(where: { $0.id == id }), Self.isAbout(idea.shown, raisedAt: idea.at, action, at: actionAt) {
+                        inbox.removeIdea(id, suppressForDays: value == "no", at: now())
+                        changedInbox = true
+                    }
+                    if settle(action, saidNo: value == "no") { changedInbox = true }
                 }
             case "shadesRoute":
                 if let routeDict = action["route"] as? [String: Any], let route = decodeReconcileRoute(routeDict) {
@@ -430,7 +467,7 @@ extension AppController {
             default:
                 break
             }
-            applied.append(id)
+            applied.append(action["key"] as? String ?? id)
         }
 
         if changedInbox {
@@ -441,6 +478,30 @@ extension AppController {
             phoneHub?.syncAuthNow()
         }
         return applied
+    }
+
+    private func settle(_ action: [String: Any], saidNo: Bool = false, ignoredWords: String? = nil) -> Bool {
+        guard let request = action["request"] as? String, let threadID = action["threadId"] as? String else { return false }
+        return inbox.settle(request, in: threadID, saidNo: saidNo, ignoredWords: ignoredWords, at: now(), title: title(ofThread:))
+    }
+
+    private static func reconcileExit(kind: String, value: String?) -> WaitingVisit.Exit {
+        if kind == "ignoreChoose" { return .chosen }
+        switch value {
+        case "accept": return .allowed
+        case "decline": return .denied
+        default: return .ignored
+        }
+    }
+
+    private func removeRow(_ id: String, asOf action: [String: Any], at pressed: Date, because exit: WaitingVisit.Exit) -> Bool {
+        guard let entry = inbox.entries.first(where: { $0.id == id }), Self.isAbout(entry.shown, raisedAt: entry.newsAt, action, at: pressed) else { return false }
+        inbox.remove(id, because: exit, at: now())
+        return true
+    }
+
+    private static func isAbout(_ card: ShownCard, raisedAt: Date, _ action: [String: Any], at pressed: Date) -> Bool {
+        (action["shown"] as? String).map { $0 == card.proof } ?? (raisedAt <= pressed)
     }
 
     private func recordPendingPhoneHubRead(threadID: String, readAt: Date) {

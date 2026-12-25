@@ -9,7 +9,7 @@ enum PageStream {
           heard = began = Date.now();
           const holding = pass;
           try {
-            const response = await fetch('/events?key=' + encodeURIComponent(key) + '&page=' + page, { headers: headers(), cache: 'no-store', signal: mine.signal });
+            const response = await fetch('/events?key=' + encodeURIComponent(key) + '&page=' + page + '&proof=1', { headers: headers(), cache: 'no-store', signal: mine.signal });
             if (mine.signal.aborted || stream !== mine) return;
             if (response.status === 401) return refused(holding);
             if (!response.ok || !response.body) throw new Error(String(response.status));

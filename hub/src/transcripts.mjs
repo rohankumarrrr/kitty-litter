@@ -19,7 +19,7 @@ function newest(times) {
 function lastSaidIn(projection) {
   const items = Array.isArray(projection.turnItems) ? projection.turnItems : [];
   return newest(items
-    .filter(isSaid)
+    .filter((item) => !item.parentItemId && isSaid(item))
     .map((item) => parseTimestamp(item.type === 'user_message' ? item.startedAt || item.updatedAt : item.updatedAt || item.startedAt)));
 }
 

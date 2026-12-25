@@ -188,6 +188,7 @@ export function createHubServer(options = {}) {
       t3,
       localKittens,
       nowMs: now(),
+      sendsProof: watcher.sendsProof,
     });
     const viewJson = JSON.stringify(view);
     if (watcher.lastStandbyJson === viewJson) return;
@@ -208,6 +209,7 @@ export function createHubServer(options = {}) {
     const sseId = bridge.openSse({
       key: watcher.key,
       page: watcher.page,
+      sendsProof: watcher.sendsProof,
       onEvent: (data) => {
         if (!watcher.closed) watcher.stream.sendViewJson(data);
       },
@@ -472,6 +474,7 @@ export function createHubServer(options = {}) {
           stream: new PhoneStream(res, { gzip: useGzip }),
           key,
           page,
+          sendsProof: query.proof === '1',
           tokenHash,
           bridgeSseId: null,
           lastShownView: null,

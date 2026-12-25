@@ -505,6 +505,7 @@ enum PhoneHubSnapshot {
                 "summary": sanitize(req.summary),
                 "createdAt": millis(req.createdAt),
                 "machine": machine(for: threadID),
+                "shown": req.shown.proof,
             ]
             if let owner = waiting.owners[req.id] { dict["kittenID"] = owner }
             return dict
@@ -519,6 +520,7 @@ enum PhoneHubSnapshot {
                 "threadTitle": sanitize(question.threadTitle),
                 "text": sanitize(question.text),
                 "machine": machine(for: threadID),
+                "shown": question.shown.proof,
             ]
             if let owner = waiting.owners[question.id] { dict["kittenID"] = owner }
             if let form = question.form {
@@ -548,10 +550,13 @@ enum PhoneHubSnapshot {
                 "kind": entry.kind.rawValue,
                 "text": sanitize(CatWords.reportText(entry)),
                 "at": millis(entry.at),
+                "newsAt": millis(entry.newsAt),
                 "machine": machine(for: entry.threadID),
+                "shown": entry.shown.proof,
             ]
             if let owner = waiting.owners[entry.id] { dict["kittenID"] = owner }
             if let answer = CatWords.reportAnswer(entry) { dict["answer"] = sanitize(answer) }
+            if let request = entry.request { dict["request"] = request }
             if let ask = entry.ask {
                 var askDict: [String: Any] = [
                     "ask": sanitize(ask.ask),
@@ -593,11 +598,13 @@ enum PhoneHubSnapshot {
             if let review = entry.idea.review { ideaDict["review"] = sanitize(review) }
             var dict: [String: Any] = [
                 "id": entry.id,
+                "request": entry.request,
                 "threadID": entry.threadID,
                 "threadTitle": sanitize(entry.threadTitle),
                 "idea": ideaDict,
                 "at": millis(entry.at),
                 "machine": machine(for: entry.threadID),
+                "shown": entry.shown.proof,
             ]
             if let kittenID = entry.kittenID { dict["kittenID"] = kittenID }
             return dict
@@ -609,6 +616,7 @@ enum PhoneHubSnapshot {
             "reports": reports,
             "ideas": ideas,
             "sendingIdeas": Array(waiting.sendingIdeas).sorted(),
+            "settled": waiting.settled.filter { threadAllowed($0.value) && machine(for: $0.value) == Machine.server.rawValue }.keys.sorted(),
         ]
         if let lockdown {
             var lockDict: [String: Any] = ["kitten": lockdown.kitten]

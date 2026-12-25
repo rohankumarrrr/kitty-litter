@@ -125,7 +125,7 @@ final class ChangeRequestFlowTests: XCTestCase {
         XCTAssertTrue(sorter.prompt.text.contains(Prompts.changeCardLine))
         XCTAssertFalse(sorter.prompt.text.contains(ChangeRequests.fence), "the sorter only hears there's a card")
 
-        controller.inboxAction(.allow(id: entry.id))
+        controller.inboxAction(.allow(controller.card(entry.id)))
         await settle()
         XCTAssertEqual(contents, original.replacingOccurrences(of: "\"Bash(swift test)\",\n", with: "\"Bash(swift test)\"\n"))
         XCTAssertFalse(controller.inbox.entries.contains { $0.id == entry.id })
@@ -143,7 +143,7 @@ final class ChangeRequestFlowTests: XCTestCase {
         queued.followUpBehavior = .queue
         controller.apply(queued)
         let entry = try await finishClawde(reply(asking: commaFix))
-        controller.inboxAction(.deny(id: entry.id))
+        controller.inboxAction(.deny(controller.card(entry.id)))
         await settle()
         XCTAssertEqual(contents, original)
         XCTAssertFalse(controller.inbox.entries.contains { $0.id == entry.id })
@@ -160,22 +160,22 @@ final class ChangeRequestFlowTests: XCTestCase {
             try Data(original.utf8).write(to: URL(fileURLWithPath: settingsFile))
             let entry = try await finishClawde(reply(asking: commaFix), threadID: isAllowed ? "yes" : "no")
             let heard = { [unowned self] in backend.sent.filter { $0.mode == .forward && $0.threadID == entry.threadID } }
-            let triedBefore = backend.commandIDs.count
+            let triedBefore = backend.answersTried.count
             backend.forwardError = URLError(.cannotConnectToHost)
-            controller.inboxAction(isAllowed ? .allow(id: entry.id) : .deny(id: entry.id))
+            controller.inboxAction(isAllowed ? .allow(controller.card(entry.id)) : .deny(controller.card(entry.id)))
             await settle()
             XCTAssertEqual(contents == original, !isAllowed)
             XCTAssertEqual(stage.bubble, .line(CatWords.willTellItLater, threadID: nil))
             XCTAssertEqual(savedInbox?.unsentAnswers.map(\.threadID), [entry.threadID], "a restart keeps it")
 
-            await until { self.backend.commandIDs.count >= triedBefore + 3 }
+            await until { self.backend.answersTried.count >= triedBefore + 3 }
             XCTAssertEqual(controller.inbox.unsentAnswers.count, 1, "T3 is still away, so it keeps trying with nothing else happening")
             backend.forwardError = nil
             await until { self.controller.unsentTask == nil }
             XCTAssertEqual(heard().count, 1)
             XCTAssertEqual(heard().first?.prompt.text.contains(isAllowed ? "pressed Allow" : "pressed Deny"), true)
             XCTAssertEqual(savedInbox?.unsentAnswers, [])
-            XCTAssertEqual(Set(backend.commandIDs.dropFirst(triedBefore)).count, 1, "each try is the same command, which T3 takes once")
+            XCTAssertEqual(Set(backend.answersTried.dropFirst(triedBefore)).count, 1, "each try is the same answer, which T3 takes once")
         }
     }
 
@@ -183,7 +183,7 @@ final class ChangeRequestFlowTests: XCTestCase {
         controller.unsentAnswersWait = 0.01
         let entry = try await finishClawde(reply(asking: commaFix))
         backend.losesAnswersToWhatWasSent = true
-        controller.inboxAction(.deny(id: entry.id))
+        controller.inboxAction(.deny(controller.card(entry.id)))
         await settle()
         XCTAssertEqual(controller.inbox.unsentAnswers.count, 1, "The Kitty Litter can't tell that T3 has it")
         backend.losesAnswersToWhatWasSent = false
@@ -195,8 +195,8 @@ final class ChangeRequestFlowTests: XCTestCase {
         let entry = try await finishClawde(reply(asking: commaFix))
         let (going, letGo) = AsyncStream<Void>.makeStream()
         backend.heldBeforeStarted = Task { for await _ in going {} }
-        controller.inboxAction(.deny(id: entry.id))
-        await until { !self.backend.commandIDs.isEmpty }
+        controller.inboxAction(.deny(controller.card(entry.id)))
+        await until { !self.backend.answersTried.isEmpty }
         XCTAssertEqual(savedInbox?.unsentAnswers.map(\.threadID), ["w"])
         letGo.finish()
         await settle()
@@ -207,7 +207,7 @@ final class ChangeRequestFlowTests: XCTestCase {
         let entry = try await finishClawde(reply(asking: commaFix), on: .server)
         controller.unsentAnswersWait = 3600
         backend.forwardError = URLError(.cannotConnectToHost)
-        controller.inboxAction(.deny(id: entry.id))
+        controller.inboxAction(.deny(controller.card(entry.id)))
         await settle()
         let kept = try XCTUnwrap(savedInbox)
         XCTAssertEqual(kept.unsentAnswers.map(\.isOnServer), [true])
@@ -231,11 +231,11 @@ final class ChangeRequestFlowTests: XCTestCase {
         let restarted = try restart(from: try XCTUnwrap(savedInbox), mac: mac, server: server)
         XCTAssertTrue(restarted.latestThreads.isEmpty)
         server.forwardError = T3Error.notRunning
-        restarted.inboxAction(.deny(id: entry.id))
+        restarted.inboxAction(.deny(restarted.card(entry.id)))
         await restarted.forwardTask?.value
         XCTAssertEqual(restarted.inbox.unsentAnswers.map(\.isOnServer), [true])
-        XCTAssertEqual(server.commandIDs.count, 1)
-        XCTAssertEqual(mac.commandIDs, [], "this Mac's T3 would only turn it down, and it would be lost")
+        XCTAssertEqual(server.answersTried.count, 1)
+        XCTAssertEqual(mac.answersTried, [], "this Mac's T3 would only turn it down, and it would be lost")
         restarted.unsentTask?.cancel()
     }
 
@@ -243,10 +243,10 @@ final class ChangeRequestFlowTests: XCTestCase {
         controller.unsentAnswersWait = 0.01
         let entry = try await finishClawde(reply(asking: commaFix))
         backend.forwardError = URLError(.cannotConnectToHost)
-        controller.inboxAction(.deny(id: entry.id))
+        controller.inboxAction(.deny(controller.card(entry.id)))
         await settle()
         let retries = try XCTUnwrap(controller.unsentTask)
-        await until { self.backend.commandIDs.count >= 3 }
+        await until { self.backend.answersTried.count >= 3 }
         retries.cancel()
         await retries.value
         XCTAssertEqual(controller.inbox.unsentAnswers.count, 1)
@@ -256,7 +256,7 @@ final class ChangeRequestFlowTests: XCTestCase {
         controller.unsentAnswersWait = 0.01
         let entry = try await finishClawde(reply(asking: commaFix))
         backend.forwardError = URLError(.cannotConnectToHost)
-        controller.inboxAction(.deny(id: entry.id))
+        controller.inboxAction(.deny(controller.card(entry.id)))
         await settle()
         backend.forwardError = T3Error.rejected("The thread is gone.")
         await until { self.controller.unsentTask == nil }
@@ -290,7 +290,7 @@ final class ChangeRequestFlowTests: XCTestCase {
     func testAnAnswerT3RefusesIsntTriedAgain() async throws {
         let entry = try await finishClawde(reply(asking: commaFix))
         backend.forwardError = T3Error.rejected("The thread is gone.")
-        controller.inboxAction(.deny(id: entry.id))
+        controller.inboxAction(.deny(controller.card(entry.id)))
         await settle()
         XCTAssertEqual(controller.inbox.unsentAnswers, [])
         XCTAssertNil(controller.unsentTask)
@@ -300,7 +300,7 @@ final class ChangeRequestFlowTests: XCTestCase {
         let entry = try await finishClawde(reply(asking: commaFix))
         let meanwhile = original.replacingOccurrences(of: "allow", with: "deny")
         try Data(meanwhile.utf8).write(to: URL(fileURLWithPath: settingsFile))
-        controller.inboxAction(.allow(id: entry.id))
+        controller.inboxAction(.allow(controller.card(entry.id)))
         await settle()
         XCTAssertEqual(contents, meanwhile)
         XCTAssertTrue(backend.sent.last?.prompt.text.contains("couldn't make it") == true)
@@ -313,11 +313,11 @@ final class ChangeRequestFlowTests: XCTestCase {
         XCTAssertEqual(change.problem, "This file is on your server, and I only change files on this Mac.")
         XCTAssertNil(change.review, "nothing on this Mac to look into")
         XCTAssertFalse(backend.sent.contains { $0.prompt.title?.hasPrefix(AppController.reviewTitle) == true })
-        controller.inboxAction(.allow(id: entry.id))
+        controller.inboxAction(.allow(controller.card(entry.id)))
         await settle()
         XCTAssertEqual(contents, original, "the file of the same name on this Mac is left alone")
         XCTAssertTrue(controller.inbox.entries.contains { $0.id == entry.id }, "Allow does nothing")
-        controller.inboxAction(.deny(id: entry.id))
+        controller.inboxAction(.deny(controller.card(entry.id)))
         await settle()
         XCTAssertTrue(backend.sent.last?.prompt.text.contains("This file is on your server") == true, "the kitten hears why")
         XCTAssertEqual(contents, original)
@@ -329,10 +329,10 @@ final class ChangeRequestFlowTests: XCTestCase {
         XCTAssertNotNil(change.problem)
         XCTAssertNil(change.review, "nothing to look into")
         XCTAssertFalse(backend.sent.contains { $0.prompt.title?.hasPrefix(AppController.reviewTitle) == true })
-        controller.inboxAction(.allow(id: entry.id))
+        controller.inboxAction(.allow(controller.card(entry.id)))
         await settle()
         XCTAssertTrue(controller.inbox.entries.contains { $0.id == entry.id }, "Allow does nothing")
-        controller.inboxAction(.deny(id: entry.id))
+        controller.inboxAction(.deny(controller.card(entry.id)))
         await settle()
         XCTAssertTrue(backend.sent.last?.prompt.text.contains("isn't one of the settings files") == true)
     }
@@ -368,7 +368,7 @@ final class ChangeRequestFlowTests: XCTestCase {
         let cards = controller.inbox.entries.filter { $0.change != nil }
         XCTAssertEqual(cards.map(\.change?.with), asks.map(\.1))
         XCTAssertEqual(Set(cards.map(\.id)).count, 2, "each card is its own")
-        controller.inboxAction(.allow(id: cards[1].id))
+        controller.inboxAction(.allow(controller.card(cards[1].id)))
         await settle()
         XCTAssertEqual(try String(contentsOfFile: steveFile, encoding: .utf8), "{\"a\": {}, \(asks[1].1)}")
         XCTAssertEqual(controller.inbox.entries.filter { $0.change != nil }.map(\.id), [cards[0].id])
@@ -378,12 +378,12 @@ final class ChangeRequestFlowTests: XCTestCase {
     func testIgnoreTakesTheCardAwayTellsNoOneAndAllowCantComeAfter() async throws {
         let entry = try await finishClawde(reply(asking: commaFix))
         let sent = backend.sent.count
-        controller.inboxAction(.done(id: entry.id))
+        controller.inboxAction(.done(controller.card(entry.id)))
         await settle()
         XCTAssertFalse(controller.inbox.entries.contains { $0.id == entry.id })
         XCTAssertFalse(savedInbox?.entries.contains { $0.id == entry.id } ?? true, "saved without it")
         XCTAssertTrue(withdrawn.contains(entry.id), "its notification goes too")
-        controller.inboxAction(.allow(id: entry.id))
+        controller.inboxAction(.allow(controller.card(entry.id)))
         await settle()
         XCTAssertEqual(contents, original)
         XCTAssertEqual(backend.sent.count, sent, "the kitten hears nothing")
@@ -420,7 +420,7 @@ final class ChangeRequestFlowTests: XCTestCase {
         let sorter = try XCTUnwrap(backend.sent.last { $0.prompt.text.hasPrefix("Below is the final report") })
         XCTAssertTrue(sorter.prompt.text.contains(Prompts.withdrawnLine))
         XCTAssertFalse(sorter.prompt.text.contains(Prompts.changeCardLine))
-        controller.inboxAction(.allow(id: entry.id))
+        controller.inboxAction(.allow(controller.card(entry.id)))
         await settle()
         XCTAssertEqual(contents, original)
         XCTAssertEqual(backend.sentApartFromLooks.filter { $0.mode == .forward }.count, sent, "the kitten hears nothing back")
@@ -437,12 +437,12 @@ final class ChangeRequestFlowTests: XCTestCase {
         XCTAssertTrue(stale.text.contains("It can't be done as asked. The file changed after it asked."), "the phone and bubble say so too")
         XCTAssertEqual(savedInbox?.entries.first { $0.id == entry.id }?.change?.problem, stale.change?.problem)
 
-        controller.inboxAction(.allow(id: entry.id))
+        controller.inboxAction(.allow(controller.card(entry.id)))
         await settle()
         XCTAssertEqual(contents, meanwhile)
         XCTAssertTrue(controller.inbox.entries.contains { $0.id == entry.id }, "Allow does nothing")
         XCTAssertFalse(backend.sent.contains { $0.prompt.text.contains("pressed Allow") })
-        controller.inboxAction(.deny(id: entry.id))
+        controller.inboxAction(.deny(controller.card(entry.id)))
         await settle()
         XCTAssertTrue(backend.sent.last?.prompt.text.contains("pressed Deny") == true)
         XCTAssertTrue(backend.sent.last?.prompt.text.contains("The file changed after it asked.") == true)
@@ -456,7 +456,7 @@ final class ChangeRequestFlowTests: XCTestCase {
         controller.threadsChanged([thread("w", of: clawde)])
         XCTAssertFalse(controller.inbox.entries.contains { $0.id == entry.id })
         XCTAssertTrue(withdrawn.contains(entry.id))
-        controller.inboxAction(.allow(id: entry.id))
+        controller.inboxAction(.allow(controller.card(entry.id)))
         await settle()
         XCTAssertEqual(contents, made)
         XCTAssertEqual(backend.sent.count, sent)
@@ -464,7 +464,7 @@ final class ChangeRequestFlowTests: XCTestCase {
 
     func testEveryThreadThatAskedForTheSameChangeHearsWhatYouDecided() async throws {
         let card = try await sharedCard()
-        controller.inboxAction(.deny(id: card.id))
+        controller.inboxAction(.deny(controller.card(card.id)))
         await settle()
         XCTAssertEqual(backend.sent.filter { $0.mode == .forward }.map(\.threadID), ["s", "w"])
         XCTAssertTrue(backend.sent.filter { $0.mode == .forward }.allSatisfy { Prompts.ownWords(in: $0.prompt.text) == nil })
@@ -473,8 +473,8 @@ final class ChangeRequestFlowTests: XCTestCase {
     func testYouHearBothThatOneThreadRefusedYourAnswerAndThatTheOtherWillGetItLater() async throws {
         controller.unsentAnswersWait = 3600
         let card = try await sharedCard()
-        backend.sendOnceErrors = ["s": T3Error.rejected("The thread is gone."), "w": T3Error.notRunning]
-        controller.inboxAction(.deny(id: card.id))
+        backend.answerErrors = ["s": T3Error.rejected("The thread is gone."), "w": T3Error.notRunning]
+        controller.inboxAction(.deny(controller.card(card.id)))
         await settle()
         guard case let .line(said, _) = stage.bubble else { return XCTFail("nothing was said") }
         XCTAssertTrue(said.contains(CatWords.problem(T3Error.rejected("The thread is gone."), while: .agents)), said)
@@ -592,7 +592,7 @@ final class ChangeRequestFlowTests: XCTestCase {
         XCTAssertEqual(change.widens, ["Sets `takesAttachedFiles` to `true`."])
         XCTAssertFalse(controller.takesFiles(.thread(id: "w", title: "Clawde: Fix the install")))
 
-        controller.inboxAction(.allow(id: entry.id))
+        controller.inboxAction(.allow(controller.card(entry.id)))
         await settle()
 
         let afterKitten = try XCTUnwrap(Kittens.load(from: kittensDir).first { $0.folder == clawde.folder })
@@ -626,11 +626,11 @@ final class ChangeRequestFlowTests: XCTestCase {
         let change = try XCTUnwrap(entry.change)
         XCTAssertEqual(change.problem, CatWords.changeIsOnTheServer)
         XCTAssertNil(change.review)
-        controller.inboxAction(.allow(id: entry.id))
+        controller.inboxAction(.allow(controller.card(entry.id)))
         await settle()
         XCTAssertEqual(try String(contentsOf: profileURL, encoding: .utf8), initialProfile)
         XCTAssertTrue(controller.inbox.entries.contains { $0.id == entry.id })
-        controller.inboxAction(.deny(id: entry.id))
+        controller.inboxAction(.deny(controller.card(entry.id)))
         await settle()
         XCTAssertEqual(try String(contentsOf: profileURL, encoding: .utf8), initialProfile)
         XCTAssertTrue(backend.sent.last?.prompt.text.contains("This file is on your server") == true)
@@ -696,7 +696,7 @@ final class ChangeRequestFlowTests: XCTestCase {
         XCTAssertEqual(actions, [], "Return never confirms inline change card")
 
         try Press.click(changeCard.submitButton)
-        XCTAssertEqual(actions, [.inbox(.allow(id: "chg-ui"))])
+        XCTAssertEqual(actions, [.inbox(.allow(book.card("chg-ui")))])
         XCTAssertTrue(changeCard.isFolded)
 
         let brokenCard = try XCTUnwrap(cards.first { $0.decisionID == "chg-bad" })
@@ -721,7 +721,7 @@ final class ChangeRequestFlowTests: XCTestCase {
         XCTAssertEqual(actions, [], "Return never confirms inline ask card")
 
         try Press.click(askCard.submitButton)
-        XCTAssertEqual(actions, [.inbox(.deny(id: "ask-ui"))])
+        XCTAssertEqual(actions, [.inbox(.deny(book.card("ask-ui")))])
         XCTAssertTrue(askCard.isFolded)
     }
 
@@ -745,8 +745,8 @@ final class ChangeRequestFlowTests: XCTestCase {
             "why": "Let explicitly attached files reach Clawde.",
         ]))
         let book = try XCTUnwrap(stage.channelsUpdated.last)
-        let allowAction = try XCTUnwrap(PhoneAsk(act: "ask", id: entry.id, value: "accept").action(in: book, newTopic: { "x" }))
-        XCTAssertEqual(allowAction.action, .inbox(.allow(id: entry.id)))
+        let allowAction = try XCTUnwrap(PhoneAsk(act: "ask", id: entry.id, value: "accept").asShown(in: book).action(in: book, newTopic: { "x" }))
+        XCTAssertEqual(allowAction.action, .inbox(.allow(book.card(entry.id))))
 
         controller.messagesAction(allowAction.action)
         await settle()
@@ -765,8 +765,8 @@ final class ChangeRequestFlowTests: XCTestCase {
         try Data(modifiedOnDisk.utf8).write(to: profileURL)
         controller.retireStaleChanges()
         let staleBook = try XCTUnwrap(stage.channelsUpdated.last)
-        XCTAssertNil(PhoneAsk(act: "ask", id: second.id, value: "accept").action(in: staleBook, newTopic: { "x" }), "stale change refuses phone Allow")
-        let denyStale = try XCTUnwrap(PhoneAsk(act: "ask", id: second.id, value: "decline").action(in: staleBook, newTopic: { "x" }))
+        XCTAssertNil(PhoneAsk(act: "ask", id: second.id, value: "accept").asShown(in: staleBook).action(in: staleBook, newTopic: { "x" }), "stale change refuses phone Allow")
+        let denyStale = try XCTUnwrap(PhoneAsk(act: "ask", id: second.id, value: "decline").asShown(in: staleBook).action(in: staleBook, newTopic: { "x" }))
         controller.messagesAction(denyStale.action)
         await settle()
         XCTAssertEqual(try String(contentsOf: profileURL, encoding: .utf8), modifiedOnDisk)
@@ -833,7 +833,7 @@ final class ChangeRequestFlowTests: XCTestCase {
         XCTAssertTrue(card.needsYou)
 
         backend.forwardError = nil
-        controller.inboxAction(.deny(id: card.id))
+        controller.inboxAction(.deny(controller.card(card.id)))
         await settle()
         let told = try XCTUnwrap(backend.sent.last)
         XCTAssertTrue(told.prompt.text.contains("They pressed Deny on your `choose` block, so nothing changed. The Kitty Litter couldn't read it."))
@@ -866,7 +866,7 @@ final class ChangeRequestFlowTests: XCTestCase {
             catsWork: ["w2"]
         )
         for value in ["accept", "decline", "ignore"] {
-            XCTAssertNil(PhoneAsk(act: "ask", id: shared.id, value: value).action(in: book, newTopic: { "x" }), "alsoAskedIn staysOnMac thread blocks \(value)")
+            XCTAssertNil(PhoneAsk(act: "ask", id: shared.id, value: value).asShown(in: book).action(in: book, newTopic: { "x" }), "alsoAskedIn staysOnMac thread blocks \(value)")
         }
         XCTAssertEqual(try String(contentsOfFile: settingsFile, encoding: .utf8), original)
         XCTAssertFalse(backend.sent.contains { $0.threadID == "w2" && $0.mode == .forward })

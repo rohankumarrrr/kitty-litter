@@ -23,7 +23,7 @@ final class PhoneScript {
 
     enum Reply {
         case status(Int)
-        case json(Any)
+        case json(Any, status: Int = 200)
         case stream(String?)
         case unreachable
     }
@@ -134,9 +134,9 @@ final class PhoneScript {
         switch reply {
         case .status(let status):
             call("__answer", request.id, status, "")
-        case .json(let value):
+        case .json(let value, let status):
             let body = (try? JSONSerialization.data(withJSONObject: value)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
-            call("__answer", request.id, 200, body)
+            call("__answer", request.id, status, body)
         case .stream(let first):
             streams.append(request)
             call("__stream", request.id)

@@ -615,6 +615,13 @@ final class T3WireTests: XCTestCase {
         XCTAssertEqual(T3Wire.approvalSummary(kind: .command, item: try item("codex"), related: command), "Run: rm -rf build\nCodex says: Let me tidy up?")
         let file = try turnItem(#"{"id":"n","type":"file_change","status":"running","fileName":"notes.txt"}"#)
         XCTAssertEqual(T3Wire.approvalSummary(kind: .fileRead, item: try item("codex"), related: file), "Read: notes.txt\nCodex says: Let me tidy up?")
+
+        let emptyReason = try turnItem(#"{"id":"i","type":"approval_request","status":"running","prompt":"","title":"Let me tidy up?","reason":"","nativeItemRef":{"driver":"codex","nativeId":"n"}}"#)
+        XCTAssertEqual(T3Wire.approvalSummary(kind: .command, item: emptyReason), "Run a command\nCodex says: Let me tidy up?")
+        let hiddenReason = try turnItem(#"{"id":"i","type":"approval_request","status":"running","prompt":"npm test","reason":"\u200b","nativeItemRef":{"driver":"codex","nativeId":"n"}}"#)
+        XCTAssertEqual(T3Wire.approvalSummary(kind: .command, item: hiddenReason), "Run a command\nCodex says: npm test")
+        let hiddenAndWhitespaceReason = try turnItem(#"{"id":"i","type":"approval_request","status":"running","prompt":"npm test","reason":" \u200b\u202e ","nativeItemRef":{"driver":"codex","nativeId":"n"}}"#)
+        XCTAssertEqual(T3Wire.approvalSummary(kind: .command, item: hiddenAndWhitespaceReason), "Run a command\nCodex says: npm test")
     }
 
     func testEveryLetterOfACommandShowsHoweverLongAndEvenOnesThatHide() throws {
@@ -627,8 +634,79 @@ final class T3WireTests: XCTestCase {
         ] {
             XCTAssertEqual(T3Wire.approvalSummary(kind: .command, item: try approval(prompt: prompt, driver: "claudeAgent")), "Run: \(shown)")
         }
+        let asking = try turnItem(#"{"id":"i","type":"approval_request","status":"running","prompt":"Go on?","appName":"Mail\u202e"}"#)
+        XCTAssertEqual(T3Wire.approvalSummary(kind: .mcpElicitation, item: asking), #"Mail\u{202e} asks: Go on?"#)
         let wrapped = try turnItem(#"{"id":"n","type":"command_execution","status":"running","input":"/bin/bash -c 'ls'"}"#)
         XCTAssertEqual(T3Wire.approvalSummary(kind: .command, item: try approval(prompt: "Terminal", driver: "claudeAgent"), related: wrapped), "Run: /bin/bash -c 'ls'", "only Codex wraps its own")
+    }
+
+    private struct Shown: Decodable {
+        struct Asked: Decodable {
+            struct Item: Decodable { var prompt: String?, reason: String?, appName: String? }
+            struct Related: Decodable { var input: String?, fileName: String? }
+            var kind: String
+            var provider: String
+            var item: Item
+            var related: Related?
+            var summary: String
+            var proof: String
+        }
+
+        struct Form: Decodable {
+            struct Sent: Decodable {
+                let answer: T3Wire.RespondToRequest.Answer
+
+                init(from decoder: Decoder) throws {
+                    let written = try decoder.singleValueContainer()
+                    if let one = try? written.decode(String.self) { answer = .one(one) } else { answer = .several(try written.decode([String].self)) }
+                }
+            }
+            struct Pressed: Decodable { var given: [[String]], sent: [String: Sent]? }
+            var questions: [T3Wire.TurnItem.Question]
+            var proof: String
+            var answers: [Pressed]
+        }
+
+        var approvals: [Asked]
+        var questions: [Form]
+    }
+
+    private func shownCards() throws -> Shown {
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        return try JSONDecoder().decode(Shown.self, from: Data(contentsOf: repo.appendingPathComponent("hub/test/shown-cards.json")))
+    }
+
+    func testYourMacAndThePhoneHubShowAndProveOneApprovalTheSame() throws {
+        for asked in try shownCards().approvals {
+            var item: [String: Any] = ["id": "i", "type": "approval_request", "status": "running"]
+            item["prompt"] = asked.item.prompt
+            item["reason"] = asked.item.reason
+            item["appName"] = asked.item.appName
+            var related: [String: Any] = ["id": "n", "type": "command_execution", "status": "running"]
+            related["input"] = asked.related?.input
+            related["fileName"] = asked.related?.fileName
+            let read = try [item, related].map { try T3Wire.decoder().decode(T3Wire.TurnItem.self, from: JSONSerialization.data(withJSONObject: $0)) }
+            let kind = try XCTUnwrap(T3Wire.approvalKind(asked.kind))
+            let summary = T3Wire.approvalSummary(kind: kind, item: read[0], related: asked.related == nil ? nil : read[1], provider: asked.provider)
+            XCTAssertEqual(summary, asked.summary)
+            let request = ApprovalRequest(id: "req-1", threadID: "th-1", threadTitle: "Tidy", kind: kind, summary: summary, createdAt: Date())
+            XCTAssertEqual(request.shown.proof, asked.proof, "ShownCard.swift and hub/src/cards.mjs must prove one approval the same: \(summary)")
+        }
+    }
+
+    func testYourMacAndThePhoneHubProveAndAnswerOneQuestionTheSame() throws {
+        for asked in try shownCards().questions {
+            let first = try XCTUnwrap(asked.questions.first)
+            let form = try XCTUnwrap(T3Wire.answerForm(asked.questions))
+            let question = AgentQuestion(
+                id: "req-1", threadID: "th-1", threadTitle: "Tidy", text: first.question, options: first.options?.map(\.label) ?? [],
+                moreCount: asked.questions.count - 1, form: form, askedAt: nil
+            )
+            XCTAssertEqual(question.shown.proof, asked.proof, "ShownCard.swift and hub/src/cards.mjs must prove one question the same: \(first.question)")
+            for pressed in asked.answers {
+                XCTAssertEqual(T3Wire.answers(pressed.given, to: form), pressed.sent?.mapValues(\.answer), "T3Wire.answers and hub/src/actions.mjs must send the same for \(pressed.given)")
+            }
+        }
     }
 
     private func projection(createdBy: String?, runs: String = "[]") throws -> T3Wire.Projection {

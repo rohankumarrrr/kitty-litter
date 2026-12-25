@@ -19,14 +19,16 @@ final class PhoneLink {
     private final class Watcher {
         let stream: PhoneStream
         let page: String?
+        let sendsProof: Bool
         var key: String
         var shown: PhoneView?
         var opening: Bool
         var newFrom: [String: String] = [:]
 
-        init(stream: PhoneStream, page: String?, key: String) {
+        init(stream: PhoneStream, page: String?, sendsProof: Bool, key: String) {
             self.stream = stream
             self.page = page
+            self.sendsProof = sendsProof
             self.key = key
             opening = PhonePlace.thread(in: key) != nil
         }
@@ -64,6 +66,7 @@ final class PhoneLink {
     private var letting: Task<Void, Never>?
     private var clock: Task<Void, Never>?
     private var files: [String: (file: Drop, at: Date)] = [:]
+    private var presses: [String: Press] = [:]
     private let plainWords: PlainWords
     private static let filesKept = Drop.mostAtOnce
     private static let fileMinutes: TimeInterval = 10
@@ -95,6 +98,7 @@ final class PhoneLink {
 
     func stop() {
         files = [:]
+        presses = [:]
         server.stop()
         watchers.forEach { $0.stream.close() }
         watchers.removeAll()
@@ -114,6 +118,7 @@ final class PhoneLink {
     func publish(_ book: ChannelBook) {
         guard self.book != nil else { return }
         self.book = book
+        presses = presses.filter { book.waiting.isSending($0.key) }
         plainWords.readAhead(book)
         watchers.forEach { show(book, to: $0) }
         notifyWatching(onlyIfChanged: true)
@@ -127,7 +132,8 @@ final class PhoneLink {
     private func show(_ book: ChannelBook, to watcher: Watcher) {
         let place = PhonePlace(watcher.key, in: book)
         watcher.newFrom.merge(book.newFrom) { _, now in now }
-        let view = PhoneView(place, in: book, now: now(), newFrom: watcher.newFrom, t3: t3, priorities: priorities(for: book), takesFiles: takesFiles, usage: usageLine(), dashboard: usageBoard())
+        let whole = PhoneView(place, in: book, now: now(), newFrom: watcher.newFrom, t3: t3, priorities: priorities(for: book), takesFiles: takesFiles, usage: usageLine(), dashboard: usageBoard())
+        let view = watcher.sendsProof ? whole : whole.withoutAnswers()
         if place.selection?.thread != nil { watcher.opening = false }
         if !watcher.opening { watcher.key = view.key }
         guard view != watcher.shown else { return }
@@ -190,7 +196,7 @@ final class PhoneLink {
         case ("POST", "/pair"):
             return pair(request)
         case ("GET", "/events"):
-            return door.admits(request) ? watch(request.query["key"] ?? PhonePlace.home, page: request.query["page"]) : .status(401)
+            return door.admits(request) ? watch(request.query["key"] ?? PhonePlace.home, page: request.query["page"], sendsProof: request.query["proof"] == "1") : .status(401)
         case ("POST", "/act"):
             return door.admits(request) ? perform(request) : .status(401)
         case ("POST", "/file"):
@@ -237,8 +243,8 @@ final class PhoneLink {
         return .json(Paired(key: key))
     }
 
-    func openBridgeStream(key: String, page: String?) -> PhoneStream {
-        guard case .stream(let stream) = watch(key, page: page) else {
+    func openBridgeStream(key: String, page: String?, sendsProof: Bool) -> PhoneStream {
+        guard case .stream(let stream) = watch(key, page: page, sendsProof: sendsProof) else {
             return PhoneStream()
         }
         return stream
@@ -275,10 +281,10 @@ final class PhoneLink {
         return list
     }
 
-    private func watch(_ key: String, page: String?) -> PhoneServer.Response {
+    private func watch(_ key: String, page: String?, sendsProof: Bool) -> PhoneServer.Response {
         if let page { watchers.filter { $0.page == page }.forEach { $0.stream.close() } }
         let stream = PhoneStream()
-        let watcher = Watcher(stream: stream, page: page, key: key)
+        let watcher = Watcher(stream: stream, page: page, sendsProof: sendsProof, key: key)
         letting?.cancel()
         letting = nil
         book = hold()
@@ -328,6 +334,7 @@ final class PhoneLink {
     }
 
     private func forget() {
+        presses = [:]
         guard book != nil else { return }
         book = nil
         priorities = Priorities()
@@ -353,6 +360,12 @@ final class PhoneLink {
         var open: String?
     }
 
+    private struct Press: Equatable {
+        var act: String
+        var value: String?
+        var shown: String?
+    }
+
     private func perform(_ request: PhoneServer.Request) -> PhoneServer.Response {
         guard Self.isFromPage(request), let ask = try? JSONDecoder().decode(PhoneAsk.self, from: request.body) else { return .status(400) }
         if ask.act == "unattach" {
@@ -360,8 +373,12 @@ final class PhoneLink {
             return .status(204)
         }
         guard let book else { return .status(503) }
+        let press = Press(act: ask.act, value: ask.value, shown: ask.shown)
+        if let id = ask.id, book.waiting.isSending(id) { return presses[id] == press ? .json(Opened()) : .status(409) }
         guard let (action, opens) = ask.action(in: book, newTopic: { "\(PhonePlace.startingPrefix)\(UUID().uuidString)" }, file: { [files] in files[$0]?.file }, now: now) else { return .status(409) }
         for id in ask.files ?? [] { files[id] = nil }
+        presses = presses.filter { book.waiting.isSending($0.key) }
+        if case .inbox = action, let id = ask.id { presses[id] = press }
         act(action)
         return .json(Opened(open: opens))
     }
