@@ -94,6 +94,7 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
     private(set) var loadOlderButton: QuietButton?
 
     private static let overscan: CGFloat = 160
+    private static let agesKeep: TimeInterval = 60
 
     var isResizing = false {
         didSet {
@@ -126,6 +127,7 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
     private var isShowing = false
     private var isLayingOut = false
     private var snapshot: Snapshot?
+    private var snapshotAt = Date.distantPast
     private var sectionViews: [NSView] = []
     private var sectionFrames: [NSRect] = []
     private var lastComposerHeight: CGFloat = -1
@@ -217,7 +219,8 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
     }
 
     func refreshTimes() {
-        guard let book else { return }
+        guard let book, !isHiddenOrHasHiddenAncestor else { return }
+        snapshotAt = .distantPast
         show(channelID, in: book, isNewSelection: false)
     }
 
@@ -288,7 +291,8 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
 
     func show(_ id: ChannelID, in book: ChannelBook, isNewSelection: Bool) {
         let switching = id != channelID || self.book == nil
-        let sameBook = !switching && self.book == book && snapshot != nil
+        let currentNow = now()
+        let sameBook = !switching && self.book == book && snapshot != nil && currentNow.timeIntervalSince(snapshotAt) < Self.agesKeep
         if sameBook {
             if isNewSelection {
                 shell.scroll.contentView.scroll(to: .zero)
@@ -321,7 +325,8 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
         composer.show(target, label: nil, alsoSendTo: nil, mentionable: book.mentionable, replyToName: book.name(of: id))
         isShowing = false
 
-        let next = makeSnapshot(for: id, in: book)
+        let next = makeSnapshot(for: id, in: book, currentNow: currentNow)
+        snapshotAt = currentNow
         let rebuilt = next != snapshot
         if rebuilt {
             snapshot = next
@@ -411,6 +416,7 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
 
     private static var previewCache: [PreviewKey: String?] = [:]
     private static let previewCacheLimit = 2_000
+    private static let previewLines = 3
 
     static func newestPreview(for threadID: String, in book: ChannelBook) -> String? {
         guard let thread = book.threads[threadID] else { return nil }
@@ -443,19 +449,16 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
     }
 
     private static func cleanPreview(_ text: String) -> String {
-        let lines = text
-            .split(whereSeparator: \.isNewline)
-            .map { line -> String in
-                var trimmed = line.trimmingCharacters(in: .whitespaces)
-                while trimmed.hasPrefix("#") || trimmed.hasPrefix(">") || trimmed.hasPrefix("-") || trimmed.hasPrefix("*") {
-                    if trimmed.hasPrefix("```") { return "" }
-                    trimmed = String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)
-                }
-                if trimmed.hasPrefix("```") { return "" }
-                return trimmed
-            }
-            .filter { !$0.isEmpty }
-        return lines.prefix(3).joined(separator: " ")
+        var linesSaid = 0
+        var end = text.startIndex
+        while linesSaid < previewLines, end < text.endIndex {
+            let lineEnd = text[end...].firstIndex(where: \.isNewline) ?? text.endIndex
+            let line = MessageSearch.plain(String(text[end..<lineEnd]))
+            if !line.allSatisfy(\.isWhitespace) { linesSaid += 1 }
+            end = lineEnd < text.endIndex ? text.index(after: lineEnd) : lineEnd
+        }
+        let said = MessageSearch.plain(String(text[..<end]))
+        return said.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     private static func statusStyle(for waiting: WaitingOn?) -> OpalBadge.Style {
@@ -466,7 +469,7 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
         }
     }
 
-    private func makeSnapshot(for id: ChannelID, in book: ChannelBook) -> Snapshot {
+    private func makeSnapshot(for id: ChannelID, in book: ChannelBook, currentNow: Date) -> Snapshot {
         let title = book.name(of: id)
         let status: KittenStatus? = switch id {
         case .shades: nil
@@ -497,7 +500,6 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
         case .kitten(let kittenID): backlogs[kittenID] ?? Backlog()
         }
 
-        let currentNow = now()
         let allForKitten = SidebarThreadEntry.forChannel(id, in: book)
 
         var inProgress: [PageFlatRow.Content] = []
