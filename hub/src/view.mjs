@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { isWorkingStatus } from './answers.mjs';
 import { requestsOf, shownOn, standingCards } from './cards.mjs';
 import { showingWhatHides } from './hidden.mjs';
 import { extractRequestsFromReply, extractWorkspaceFiles } from './requests.mjs';
@@ -539,7 +540,7 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
     const start = projection ? t3.startOfRead(projection) : null;
     const isWhole = Boolean(wholeRead) || Boolean(start?.isWhole);
     const lacks = (run) => Boolean(run) && !asking.knows(run);
-    const isAtWork = Boolean(shell.activeRunId);
+    const isAtWork = Boolean(shell.activeRunId) || isWorkingStatus(shell.status);
     const macsListed = snap.listed?.[shell.id];
     const macsLastRun = macsListed?.lastRunID;
     const macsActiveRun = macsListed?.activeRunID;
@@ -549,7 +550,7 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
       id: shell.id,
       title: shell.title,
       ownerId: owner?.id || null,
-      isWorking,
+      isWorking: isWorking || isAtWork,
       isAtWork,
       updatedAt,
       asking,

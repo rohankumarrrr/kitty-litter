@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { hashOf, markOfWords, readAnswerId } from './answers.mjs';
+import { hashOf, isWorkingStatus, markOfWords, readAnswerId } from './answers.mjs';
 import { requestsOf, shownOn } from './cards.mjs';
 import {
   formatAskAnswerNote,
@@ -321,8 +321,10 @@ export class StandbyActions {
     const asking = requestsOf(card.threadID, whole);
     const answer = asking.answerTo(run, mark);
     if (answer) return answer.text === null ? { incompleteAnswer: true } : { answer };
-    const isUpToDate = this.t3.shellFresh && asking.isUpToDateWith(this.t3.threads.get(card.threadID), this.state.snapshot.listed?.[card.threadID]);
-    const isStillAsked = isUpToDate && asking.stillAsks(run, card);
+    const listed = this.t3.threads.get(card.threadID);
+    const isUpToDate = this.t3.shellFresh && asking.isUpToDateWith(listed, this.state.snapshot.listed?.[card.threadID]);
+    const isAtWork = listed?.activeRunId !== null || isWorkingStatus(listed?.status);
+    const isStillAsked = isUpToDate && !isAtWork && asking.stillAsks(run, card);
     const now = isStillAsked && this.#asShown(ask, find(this.#model(new Map([[card.threadID, whole]]))));
     return {
       card: now?.canAnswer ? now : null,

@@ -1,5 +1,6 @@
 import ShadesCore
 @testable import ShadesT3
+import TestSupport
 import XCTest
 
 final class AnswerOnceT3Tests: XCTestCase {
@@ -22,6 +23,10 @@ final class AnswerOnceT3Tests: XCTestCase {
         private var runUserMessageIDs: [String: (id: String, afterCommands: Int)] = [:]
         private var corruptPart: String?
         private var projectionLatestRunID: String?
+        private var badOrdinalMode: String?
+        private var straySpokenRun: (set: Bool, run: String?) = (false, nil)
+        private var liveShellID: String?
+        private var pushFrame: (@Sendable (String) -> Void)?
 
         init(holding messages: [(String, String, String)], saying reports: [String: String], refusing refusals: [Refusal], arrivingFirst: [(String, String, String)]) {
             self.reports = reports
@@ -46,6 +51,24 @@ final class AnswerOnceT3Tests: XCTestCase {
         }
         func setCorruptPart(_ part: String?) { lock.withLock { corruptPart = part } }
         func setProjectionLatestRunID(_ id: String?) { lock.withLock { projectionLatestRunID = id } }
+        func setBadOrdinalMode(_ mode: String?) { lock.withLock { badOrdinalMode = mode } }
+        func setStraySpoken(run: String?) { lock.withLock { straySpokenRun = (true, run) } }
+        func attachPush(_ push: @escaping @Sendable (String) -> Void) { lock.withLock { pushFrame = push } }
+        func recordLiveShellID(_ id: String) { lock.withLock { liveShellID = id } }
+        var currentLiveShellID: String? { lock.withLock { liveShellID } }
+        func pushShellUpdate(latest: String?, active: String?) {
+            let (id, push) = lock.withLock { (liveShellID, pushFrame) }
+            guard let id, let push else { return }
+            let latestJSON = latest.map { #""\#($0)""# } ?? "null"
+            let activeJSON = active.map { #""\#($0)""# } ?? "null"
+            let listed = #"{"id":"t","projectId":"p","title":"Work","status":"completed","updatedAt":"2026-01-01T00:00:01.000Z","modelSelection":{"instanceId":"claudeAgent","model":"claude-opus-5-6"},"lineage":{},"latestRunId":\#(latestJSON),"activeRunId":\#(activeJSON)}"#
+            push(#"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"thread.updated","location":"active","thread":\#(listed)}]}"#)
+        }
+        func pushShellExit() {
+            let (id, push) = lock.withLock { (liveShellID, pushFrame) }
+            guard let id, let push else { return }
+            push(#"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Failure","cause":[{"_tag":"Fail","error":{"message":"Stream reset"}}]}}"#)
+        }
 
         var stopsReadingOnceTold = false
         var isReadable: Bool { !stopsReadingOnceTold || lock.withLock { commands.isEmpty } }
@@ -86,7 +109,17 @@ final class AnswerOnceT3Tests: XCTestCase {
                     let userMessage = override
                         ?? (omitAnswerText && !commands.isEmpty ? messages.first { $0.run == id }?.id : nil)
                         ?? "m-\(number)"
-                    return #"{"id":"\#(id)","userMessageId":"\#(userMessage)","status":"\#(status)","ordinal":\#(number)}"#
+                    let ordinalPart: String
+                    if number == 2 && badOrdinalMode == "missing" {
+                        ordinalPart = ""
+                    } else if number == 2 && badOrdinalMode == "zero" {
+                        ordinalPart = #","ordinal":0"#
+                    } else if number == 2 && badOrdinalMode == "duplicate" {
+                        ordinalPart = #","ordinal":1"#
+                    } else {
+                        ordinalPart = #","ordinal":\#(number)"#
+                    }
+                    return #"{"id":"\#(id)","userMessageId":"\#(userMessage)","status":"\#(status)"\#(ordinalPart)}"#
                 }
                 let shownMessages = (staleAfterSend || omitAnswerText) && !commands.isEmpty ? [] : messages
                 var said = shownMessages.map { message in
@@ -102,6 +135,10 @@ final class AnswerOnceT3Tests: XCTestCase {
                     for (index, line) in lines.enumerated() {
                         spoken.append(#"{"id":"extra-\#(run)-\#(index)","type":"assistant_message","status":"completed","runId":"\#(run)","text":\#(Self.quoted(line)),"startedAt":"2026-11-05T04:00:0\#(index + 1).000Z"}"#)
                     }
+                }
+                if straySpokenRun.set {
+                    let runPart = straySpokenRun.run.map { #","runId":"\#($0)""# } ?? ""
+                    spoken.append(#"{"id":"stray-spoken","type":"assistant_message","status":"completed"\#(runPart),"text":"Never mind.","startedAt":"2026-11-05T04:00:09.000Z"}"#)
                 }
                 if corruptPart == "runs" { runs.append("{}") }
                 if corruptPart == "turnItems" { spoken.append("{}") }
@@ -124,10 +161,11 @@ final class AnswerOnceT3Tests: XCTestCase {
         saying reports: [String: String] = [:],
         refusing refusals: [Refusal] = [],
         arrivingFirst: [(String, String, String)] = [],
-        listing: (latest: String, active: String?)? = nil,
+        listing: (latest: String?, active: String?)? = nil,
         shellLoaded: Bool = true,
         omitsThread: Bool = false,
-        omitsLiveThread: Bool = false
+        omitsLiveThread: Bool = false,
+        holdNextShellSnapshot: (@Sendable () -> Bool)? = nil
     ) async throws -> (T3Backend, Thread) {
         let thread = Thread(holding: messages, saying: reports, refusing: refusals, arrivingFirst: arrivingFirst)
         let local = try await LocalT3 { asked in
@@ -138,6 +176,7 @@ final class AnswerOnceT3Tests: XCTestCase {
             default: return (204, [:], "")
             }
         }
+        thread.attachPush { local.push($0) }
         local.reply = { frame in
             if frame.contains("Ping") { return #"{"_tag":"Pong"}"# }
             guard let asked = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any], let id = asked["id"] else { return nil }
@@ -145,12 +184,17 @@ final class AnswerOnceT3Tests: XCTestCase {
             case "orchestration.subscribeShell":
                 guard shellLoaded else { return nil }
                 let isEverything = (asked["payload"] as? [String: Any])?["omitOlderSettled"] as? Bool == false
+                if !isEverything {
+                    thread.recordLiveShellID("\(id)")
+                    if holdNextShellSnapshot?() == true { return nil }
+                }
                 if omitsThread || (omitsLiveThread && !isEverything) {
                     return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshot":{"projects":[{"id":"p","title":"P","workspaceRoot":"/p"}],"threads":[]}}]}"#
                 }
                 let listedRun = listing ?? (latest: "run-\(thread.runCount)", active: nil)
+                let latest = listedRun.latest.map { #""\#($0)""# } ?? "null"
                 let active = listedRun.active.map { #""\#($0)""# } ?? "null"
-                let listed = #"{"id":"t","projectId":"p","title":"Work","status":"completed","updatedAt":"2026-01-01T00:00:00.000Z","modelSelection":{"instanceId":"claudeAgent","model":"claude-opus-5-6"},"lineage":{},"latestRunId":"\#(listedRun.latest)","activeRunId":\#(active)}"#
+                let listed = #"{"id":"t","projectId":"p","title":"Work","status":"completed","updatedAt":"2026-01-01T00:00:00.000Z","modelSelection":{"instanceId":"claudeAgent","model":"claude-opus-5-6"},"lineage":{},"latestRunId":\#(latest),"activeRunId":\#(active)}"#
                 return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshot":{"projects":[{"id":"p","title":"P","workspaceRoot":"/p"}],"threads":[\#(listed)]}}]}"#
             case "orchestration.subscribeThread":
                 guard thread.isReadable else { return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Failure","cause":[{"_tag":"Fail","error":{"message":"Not now."}}]}}"# }
@@ -442,6 +486,16 @@ final class AnswerOnceT3Tests: XCTestCase {
             XCTAssertEqual(thread.tried, [])
 
             thread.holds(runs: 5)
+            if listing.active != nil {
+                let contradicting = try await press("Allow", on: shown, backend)
+                XCTAssertEqual(contradicting, .cantTell, "activeRunId in shell contradicts completed run in projection")
+                XCTAssertEqual(thread.tried, [])
+                thread.pushShellUpdate(latest: "run-5", active: nil)
+                let synced = await until {
+                    await backend.allThreads()?.first(where: { $0.id == "t" })?.lastRunID == "run-5"
+                }
+                XCTAssertTrue(synced)
+            }
             let taken = try await press("Allow", on: shown, backend)
             XCTAssertEqual(taken, .yours)
             XCTAssertEqual(thread.tried, ["\(mine) steer"])
@@ -692,5 +746,60 @@ final class AnswerOnceT3Tests: XCTestCase {
             XCTAssertEqual(error as? T3Error, .notRunning)
         }
         XCTAssertEqual(unknownRunThread.tried, [])
+    }
+
+    func testMissingListedLatestRunAndShellExitFailClosed() async throws {
+        let shown = card("Send the note", in: "run-1")
+        let (noLatest, noLatestThread) = try await standIn(saying: ["run-1": asks("Send the note")], listing: (latest: nil, active: nil))
+        let blocked = try await press("Allow", on: shown, noLatest)
+        XCTAssertEqual(blocked, .cantTell)
+        XCTAssertEqual(noLatestThread.tried, [])
+
+        let looks = Looks()
+        let (exiting, exitThread) = try await standIn(
+            saying: ["run-1": asks("Send the note")],
+            holdNextShellSnapshot: { looks.next() > 1 }
+        )
+        let loaded = try await exiting.projects()
+        XCTAssertEqual(loaded.map(\.id), ["p"])
+        let shellID = try XCTUnwrap(exitThread.currentLiveShellID)
+        XCTAssertFalse(shellID.isEmpty)
+        exitThread.pushShellExit()
+        let reopened = await until { exitThread.currentLiveShellID != shellID }
+        XCTAssertTrue(reopened)
+        let stale = try await press("Allow", on: shown, exiting)
+        XCTAssertEqual(stale, .cantTell)
+        XCTAssertEqual(exitThread.tried, [])
+    }
+
+    func testIncompleteRunOrdinalsAndStraySpokenItemsFailClosed() async throws {
+        let shown = card("Send the note", in: "run-1")
+        for mode in ["missing", "zero", "duplicate"] {
+            let (backend, thread) = try await standIn(saying: ["run-1": asks("Send the note")])
+            thread.setBadOrdinalMode(mode)
+            let taken = try await press("Allow", on: shown, backend)
+            XCTAssertEqual(taken, .cantTell, mode)
+            do {
+                _ = try await press("Deny", on: backend)
+                XCTFail("carried-out answer must retry on \(mode) ordinal")
+            } catch {
+                XCTAssertEqual(error as? T3Error, .notRunning, mode)
+            }
+            XCTAssertEqual(thread.tried, [], mode)
+        }
+
+        for stray in [nil, "run-99"] as [String?] {
+            let (backend, thread) = try await standIn(saying: ["run-1": asks("Send the note")])
+            thread.setStraySpoken(run: stray)
+            let taken = try await press("Allow", on: shown, backend)
+            XCTAssertEqual(taken, .cantTell, String(describing: stray))
+            do {
+                _ = try await press("Deny", on: backend)
+                XCTFail("carried-out answer must retry on stray spoken \(String(describing: stray))")
+            } catch {
+                XCTAssertEqual(error as? T3Error, .notRunning)
+            }
+            XCTAssertEqual(thread.tried, [])
+        }
     }
 }

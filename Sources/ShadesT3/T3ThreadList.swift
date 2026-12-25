@@ -66,12 +66,17 @@ struct T3ThreadList {
     }
 
     func currency(of read: T3Wire.Projection, for threadID: String) -> Currency {
-        let runs = Set(read.runs.compactMap { $0.value?.id })
+        let decodedRuns = read.runs.compactMap(\.value)
+        let runs = Set(decodedRuns.map(\.id))
         if let latest = read.thread.latestRunId, !runs.contains(latest) { return .missingRun }
         guard isLoaded, isCurrencyFresh else { return .unloaded }
         guard let listed = threads[threadID] else { return .missingThread }
-        let missing = [listed.latestRunId, listed.activeRunId].compactMap { $0 }.contains { !runs.contains($0) }
-        return missing ? .missingRun : .upToDate
+        guard let latest = listed.latestRunId, runs.contains(latest) else { return .missingRun }
+        if let active = listed.activeRunId {
+            guard let run = decodedRuns.first(where: { $0.id == active }),
+                  run.outcome == nil else { return .missingRun }
+        }
+        return .upToDate
     }
 
     mutating func apply(_ item: T3Wire.ShellItem) {
@@ -110,6 +115,7 @@ struct T3ThreadList {
                 projectsByID[project.id] = project
                 updateScratchProjectID(project)
             }
+            isCurrencyFresh = true
         case let .projectsOnly(projects):
             for project in projects {
                 projectsByID[project.id] = project
@@ -132,6 +138,12 @@ struct T3ThreadList {
 
     func runtimeMode(of threadID: String) -> String? {
         threads[threadID]?.runtimeMode
+    }
+
+    func provider(of threadID: String) -> String? {
+        guard let thread = threads[threadID] else { return nil }
+        let name = thread.providerInstanceId ?? thread.modelSelection.instanceId ?? ""
+        return name.isEmpty ? nil : name
     }
 
     func workspaceRoot(of threadID: String) -> String? {

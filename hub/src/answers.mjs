@@ -69,11 +69,15 @@ export function readAnswerId(id) {
 }
 
 const STOPPED = ['interrupted', 'failed', 'cancelled'];
-const RUN_STATUSES = new Set([...STOPPED, 'preparing', 'queued', 'starting', 'running', 'waiting', 'completed', 'rolled_back']);
+const TERMINAL = new Set([...STOPPED, 'completed', 'rolled_back']);
+const WORKING_STATUSES = new Set(['preparing', 'queued', 'starting', 'running', 'waiting']);
+export const isWorkingStatus = (status) => WORKING_STATUSES.has(status);
+const RUN_STATUSES = new Set([...TERMINAL, ...WORKING_STATUSES]);
 const MESSAGE_ROLES = new Set(['user', 'assistant', 'system']);
 
 const isName = (value) => typeof value === 'string' && value !== '';
 const isNameOrNull = (value) => value === null || isName(value);
+const isTimeOrAbsent = (value) => value === undefined || value === null || Number.isFinite(Date.parse(value));
 const areAll = (values, isRight) => Array.isArray(values) && values.every((value) => Boolean(value) && isRight(value));
 const areAllDifferent = (values) => new Set(values).size === values.length;
 const fitsThread = (threadId) => (part) => part.threadId === undefined || part.threadId === threadId;
@@ -90,7 +94,14 @@ function isItemInFull({ id, type, messageId, runId, parentItemId, text, streamin
   if (!isName(id) || !isName(type)) return false;
   if (type === 'user_message') return isName(messageId) && !textOmitted;
   if (type !== 'assistant_message') return true;
-  return [runId, parentItemId].every(isNameOrNull) && typeof text === 'string' && typeof streaming === 'boolean' && !textOmitted && Number.isFinite(Date.parse(startedAt || updatedAt));
+  return isName(messageId)
+    && [runId, parentItemId].every(isNameOrNull)
+    && typeof text === 'string'
+    && typeof streaming === 'boolean'
+    && !textOmitted
+    && isTimeOrAbsent(startedAt)
+    && isTimeOrAbsent(updatedAt)
+    && Number.isFinite(Date.parse(startedAt || updatedAt));
 }
 
 function list(value) {
@@ -152,8 +163,15 @@ function isInFull(threadId, { thread, runs, messages, turnItems }) {
   if (!areAll(runs, isRunInFull) || !areAll(messages, isMessageInFull) || !areAll(turnItems, isItemInFull)) return false;
   if (!areAllDifferent(runs.map(({ id }) => id)) || !areAllDifferent(runs.map(({ ordinal }) => ordinal))) return false;
   if (!areAllDifferent(messages.map(({ id }) => id)) || !areAllDifferent(turnItems.map(({ id }) => id))) return false;
+  if (!areAllDifferent(turnItems.filter((item) => item.type === 'assistant_message').map(({ messageId }) => messageId))) return false;
   const belongs = fitsThread(threadId);
   if (!runs.every(belongs) || !messages.every(belongs) || !turnItems.every(belongs)) return false;
+  const known = new Set(runs.map(({ id }) => id));
+  const hasKnownRun = ({ runId }) => runId === undefined || runId === null || known.has(runId);
+  if (!messages.every(hasKnownRun) || !turnItems.every(hasKnownRun)) return false;
+  const needsRun = ({ runId }) => isName(runId) && known.has(runId);
+  if (!messages.filter(({ role }) => role === 'assistant').every(needsRun)) return false;
+  if (!turnItems.filter((item) => !item.parentItemId && (item.type === 'assistant_message' || item.type === 'user_message')).every(needsRun)) return false;
   const hasOrdinals = turnItems.some(({ ordinal }) => ordinal !== undefined);
   if (hasOrdinals && !turnItems.every((item, index) => Number.isInteger(item.ordinal) && (index === 0 || item.ordinal > turnItems[index - 1].ordinal))) return false;
   return thread.latestRunId === undefined || runs.some(({ id }) => id === thread.latestRunId);
@@ -169,11 +187,16 @@ export function wholenessOf(threadId, projection) {
   const replies = items.filter(isReply);
   const spoken = messages.filter((message) => message.role === 'assistant' && hasWords(message));
   const silentAssistant = messages.filter((message) => message.role === 'assistant' && !hasWords(message));
+  const silentAssistantRows = items.filter((item) => item.type === 'assistant_message' && !item.parentItemId && !String(item.id || '').includes('thinking') && !hasWords(item));
   const amongRows = new Set(replies.map((item) => entry(item.messageId, item)));
   const allAssistantRows = new Set(items.filter((item) => item.type === 'assistant_message').map((item) => entry(item.messageId, item)));
+  const allAssistantMessages = new Set(messages.filter((message) => message.role === 'assistant').map((message) => entry(message.id, message)));
   const amongMessages = new Set(spoken.map((message) => entry(message.id, message)));
   const messageIds = new Set(messages.map(({ id }) => id));
-  const missingSilent = silentAssistant.filter((message) => !allAssistantRows.has(entry(message.id, message)));
+  const missingSilent = [
+    ...silentAssistant.filter((message) => !allAssistantRows.has(entry(message.id, message))),
+    ...silentAssistantRows.filter((item) => !allAssistantMessages.has(entry(item.messageId, item))),
+  ];
   const missing = [...spoken.filter((message) => !amongRows.has(entry(message.id, message))), ...replies.filter((item) => !amongMessages.has(entry(item.messageId, item)))];
   const hasUnknownMissing = [...missing, ...missingSilent].some(({ runId }) => !runId || !known.has(runId));
   return {
@@ -257,8 +280,8 @@ export class ThreadRequests {
     const mark = markOfCard(this.threadId, card);
     const asked = this.askedIn(run, mark);
     if (!this.isInFull || !asked || markOfWords(asked.request) !== markOfWords(card)) return false;
-    if (!this.replies.get(run).isFinished || this.runsInDoubt.has(run) || this.streamingRuns.has(run)) return false;
-    if ([...this.streamingRuns].some((id) => !this.turns.has(id))) return false;
+    if (!this.replies.get(run).isFinished || this.runsInDoubt.has(run) || this.streamingRuns.size > 0) return false;
+    if (this.runs.some(({ status }) => !TERMINAL.has(status))) return false;
     if (this.answerTo(run, mark) || this.mayHaveAnAnswer(run, mark)) return false;
     const since = this.runs.filter(({ id }) => this.turns.get(id) > this.turns.get(run));
     return since.every((later) => this.#leavesAlone(later, card)) && !this.strays.some((words) => isAbout(words, card));

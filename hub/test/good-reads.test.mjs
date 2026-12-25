@@ -180,6 +180,42 @@ function spoiltByWhatCameLater({ request }) {
       withALaterRun({ status: 'rolled_back' }, 'All done.')({ read, listed });
       read.messages = read.messages.filter(({ id }) => id !== 'm-later');
     }],
+    ['dropped run whose runId appears in matching messages and turnItems', ({ read, listed }) => {
+      withALaterRun({}, 'All done.')({ read, listed });
+      read.runs.pop();
+      listed.latestRunId = read.runs.at(-1).id;
+    }],
+    ['live shell activeRunId contradicting completed run', ({ read, listed }) => {
+      listed.activeRunId = read.runs.at(-1).id;
+    }],
+    ...['preparing', 'queued', 'starting', 'running', 'waiting'].map((status) => [
+      `live shell working status ${status} with activeRunId null`,
+      ({ listed }) => { listed.status = status; listed.activeRunId = null; },
+    ]),
+    ['earlier-ordinal run still active', ({ read }) => {
+      read.runs[0].status = 'running';
+    }],
+    ['empty top-level assistant_message turnItem without matching messages row', ({ read }) => {
+      const nextOrdinal = read.turnItems.at(-1).ordinal + 1;
+      read.turnItems.push({ id: 'a-empty-row', ordinal: nextOrdinal, type: 'assistant_message', messageId: 'm-empty-row', runId: 'run-2', parentItemId: null, streaming: false, startedAt: LATER, updatedAt: LATER, text: '' });
+    }],
+    ['assistant_message turnItem with null messageId', ({ read }) => {
+      const reply = read.turnItems.find((item) => item.runId === 'run-2' && item.type === 'assistant_message');
+      reply.messageId = null;
+    }],
+    ['corrupt updated-at timestamp', ({ read }) => {
+      const reply = read.turnItems.findLast((item) => item.runId === 'run-2' && item.type === 'assistant_message');
+      reply.updatedAt = 'not-a-timestamp';
+    }],
+    ['corrupt started-at timestamp', ({ read }) => {
+      const reply = read.turnItems.findLast((item) => item.runId === 'run-2' && item.type === 'assistant_message');
+      reply.startedAt = 'not-a-timestamp';
+    }],
+    ['doubled assistant_message turnItem sharing messageId with fresh id', ({ read }) => {
+      const reply = read.turnItems.findLast((item) => item.runId === 'run-2' && item.type === 'assistant_message');
+      const nextOrdinal = read.turnItems.at(-1).ordinal + 1;
+      read.turnItems.push({ ...reply, id: 'a-doubled', ordinal: nextOrdinal });
+    }],
   ];
 }
 
@@ -274,7 +310,7 @@ describe('An answer from your phone while the Mac sleeps', () => {
     });
   }
 
-  for (const provider of ['codex', 'antigravity']) {
+  for (const provider of ['codex', 'antigravity', 'claudeAgent']) {
     it(`accepts real-T3 ${provider} projection shapes through ask, follow-up, active, interrupted, woken, and answered runs`, () => {
       const threadId = `th-${provider}`;
       const bell = { ask: 'Ring the small bell', why: 'To check the chime.', readFromWords: false };
@@ -321,8 +357,25 @@ describe('An answer from your phone while the Mac sleeps', () => {
       runs.push({ id: 'run-1', threadId, ordinal: 1, status: 'completed', userMessageId: 'm-u-1', completedAt: at() });
       pushUser('run-1', 'm-u-1', 'Check the bell.');
       pushWork('run-1', 'reasoning', { text: 'Thinking about the bell.' });
+      if (provider === 'claudeAgent') {
+        const ts1 = at();
+        turnItems.push({ id: `turn-item:thinking:${ord}`, threadId, ordinal: ord, type: 'assistant_message', runId: 'run-1', messageId: `m-think-${ord}`, parentItemId: null, streaming: false, text: '   ', startedAt: ts1, updatedAt: ts1 });
+        ord += 1;
+        const ts2 = at();
+        turnItems.push({ id: `turn-item:thinking:${ord}`, threadId, ordinal: ord, type: 'assistant_message', runId: 'run-1', messageId: `m-think-${ord}`, parentItemId: null, streaming: false, text: 'Thinking quietly.', startedAt: ts2, updatedAt: ts2 });
+        ord += 1;
+      }
       pushAssistant('run-1', 'Checking the bell.');
+      const toolId = `w-${ord}`;
       pushWork('run-1', provider === 'codex' ? 'command_execution' : 'dynamic_tool', { input: 'echo chime' });
+      if (provider === 'claudeAgent') {
+        const ts3 = at();
+        turnItems.push({ id: `turn-item:child:${ord}`, threadId, ordinal: ord, type: 'assistant_message', runId: 'run-1', messageId: `m-child-${ord}`, parentItemId: toolId, streaming: false, text: '', startedAt: ts3, updatedAt: ts3 });
+        ord += 1;
+        const ts4 = at();
+        turnItems.push({ id: `turn-item:child:${ord}`, threadId, ordinal: ord, type: 'assistant_message', runId: 'run-1', messageId: `m-child-${ord}`, parentItemId: toolId, streaming: false, text: 'Subagent note.', startedAt: ts4, updatedAt: ts4 });
+        ord += 1;
+      }
       pushAssistant('run-1', 'Still checking.');
       pushAssistant('run-1', 'Almost ready.');
       pushAssistant('run-1', `Ready.\n\n${block({ ask: bell.ask, why: bell.why })}`);

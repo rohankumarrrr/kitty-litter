@@ -12,9 +12,10 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         private var fetchedAt: Date?
         private var hubIsLive = false
         private var connectionEpoch = 0
+        private var liveVersion = 0
 
         var isLoaded: Bool { lock.withLock { list.isLoaded } }
-        var currentEpoch: Int { lock.withLock { connectionEpoch } }
+        var fetchMark: (epoch: Int, version: Int) { lock.withLock { (connectionEpoch, liveVersion) } }
 
         func cachedThreads(maxAge: TimeInterval) -> [AgentThread]? {
             lock.withLock {
@@ -26,33 +27,50 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
             }
         }
 
-        func replace(with list: T3ThreadList, epoch: Int) {
+        func replace(with list: T3ThreadList, epoch: Int, version: Int) {
             lock.withLock {
+                let isSameMark = epoch == connectionEpoch && version == liveVersion
+                if !isSameMark {
+                    fetchedAt = nil
+                    if !self.list.isLoaded {
+                        var next = list
+                        next.markCurrencyStale()
+                        self.list = next
+                    }
+                    return
+                }
                 var next = list
-                let isSameConnection = epoch == connectionEpoch
-                if !isSameConnection || !hubIsLive { next.markCurrencyStale() }
+                if !hubIsLive { next.markCurrencyStale() }
                 self.list = next
-                fetchedAt = isSameConnection ? Date() : nil
+                fetchedAt = Date()
             }
         }
 
-        func mergeLive(_ items: [T3Wire.ShellItem]) {
+        func mergeLive(_ items: [T3Wire.ShellItem], epoch: Int) {
             guard !items.isEmpty else { return }
             lock.withLock {
-                hubIsLive = true
+                guard epoch == connectionEpoch else { return }
+                let hasSnapshot = items.contains {
+                    if case .snapshot = $0 { return true }
+                    return false
+                }
+                let hasNonSnapshot = items.contains {
+                    if case .snapshot = $0 { return false }
+                    return true
+                }
+                if hasSnapshot { hubIsLive = true }
+                if list.isLoaded || hasNonSnapshot { liveVersion += 1 }
                 guard list.isLoaded else { return }
                 for item in items { list.mergeLive(item) }
             }
         }
 
-        func setHubConnection(_ isOpen: Bool) {
+        func invalidate(epoch: Int) {
             lock.withLock {
-                hubIsLive = isOpen
-                if !isOpen {
-                    connectionEpoch += 1
-                    fetchedAt = nil
-                    list.markCurrencyStale()
-                }
+                hubIsLive = false
+                connectionEpoch = max(connectionEpoch, epoch)
+                fetchedAt = nil
+                list.markCurrencyStale()
             }
         }
 
@@ -153,8 +171,8 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         hub = T3ThreadHub(
             socket: socket,
             scratchRoot: machine.scratchRoot,
-            onShellItems: { items in catalog.mergeLive(items) },
-            onConnectionChange: { isOpen in catalog.setHubConnection(isOpen) }
+            onShellItems: { items, epoch in catalog.mergeLive(items, epoch: epoch) },
+            onEpochReset: { epoch in catalog.invalidate(epoch: epoch) }
         )
         let transferConfig = URLSessionConfiguration.ephemeral
         transferConfig.timeoutIntervalForRequest = 15
@@ -240,8 +258,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         if hubState == .missingRun || catalogState == .missingRun { return true }
         switch hubState {
         case .upToDate: return false
-        case .missingThread, .missingRun: return true
-        case .unloaded: return catalogState != .upToDate
+        case .missingThread, .missingRun, .unloaded: return true
         }
     }
 
@@ -629,7 +646,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         if let cached = catalog.cachedThreads(maxAge: Self.catalogRefreshInterval) {
             return cached
         }
-        let epoch = catalog.currentEpoch
+        let mark = catalog.fetchMark
         let scratchRoot = scratchRoot
         let list = await firstSnapshot(
             T3Wire.Method.subscribeShell,
@@ -641,7 +658,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
             return list.isLoaded ? list : nil
         }
         guard let list else { return nil }
-        catalog.replace(with: list, epoch: epoch)
+        catalog.replace(with: list, epoch: mark.epoch, version: mark.version)
         return list.threadsWithoutWords
     }
 

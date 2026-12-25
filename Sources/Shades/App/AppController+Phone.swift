@@ -402,11 +402,15 @@ extension AppController {
                             inbox.remove(id, because: .ignored, ignoredWords: words ?? (action["shown"] != nil ? existing.wordsMark : nil), at: now())
                             changedInbox = true
                         }
+                        if action["request"] as? String != existing.request, action["shown"] == nil || words != nil {
+                            if settle(action, ignoredWords: words) { changedInbox = true }
+                        }
                     } else if action["shown"] == nil || words != nil {
                         if settle(action, ignoredWords: words) { changedInbox = true }
                     }
                 } else {
-                    if removeRow(id, asOf: action, at: actionAt, because: .ignored) { changedInbox = true }
+                    let exit = Self.reconcileExit(kind: kind, value: action["value"] as? String)
+                    if removeRow(id, asOf: action, at: actionAt, because: exit) { changedInbox = true }
                     if settle(action) { changedInbox = true }
                 }
             case "ignoreApproval":
@@ -428,6 +432,9 @@ extension AppController {
                         if Self.isAbout(idea.shown, raisedAt: idea.at, action, at: actionAt) {
                             inbox.removeIdea(id, suppressForDays: false, ignoredWords: words ?? (action["shown"] != nil ? idea.wordsMark : nil), at: now())
                             changedInbox = true
+                        }
+                        if action["request"] as? String != idea.request, action["shown"] == nil || words != nil {
+                            if settle(action, ignoredWords: words) { changedInbox = true }
                         }
                     } else if action["shown"] == nil || words != nil {
                         if settle(action, ignoredWords: words) { changedInbox = true }
@@ -476,6 +483,15 @@ extension AppController {
     private func settle(_ action: [String: Any], saidNo: Bool = false, ignoredWords: String? = nil) -> Bool {
         guard let request = action["request"] as? String, let threadID = action["threadId"] as? String else { return false }
         return inbox.settle(request, in: threadID, saidNo: saidNo, ignoredWords: ignoredWords, at: now(), title: title(ofThread:))
+    }
+
+    private static func reconcileExit(kind: String, value: String?) -> WaitingVisit.Exit {
+        if kind == "ignoreChoose" { return .chosen }
+        switch value {
+        case "accept": return .allowed
+        case "decline": return .denied
+        default: return .ignored
+        }
     }
 
     private func removeRow(_ id: String, asOf action: [String: Any], at pressed: Date, because exit: WaitingVisit.Exit) -> Bool {

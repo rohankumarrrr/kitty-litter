@@ -1378,6 +1378,7 @@ describe('Cards you answer on your phone while the Mac sleeps', () => {
     }
     assert.deepEqual(settledAs(), ['accept']);
 
+    thread.end();
     const SECOND = { ask: 'Delete the scratch file', why: 'Not needed.' };
     asks(SECOND);
     await lookAgain();

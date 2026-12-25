@@ -554,6 +554,55 @@ final class PhoneHubTests: XCTestCase {
         XCTAssertEqual(fresh.approvals.pending.map(\.id), ["ap-unseen"])
     }
 
+    func testAHubReconcileSettlesReaskedIgnoreAndRecordsMatchingWaitingExit() throws {
+        let noon = Date(timeIntervalSince1970: 1_750_000_000)
+        let firstAsk = InboxEntry(id: "ask-1", kind: .decision, text: "row", threadID: "srv", threadTitle: "Check", at: noon, ask: AskRequest(ask: "Merge it", why: "Tests pass.", readFromWords: false), askedIn: "run-1")
+        let reaskedAsk = InboxEntry(id: "ask-2", kind: .decision, text: "row", threadID: "srv", threadTitle: "Check", at: noon, ask: AskRequest(ask: "Merge it", why: "Tests pass.", readFromWords: false), askedIn: "run-2")
+        let firstIdea = IdeaEntry(id: "idea-1", idea: IdeaRequest(idea: "Sort by date", why: "Faster", size: "small"), threadID: "srv", threadTitle: "Check", kittenID: "/k/steve", at: noon, askedIn: "run-1")
+        let reaskedIdea = IdeaEntry(id: "idea-2", idea: IdeaRequest(idea: "Sort by date", why: "Faster", size: "small"), threadID: "srv", threadTitle: "Check", kittenID: "/k/steve", at: noon, askedIn: "run-2")
+
+        var inbox = Inbox(since: .distantPast)
+        inbox.ask(firstAsk, startedBy: .you, held: false)
+        inbox.fileIdea(firstIdea, at: noon)
+        let controller = hearing(inbox, at: noon)
+
+        let reaskIgnore: [String: Any] = [
+            "id": firstAsk.id, "kind": "ignoreAsk", "value": "ignore",
+            "request": try XCTUnwrap(reaskedAsk.request), "threadId": "srv",
+            "shown": reaskedAsk.shown.proof, "words": try XCTUnwrap(reaskedAsk.wordsMark),
+        ]
+        let reaskIdeaIgnore: [String: Any] = [
+            "id": firstIdea.id, "kind": "ideaAction", "value": "ignore",
+            "request": reaskedIdea.request, "threadId": "srv",
+            "shown": reaskedIdea.shown.proof, "words": reaskedIdea.wordsMark,
+        ]
+        _ = controller.applyPhoneHubReconcile([reaskIgnore, reaskIdeaIgnore])
+        XCTAssertEqual(controller.inbox.entries.map(\.id), ["ask-1"])
+        XCTAssertEqual(controller.inbox.ideas.map(\.id), ["idea-1"])
+        controller.inbox.ask(reaskedAsk, startedBy: .you, held: false)
+        XCTAssertEqual(controller.inbox.entries.map(\.id), [], "re-asked run ignored on hub supersedes the old card and must not re-file on wake")
+        XCTAssertFalse(controller.inbox.fileIdea(reaskedIdea, at: noon))
+
+        let options = [ChoiceRequest.Option(label: "Tonight", does: "Ship it."), ChoiceRequest.Option(label: "Monday", does: "Wait.")]
+        let allowedCard = InboxEntry(id: "allow-1", kind: .decision, text: "row", threadID: "srv", threadTitle: "Check", at: noon, ask: AskRequest(ask: "Ship A", readFromWords: false), askedIn: "run-3")
+        let deniedCard = InboxEntry(id: "deny-1", kind: .decision, text: "row", threadID: "srv", threadTitle: "Check", at: noon, ask: AskRequest(ask: "Ship B", readFromWords: false), askedIn: "run-4")
+        let chosenCard = InboxEntry(id: "choose-1", kind: .decision, text: "row", threadID: "srv", threadTitle: "Check", at: noon, choice: ChoiceRequest(choose: "When?", options: options, why: "Pick."), askedIn: "run-5")
+        var exitsInbox = Inbox(since: .distantPast)
+        for card in [allowedCard, deniedCard, chosenCard] {
+            exitsInbox.ask(card, startedBy: .you, held: false)
+        }
+        let exitsController = hearing(exitsInbox, at: noon)
+        _ = exitsController.applyPhoneHubReconcile([
+            ["id": allowedCard.id, "kind": "ignoreAsk", "value": "accept", "request": try XCTUnwrap(allowedCard.request), "threadId": "srv", "shown": allowedCard.shown.proof],
+            ["id": deniedCard.id, "kind": "ignoreAsk", "value": "decline", "request": try XCTUnwrap(deniedCard.request), "threadId": "srv", "shown": deniedCard.shown.proof],
+            ["id": chosenCard.id, "kind": "ignoreChoose", "value": "0", "request": try XCTUnwrap(chosenCard.request), "threadId": "srv", "shown": chosenCard.shown.proof],
+        ])
+        let exits = Dictionary(uniqueKeysWithValues: exitsController.inbox.record.visits.map { ($0.row, $0.exit) })
+        XCTAssertEqual(exits[allowedCard.id], .allowed)
+        XCTAssertEqual(exits[deniedCard.id], .denied)
+        XCTAssertEqual(exits[chosenCard.id], .chosen)
+    }
+
     func testPhoneHubHealthIsAlwaysAdviceAndNeverBreaksOverallHealth() {
         let disconnected = HealthCheck.findings(from: HealthFacts(phoneHub: .disconnected("offline")))
         let finding = disconnected.first { $0.check == HealthCheck.phoneHub }

@@ -96,10 +96,10 @@ public struct ThreadRequests: Sendable {
 
     private func stillAsks(_ words: [String?], marked mark: String, in turn: Int, of thread: String) -> Bool {
         guard turns[turn].isCompleted else { return false }
+        if turns.contains(where: \.isActive) { return false }
         let since = turns[(turn + 1)...]
-        if since.contains(where: \.isActive) { return false }
         let kind = words.first.flatMap { $0 }
-        if kind == "read" { return since.allSatisfy { $0.spoken.isEmpty } }
+        if kind == "read" { return !turns[turn].spoken.isEmpty && since.allSatisfy { $0.spoken.isEmpty } }
         let named = words.count > 1 ? words[1] : nil
         let idea = kind == "idea" ? named : nil
         let asked = kind == "ask" || kind == "choose" ? named : nil

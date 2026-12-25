@@ -330,6 +330,34 @@ final class AnswerIDTests: XCTestCase {
         XCTAssertEqual(ThreadRequests(staleTurns).standing(of: answer), .cantTell)
     }
 
+    func testEarlierActiveRunOrEmptyReadAskingNeverStillAsks() throws {
+        let entry = ask("change-1", in: "run-2")
+        let answer = try XCTUnwrap(CardAnswer("They pressed it.", pressed: entry.shown, on: entry))
+        let report = "```shades-request\n{\"ask\": \"Merge the tidy-up\"}\n```"
+        let earlierActive = [
+            ThreadTurn(run: "run-1", report: nil, answers: [], isActive: true, isCompleted: false),
+            ThreadTurn(run: "run-2", report: report, answers: []),
+            ThreadTurn(run: "run-3", report: "Still here.", answers: []),
+        ]
+        XCTAssertEqual(ThreadRequests(earlierActive).standing(of: answer), .changed)
+
+        let plain = InboxEntry(
+            id: "read-1", kind: .decision, text: "Asks", threadID: "th-1", threadTitle: "Tidy", at: noon,
+            ask: AskRequest(ask: "Merge the tidy-up", readFromWords: true), askedIn: "run-2"
+        )
+        let plainAnswer = try XCTUnwrap(CardAnswer("Allow", pressed: plain.shown, on: plain))
+        let emptyAsking = [
+            ThreadTurn(run: "run-1", report: "Hi.", answers: []),
+            ThreadTurn(run: "run-2", report: nil, answers: [], spoken: []),
+        ]
+        XCTAssertEqual(ThreadRequests(emptyAsking).standing(of: plainAnswer), .changed)
+        let spokenAsking = [
+            ThreadTurn(run: "run-1", report: "Hi.", answers: []),
+            ThreadTurn(run: "run-2", report: "Can I merge?", answers: []),
+        ]
+        XCTAssertEqual(ThreadRequests(spokenAsking).standing(of: plainAnswer), .asks)
+    }
+
     func testHowManyTriesT3RefusedIsKeptOnlyWhileTheRequestIsOpen() throws {
         var inbox = Inbox(since: .distantPast)
         let first = ask("change-1", in: "run-1")

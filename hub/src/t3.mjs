@@ -581,14 +581,17 @@ export function approvalSummary(kind, item, provider = '') {
 const HAS_TO_SAY_WHAT = new Set(['command', 'file-change', 'file-read']);
 const ONE_WORD = /^[\p{L}\p{N}_-]*$/u;
 const EDGE_PUNCTUATION = /^[\p{P}\p{S}\s]+|[\p{P}\p{S}\s]+$/gu;
-const PLACEHOLDER_FILE = /^(?:(?:a|an|the|some|this|multiple|several)\s+)?files?(?:\s+changes?)?$/i;
+const PLACEHOLDER_FILE = /^(?:(?:a|an|the|some|this|multiple|several)\s+)?(?:files?(?:\s+changes?)?|patch(?:es)?|changes?)$/i;
 const RESULT_LABEL = /\bresult$/i;
-const GENERIC_FILE_PROMPT = /^(?:edit|change|write|modify|update|create|delete|remove|read|view|open|apply)(?:\s+(?:to|from))?(?:\s+(?:a|an|the|some|this|multiple|several))?\s+files?(?:\s+changes?)?$/i;
-const PLACEHOLDER_COMMAND = /^(?:(?:a|an|the|this)\s+)?(?:(?:shell|bash|zsh|sh|terminal)\s+)?(?:command|shell|terminal|tool|bash|zsh|sh)$/i;
-const GENERIC_COMMAND_PROMPT = /^(?:run|execute|invoke|use|call)(?:\s+(?:a|an|the|this))?\s+(?:(?:shell|bash|zsh|sh|terminal)\s+)?(?:command|shell|terminal|tool|bash|zsh|sh)$/i;
-const COMMAND_VERB = /^(?:run|execute|invoke|use|call)\s+([\s\S]+)$/i;
-const FILE_LABELS = /^(?:(?:run|change|edit|write|read)\s*:\s*)+/i;
-const COMMAND_LABELS = /^(?:(?:run|execute)\s*:\s*)+/i;
+const GENERIC_FILE_TOOL = /^(?:(?:the|a|an|this)\s+)?(?:edit|change|write|modify|update|create|delete|remove|read|view|open|apply|patch|file)\s+tool$/i;
+const GENERIC_FILE_PROMPT = /^(?:edit|change|write|modify|update|create|delete|remove|read|view|open|apply|use|allow|approve)(?:\s+(?:to|from))?(?:\s+(?:a|an|the|some|this|multiple|several))?\s+(?:files?(?:\s+changes?)?|patch(?:es)?|changes?|tool)$/i;
+const FILE_VERB = /^(?:use|allow|approve|run|invoke|call|edit|change|write|read)\s+([\s\S]+)$/i;
+const GENERIC_FILE_WORD = /^(?:edit|change|write|modify|update|create|delete|remove|read|view|open|apply|patch|file|tool)$/i;
+const PLACEHOLDER_COMMAND = /^(?:(?:a|an|the|this)\s+)?(?:(?:shell|bash|zsh|sh|terminal|command)\s+)?(?:command|shell|terminal|tool|bash|zsh|sh|execution)$/i;
+const GENERIC_COMMAND_PROMPT = /^(?:run|execute|invoke|use|call|allow|approve)(?:\s+(?:a|an|the|this))?\s+(?:(?:shell|bash|zsh|sh|terminal|command)\s+)?(?:command|shell|terminal|tool|bash|zsh|sh|execution)$/i;
+const COMMAND_VERB = /^(?:run|execute|invoke|use|call|allow|approve)\s+([\s\S]+)$/i;
+const FILE_LABELS = /^(?:(?:run|change|edit|write|read|tool)\s*:\s*)+/i;
+const COMMAND_LABELS = /^(?:(?:run|execute|tool)\s*:\s*)+/i;
 const plainShown = (text) => (typeof text === 'string' ? withoutWhatHides(text).replace(/\s+/g, ' ').trim() : '');
 
 function normalizedAct(text, labels) {
@@ -629,15 +632,20 @@ function chosenAct(kind, item, provider) {
   return { act: plainShown(rawPrompt), usesOwn: false, hasPrompt: Boolean(prompt) };
 }
 
-function isPlaceholderFile(text) {
+function isPlaceholderFile(text, tool) {
   const value = normalizedAct(text, FILE_LABELS);
-  return !value || PLACEHOLDER_FILE.test(value) || RESULT_LABEL.test(value);
+  if (!value || PLACEHOLDER_FILE.test(value) || RESULT_LABEL.test(value)) return true;
+  return Boolean(tool) && value.toLowerCase() === tool.toLowerCase();
 }
 
 function isGenericFilePrompt(text, tool) {
   const value = normalizedAct(text, FILE_LABELS);
-  if (!value || ONE_WORD.test(value) || PLACEHOLDER_FILE.test(value) || RESULT_LABEL.test(value) || GENERIC_FILE_PROMPT.test(value)) return true;
-  return Boolean(tool) && value.toLowerCase() === tool.toLowerCase();
+  if (!value || ONE_WORD.test(value) || PLACEHOLDER_FILE.test(value) || RESULT_LABEL.test(value) || GENERIC_FILE_TOOL.test(value) || GENERIC_FILE_PROMPT.test(value)) return true;
+  const loweredTool = tool.toLowerCase();
+  if (loweredTool && value.toLowerCase() === loweredTool) return true;
+  const afterVerb = FILE_VERB.exec(value)?.[1]?.trim();
+  if (!afterVerb) return false;
+  return GENERIC_FILE_WORD.test(afterVerb) || Boolean(loweredTool && afterVerb.toLowerCase() === loweredTool);
 }
 
 function isGenericCommand(value, tool) {
@@ -665,7 +673,7 @@ export function saysWhatItWouldDo(kind, item, provider = '') {
   if (kind === 'command') {
     return usesOwn ? !isGenericCommandInput(act, tool) : (hasPrompt && !isGenericCommandPrompt(act, tool));
   }
-  return usesOwn ? !isPlaceholderFile(act) : (hasPrompt && !isGenericFilePrompt(act, tool));
+  return usesOwn ? !isPlaceholderFile(act, tool) : (hasPrompt && !isGenericFilePrompt(act, tool));
 }
 
 export function parseAnswerForm(questions) {
@@ -966,6 +974,7 @@ export class T3Client extends EventEmitter {
       this.ws = null;
     }
     this.connected = false;
+    this.shellFresh = false;
   }
 
   async #connectLoop(forceNew) {

@@ -71,6 +71,11 @@ describe('An approval on your phone while the Mac sleeps', () => {
     ["a command of Codex's without one", 'command', codex({ prompt: 'npm test' }, { type: 'command_execution', input: 'npm test' })],
     ["files of Codex's with a reason", 'file-change', codex({ prompt: 'notes.md\nletters.md', reason: 'It tidies both.' }, { type: 'file_change', fileName: 'notes.md' })],
     ["a file of Codex's without one", 'file-change', codex({ prompt: 'Makefile' }, { type: 'file_change', fileName: 'Makefile' })],
+    ['a patch diff file prompt', 'file-change', claude({ prompt: 'patch.diff' }, { type: 'file_change' })],
+    ['a swift file prompt', 'file-change', claude({ prompt: 'edit.swift' }, { type: 'file_change' })],
+    ['a nested tool file prompt', 'file-change', claude({ prompt: 'src/tool.mjs' }, { type: 'file_change' })],
+    ['a README file prompt', 'file-change', claude({ prompt: 'README.md' }, { type: 'file_change' })],
+    ['a bash script command prompt', 'command', claude({ prompt: 'bash script.sh' }, { type: 'command_execution' })],
     ['more permissions', 'permission', codex({ prompt: 'Use the network' })],
     ["a tool's question", 'mcp-elicitation', claude({ prompt: 'Which day?', appName: 'Calendar' })],
   ]) it(`takes your yes to ${what}`, () => assert.equal(saysWhatItWouldDo(kind, item), true));
@@ -91,6 +96,11 @@ describe('An approval on your phone while the Mac sleeps', () => {
     ['a generic execute shell command prompt', 'command', claude({ prompt: 'Execute shell command' }, { type: 'command_execution' })],
     ['a generic run a terminal command prompt', 'command', claude({ prompt: 'Run a terminal command' }, { type: 'command_execution' })],
     ['a generic execute a command prompt', 'command', claude({ prompt: 'Execute a command' }, { type: 'command_execution' })],
+    ['a generic command execution prompt', 'command', claude({ prompt: 'Command execution' }, { type: 'command_execution' })],
+    ['a generic shell execution prompt', 'command', claude({ prompt: 'Shell execution' }, { type: 'command_execution' })],
+    ['a tool-labeled terminal prompt', 'command', claude({ prompt: 'Tool: Terminal' }, { type: 'command_execution', toolName: 'Terminal' })],
+    ['an allow terminal prompt', 'command', claude({ prompt: 'Allow Terminal' }, { type: 'command_execution', toolName: 'Terminal' })],
+    ['an approve bash prompt', 'command', claude({ prompt: 'Approve bash' }, { type: 'command_execution', toolName: 'bash' })],
     ['a labeled placeholder command prompt', 'command', claude({ prompt: 'Run: a command' }, { type: 'command_execution' })],
     ['a command with only hidden chars', 'command', claude({}, { type: 'command_execution', input: '\u200b' })],
     ['a command with hidden chars hiding prompt', 'command', claude({ prompt: 'git status' }, { type: 'command_execution', input: '\u200b' })],
@@ -105,6 +115,18 @@ describe('An approval on your phone while the Mac sleeps', () => {
     ['a generic write some files prompt', 'file-change', claude({ prompt: 'Write some files' }, { type: 'file_change' })],
     ['a generic modify multiple files prompt', 'file-change', claude({ prompt: 'Modify multiple files' }, { type: 'file_change' })],
     ['a generic apply file changes prompt', 'file-change', claude({ prompt: 'Apply file changes' }, { type: 'file_change' })],
+    ['a generic apply patch prompt', 'file-change', claude({ prompt: 'Apply patch' }, { type: 'file_change' })],
+    ['a generic apply changes prompt', 'file-change', claude({ prompt: 'Apply changes' }, { type: 'file_change' })],
+    ['a generic edit tool prompt', 'file-change', claude({ prompt: 'Edit tool' }, { type: 'file_change' })],
+    ['a generic write tool prompt', 'file-change', claude({ prompt: 'Write tool' }, { type: 'file_change' })],
+    ['a generic read tool prompt', 'file-read', claude({ prompt: 'Read tool' }, { type: 'dynamic_tool', toolName: 'Read' })],
+    ['a generic change tool prompt', 'file-change', claude({ prompt: 'Change tool' }, { type: 'file_change' })],
+    ['a tool-labeled edit prompt', 'file-change', claude({ prompt: 'Tool: Edit' }, { type: 'file_change', toolName: 'Edit' })],
+    ['a use edit prompt', 'file-change', claude({ prompt: 'Use Edit' }, { type: 'file_change', toolName: 'Edit' })],
+    ['an allow edit prompt', 'file-change', claude({ prompt: 'Allow Edit' }, { type: 'file_change', toolName: 'Edit' })],
+    ['an approve write prompt', 'file-change', claude({ prompt: 'Approve Write' }, { type: 'file_change', toolName: 'Write' })],
+    ['a file-change whose fileName equals toolName', 'file-change', claude({ prompt: 'Edit' }, { type: 'file_change', toolName: 'Edit', fileName: 'Edit' })],
+    ['a file-read whose fileName equals toolName', 'file-read', claude({ prompt: 'Read' }, { type: 'dynamic_tool', toolName: 'Read', fileName: 'Read' })],
     ['a generic change a file prompt', 'file-change', claude({ prompt: 'Change a file' }, { type: 'file_change' })],
     ['a generic change file prompt', 'file-change', claude({ prompt: 'Change file' }, { type: 'file_change' })],
     ['a generic change some files prompt', 'file-change', claude({ prompt: 'Change some files' }, { type: 'file_change' })],
@@ -226,5 +248,13 @@ describe('The ways an answer to a card can leave the phone hub', () => {
       assert.equal(await client.answerCard({ threadId: 'th-1', request, answerTo: () => 'Yes', followUpBehavior: 'steer', lastRefused: 0, noteRefused: (number) => noted.push(number) }), true);
       assert.deepEqual([sent, noted], [commands, refused]);
     }
+  });
+
+  it('clears shellFresh when T3Client stops', () => {
+    const client = new T3Client({ origin: 'http://127.0.0.1:1', stateDir: makeTempDir() });
+    client.connected = true;
+    client.shellFresh = true;
+    client.stop();
+    assert.deepEqual([client.connected, client.shellFresh], [false, false]);
   });
 });

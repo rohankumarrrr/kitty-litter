@@ -54,7 +54,7 @@ function cardOf(thread, { run, at, mark, request }) {
 }
 
 function canBeAnswered({ asking, isWholeNow, isUpToDate, isAtWork }, run, card) {
-  return isWholeNow ? isUpToDate && asking.stillAsks(run, card) : !isAtWork;
+  return !isAtWork && (isWholeNow ? isUpToDate && asking.stillAsks(run, card) : true);
 }
 
 function readFromWords(entry, thread) {

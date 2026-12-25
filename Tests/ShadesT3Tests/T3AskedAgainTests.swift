@@ -21,7 +21,7 @@ final class T3AskedAgainTests: XCTestCase {
     private let ran = "turn-item:provider:claudeAgent:native-item:n1"
     private let day = Date(timeIntervalSince1970: 1_800_000_000)
 
-    private func standIn(_ items: [String: String]) async throws -> (T3Backend, Script) {
+    private func standIn(_ items: [String: String], shell: String? = nil) async throws -> (T3Backend, Script) {
         let script = Script(items)
         let local = try await LocalT3 { asked in
             switch asked.path {
@@ -42,7 +42,9 @@ final class T3AskedAgainTests: XCTestCase {
             case "orchestration.dispatchCommand":
                 script.take(payload)
                 return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Success","value":{"sequence":2}}}"#
-            case "orchestration.subscribeShell": return nil
+            case "orchestration.subscribeShell":
+                guard let shell else { return nil }
+                return #"{"_tag":"Chunk","requestId":"\#(id)","values":[\#(shell)]}"#
             default: break
             }
             return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Failure","cause":[{"_tag":"Fail","error":{"message":"No such thing"}}]}}"#
@@ -107,6 +109,30 @@ final class T3AskedAgainTests: XCTestCase {
             XCTAssertEqual(error as? T3Error, .connectionLost)
         }
         XCTAssertEqual(missingScript.taken, [])
+    }
+
+    func testAnApprovalWithoutNativeDriverRequiresFreshShellProvider() async throws {
+        let promptOnly = #"{"id":"i","type":"runtime_request","status":"waiting","prompt":"It needs the network."}"#
+        let (unloaded, unloadedScript) = try await standIn([asked: promptOnly], shell: nil)
+        do {
+            try await unloaded.respond(to: approval("Run: It needs the network."), with: .accept)
+            XCTFail("must never fall back to an empty provider when shell is unloaded")
+        } catch {
+            XCTAssertEqual(error as? T3Error, .connectionLost)
+        }
+        XCTAssertEqual(unloadedScript.taken, [])
+
+        let codexShell = #"{"kind":"snapshot","snapshot":{"projects":[{"id":"p","title":"P","workspaceRoot":"/p"}],"threads":[{"id":"t","projectId":"p","title":"Work","status":"waiting","updatedAt":"2026-01-01T00:00:00.000Z","providerInstanceId":"codex","modelSelection":{"instanceId":"codex","model":"gpt-5"},"lineage":{},"latestRunId":"run-1","activeRunId":"run-1","pendingRuntimeRequest":{"id":"req","kind":"command","createdAt":"2026-01-01T00:00:00.000Z","blocking":true}}]}}"#
+        let (loaded, loadedScript) = try await standIn([asked: promptOnly], shell: codexShell)
+        do {
+            try await loaded.respond(to: approval("Run: It needs the network."), with: .accept)
+            XCTFail("codex approval must format with Codex says, never Run:")
+        } catch {
+            XCTAssertEqual(error as? ApprovalChanged, ApprovalChanged(now: approval("Run a command\nCodex says: It needs the network.")))
+        }
+        XCTAssertEqual(loadedScript.taken, [])
+        try await loaded.respond(to: approval("Run a command\nCodex says: It needs the network."), with: .accept)
+        XCTAssertEqual(loadedScript.taken, ["accept"])
     }
 
     func testAQuestionIsAnsweredOnlyWhileItAsksWhatItsCardShowed() async throws {

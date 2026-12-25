@@ -8,8 +8,13 @@ extension T3Backend {
         for (number, intent) in Self.tries(after: refused, steers: behavior == .steer) {
             let unread = refusal == nil ? T3Error.notRunning : T3Error.connectionLost
             guard let read = await reader.readWhole(answer.threadID) else { throw unread }
-            if read.hasDroppedItems {
-                if case .answered(let text?) = ThreadRequests(T3Wire.turns(in: read)).standing(of: answer) {
+            if Self.isIncomplete(read) {
+                if let exact = T3Wire.sentMessages(in: read).filter({ $0.id == answer.request }).compactMap(\.text).first {
+                    return exact == answer.text ? .yours : .another(exact)
+                }
+                if !read.hasIncompleteRunsOrSpoken,
+                   case .answered(let text?) = ThreadRequests(T3Wire.turns(in: read)).standing(of: answer)
+                {
                     return text == answer.text ? .yours : .another(text)
                 }
                 guard answer.isCarriedOut else { return .cantTell }
@@ -41,7 +46,7 @@ extension T3Backend {
                 if intent == nil { await refused.note(number) }
             }
         }
-        guard let after = await reader.readWhole(answer.threadID), !after.hasDroppedItems else { throw T3Error.connectionLost }
+        guard let after = await reader.readWhole(answer.threadID), !Self.isIncomplete(after) else { throw T3Error.connectionLost }
         switch Self.standing(of: answer, in: after) {
         case .answered(let text?): return text == answer.text ? .yours : .another(text)
         case .answered(nil): throw T3Error.connectionLost
@@ -51,8 +56,12 @@ extension T3Backend {
         throw T3Error.connectionLost
     }
 
+    private static func isIncomplete(_ read: T3Wire.Projection) -> Bool {
+        read.hasDroppedItems || read.hasIncompleteRunsOrSpoken
+    }
+
     private static func standing(of answer: CardAnswer, in read: T3Wire.Projection) -> ThreadRequests.Standing {
-        guard !read.hasDroppedItems else { return .cantTell }
+        guard !isIncomplete(read) else { return .cantTell }
         return ThreadRequests(T3Wire.turns(in: read)).standing(of: answer)
     }
 
@@ -98,7 +107,7 @@ extension T3Wire {
     }
 
     static func turns(in projection: Projection) -> [ThreadTurn] {
-        let runs = projection.runs.compactMap(\.value).sorted { ($0.ordinal ?? 0) < ($1.ordinal ?? 0) }
+        let runs = projection.runs.compactMap(\.value).sorted { ($0.ordinal ?? .max) < ($1.ordinal ?? .max) }
         let spoken = ownItems(projection.turnItems.compactMap(\.value)).filter(\.isSpoken)
         let spokenByRun = Dictionary(grouping: spoken.compactMap { item in
             item.runId.flatMap { run in item.text.map { (run, $0) } }

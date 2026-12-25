@@ -1097,6 +1097,20 @@ enum T3Wire {
                 || turnItems.contains { $0.value == nil || $0.value?.textOmitted == true }
                 || (messages ?? []).contains { $0.value == nil || $0.value?.textOmitted == true }
         }
+        var hasIncompleteRunsOrSpoken: Bool {
+            let decodedRuns = runs.compactMap(\.value)
+            var ordinals: Set<Int> = []
+            var runIDs: Set<String> = []
+            for run in decodedRuns {
+                guard let ordinal = run.ordinal, ordinal >= 1, ordinals.insert(ordinal).inserted else { return true }
+                guard runIDs.insert(run.id).inserted else { return true }
+            }
+            let spoken = T3Wire.ownItems(turnItems.compactMap(\.value)).filter(\.isSpoken)
+            return spoken.contains { item in
+                guard let runID = item.runId else { return true }
+                return !runIDs.contains(runID)
+            }
+        }
         var latestRunID: String? {
             if let id = thread.latestRunId { return id }
             let valid = runs.compactMap(\.value)
