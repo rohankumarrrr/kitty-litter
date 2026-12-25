@@ -446,10 +446,12 @@ extension ChannelPane {
     }
 
     private var answering: AnsweringPart? {
-        if let question = composer.questionDrawer.question {
-            return AnsweringPart(questionID: question.id, part: composer.questionDrawer.partIndex, isInDrawer: true)
+        let targeted: AgentQuestion? = if case .question(let question)? = composer.target { question } else { nil }
+        let drawer = composer.questionDrawer
+        if let question = drawer.question, drawer.currentPartTakesWords || targeted != nil {
+            return AnsweringPart(questionID: question.id, part: drawer.partIndex, isInDrawer: true)
         }
-        guard case .question(let question)? = composer.target else { return nil }
+        guard let question = targeted else { return nil }
         return AnsweringPart(questionID: question.id, part: parts.answers[question.id]?.count ?? 0, isInDrawer: false)
     }
 

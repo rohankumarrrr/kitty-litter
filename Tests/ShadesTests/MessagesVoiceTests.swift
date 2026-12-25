@@ -306,6 +306,27 @@ final class MessagesVoiceTests: XCTestCase {
         XCTAssertEqual(pane.composer.textView.string, "")
     }
 
+    func testTalkingWhileAQuestionTakesOnlyItsOptionsStillSendsToTheThread() throws {
+        let form = AnswerForm(parts: [
+            .init(key: "branch", text: "Which branch?", options: ["Main", "Staging"], values: ["main", "staging"], takesOwnWords: false),
+        ])
+        let question = AgentQuestion(id: "q", threadID: "t", threadTitle: "Work", text: "Which branch?", form: form)
+        let view = ChannelsView(frame: NSRect(x: 0, y: 0, width: 820, height: 560))
+        var sent: [String] = []
+        view.onAction = { if case .send(let text, .thread("t", _, _), _, _, _, _) = $0 { sent.append(text) } }
+        view.show(book(questions: [question]))
+        view.select(.thread("t", in: .channel(.of(steve))))
+        let pane = view.threadPane
+        XCTAssertEqual(pane.composer.questionDrawer.question?.id, "q")
+
+        startListening(in: pane)
+        pane.streamDictation("check the build first")
+        pane.composer.mic.showListening(false)
+        pane.spoke("Check the build first.")
+        XCTAssertEqual(sent, ["Check the build first."])
+        XCTAssertEqual(pane.composer.textView.string, "")
+    }
+
     func testTalkingToTheSecondPartOfAQuestionAnswersTheSecondPart() throws {
         let form = AnswerForm(parts: [
             .init(key: "where", text: "Which environment?", options: [], values: [], takesOwnWords: true),
