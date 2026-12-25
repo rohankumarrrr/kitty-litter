@@ -224,7 +224,7 @@ enum PageCards {
           if (item.kind === 'question') question(item, body, false);
 
           const buttons = el('div', 'buttons');
-          const disableAll = () => { buttons.querySelectorAll('button').forEach((b) => { b.disabled = true; }); };
+          const press = (sent) => pressOnce(buttons, sent);
           const openBtn = () => item.thread
             ? button(words.viewThread, () => go(item.thread, 'push'))
             : item.t3 ? button(words.openInT3, () => openInT3(item.t3)) : null;
@@ -260,14 +260,8 @@ enum PageCards {
             const allow = choices.find((c) => c.value === 'accept');
             if (deny && allow) {
               const pair = el('div', 'pair');
-              pair.append(button(deny.label, () => {
-                disableAll();
-                act({ act: actKind, id: item.id, value: deny.value });
-              }));
-              const allowBtn = button(allow.label, () => {
-                disableAll();
-                act({ act: actKind, id: item.id, value: allow.value });
-              }, 'go');
+              pair.append(button(deny.label, () => press({ act: actKind, id: item.id, value: deny.value })));
+              const allowBtn = button(allow.label, () => press({ act: actKind, id: item.id, value: allow.value }), 'go');
               blockReturn(allowBtn);
               pair.append(allowBtn);
               buttons.append(pair);
@@ -281,10 +275,7 @@ enum PageCards {
                   extra.append(button(choice.label, () => go(item.open, 'push')));
                   continue;
                 }
-                const btn = button(choice.label, () => {
-                  disableAll();
-                  act({ act: actKind, id: item.id, value: choice.value });
-                }, choice.value === 'acceptForSession' ? 'session' : null);
+                const btn = button(choice.label, () => press({ act: actKind, id: item.id, value: choice.value }), choice.value === 'acceptForSession' ? 'session' : null);
                 if (choice.value === 'accept' || choice.value === 'acceptForSession') blockReturn(btn);
                 extra.append(btn);
               }
@@ -336,10 +327,7 @@ enum PageCards {
             body.append(foot);
             const extra = el('div', 'extra');
             if (item.open) extra.append(button(words.replyOwnWords, () => go(item.open, 'push')));
-            extra.append(button(words.ignoreItem, () => {
-              disableAll();
-              act({ act: 'choose', id: item.id, value: 'ignore' });
-            }));
+            extra.append(button(words.ignoreItem, () => press({ act: 'choose', id: item.id, value: 'ignore' })));
             const open = openBtn();
             if (open) extra.append(open);
             buttons.append(extra);
@@ -382,13 +370,11 @@ enum PageCards {
                 confirm.disabled = true;
                 confirm.textContent = words.sending;
                 group.querySelectorAll('input').forEach((input) => { input.disabled = true; });
-                disableAll();
-                act({ act: 'ask', id: item.id, value: picked.value }).then((done) => {
+                press({ act: 'ask', id: item.id, value: picked.value }).then((done) => {
                   if (done) return;
                   confirm.disabled = false;
                   confirm.textContent = picked.label;
                   group.querySelectorAll('input').forEach((input) => { input.disabled = false; });
-                  buttons.querySelectorAll('button').forEach((b) => { b.disabled = false; });
                 });
               };
               body.append(group);
@@ -401,12 +387,10 @@ enum PageCards {
               const extra = el('div', 'extra');
               if (ignoreChoice) {
                 extra.append(button(ignoreChoice.label, () => {
-                  disableAll();
                   if (confirm) confirm.disabled = true;
                   if (group) group.querySelectorAll('input').forEach((input) => { input.disabled = true; });
-                  act({ act: 'ask', id: item.id, value: ignoreChoice.value }).then((done) => {
+                  press({ act: 'ask', id: item.id, value: ignoreChoice.value }).then((done) => {
                     if (done) return;
-                    buttons.querySelectorAll('button').forEach((b) => { b.disabled = false; });
                     if (group) group.querySelectorAll('input').forEach((input) => { input.disabled = false; });
                     if (confirm) confirm.disabled = !picked;
                   });
@@ -442,6 +426,14 @@ enum PageCards {
           return node;
         }
 
+        async function pressOnce(buttons, sent) {
+          const pressed = [...buttons.querySelectorAll('button')];
+          pressed.forEach((b) => { b.disabled = true; });
+          const done = await act(sent);
+          if (!done) pressed.forEach((b) => { b.disabled = false; });
+          return done;
+        }
+
         function question(item, node, inChat) {
           const parts = item.parts || [];
           if (!parts.length) return null;
@@ -459,11 +451,7 @@ enum PageCards {
             const choices = el('div', 'buttons');
             for (const choice of part.choices) {
               const pick = button(choice.label, () => {
-                if (instant) {
-                  choices.querySelectorAll('button').forEach((b) => { b.disabled = true; });
-                  act({ act: 'answer', id: item.id, answers: [[choice.value]] });
-                  return;
-                }
+                if (instant) return pressOnce(choices, { act: 'answer', id: item.id, answers: [[choice.value]] });
                 const was = chosen(part, picked[index]);
                 const now = !part.several ? [choice.value] : was.includes(choice.value) ? was.filter((value) => value !== choice.value) : was.concat(choice.value);
                 picked[index] = part.choices.map((c) => c.value).filter((value) => now.includes(value));
