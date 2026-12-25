@@ -505,9 +505,10 @@ extension AppController {
                 if !heardBack, let warning { takeBackNotice(warning) }
                 if !heardBack { didntSendToServer(noted) }
                 reached = heardBack
+                let gotThere = landedAt != nil
                 let problem = CatWords.problem(error, while: .agents)
                 land(.stopped(problem))
-                if !heardBack { unheard?(problem) }
+                if !heardBack, !gotThere { unheard?(problem) }
                 say(problem, unasked: heardBack)
             }
             land(.stopped(CatWords.noReply))

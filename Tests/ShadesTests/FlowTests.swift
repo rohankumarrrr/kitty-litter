@@ -5099,6 +5099,53 @@ final class FlowTests: XCTestCase {
         await settle()
     }
 
+    private func openSteveThread() {
+        kittens = [steve]
+        let thread = AgentThread(id: "s", title: "Tidy the site", projectTitle: "Steve", status: .completed, model: "m", updatedAt: clock, runtimeMode: .auto, projectPath: "/k/steve")
+        backend.origins["s"] = ThreadOrigin(title: thread.title, projectPath: thread.projectPath, startedBy: .person)
+        controller.threadsChanged([thread])
+        controller.channelsPressed()
+    }
+
+    private func reply(_ words: String, files: [Drop] = []) {
+        controller.messagesAction(.send(words, to: .thread(id: "s", title: "Tidy the site"), shownIn: .of(steve), files: files))
+    }
+
+    func testAMessageItsThreadHasNeverSaysItFailedWhenTheConnectionDropsRightAfter() async throws {
+        openSteveThread()
+        backend.droppedAfterReply = URLError(.networkConnectionLost)
+        for (words, files) in [("Just words", []), ("Like this?", [picture])] {
+            backend.replies = [[]]
+            reply(words, files: files)
+            await settle()
+            let shown = try XCTUnwrap(shownBook?.threads["s"]?.messages.last { $0.speaker == .you })
+            XCTAssertEqual(shown.text, words)
+            XCTAssertNil(shown.failure, words)
+        }
+        backend.forwardError = URLError(.notConnectedToInternet)
+        for (words, files) in [("More words", []), ("Or this?", [picture])] {
+            reply(words, files: files)
+            await settle()
+            let shown = shownBook?.threads["s"]?.messages.last { $0.speaker == .you }
+            XCTAssertEqual(shown?.failure, CatWords.problem(URLError(.notConnectedToInternet), while: .agents), "\(words): that one never got there")
+        }
+    }
+
+    func testAnAnswerItsThreadHasStaysAnsweredWhenTheConnectionDropsRightAfter() async throws {
+        for files in [[], [picture]] {
+            let thread = AgentThread(id: "s", title: "Tidy the site", projectTitle: "Steve", status: .completed, model: "m", updatedAt: clock, runtimeMode: .auto, projectPath: "/k/steve", lastRunID: "run-1", lastRunEndedAt: clock)
+            var inbox = Inbox(since: .distantPast)
+            inbox.file(SortedReport(decision: "Blue or green?"), from: thread, startedBy: .you, at: clock, id: { "asks" })
+            controller = makeController(inbox: inbox)
+            openSteveThread()
+            backend.replies = [[]]
+            backend.droppedAfterReply = URLError(.networkConnectionLost)
+            controller.messagesAction(.send("Blue", to: .thread(id: "s", title: "Tidy the site", report: "asks"), shownIn: .of(steve), files: files))
+            await settle()
+            XCTAssertNotNil(try XCTUnwrap(controller.inbox.entries.first { $0.id == "asks" }).repliedAt, "with \(files.count) files")
+        }
+    }
+
     func testMoreFilesThanOneMessageTakesGoInOrderWithYourWordsOnTheFirst() async {
         await replyWithPages(23, inMessages: 3)
         let sent = forwarded.map(\.prompt.text)

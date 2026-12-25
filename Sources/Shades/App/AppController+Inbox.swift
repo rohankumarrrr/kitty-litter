@@ -229,6 +229,7 @@ extension AppController {
         }
         forwardTask = Task {
             var heardBack = false
+            var gotThere = false
             var choiceCleared = false
             var noted: String?
             @MainActor
@@ -242,6 +243,7 @@ extension AppController {
             do {
                 for try await event in backend.forward(threadID: threadID, text: text, attachments: [], behavior: behavior) {
                     if case .started = event {
+                        gotThere = true
                         noted = noteSentToServer(words, in: threadID, withScreen: false)
                         clearChoiceIfNeeded()
                         if messagesHome(ofThread: threadID) == nil {
@@ -257,13 +259,15 @@ extension AppController {
             } catch {
                 if heardBack || choiceCleared { return }
                 didntSendToServer(noted)
-                if let entryID {
-                    inbox.markReplied(entryID, at: nil)
-                    keepInbox()
-                    inboxChanged()
-                }
                 let problem = CatWords.problem(error, while: .agents)
-                channels.failed(echoID, because: problem)
+                if !gotThere {
+                    if let entryID {
+                        inbox.markReplied(entryID, at: nil)
+                        keepInbox()
+                        inboxChanged()
+                    }
+                    channels.failed(echoID, because: problem)
+                }
                 say(problem)
             }
         }
