@@ -97,6 +97,7 @@ final class PrivateMarksTests: XCTestCase {
         for path in ["/home/kettle", "/home/kettle/garden", "/home/Kettle/work/garden", "/Users/kettle/garden"] {
             XCTAssertEqual(answer(plain, there(path, "github.com/someone/garden")), false, "the server account's own name: \(path)")
         }
+        try FileManager.default.createDirectory(at: home.appendingPathComponent("root"), withIntermediateDirectories: true)
         let root = try marks("root")
         for (path, isPrivate) in ["/root": false, "/root/garden": false, "/home/root/garden": false, "/root/Root/garden": true, "/srv/root/garden": true, "/home/someone/root": true] {
             XCTAssertEqual(answer(root, there(path, "github.com/someone/garden")), isPrivate, path)
