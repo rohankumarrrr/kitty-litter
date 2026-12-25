@@ -33,6 +33,28 @@ final class T3ThreadListTests: XCTestCase {
             .replacingOccurrences(of: "__ROOT__", with: root)
     }
 
+    func testAThreadCarriesItsProjectsOwnRepositoriesHoweverManyProjectsShareThem() throws {
+        let shared = #"{"canonicalKey":"github.com/someone/garden","origin":{"canonicalKey":"github.com/fork/garden"}}"#
+        let projects = [
+            ("one", shared, "null"), ("two", shared, "[]"), ("plain", "null", "null"), ("wide", #"{"canonicalKey":"github.com/someone/shed","origin":7}"#, #"[{"path":"/elsewhere","name":"x"}]"#),
+            ("odd", #"{"canonicalKey":7}"#, "7"),
+        ].map { id, repository, folders in
+            project(id: id, root: "/srv/\(id)").replacingOccurrences(of: #""repositoryIdentity":null"#, with: #""repositoryIdentity":\#(repository),"trackedFolders":\#(folders)"#)
+        }
+        var list = T3ThreadList()
+        list.apply(try snapshot(threads: ["one", "two", "plain", "wide", "odd", "gone"].map { thread(id: $0, project: $0) }, projects: projects))
+        let folders = Dictionary(uniqueKeysWithValues: list.agentThreads(summaries: [:]).map { ($0.id, $0.project) })
+        let garden = ["github.com/someone/garden", "github.com/fork/garden"]
+        XCTAssertEqual(folders["one"], ProjectFolder(path: "/srv/one", repositories: garden))
+        XCTAssertEqual(folders["two"], ProjectFolder(path: "/srv/two", repositories: garden))
+        XCTAssertEqual(folders["plain"], ProjectFolder(path: "/srv/plain"))
+        XCTAssertEqual(folders["wide"], ProjectFolder(path: "/srv/wide", repositories: ["github.com/someone/shed"], otherFolders: ["/elsewhere"]))
+        XCTAssertEqual(folders["odd"], ProjectFolder(path: "/srv/odd", otherFolders: nil))
+        XCTAssertEqual(folders["gone"], .some(nil))
+        list.apply(try snapshot(threads: [], projects: projects))
+        XCTAssertEqual(Set(list.projectFolders), Set(folders.values.compactMap { $0 }), "with no thread left in any of them")
+    }
+
     func testALastRunIsReadWhenThereIsOneAndNotNeededWhenThereIsnt() throws {
         let withRun = thread(id: "ran", status: "completed")
             .replacingOccurrences(of: #""latestRunId":null"#, with: #""latestRunId":"run-3""#)

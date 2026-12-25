@@ -536,6 +536,8 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         T3Project.onlyProject(in: try await projects(), forRepository: repository)?.path
     }
 
+    public func projectFolders() async -> [ProjectFolder] { await hub.projectFolders() }
+
     public func projectID(forRepository repository: String) async throws -> String? {
         T3Project.onlyProject(in: try await projects(), forRepository: repository)?.id
     }
@@ -757,6 +759,8 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
             T3Wire.GetThreadProjection(threadId: threadID)
         ) else { return nil }
         let path = await hub.projects().first { $0.id == projection.thread.projectId }?.path
+        var folder: ProjectFolder?
+        if let id = projection.thread.projectId { folder = await hub.folder(ofProject: id) }
         var firstMessage: T3Wire.TurnItem?
         var couldntRead = false
         for id in projection.isFromPerson ? [] : projection.firstMessageItemIDs(threadID: threadID) where firstMessage == nil {
@@ -768,7 +772,13 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
             }
         }
         let starter = projection.startedBy(firstMessage: firstMessage)
-        return ThreadOrigin(title: projection.thread.title, projectPath: path, startedBy: starter == .unknown && couldntRead ? .unread : starter)
+        return ThreadOrigin(
+            title: projection.thread.title,
+            projectPath: path,
+            worktreePath: projection.thread.worktreePath,
+            startedBy: starter == .unknown && couldntRead ? .unread : starter,
+            project: folder
+        )
     }
 
     public func open(threadID: String) async throws {

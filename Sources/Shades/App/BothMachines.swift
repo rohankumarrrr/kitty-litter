@@ -23,6 +23,7 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
     private let mac: AgentBackend
     private let server: ServerSide
     private let sendsScreen: Bool
+    private let privacy: ServerPrivacy
     private var _onServerUpdate: (@Sendable (ServerUpdate) -> Void)?
     private var takingScreen: Set<String> = []
     private var listsFromServer = 0
@@ -35,16 +36,18 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
     private var isAskingTheServerForSchedules = false
     private var pathsHere: [String: String] = [:]
     private var repositoriesThere: [String: String] = [:]
+    private var foldersThere: [ProjectFolder] = []
 
     private struct ServerList {
         let number: Int
         let threads: [AgentThread]
     }
 
-    init(mac: AgentBackend, server: ServerSide, sendsScreen: Bool = false) {
+    init(mac: AgentBackend, server: ServerSide, sendsScreen: Bool = false, privacy: ServerPrivacy = ServerPrivacy(nil)) {
         self.mac = mac
         self.server = server
         self.sendsScreen = sendsScreen
+        self.privacy = privacy
     }
 
     var onServerUpdate: (@Sendable (ServerUpdate) -> Void)? {
@@ -68,15 +71,24 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
     private func asOnThisMac(_ threads: [AgentThread], asksTheServer: Bool = true, from list: Int? = nil) async -> [AgentThread] {
         var folders: [String: String] = [:]
         for path in Set(threads.compactMap(\.projectPath)) { folders[path] = await pathHere(forServerPath: path, asksTheServer: asksTheServer) }
-        let here = threads.map { thread in
+        let places = threads.map { thread in
+            ServerPrivacy.Place(
+                project: thread.project,
+                folders: thread.folders.isEmpty ? [thread.projectPath].compactMap { $0 } : thread.folders,
+                onThisMac: thread.projectPath.flatMap { folders[$0] }
+            )
+        }
+        let answers = await privacy.answers(for: Set(places + places.map(Self.wholeProject(of:))), waits: asksTheServer)
+        let here = zip(threads, places).map { thread, place in
             var thread = thread
-            let originalFolders = thread.folders.isEmpty ? [thread.projectPath].compactMap { $0 } : thread.folders
-            let folderHere = thread.projectPath.flatMap { folders[$0] }
+            let folderHere = place.onThisMac
             thread.machine = .server
             thread.mayBeSentScreen = sendsScreen && folderHere != nil
             if let folderHere { thread.projectPath = folderHere }
             thread.folders = folderHere.map { [$0] } ?? []
-            thread.remoteFolders = originalFolders
+            thread.remoteFolders = place.folders
+            thread.isPrivateOnServer = answers[place] ?? nil
+            thread.project?.isPrivate = answers[Self.wholeProject(of: place)] ?? nil
             return thread
         }
         lock.withLock {
@@ -89,12 +101,37 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
         return here
     }
 
+    private static func wholeProject(of place: ServerPrivacy.Place) -> ServerPrivacy.Place {
+        var whole = place
+        if let project = place.project { whole.folders = [project.path] }
+        return whole
+    }
+
+    var serverFolders: [ProjectFolder] {
+        lock.withLock { foldersThere }
+    }
+
+    private func readFoldersThere(for list: Int) async {
+        let folders = await server.projectFolders()
+        let places = folders.map { ServerPrivacy.Place(project: $0, folders: [$0.path], onThisMac: nil) }
+        let answers = await privacy.answers(for: Set(places), waits: true)
+        let answered = zip(folders, places).map { folder, place in
+            var folder = folder
+            folder.isPrivate = answers[place] ?? nil
+            return folder
+        }
+        lock.withLock {
+            if list == listsFromServer { foldersThere = answered }
+        }
+    }
+
     private func place(_ fromServer: [AgentThread]) async -> ServerList {
         let number = lock.withLock { () -> Int in
             listsFromServer += 1
             toPlaceHere = nil
             return listsFromServer
         }
+        await readFoldersThere(for: number)
         let here = await asOnThisMac(fromServer, from: number)
         keepToPlace(ServerList(number: number, threads: fromServer))
         return ServerList(number: number, threads: here)
@@ -206,6 +243,8 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
     func signedInUntil(tryingAgain: Bool) async throws -> Date? { try await server.signedInUntil(tryingAgain: tryingAgain) }
 
     func projectID(forRepository repository: String) async throws -> String? { try await server.projectID(forRepository: repository) }
+
+    func projectFolders() async -> [ProjectFolder] { await server.projectFolders() }
 
     func folder(forRepository repository: String) async throws -> String? { try await server.folder(forRepository: repository) }
 
@@ -347,7 +386,13 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
     func origin(of threadID: String) async -> ThreadOrigin? {
         guard isOnServer(threadID) else { return await mac.origin(of: threadID) }
         guard var origin = await server.origin(of: threadID) else { return nil }
-        guard let path = origin.projectPath, let here = await pathHere(forServerPath: path) else {
+        var here: String?
+        if let path = origin.projectPath { here = await pathHere(forServerPath: path) }
+        let place = ServerPrivacy.Place(project: origin.project, folders: origin.folders, onThisMac: here)
+        origin.isPrivateOnServer = await privacy.answers(for: [place], waits: true)[place] ?? nil
+        origin.machine = .server
+        origin.folders = here.map { [$0] } ?? []
+        guard let here else {
             origin.startedBy = .unknown
             return origin
         }

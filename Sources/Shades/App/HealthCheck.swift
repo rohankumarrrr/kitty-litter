@@ -45,6 +45,8 @@ struct HealthFacts: Equatable {
     var server: ServerHealth?
     var serverGetsScreen = false
     var phoneHub: PhoneHubHealth?
+    var privateListUnreadable = false
+    var privateFolderGone = false
     var usage: UsageHealth?
     var frontDoorProblem: FrontDoorProblem?
     var frontDoorProjectTrouble: String?
@@ -204,6 +206,8 @@ enum HealthCheck {
         if let fallback = facts.claudeFallback { results.append(claudeFallbackFinding(fallback)) }
         if let server = facts.server { results.append(serverFinding(server, getsScreen: facts.serverGetsScreen)) }
         if let hub = facts.phoneHub { results.append(phoneHubFinding(hub)) }
+        if facts.privateListUnreadable { results.append(privateListUnreadable) }
+        if facts.privateFolderGone { results.append(privateFolderGone) }
         if let usage = facts.usage { results.append(usageFinding(usage)) }
         if let took = facts.quickestUpdate, took > slowUpdate { results.append(keepingUpFinding(took)) }
         if facts.lockdownKittenGone {
@@ -365,6 +369,22 @@ enum HealthCheck {
             )
         }
     }
+
+    static let privateListUnreadable = HealthFinding(
+        check: "private folders",
+        ok: false,
+        problem: "I can't read your list of private folders, so no model reads what any thread says until I can. Reports aren't sorted or summed up, and I can't tell you what a session last said.",
+        fix: "Run shades --private-folders with the full path of each one, or with none, then choose Restart from my menu.",
+        advice: true
+    )
+
+    static let privateFolderGone = HealthFinding(
+        check: privateListUnreadable.check,
+        ok: false,
+        problem: "A folder on your list of private folders is missing, or I can't open it. Until I can, no model reads what a thread on your server says in a folder this Mac has no copy of.",
+        fix: "Put it back, or run shades --private-folders with the full path of each one to keep private, then choose Restart from my menu.",
+        advice: true
+    )
 
     static let phoneHub = "phone hub"
 

@@ -27,7 +27,7 @@ final class T3OriginTests: XCTestCase {
         .value(#"{"item":{"id":"m","type":"user_message","status":"completed","createdBy":"agent","senderThreadId":"\#(sender)","inputIntent":"\#(intent)"}}"#)
     }
 
-    private func whoStarted(projection: Answer = .value(T3OriginTests.projection), items: [String: Answer]) async throws -> ThreadOrigin? {
+    private func whoStarted(projection: Answer = .value(T3OriginTests.projection), shell: String = T3OriginTests.shell, items: [String: Answer]) async throws -> ThreadOrigin? {
         let local = try await LocalT3 { asked in
             switch asked.path {
             case "/.well-known/t3/environment": return (200, [:], #"{"environmentId":"e","serverVersion":"1","orchestrationProtocolVersion":2}"#)
@@ -45,7 +45,7 @@ final class T3OriginTests: XCTestCase {
             asked.add(tag)
             let answer: Answer
             switch tag {
-            case "orchestration.subscribeShell": return #"{"_tag":"Chunk","requestId":"\#(id)","values":[\#(Self.shell)]}"#
+            case "orchestration.subscribeShell": return #"{"_tag":"Chunk","requestId":"\#(id)","values":[\#(shell)]}"#
             case "orchestration.getThreadProjection": answer = projection
             case "orchestration.getTurnItem": answer = items[(request["payload"] as? [String: Any])?["itemId"] as? String ?? ""] ?? .value(#"{"item":null}"#)
             default: return nil
@@ -71,7 +71,7 @@ final class T3OriginTests: XCTestCase {
 
     func testAThreadWhoseFirstMessageT3DoesntHaveIsUnknown() async throws {
         let origin = try await whoStarted(items: [:])
-        XCTAssertEqual(origin, ThreadOrigin(title: "Build it", projectPath: "/code/site", startedBy: .unknown))
+        XCTAssertEqual(origin, ThreadOrigin(title: "Build it", projectPath: "/code/site", startedBy: .unknown, project: ProjectFolder(path: "/code/site")))
         XCTAssertEqual(asked.tags.filter { $0 == "orchestration.getTurnItem" }.count, 2, "the launch's message, then run 1's")
     }
 
@@ -95,6 +95,20 @@ final class T3OriginTests: XCTestCase {
         XCTAssertEqual(launchedIdle?.startedBy, .thread("writer"))
         let restartedOnly = try await whoStarted(items: [Self.firstRunsMessage: message(from: "restarter", intent: "steer")])
         XCTAssertEqual(restartedOnly?.startedBy, .unknown)
+    }
+
+    func testAnArchivedThreadStillSaysWhichRepositoryItsIn() async throws {
+        let archived = Self.projection.replacingOccurrences(of: #""createdBy":"agent""#, with: #""createdBy":"agent","archivedAt":"2026-11-05T04:00:00.000Z""#)
+        let shell = Self.shell.replacingOccurrences(of: #""workspaceRoot""#, with: #""repositoryIdentity":{"canonicalKey":"example.com/site"},"workspaceRoot""#)
+        let origin = try await whoStarted(projection: .value(archived), shell: shell, items: [:])
+        XCTAssertEqual(origin?.project, ProjectFolder(path: "/code/site", repositories: ["example.com/site"]))
+    }
+
+    func testAnArchivedThreadStillSaysWhereItsWorktreeIs() async throws {
+        let archived = Self.projection.replacingOccurrences(of: #""createdBy":"agent""#, with: #""createdBy":"agent","archivedAt":"2026-11-05T04:00:00.000Z","worktreePath":"/code/worktrees/one""#)
+        let origin = try await whoStarted(projection: .value(archived), items: [:])
+        XCTAssertEqual(origin?.folders, ["/code/site", "/code/worktrees/one"])
+        XCTAssertEqual(origin?.projectPath, "/code/site")
     }
 
     func testAThreadT3WouldntReadHasNoOrigin() async throws {

@@ -334,6 +334,16 @@ export async function pushAbout(shell, news, { state, t3, localKittens = [] }) {
   return { ...push, kind: news.kind === 'failed' && kitten ? 'decision' : 'finished', openKey: placeKeyOfThread(shell.id, 'threads') };
 }
 
+function serverFolderOf(project) {
+  const repository = project?.repositoryIdentity;
+  const others = project?.trackedFolders ?? [];
+  return {
+    path: project?.workspaceRoot,
+    repositories: [repository?.canonicalKey, repository?.origin?.canonicalKey].filter((key) => typeof key === 'string'),
+    otherFolders: Array.isArray(others) ? others.map((folder) => folder?.path) : null,
+  };
+}
+
 export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.now() }) {
   const snap = state.snapshot;
   const kittens = kittensOf({ state, localKittens });
@@ -393,7 +403,9 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
       title: shell.title || 'New thread',
       projectTitle: project?.title || null,
       projectPath: project?.workspaceRoot || null,
+      worktreePath: shell.worktreePath || null,
       repositoryKey: repoKey,
+      serverFolder: serverFolderOf(project),
       status,
       isWorking: isWorking || hasPendingBg,
       turnEnded: status === 'completed' && hasPendingBg,

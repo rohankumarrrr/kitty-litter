@@ -209,7 +209,7 @@ public struct Settings: Codable, Sendable, Equatable {
         server = (try? saved.decodeIfPresent(Server.self, forKey: .server)) ?? nil
         phoneHub = (try? saved.decodeIfPresent(PhoneHubSettings.self, forKey: .phoneHub)) ?? nil
         syncCommand = (try? saved.decodeIfPresent([String].self, forKey: .syncCommand)) ?? nil
-        privateFolders = (try? saved.decodeIfPresent(PrivateFolders.self, forKey: .privateFolders)) ?? nil
+        privateFolders = try saved.decodeIfPresent(PrivateFolders.self, forKey: .privateFolders)
     }
 
     public func notifications(for channel: String) -> ChannelNotifications {
@@ -250,9 +250,10 @@ public struct Settings: Codable, Sendable, Equatable {
     public static var fileURL: URL { directory.appendingPathComponent("settings.json") }
 
     public static func load(from file: URL = fileURL) -> Settings {
-        guard let data = try? Data(contentsOf: file),
-              let settings = try? JSONDecoder().decode(Settings.self, from: data)
-        else { return Settings() }
+        let data = try? Data(contentsOf: file)
+        if let data, let settings = try? JSONDecoder().decode(Settings.self, from: data) { return settings }
+        var settings = Settings()
+        if FileManager.default.fileExists(atPath: file.path) { settings.privateFolders = .unreadable(keepingWhatsIn: data) }
         return settings
     }
 
@@ -291,6 +292,8 @@ public struct Settings: Codable, Sendable, Equatable {
             next.phoneHub = onDisk.phoneHub
             next.syncCommand = onDisk.syncCommand
             next.privateFolders = onDisk.privateFolders
+        } else if FileManager.default.fileExists(atPath: file.path) {
+            next.privateFolders = Self.load(from: file).privateFolders
         }
         try next.save(to: file)
     }

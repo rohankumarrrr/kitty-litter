@@ -200,6 +200,10 @@ extension AppController {
         facts.server = serverHealth
         facts.serverGetsScreen = settings.server?.sendsScreen == true
         facts.phoneHub = currentPhoneHubHealth()
+        if let privateFolders = settings.privateFolders {
+            facts.privateListUnreadable = privateFolders.folders == nil
+            facts.privateFolderGone = await Task.detached(priority: .utility) { !privateFolders.areAllThere }.value
+        }
         facts.activityLayoutAnomalies = ActivityDiagnostics.summary
         facts.lockdownKittenGone = settings.lockdown != nil && lockedDownKitten == nil
         facts.t3GivesRunIDs = !latestThreads.contains { $0.status == .completed && $0.lastRunID == nil }

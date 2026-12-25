@@ -50,12 +50,24 @@ function wholeFolderList(value) {
   return isWhole ? value : null;
 }
 
+function serverFolderList(raw) {
+  const listed = isPlainObject(raw.listed) ? Object.values(raw.listed) : null;
+  const hasAnswers = (raw.readableServerFolders ?? null) !== null || listed?.some((entry) => isPlainObject(entry) && 'mayBeRead' in entry);
+  if (!hasAnswers) return null;
+  if (!listed) return [];
+  const areNames = (list) => Array.isArray(list) && list.every((name) => name && typeof name === 'string');
+  return arrayOfObjects(raw.readableServerFolders)
+    .filter((folder) => areNames([folder.path]) && areNames(folder.repositories) && areNames(folder.otherFolders))
+    .map(({ path, repositories, otherFolders }) => ({ path, repositories, otherFolders }));
+}
+
 function defaultSnapshot() {
   return {
     syncedAt: null,
     macEnvironmentId: null,
     serverSendsScreen: false,
     privateFolders: null,
+    readableServerFolders: null,
     kittens: [],
     threads: {},
     listed: {},
@@ -172,6 +184,7 @@ export function sanitizeSnapshot(raw, fallbackSyncedAt = null) {
     macEnvironmentId: typeof raw.macEnvironmentId === 'string' ? raw.macEnvironmentId : null,
     serverSendsScreen: raw.serverSendsScreen === true,
     privateFolders: wholeFolderList(isPlainObject(raw.privateFolders) ? raw.privateFolders.folders : raw.privateFolders),
+    readableServerFolders: serverFolderList(raw),
     kittens: arrayOfObjects(raw.kittens)
       .filter((k) => typeof k.id === 'string' && typeof k.name === 'string')
       .map((k) => ({ ...k, ...screenAndMachine(k) })),

@@ -76,6 +76,14 @@ actor T3ThreadHub {
         list.effortOptionID(for: provider)
     }
 
+    func folder(ofProject id: String) -> ProjectFolder? {
+        list.folder(ofProject: id)
+    }
+
+    func projectFolders() -> [ProjectFolder] {
+        list.projectFolders
+    }
+
     func cachedProjects() -> [T3Project] {
         list.projects
     }
