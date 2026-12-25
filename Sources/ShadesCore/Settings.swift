@@ -231,6 +231,8 @@ public struct Settings: Codable, Sendable, Equatable {
         channelNotifications[channel] ?? ChannelNotifications()
     }
 
+    public var knowsWhetherPhoneIsOn: Bool { read(.phone) }
+
     public mutating func setNotifications(_ notifications: ChannelNotifications, for channel: String) {
         channelNotifications[channel] = notifications == ChannelNotifications() ? nil : notifications
     }

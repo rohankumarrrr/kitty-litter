@@ -11,10 +11,12 @@ extension AppController {
 
     func macWillSleep() {
         phoneHub?.willSleep()
+        phoneHubForgetting?.willSleep()
     }
 
     func macDidWake() {
         phoneHub?.didWake()
+        phoneHubForgetting?.didWake()
     }
 
     func showOnPhonePressed(_ id: String) {
@@ -101,7 +103,7 @@ extension AppController {
             } catch {
                 guard let self, self.phone === link else { return }
                 self.phone = nil
-                self.stopPhoneHub(revokingAuth: false)
+                self.stopPhoneHub()
                 self.say(CatWords.phoneProblem(error), unasked: true)
                 // Outside the repo: tailscale serve --bg outlives the app, so the last run's page may still be up.
                 self.onTailscale { [stopServingPhone] in await stopServingPhone() }
@@ -116,7 +118,9 @@ extension AppController {
         onTailscale { [stopServingPhone] in await stopServingPhone() }
         phoneKeys.save(PhoneKeys.paired, [])
         phoneKeys.save(PhoneKeys.pushes, [])
-        stopPhoneHub(revokingAuth: true)
+        phoneHub?.stop(forgettingPhones: true)
+        stopPhoneHub()
+        forgetPhonesOnHub()
         guard let link = phone else { return }
         phone = nil
         link.stop()
@@ -144,8 +148,41 @@ extension AppController {
         phone?.door.closePairing()
     }
 
+    func forgetPhonesOnHub() {
+        phoneHubForgetting?.stop()
+        phoneHubForgetting = nil
+        guard let hubSettings = settings.phoneHub else { return }
+        guard let token = phoneHubTokens.load(), !token.isEmpty else {
+            hubMayKnowPhones = phoneHubTokens.cantRead
+            return
+        }
+        hubMayKnowPhones = true
+        let client = PhoneHubClient(
+            settings: hubSettings,
+            allowsLoopbackHTTP: phoneHubAllowsLoopbackHTTP,
+            readToken: { [weak self] in self?.phoneHubTokens.load() },
+            respondHTTP: { _ in .status(503) },
+            openSSE: { _, _ in PhoneStream() },
+            buildAssets: { [] },
+            buildAuth: { PhoneHubClient.AuthPayload(pairedHashes: [], vapidPrivateKey: "", vapidPublicKey: "", pushSubscriptions: []) },
+            buildSnapshot: { nil },
+            applyReconcile: { _ in [] },
+            now: now,
+            makeSocket: openPhoneHubSocket
+        )
+        phoneHubForgetting = client
+        client.startForgettingPhones { [weak self] in
+            self?.phoneHubForgetting = nil
+            self?.hubMayKnowPhones = false
+            self?.schedulePhoneHubHealthRefresh(immediate: true)
+        }
+    }
+
     func startPhoneHub(settings hubSettings: PhoneHubSettings, link: PhoneLink) {
-        stopPhoneHub(revokingAuth: false)
+        stopPhoneHub()
+        phoneHubForgetting?.stop()
+        phoneHubForgetting = nil
+        hubMayKnowPhones = false
         let client = PhoneHubClient(
             settings: hubSettings,
             allowsLoopbackHTTP: phoneHubAllowsLoopbackHTTP,
@@ -179,7 +216,8 @@ extension AppController {
             applyReconcile: { [weak self] actions in
                 self?.applyPhoneHubReconcile(actions) ?? []
             },
-            now: now
+            now: now,
+            makeSocket: openPhoneHubSocket
         )
         client.onStatusChange = { [weak self] next in
             self?.phoneHubStatusChanged(next)
@@ -259,12 +297,12 @@ extension AppController {
         }
     }
 
-    func stopPhoneHub(revokingAuth: Bool) {
+    func stopPhoneHub() {
         phoneHubHealthTask?.cancel()
         phoneHubHealthTask = nil
         phoneHubRepoTask?.cancel()
         phoneHubRepoTask = nil
-        phoneHub?.stop(revokingAuth: revokingAuth)
+        phoneHub?.stop()
         phoneHub = nil
         phoneHubStatus = nil
     }
@@ -385,7 +423,7 @@ extension AppController {
                    let auth = subDict["auth"] as? String
                 {
                     let subscription = WebPush.Subscription(endpoint: endpoint, p256dh: p256dh, auth: auth)
-                    if phone?.pushes.subscribe(subscription) == true {
+                    if let phone, phone.door.hasPhones, phone.pushes.subscribe(subscription) {
                         authChanged = true
                     }
                 }

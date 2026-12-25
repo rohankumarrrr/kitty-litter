@@ -115,6 +115,7 @@ extension AppController {
 
     func willTerminate() {
         phoneHub?.stop(sendingSleep: true)
+        phoneHubForgetting?.stop()
         stage.flushDrafts()
         flushInbox()
         workspaceFileOpener.cleanup()

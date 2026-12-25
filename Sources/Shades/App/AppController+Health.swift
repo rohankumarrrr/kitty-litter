@@ -249,7 +249,8 @@ extension AppController {
     }
 
     func currentPhoneHubHealth() -> PhoneHubHealth? {
-        guard settings.phone, let hub = settings.phoneHub else { return nil }
+        guard let hub = settings.phoneHub else { return nil }
+        guard settings.phone else { return hubMayKnowPhones ? .mayKnowPhones : nil }
         if phoneHubStatus == .connected {
             return .connected(hub.publicAddress)
         }
