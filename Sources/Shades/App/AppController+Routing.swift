@@ -425,7 +425,9 @@ extension AppController {
     ) {
         let isQuick = watch.isQuick(thread.id)
         let asked = asked ?? questionsAsked
+        let turn = snapshot == nil ? nil : fileTurns.next(in: thread.id)
         forwardTask = Task {
+            await turn?.comes()
             var seesScreen = thread.takesScreen
             if seesScreen, snapshot != nil { seesScreen = await isClearOfScreenlessKittens(thread) }
             var takesAttached = false
@@ -440,6 +442,7 @@ extension AppController {
             func land(_ landing: Landing) {
                 guard landedAt == nil else { return }
                 landedAt = landing
+                turn?.isOver()
                 landed?(landing)
             }
             let leavesOutFile = !seesScreen && !takesAttached && snapshot?.isDropped == true

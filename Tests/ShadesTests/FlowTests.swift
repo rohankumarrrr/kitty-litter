@@ -5146,6 +5146,34 @@ final class FlowTests: XCTestCase {
         }
     }
 
+    func testMessagesWithFilesShowAndGoInTheOrderYouSentThemHoweverLongEachTakesToRead() async {
+        openSteveThread()
+        let side = 5000
+        let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        reply("The big one", files: [.bytes(bitmap.representation(using: .png, properties: [:])!, name: "wall.png")])
+        reply("The small one", files: [.bytes(Data("Page 1".utf8), name: "page.txt")])
+        await until { forwarded.count == 2 && repliesWithFiles.count == 2 }
+        XCTAssertEqual(repliesWithFiles.map(\.text), ["The big one", "The small one"])
+        XCTAssertEqual(forwarded.compactMap { Prompts.ownWords(in: $0.prompt.text) }, ["The big one", "The small one"])
+    }
+
+    func testAMessageWithAFileWaitsForTheOneBeforeItToGetThere() async {
+        openSteveThread()
+        let (going, arrived) = AsyncStream.makeStream(of: Void.self)
+        backend.heldBeforeStarted = Task { for await _ in going {} }
+        reply("Still going up", files: [picture])
+        await until { forwarded.count == 1 }
+        backend.heldBeforeStarted = nil
+        reply("Right after", files: [picture])
+        await until { repliesWithFiles.count == 2 }
+        reply("Only words")
+        await until { forwarded.contains { $0.prompt.text.hasPrefix("Only words") } }
+        XCTAssertFalse(forwarded.contains { $0.prompt.text.hasPrefix("Right after") }, "it shows in the thread and waits its turn")
+        arrived.finish()
+        await until { forwarded.count == 3 }
+        XCTAssertTrue(forwarded.last?.prompt.text.hasPrefix("Right after") == true)
+    }
+
     func testMoreFilesThanOneMessageTakesGoInOrderWithYourWordsOnTheFirst() async {
         await replyWithPages(23, inMessages: 3)
         let sent = forwarded.map(\.prompt.text)
