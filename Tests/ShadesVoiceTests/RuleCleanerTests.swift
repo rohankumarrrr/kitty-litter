@@ -61,6 +61,28 @@ final class RuleCleanerTests: XCTestCase {
         assertCleans("Turn left on Main Street. Scratch that. Turn right on Main Street.", to: "Turn right on Main Street.")
     }
 
+    func testStrikeThatDropsTheClauseBeforeWhenItStandsAlone() {
+        assertCleans("Invite the whole team, strike that, invite the leads.", to: "Invite the leads.")
+        assertCleans("Invite the whole team. Strike that. Invite the leads.", to: "Invite the leads.")
+    }
+
+    func testAskingForSomethingToGoNeverErasesTheStartOfTheSentence() {
+        for sentence in [
+            "Can you delete that row from the table?",
+            "Ask Sam to delete that before lunch.",
+            "Open the backup folder. Delete that.",
+            "When the export is done, delete that.",
+            "I'd forget that password in a day.",
+            "The first plan was too slow. Forget that.",
+            "We should scratch that idea and start over.",
+            "The old logo is dull, so scratch that part.",
+            "Bring a coin to scratch that ticket.",
+            "They might strike that clause from the lease.",
+        ] {
+            assertCleans(sentence, to: sentence)
+        }
+    }
+
     func testLeavesWordsThatOnlyLookLikeCorrections() {
         assertCleans("Actually, the new design is great.", to: "Actually, the new design is great.")
         assertCleans("I mean it when I say this matters a lot.", to: "I mean it when I say this matters a lot.")
