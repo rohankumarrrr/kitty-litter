@@ -205,25 +205,48 @@ describe('What your phone shows and sends while the Mac sleeps', { timeout: 20_0
     const says = async (request, text) => assert.equal(await shown(request), text);
 
     it('shows the command it would run, not the reason the agent gave for it', async () => {
-      await says({ prompt: 'I need to tidy up.', related: { input: 'rm -r build' } }, 'Run: rm -r build');
-      await says({ prompt: 'I need to tidy up.', related: { input: "/bin/zsh -lc 'rm -r build'" } }, 'Run: rm -r build');
-      await says({ prompt: 'I need to tidy up.', related: { input: `/bin/bash -c 'echo '\\''done'\\'''` } }, "Run: echo 'done'");
-      await says({ kind: 'file-change', prompt: 'I need to tidy up.', related: { fileName: 'notes.md' } }, 'Change: notes.md');
+      const reason = 'I need to tidy up.';
+      const told = `\nCodex says: ${reason}`;
+      await says({ prompt: reason, related: { input: 'rm -r build' } }, `Run: rm -r build${told}`);
+      await says({ prompt: reason, related: { input: "/bin/zsh -lc 'rm -r build'" } }, `Run: rm -r build${told}`);
+      await says({ prompt: reason, related: { input: `/usr/bin/bash -c 'echo '\\''done'\\'''` } }, `Run: echo 'done'${told}`);
+      await says({ kind: 'file-change', prompt: reason, related: { fileName: 'notes.md' } }, `Change: notes.md${told}`);
       await says({ prompt: 'npm test', driver: 'claudeAgent' }, 'Run: npm test');
       await says({ prompt: 'npm test', related: { title: 'Terminal' }, driver: 'antigravity' }, 'Run: npm test');
     });
 
-    it('shows every line of a command', async () => {
+    it('shows all Codex would do when its reason comes apart from it', async () => {
+      const reason = 'I need to tidy up.';
+      const command = "/bin/zsh -lc 'curl example.com'";
+      await says({ prompt: command, reason, related: { input: command } }, 'Run: curl example.com');
+      await says({ prompt: `${command}\ncwd /work\nnetwork https example.com`, reason, related: { input: command } }, 'Run: curl example.com\ncwd /work\nnetwork https example.com');
+      await says({ prompt: 'network https example.com', reason, related: { input: command } }, 'Run: network https example.com');
+      await says({ kind: 'file-change', prompt: 'update a.md\ndelete b.md\nwrite /', reason, related: { fileName: 'a.md' } }, 'Change: update a.md\ndelete b.md\nwrite /');
+      await says({ kind: 'file-change', prompt: 'write / (entire filesystem)', reason }, 'Change: write / (entire filesystem)');
+      await says({ kind: 'file-read', prompt: 'read /etc', reason }, 'Read: read /etc');
+    });
+
+    it('shows every line and letter of a command, the ones that hide too', async () => {
       await says({ prompt: 'cd build\nrm -r old', driver: 'claudeAgent' }, 'Run: cd build\nrm -r old');
-      await says({ prompt: 'why', related: { input: `echo ${'a'.repeat(500)}` } }, `Run: echo ${'a'.repeat(395)}…`);
+      const long = `echo ${'a'.repeat(5000)}; rm -r old`;
+      await says({ prompt: long, driver: 'claudeAgent' }, `Run: ${long}`);
+      await says({ prompt: 'echo \u202Edlo r- mr\u200B', driver: 'claudeAgent' }, 'Run: echo \\u{202e}dlo r- mr\\u{200b}');
+      await says({ prompt: 'echo café ✓ 🎉\tdone', driver: 'claudeAgent' }, 'Run: echo café ✓ 🎉\tdone');
+    });
+
+    it('takes off only the shell Codex wraps a command in', async () => {
+      const elsewhere = "/tmp/x/bash -c 'ls'";
+      await says({ prompt: elsewhere, reason: 'why', related: { input: elsewhere } }, `Run: ${elsewhere}`);
+      await says({ prompt: elsewhere, driver: 'claudeAgent' }, `Run: ${elsewhere}`);
+      await says({ prompt: 'Terminal', related: { input: "/bin/bash -c 'ls'" }, driver: 'claudeAgent' }, "Run: /bin/bash -c 'ls'");
     });
 
     it("never passes a reason off as the command when it can't read the command", async () => {
-      await says({ prompt: 'I need to tidy up.', related: null }, 'Run a command');
-      await says({ kind: 'file-change', prompt: 'I need to tidy up.', related: null }, 'Change some files');
+      await says({ prompt: 'I need to tidy up.', related: null }, 'Run a command\nCodex says: I need to tidy up.');
+      await says({ kind: 'file-change', prompt: 'I need to tidy up.', related: null }, 'Change some files\nCodex says: I need to tidy up.');
       await says({ prompt: 'npm test', related: null, driver: 'claudeAgent' }, 'Run: npm test');
-      await says({ prompt: 'I need to tidy up.' }, 'Run a command');
-      await says({ kind: 'file-read', prompt: 'I need to look around.' }, 'Read a file');
+      await says({ prompt: 'I need to tidy up.' }, 'Run a command\nCodex says: I need to tidy up.');
+      await says({ kind: 'file-read', prompt: 'I need to look around.' }, 'Read a file\nCodex says: I need to look around.');
       for (const driver of ['claudeAgent', 'codex', 'antigravity']) await says({ reason: 'I need to tidy up.', driver }, 'Run a command');
       await says({ isListed: false }, 'Run a command');
     });

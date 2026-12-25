@@ -203,7 +203,7 @@ final class YourThreadsTests: XCTestCase {
         XCTAssertTrue(toAModel.contains { $0.prompt.projectID == "project-router" })
         XCTAssertEqual(leaks("ZEBRA"), [])
         XCTAssertNil(controller.inbox.yourThreadsSince, "and none of yours is read for what waits on you")
-        stage.isChannelsOnSettingsOrCustomSection = false
+        stage.isChannelsOnCustomPage = false
         controller.channelsPressed(selecting: .channel(.of(steve)))
         XCTAssertFalse(controller.mayCaptureChannelsWindow())
     }

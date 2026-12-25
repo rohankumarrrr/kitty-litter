@@ -83,6 +83,7 @@ protocol CatStage: AnyObject {
     var visibleChannelsWindowID: CGWindowID? { get }
     var isViewingChannelsWindow: Bool { get }
     var channelsSelection: ChannelSelection? { get }
+    var isSearchingChannels: Bool { get }
     var isChannelsOnCustomPage: Bool { get }
     func showChannels(_ book: ChannelBook, selecting selection: ChannelSelection?)
     func updateChannels(_ book: ChannelBook)
@@ -115,6 +116,7 @@ extension CatStage {
     var visibleChannelsWindowID: CGWindowID? { nil }
     var isViewingChannelsWindow: Bool { false }
     var channelsSelection: ChannelSelection? { nil }
+    var isSearchingChannels: Bool { false }
     var isChannelsOnCustomPage: Bool { false }
     func flushDrafts() {}
     func showUsageLine(_ line: String?) {}

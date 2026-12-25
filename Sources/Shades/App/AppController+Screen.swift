@@ -3,6 +3,7 @@ import ShadesCore
 
 extension AppController {
     func mayCaptureChannelsWindow() -> Bool {
+        if stage.isSearchingChannels { return false }
         if stage.isChannelsOnCustomPage { return true }
         if let privateFolders = settings.privateFolders, privateFolders.folders == nil { return false }
         guard let selection = stage.channelsSelection ?? channels.lookingAt else { return true }

@@ -429,43 +429,51 @@ export function newsOf(shell) {
   return null;
 }
 
-const SUMMARY_LIMIT = 400;
-
 function unwrappedCommand(input) {
   const wrapped = input.trim();
-  const inner = /^(?:\S*\/)?(?:zsh|bash|sh) -l?c '([\s\S]*)'$/.exec(wrapped)?.[1].replaceAll("'\\''", '\0');
+  const inner = /^(?:\/usr)?\/bin\/(?:zsh|bash|sh) -l?c '([\s\S]*)'$/.exec(wrapped)?.[1].replaceAll("'\\''", '\0');
   return inner === undefined || inner.includes("'") ? wrapped : inner.replaceAll('\0', "'");
 }
 
+// Outside the repo: Codex wraps a command as /bin/zsh -lc '...', and its prompt can go on after it with the folder and the network it wants.
+function unwrappedAround(command, prompt) {
+  if (!command) return prompt && unwrappedCommand(prompt);
+  if (!prompt || prompt === command) return unwrappedCommand(command);
+  return prompt.startsWith(command) ? unwrappedCommand(command) + prompt.slice(command.length) : prompt;
+}
+
+const HIDES = /(?![\n\t\r])[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
+
+function shownWhole(text) {
+  const trimmed = typeof text === 'string' ? text.trim() : '';
+  return trimmed.replace(HIDES, (hidden) => `\\u{${hidden.codePointAt(0).toString(16)}}`);
+}
+
+// Outside the repo: prompt says what would be done, and so does Codex's when its reason comes apart, in reason. An older T3 put Codex's reason in prompt, so with no reason there's no telling which it is.
 export function approvalSummary(kind, item, provider = '') {
-  const { related } = item || {};
-  const said = item?.prompt || item?.title || '';
-  const askedBy = item?.nativeItemRef?.driver || provider;
-  // Outside the repo: Claude puts what it would do in prompt, but Codex puts its reason there and what it would do in the item it names.
-  const wouldDo = askedBy.startsWith('codex') ? '' : said;
-  const shorten = (text) => {
-    const trimmed = String(text || '').trim();
-    return trimmed.length > SUMMARY_LIMIT ? `${trimmed.slice(0, SUMMARY_LIMIT)}…` : trimmed;
-  };
+  const said = shownWhole(item?.prompt || item?.title);
+  const isCodex = (item?.nativeItemRef?.driver || provider).startsWith('codex');
+  const isEitherOne = isCodex && !item?.reason;
+  const wouldDo = isEitherOne ? '' : said;
+  const aside = isEitherOne && said ? `\nCodex says: ${said}` : '';
+  const file = shownWhole(item?.related?.fileName);
+  const files = isCodex ? wouldDo || file : file || wouldDo;
   switch (kind) {
     case 'command': {
-      const command = shorten(typeof related?.input === 'string' ? unwrappedCommand(related.input) : wouldDo);
-      return command ? `Run: ${command}` : 'Run a command';
+      const command = shownWhole(item?.related?.input);
+      const act = isCodex ? unwrappedAround(command, wouldDo) : command || wouldDo;
+      return (act ? `Run: ${act}` : 'Run a command') + aside;
     }
-    case 'file-change': {
-      const file = shorten(related?.fileName || wouldDo);
-      return file ? `Change: ${file}` : 'Change some files';
-    }
-    case 'file-read': {
-      const file = shorten(related?.fileName || wouldDo);
-      return file ? `Read: ${file}` : 'Read a file';
-    }
+    case 'file-change':
+      return (files ? `Change: ${files}` : 'Change some files') + aside;
+    case 'file-read':
+      return (files ? `Read: ${files}` : 'Read a file') + aside;
     case 'mcp-elicitation': {
       const asker = item?.appName || 'A tool';
-      return shorten(said) ? `${asker} asks: ${shorten(said)}` : `${asker} has a question`;
+      return said ? `${asker} asks: ${said}` : `${asker} has a question`;
     }
     case 'permission':
-      return shorten(said || item?.reason) || 'Get more permissions';
+      return said || shownWhole(item?.reason) || 'Get more permissions';
     default:
       return 'Needs approval';
   }

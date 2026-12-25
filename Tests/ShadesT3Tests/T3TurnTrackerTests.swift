@@ -84,7 +84,7 @@ final class T3TurnTrackerTests: XCTestCase {
         XCTAssertEqual(requests.first?.threadID, T3Fixtures.approvalTurnThreadID)
         XCTAssertEqual(requests.first?.threadTitle, "Approval")
         XCTAssertEqual(requests.first?.kind, .command)
-        XCTAssertEqual(requests.first?.summary, "Run: echo shades-approval-test > /tmp/shades-approval-test.txt")
+        XCTAssertEqual(requests.first?.summary, "Run: echo shades-approval-test > /tmp/shades-approval-test.txt\nCodex says: May I write the requested test file in /tmp?")
     }
 
     func testAnApprovalAlreadyAnsweredIsNotAsked() throws {
@@ -110,7 +110,7 @@ final class T3TurnTrackerTests: XCTestCase {
 
     func testAnApprovalWithNoCommandToShowNeverShowsTheReasonInstead() throws {
         let asked = #"{"id":"a","type":"approval_request","status":"running","runId":"run-1","requestId":"r","requestKind":"command","prompt":"Let me tidy up?"}"#
-        for (provider, summary) in [("codex", "Run a command"), ("claudeAgent", "Run: Let me tidy up?")] {
+        for (provider, summary) in [("codex", "Run a command\nCodex says: Let me tidy up?"), ("claudeAgent", "Run: Let me tidy up?")] {
             var tracker = T3TurnTracker(threadID: "thread-1", messageID: "message-1", threadTitle: "Thread", provider: provider)
             var events = tracker.apply(try runUpdate("running"))
             events += tracker.apply(try event("turn-item.updated", asked))

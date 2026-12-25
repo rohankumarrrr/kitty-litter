@@ -48,6 +48,7 @@ final class WindowPictureTests: XCTestCase {
             ("go to Activity", { $0.selectSection(.activity) }),
             ("go to Kittens", { $0.selectSection(.kittens) }),
             ("open Pepper", { $0.select(.channel(.of(pepper))) }),
+            ("search", { XCTAssertTrue($0.perform(.search)) }),
         ]
     }
 
@@ -57,20 +58,27 @@ final class WindowPictureTests: XCTestCase {
         let view = stage.channels.view
         let book = ChannelBook.build(kittens: [pepper], threads: [], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false)
         let moves = self.moves
+        view.onHideSidebar = nil
         var shownPepper = 0
         var shownAPage = 0
+        var searched = 0
         let steps = moves.map { move in Step<Path>(move.name) { Path(steps: $0.steps + [move.name]) } }
         let exploration = try explore(from: Path(), steps: steps, upTo: 3) { path in
             view.show(book)
             view.closeSettings()
             view.select(.activity)
             view.select(.channel(.of(pepper)))
+            view.closeJump()
             for name in path.steps { moves.first { $0.name == name }?.make(view) }
             view.layoutSubtreeIfNeeded()
             let showsPepper = view.selection == .channel(.of(pepper)) && view.customPage == nil
             if showsPepper { shownPepper += 1 }
             if view.customPage != nil { shownAPage += 1 }
             if view.kittenPage.isHidden == showsPepper { return "Pepper's page is \(view.kittenPage.isHidden ? "hidden" : "showing") when it should be the other way" }
+            if view.isJumpBoxOpen {
+                searched += 1
+                return controller.mayCaptureChannelsWindow() ? "a picture may be taken of words a search found" : nil
+            }
             guard controller.mayCaptureChannelsWindow() == !showsPepper else {
                 return showsPepper ? "a picture may be taken of Pepper's page" : "no picture may be taken of a page that isn't Pepper's"
             }
@@ -79,6 +87,7 @@ final class WindowPictureTests: XCTestCase {
         XCTAssertNil(exploration.counterexample, "\(exploration.counterexample.map(\.description) ?? "")")
         XCTAssertGreaterThan(shownPepper, 0)
         XCTAssertGreaterThan(shownAPage, 0)
+        XCTAssertGreaterThan(searched, 0)
     }
 
     func testClosingSettingsGoesBackToThePageItWasOpenedOver() {

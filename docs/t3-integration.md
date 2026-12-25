@@ -261,7 +261,11 @@ The Kitty Litter's ⌘F sends `{"query": "...", "limit": 50}`, the only keys eve
 
 The shell only gives `pendingRuntimeRequest {id, kind, createdAt, blocking}`. The words are on a turn item with `type: "approval_request"`, whose ID is `turn-item:runtime-request:<encodeURIComponent(requestId)>`.
 
-The `prompt` there isn't what you'd expect. Claude puts the command or path in it, but Codex puts its *reason for asking*, such as "May I run this exact command?". The actual command is on the `command_execution` item with the same `nativeItemRef.nativeId`, as `input`, wrapped like `/bin/zsh -lc '…'`. A file change works the same way, with `fileName` on a `file_change` item.
+`prompt` says what would be done: the command or the path for Claude, and for Codex everything it covers, one thing a line, such as a command with the folder and the network it wants, or every file in a change. Codex's reason comes apart from it, in `reason`.
+
+An older T3 put Codex's *reason for asking* in `prompt`, such as "May I run this exact command?", and gave no `reason`. The command is then on the `command_execution` item with the same `nativeItemRef.nativeId`, as `input`, wrapped like `/bin/zsh -lc '…'`, and a file change's first file is `fileName` on a `file_change` item. A Codex request with no `reason` could be from either, so a card says what's on that item and adds `prompt` as "Codex says: …", never as the command itself.
+
+A card shows all of it, however long, since what's cut off could be the part that matters. A letter that doesn't show, such as one that turns the text around, is written out, like `\u{202e}`. Only the shells Codex wraps a command in, in `/bin` or `/usr/bin`, are taken off.
 
 To answer:
 
