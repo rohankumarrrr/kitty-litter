@@ -649,9 +649,18 @@ final class PressPhoneTests: XCTestCase {
         try await phone.until("✕ takes it off") { try await phone.read("document.querySelectorAll('.attachment').length") as? Int == 0 }
         try await phone.until("and stops it going up") { phone.stoppedUploads == 1 }
         phone.letUploadsGo()
-        try await Task.sleep(nanoseconds: 300_000_000)
-        try await expect("document.querySelectorAll('.attachment').length", 0, "it doesn't come back once the Mac answers")
-        XCTAssertEqual(asked("unattach"), 0, "there was nothing on the Mac to forget")
+
+        phone.holdingUploads = false
+        phone.picks = [try picture()]
+        try await phone.tap("#attach")
+        try await sheetReady("attachsheet")
+        try await phone.tap("#attachmedia")
+        try await sheetClosed("attachsheet")
+        try await phone.until("another one goes up") { try await phone.read("document.querySelectorAll('.attachment:not(.going)').length") as? Int == 1 }
+        try await expect("document.querySelectorAll('.attachment').length", 1, "and the first doesn't come back once the Mac answers")
+        try await phone.tap(".attachment button")
+        try await phone.until("the Mac is told to forget the one it has") { asked("unattach") > 0 }
+        XCTAssertEqual(phone.acts.filter { $0.ask.act == "unattach" }.map(\.ask.id), ["file-2"], "it never had the first, so there was nothing to forget")
     }
 
     private func picture(width: Int = 40, height: Int = 30, named name: String? = nil) throws -> URL {
@@ -3107,7 +3116,10 @@ private final class Phone: NSObject, WKNavigationDelegate, WKUIDelegate {
         case ("POST", "/act"):
             guard admitted else { return answer(task, 401) }
             guard let ask = try? JSONDecoder().decode(PhoneAsk.self, from: body) else { return answer(task, 400) }
-            if ask.act == "unattach" { return answer(task, 204) }
+            if ask.act == "unattach" {
+                acts.append((ask, nil))
+                return answer(task, 204)
+            }
             if refusing > 0 {
                 refusing -= 1
                 return answer(task, 503)

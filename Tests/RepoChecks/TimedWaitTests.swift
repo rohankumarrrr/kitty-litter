@@ -24,7 +24,7 @@ final class TimedWaitTests: XCTestCase {
         "Tests/ShadesTests/MessagesShortcutsTests.swift": 1,
         "Tests/ShadesTests/MessagesVoiceTests.swift": 1,
         "Tests/ShadesTests/PhoneServerTests.swift": 14,
-        "Tests/ShadesTests/PressPhoneTests.swift": 4,
+        "Tests/ShadesTests/PressPhoneTests.swift": 3,
         "Tests/ShadesTests/PressWindowsTests.swift": 1,
         "Tests/ShadesTests/ScreenBoundaryTests.swift": 2,
         "Tests/ShadesTests/SettingsTests.swift": 1,
