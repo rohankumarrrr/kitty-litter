@@ -139,7 +139,7 @@ enum PagePlaces {
           closeSwiped();
           const fromY = $('search').hidden ? scrollYPos() : searchY;
           if (!$('search').hidden) searching(false);
-          if (view) keepView(key, { view, y: fromY, drawn, dividers, you: view.you });
+          if (view && view.key === key) keepView(key, { view, y: fromY, drawn, dividers, you: view.you });
           const from = key;
           key = next;
           banner('');

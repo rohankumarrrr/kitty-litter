@@ -1171,6 +1171,26 @@ final class PhonePageTests: XCTestCase {
         return String(decoding: (try? JSONSerialization.data(withJSONObject: value, options: .fragmentsAllowed)) ?? Data(), as: UTF8.self)
     }
 
+    func testTappingTwoKittensQuicklyNeverKeepsOneInTheOthersPlace() {
+        let phone = open(PhonePlace.home, Mac(book()))
+        phone.run("""
+            document.startViewTransition = (draw) => {
+              window.drawTurn = draw;
+              return { updateCallbackDone: new Promise(() => {}), finished: new Promise(() => {}), skipTransition() {} };
+            };
+            """)
+        phone.tap(".place", "Steve Pawsniak")
+        phone.tap(".place", "Pepper")
+        phone.run("window.drawTurn(); document.startViewTransition = null")
+        phone.settle()
+        XCTAssertEqual(phone.key, pepperKey, "the second tap wins")
+        phone.tap("#back")
+        phone.tap(".place", "Steve Pawsniak")
+        XCTAssertEqual(phone.key, steveKey, "and the first kitten still opens")
+        XCTAssertEqual(phone.text("pillname"), "Steve Pawsniak")
+        XCTAssertEqual(phone.errors, [])
+    }
+
     func testLiveUpdatesPreserveDomNodesAndKeyboardFocus() {
         let mac = Mac(book())
 
