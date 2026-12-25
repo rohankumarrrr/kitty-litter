@@ -87,6 +87,74 @@ final class MailCopyTests: XCTestCase {
         XCTAssertEqual(try everyFile(), before)
     }
 
+    func testTheNewestMailIsFoundWhileItsOnlyInMailsLogAndNothingOfMailsChanges() throws {
+        try saveInMailsLog(refund, at: ago(hours: 1))
+        try markSaved(ago(hours: 7))
+        let before = try everyFile()
+        XCTAssertEqual(before.keys.filter { $0.contains("Envelope Index") }.sorted(), ["V10/MailData/Envelope Index", "V10/MailData/Envelope Index-wal", "V9/MailData/Envelope Index"], "as Mail leaves it, with the newest mail still in its log")
+
+        let found = MailCommand.output(["find", "trailhead"], library: library, now: now)
+        XCTAssertEqual(rows(found.text).map(\.id), ["12348", "7", "12345", "900"])
+        XCTAssertTrue(found.text.hasPrefix("Apple Mail's copy on this Mac, every account in it, as Mail last saved it \(when(ago(hours: 1)))."), "dated by the log it read")
+        XCTAssertTrue(MailCommand.output(["read", "12348"], library: library, now: now).text.contains("Subject: Your Trailhead refund"))
+        XCTAssertEqual(try everyFile(), before, "no new file beside Mail's, and none of them touched")
+    }
+
+    func testTheCopyIsYoursAloneAndGoneHoweverTheSearchEnds() throws {
+        try saveInMailsLog(refund, at: ago(hours: 1))
+        let shelf = try makeShelf()
+        let copy = try XCTUnwrap(MailCopy.newest(in: library))
+
+        try copy.search(copyingInto: shelf) { index in
+            let made = try XCTUnwrap(names(on: shelf).first)
+            XCTAssertEqual(try permissions(shelf.appendingPathComponent(made)), 0o700, "nobody else can open it")
+            XCTAssertTrue(index.seesNewestMail)
+        }
+        XCTAssertEqual(names(on: shelf), [], "gone once it's searched")
+
+        struct Stopped: Error {}
+        XCTAssertThrowsError(try copy.search(copyingInto: shelf) { _ -> Void in throw Stopped() }) { XCTAssertTrue($0 is Stopped) }
+        XCTAssertEqual(names(on: shelf), [], "and when the search fails")
+
+        Self.wasAskedToEnd = false
+        let usual = signal(SIGTERM) { _ in MailCopyTests.wasAskedToEnd = true }
+        defer { signal(SIGTERM, usual) }
+        try copy.search(copyingInto: shelf) { _ in
+            raise(SIGTERM)
+            XCTAssertFalse(Self.wasAskedToEnd, "being told to quit waits for the copy to go")
+        }
+        XCTAssertTrue(Self.wasAskedToEnd)
+        XCTAssertEqual(names(on: shelf), [])
+    }
+
+    func testACopyAKilledSearchLeftGoesWithTheNextSearch() throws {
+        let shelf = try makeShelf()
+        let ended = Process()
+        ended.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        try ended.run()
+        ended.waitUntilExit()
+        let left = "\(PrivateFolder.prefix)\(ended.processIdentifier)-left"
+        let inUse = "\(PrivateFolder.prefix)\(getpid())-in-use"
+        for name in [left, inUse, "something-else"] {
+            try FileManager.default.createDirectory(at: shelf.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        _ = MailCommand.output(["find", "trailhead"], library: library, now: now, copyingInto: shelf)
+        XCTAssertEqual(names(on: shelf), [inUse, "something-else"].sorted(), "only a copy whose search has ended")
+    }
+
+    func testWhenNoCopyCanBeMadeItDatesWhatItReadAndSaysNewerMailCantBeSeen() throws {
+        let nowhere = library.appendingPathComponent("no-such-folder")
+        XCTAssertFalse(MailCommand.output(["find", "trailhead"], library: library, now: now, copyingInto: nowhere).text.contains("STALE"), "nothing newer is waiting in Mail's log")
+
+        try saveInMailsLog(refund, at: ago(hours: 1))
+        try markSaved(ago(hours: 3))
+        let found = MailCommand.output(["find", "trailhead"], library: library, now: now, copyingInto: nowhere)
+        XCTAssertEqual(rows(found.text).map(\.id), ["7", "12345", "900"])
+        XCTAssertTrue(found.text.hasPrefix("STALE: I can't see the newest mail"))
+        XCTAssertTrue(found.text.contains("in its index by \(when(ago(hours: 3)))"), "dated by the index it read, not the log it couldn't")
+        XCTAssertTrue(found.text.contains("may be missing here, not absent"))
+    }
+
     func testWithNoCopyItSaysWhyRatherThanThatThereIsNoMail() {
         let nothing = MailCommand.output(["find", "trailhead"], library: library.appendingPathComponent("missing"), now: now)
         XCTAssertEqual(nothing.code, 1)
@@ -163,6 +231,47 @@ final class MailCopyTests: XCTestCase {
     private func markSaved(_ seconds: Int) throws {
         let index = library.appendingPathComponent("V10/MailData/Envelope Index")
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: TimeInterval(seconds))], ofItemAtPath: index.path)
+    }
+
+    private static var wasAskedToEnd = false
+
+    private var refund: [String] {
+        [
+            "INSERT INTO subjects VALUES (6, 'Your Trailhead refund')",
+            "INSERT INTO messages VALUES (12348, 1, '', 6, \(ago(hours: 1)), 1, 0)",
+        ]
+    }
+
+    private func saveInMailsLog(_ rows: [String], at seconds: Int) throws {
+        let index = library.appendingPathComponent("V10/MailData/Envelope Index").path
+        let staged = FileManager.default.temporaryDirectory.appendingPathComponent("MailCopyTests-staged-\(UUID().uuidString)").path
+        try FileManager.default.copyItem(atPath: index, toPath: staged)
+        defer { for ending in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: staged + ending) } }
+        var mail: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(staged, &mail), SQLITE_OK)
+        defer { sqlite3_close(mail) }
+        for statement in ["PRAGMA journal_mode = WAL", "PRAGMA wal_autocheckpoint = 0"] + rows {
+            XCTAssertEqual(sqlite3_exec(mail, statement, nil, nil, nil), SQLITE_OK, statement)
+        }
+        try FileManager.default.removeItem(atPath: index)
+        for ending in ["", "-wal"] {
+            try FileManager.default.copyItem(atPath: staged + ending, toPath: index + ending)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: TimeInterval(seconds))], ofItemAtPath: index + ending)
+        }
+    }
+
+    private func makeShelf() throws -> URL {
+        let shelf = library.appendingPathComponent("shelf", isDirectory: true)
+        try FileManager.default.createDirectory(at: shelf, withIntermediateDirectories: true)
+        return shelf
+    }
+
+    private func names(on shelf: URL) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: shelf.path)) ?? []).sorted()
+    }
+
+    private func permissions(_ folder: URL) throws -> Int? {
+        try FileManager.default.attributesOfItem(atPath: folder.path)[.posixPermissions] as? Int
     }
 
     private func everyFile() throws -> [String: [FileAttributeKey: String]] {
