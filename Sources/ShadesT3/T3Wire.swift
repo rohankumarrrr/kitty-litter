@@ -1345,7 +1345,7 @@ enum T3Wire {
             let file = shown(related?.fileName)
             return ((isCodex ? wouldDo ?? file : file ?? wouldDo).map { "Read: \($0)" } ?? "Read a file") + aside
         case .mcpElicitation:
-            let asker = item?.appName ?? "A tool"
+            let asker = shown(item?.appName) ?? "A tool"
             return said.map { "\(asker) asks: \($0)" } ?? "\(asker) has a question"
         case .permission:
             return said ?? shown(item?.reason) ?? "Get more permissions"

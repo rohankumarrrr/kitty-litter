@@ -450,7 +450,7 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
         runs[threadID].map { runs in
             func heard(after count: Int) -> [ThreadTurn] {
                 let answers = taken.sorted { $0.key < $1.key }.filter { min(runsWhenTaken[$0.key] ?? .max, runs.count) == count }
-                return answers.isEmpty ? [] : [ThreadTurn(run: nil, report: nil, answers: answers.map { HeldAnswer(id: $0.key, text: $0.value) })]
+                return answers.isEmpty ? [] : [ThreadTurn(run: "run-an-answer-started-after-\(count)", report: nil, answers: answers.map { HeldAnswer(id: $0.key, text: $0.value) })]
             }
             return heard(after: 0) + runs.enumerated().flatMap { index, run in
                 [ThreadTurn(run: run.id, report: run.report, answers: run.answers)] + heard(after: index + 1)

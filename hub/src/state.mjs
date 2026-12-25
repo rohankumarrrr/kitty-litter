@@ -458,7 +458,7 @@ export class HubState {
     const isAcked = (action) => acked.has(action.key) || acked.has(action.id);
     const takenByMac = this.reconcile.actions
       .filter(isAcked)
-      .map(({ id, at, kind, rows, request, value, pressed, shown }) => ({ id, at, kind, rows, request, value, pressed, shown }));
+      .map(({ id, at, kind, rows, request, value, pressed, shown, words }) => ({ id, at, kind, rows, request, value, pressed, shown, words }));
     this.reconcile = {
       ...this.reconcile,
       actions: this.reconcile.actions.filter((action) => !isAcked(action)),
@@ -487,10 +487,13 @@ export class HubState {
     const onRow = Map.groupBy(actions, (action) => action.id);
     const cleared = new Set(actions.flatMap((action) => arrayOfObjects(action.rows).map(nameOf)));
     const isAbout = (action, row) => (action.shown && row.shown ? action.shown === row.shown : !(madeAt(row) > action.at));
+    const settledOnYourMac = new Set(this.snapshot.waiting?.settled || []);
+    const onRequests = actions.filter((action) => action.request);
     return {
       presses: new Map(actions.map((action) => [action.pressed, action.value])),
-      ids: new Set(onRow.keys()),
-      requests: new Set([...(this.snapshot.waiting?.settled || []), ...actions.map((action) => action.request).filter(Boolean)]),
+      requests: new Set([...settledOnYourMac, ...onRequests.filter((action) => !action.words).map((action) => action.request)]),
+      ignored: new Set(onRequests.filter((action) => action.words).map((action) => `${action.request} ${action.words}`)),
+      hidesApproval: (row) => settledOnYourMac.has(row.id) || Boolean(onRow.get(row.id)?.some((action) => action.value !== 'ignore' || isAbout(action, row))),
       hides: (row) => Boolean(onRow.get(row.id)?.some((action) => isAbout(action, row))) || cleared.has(nameOf(row)),
     };
   }

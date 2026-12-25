@@ -74,7 +74,8 @@ public struct ThreadRequests: Sendable {
         guard let turn = asking ?? turns.indices.last(where: { request(asked.mark, in: $0, of: answer.threadID) != nil }) else {
             return answer.words == nil && alike.isEmpty ? .asks : .cantTell
         }
-        if let later = alike.first(where: { $0.turn > turn }) { return .answered(later.text) }
+        if let later = alike.first(where: { $0.turn > turn && turns[$0.turn].run != nil }) { return .answered(later.text) }
+        if alike.contains(where: { turns[$0.turn].run == nil }) { return .cantTell }
         return answer.words.map { stillAsks($0, marked: asked.mark, in: turn, of: answer.threadID) } ?? true ? .asks : .changed
     }
 

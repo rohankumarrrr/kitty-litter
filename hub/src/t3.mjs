@@ -4,7 +4,9 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { readAnswerId } from './answers.mjs';
 import { writePrivateFileAtomic } from './config.mjs';
+import { showingWhatHides } from './hidden.mjs';
 import { SteadyLines } from './steady-lines.mjs';
 import { connectWebSocket } from './ws.mjs';
 
@@ -541,12 +543,7 @@ function unwrappedAround(command, prompt) {
   return prompt.startsWith(command) ? unwrappedCommand(command) + prompt.slice(command.length) : prompt;
 }
 
-const HIDES = /(?![\n\t\r])[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
-
-function shownWhole(text) {
-  if (typeof text !== 'string') return '';
-  return text.replace(HIDES, (hidden) => `\\u{${hidden.codePointAt(0).toString(16)}}`).trim();
-}
+const shownWhole = (text) => (typeof text === 'string' ? showingWhatHides(text).trim() : '');
 
 // Outside the repo: prompt says what would be done, and so does Codex's when its reason comes apart, in reason. An older T3 put Codex's reason in prompt, so with no reason there's no telling which it is.
 export function approvalSummary(kind, item, provider = '') {
@@ -568,7 +565,7 @@ export function approvalSummary(kind, item, provider = '') {
     case 'file-read':
       return (files ? `Read: ${files}` : 'Read a file') + aside;
     case 'mcp-elicitation': {
-      const asker = item?.appName || 'A tool';
+      const asker = shownWhole(item?.appName) || 'A tool';
       return said ? `${asker} asks: ${said}` : `${asker} has a question`;
     }
     case 'permission':
@@ -582,13 +579,14 @@ export function parseAnswerForm(questions) {
   if (!Array.isArray(questions) || questions.length === 0) return null;
   const parts = [];
   for (const q of questions) {
-    if (!q || typeof q.id !== 'string' || !q.id) return null;
+    if (typeof q?.id !== 'string' || typeof q.question !== 'string') return null;
     const options = Array.isArray(q.options) ? q.options : [];
+    if (!options.every((o) => typeof o?.label === 'string' && typeof (o.value ?? '') === 'string')) return null;
     const part = {
       key: q.id,
-      text: String(q.question || ''),
-      options: options.map((o) => String(o.label || '')),
-      values: options.map((o) => String(o.value ?? o.label ?? '')),
+      text: q.question,
+      options: options.map((o) => o.label),
+      values: options.map((o) => o.value ?? o.label),
       takesOwnWords: q.allowCustomAnswer !== false,
       picksSeveral: q.multiSelect === true,
     };
@@ -803,6 +801,7 @@ export class T3AuthClient {
   }
 }
 
+const IS_SAID_ELSEWHERE = new Set(['command', 'file-change', 'file-read']);
 const unanswered = (message) => Object.assign(new Error(message), { unanswered: true });
 
 export class T3Client extends EventEmitter {
@@ -1140,7 +1139,7 @@ export class T3Client extends EventEmitter {
       }
     }
     const pending = shell.pendingRuntimeRequest;
-    if (pending?.id && !this.pendingRequestDetails.get(pending.id)?.isWhole) this.#fetchPendingRequestDetail(shell.id, pending);
+    if (pending?.id) this.#fetchPendingRequestDetail(shell.id, pending);
     const news = newsOf(shell);
     const isOver = news?.kind === 'finished' || news?.kind === 'failed';
     const mayBeOld = !prev && (isOver || !this.hasListedThreads);
@@ -1148,24 +1147,51 @@ export class T3Client extends EventEmitter {
   }
 
   async #fetchPendingRequestDetail(threadId, pending) {
-    await this.#readRequest(threadId, pending.id, () => null).catch(() => {});
+    const read = await this.#readRequest(threadId, pending).catch(() => ({ isWhole: false }));
+    if (read.isWhole || !this.pendingRequestDetails.has(pending.id)) this.#keepRequest(pending.id, read);
   }
 
-  readRequestAgain(threadId, requestId) {
-    return this.#readRequest(threadId, requestId, (error) => {
-      if (!error?.rejected) throw error;
-      return null;
-    });
+  #keepRequest(requestId, read) {
+    const isNews = JSON.stringify(read) !== JSON.stringify(this.pendingRequestDetails.get(requestId));
+    this.pendingRequestDetails.set(requestId, read);
+    if (isNews) this.emit('shell');
   }
 
-  async #readRequest(threadId, requestId, otherwise) {
-    const read = (itemId) => this.call('orchestration.getTurnItem', { threadId, itemId }).then((answer) => answer?.item || null, otherwise);
-    const item = await read(`turn-item:runtime-request:${encodeURIComponent(requestId)}`);
+  async #readRequest(threadId, { id, kind }) {
+    const read = (itemId) => this.call('orchestration.getTurnItem', { threadId, itemId }).then((answer) => answer?.item || null);
+    const item = await read(`turn-item:runtime-request:${encodeURIComponent(id)}`);
     const ref = item?.nativeItemRef;
-    const related = ref ? await read(`turn-item:provider:${encodeURIComponent(ref.driver)}:native-item:${encodeURIComponent(ref.nativeId)}`) : null;
-    if (!item && this.pendingRequestDetails.has(requestId)) return;
-    this.pendingRequestDetails.set(requestId, { ...item, related, isWhole: Boolean(item && (related || !ref)) });
-    this.emit('shell');
+    const related = ref ? await read(`turn-item:provider:${encodeURIComponent(ref.driver)}:native-item:${encodeURIComponent(ref.nativeId)}`).catch(() => null) : null;
+    return { ...item, related, isWhole: Boolean(item && (related || !ref || !IS_SAID_ELSEWHERE.has(kind))) };
+  }
+
+  #threadAsking(requestId) {
+    if (!this.hasListedThreads) throw new Error('T3 Code has not listed its threads yet');
+    return [...this.threads.values()].find((shell) => shell.pendingRuntimeRequest?.id === requestId) || null;
+  }
+
+  async #readRequestNow(requestId) {
+    const before = this.#threadAsking(requestId);
+    if (!before) return null;
+    const item = await this.#readRequest(before.id, before.pendingRuntimeRequest).catch(() => null);
+    if (!item?.isWhole) throw new Error('T3 Code could not say what this request would do');
+    this.#keepRequest(requestId, item);
+    const shell = this.#threadAsking(requestId);
+    return shell?.id === before.id ? { shell, item } : null;
+  }
+
+  async answerRequest(requestId, answerTo) {
+    const now = await this.#readRequestNow(requestId);
+    const answer = now && answerTo(now);
+    if (!answer) return false;
+    await this.call('orchestration.dispatchCommand', {
+      type: 'runtime-request.respond',
+      commandId: crypto.randomUUID(),
+      threadId: now.shell.id,
+      requestId,
+      ...answer,
+    });
+    return true;
   }
 
   #ensureSchedulesSubscription() {
@@ -1272,7 +1298,12 @@ export class T3Client extends EventEmitter {
     return result;
   }
 
-  async dispatchMessage({ threadId, text, attachments = [], deliveryIntent = null, modelChoice = null, createdBy = 'user', messageId = null, commandId = null, manualContinuationOfRunId = null }) {
+  async dispatchMessage(message) {
+    if (readAnswerId(message.messageId)) throw new Error('An answer to a card goes through answerCard');
+    return this.#dispatchMessage(message);
+  }
+
+  async #dispatchMessage({ threadId, text, attachments = [], deliveryIntent = null, modelChoice = null, createdBy = 'user', messageId = null, commandId = null, manualContinuationOfRunId = null }) {
     const payload = {
       type: 'message.dispatch',
       commandId: commandId || crypto.randomUUID(),
@@ -1303,14 +1334,15 @@ export class T3Client extends EventEmitter {
   }
 
   // Outside the repo: T3 runs a command ID once, forgets some refusals and keeps the rest for good, so an ID is only given up once it's refused without a steer too.
-  async dispatchAnswer({ threadId, request, text, followUpBehavior, stillAsks, lastRefused, noteRefused }) {
+  async answerCard({ threadId, request, answerTo, followUpBehavior, lastRefused, noteRefused }) {
     const first = lastRefused + 1;
     const tries = [[first, followUpBehavior === 'queue' ? null : 'steer'], [first, null], [first + 1, null]];
     let refusal = null;
     for (const [number, deliveryIntent] of tries) {
-      if (!await stillAsks()) return false;
+      const text = answerTo(await this.getWholeThread(threadId));
+      if (!text) return false;
       try {
-        await this.dispatchMessage({ threadId, text, deliveryIntent, createdBy: 'agent', messageId: request, commandId: number === 1 ? request : `${request}:${number}` });
+        await this.#dispatchMessage({ threadId, text, deliveryIntent, createdBy: 'agent', messageId: request, commandId: number === 1 ? request : `${request}:${number}` });
         return true;
       } catch (error) {
         if (!error?.rejected) throw error;
@@ -1329,18 +1361,6 @@ export class T3Client extends EventEmitter {
       runId,
       holdQueue: true,
     });
-  }
-
-  async respondToRequest({ threadId, requestId, decision = null, answers = null }) {
-    const payload = {
-      type: 'runtime-request.respond',
-      commandId: crypto.randomUUID(),
-      threadId,
-      requestId,
-    };
-    if (decision) payload.decision = decision;
-    if (answers) payload.answers = answers;
-    return this.call('orchestration.dispatchCommand', payload);
   }
 
   async settleThread(threadId) {

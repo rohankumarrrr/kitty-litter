@@ -497,12 +497,12 @@ describe('Cards you answer on your phone while the Mac sleeps', () => {
     const [{ id }] = cards();
     night.t3.mishaps.push('refused');
     const { t3 } = night.hub;
-    const send = t3.dispatchMessage.bind(t3);
-    t3.dispatchMessage = async (message) => {
+    const call = t3.call.bind(t3);
+    t3.call = async (tag, payload) => {
       try {
-        return await send(message);
+        return await call(tag, payload);
       } finally {
-        asks({ withdraw: ASK.ask });
+        if (payload.type === 'message.dispatch') asks({ withdraw: ASK.ask });
       }
     };
     assert.equal(await night.act({ act: 'ask', id, value: 'accept' }), 409);
@@ -822,7 +822,6 @@ describe('Cards you answer on your phone while the Mac sleeps', () => {
       const seen = row().shown;
       words(now);
       assert.deepEqual(await night.press({ ...act, id: 'req-1' }), { status: 409, stood: undefined });
-      const responses = () => night.t3.rpcLog.filter((call) => call.payload?.type === 'runtime-request.respond');
       assert.deepEqual([responses(), settledAs()], [[], []]);
       await phone.until('the new words', () => JSON.stringify(row()).includes(said(now)));
       assert.notEqual(row().shown, seen);
@@ -832,19 +831,241 @@ describe('Cards you answer on your phone while the Mac sleeps', () => {
     });
   }
 
-  it('sends no answer to an approval it cannot read again', async () => {
+  const responses = () => night.t3.rpcLog.filter((call) => call.payload?.type === 'runtime-request.respond').map((call) => call.payload);
+  const waitingFor = (id) => phone.rows.find((row) => row.id === id);
+  const ITEM = 'th-1:turn-item:runtime-request:req-1';
+  const TOOL = 'th-1:turn-item:provider:claudeAgent:native-item:n-1';
+  const wouldRun = (input) => {
+    night.t3.turnItems.set(ITEM, { id: 'item', prompt: 'Terminal', nativeItemRef: { driver: 'claudeAgent', nativeId: 'n-1' } });
+    if (input) night.t3.turnItems.set(TOOL, { id: 'native', input });
+    else night.t3.turnItems.set(TOOL, { id: 'native' });
+  };
+  const needsAYes = async (input = 'make tidy') => {
     thread.start('run-1', 'Go on');
+    wouldRun(input);
     thread.needs('req-1');
-    night.t3.turnItems.set('th-1:turn-item:runtime-request:req-1', { id: 'item', prompt: 'Run the tests' });
     await sleepWith();
-    await phone.until('the approval', () => phone.rows.some((row) => row.id === 'req-1'));
-    const { t3 } = night.hub;
-    const call = t3.call.bind(t3);
-    t3.call = (tag, payload) => (tag === 'orchestration.getTurnItem' ? Promise.reject(new Error('T3 Code closed the connection')) : call(tag, payload));
+    await phone.until('the approval', () => waitingFor('req-1')?.choices.length === 4);
+  };
+
+  for (const [what, act, idOf, sleepWithOne] of [
+    ['a request', 'ask', () => cards()[0].id, async () => { asks(ASK); await sleepWith(); }],
+    ['an approval', 'approval', () => 'req-1', needsAYes],
+  ]) {
+    it(`takes a second press on ${what} only once the first has been answered`, async () => {
+      await sleepWithOne();
+      const { t3 } = night.hub;
+      const call = t3.call.bind(t3);
+      const held = [];
+      t3.call = async (tag, payload) => {
+        if (tag === 'orchestration.dispatchCommand') await new Promise((go) => held.push(go));
+        return call(tag, payload);
+      };
+      const { id, shown } = waitingFor(idOf());
+      const press = (value) => night.act({ act, id, shown, value });
+      const first = press('accept');
+      await until('the first press on its way to T3', () => held.length === 1);
+      const second = press('decline');
+      await lookAgain();
+      await lookAgain();
+      assert.equal(held.length, 1, 'the second went to T3 while the first was still on its way');
+      t3.call = call;
+      held[0]();
+      assert.deepEqual(await Promise.all([first, second]), [200, 409]);
+    });
+  }
+
+  for (const [what, spoil] of [
+    ['the connection closes', () => Promise.reject(new Error('T3 Code closed the connection'))],
+    ['T3 turns it down', () => Promise.reject(Object.assign(new Error('Not now'), { rejected: true }))],
+    ['T3 says nothing', () => Promise.resolve(null)],
+    ['T3 says there is nothing there', () => Promise.resolve({ item: null })],
+  ]) {
+    for (const [part, isSpoiled] of [['the request', (id) => id.includes('runtime-request')], ['the command', (id) => id.includes('native-item')]]) {
+      it(`sends no answer to an approval when it reads ${part} again and ${what}`, async () => {
+        await needsAYes();
+        const { t3 } = night.hub;
+        const call = t3.call.bind(t3);
+        t3.call = (tag, payload) => (tag === 'orchestration.getTurnItem' && isSpoiled(payload.itemId) ? spoil() : call(tag, payload));
+        for (const value of ['accept', 'acceptForSession', 'decline']) assert.equal(await night.act({ act: 'approval', id: 'req-1', value }), 503);
+        assert.deepEqual([responses(), settledAs()], [[], []]);
+        t3.call = call;
+        assert.equal(await night.act({ act: 'approval', id: 'req-1', value: 'accept' }), 200);
+        assert.equal(responses().length, 1);
+      });
+    }
+  }
+
+  it("offers only Ignore on an approval whose command it can't read", async () => {
+    thread.start('run-1', 'Go on');
+    wouldRun();
+    night.t3.turnItems.delete(TOOL);
+    thread.needs('req-1');
+    await sleepWith();
+    await phone.until('the approval', () => waitingFor('req-1'));
+    assert.deepEqual(waitingFor('req-1').choices.map(({ value }) => value), ['ignore']);
     assert.equal(await night.act({ act: 'approval', id: 'req-1', value: 'accept' }), 503);
-    assert.ok(!night.t3.rpcLog.some((sent) => sent.payload?.type === 'runtime-request.respond'));
-    t3.call = call;
-    assert.equal(await night.act({ act: 'approval', id: 'req-1', value: 'accept' }), 200);
+    assert.deepEqual(responses(), []);
+  });
+
+  it('counts an Allow only for the command it was pressed on, when T3 fills it in later', async () => {
+    await needsAYes(null);
+    assert.equal(waitingFor('req-1').text, 'Run: Terminal');
+    wouldRun('rm -r build');
+    assert.deepEqual(await night.press({ act: 'approval', id: 'req-1', value: 'accept' }), { status: 409, stood: undefined });
+    assert.deepEqual([responses(), settledAs()], [[], []]);
+    await phone.until('the command', () => waitingFor('req-1').text === 'Run: rm -r build');
+    assert.equal(await night.act({ act: 'approval', id: 'req-1', value: 'decline' }), 200);
+    assert.deepEqual(responses().map(({ decision }) => decision), ['decline']);
+  });
+
+  it('ignores an approval only as it was shown', async () => {
+    await needsAYes(null);
+    assert.equal(await night.act({ act: 'approval', id: 'req-1', value: 'ignore' }), 200);
+    await phone.until('it goes', () => !waitingFor('req-1'));
+    wouldRun('rm -r build');
+    thread.tell({});
+    await phone.until('it comes back with its command', () => waitingFor('req-1')?.text === 'Run: rm -r build');
+    assert.equal(await night.act({ act: 'approval', id: 'req-1', value: 'ignore' }), 200);
+    await phone.until('it goes again', () => !waitingFor('req-1'));
+    assert.deepEqual(responses(), []);
+  });
+
+  describe("when T3's list of threads is late", () => {
+    const size = (question = 'Which size?') => [{ id: 'size', question, options: [{ label: 'Small', value: 's' }] }];
+    const saved = { threadID: 'th-1', threadTitle: 'Tidy up', machine: 'server', shown: "the Mac's own proof" };
+
+    for (const [what, kind, was, now, act] of [
+      ['an approval', 'command', { prompt: 'make tidy' }, { prompt: 'make clean' }, { act: 'approval', value: 'accept' }],
+      ['a question', 'user_input', { questions: size() }, { questions: size('Which shelf?') }, { act: 'answer', answers: [['s']] }],
+    ]) {
+      it(`shows ${what} as your Mac last saw it, and takes no answer until it can read it`, async () => {
+        const isQuestion = kind === 'user_input';
+        thread.start('run-1', 'Go on');
+        night.t3.turnItems.set(ITEM, was);
+        thread.needs('req-1', kind);
+        const row = isQuestion
+          ? { ...saved, id: 'req-1', text: 'Which size?', form: { parts: [{ key: 'size', text: 'Which size?', options: ['Small'], values: ['s'], takesOwnWords: true, picksSeveral: false }] } }
+          : { ...saved, id: 'req-1', kind, summary: 'Run: make tidy', createdAt: 1 };
+        await night.startHub();
+        await night.sleep(await night.wake(), night.snapshot({ waiting: { [isQuestion ? 'questions' : 'approvals']: [row] } }));
+        const { t3 } = night.hub;
+        const { threads } = t3;
+        Object.assign(t3, { threads: new Map(), hasListedThreads: false });
+        t3.emit('shell');
+        phone = night.look('activity');
+        await phone.until("the Mac's row", () => waitingFor('req-1')?.shown === saved.shown);
+        assert.equal(await night.act({ ...act, id: 'req-1' }), 503);
+        assert.deepEqual([responses(), settledAs()], [[], []]);
+
+        night.t3.turnItems.set(ITEM, now);
+        Object.assign(t3, { threads, hasListedThreads: true });
+        assert.equal(await night.act({ ...act, id: 'req-1', shown: saved.shown }), 409, 'its words have changed since');
+        assert.deepEqual([responses(), settledAs()], [[], []]);
+        await phone.until('the words as they are', () => waitingFor('req-1') && waitingFor('req-1').shown !== saved.shown && JSON.stringify(waitingFor('req-1')).includes(isQuestion ? 'Which shelf?' : 'make clean'));
+        assert.equal(await night.act({ ...act, id: 'req-1' }), 200);
+        assert.equal(responses().length, 1);
+      });
+    }
+  });
+
+  it('keeps each answer with its own question when two of them trade places', async () => {
+    const one = (id, question) => ({ id, question, options: [{ label: 'Red', value: 'red' }, { label: 'Blue', value: 'blue' }] });
+    thread.start('run-1', 'Go on');
+    night.t3.turnItems.set(ITEM, { questions: [one('wall', 'For the wall?'), one('door', 'For the door?')] });
+    thread.needs('req-1', 'user_input');
+    await sleepWith();
+    await phone.until('both questions', () => waitingFor('req-1')?.parts?.length === 2);
+    const press = () => night.act({ act: 'answer', id: 'req-1', answers: [['red'], ['blue']] });
+    night.t3.turnItems.set(ITEM, { questions: [one('door', 'For the wall?'), one('wall', 'For the door?')] });
+    const { shown } = waitingFor('req-1');
+    assert.equal(await press(), 409);
+    assert.deepEqual(responses(), []);
+    await phone.until('the card as it is', () => waitingFor('req-1').shown !== shown);
+    assert.equal(await press(), 200);
+    assert.deepEqual(responses().map(({ answers }) => answers), [{ door: 'red', wall: 'blue' }]);
+  });
+
+  it('shows the letters that hide in all it asks you about', async () => {
+    const hidden = 'a\u{e0041}b';
+    const shown = 'a\\u{e0041}b';
+    thread.shell.title = `Alpha: ${hidden}`;
+    thread.start('run-1', 'Go on');
+    night.t3.turnItems.set(ITEM, { questions: [{ id: 'one', question: hidden, options: [{ label: hidden, value: 'x' }] }] });
+    thread.needs('req-1', 'user_input');
+    const other = night.thread('th-2', `Alpha: ${hidden}`);
+    other.start('run-9', 'Go on');
+    night.t3.turnItems.set('th-2:turn-item:runtime-request:req-2', { prompt: 'Which day?', appName: hidden });
+    other.needs('req-2', 'mcp-elicitation');
+    await sleepWith();
+    await phone.until('both', () => waitingFor('req-1')?.parts?.length && waitingFor('req-2'));
+    const { title, text, parts } = waitingFor('req-1');
+    assert.deepEqual([title, text, parts[0].text, parts[0].choices], [`Alpha · ${shown}`, shown, shown, [{ label: shown, value: 'x' }]]);
+    assert.deepEqual([waitingFor('req-2').title, waitingFor('req-2').text], [`Alpha · ${shown}`, `${shown} asks: Which day?`]);
+  });
+
+  it('shows where a long reason was cut', async () => {
+    asks({ ask: 'Merge the tidy-up', why: 'y'.repeat(301) });
+    await sleepWith();
+    assert.ok(cards()[0].text.endsWith(`“${'y'.repeat(299)}…”`));
+  });
+
+  it('ignores a request only as it was shown, until your Mac has heard', async () => {
+    asks(CHOICE);
+    await sleepWith();
+    const [card] = cards();
+    assert.equal(await night.act({ act: 'choose', id: card.id, value: 'ignore' }), 200);
+    await lookAgain();
+    assert.deepEqual(cards(), []);
+    const again = { ...CHOICE, options: [CHOICE.options[0], { label: 'Friday', does: 'Wait for Friday.' }] };
+    const said = thread.items.at(-1);
+    said.text = block(again);
+    thread.tell({});
+    await lookAgain();
+    assert.deepEqual(cards().map(({ choices }) => choices.map(({ label }) => label)), [['Tonight', 'Friday']]);
+    const [now] = cards();
+    assert.equal(await night.act({ act: 'choose', id: now.id, value: 'ignore' }), 200);
+    const request = requestOf('run-1', 'choose', CHOICE.choose);
+    const filed = { ...fromTheMac({ choice: again }), id: 'choose-7', request };
+    await night.sleep(await night.wake(), night.snapshot({ waiting: { reports: [filed] } }));
+    await lookAgain();
+    assert.deepEqual(cards(), [], "your Mac's own card for it came back");
+  });
+
+  it('offers only Ignore when it cannot tell which asking an answer was to', async () => {
+    asks(ASK);
+    asks(ASK);
+    thread.store({ id: 'stray', type: 'user_message', messageId: ASKED, createdBy: 'agent', text: 'They pressed Allow.', startedAt: thread.tick() });
+    thread.save();
+    await sleepWith();
+    await night.hub.t3.getWholeThread('th-1');
+    await phone.until('only Ignore', () => cards()[0]?.choices.map(({ value }) => value).join() === 'ignore');
+    assert.equal(await night.act({ act: 'ask', id: cards()[0].id, value: 'accept' }), 409);
+    assert.deepEqual([told(), settledAs()], [[], []]);
+  });
+
+  it('holds a press your Mac was too late for to the card it was made on', async () => {
+    asks(ASK);
+    await sleepWith();
+    const [card] = cards();
+    const body = { act: 'ask', id: card.id, shown: card.shown, value: 'accept' };
+    const caught = async () => {
+      const mac = await night.wake({ onHttp: () => new Promise(() => {}) });
+      const press = night.act(body);
+      await until('the press is on its way', () => mac.received.some(({ type }) => type === 'http_req'));
+      await night.sleep(mac);
+      assert.equal(await press, 503);
+    };
+    await caught();
+    asks({ ...ASK, why: 'Two of its tests fail.' });
+    await readThread();
+    assert.equal(await night.act(body), 409, 'the page sends the same press again');
+    assert.deepEqual([told(), settledAs()], [[], []]);
+    await lookAgain();
+    Object.assign(body, { id: cards()[0].id, shown: cards()[0].shown });
+    await caught();
+    assert.equal(await night.act(body), 200);
+    assert.equal(taken().length, 1);
   });
 
   it('answers an approval once, and an old snapshot never brings it back', async () => {

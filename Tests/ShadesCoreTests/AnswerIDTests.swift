@@ -68,6 +68,126 @@ final class AnswerIDTests: XCTestCase {
         XCTAssertNil(PressedButton(in: nil))
     }
 
+    private struct Written: Decodable {
+        var what: String
+        var reply: String
+        var requests: [[String?]]
+    }
+
+    private func words(of request: ChangeRequests.Request) -> [String?] {
+        if let withdrawn = request.withdrawn { return ["withdraw", withdrawn] }
+        return request.words ?? ["needs", "mac"]
+    }
+
+    func testYourMacAndThePhoneHubReadTheSameRequestsInOneReply() throws {
+        let written = try JSONDecoder().decode([Written].self, from: Data(contentsOf: repoFile("hub/test/request-blocks.json")))
+        XCTAssertGreaterThan(written.count, 90)
+        for one in written {
+            let read = ChangeRequests.all(in: one.reply).compactMap { try? $0.get() }.map(words)
+            XCTAssertEqual(read, one.requests, "\(one.what): ChangeRequest.swift and hub/src/requests.mjs must read one reply the same, or one request could be two cards")
+        }
+    }
+
+    func testARequestWithAKeyTwiceSaysSo() {
+        let twice = ChangeRequests.all(in: "```shades-request\n{\"ask\": \"Merge it\", \"\\u0061sk\": \"Send it\"}\n```")
+        XCTAssertEqual(twice, [.failure(ChangeRequests.Problem("It has the same key twice, so it could be read two ways.", kind: .ask))])
+    }
+
+    func testYourMacAndThePhoneHubKnowTheSameHiddenLetters() throws {
+        let ranges = try JSONDecoder().decode([String].self, from: Data(contentsOf: repoFile("hub/test/hidden-letters.json"))).map { range in
+            let ends = try range.split(separator: "-").map { try XCTUnwrap(UInt32($0, radix: 16)) }
+            return ends[0]...(ends.last ?? ends[0])
+        }
+        var listed = Set<UInt32>()
+        for range in ranges { listed.formUnion(range) }
+        var wrong: [String] = []
+        for code in UInt32(0)...0x10FFFF {
+            guard let letter = Unicode.Scalar(code), letter.properties.generalCategory != .unassigned || listed.contains(code) else { continue }
+            if ChangeRequests.hides(text: String(letter)) != listed.contains(code) { wrong.append(String(code, radix: 16)) }
+        }
+        XCTAssertEqual(wrong, [], "ChangeRequests.hides and hub/test/hidden-letters.json differ, and hub/src/hidden.mjs must say the same")
+        XCTAssertTrue(ChangeRequests.hides(text: "\u{378}"), "a letter that isn't one yet can't be shown")
+    }
+
+    private struct Proven: Decodable {
+        struct Change: Decodable {
+            var file: String
+            var replace: String?
+            var with: String
+            var why: String?
+            var before: String?
+            var opensScreenBlock: [String]?
+            var widens: [String]?
+            var review: String?
+            var problem: String?
+        }
+
+        var id: String
+        var threadID: String
+        var kind: String?
+        var text: String?
+        var answer: String?
+        var change: Change?
+        var ask: AskRequest?
+        var choice: ChoiceRequest?
+        var idea: IdeaRequest?
+        var run: String?
+        var request: String?
+        var proof: String
+    }
+
+    func testYourMacAndThePhoneHubProveOneCardTheSame() throws {
+        struct Cards: Decodable { var cards: [Proven] }
+        let cards = try JSONDecoder().decode(Cards.self, from: Data(contentsOf: repoFile("hub/test/shown-cards.json"))).cards
+        XCTAssertGreaterThan(cards.count, 20)
+        for card in cards {
+            let shown: ShownCard
+            let request: String?
+            if let idea = card.idea {
+                let entry = IdeaEntry(id: card.id, idea: idea, threadID: card.threadID, threadTitle: "Tidy", at: noon, askedIn: card.run)
+                (shown, request) = (entry.shown, entry.request)
+            } else {
+                let change = card.change.map { written in
+                    var change = ChangeRequest(file: written.file, replace: written.replace, with: written.with, why: written.why)
+                    change.before = written.before
+                    change.opensScreenBlock = written.opensScreenBlock ?? []
+                    change.widens = written.widens ?? []
+                    change.review = written.review
+                    change.problem = written.problem
+                    return change
+                }
+                let entry = InboxEntry(
+                    id: card.id, kind: try XCTUnwrap(InboxEntry.Kind(rawValue: card.kind ?? "")), text: card.text ?? "", threadID: card.threadID,
+                    threadTitle: "Tidy", at: noon, answer: card.answer, change: change, ask: card.ask, choice: card.choice, askedIn: card.run
+                )
+                (shown, request) = (entry.shown, entry.request)
+            }
+            XCTAssertEqual(request, card.request)
+            XCTAssertEqual(shown, ShownCard(id: card.id, proof: card.proof), "ShownCard.swift and hub/src/cards.mjs must prove one card the same: \(card)")
+        }
+    }
+
+    func testAnAnswerWhoseRunIsntKnownIsNeitherOlderNorNewerThanTheAsking() throws {
+        let entry = ask("change-1", in: "run-2")
+        let mark = try XCTUnwrap(entry.request.flatMap(AnswerID.parts)).mark
+        let answer = try XCTUnwrap(CardAnswer("They pressed it.", pressed: entry.shown, on: entry))
+        func standing(_ sent: [(asked: String, run: String?)]) -> ThreadRequests.Standing {
+            let turns = ["run-1", "run-2", "run-3", nil].map { run in
+                ThreadTurn(
+                    run: run, report: run == "run-2" ? "```shades-request\n{\"ask\": \"Merge the tidy-up\"}\n```" : nil,
+                    answers: sent.filter { $0.run == run }.map { HeldAnswer(id: AnswerID.of(run: $0.asked, mark: mark), text: "They pressed it.") }
+                )
+            }
+            return ThreadRequests(turns).standing(of: answer)
+        }
+        XCTAssertEqual(standing([]), .asks)
+        XCTAssertEqual(standing([("run-1", "run-1")]), .asks, "it came before")
+        XCTAssertEqual(standing([("run-1", "run-3")]), .answered("They pressed it."), "it came after")
+        XCTAssertEqual(standing([("run-1", nil)]), .cantTell)
+        XCTAssertEqual(standing([("run-2", nil)]), .answered("They pressed it."), "it has the ID of this very asking")
+        XCTAssertEqual(standing([("run-1", nil), ("run-2", "run-3")]), .answered("They pressed it."))
+    }
+
     func testHowManyTriesT3RefusedIsKeptOnlyWhileTheRequestIsOpen() throws {
         var inbox = Inbox(since: .distantPast)
         let first = ask("change-1", in: "run-1")

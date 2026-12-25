@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import { extractRequestsFromReply } from './requests.mjs';
-import { stripScreenBlocks } from './t3.mjs';
 
 const PREFIX = 'shades-answer:';
 const SPACES = /[\t-\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+/g;
@@ -59,7 +58,7 @@ function reportsOf(threadId, projection, runs) {
   return runs.filter((run) => run.status === 'completed' && said.has(run.id)).map((run) => {
     const requests = new Map();
     const takenBack = new Set();
-    for (const request of extractRequestsFromReply(stripScreenBlocks(said.get(run.id).text))) {
+    for (const request of extractRequestsFromReply(said.get(run.id).text)) {
       if (request.type === 'withdraw') {
         for (const kind of ['ask', 'choose', 'idea']) takenBack.add(markOf({ threadId, kind, words: [request.target] }));
         continue;
@@ -89,7 +88,7 @@ export class ThreadRequests {
       const known = this.answers.get(id);
       this.answers.set(id, {
         mark: answer.mark,
-        turn: Math.max(known?.turn ?? 0, this.turns.get(run) ?? Infinity),
+        turns: [...(known?.turns ?? []), ...(this.turns.has(run) ? [this.turns.get(run)] : [])],
         text: known?.text ?? (typeof text === 'string' ? text : null),
       });
     }
@@ -102,7 +101,15 @@ export class ThreadRequests {
   answerTo(run, mark) {
     const exact = this.answers.get(answerIdOf(run, mark));
     if (exact || !this.knows(run)) return exact || null;
-    return [...this.answers.values()].find((answer) => answer.mark === mark && answer.turn > this.turns.get(run)) || null;
+    return this.#alike(mark).find(({ turns }) => Math.max(0, ...turns) > this.turns.get(run)) || null;
+  }
+
+  mayHaveAnAnswer(run, mark) {
+    return !this.answerTo(run, mark) && this.#alike(mark).some(({ turns }) => turns.length === 0);
+  }
+
+  #alike(mark) {
+    return [...this.answers.values()].filter((answer) => answer.mark === mark);
   }
 
   isTakenBack(run, mark) {

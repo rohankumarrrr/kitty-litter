@@ -14,27 +14,28 @@ function wordsAsked({ change, choice, ask, idea }) {
   return idea ? ['idea', idea.idea, idea.why, idea.size] : null;
 }
 
+const KINDS_ON_YOUR_MAC = { 'file-read': 'fileRead', 'file-change': 'fileChange', 'mcp-elicitation': 'mcpElicitation' };
+
 function wordsOn(card) {
-  const asked = wordsAsked(card);
-  if (asked) return [...asked, (card.change || card.choice || card.ask || card.idea).review, card.ask?.readFromWords ? card.text : null];
-  if (card.form) return ['question', card.text, ...card.form.parts.flatMap((part) => [part.text, ...part.options, ...part.values, part.takesOwnWords, part.picksSeveral])];
-  return [card.kind, card.text, card.summary, card.answer];
+  const { change, choice, ask, idea, form } = card;
+  const askedIn = card.askedIn || card.threadID;
+  if (change) return [card.request, ...wordsAsked(card), change.before, change.problem, change.review, null, ...(change.opensScreenBlock || []), null, ...(change.widens || [])];
+  if (choice || idea) return [card.request, ...wordsAsked(card), (choice || idea).review];
+  if (ask) return [card.request, ...wordsAsked(card), ask.review, ask.readFromWords ? card.text : null];
+  if (card.summary !== undefined) return ['approval', askedIn, KINDS_ON_YOUR_MAC[card.kind] || card.kind, card.summary];
+  if (form === undefined) return [card.request, 'report', card.kind, card.text, card.answer];
+  const parts = (form?.parts || []).flatMap((part) => [null, part.key, part.text, part.takesOwnWords, part.picksSeveral, ...part.options, null, ...part.values]);
+  return ['question', askedIn, card.text, card.moreCount || 0, ...(card.options || []), ...parts];
 }
 
 const inFull = (part) => (part === undefined || part === null ? '-' : `+${part}`);
 
 export function shownOn(card) {
-  return card.shown || hashOf([card.id, card.request, ...wordsOn(card)].map(inFull));
+  return card.shown || hashOf([card.id, ...wordsOn(card)].map(inFull));
 }
 
-export function asTheMacShowed(row, rowsOnTheMac = []) {
-  const onTheMac = rowsOnTheMac.find((one) => one?.id === row.id);
-  const isTheSame = onTheMac && JSON.stringify(wordsOn(onTheMac).map(inFull)) === JSON.stringify(wordsOn(row).map(inFull));
-  return isTheSame ? { ...row, shown: onTheMac.shown } : row;
-}
-
-function saysTheSame(a, b) {
-  return JSON.stringify(wordsAsked(a).map(inFull)) === JSON.stringify(wordsAsked(b).map(inFull));
+export function markOfWords(card) {
+  return hashOf(wordsAsked(card).map(inFull));
 }
 
 const TITLES = { ask: 'Request', choose: 'Choice', change: 'Settings request', idea: 'Idea' };
@@ -65,12 +66,16 @@ function cardOf(thread, { run, at, mark, request }) {
   }
 }
 
+function mayBeAnswered({ asking, isWhole }, run, mark) {
+  return isWhole && Boolean(asking?.mayHaveAnAnswer(run, mark));
+}
+
 function readFromWords(entry, thread) {
   if (!thread) return { ...entry, canAnswer: false };
   const run = readAnswerId(entry.request)?.run;
   if (thread.asking?.answerTo(run, markOfCard(entry.threadID, entry))) return null;
   const isTheLastRun = run && run === (thread.asking?.lastRun ?? thread.lastRunID);
-  return isTheLastRun ? { ...entry, canAnswer: true } : { ...entry, ask: undefined };
+  return isTheLastRun ? { ...entry, canAnswer: !mayBeAnswered(thread, run, markOfCard(entry.threadID, entry)) } : { ...entry, ask: undefined };
 }
 
 function asItStands(entry, thread) {
@@ -88,8 +93,9 @@ function asItStands(entry, thread) {
   const asked = asking.askedIn(run, mark);
   if (!asked) return { ...asIs, canAnswer: !isWhole };
   const card = cardOf(thread, asked);
-  if (!saysTheSame(card, entry)) return { ...card, macID: entry.id, macShown: entry.shown, canAnswer: true };
-  return run === known?.run ? { ...asIs, canAnswer: true } : { ...entry, request: card.request, macShown: entry.shown, shown: undefined, canAnswer: true };
+  const canAnswer = !mayBeAnswered(thread, run, mark);
+  if (markOfWords(card) !== markOfWords(entry)) return { ...card, macID: entry.id, macShown: entry.shown, canAnswer };
+  return run === known?.run ? { ...asIs, canAnswer } : { ...entry, request: card.request, macShown: entry.shown, shown: undefined, canAnswer };
 }
 
 function hasBeenToTheMac(run, { asking, isWhole, isBehind }, listed) {
@@ -103,16 +109,17 @@ export function standingCards({ snapshot, handled, threads }) {
   const cards = [];
   const shown = new Set();
   const macNamesRequests = Array.isArray(snapshot.waiting?.settled);
+  const isSettled = (card) => handled.requests.has(card.request) || handled.ignored.has(`${card.request} ${markOfWords(card)}`);
   for (const entry of [...(snapshot.waiting?.reports || []), ...(snapshot.waiting?.ideas || [])]) {
-    if (handled.hides(entry) || handled.requests.has(entry.request)) continue;
-    const thread = threads.get(entry.threadID);
     const isRequest = entry.change || entry.choice || entry.ask || entry.idea;
+    if (handled.hides(entry) || isRequest && isSettled(entry)) continue;
+    const thread = threads.get(entry.threadID);
     const card = !isRequest
       ? entry
       : entry.ask?.readFromWords
         ? readFromWords(entry, thread)
         : asItStands(entry, thread);
-    if (!card || handled.requests.has(card.request)) continue;
+    if (!card || wordsAsked(card) && isSettled(card)) continue;
     cards.push(card);
     if (card.request) shown.add(card.request);
   }
@@ -121,8 +128,8 @@ export function standingCards({ snapshot, handled, threads }) {
     if (thread.isWorking || !thread.asking) continue;
     for (const asked of thread.asking.inLastReport()) {
       if (hasBeenToTheMac(asked.run, thread, snapshot.listed?.[thread.id])) continue;
-      const card = { ...cardOf(thread, asked), canAnswer: true };
-      if (shown.has(card.request) || handled.requests.has(card.request)) continue;
+      const card = { ...cardOf(thread, asked), canAnswer: !mayBeAnswered(thread, asked.run, asked.mark) };
+      if (shown.has(card.request) || isSettled(card)) continue;
       if (!thread.asking.answerTo(asked.run, asked.mark)) live.push(card);
     }
   }

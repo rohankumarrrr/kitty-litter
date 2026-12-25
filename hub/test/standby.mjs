@@ -106,7 +106,9 @@ export class StandInThread {
   }
 
   needs(requestId, kind = 'command') {
+    const item = `${this.shell.id}:turn-item:runtime-request:${requestId}`;
     if (requestId) this.asks(kind === 'user_input' ? 'user_input_request' : 'approval_request', { requestId });
+    if (requestId && !this.t3.turnItems.has(item)) this.t3.turnItems.set(item, { id: 'item', prompt: 'make tidy' });
     this.tell({ pendingRuntimeRequest: requestId && { id: requestId, kind, createdAt: this.tick(), blocking: true } });
   }
 
