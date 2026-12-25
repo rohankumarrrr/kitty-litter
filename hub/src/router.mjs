@@ -186,18 +186,24 @@ function foldersOnMac({ projectPath, repositoryKey }, kitten) {
   return places.filter(([folder, key]) => folder && isAt(folder, key)).map(([folder]) => folder);
 }
 
+function ownsOnMac(kitten, thread, snapshot) {
+  if (!kitten || !snapshot.kittens?.some((known) => known.id === kitten.id)) return false;
+  return foldersOnMac(thread, kitten).length > 0 || String(thread.title || '').startsWith(`${kitten.name}:`);
+}
+
 export function mayReadThread(thread, { kitten = null, snapshot }) {
-  const privateFolders = snapshot.privateFolders || [];
+  const { privateFolders } = snapshot;
+  if (!privateFolders) return false;
   const isPrivate = (place) => privateFolders.some((folder) => isInside(folder, place));
   if (isPrivate(thread.projectPath) || isPrivate(snapshot.listed?.[thread.id]?.projectPath)) return false;
-  if (!kitten && !snapshot.privateFolders) return false;
   const fromMac = snapshot.threads?.[thread.id];
   const macSentWords = Array.isArray(fromMac?.messages) && fromMac.messages.length > 0;
-  if (thread.machine !== 'server') return macSentWords;
-  if (fromMac && (fromMac.ownerId || null) === (kitten?.id || null)) return macSentWords;
-  if (!kitten) return false;
+  if (thread.machine !== 'server' || (fromMac && !macSentWords)) return macSentWords;
+  const owner = ownsOnMac(kitten, thread, snapshot) ? kitten : null;
+  if (fromMac && (fromMac.ownerId || null) === (owner?.id || null)) return true;
+  if (!owner) return false;
   if (privateFolders.length === 0) return true;
-  const places = foldersOnMac(thread, kitten);
+  const places = foldersOnMac(thread, owner);
   return places.length > 0 && !places.some(isPrivate);
 }
 
