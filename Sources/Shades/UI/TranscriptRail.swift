@@ -85,8 +85,7 @@ final class TranscriptRailMark: QuietView, FocusUpdating {
     }
 
     override func resignFirstResponder() -> Bool {
-        needsDisplay = true
-        focusChanged()
+        QuietFocus.left(self)
         onPreviewChange?(hovering)
         return true
     }

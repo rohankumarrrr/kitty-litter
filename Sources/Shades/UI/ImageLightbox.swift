@@ -102,7 +102,7 @@ final class ImageTileButton: QuietView, FocusUpdating {
 
     override func resignFirstResponder() -> Bool {
         pressing = false
-        focusChanged()
+        QuietFocus.left(self)
         return true
     }
 

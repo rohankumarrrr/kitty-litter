@@ -150,7 +150,7 @@ final class StoppedNoticeRow: ChannelRowView {
     override func draw(_ dirtyRect: NSRect) {
         if let geometry {
             StoppedNoticeLayout.draw(geometry, tone: tone)
-            if isFocused { QuietFocus.rowRing(geometry.card, .group) }
+            if showsRing { QuietFocus.rowRing(geometry.card, .group) }
         }
     }
 }

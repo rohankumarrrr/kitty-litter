@@ -193,7 +193,7 @@ final class AttachedFileTileButton: QuietView, FocusUpdating {
 
     override func resignFirstResponder() -> Bool {
         pressing = false
-        focusChanged()
+        QuietFocus.left(self)
         return true
     }
 

@@ -345,7 +345,7 @@ Every control is one view, drawn in every state by the design sheet, and nobody 
 
 - **Hover** changes a fill, never a size. On a button or a card it eases over 150 ms. In a menu or a list it's there at once.
 - **Pressed,** a button gives to 97% while you hold it, and no colour changes. One that opens a menu doesn't give.
-- **Keyboard focus** turns the control's edge violet and puts a 3-point band of violet at 50% outside it. It shows only when the keyboard moved there, except on a field, where typing is the point. On a row it's a 2-point violet line just inside.
+- **Keyboard focus** turns the control's edge violet and puts a 3-point band of violet at 50% outside it. It shows only when the keyboard moved there, except on a field, where typing is the point, and it goes as soon as the keyboard moves on or the window gives the keyboard up. On a row it's a 2-point violet line just inside.
 - **Selected** is `selected` in a list, `controlHover` in a menu or a segmented control, and violet in a checkbox or a switch.
 - **Disarmed** is the whole control at 50%. It takes no presses, and the pointer does nothing to it.
 
