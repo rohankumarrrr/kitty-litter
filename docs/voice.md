@@ -54,32 +54,32 @@ The model's window is a fixed 15 seconds, so re-reading a growing clip costs abo
 
 | Cleanup, held-out set | Words wrong | Exactly right | Kept what mattered | Dropped what should go | Guard would reject | Time p50 / p95 |
 |---|---:|---:|---:|---:|---:|---:|
-| Raw transcript | 21.76% | 39.4% | 97.8% | 9.8% | 0.0% | none |
-| Rules alone | 8.85% | 61.7% | 97.8% | 73.5% | 0.0% | under 1 ms |
-| S1-mini alone | 5.19% | 72.8% | 97.8% | 93.9% | 0.0% | 39 / 66 ms |
-| S1-mini, lowercased input | 2.63% | 67.2% | 97.8% | 100.0% | 3.3% | 52 / 81 ms |
-| **Rules + S1-mini (ships)** | **2.99%** | **76.1%** | **97.8%** | **98.5%** | **0.0%** | **38 / 56 ms** |
+| Raw transcript | 21.88% | 38.9% | 97.8% | 10.6% | 0.0% | none |
+| Rules alone | 8.97% | 61.1% | 97.8% | 73.5% | 0.0% | under 1 ms |
+| S1-mini alone | 5.31% | 72.8% | 97.8% | 93.9% | 0.0% | 40 / 65 ms |
+| S1-mini, lowercased input | 2.75% | 66.7% | 97.8% | 100.0% | 3.3% | 57 / 114 ms |
+| **Rules + S1-mini (ships)** | **2.38%** | **79.4%** | **97.8%** | **98.5%** | **0.0%** | **39 / 63 ms** |
 | Qwen3 1.7B, prompted | 18.85% | 48.3% | 92.0% | 56.1% | 6.7% | 243 / 297 ms (see below) |
 | Bark 3.0 Clean, as it comes | 17.21% | 17.2% | 93.1% | 59.8% | 0.0% | none |
 | Bark 3.0 Clean + rules | 12.83% | 47.2% | 93.1% | 70.5% | 0.0% | under 1 ms |
 
 | Cleanup, main corpus | Words wrong | Exactly right | Kept what mattered | Dropped what should go | Guard would reject | Time p50 / p95 |
 |---|---:|---:|---:|---:|---:|---:|
-| Raw transcript | 14.53% | 41.5% | 89.7% | 20.7% | 0.0% | none |
-| Rules alone | 3.64% | 70.7% | 91.2% | 100.0% | 0.0% | under 1 ms |
-| S1-mini alone | 4.59% | 67.7% | 91.2% | 93.9% | 0.0% | 40 / 69 ms |
-| S1-mini, lowercased input | 3.26% | 63.6% | 90.4% | 96.5% | 0.0% | 58 / 107 ms |
-| **Rules + S1-mini (ships)** | **2.98%** | **67.3%** | **91.2%** | **100.0%** | **0.0%** | **41 / 75 ms** |
+| Raw transcript | 14.38% | 41.8% | 90.2% | 21.7% | 0.0% | none |
+| Rules alone | 3.61% | 71.4% | 91.7% | 100.0% | 0.0% | under 1 ms |
+| S1-mini alone | 4.51% | 68.7% | 91.7% | 93.9% | 0.0% | 42 / 74 ms |
+| S1-mini, lowercased input | 3.12% | 66.0% | 90.9% | 97.0% | 0.0% | 66 / 148 ms |
+| **Rules + S1-mini (ships)** | **2.92%** | **75.9%** | **91.7%** | **100.0%** | **0.0%** | **46 / 78 ms** |
 | Qwen3 1.7B, prompted | 17.51% | 47.3% | 83.6% | 67.2% | 8.2% | 243 / 297 ms (see below) |
 
 - **raw** is Parakeet's text, unchanged. It already has punctuation and capitals, but all the fillers and corrections too.
 - **rules** is the deterministic pass. It's perfect on what it was written for and misses plenty of what it wasn't, which is the gap between the two tables. "Scratch that" and "strike that" drop what you said just before, and only when you say them on their own, with a pause on both sides or at the end. "Delete that" and "forget that" are always kept as words, since people say them to mean something else. "Make that" swaps what you've just said only for another of the same: a day, a number, a name, or "a small pizza, make that a large pizza". "Make that the default" is kept, with the sentence before it.
 - **S1-mini** is a 0.6B Qwen3 fine-tune trained only to turn transcripts into clean text. It isn't a chat model, and it answered none of the questions and requests in either corpus.
-- **rules + S1-mini** is what ships. The rules remove what's certain, and the model handles punctuation, numbers and the corrections rules can't line up. The model never hears "new line" or "new paragraph". Each line you say is cleaned on its own and the breaks go back in after, so they can't come out as words however the model punctuates. Lists, such as "bullet point", are laid out once, after the model, so nothing flattens them again.
-- **lowercased input** got fewer words wrong on the held-out set but more on the main corpus, got fewer sentences exactly right on both, and tripped the guard on 3.3% of held-out clips.
+- **rules + S1-mini** is what ships. The rules remove what's certain, and the model handles punctuation, numbers and the corrections rules can't line up. The model never hears "new line" or "new paragraph". Each line you say is cleaned on its own and the breaks go back in after, so they can't come out as words however the model punctuates. Lists, such as "bullet point", are laid out once, after the model, so nothing flattens them again. Putting the breaks and the lists in before the model instead got 3.11% of words wrong on the held-out set and 76.1% exactly right, against 2.38% and 79.4%.
+- **lowercased input** got more words wrong than what ships and fewer sentences exactly right, on both sets, and tripped the guard on 3.3% of held-out clips.
 - **Qwen3 1.7B with a careful prompt** was far worse on every measure and over twice the download. Its time is inflated, because the probe re-reads its long prompt on every call. An earlier run with the prompt cached took 70 / 143 ms on the main corpus. **Bark Clean** without S1-mini was worse too. Apple's Foundation Models won't compile with this SDK, so they aren't used at all.
 
-The held-out table is 180 clips and the main one 294, all from Ultra's transcripts with vocabulary off, and timed on clips under 15 s. Words wrong ignores case and punctuation. Exactly right doesn't, which is why it's far from 100% even when the words are fine.
+The held-out table is 180 clips and the main one 294, all from Ultra's transcripts with vocabulary off, and timed on clips under 15 s. The Qwen and Bark rows are from an earlier run, whose raw transcript had 21.76% of words wrong on the held-out set and 14.53% on the main one. The other rows were timed on a busy Mac, so those times are rough. Words wrong ignores case and punctuation. Exactly right doesn't, which is why it's far from 100% even when the words are fine.
 
 **Drafting.** Greedy decoding has to run the model once per output token. Cleanup mostly copies, so `LlamaModel` guesses the next 8 tokens from the input and checks them in one batch. The output is identical, because the model still confirms every token, and it runs about twice as fast: 335 ms down to about 160 ms on a 64-token clip.
 
