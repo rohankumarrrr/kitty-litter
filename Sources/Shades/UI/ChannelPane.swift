@@ -63,7 +63,7 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
     private(set) var selection: ChannelSelection = .activity
     private(set) var book: ChannelBook?
     var replyingTo: InboxEntry?
-    var spokenTo: (selection: ChannelSelection, target: MessageTarget, answered: Int)?
+    var spokenTo: SpokenBox?
     var drafts: [Box: Draft] = [:]
     var parkedQueues: [Box: [QueuedMessage]] = [:]
     var held: MessageTarget?

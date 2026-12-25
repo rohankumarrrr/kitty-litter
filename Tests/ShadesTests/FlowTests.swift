@@ -6633,7 +6633,7 @@ extension FlowTests {
         XCTAssertEqual(backend.sent.count, sends, "it goes where the box says, not to the cat")
     }
 
-    func testTalkingAfterYouStopTypingInMessagesSendsNothing() async {
+    func testTalkingAfterYouStopTypingInMessagesSendsNothingAndKeepsWhatYouSaidInItsBox() async {
         controller.start()
         await drainMainQueue()
         controller.channelsPressed()
@@ -6646,6 +6646,7 @@ extension FlowTests {
         await drainMainQueue()
         await settle()
         XCTAssertEqual(stage.sentInMessages, [])
+        XCTAssertEqual(stage.keptInMessages, ["Never mind."])
         XCTAssertFalse(log.all.contains("snapshot"))
     }
 
@@ -6783,7 +6784,7 @@ extension FlowTests {
         await controller.talkUp()
         await settle()
 
-        XCTAssertEqual(stage.sentInMessages, [], "the box you were talking to closed, so another one mustn't get your words")
+        XCTAssertEqual(stage.sentInMessages + stage.keptInMessages, [], "the box you were talking to closed, so another one mustn't get your words")
         XCTAssertFalse(stage.messagesBoxHeld)
         XCTAssertTrue(backend.sent.isEmpty)
         XCTAssertFalse(log.all.contains("snapshot"))
@@ -7161,6 +7162,113 @@ extension FlowTests {
         XCTAssertEqual(voice.ended, 1, "a take is only finished once")
         XCTAssertEqual(voice.began, 1, "the box has gone, so there's nothing to start")
         XCTAssertEqual(backend.sent.count, 1)
+    }
+
+    private func keysHeard() async {
+        await withCheckedContinuation { heard in DispatchQueue.main.async { heard.resume() } }
+        await settle()
+    }
+
+    func testChangingAHoldKeyWhileYouHoldItLetsTheMicGo() async throws {
+        controller.start()
+        let old = controller.settings.dictateKey
+        keys.onPress?(old)
+        await keysHeard()
+        XCTAssertEqual(stage.status, .listening)
+
+        var changed = controller.settings
+        changed.dictateKey = .rightCommand
+        controller.apply(changed)
+        XCTAssertEqual(voice.cancelled, 1, "the old key's release is never heard, so the take ends here")
+        XCTAssertNil(controller.voiceMode)
+        XCTAssertNotEqual(stage.status, .listening)
+        keys.onRelease?(old)
+        await keysHeard()
+        XCTAssertEqual(voice.ended, 0)
+        XCTAssertEqual(inserter.inserted, [])
+
+        keys.onPress?(.rightCommand)
+        await keysHeard()
+        keys.onRelease?(.rightCommand)
+        await keysHeard()
+        XCTAssertEqual(inserter.inserted, ["What is this?"], "and the new key works at once")
+    }
+
+    func testChangingAHoldKeyLeavesABoxsMicListening() async throws {
+        let box = await openBox("ask")
+        controller.micPressed(in: box)
+        var changed = controller.settings
+        changed.dictateKey = .rightCommand
+        controller.apply(changed)
+        XCTAssertEqual(voice.cancelled, 0)
+        XCTAssertEqual(controller.voiceMode, .talk)
+        XCTAssertEqual(stage.listeningIn, box)
+    }
+
+    func testAHoldKeyNeverEndsWhatABoxsMicIsHearing() async throws {
+        for kind in ["ask", "fix", "drop", "messages"] {
+            for key in [controller.settings.talkKey, controller.settings.dictateKey] {
+                for ending in ["tapped", "held"] {
+                    try await setUp()
+                    controller.start()
+                    let box = await openBox(kind)
+                    let before = looks
+                    controller.micPressed(in: box)
+                    keys.onPress?(key)
+                    ending == "tapped" ? keys.onCancel?(key) : keys.onRelease?(key)
+                    await keysHeard()
+
+                    let what = "\(kind), \(key) \(ending)"
+                    XCTAssertEqual(voice.cancelled, 0, "\(what): what the mic heard is kept")
+                    XCTAssertEqual(voice.ended, 0, "\(what): and nothing is sent before you've finished")
+                    XCTAssertEqual(stage.listeningIn, box, "\(what): the mic still hears you")
+                    XCTAssertEqual(looks, before, what)
+
+                    controller.micPressed(in: box)
+                    await settle()
+                    XCTAssertEqual(voice.ended, 1, "\(what): the mic still finishes its own take")
+                }
+            }
+        }
+    }
+
+    func testATapOfAHoldKeyForgetsOnlyTheTakeItStarted() async {
+        controller.start()
+        let talk = controller.settings.talkKey, dictate = controller.settings.dictateKey
+        for key in [talk, dictate] {
+            for other in [talk, dictate] where other != key {
+                let before = voice.cancelled
+                keys.onPress?(key)
+                await keysHeard()
+                keys.onCancel?(other)
+                await keysHeard()
+                XCTAssertEqual(voice.cancelled, before, "\(key): the other key ends nothing")
+                XCTAssertNotNil(controller.voiceMode, "\(key)")
+                keys.onCancel?(key)
+                await keysHeard()
+                XCTAssertEqual(voice.cancelled, before + 1, "\(key): its own tap does")
+                XCTAssertNil(controller.voiceMode, "\(key)")
+            }
+        }
+        XCTAssertEqual(voice.ended, 0)
+        XCTAssertTrue(backend.sent.isEmpty)
+        XCTAssertTrue(inserter.inserted.isEmpty)
+    }
+
+    func testHoldingTheDictateKeyAgainWhileYourWordsAreWorkedOutTypesThemOnce() async {
+        voice.holdsEnd = true
+        let key = controller.settings.dictateKey
+        controller.keyPressed(key)
+        controller.keyReleased(key)
+        guard await heldEnd() else { return XCTFail("dictation never ended") }
+        controller.keyPressed(key)
+        controller.keyReleased(key)
+        await settle()
+        XCTAssertEqual(voice.ended, 1, "the second hold started nothing, so it ends nothing")
+        voice.finishEnd()
+        await settle()
+        XCTAssertEqual(inserter.inserted, ["What is this?"])
+        XCTAssertNil(controller.voiceMode)
     }
 
     func testAMicThatCantHearYouSaysWhy() async {

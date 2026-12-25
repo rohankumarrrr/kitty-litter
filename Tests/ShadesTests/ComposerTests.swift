@@ -249,6 +249,30 @@ final class ComposerTests: XCTestCase {
         XCTAssertTrue(composer.questionDrawer.isHidden)
     }
 
+    func testBackInAQuestionStaysBackWhateverT3SaysNext() throws {
+        let (window, composer) = hostComposer()
+        let parts = ["Which branch?", "Which day?", "Any note?"].map {
+            AnswerForm.Part(key: $0, text: $0, options: ["One", "Two"], values: ["one", "two"], takesOwnWords: false)
+        }
+        let question = AgentQuestion(id: "q1", threadID: "t1", threadTitle: "Release", text: "Which branch?", form: AnswerForm(parts: parts))
+        composer.show(.question(question))
+        composer.showQuestion(question, kittenName: "Steve", jacket: nil, existingAnswers: [["one"]])
+        layout(composer, in: window)
+        XCTAssertEqual(composer.questionDrawer.partIndex, 1)
+
+        try Press.click(composer.questionDrawer.back)
+        composer.showQuestion(question, kittenName: "Steve", jacket: nil, existingAnswers: [["one"]])
+        XCTAssertEqual(composer.questionDrawer.partIndex, 0, "an update with nothing new in it undid Back")
+        XCTAssertTrue(composer.questionDrawer.pickNumberKey(2))
+        composer.showQuestion(question, kittenName: "Steve", jacket: nil, existingAnswers: [["one"]])
+        XCTAssertEqual(composer.questionDrawer.selections[0], ["two"], "nor does it undo what you picked instead")
+
+        composer.showQuestion(question, kittenName: "Steve", jacket: nil, existingAnswers: [["one"], ["two"]])
+        XCTAssertEqual(composer.questionDrawer.partIndex, 2, "a part answered in the thread still moves it on")
+        XCTAssertEqual(composer.questionDrawer.selections[0], ["two"], "and leaves the answer you changed as you changed it")
+        XCTAssertEqual(composer.questionDrawer.selections[1], ["two"])
+    }
+
     func testQueueingSendNowRemoveFlushAndRestore() throws {
         let (window, composer) = hostComposer()
         var sent: [(String, Bool)] = []
@@ -283,7 +307,7 @@ final class ComposerTests: XCTestCase {
         XCTAssertEqual(sent.last?.0, "Third queued\nFourth queued")
         XCTAssertTrue(composer.queuedMessages.isEmpty)
 
-        composer.restoreQueuedMessages([QueuedMessage(id: "r1", text: "Retry me", attachments: [], alsoSent: false)], notice: "Couldn't send queued message.")
+        composer.restoreQueuedMessages([QueuedMessage(id: "r1", text: "Retry me", attachments: [], target: .thread(id: "t1", title: "Work"), alsoSent: false)], notice: "Couldn't send queued message.")
         layout(composer, in: window)
         XCTAssertEqual(composer.queuedMessages.map(\.text), ["Retry me"])
         XCTAssertEqual(composer.noticeView.text, "Couldn't send queued message.")
@@ -322,6 +346,35 @@ final class ComposerTests: XCTestCase {
         XCTAssertFalse(composer.mic.isLit)
         XCTAssertFalse(composer.mic.isPulsing)
         XCTAssertEqual(composer.mic.symbol, "mic")
+    }
+
+    func testCommandReturnWhileTheMicIsOnSendsTheFinalWordsOnceTheOtherWay() throws {
+        for setting in [FollowUpBehavior.steer, .queue] {
+            let (window, composer) = hostComposer()
+            var sent: [(words: String, alternate: Bool)] = []
+            var stopAndSend = 0
+            composer.onStopDictationAndSend = { stopAndSend += 1 }
+            composer.onSend = { words, _, _, alternate in sent.append((words, alternate)) }
+            composer.show(.thread(id: "t1", title: "Work"))
+            composer.isWorking = true
+            composer.followUpBehavior = setting
+            layout(composer, in: window)
+
+            composer.mic.showListening(true)
+            composer.streamDictation("check the build")
+            composer.textView.onCommandReturn?()
+            XCTAssertEqual(stopAndSend, 1)
+            composer.mic.showListening(false)
+            composer.textView.onCommandReturn?()
+            XCTAssertTrue(sent.isEmpty, "it waits for the final words, however often you press it")
+            XCTAssertTrue(composer.queuedMessages.isEmpty)
+
+            composer.finishDictation(finalText: "Check the build.")
+            XCTAssertEqual(composer.textView.string, "")
+            XCTAssertEqual(composer.queuedMessages.map(\.text), setting == .steer ? ["Check the build."] : [])
+            XCTAssertEqual(sent.map(\.words), setting == .queue ? ["Check the build."] : [])
+            XCTAssertEqual(sent.map(\.alternate), setting == .queue ? [true] : [])
+        }
     }
 
     func testIMECompositionAndShiftReturnDoNotSend() throws {

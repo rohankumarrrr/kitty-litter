@@ -137,6 +137,14 @@ enum MessageTarget: Equatable {
 }
 
 extension MessageTarget {
+    func goesWhere(_ other: MessageTarget) -> Bool {
+        switch (self, other) {
+        case (.thread(let id, _, _), .thread(let otherID, _, _)): return id == otherID
+        case (.newThread(let kitten), .newThread(let otherKitten)): return kitten.id == otherKitten.id
+        default: return self == other
+        }
+    }
+
     var takesFiles: Bool {
         switch self {
         case .router, .newThread, .thread: return true

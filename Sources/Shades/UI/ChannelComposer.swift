@@ -82,8 +82,12 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
     private(set) var refusedFiles: [RefusedFile] = []
     private(set) var queuedMessages: [QueuedMessage] = []
     private(set) var dismissedQuestionIDs: Set<String> = []
-    private var pendingSendAfterDictation = false
-    private(set) var dictationBaseText: String?
+    private enum AfterDictation {
+        case keepWords, send, sendTheOtherWay
+    }
+
+    private var afterDictation = AfterDictation.keepWords
+    private var dictation: DictationDraft?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -169,7 +173,7 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
         mic.onPress = { [weak self] in
             guard let self else { return }
             if self.mic.isLit {
-                self.pendingSendAfterDictation = false
+                self.afterDictation = .keepWords
                 (self.onFinishDictation ?? self.onStopListening)?()
             } else {
                 self.onMic?()
@@ -188,7 +192,7 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
         addSubview(actionButton)
 
         textView.onAttach = { [weak self] in self?.attach($0) ?? false }
-        textView.onCommandReturn = { [weak self] in self?.send(alternate: true) }
+        textView.onCommandReturn = { [weak self] in self?.commandReturn() }
         textView.onFocus = { [weak self] in self?.light() }
         textView.onDigitKey = { [weak self] digit in self?.handleQuestionDigit(digit) ?? false }
 
@@ -203,27 +207,47 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
     override var wantsUpdateLayer: Bool { true }
 
     private func syncDictationState(_ listening: Bool) {
-        if listening, dictationBaseText == nil {
-            dictationBaseText = textView.string
-        }
+        if listening { dictation = dictationSoFar }
         updateActionButton()
     }
 
+    var dictationSoFar: DictationDraft { dictation ?? DictationDraft(typed: textView.string) }
+
+    var sendsTheOtherWay: Bool { afterDictation == .sendTheOtherWay }
+
+    func onlyKeepWords() { afterDictation = .keepWords }
+
+    var typedText: String { dictation?.typed ?? textView.string }
+
     func streamDictation(_ text: String) {
-        let base = dictationBaseText ?? ""
-        let trimmedBase = base.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedStream = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let combined: String
-        if trimmedBase.isEmpty {
-            combined = trimmedStream
-        } else if trimmedStream.isEmpty {
-            combined = base
-        } else {
-            combined = "\(trimmedBase) \(trimmedStream)"
-        }
-        textView.string = combined
-        textView.scrollToEndOfDocument(nil)
+        guard !textView.hasMarkedText() else { return }
+        var draft = dictationSoFar
+        let isTyping = window?.firstResponder === textView
+        let caret = textView.selectedRange()
+        let fromEnd = isTyping ? (textView.string as NSString).length - caret.location : 0
+        let followsWords = !isTyping || caret.location >= (draft.throughHeard as NSString).length
+        draft.hear(text)
+        dictation = draft
+        guard draft.text != textView.string else { return }
+        textView.string = draft.text
+        let end = (draft.text as NSString).length
+        let place = followsWords ? max(end - fromEnd, 0) : min(caret.location, end)
+        textView.setSelectedRange(NSRange(location: place, length: isTyping ? min(caret.length, end - place) : 0))
+        if followsWords { textView.scrollRangeToVisible(textView.selectedRange()) }
+        changedByDictation()
+    }
+
+    func takeDictation(adding text: String) -> String {
+        if textView.hasMarkedText() { textView.unmarkText() }
+        var draft = dictationSoFar
+        draft.hear(text)
+        clearDictationState()
+        return draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func changedByDictation() {
         updateNotice()
+        questionDrawer.updateComposerHasText(hasDraft)
         light()
         updateActionButton()
         onDraftChanged?(textView.string, attachments)
@@ -231,34 +255,29 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
     }
 
     func finishDictation(finalText: String) {
-        let shouldSend = pendingSendAfterDictation
-        pendingSendAfterDictation = false
+        let next = afterDictation
+        afterDictation = .keepWords
+        if textView.hasMarkedText() { textView.unmarkText() }
         if !finalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             streamDictation(finalText)
         }
-        dictationBaseText = nil
-        if shouldSend {
-            send()
-        }
+        dictation = nil
+        if next != .keepWords { send(alternate: next == .sendTheOtherWay) }
     }
 
     func cancelDictation() {
-        pendingSendAfterDictation = false
-        guard let base = dictationBaseText else { return }
-        dictationBaseText = nil
-        if textView.string != base {
-            textView.string = base
-            updateNotice()
-            light()
-            updateActionButton()
-            onDraftChanged?(textView.string, attachments)
-            onResize?()
-        }
+        let isWaitingToSend = afterDictation != .keepWords
+        afterDictation = .keepWords
+        guard let typed = dictation?.typed else { return }
+        dictation = nil
+        guard !isWaitingToSend, textView.string != typed else { return }
+        textView.string = typed
+        changedByDictation()
     }
 
     func clearDictationState() {
-        pendingSendAfterDictation = false
-        dictationBaseText = nil
+        afterDictation = .keepWords
+        dictation = nil
     }
 
     private func handleQuestionDigit(_ digit: Int) -> Bool {
@@ -390,7 +409,7 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
 
     @discardableResult
     func flushQueuedMessages() -> Bool {
-        guard !queuedMessages.isEmpty, let target, target.isReady, !isHeld else { return false }
+        guard let target = queuedMessages.first?.target else { return false }
         let items = queuedMessages
         queuedMessages = []
         queueView.show([])
@@ -414,11 +433,12 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
         onResize?()
     }
 
-    private func enqueueCurrent(words: String, files: [Drop]) {
+    private func enqueueCurrent(words: String, files: [Drop], for target: MessageTarget) {
         let item = QueuedMessage(
             id: UUID().uuidString,
             text: words,
             attachments: files,
+            target: target,
             alsoSent: alsoSends,
             isUpNext: queuedMessages.isEmpty
         )
@@ -430,7 +450,7 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
     }
 
     private func sendQueuedNow(id: String) {
-        guard let index = queuedMessages.firstIndex(where: { $0.id == id }), let target, target.isReady, !isHeld else { return }
+        guard let index = queuedMessages.firstIndex(where: { $0.id == id }) else { return }
         let item = queuedMessages.remove(at: index)
         if !queuedMessages.isEmpty { queuedMessages[0].isUpNext = true }
         queueView.show(queuedMessages)
@@ -439,7 +459,7 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
         let savedAlso = alsoSends
         alsoSends = item.alsoSent
         let steerAlternate = followUpBehavior == .queue
-        onSend?(item.text, target, item.attachments, steerAlternate)
+        onSend?(item.text, item.target, item.attachments, steerAlternate)
         alsoSends = savedAlso
     }
 
@@ -501,7 +521,7 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
     ) {
         let targetChanged = target != self.target
         let changed = targetChanged || (alsoSendTo == nil) != alsoSend.isHidden || replyToName != replyRecipientName
-        if targetChanged, !attachments.isEmpty { _ = takeAttachments() }
+        if !attachments.isEmpty, self.target.map({ target?.goesWhere($0) != true }) ?? true { _ = takeAttachments() }
         if targetChanged { clearRefusedFiles() }
         self.target = target
         replyRecipientName = replyToName
@@ -596,16 +616,32 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
             return
         }
         if mic.isLit {
-            if let onStopDictationAndSend {
-                pendingSendAfterDictation = true
-                onStopDictationAndSend()
-                return
-            }
-            onStopListening?()
-            if hasDraft { send() }
+            finishSpeakingAndSend(alternate: false)
+        } else {
+            send()
+        }
+    }
+
+    private func commandReturn() {
+        guard mic.isLit else {
+            send(alternate: true)
             return
         }
-        send()
+        guard target?.isReady == true, !isHeld else {
+            NSSound.beep()
+            return
+        }
+        finishSpeakingAndSend(alternate: true)
+    }
+
+    private func finishSpeakingAndSend(alternate: Bool) {
+        guard let onStopDictationAndSend else {
+            onStopListening?()
+            if hasDraft { send(alternate: alternate) }
+            return
+        }
+        afterDictation = alternate ? .sendTheOtherWay : .send
+        onStopDictationAndSend()
     }
 
     private var minTextHeight: CGFloat { ceil(Self.role.line * 2) }
@@ -751,10 +787,13 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
 
     override func viewDidHide() {
         super.viewDidHide()
-        if mic.isLit { onStopListening?() }
+        guard mic.isLit || dictation != nil else { return }
+        clearDictationState()
+        onStopListening?()
     }
 
     func textDidChange(_ notification: Notification) {
+        dictation?.edited(to: textView.string)
         customNotice = nil
         updateNotice()
         questionDrawer.updateComposerHasText(hasDraft)
@@ -770,7 +809,7 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
             guard !textView.hasMarkedText() else { return false }
             guard InputPanel.returnSends(NSApp.currentEvent?.modifierFlags ?? []) else { return false }
             if mic.isLit {
-                pendingSendAfterDictation = false
+                afterDictation = .keepWords
                 (onFinishDictation ?? onStopListening)?()
                 return true
             }
@@ -778,7 +817,7 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
             return true
         case #selector(NSResponder.cancelOperation(_:)):
             if mic.isLit {
-                pendingSendAfterDictation = false
+                afterDictation = .keepWords
                 onStopListening?()
             } else {
                 onEscape?()
@@ -796,9 +835,16 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
 
     var hasDraft: Bool { textView.string.contains { !$0.isWhitespace } || !attachments.isEmpty }
 
-    func showDraft(_ text: String, attachments drops: [Drop] = []) {
+    func showDraft(
+        _ text: String, attachments drops: [Drop] = [], for target: MessageTarget? = nil, hearing said: DictationDraft? = nil
+    ) {
         clearDictationState()
-        textView.string = text
+        dictation = said
+        if let target {
+            clearRefusedFiles()
+            self.target = target
+        }
+        textView.string = said?.text ?? text
         textView.undoManager?.removeAllActions()
         restoreAttachments(drops)
         customNotice = nil
@@ -809,7 +855,23 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
         needsLayout = true
     }
 
+    func answerDrawer(with words: String) -> Bool {
+        guard questionDrawer.answerCurrentPart(with: words) else { return false }
+        textView.string = ""
+        questionDrawer.updateComposerHasText(false)
+        light()
+        updateActionButton()
+        onDraftChanged?("", attachments)
+        onResize?()
+        return true
+    }
+
     private func send(alternate: Bool = false) {
+        guard afterDictation == .keepWords else { return }
+        guard dictation == nil else {
+            afterDictation = alternate ? .sendTheOtherWay : .send
+            return
+        }
         let words = textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let target, !words.isEmpty || !attachments.isEmpty, target.isReady, !isHeld else {
             NSSound.beep()
@@ -819,13 +881,7 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
         let keepFocus = window?.firstResponder === textView || window?.firstResponder === actionButton
         let targetingQuestion: Bool = if case .question = target { true } else { false }
         if questionDrawer.question != nil, !words.isEmpty, questionDrawer.currentPartTakesWords || targetingQuestion {
-            if questionDrawer.answerCurrentPart(with: words) {
-                textView.string = ""
-                questionDrawer.updateComposerHasText(false)
-                light()
-                updateActionButton()
-                onDraftChanged?("", attachments)
-                onResize?()
+            if answerDrawer(with: words) {
                 if keepFocus { window?.makeFirstResponder(textView) }
             } else {
                 NSSound.beep()
@@ -839,16 +895,16 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
         let files = takeAttachments()
         updateActionButton()
         onResize?()
-        if case .thread = target, isWorking {
-            let effective = alternate ? followUpBehavior.other : followUpBehavior
-            if effective == .queue {
-                enqueueCurrent(words: words, files: files)
-                if keepFocus { window?.makeFirstResponder(textView) }
-                return
-            }
-        }
-        onSend?(words, target, files, alternate)
+        deliver(words, with: files, to: target, alternate: alternate)
         if keepFocus { window?.makeFirstResponder(textView) }
+    }
+
+    func deliver(_ words: String, with files: [Drop], to target: MessageTarget, alternate: Bool) {
+        if case .thread = target, isWorking, (alternate ? followUpBehavior.other : followUpBehavior) == .queue {
+            enqueueCurrent(words: words, files: files, for: target)
+        } else {
+            onSend?(words, target, files, alternate)
+        }
     }
 }
 

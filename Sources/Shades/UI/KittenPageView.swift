@@ -12,6 +12,13 @@ protocol SpeechComposerTarget: AnyObject {
     func stopSpeaking()
 }
 
+extension SpeechComposerTarget {
+    func keepDictation(_ text: String) {
+        composer.onlyKeepWords()
+        finishDictation(text)
+    }
+}
+
 final class KittenPageView: QuietView, SpeechComposerTarget {
     private static let tileSide = Opal.Space.block + Opal.Space.small
     private static let topBarHeight = Opal.Space.section
@@ -106,10 +113,16 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
         }
     }
 
+    private struct SpokenChannel {
+        let id: ChannelID
+        let target: MessageTarget
+        var leftWith: DictationDraft?
+    }
+
     private let notificationsMenu = NotificationsMenu()
     private var book: ChannelBook?
     private var drafts: [ChannelID: ChannelPane.Draft] = [:]
-    private var spokenChannel: (id: ChannelID, target: MessageTarget)?
+    private var spokenChannel: SpokenChannel?
     private var isShowing = false
     private var isLayingOut = false
     private var snapshot: Snapshot?
@@ -218,7 +231,18 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
     }
 
     func startSpeaking() {
-        spokenChannel = composer.target.map { (channelID, $0) }
+        spokenChannel = composer.target.map { SpokenChannel(id: channelID, target: $0) }
+    }
+
+    private func finishedElsewhere(_ text: String, for spot: SpokenChannel) -> Bool {
+        guard spot.id != channelID else { return false }
+        composer.clearDictationState()
+        var draft = drafts[spot.id] ?? ChannelPane.Draft(text: "", target: spot.target)
+        draft.text = (spot.leftWith ?? DictationDraft(typed: draft.text)).finished(with: text)
+        drafts[spot.id] = draft.isEmpty ? nil : draft
+        persistDraft(text: draft.text, target: draft.target, for: spot.id, flush: true)
+        NSSound.beep()
+        return true
     }
 
     func streamDictation(_ text: String) {
@@ -229,20 +253,7 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
     func finishDictation(_ text: String) {
         let spot = spokenChannel
         spokenChannel = nil
-        if let spot, spot.id != channelID {
-            composer.clearDictationState()
-            let existing = drafts[spot.id]
-            let typed = existing?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let updated = ChannelPane.Draft(
-                text: typed.isEmpty ? text : "\(typed) \(text)",
-                attachments: existing?.attachments ?? [],
-                target: existing?.target ?? spot.target
-            )
-            drafts[spot.id] = updated
-            persistDraft(text: updated.text, target: updated.target, for: spot.id, flush: true)
-            NSSound.beep()
-            return
-        }
+        if let spot, finishedElsewhere(text, for: spot) { return }
         composer.finishDictation(finalText: text)
         layoutDocument()
     }
@@ -250,25 +261,11 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
     func spoke(_ text: String) {
         let spot = spokenChannel
         spokenChannel = nil
-        if let spot, spot.id != channelID {
-            composer.clearDictationState()
-            let existing = drafts[spot.id]
-            let typed = existing?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let updated = ChannelPane.Draft(
-                text: typed.isEmpty ? text : "\(typed) \(text)",
-                attachments: existing?.attachments ?? [],
-                target: existing?.target ?? spot.target
-            )
-            drafts[spot.id] = updated
-            persistDraft(text: updated.text, target: updated.target, for: spot.id, flush: true)
-            NSSound.beep()
-            return
-        }
-        let base = composer.dictationBaseText ?? composer.textView.string
-        composer.clearDictationState()
-        let typed = base.trimmingCharacters(in: .whitespacesAndNewlines)
-        let words = typed.isEmpty ? text : "\(typed) \(text)"
-        guard let spot, spot.id == channelID, let book, spot.target.isReady, spot.target.isStill(in: book) else {
+        if let spot, finishedElsewhere(text, for: spot) { return }
+        let words = composer.takeDictation(adding: text)
+        guard let spot, spot.id == channelID, let book, spot.target.isReady, spot.target.isStill(in: book),
+              !words.isEmpty || !composer.attachments.isEmpty
+        else {
             composer.textView.string = words
             if let target = composer.target {
                 persistDraft(text: words, target: target, for: channelID, flush: true)
@@ -308,6 +305,7 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
         }
         isShowing = true
         if switching, self.book != nil {
+            if spokenChannel?.id == channelID { spokenChannel?.leftWith = composer.dictationSoFar }
             saveCurrentDraft(for: channelID, flush: true)
         }
         channelID = id
@@ -369,22 +367,24 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
             if flush { draftStore?.flush() }
             return
         }
-        let text = composer.textView.string
-        drafts[id] = composer.hasDraft ? ChannelPane.Draft(text: text, attachments: composer.attachments, target: target) : nil
+        let text = composer.typedText
+        let hasDraft = text.contains { !$0.isWhitespace } || !composer.attachments.isEmpty
+        drafts[id] = hasDraft ? ChannelPane.Draft(text: text, attachments: composer.attachments, target: target) : nil
         persistDraft(text: text, target: target, for: id, flush: flush)
     }
 
     private func restoreDraft(for id: ChannelID, target: MessageTarget?) {
+        let said = spokenChannel?.id == id ? spokenChannel?.leftWith : nil
         if let memory = drafts.removeValue(forKey: id) {
-            composer.showDraft(memory.text, attachments: memory.attachments)
+            composer.showDraft(memory.text, attachments: memory.attachments, for: target ?? memory.target, hearing: said)
             return
         }
         let box = ChannelPane.Box.place(.channel(id))
         if target != nil, let saved = draftStore?.draft(for: box) {
-            composer.showDraft(saved.text, attachments: [])
+            composer.showDraft(saved.text, attachments: [], hearing: said)
             return
         }
-        composer.showDraft("", attachments: [])
+        composer.showDraft("", attachments: [], hearing: said)
     }
 
     private func persistDraft(text: String, target: MessageTarget, for id: ChannelID, flush: Bool) {

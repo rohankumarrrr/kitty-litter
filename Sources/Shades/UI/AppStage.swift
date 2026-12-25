@@ -458,6 +458,11 @@ final class AppStage: CatStage {
         spokenTarget = nil
     }
 
+    func keepInMessages(_ text: String) {
+        spokenTarget?.keepDictation(text)
+        spokenTarget = nil
+    }
+
     func sendInMessages(_ text: String) {
         spokenTarget?.spoke(text)
         spokenTarget = nil

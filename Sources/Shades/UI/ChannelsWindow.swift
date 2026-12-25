@@ -1620,6 +1620,10 @@ final class ChannelsView: QuietView {
         _shadesPage?.flushDraft()
     }
 
+    func keepWhatWasHeard() {
+        loadedSpeechTargets.forEach { $0.composer.clearDictationState() }
+    }
+
     var typingTarget: (any SpeechComposerTarget)? {
         loadedSpeechTargets.first { target in
             guard let view = target as? NSView else { return false }
@@ -2003,6 +2007,7 @@ final class ChannelsWindow: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        view.keepWhatWasHeard()
         view.flushDrafts()
         isOpen = false
         clock?.invalidate()

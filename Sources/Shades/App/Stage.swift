@@ -92,6 +92,7 @@ protocol CatStage: AnyObject {
     func holdMessagesBox()
     func streamInMessages(_ text: String)
     func finishDictationInMessages(_ text: String)
+    func keepInMessages(_ text: String)
     func sendInMessages(_ text: String)
     func releaseMessagesBox()
 

@@ -37,10 +37,9 @@ final class MemoryDraftKeys: DraftKeyStoring {
     }
 
     func create() -> SymmetricKey? {
-        guard canCreate else { return nil }
+        guard canCreate, !cantRead else { return nil }
         let key = SymmetricKey(size: .bits256)
         keys.insert(key, at: 0)
-        cantRead = false
         return key
     }
 }
@@ -50,7 +49,7 @@ protocol DraftKeychain {
     func add(account: String, data: Data, label: String) -> Bool
 }
 
-// Outside the repo: without a Team ID, a build can't read Keychain items an earlier build saved, and modifying or deleting one shows a dialog that waits.
+// Outside the repo: without a Team ID, a build can't read Keychain items an earlier build saved, and modifying or deleting one shows a dialog that waits. A locked Keychain takes no new item.
 final class KeychainDraftKeys: DraftKeyStoring {
     private static let keyBytes = 32
     private static let label = "Shades: drafts key"
@@ -155,8 +154,10 @@ final class DraftStore {
     private let debounce: TimeInterval
     private var cachedKey: SymmetricKey?
     private var entries: [String: SavedDraft] = [:]
-    private var lockedExistingFile = false
+    private var hasUnopenedFile = false
     private var removedWhileLocked: Set<String> = []
+    private var readBack: [URL] = []
+    private var oldestSetAsideEnds: Date?
     private var isDirty = false
     private var timer: Timer?
 
@@ -249,7 +250,7 @@ final class DraftStore {
             if entries[newKey] == nil {
                 entries[newKey] = saved
             }
-            if lockedExistingFile {
+            if hasUnopenedFile {
                 removedWhileLocked.insert(oldKey)
                 removedWhileLocked.remove(newKey)
             }
@@ -264,6 +265,7 @@ final class DraftStore {
     func flush() {
         timer?.invalidate()
         timer = nil
+        if let oldestSetAsideEnds, now() > oldestSetAsideEnds { removeSetAsidePastItsTime() }
         guard isDirty else { return }
         writeToDisk()
     }
@@ -280,27 +282,61 @@ final class DraftStore {
 
     private func loadFromDisk() {
         guard let fileURL else { return }
+        removeSetAsidePastItsTime()
+        let available = keys.loadAll()
         switch Self.readFile(at: fileURL) {
         case .missing, .unreadable:
-            cachedKey = keys.loadAll().first
-        case .data(let raw):
-            let available = keys.loadAll()
-            if available.isEmpty {
-                lockedExistingFile = true
-                return
-            }
             cachedKey = available.first
-            guard let decrypted = Self.decrypt(raw, withAnyOf: available) else { return }
-            let cutoff = now()
-            let kept = decrypted.drafts.filter { _, saved in
-                Self.hasText(saved.text) && !isExpired(saved, at: cutoff)
-            }
-            entries = kept
-            if kept.count != decrypted.drafts.count {
-                isDirty = true
-                writeToDisk()
+            hasUnopenedFile = available.isEmpty && oldestSetAsideEnds != nil
+        case .data(let raw):
+            if let decrypted = Self.decrypt(raw, withAnyOf: available) {
+                cachedKey = available.first
+                takeIn(decrypted)
+                isDirty = entries.count != decrypted.drafts.count
+            } else {
+                hasUnopenedFile = true
             }
         }
+        readBackSetAside(with: available)
+        if isDirty { writeToDisk() }
+    }
+
+    private func takeIn(_ saved: Payload) {
+        let cutoff = now()
+        for (key, draft) in saved.drafts
+        where entries[key] == nil && !removedWhileLocked.contains(key) && Self.hasText(draft.text) && !isExpired(draft, at: cutoff) {
+            entries[key] = draft
+        }
+    }
+
+    private func readBackSetAside(with available: [SymmetricKey]) {
+        guard let fileURL, !available.isEmpty else { return }
+        for old in SetAsideDrafts(file: fileURL).newestFirst() where !readBack.contains(old.file) {
+            guard case .data(let raw) = Self.readFile(at: old.file), let decrypted = Self.decrypt(raw, withAnyOf: available) else { continue }
+            let had = entries.count
+            takeIn(decrypted)
+            if entries.count == had {
+                _ = Self.removeFile(at: old.file)
+            } else {
+                readBack.append(old.file)
+                isDirty = true
+            }
+        }
+    }
+
+    private func removeSetAsidePastItsTime() {
+        guard let fileURL else { return }
+        let cutoff = now()
+        let kept = SetAsideDrafts(file: fileURL).newestFirst().filter { old in
+            cutoff.timeIntervalSince(old.savedAt) <= Self.maxAge || !Self.removeFile(at: old.file)
+        }
+        oldestSetAsideEnds = kept.last?.savedAt.addingTimeInterval(Self.maxAge)
+    }
+
+    private func savedEverything() {
+        isDirty = false
+        for old in readBack { _ = Self.removeFile(at: old) }
+        readBack = []
     }
 
     private func writeToDisk() {
@@ -308,25 +344,29 @@ final class DraftStore {
             isDirty = false
             return
         }
-        if lockedExistingFile {
-            let available = keys.loadAll()
+        if hasUnopenedFile {
+            let available = keysOnceUnlocked()
             guard !available.isEmpty else { return }
-            cachedKey = available.first
-            if case .data(let raw) = Self.readFile(at: fileURL),
-               let existing = Self.decrypt(raw, withAnyOf: available) {
-                let cutoff = now()
-                for (key, saved) in existing.drafts
-                where entries[key] == nil && !removedWhileLocked.contains(key) && Self.hasText(saved.text) && !isExpired(saved, at: cutoff) {
-                    entries[key] = saved
+            if case .data(let raw) = Self.readFile(at: fileURL) {
+                if let existing = Self.decrypt(raw, withAnyOf: available) {
+                    takeIn(existing)
+                    readBackSetAside(with: available)
+                } else {
+                    readBackSetAside(with: available)
+                    guard SetAsideDrafts(file: fileURL).add() else { return }
+                    removeSetAsidePastItsTime()
                 }
+            } else {
+                readBackSetAside(with: available)
             }
-            lockedExistingFile = false
+            cachedKey = available.first
+            hasUnopenedFile = false
             removedWhileLocked = []
         }
 
         if entries.isEmpty {
             if Self.removeFile(at: fileURL) {
-                isDirty = false
+                savedEverything()
                 return
             }
         }
@@ -335,10 +375,19 @@ final class DraftStore {
         guard let ciphertext = Self.encrypt(Payload(drafts: entries), with: key) else { return }
         do {
             try Self.writeFile(ciphertext, to: fileURL)
-            isDirty = false
+            savedEverything()
         } catch {
             return
         }
+    }
+
+    static func setAside(_ file: URL) -> URL { SetAsideDrafts(file: file).place(1) }
+
+    private func keysOnceUnlocked() -> [SymmetricKey] {
+        let saved = keys.loadAll()
+        guard saved.isEmpty, let created = keys.create() else { return saved }
+        let now = keys.loadAll()
+        return now.isEmpty ? [created] : now
     }
 
     private func resolveKeyForWrite() -> SymmetricKey? {

@@ -6,6 +6,10 @@ public final class RuleCleaner: TextCleaning {
     public func clean(_ raw: String) async -> String? { tidy(raw) }
 
     public func tidy(_ raw: String) -> String {
+        format(correct(raw))
+    }
+
+    func correct(_ raw: String) -> String {
         var words = WordList.parse(raw)
         words = Self.removeFillers(words)
         words = Self.collapseStutters(words)
@@ -25,7 +29,7 @@ public final class RuleCleaner: TextCleaning {
         var words = words
         guard !words.isEmpty else { return "" }
         words[0].capitalize()
-        return SpokenFormatting.apply(to: fixPronounI(addEndPunctuation(WordList.render(words))))
+        return fixPronounI(addEndPunctuation(WordList.render(words)))
     }
 
     private static let fillers: Set<String> = [
@@ -163,24 +167,30 @@ public final class RuleCleaner: TextCleaning {
     }
 
     private static let strongMarkers: [[String]] = [
-        ["no", "wait", "actually"], ["no", "sorry", "i", "mean"], ["actually", "make", "that"], ["sorry", "i", "mean"],
-        ["no", "i", "mean"], ["no", "wait"], ["wait", "no"], ["no", "actually"], ["no", "sorry"], ["or", "rather"],
-        ["make", "that"],
+        ["no", "wait", "actually"], ["no", "sorry", "i", "mean"], ["sorry", "i", "mean"], ["no", "i", "mean"],
+        ["no", "wait"], ["wait", "no"], ["no", "actually"], ["no", "sorry"], ["or", "rather"],
     ]
 
     private static let weakMarkers: [[String]] = [["i", "mean"], ["actually"], ["sorry"], ["no"], ["rather"]]
+
+    private static let makeThat = [["actually", "make", "that"], ["make", "that"]]
 
     static func applyCorrections(_ input: [SpokenWord]) -> [SpokenWord] {
         var words = input
         var i = 1
         while i < words.count {
-            guard let marker = markerLength(words, at: i), i + marker < words.count else {
+            let makingThat = makeThat.first { matches($0, in: words, at: i) }
+            guard let marker = makingThat?.count ?? markerLength(words, at: i), i + marker < words.count else {
                 i += 1
                 continue
             }
+            let left = Array(words[..<i])
             let replacement = Array(words[(i + marker)...])
-            guard let from = repairStart(left: Array(words[..<i]), right: replacement) else {
-                i += 1
+            let repair = makingThat == nil
+                ? repairStart(left: left, right: replacement)
+                : swapStart(left: left, right: replacement, saidActually: marker == 3)
+            guard let from = repair else {
+                i += makingThat?.count ?? 1
                 continue
             }
             var fixed = Array(words[..<from])
@@ -193,16 +203,37 @@ public final class RuleCleaner: TextCleaning {
         return words
     }
 
+    private static func matches(_ marker: [String], in words: [SpokenWord], at i: Int) -> Bool {
+        guard i + marker.count <= words.count else { return false }
+        return marker.indices.allSatisfy { words[i + $0].key == marker[$0] }
+    }
+
     private static func markerLength(_ words: [SpokenWord], at i: Int) -> Int? {
-        func matches(_ marker: [String]) -> Bool {
-            guard i + marker.count <= words.count else { return false }
-            return marker.indices.allSatisfy { words[i + $0].key == marker[$0] }
-        }
-        if let strong = strongMarkers.first(where: matches) {
+        if let strong = strongMarkers.first(where: { matches($0, in: words, at: i) }) {
             return strong.count
         }
-        guard words[i - 1].hasPause, let weak = weakMarkers.first(where: matches) else { return nil }
+        guard words[i - 1].hasPause, let weak = weakMarkers.first(where: { matches($0, in: words, at: i) }) else { return nil }
         return weak.count
+    }
+
+    private static func swapStart(left: [SpokenWord], right: [SpokenWord], saidActually: Bool) -> Int? {
+        guard let first = right.first, let last = left.last else { return nil }
+        let clause = right[...(right.firstIndex(where: \.hasPause) ?? right.count - 1)]
+        let window = max(0, left.count - 10)
+        let reach = last.hasPause ? 3 : 1
+        if WordList.isNumber(first.key), first.key != "one" || clause.count == 1 {
+            return lastRun(in: left, from: window, within: reach) { WordList.isNumber($0.key) }
+        }
+        if WordList.isDay(first.key) { return lastRun(in: left, from: window, within: reach) { WordList.isDay($0.key) } }
+        guard last.hasPause || saidActually else { return nil }
+        if clause.allSatisfy(\.isCapitalized), last.isCapitalized, left.count > 1 {
+            return lastRun(in: left, from: window) { $0.isCapitalized }
+        }
+        let start = left.count - clause.count
+        guard !last.endsSentence, first.key != "the" || saidActually, clause.count >= 2, start >= 0,
+              left[start].key == first.key, clause.last?.key == last.key
+        else { return nil }
+        return start
     }
 
     private static func repairStart(left: [SpokenWord], right: [SpokenWord]) -> Int? {
@@ -222,8 +253,10 @@ public final class RuleCleaner: TextCleaning {
         return nil
     }
 
-    private static func lastRun(in words: [SpokenWord], from window: Int, _ test: (SpokenWord) -> Bool) -> Int? {
-        guard let end = (window..<words.count).last(where: { test(words[$0]) }), words.count - end <= 3 else { return nil }
+    private static func lastRun(
+        in words: [SpokenWord], from window: Int, within reach: Int = 3, _ test: (SpokenWord) -> Bool
+    ) -> Int? {
+        guard let end = (window..<words.count).last(where: { test(words[$0]) }), words.count - end <= reach else { return nil }
         var start = end
         while start > window, test(words[start - 1]) { start -= 1 }
         return start

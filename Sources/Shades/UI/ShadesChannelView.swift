@@ -204,11 +204,10 @@ final class ShadesChannelView: QuietView, SpeechComposerTarget {
     func spoke(_ text: String) {
         let target = spokenTarget
         spokenTarget = nil
-        let base = composer.dictationBaseText ?? composer.textView.string
-        composer.clearDictationState()
-        let typed = base.trimmingCharacters(in: .whitespacesAndNewlines)
-        let words = typed.isEmpty ? text : "\(typed) \(text)"
-        guard let target, let book, target.isReady, target.isStill(in: book) else {
+        let words = composer.takeDictation(adding: text)
+        guard let target, let book, target.isReady, target.isStill(in: book),
+              !words.isEmpty || !composer.attachments.isEmpty
+        else {
             composer.textView.string = words
             if let current = composer.target {
                 persistDraft(text: words, target: current, flush: true)
@@ -322,7 +321,7 @@ final class ShadesChannelView: QuietView, SpeechComposerTarget {
     private func restoreDraft(target: MessageTarget?) {
         if let memory = savedDraft {
             savedDraft = nil
-            composer.showDraft(memory.text, attachments: memory.attachments)
+            composer.showDraft(memory.text, attachments: memory.attachments, for: target ?? memory.target)
             return
         }
         let box = ChannelPane.Box.place(.channel(.shades))

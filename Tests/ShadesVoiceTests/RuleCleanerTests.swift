@@ -57,6 +57,40 @@ final class RuleCleanerTests: XCTestCase {
         assertCleans("I'll be there at nine, or rather nine thirty.", to: "I'll be there at nine thirty.")
     }
 
+    func testMakeThatInsideASentenceCorrectsNothing() {
+        for text in [
+            "Put the summary first and make that the main page.",
+            "Open the settings page and make that the default page.",
+            "Can you make that three pages instead of four?",
+            "I want to make that Monday meeting.",
+        ] {
+            assertCleans(text, to: text)
+        }
+        assertCleans("Let's say Tuesday, make that Wednesday.", to: "Let's say Wednesday.")
+        assertCleans("I need four copies. Make that five copies.", to: "I need five copies.")
+    }
+
+    func testMakeThatAskingForAChangeKeepsTheSentenceBeforeIt() {
+        for text in [
+            "I like the second layout. Make that the default.",
+            "I like the second layout, make that the default.",
+            "I like the second layout. Actually, make that the default.",
+            "I finished the page. Make that the home page.",
+            "I finished a page, make that our home page.",
+            "I have two monitors. Make that one the main display.",
+            "I talked to Sam. Make that Alex's job.",
+        ] {
+            assertCleans(text, to: text)
+        }
+    }
+
+    func testMakeThatWithNoPauseStillSwapsTheDayOrNumberJustSaid() {
+        assertCleans("Let's say Tuesday make that Wednesday.", to: "Let's say Wednesday.")
+        assertCleans("Order four make that five.", to: "Order five.")
+        assertCleans("Send it to Sam, make that Alex.", to: "Send it to Alex.")
+        assertCleans("Order a small pizza, make that a large pizza.", to: "Order a large pizza.")
+    }
+
     func testScratchThatDropsTheClauseBefore() {
         assertCleans("Turn left on Main Street. Scratch that. Turn right on Main Street.", to: "Turn right on Main Street.")
     }
@@ -144,6 +178,25 @@ final class SpokenFormattingTests: XCTestCase {
     func testNewLineCommand() {
         XCTAssertEqual(SpokenFormatting.apply(to: "Hi team, new line, the build is green."), "Hi team,\nThe build is green.")
         XCTAssertEqual(SpokenFormatting.apply(to: "First part. New paragraph. Second part."), "First part.\n\nSecond part.")
+    }
+
+    func testALineBreakAndAListInOneDictationBothStay() {
+        XCTAssertEqual(
+            SpokenFormatting.apply(
+                to: "Hi team, new line, here are the steps. Number one, fix the bug. Number two, update the docs. New line. Thanks."
+            ),
+            "Hi team,\nHere are the steps:\n1. Fix the bug\n2. Update the docs\nThanks."
+        )
+        XCTAssertEqual(
+            SpokenFormatting.apply(
+                to: "Hi team. New paragraph. Bullet point, fix the bug. Bullet point, update the docs. New paragraph. Thanks, Sam."
+            ),
+            "Hi team:\n\n- Fix the bug\n- Update the docs\n\nThanks, Sam."
+        )
+        XCTAssertEqual(
+            SpokenFormatting.apply(to: "Hi team, new line, first, install the app. Second, open it. Third, restart it. New line. Thanks."),
+            "Hi team:\n1. Install the app\n2. Open it\n3. Restart it\nThanks."
+        )
     }
 
     func testNewLineInASentenceStays() {

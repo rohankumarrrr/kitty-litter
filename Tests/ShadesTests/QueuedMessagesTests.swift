@@ -8,12 +8,14 @@ final class QueuedMessagesTests: XCTestCase {
     private let steve = Kitten(name: "Steve", role: "Design", covers: "Design", folder: "/k/steve")
     private let now = Date(timeIntervalSince1970: 1_795_000_000)
     private var sent: [(words: String, thread: String, files: Int)] = []
+    private var answered: [[[String]]] = []
 
     override func setUp() async throws {
         sent = []
+        answered = []
     }
 
-    private func book(working: Set<String>) -> ChannelBook {
+    private func book(working: Set<String>, asking: Set<String> = []) -> ChannelBook {
         let threads = ["a", "b"].map { id in
             AgentThread(
                 id: id, title: "Work \(id)", projectTitle: "Steve", status: working.contains(id) ? .running : .completed, model: "m",
@@ -23,7 +25,12 @@ final class QueuedMessagesTests: XCTestCase {
         let said = Dictionary(uniqueKeysWithValues: threads.map { thread in
             (thread.id, [Exchange(id: "e-\(thread.id)", asker: .you, askedAt: now, ask: "Ask", reply: working.contains(thread.id) ? nil : "Done", repliedAt: now)])
         })
-        return ChannelBook.build(kittens: [steve], threads: threads, transcripts: said, isReading: false, unreadable: 0, cantReachT3: false)
+        let form = AnswerForm(parts: [.init(key: "where", text: "Which branch?", options: [], values: [], takesOwnWords: true)])
+        let questions = asking.sorted().map { AgentQuestion(id: "q-\($0)", threadID: $0, threadTitle: "Work \($0)", text: "Which branch?", form: form) }
+        return ChannelBook.build(
+            kittens: [steve], threads: threads, transcripts: said, isReading: false, unreadable: 0, cantReachT3: false,
+            waiting: Waiting(questions: questions, owners: Dictionary(uniqueKeysWithValues: questions.map { ($0.id, steve.id) }))
+        )
     }
 
     private func at(_ thread: String?) -> ChannelSelection {
@@ -33,6 +40,7 @@ final class QueuedMessagesTests: XCTestCase {
     private func opened(_ thread: String, working: Set<String>) -> ChannelsView {
         let view = ChannelsView(frame: NSRect(x: 0, y: 0, width: 820, height: 560))
         view.onAction = { [weak self] action in
+            if case .answer(_, let answers) = action { self?.answered.append(answers) }
             guard case .send(let words, .thread(let id, _, _), _, _, let files, _) = action else { return }
             self?.sent.append((words, id, files.count))
         }
@@ -79,6 +87,24 @@ final class QueuedMessagesTests: XCTestCase {
             view.show(book(working: ["b"]))
             XCTAssertEqual(sent.count, 1, "and only once")
             if elsewhere != nil { XCTAssertEqual(queued(in: view), ["Only for b"], "the one you're in keeps its own") }
+        }
+    }
+
+    func testAQueuedMessageNeverAnswersAQuestionThatCameUpAfterIt() throws {
+        for isSentNow in [true, false] {
+            sent = []
+            let view = opened("a", working: ["a", "b"])
+            queue("Then check the footer", in: view)
+            view.show(book(working: ["a", "b"], asking: ["a"]))
+            guard case .question? = view.threadPane.composer.target else { return XCTFail("the box points at the question now") }
+            if isSentNow {
+                try XCTUnwrap(view.threadPane.composer.queueView.rows.first).sendNow.onPress?()
+            } else {
+                view.show(book(working: ["b"], asking: ["a"]))
+            }
+            XCTAssertEqual(sent.map(\.words), ["Then check the footer"])
+            XCTAssertEqual(sent.map(\.thread), ["a"])
+            XCTAssertEqual(answered, [], "words you queued before it asked answered its question")
         }
     }
 

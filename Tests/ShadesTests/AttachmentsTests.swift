@@ -20,6 +20,45 @@ final class AttachmentsTests: XCTestCase {
         return ChannelBook.build(kittens: [steve], threads: [thread], transcripts: ["t": said], isReading: false, unreadable: 0, cantReachT3: false)
     }
 
+    func testFilesYouAttachedAreStillThereWhenYouComeBackAndNeverInAnotherBox() throws {
+        let threads = ["a", "b"].map { id in
+            AgentThread(id: id, title: "Work \(id)", projectTitle: "Steve", status: .completed, model: "m", updatedAt: at, projectPath: "/k/steve")
+        }
+        let said = Dictionary(uniqueKeysWithValues: threads.map { ($0.id, [Exchange(id: "e-\($0.id)", asker: .you, askedAt: at, ask: "Ask", reply: "Reply", repliedAt: at)]) })
+        func book(titled title: String = "Work a") -> ChannelBook {
+            var named = threads
+            named[0].title = title
+            return ChannelBook.build(kittens: [steve], threads: named, transcripts: said, isReading: false, unreadable: 0, cantReachT3: false)
+        }
+        let view = ChannelsView(frame: NSRect(x: 0, y: 0, width: 960, height: 600))
+        view.show(book())
+
+        view.select(.thread("a", in: .channel(.of(steve))))
+        let box = view.threadPane.composer
+        XCTAssertTrue(box.attach([.bytes(png(), name: "chart.png")]))
+        view.show(book(titled: "Renamed while you were typing"))
+        XCTAssertEqual(box.attachments.map(\.name), ["chart.png"], "a new title takes nothing off")
+
+        view.select(.thread("b", in: .channel(.of(steve))))
+        XCTAssertEqual(box.attachments.map(\.name), [], "another thread's box has files that aren't its own")
+        view.select(.thread("a", in: .channel(.of(steve))))
+        XCTAssertEqual(box.attachments.map(\.name), ["chart.png"])
+        XCTAssertEqual(box.attachmentStrip.tiles.count, 1)
+    }
+
+    func testFilesInAKittensChannelAreStillThereWhenYouComeBack() throws {
+        let pepper = Kitten(name: "Pepper", role: "Finance", covers: "", folder: "/k/pepper")
+        let view = ChannelsView(frame: NSRect(x: 0, y: 0, width: 960, height: 600))
+        view.show(ChannelBook.build(kittens: [steve, pepper], threads: [], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false))
+        let box = view.kittenPage.composer
+        view.select(.channel(.of(steve)))
+        XCTAssertTrue(box.attach([.bytes(png(), name: "chart.png")]))
+        view.select(.channel(.of(pepper)))
+        XCTAssertEqual(box.attachments.map(\.name), [])
+        view.select(.channel(.of(steve)))
+        XCTAssertEqual(box.attachments.map(\.name), ["chart.png"])
+    }
+
     func testAReplyCanOnlyPointAtAPictureInItsOwnFolderOrOnTheWeb() {
         func source(_ text: String) -> PictureSource? { PictureSource(URL(string: text)!, inThread: "t") }
         XCTAssertEqual(source("out/chart%20one.png"), .workspace(threadID: "t", path: "out/chart one.png"))

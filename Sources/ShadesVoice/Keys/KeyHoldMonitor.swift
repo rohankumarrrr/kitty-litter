@@ -23,6 +23,7 @@ public final class KeyHoldMonitor: KeyHoldMonitoring {
     private let lock = NSLock()
     private var watchdog: DispatchSourceTimer?
     private var stateIsReliable = false
+    private var timesStopped = 0
 
     public init() {}
 
@@ -85,7 +86,10 @@ public final class KeyHoldMonitor: KeyHoldMonitoring {
         tap = nil
         runLoop = nil
         thread = nil
-        lock.withLock { gesture.reset() }
+        lock.withLock {
+            gesture.reset()
+            timesStopped += 1
+        }
     }
 
     func setKeysForTesting(_ keys: Set<HoldKey>) {
@@ -147,7 +151,11 @@ public final class KeyHoldMonitor: KeyHoldMonitoring {
         switch output {
         case .press(let key):
             startWatchdog(for: key)
-            DispatchQueue.main.async { [weak self] in self?.onPress?(key) }
+            let stops = lock.withLock { timesStopped }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.lock.withLock({ self.timesStopped }) == stops else { return }
+                self.onPress?(key)
+            }
         case .release(let key):
             stopWatchdog()
             DispatchQueue.main.async { [weak self] in self?.onRelease?(key) }

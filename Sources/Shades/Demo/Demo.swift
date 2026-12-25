@@ -755,6 +755,7 @@ final class DemoInserter: TextInserting {
 final class DemoKeys: KeyHoldMonitoring {
     var onPress: ((HoldKey) -> Void)?
     var onRelease: ((HoldKey) -> Void)?
+    var onCancel: ((HoldKey) -> Void)?
     func start(keys: [HoldKey]) throws {}
     func stop() {}
 }

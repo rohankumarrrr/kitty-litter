@@ -5,6 +5,7 @@ struct QueuedMessage: Equatable, Identifiable {
     let id: String
     let text: String
     let attachments: [Drop]
+    let target: MessageTarget
     let alsoSent: Bool
     var isUpNext: Bool = false
 

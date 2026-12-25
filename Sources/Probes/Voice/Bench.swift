@@ -149,18 +149,28 @@ enum Bench {
         let heldOut = names.contains("--held-out")
         let asrName = names.first(where: { $0.hasPrefix("--asr=") }).map { String($0.dropFirst(6)) } ?? "ultra"
         names.removeAll { $0.hasPrefix("--") }
-        if names.isEmpty { names = ["raw", "rules", "s1", "s1-lists", "s1-lower", "s1-pre"] }
+        if names.isEmpty { names = ["raw", "rules", "s1", "s1-lists", "s1-lower", "s1-pre", "ships"] }
         let loaded = try loadClips(utterances: heldOut ? Corpus.heldOut : Corpus.utterances)
         let transcripts = try await transcribeAll(loaded, version: version(asrName) ?? .ultra)
         let rules = RuleCleaner()
         let s1Path = ModelCleaner.defaultURL.path
         print(cleanupHeader)
         for name in names {
-            var run: (String) throws -> String
+            var run: (String) async throws -> String
+            var withoutTheModel = 0
             var probe: CleanupModelProbe?
             switch name {
             case "raw": run = { $0 }
             case "rules": run = { rules.tidy($0) }
+            case "ships":
+                let cleaner = ModelCleaner()
+                try await cleaner.load()
+                let pipeline = CleanupPipeline(model: cleaner)
+                run = { raw in
+                    let outcome = await pipeline.clean(raw)
+                    if outcome.source != .model { withoutTheModel += 1 }
+                    return outcome.text
+                }
             case "s1", "s1-lists", "s1-lower", "s1-pre", "s1-format":
                 let model = try CleanupModelProbe(path: s1Path)
                 probe = model
@@ -187,7 +197,7 @@ enum Bench {
             var score = CleanScore()
             for (i, item) in loaded.enumerated() {
                 let started = Date()
-                let cleaned = try run(transcripts[i])
+                let cleaned = try await run(transcripts[i])
                 let ms = Date().timeIntervalSince(started) * 1000
                 if item.seconds < 15 {
                     score.add(utterance: item.clip.utterance, raw: transcripts[i], cleaned: cleaned, milliseconds: ms)
@@ -197,6 +207,7 @@ enum Bench {
             }
             probe?.release()
             print(score.row(name))
+            if withoutTheModel > 0 { print("  \(name): \(withoutTheModel) clips fell back from the model") }
             if verbose {
                 print(score.perKind.sorted { $0.key.rawValue < $1.key.rawValue }.map { "  \($0.key.rawValue): \($0.value.percent)" }.joined(separator: "\n"))
                 print(score.failures.joined(separator: "\n"))
