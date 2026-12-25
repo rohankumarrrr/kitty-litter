@@ -65,6 +65,7 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
     var replyingTo: InboxEntry?
     var spokenTo: (selection: ChannelSelection, target: MessageTarget, answered: Int)?
     var drafts: [Box: Draft] = [:]
+    var parkedQueues: [Box: [QueuedMessage]] = [:]
     var held: MessageTarget?
     private(set) var shown: [ChannelRow] = []
     private(set) var items: [PaneRow] = [] {
@@ -506,6 +507,7 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
         }
         for (topic, thread) in book.started {
             if let draft = drafts.removeValue(forKey: .thread(topic)) { drafts[.thread(thread)] = draft }
+            if let queue = parkedQueues.removeValue(forKey: .thread(topic)) { parkedQueues[.thread(thread)] = queue }
         }
         let isNewBox = box(of: selection, in: book) != box(of: self.selection, in: book)
         let restored = isNewBox ? swapDraft(for: selection, in: book) : nil
@@ -522,6 +524,7 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
             clearStreamingReveals()
             awaitingFirstLoad = false
         }
+        showParkedQueue()
         updateComposer(keepingDraft: !isNewBox, typedFor: restored)
         layoutChrome()
         newFrom = isNewSelection ? book.newFrom : newFrom.merging(book.newFrom) { _, now in now }

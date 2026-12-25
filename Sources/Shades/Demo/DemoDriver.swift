@@ -554,8 +554,12 @@ final class DemoDriver {
         case "back":
             stage.channels.view.closeThread()
         case "key":
+            if rest == "command-return", let composer = stage.channels.view.activeComposer {
+                composer.textView.onCommandReturn?()
+                return print("key command-return queued=\(composer.queuedMessages.map(\.text))")
+            }
             guard let shortcut = Self.shortcuts[rest] else {
-                return print("key \(Self.shortcuts.keys.sorted().joined(separator: " | "))")
+                return print("key \((["command-return"] + Self.shortcuts.keys.sorted()).joined(separator: " | "))")
             }
             let panel = stage.channels.window
             panel.makeKey()
