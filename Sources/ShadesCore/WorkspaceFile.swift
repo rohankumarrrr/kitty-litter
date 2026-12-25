@@ -341,6 +341,12 @@ public enum WorkspaceFile {
         "pdf", "md", "markdown", "csv", "tsv", "tex", "bib", "rtf",
     ]
 
+    static let otherFileExtensions: Set<String> = [
+        "aac", "bmp", "doc", "docx", "epub", "heif", "ipynb", "m4a", "m4v",
+        "mov", "mp3", "mp4", "odp", "ods", "odt", "ppt", "pptx", "tif",
+        "tiff", "wav", "xls", "xlsx", "zip",
+    ]
+
     private static let domainTLDs: Set<String> = [
         "ai", "app", "cloud", "co", "codes", "com", "dev", "edu", "gov",
         "io", "net", "org", "sh", "so", "tech", "xyz",
@@ -393,8 +399,15 @@ public enum WorkspaceFile {
 
     public static func normalizeInlineCode(_ raw: String, roots: [String] = [], isServer: Bool = false) -> WorkspaceFileRef? {
         let trimmed = raw.trimmingCharacters(in: .whitespaces)
-        guard isLikelyInlineCodePath(trimmed) else { return nil }
-        return normalize(trimmed, roots: roots, isServer: isServer)
+        guard isLikelyInlineCodePath(trimmed),
+              let ref = normalize(trimmed, roots: roots, isServer: isServer),
+              isNamedLikeAFile(trimmed, ref.kind, ref.fileExtension)
+        else { return nil }
+        return ref
+    }
+
+    private static func isNamedLikeAFile(_ code: String, _ kind: WorkspaceFileKind, _ fileExtension: String) -> Bool {
+        kind != .other || code.contains("/") || otherFileExtensions.contains(fileExtension)
     }
 
     public static func prepareSpacedMarkdownFileLinks(in text: String, roots: [String] = [], isServer: Bool = false) -> String {
@@ -578,7 +591,8 @@ public enum WorkspaceFile {
             }
             occupied.append(span.range)
             if isLikelyInlineCodePath(span.inner),
-               let ref = normalize(span.inner, preparedRoots: preparedRoots, isServer: isServer) {
+               let ref = normalize(span.inner, preparedRoots: preparedRoots, isServer: isServer),
+               isNamedLikeAFile(span.inner, ref.kind, ref.fileExtension) {
                 candidates.append((span.range.lowerBound, ref))
             }
         }

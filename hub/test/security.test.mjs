@@ -109,6 +109,12 @@ describe('Hub security boundaries & HTTP contract', () => {
       extractWorkspaceFiles('Run ``echo `date` outputs/secret.md`` to print.', [], false),
       [],
     );
+    for (const code of ['1.4.2', 'v2.0.1', 'user.name', 'settings.phone', 'schema.proto']) {
+      assert.deepEqual(extractWorkspaceFiles(`It's \`${code}\` now.`, [], false), [], code);
+    }
+    for (const code of ['report.docx', 'budget.xlsx', 'summary.pdf', 'outputs/schema.proto', 'outputs/1.4.2']) {
+      assert.deepEqual(extractWorkspaceFiles(`Saved \`${code}\`.`, [], false).map((r) => r.path), [code], code);
+    }
     const many = Array.from({ length: 35 }, (_, i) => `\`outputs/f${i + 1}.md\``).join(', ');
     assert.equal(extractWorkspaceFiles(many, [], false).length, 32);
     assert.equal(extractWorkspaceFiles(many, [], false, null).length, 35);
