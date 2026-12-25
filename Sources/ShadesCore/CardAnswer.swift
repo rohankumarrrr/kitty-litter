@@ -70,6 +70,7 @@ public struct ThreadRequests: Sendable {
         case answered(String?)
         case changed
         case cantTell
+        case unknownLegacy
     }
 
     private let turns: [ThreadTurn]
@@ -87,7 +88,11 @@ public struct ThreadRequests: Sendable {
         let asking = turns.firstIndex { $0.run == asked.run }
         let isLegacyCard = asked.run.hasPrefix("card-")
         guard let turn = asking ?? (isLegacyCard ? turns.indices.last(where: { request(asked.mark, in: $0, of: answer.threadID) != nil }) : nil) else {
-            return isLegacyCard && answer.words == nil && alike.isEmpty ? .asks : .cantTell
+            if isLegacyCard {
+                if alike.contains(where: { turns[$0.turn].run == nil }) { return .cantTell }
+                return answer.words == nil && alike.isEmpty ? .asks : .unknownLegacy
+            }
+            return .cantTell
         }
         if let later = alike.first(where: { $0.turn > turn && turns[$0.turn].run != nil }) { return .answered(later.text) }
         if alike.contains(where: { turns[$0.turn].run == nil }) { return .cantTell }

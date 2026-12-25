@@ -70,7 +70,10 @@ function asItStands(entry, thread) {
   const asIs = { ...entry, request: entry.request || answerIdOf(`card-${entry.id}`, askedFirst.mark) };
   if (!thread) return { ...asIs, canAnswer: false };
   const { asking } = thread;
-  if (!asking) return { ...asIs, canAnswer: canBeAnswered(thread) };
+  if (!asking) {
+    if (!known || known.run.startsWith('card-')) return { ...asIs, canAnswer: false };
+    return { ...asIs, canAnswer: canBeAnswered(thread) };
+  }
   const newest = asking.newest(entry);
   const isAskedAgain = Boolean(newest && asking.knows(known?.run) && asking.turns.get(newest.run) > asking.turns.get(known.run));
   const { run, mark } = isAskedAgain ? newest : askedFirst;

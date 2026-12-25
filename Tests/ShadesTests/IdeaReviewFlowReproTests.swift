@@ -344,7 +344,7 @@ final class IdeaReviewFlowReproTests: XCTestCase {
         let run: [String: Any] = ["id": "run-1", "userMessageId": "m-1", "status": "completed", "ordinal": 1]
         let said: [String: Any] = ["id": "said-1", "type": "assistant_message", "status": "completed", "runId": "run-1", "text": report, "startedAt": "2026-11-05T04:00:00.000Z"]
         let parts = try [[run], [said]].map { String(decoding: try JSONSerialization.data(withJSONObject: $0), as: UTF8.self) }
-        return #""runs":\#(parts[0]),"turnItems":\#(parts[1])"#
+        return #""runs":\#(parts[0]),"turnItems":\#(parts[1]),"messages":[]"#
     }
 
     private func rejectingRealT3Backend(whoseThreadSaid report: String) async throws -> (T3Backend, IdeaReviewCounter) {

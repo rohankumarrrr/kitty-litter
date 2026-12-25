@@ -486,4 +486,30 @@ final class AnswerIDTests: XCTestCase {
         inbox.settle("shades-answer:run-9:0", in: "th-9", at: noon.addingTimeInterval(40 * 24 * 3600))
         XCTAssertEqual(Set(inbox.settledRequests.keys), ["shades-answer:run-9:0"])
     }
+
+    func testLegacyCardDistinguishesPermanentUnknownLegacyFromTransientUnassociatedAlikeAnswer() throws {
+        let entry = ask("change-1", in: "run-1")
+        let mark = try XCTUnwrap(entry.request.flatMap(AnswerID.parts)).mark
+        let legacy = CardAnswer(carriedOut: UnsentAnswer(id: AnswerID.of(run: "card-legacy", mark: mark), threadID: "th-1", text: "Allow", at: noon, isOnServer: false))
+        let report = "```shades-request\n{\"ask\": \"Merge the tidy-up\"}\n```"
+        let alikeKnown = HeldAnswer(id: AnswerID.of(run: "run-1", mark: mark), text: "Deny")
+
+        let permanentMissing = [
+            ThreadTurn(run: "run-1", report: nil, answers: []),
+            ThreadTurn(run: "run-2", report: nil, answers: [alikeKnown]),
+        ]
+        XCTAssertEqual(ThreadRequests(permanentMissing).standing(of: legacy), .unknownLegacy)
+
+        let transientMissing = [
+            ThreadTurn(run: "run-1", report: nil, answers: []),
+            ThreadTurn(run: nil, report: nil, answers: [alikeKnown]),
+        ]
+        XCTAssertEqual(ThreadRequests(transientMissing).standing(of: legacy), .cantTell)
+
+        let transientWithTurn = [
+            ThreadTurn(run: "run-1", report: report, answers: []),
+            ThreadTurn(run: nil, report: nil, answers: [alikeKnown]),
+        ]
+        XCTAssertEqual(ThreadRequests(transientWithTurn).standing(of: legacy), .cantTell)
+    }
 }

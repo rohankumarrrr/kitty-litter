@@ -103,7 +103,7 @@ describe('T3 Effect-RPC v2 client & auth', () => {
     const token = makeSignedToken('sess-hears');
     fakeT3.registerToken('sess-hears', token);
     fakeT3.projections.set('talk', {
-      thread: { title: 'Talk' },
+      thread: { id: 'talk', title: 'Talk' },
       runs: [{ id: 'r1', status: 'completed' }],
       turnItems: [{ id: 'a1', type: 'assistant_message', runId: 'r1', text: 'Twelve.', updatedAt: new Date().toISOString() }],
       plans: [],

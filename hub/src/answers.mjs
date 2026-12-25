@@ -82,7 +82,7 @@ const isTime = (value) => typeof value === 'string' && Number.isFinite(Date.pars
 const isTimeOrAbsent = (value) => value === undefined || value === null || isTime(value);
 const areAll = (values, isRight) => Array.isArray(values) && values.every((value) => Boolean(value) && isRight(value));
 const areAllDifferent = (values) => new Set(values).size === values.length;
-const fitsThread = (threadId) => (part) => part.threadId === undefined || part.threadId === threadId;
+export const fitsThread = (threadId) => (part) => part.threadId === undefined || part.threadId === threadId;
 
 function isRunInFull({ id, ordinal, status, userMessageId, startedAt, completedAt }) {
   return isName(id)
@@ -106,9 +106,10 @@ function isMessageInFull({ id, role, text, textOmitted, streaming, createdAt }) 
 
 function isItemInFull({ id, type, messageId, runId, parentItemId, text, streaming, textOmitted, startedAt, updatedAt }) {
   if (!isName(id) || !isName(type) || !isTimeOrAbsent(startedAt) || !isTimeOrAbsent(updatedAt)) return false;
-  if (type === 'user_message') return isName(messageId) && !textOmitted && (streaming === undefined || streaming === false);
+  if (type === 'user_message') return isName(messageId) && (parentItemId === undefined || parentItemId === null) && !textOmitted && (streaming === undefined || streaming === false);
   if (type !== 'assistant_message') return true;
   return isName(messageId)
+    && !readAnswerId(messageId)
     && [runId, parentItemId].every(isNameOrNull)
     && typeof text === 'string'
     && typeof streaming === 'boolean'
@@ -273,17 +274,47 @@ export class ThreadRequests {
         incomplete: Boolean(known?.incomplete),
       });
     };
+    const hasMessagesList = Array.isArray(projection.messages);
+    const messageIdCounts = new Map();
     for (const message of messages) {
-      if (message.role !== 'user' || !belongs(message)) continue;
-      recordAnswer(message.id, message.runId, message.text, isMessageInFull(message) && message.text !== '');
+      if (isName(message.id)) messageIdCounts.set(message.id, (messageIdCounts.get(message.id) ?? 0) + 1);
+    }
+    const validUserMessageIds = new Set();
+    for (const message of messages) {
+      if (!readAnswerId(message.id)) continue;
+      const isValid = message.role === 'user'
+        && belongs(message)
+        && messageIdCounts.get(message.id) === 1
+        && isMessageInFull(message)
+        && message.text !== '';
+      if (isValid) validUserMessageIds.add(message.id);
+      recordAnswer(message.id, message.runId, message.text, isValid);
     }
     for (const run of runs) {
       if (!belongs(run)) continue;
       recordRunAnswer(run.userMessageId, run.id);
     }
+    const itemMessageIdCounts = new Map();
     for (const item of items) {
-      if (item.type !== 'user_message' || !belongs(item)) continue;
-      recordAnswer(item.messageId, item.runId, item.text, isItemInFull(item) && typeof item.text === 'string' && item.text !== '');
+      if ((item.type === 'user_message' || item.type === 'assistant_message') && isName(item.messageId)) {
+        itemMessageIdCounts.set(item.messageId, (itemMessageIdCounts.get(item.messageId) ?? 0) + 1);
+      }
+    }
+    for (const item of items) {
+      if (!readAnswerId(item.messageId)) continue;
+      if (item.type === 'assistant_message') {
+        recordAnswer(item.messageId, item.runId, null, false);
+        continue;
+      }
+      if (item.type !== 'user_message') continue;
+      const isValid = belongs(item)
+        && itemMessageIdCounts.get(item.messageId) === 1
+        && isItemInFull(item)
+        && typeof item.text === 'string'
+        && item.text !== ''
+        && this.turns.has(item.runId)
+        && (!hasMessagesList || validUserMessageIds.has(item.messageId));
+      recordAnswer(item.messageId, item.runId, item.text, isValid);
     }
   }
 

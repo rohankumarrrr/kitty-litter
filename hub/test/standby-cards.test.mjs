@@ -1452,7 +1452,7 @@ describe('Cards you answer on your phone while the Mac sleeps', () => {
     };
 
     t3.readWholeThread = async (threadId) => omitAnswer(await readWhole(threadId));
-    assert.deepEqual(await night.press({ act: 'ask', id, value: 'decline' }), { status: 503, stood: undefined });
+    assert.deepEqual(await night.press({ act: 'ask', id, value: 'decline' }), { status: 409, stood: undefined });
     assert.deepEqual([told(), settledAs()], [[], []]);
 
     let calls = 0;
@@ -1647,7 +1647,7 @@ describe('Cards you answer on your phone while the Mac sleeps', () => {
     assert.deepEqual(responses(), []);
   });
 
-  it('never settles from non-user roles, corrupt user timestamps, or streaming user messages paired with non-streaming turnItems', async () => {
+  it('never settles from spoilt reads with non-user roles, foreign threadId, duplicate ids, orphaned or subagent user_message, assistant messageId collision, corrupt timestamps, or streaming answers', async () => {
     asks(ASK);
     await sleepWith();
     const [card] = cards();
@@ -1663,17 +1663,49 @@ describe('Cards you answer on your phone while the Mac sleeps', () => {
       ['undefined role', 409, (real) => {
         real.messages.push({ id: ASKED, runId: 'run-1', text: formatAskAnswerNote(ASK, true) });
       }],
-      ['corrupt user createdAt and zero ordinal', 503, (real) => {
+      ['foreign threadId', 409, (real) => {
+        real.messages.push({ id: ASKED, threadId: 'th-other', runId: 'run-1', role: 'user', text: formatAskAnswerNote(ASK, true) });
+      }],
+      ['duplicate message id', 409, (real) => {
+        real.messages.push({ id: ASKED, runId: 'run-1', role: 'user', text: formatAskAnswerNote(ASK, true) });
+        real.messages.push({ id: ASKED, runId: 'run-1', role: 'user', text: formatAskAnswerNote(ASK, true) });
+      }],
+      ['orphaned user_message turnItem without messages row', 503, (real) => {
+        const nextOrd = real.turnItems.at(-1).ordinal + 1;
+        real.turnItems.push({ id: 'u-orphan', ordinal: nextOrd, type: 'user_message', runId: 'run-1', messageId: ASKED, parentItemId: null, text: formatAskAnswerNote(ASK, true) });
+      }],
+      ['subagent user_message with parentItemId', 409, (real) => {
+        const nextOrd = real.turnItems.at(-1).ordinal + 1;
+        real.turnItems.push({ id: 'u-subagent', ordinal: nextOrd, type: 'user_message', runId: 'run-1', messageId: ASKED, parentItemId: 'tool-1', text: formatAskAnswerNote(ASK, true) });
+      }],
+      ['assistant_message sharing answer messageId', 409, (real) => {
+        const nextOrd = real.turnItems.at(-1).ordinal + 1;
+        real.turnItems.push({
+          id: 'a-spoof',
+          ordinal: nextOrd,
+          type: 'assistant_message',
+          runId: 'run-1',
+          messageId: ASKED,
+          parentItemId: null,
+          streaming: false,
+          startedAt: '2026-11-05T04:01:00.000Z',
+          updatedAt: '2026-11-05T04:01:00.000Z',
+          text: formatAskAnswerNote(ASK, true),
+        });
+      }],
+      ['corrupt user createdAt and zero ordinal', 409, (real) => {
         real.runs[0].ordinal = 0;
         real.messages.push({ id: ASKED, runId: 'run-1', role: 'user', createdAt: 'not-a-date', text: formatAskAnswerNote(ASK, true) });
       }],
-      ['streaming user message paired with non-streaming turnItem', 503, (real) => {
+      ['streaming user message paired with non-streaming turnItem', 409, (real) => {
         const nextOrd = real.turnItems.at(-1).ordinal + 1;
         real.messages.push({ id: ASKED, runId: 'run-1', role: 'user', streaming: true, text: formatAskAnswerNote(ASK, true) });
         real.turnItems.push({ id: 'u-stream-pair', ordinal: nextOrd, type: 'user_message', runId: 'run-1', messageId: ASKED, text: formatAskAnswerNote(ASK, true) });
       }],
     ];
     for (const [label, expectedStatus, spoil] of cases) {
+      delete t3.readWholeThread;
+      await t3.getWholeThread('th-1');
       let reads = 0;
       t3.readWholeThread = async (threadId) => {
         reads += 1;
@@ -1699,7 +1731,7 @@ describe('Cards you answer on your phone while the Mac sleeps', () => {
       ['foreign threadId message', 409, (real) => {
         real.messages.push({ id: ASKED, threadId: 'th-other', runId: 'run-1', role: 'user', text: formatAskAnswerNote(ASK, true) });
       }],
-      ['streaming true user message', 503, (real) => {
+      ['streaming true user message', 409, (real) => {
         real.messages.push({ id: ASKED, runId: 'run-1', role: 'user', streaming: true, text: formatAskAnswerNote(ASK, true) });
       }],
       ['gapped 1 and 99 withdraw', 409, (real) => {
@@ -1736,6 +1768,106 @@ describe('Cards you answer on your phone while the Mac sleeps', () => {
     delete t3.readWholeThread;
     assert.deepEqual(await night.press({ act: 'ask', id: card.id, shown: card.shown, value: 'accept' }), { status: 200, stood: undefined });
     assert.equal(taken().length, 1);
+  });
+
+  it('never poisons cache from empty-cache spoilt whole read, late spoilt whole read, or wrong-thread short read', async () => {
+    asks(ASK);
+    await night.startHub();
+    await night.sleep(await night.wake(), night.snapshot({
+      waiting: { reports: [fromTheMac({ ask: ASK })] },
+    }));
+    const { t3 } = night.hub;
+    phone = night.look('activity');
+    await phone.until('Mac card before first read', () => cards().length === 1);
+
+    const readWhole = t3.readWholeThread.bind(t3);
+    t3.readWholeThread = async (threadId) => {
+      const real = await readWhole(threadId);
+      real.messages.push({ id: ASKED, runId: 'run-1', role: 'user', streaming: true, text: formatAskAnswerNote(ASK, true) });
+      return real;
+    };
+    await t3.getWholeThread('th-1');
+    assert.equal(t3.startOfRead(t3.cardProjections.get('th-1')).isSpoiltWhole, true);
+    assert.equal(t3.cardProjections.get('th-1').messages.length, 0);
+    await phone.until('Ignore-only after empty-cache spoilt whole read', () => cards()[0]?.choices.map(({ value }) => value).join() === 'ignore');
+
+    delete t3.readWholeThread;
+    await t3.getThreadProjection('th-1');
+    assert.equal(t3.startOfRead(t3.cardProjections.get('th-1')).isSpoiltWhole, false);
+    assert.equal(t3.startOfRead(t3.cardProjections.get('th-1')).isWhole, false);
+    await phone.until('answerable again after clean short read', () => cards()[0]?.choices.length === 3);
+
+    const lateWhole = t3.readWholeThread('th-1');
+    const spoiltLate = await lateWhole;
+    spoiltLate.messages.push({ id: ASKED, runId: 'run-1', role: 'user', streaming: true, text: formatAskAnswerNote(ASK, true) });
+    await t3.getThreadProjection('th-1');
+    const beforeLate = t3.cardProjections.get('th-1');
+    t3.keepThreadProjection('th-1', spoiltLate);
+    assert.equal(t3.cardProjections.get('th-1'), beforeLate);
+
+    const readShort = t3.readThreadProjection.bind(t3);
+    t3.readThreadProjection = async (threadId) => {
+      const wrong = await readShort(threadId);
+      wrong.thread = { ...wrong.thread, id: 'th-other' };
+      wrong.messages.push({ id: ASKED, runId: 'run-1', role: 'user', text: formatAskAnswerNote(ASK, true) });
+      return wrong;
+    };
+    await t3.getThreadProjection('th-1');
+    assert.equal(t3.cardProjections.get('th-1'), beforeLate);
+    delete t3.readThreadProjection;
+
+    const [ready] = cards();
+    assert.deepEqual(await night.press({ act: 'ask', id: ready.id, shown: ready.shown, value: 'accept' }), { status: 200, stood: undefined });
+    assert.equal(taken().length, 1);
+  });
+
+  it('shows legacy card- and missing-request Mac cards as Ignore-only before any read finishes', async () => {
+    asks(ASK);
+    const legacy = { ...fromTheMac({ ask: ASK }), id: 'legacy-1', request: requestOf('card-legacy-1', 'ask', ASK.ask) };
+    const nameless = { ...fromTheMac({ ask: { ask: 'Ship the fix', why: 'Tests pass.' } }), id: 'nameless-1', request: undefined };
+    await night.startHub();
+    await night.sleep(await night.wake(), night.snapshot({ waiting: { reports: [legacy, nameless] } }));
+    phone = night.look('activity');
+    await phone.until('both Mac cards shown', () => cards().length === 2);
+    for (const id of ['legacy-1', 'nameless-1']) {
+      const shown = cards().find((row) => row.id === id);
+      assert.deepEqual(shown.choices.map(({ value }) => value), ['ignore'], id);
+      assert.deepEqual(await night.press({ act: 'ask', id: shown.id, shown: shown.shown, value: 'accept' }), { status: 409, stood: undefined }, id);
+    }
+    assert.deepEqual(told(), []);
+  });
+
+  it('shows wrapped empty shell and generic custom-tool approvals as Ignore-only and refuses accept', async () => {
+    thread.start('run-1', 'Go on');
+    night.t3.turnItems.set('th-1:turn-item:runtime-request:ap-empty-shell', {
+      id: 'item-empty-shell',
+      prompt: 'Terminal',
+      nativeItemRef: { driver: 'claudeAgent', nativeId: 'n-empty-shell' },
+    });
+    night.t3.turnItems.set('th-1:turn-item:provider:claudeAgent:native-item:n-empty-shell', {
+      id: 'n-empty-shell',
+      type: 'command_execution',
+      input: "/bin/zsh -lc ''",
+    });
+    night.t3.turnItems.set('th-1:turn-item:runtime-request:ap-custom-colon', {
+      id: 'item-custom-colon',
+      prompt: 'CustomTool: run command',
+      toolName: 'CustomTool',
+      nativeItemRef: { driver: 'claudeAgent', nativeId: 'n-custom-colon' },
+    });
+    night.t3.turnItems.set('th-1:turn-item:provider:claudeAgent:native-item:n-custom-colon', {
+      id: 'n-custom-colon',
+      type: 'command_execution',
+    });
+    thread.needs('ap-empty-shell', 'command');
+    await sleepWith();
+    for (const id of ['ap-empty-shell', 'ap-custom-colon']) {
+      if (id === 'ap-custom-colon') thread.needs(id, 'command');
+      const apCard = await phone.until(`generic approval ${id}`, () => phone.rows.find((row) => row.kind === 'approval' && row.id === id));
+      assert.deepEqual(apCard.choices.map(({ value }) => value), ['ignore'], id);
+      assert.deepEqual(await night.press({ act: 'approval', id: apCard.id, shown: apCard.shown, value: 'accept' }), { status: 409, stood: undefined }, id);
+    }
+    assert.deepEqual(responses(), []);
   });
 
   it('never reuses an uncertain idea entry across another kind or wrong card ID', async () => {

@@ -78,7 +78,7 @@ describe('What the front door may be told of a thread while the Mac sleeps', { t
       const { project, title } = THREADS[id];
       t3.threads.set(id, { id, projectId: project, title, status: 'completed', modelSelection: { instanceId: 'claudeAgent', model: 'm' }, lineage: {}, createdBy: 'user', updatedAt: AT });
       t3.projections.set(id, {
-        thread: { title, projectId: project, createdBy: 'user' },
+        thread: { id, title, projectId: project, createdBy: 'user' },
         runs: [{ id: 'r', userMessageId: 'u', status: 'completed', ordinal: 1, startedAt: AT, completedAt: AT }],
         turnItems: [
           { id: 'u', type: 'user_message', runId: 'r', messageId: 'u', createdBy: 'user', text: 'Go on', startedAt: AT },

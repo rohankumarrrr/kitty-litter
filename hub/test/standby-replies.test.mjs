@@ -546,9 +546,21 @@ describe('When the hub reads a thread', () => {
     state = { snapshot: {} };
     t3 = new T3Client({ origin: 'http://127.0.0.1:1', stateDir: '/nowhere' });
     t3.connected = true;
-    t3.call = (_, { threadId }) => new Promise((resolve, reject) => { asked.push({ threadId, isWhole: false, resolve, reject: () => reject(new Error('No.')) }); });
+    t3.call = (_, { threadId }) => new Promise((resolve, reject) => {
+      asked.push({
+        threadId,
+        isWhole: false,
+        resolve: (projection) => resolve({ thread: { id: threadId }, ...projection }),
+        reject: () => reject(new Error('No.')),
+      });
+    });
     t3.subscribe = (_, { threadId }, { onChunk, onEnd }) => {
-      asked.push({ threadId, isWhole: true, resolve: (projection) => onChunk([{ kind: 'snapshot', projection }]), reject: onEnd });
+      asked.push({
+        threadId,
+        isWhole: true,
+        resolve: (projection) => onChunk([{ kind: 'snapshot', projection: { thread: { id: threadId }, ...projection } }]),
+        reject: onEnd,
+      });
       return `whole-${asked.length}`;
     };
     transcripts = new Transcripts({ t3, state, isAsleep: () => true, openThreads: () => new Set(open) });

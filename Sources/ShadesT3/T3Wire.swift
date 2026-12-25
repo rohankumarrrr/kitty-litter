@@ -1075,6 +1075,7 @@ enum T3Wire {
 
     struct Projection: Decodable, Equatable {
         struct Thread: Decodable, Equatable {
+            let id: String?
             let title: String
             let runtimeMode: String?
             let projectId: String?
@@ -1111,6 +1112,28 @@ enum T3Wire {
                 return !runIDs.contains(runID)
             }
         }
+        func matchesThread(_ threadID: String) -> Bool {
+            thread.id == nil || thread.id == threadID
+        }
+        func isIncomplete(for threadID: String) -> Bool {
+            guard matchesThread(threadID), let messages else { return true }
+            if hasDroppedItems || hasIncompleteRunsOrSpoken { return true }
+            let decodedItems = turnItems.compactMap(\.value)
+            let decodedMessages = messages.compactMap(\.value)
+            if decodedItems.contains(where: { $0.streaming == true }) { return true }
+            if decodedMessages.contains(where: { $0.streaming == true }) { return true }
+            let spokenItems = Set(T3Wire.ownItems(decodedItems).filter(\.isSpoken).compactMap { item -> String? in
+                guard let messageID = item.messageId, let text = item.text else { return nil }
+                return "\(messageID)\u{0}\(item.runId ?? "")\u{0}\(text)"
+            })
+            let spokenMessages = decodedMessages.filter {
+                $0.role == "assistant" && $0.text?.contains(where: { !$0.isWhitespace }) == true
+            }
+            return spokenMessages.contains { message in
+                guard let text = message.text else { return true }
+                return !spokenItems.contains("\(message.id)\u{0}\(message.runId ?? "")\u{0}\(text)")
+            }
+        }
         var latestRunID: String? {
             if let id = thread.latestRunId { return id }
             let valid = runs.compactMap(\.value)
@@ -1137,8 +1160,10 @@ enum T3Wire {
     struct Message: Decodable, Equatable {
         let id: String
         let runId: String?
+        let role: String?
         let text: String?
         let textOmitted: Bool?
+        let streaming: Bool?
     }
 
     struct Run: Decodable, Equatable {
@@ -1215,6 +1240,7 @@ enum T3Wire {
         let messageId: String?
         let text: String?
         let textOmitted: Bool?
+        let streaming: Bool?
         let requestId: String?
         let requestKind: String?
         let prompt: String?

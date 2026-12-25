@@ -534,17 +534,18 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
     listed.set(shell.id, listedEntry);
 
     const projection = t3.projections.get(shell.id);
+    const cardProjection = t3.cardProjections?.get(shell.id) ?? projection;
     const wholeRead = wholeReads.get(shell.id);
-    const start = projection ? t3.startOfRead(projection) : null;
-    const lastRead = wholeRead || (start?.isSpoiltWhole ? { thread: { id: shell.id }, wholeness: IN_PART, runs: [], messages: [], turnItems: [] } : projection);
+    const cardStart = cardProjection ? t3.startOfRead(cardProjection) : null;
+    const lastRead = wholeRead || cardProjection;
     const asking = lastRead ? requestsOf(shell.id, lastRead) : null;
-    const isWhole = Boolean(wholeRead) || Boolean(start?.isWhole);
+    const isWhole = Boolean(wholeRead) || Boolean(cardStart?.isWhole);
     const lacks = (run) => Boolean(run) && !asking.knows(run);
     const isAtWork = Boolean(shell.activeRunId) || Boolean(shell.pendingRuntimeRequest) || isWorkingStatus(shell.status);
     const macsListed = snap.listed?.[shell.id];
     const macsLastRun = macsListed?.lastRunID;
     const macsActiveRun = macsListed?.activeRunID;
-    const isStillAsListed = ['latestRunId', 'activeRunId'].every((run) => start?.shell?.[run] === shell[run]);
+    const isStillAsListed = ['latestRunId', 'activeRunId'].every((run) => cardStart?.shell?.[run] === shell[run]);
     const isBehind = !wholeRead && Boolean(asking) && (lacks(listedEntry.lastRunID) || lacks(listedEntry.activeRunID) || isWhole && (lacks(macsLastRun) || lacks(macsActiveRun)));
     askingThreads.set(shell.id, {
       id: shell.id,
@@ -557,7 +558,7 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
       isWhole,
       isBehind,
       isUpToDate: Boolean(asking?.isUpToDateWith(shell, macsListed)),
-      isWholeNow: Boolean(wholeRead) || Boolean(start?.isInOneRead) && isStillAsListed,
+      isWholeNow: Boolean(wholeRead) || (Boolean(cardStart?.isInOneRead) || Boolean(cardStart?.isSpoiltWhole)) && isStillAsListed,
     });
     if (projection) {
       const parsed = transcriptOf(projection);

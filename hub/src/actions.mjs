@@ -319,6 +319,13 @@ export class StandbyActions {
   #standing({ ask, card, find, whole }) {
     const { run, mark } = readAnswerId(card.request) ?? {};
     const asking = requestsOf(card.threadID, whole);
+    if (!asking.isInFull) {
+      return {
+        card: null,
+        isComplete: false,
+        isStaleShell: !this.t3.shellFresh,
+      };
+    }
     const answer = asking.answerTo(run, mark);
     if (answer) return answer.text === null ? { incompleteAnswer: true } : { answer };
     const listed = this.t3.threads.get(card.threadID);

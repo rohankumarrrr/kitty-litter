@@ -295,7 +295,7 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
       updatedAt: new Date().toISOString(),
     });
     fakeT3.projections.set('th-busy', {
-      thread: { title: 'Alpha: Deploy API', projectId: proj.id, createdBy: 'user', runtimeMode: 'full-access', latestRunId: 'run-busy-1' },
+      thread: { id: 'th-busy', title: 'Alpha: Deploy API', projectId: proj.id, createdBy: 'user', runtimeMode: 'full-access', latestRunId: 'run-busy-1' },
       runs: [{ id: 'run-busy-1', userMessageId: 'u-1', status: 'running', ordinal: 1, startedAt: new Date().toISOString() }],
       turnItems: [
         { id: 'u-1', type: 'user_message', runId: 'run-busy-1', messageId: 'u-1', createdBy: 'user', text: 'Deploy', startedAt: new Date().toISOString() },
