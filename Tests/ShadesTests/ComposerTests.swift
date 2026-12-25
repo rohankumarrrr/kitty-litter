@@ -348,6 +348,35 @@ final class ComposerTests: XCTestCase {
 
     func testIMECompositionAndShiftReturnDoNotSend() throws {
         let (window, composer) = hostComposer()
+    func testCommandReturnWhileTheMicIsOnSendsTheFinalWordsOnceTheOtherWay() throws {
+        for setting in [FollowUpBehavior.steer, .queue] {
+            let (window, composer) = hostComposer()
+            var sent: [(words: String, alternate: Bool)] = []
+            var stopAndSend = 0
+            composer.onStopDictationAndSend = { stopAndSend += 1 }
+            composer.onSend = { words, _, _, alternate in sent.append((words, alternate)) }
+            composer.show(.thread(id: "t1", title: "Work"))
+            composer.isWorking = true
+            composer.followUpBehavior = setting
+            layout(composer, in: window)
+
+            composer.mic.showListening(true)
+            composer.streamDictation("check the build")
+            composer.textView.onCommandReturn?()
+            XCTAssertEqual(stopAndSend, 1)
+            composer.mic.showListening(false)
+            composer.textView.onCommandReturn?()
+            XCTAssertTrue(sent.isEmpty, "it waits for the final words, however often you press it")
+            XCTAssertTrue(composer.queuedMessages.isEmpty)
+
+            composer.finishDictation(finalText: "Check the build.")
+            XCTAssertEqual(composer.textView.string, "")
+            XCTAssertEqual(composer.queuedMessages.map(\.text), setting == .steer ? ["Check the build."] : [])
+            XCTAssertEqual(sent.map(\.words), setting == .queue ? ["Check the build."] : [])
+            XCTAssertEqual(sent.map(\.alternate), setting == .queue ? [true] : [])
+        }
+    }
+
         var sent: [String] = []
         composer.onSend = { words, _, _, _ in sent.append(words) }
         XCTAssertTrue(window.makeFirstResponder(composer.textView))

@@ -492,6 +492,7 @@ extension ChannelPane {
         let spot = spokenTo
         spokenTo = nil
         if let spot, finishedElsewhere(text, for: spot) { return }
+        let alternate = composer.sendsTheOtherWay
         let words = composer.takeDictation(adding: text)
         let samePart = spot?.answering == nil || spot?.answering == answering
         if samePart, spot?.selection == selection, spot?.answering?.isInDrawer == true, composer.answerDrawer(with: words) {
@@ -512,7 +513,7 @@ extension ChannelPane {
             return
         }
         composer.textView.string = ""
-        composer.onSend?(words, spot.target, composer.takeAttachments(), false)
+        composer.deliver(words, with: composer.takeAttachments(), to: spot.target, alternate: alternate)
         arrange(force: true)
     }
 

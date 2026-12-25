@@ -306,6 +306,24 @@ final class MessagesVoiceTests: XCTestCase {
         XCTAssertEqual(pane.composer.textView.string, "")
     }
 
+    func testCommandReturnWhileTalkingSendsTheFinalWordsOnceTheOtherWay() throws {
+        let view = ChannelsView(frame: NSRect(x: 0, y: 0, width: 820, height: 560))
+        var sent: [(words: String, alternate: Bool)] = []
+        view.onAction = { if case .send(let text, _, _, _, _, let alternate) = $0 { sent.append((text, alternate)) } }
+        view.show(book())
+        view.select(.thread("t", in: .channel(.of(steve))))
+        let pane = view.threadPane
+        pane.composer.onStopDictationAndSend = {}
+        startListening(in: pane)
+        pane.streamDictation("check the build")
+        pane.composer.textView.onCommandReturn?()
+        XCTAssertTrue(sent.isEmpty, "it waits for the final words")
+        pane.composer.mic.showListening(false)
+        pane.spoke("Check the build.")
+        XCTAssertEqual(sent.map(\.words), ["Check the build."])
+        XCTAssertEqual(sent.map(\.alternate), [true])
+    }
+
     func testTalkingWhileAQuestionTakesOnlyItsOptionsStillSendsToTheThread() throws {
         let form = AnswerForm(parts: [
             .init(key: "branch", text: "Which branch?", options: ["Main", "Staging"], values: ["main", "staging"], takesOwnWords: false),
