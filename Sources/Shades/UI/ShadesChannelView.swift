@@ -173,6 +173,19 @@ final class ShadesChannelView: QuietView, SpeechComposerTarget {
         }
     }
 
+    @discardableResult
+    func reveal(route id: String) -> Bool {
+        layoutSubtreeIfNeeded()
+        guard let index = sectionViews.firstIndex(where: { ($0 as? ShadesRouteCardView)?.content.id == id }),
+              sectionFrames.indices.contains(index)
+        else { return false }
+        let clip = shell.scroll.contentView
+        let furthest = max(shell.document.frame.height - clip.bounds.height, 0)
+        clip.scroll(to: NSPoint(x: 0, y: min(max(sectionFrames[index].midY - clip.bounds.height / 2, 0), furthest)))
+        shell.scroll.reflectScrolledClipView(clip)
+        return true
+    }
+
     func refreshTimes() {
         guard let book else { return }
         show(in: book, isNewSelection: false)

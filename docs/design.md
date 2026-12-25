@@ -291,7 +291,7 @@ A 3-point capsule track in white at 16%. Its fill runs cyan to violet while it's
 Three things on one ground of chrome:
 
 - **The strip,** 56 wide, 8 in from the window's left: Activity, Kittens, Threads and Routines, each an icon with its name under it, and your picture at the foot, which opens Do Not Disturb, Lockdown, the shortcuts and Settings. It never moves.
-- **The panel** beside it, for a section that's a list: its title, a search field, then each kitten with its threads hanging under it. It can be dragged wider, dragged or clicked shut, and opened again from the page's header or with ⌘B.
+- **The panel** beside it, for a section that's a list: its title, a search field, then each kitten with its threads hanging under it. It can be dragged wider, dragged or clicked shut, and opened again from the page's header or with ⌘B. The strip lights the panel while it's open, and Activity again once it's shut over Activity. Folding a kitten in a search lasts for that search.
 - **The page,** one panel in `page` with a `panel` corner and a `chromeBorder` line, inset 8 from the window on its free sides. It's the only surface with an edge.
 
 The window never scrolls. What's in the page scrolls inside it.
@@ -345,7 +345,7 @@ Every control is one view, drawn in every state by the design sheet, and nobody 
 
 - **Hover** changes a fill, never a size. On a button or a card it eases over 150 ms. In a menu or a list it's there at once.
 - **Pressed,** a button gives to 97% while you hold it, and no colour changes. One that opens a menu doesn't give.
-- **Keyboard focus** turns the control's edge violet and puts a 3-point band of violet at 50% outside it. It shows only when the keyboard moved there, except on a field, where typing is the point. On a row it's a 2-point violet line just inside.
+- **Keyboard focus** turns the control's edge violet and puts a 3-point band of violet at 50% outside it. It shows only when the keyboard moved there, except on a field, where typing is the point, and it goes as soon as the keyboard moves on or the window gives the keyboard up. On a row it's a 2-point violet line just inside.
 - **Selected** is `selected` in a list, `controlHover` in a menu or a segmented control, and violet in a checkbox or a switch.
 - **Disarmed** is the whole control at 50%. It takes no presses, and the pointer does nothing to it.
 
@@ -413,7 +413,7 @@ Where the rows would be: a 1-point dashed line in a `card` corner, 24 inside, ce
 - **The board** it sits on: a `group` corner and a line, its header on `raised` with the kitten's cat at 24, its name and how long it's waited.
 - **The card,** for something in a conversation: `raised`, a line, a `card` corner, 16 inside, with lines between its parts. It has no shadow.
 - **The sent-file card,** under a kitten's reply (`SentFileCardView` on Mac, `.sent-file` on phone): at most 384 wide, `card` corner (14), `control` at 40% with a 1-point `border` edge, `medium` (12) inside, a 40-point `group`-corner file-type tile (`strip` icon), the filename in `name`, its kind and folder in `caption`, and a `small` (28-point) `outlined` Open button.
-- **The in-app file previewer** (`FilePreviewOverlay` on Mac, `#filesheet` on phone): opens over the conversation when you click any attached file tile (`AttachedFileTileButton` / `.file-btn` / `.picture-btn`), inline workspace file link (`.channelFile` / `.file-link`), workspace file card, or **Preview** in `LinkBar` / `#linksheet` for a public `https://` direct file link. On Mac it uses an Opal `dialog` scrim and `page` card (`card` corner, 1-point `border` edge) with a header bar (file icon, filename, format/size/folder subtitle, `QuietSegments` mode switcher for Markdown Rendered/Raw, JSON Pretty/Raw, or CSV/TSV Table/Raw, **Copy**, **Open** or **Open in Browser**, and Close), native `PDFKit` page view with page counter and zoom controls for PDFs, Opal-coloured JSON highlighting (with **Not valid JSON** over a file only when it can't be read, **Too large to format** over a large one, and **Showing the start of a large file** over one that's cut), a virtualized `OverlayScrollView` table for CSV/TSV, monospace text/code (including dynamic UTF-8 fallback for safe unknown extensions), images, and a binary summary with a primary **Open in default app** button. On phone it opens a bottom sheet with safe DOM construction, Rendered/Pretty/Table/Wrap toggles, Copy, Share/Save, and Mac-rendered PDF page images.
+- **The in-app file previewer** (`FilePreviewOverlay` on Mac, `#filesheet` on phone): opens over the conversation when you click any attached file tile (`AttachedFileTileButton` / `.file-btn` / `.picture-btn`), inline workspace file link (`.channelFile` / `.file-link`), workspace file card, or **Preview** in `LinkBar` / `#linksheet` for a public `https://` direct file link. On Mac it uses an Opal `dialog` scrim and `page` card (`card` corner, 1-point `border` edge) with a header bar (file icon, filename, format/size/folder subtitle, `QuietSegments` mode switcher for Markdown Rendered/Raw, JSON Pretty/Raw, or CSV/TSV Table/Raw, **Copy**, **Open** or **Open in Browser**, and Close), native `PDFKit` page view with page counter and zoom controls for PDFs, whose percentage is the size the page is really shown at (it opens fitted to the width, and pressing the percentage goes back to that), Opal-coloured JSON highlighting (with **Not valid JSON** over a file only when it can't be read, **Too large to format** over a large one, and **Showing the start of a large file** over one that's cut), a virtualized `OverlayScrollView` table for CSV/TSV, monospace text/code (including dynamic UTF-8 fallback for safe unknown extensions), images, and a binary summary with a primary **Open in default app** button. On phone it opens a bottom sheet with safe DOM construction, Rendered/Pretty/Table/Wrap toggles, Copy, Share/Save, and Mac-rendered PDF page images.
 
 ### Scrollers
 
@@ -544,7 +544,7 @@ A change that finishes one of these takes its line out.
 - `Sources/Shades/UI/SettingsControls.swift`: `SettingsTab`, `QuietSegments`, `QuietSwitch`, `QuietCheckbox`, `OpalField`, `OpalFieldGroup` and `OpalSearchField`.
 - `Sources/Shades/UI/OpalBadge.swift`: `OpalBadge`, `OpalCount` and `OpalDot`.
 - `Sources/Shades/UI/OpalTooltip.swift`: `OpalTooltipView` and `OpalTooltip` (500 ms first hover, 400 ms instant neighbour window).
-- `Sources/Shades/UI/OpalMenu.swift`: `OpalMenu`, `OpalMenuView` (dropdown and context densities, submenus, keyboard navigation), `OpalSelect` and `OpalPopover`.
+- `Sources/Shades/UI/OpalMenu.swift`: `OpalMenu`, `OpalMenuView` (dropdown and context densities, submenus, keyboard navigation), `OpalSelect` and `OpalPopover`. However a menu, a submenu or a popover closes, the keyboard goes back to what had it, with the caret where it was.
 - `Sources/Shades/UI/OpalDialog.swift`: `OpalDialogCard` and `OpalDialog`.
 - `Sources/Shades/UI/OpalBanner.swift`: `OpalBanner` and `OpalEmptyState`.
 - `Sources/Shades/UI/OpalRows.swift`: `OpalSectionLabel`, `OpalFlatRow`, `OpalBoardRow`, `OpalBoard` and `OpalCard`.

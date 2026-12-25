@@ -175,8 +175,7 @@ final class WorkFoldTrigger: QuietView, FocusUpdating {
     }
 
     override func resignFirstResponder() -> Bool {
-        needsDisplay = true
-        focusChanged()
+        QuietFocus.left(self)
         return true
     }
 
@@ -575,7 +574,7 @@ final class WorkStepRow: ChannelRowView {
             }
         }
 
-        if isFocused, let trigger {
+        if showsRing, let trigger {
             QuietFocus.rowRing(trigger.frame, .control)
         }
     }

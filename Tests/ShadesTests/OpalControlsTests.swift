@@ -284,6 +284,85 @@ final class OpalControlsTests: XCTestCase {
         XCTAssertEqual(closedPopover, 1)
     }
 
+    func testAMenuGivesTheKeyboardBackHoweverItCloses() throws {
+        let (window, root) = host()
+        let words = NSTextView(frame: NSRect(x: 320, y: 32, width: 200, height: 40))
+        root.addSubview(words)
+        let search = OpalSearchField(placeholder: "Search")
+        search.frame.origin = NSPoint(x: 320, y: 120)
+        root.addSubview(search)
+        let anchor = QuietButton("Open", style: .outlined)
+        anchor.frame.origin = NSPoint(x: 32, y: 32)
+        root.addSubview(anchor)
+        var chosen: [String] = []
+        func openMenu() -> OpalMenuView {
+            let menu = OpalMenuView([
+                .action(.init(title: "More", submenu: [
+                    .action(.init(title: "Nested", run: { chosen.append("Nested") })),
+                ])),
+                .action(.init(title: "Copy", run: { chosen.append("Copy") })),
+            ])
+            menu.present(from: anchor, in: root)
+            return menu
+        }
+        func move(_ menu: OpalMenuView, to index: Int) throws {
+            let row = try XCTUnwrap(menu.rowRect(at: index))
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: menu.convert(NSPoint(x: row.midX, y: row.midY), to: nil), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0))
+            menu.mouseMoved(with: event)
+        }
+
+        window.makeFirstResponder(words)
+        _ = openMenu()
+        try sendKey("\u{1b}", keyCode: 53, to: window)
+        XCTAssertTrue(window.firstResponder === words, "Esc")
+
+        var menu = openMenu()
+        let copy = try XCTUnwrap(menu.rowRect(at: 1))
+        try click(at: NSPoint(x: copy.midX, y: copy.midY), in: menu)
+        XCTAssertEqual(chosen, ["Copy"])
+        XCTAssertTrue(window.firstResponder === words, "picking something")
+
+        menu = openMenu()
+        try move(menu, to: 0)
+        XCTAssertTrue(window.firstResponder === menu.openSubmenu)
+        try move(menu, to: 1)
+        XCTAssertNil(menu.openSubmenu)
+        XCTAssertTrue(window.firstResponder === menu, "moving off the row that opened a submenu leaves the keys with the menu")
+        try sendKey("\r", keyCode: 36, to: window)
+        XCTAssertEqual(chosen, ["Copy", "Copy"])
+
+        menu = openMenu()
+        try move(menu, to: 0)
+        try sendKey("", keyCode: 123, to: window)
+        XCTAssertTrue(window.firstResponder === menu, "left goes back to the menu")
+        try move(menu, to: 0)
+        try sendKey("\r", keyCode: 36, to: window)
+        XCTAssertEqual(chosen, ["Copy", "Copy", "Nested"])
+        XCTAssertNil(menu.superview)
+        XCTAssertTrue(window.firstResponder === words, "picking something in a submenu")
+
+        menu = openMenu()
+        try move(menu, to: 0)
+        menu.dismiss()
+        XCTAssertTrue(window.firstResponder === words, "closing it with a submenu open")
+
+        search.text = "resume"
+        search.mouseDown(with: try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
+        editor.setSelectedRange(NSRange(location: 3, length: 0))
+        _ = openMenu()
+        try sendKey("\u{1b}", keyCode: 53, to: window)
+        let after = try XCTUnwrap(window.firstResponder as? NSTextView, "a search box, which types through the window's own text view")
+        XCTAssertTrue(after.isDescendant(of: search))
+        XCTAssertEqual(after.selectedRange(), NSRange(location: 3, length: 0), "with the caret where it was")
+
+        let popover = OpalPopover(body: QuietView(frame: NSRect(x: 0, y: 0, width: 100, height: 60)))
+        window.makeFirstResponder(words)
+        popover.present(from: anchor, in: root)
+        try sendKey("\u{1b}", keyCode: 53, to: window)
+        XCTAssertTrue(window.firstResponder === words, "and so does a popover")
+    }
+
     func testDialogCancelConfirmEscapeAndNeverReturn() throws {
         let (window, root) = host()
         var confirmed = 0

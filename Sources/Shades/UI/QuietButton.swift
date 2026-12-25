@@ -11,7 +11,18 @@ enum QuietFocus {
     }
 
     static func shows(_ view: NSView) -> Bool {
-        view.window?.isKeyWindow == true && view.window?.firstResponder === view
+        view !== leaving && view.window?.isKeyWindow == true && view.window?.firstResponder === view
+    }
+
+    private static weak var leaving: NSView?
+
+    // Outside the repo: a window still names a view as its first responder while that view is asked to resign.
+    @MainActor
+    static func left(_ view: NSView & FocusUpdating) {
+        leaving = view
+        view.focusChanged()
+        leaving = nil
+        view.needsDisplay = true
     }
 
     // Outside the repo: AppKit doesn't redraw a view when its window gains or loses the keyboard.
@@ -465,7 +476,7 @@ final class QuietButton: NSView, FocusUpdating {
 
     override func resignFirstResponder() -> Bool {
         pressing = false
-        updateFocus(animated: true)
+        QuietFocus.left(self)
         return true
     }
 

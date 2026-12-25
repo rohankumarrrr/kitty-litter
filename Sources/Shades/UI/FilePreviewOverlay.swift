@@ -193,7 +193,7 @@ final class AttachedFileTileButton: QuietView, FocusUpdating {
 
     override func resignFirstResponder() -> Bool {
         pressing = false
-        focusChanged()
+        QuietFocus.left(self)
         return true
     }
 
@@ -328,6 +328,7 @@ final class FilePreviewOverlay: QuietView {
     private static let widthShare: CGFloat = 0.92
     private static let heightShare: CGFloat = 0.88
     private static let maxCardWidth: CGFloat = 880
+    private static let copySymbol = "doc.on.doc"
     private static let headerHeight: CGFloat = Opal.Space.section + Opal.Space.tight
     private static let footerHeight: CGFloat = Opal.Space.block + Opal.Space.small
     private static let noticeHeight: CGFloat = Opal.Space.row + Opal.Space.small
@@ -362,6 +363,7 @@ final class FilePreviewOverlay: QuietView {
     private var contentScroll: OverlayScrollView?
     private var pdfPageText = ""
     private var copyText: String?
+    private var copyTick: Timer?
 
     init(request: FilePreviewRequest, onClose: @escaping () -> Void) {
         self.request = request
@@ -372,7 +374,7 @@ final class FilePreviewOverlay: QuietView {
         close.toolTip = CatWords.closeThread
         closeButton = close
 
-        let copy = QuietButton(CatWords.copy, style: .quiet, size: .small, leadingSymbol: "doc.on.doc")
+        let copy = QuietButton(CatWords.copy, style: .quiet, size: .small, leadingSymbol: Self.copySymbol)
         copy.toolTip = CatWords.copy
         copy.isHidden = true
         copyButton = copy
@@ -705,6 +707,17 @@ final class FilePreviewOverlay: QuietView {
         pdfView = view
         updatePDFPageText()
         NotificationCenter.default.addObserver(self, selector: #selector(pdfPageChanged), name: .PDFViewPageChanged, object: view)
+        NotificationCenter.default.addObserver(self, selector: #selector(pdfScaleChanged), name: .PDFViewScaleChanged, object: view)
+    }
+
+    @objc private func pdfScaleChanged() {
+        showZoom()
+        needsLayout = true
+    }
+
+    private func showZoom() {
+        guard let pdfView else { return }
+        zoomResetButton.retitle("\(Int((pdfView.scaleFactor * 100).rounded()))%")
     }
 
     @objc private func pdfPageChanged() {
@@ -724,16 +737,15 @@ final class FilePreviewOverlay: QuietView {
     private func adjustZoom(factor: CGFloat) {
         guard let pdfView else { return }
         pdfView.autoScales = false
-        let next = min(max(pdfView.scaleFactor * factor, 0.25), 5.0)
-        pdfView.scaleFactor = next
-        zoomResetButton.retitle("\(Int((next * 100).rounded()))%")
+        pdfView.scaleFactor = min(max(pdfView.scaleFactor * factor, 0.25), 5.0)
+        showZoom()
         needsLayout = true
     }
 
     private func resetZoom() {
         guard let pdfView else { return }
         pdfView.autoScales = true
-        zoomResetButton.retitle("100%")
+        showZoom()
         needsLayout = true
     }
 
@@ -741,10 +753,10 @@ final class FilePreviewOverlay: QuietView {
         guard let copyText else { return }
         onCopy?(copyText)
         copyButton.flash(CatWords.copied)
-        let original = copyButton.leadingSymbol
         copyButton.leadingSymbol = "checkmark"
-        Timer.scheduledTimer(withTimeInterval: 1.2, repeats: false) { [weak copyButton] _ in
-            MainActor.assumeIsolated { copyButton?.leadingSymbol = original }
+        copyTick?.invalidate()
+        copyTick = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: false) { [weak copyButton] _ in
+            MainActor.assumeIsolated { copyButton?.leadingSymbol = Self.copySymbol }
         }
     }
 
@@ -820,6 +832,7 @@ final class FilePreviewOverlay: QuietView {
             }
         }
         pdfView?.frame = bodyHost.bounds
+        showZoom()
         imageView?.frame = bodyHost.bounds
 
         if !retryButton.isHidden {

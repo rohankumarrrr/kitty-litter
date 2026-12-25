@@ -37,6 +37,7 @@ final class AnswerDialogView: QuietView, NSTextViewDelegate {
 
     private(set) var partIndex = 0
     private(set) var selections: [Int: [String]] = [:]
+    private var typed: [Int: String] = [:]
     private weak var previousResponder: NSResponder?
     private var isDismissing = false
 
@@ -252,7 +253,7 @@ final class AnswerDialogView: QuietView, NSTextViewDelegate {
             }
         }
         textScroll.isHidden = !currentPartTakesWords
-        textView.string = ""
+        textView.string = typed[partIndex] ?? ""
         updateButtons()
         needsLayout = true
     }
@@ -292,26 +293,41 @@ final class AnswerDialogView: QuietView, NSTextViewDelegate {
         for (idx, row) in choiceRows.enumerated() where part.values.indices.contains(idx) {
             row.isPicked = (selections[partIndex] ?? []).contains(part.values[idx])
         }
+        if selections[partIndex]?.isEmpty == false, typed[partIndex] == textView.string {
+            typed[partIndex] = nil
+            textView.string = ""
+        }
         updateButtons()
     }
 
     private func stepBack() {
         guard partIndex > 0 else { return }
-        partIndex -= 1
+        go(toPart: partIndex - 1)
+    }
+
+    private func go(toPart index: Int) {
+        typed[partIndex] = textView.string
+        partIndex = index
         rebuildPart()
     }
 
-    private var trimmedText: String {
-        textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func answer(toPart index: Int) -> [String] {
+        let words = Self.trimmed(index == partIndex ? textView.string : typed[index] ?? "")
+        let takesWords = parts.indices.contains(index) ? parts[index].takesOwnWords : true
+        return takesWords && !words.isEmpty ? [words] : selections[index] ?? []
     }
+
+    private static func trimmed(_ text: String) -> String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var trimmedText: String { Self.trimmed(textView.string) }
 
     private var hasValidAnswer: Bool {
         if choice != nil {
             return !(selections[0] ?? []).isEmpty
         }
-        let picked = !(selections[partIndex] ?? []).isEmpty
-        let typed = currentPartTakesWords && !trimmedText.isEmpty
-        return picked || typed
+        return !answer(toPart: partIndex).isEmpty
     }
 
     private func updateButtons() {
@@ -347,16 +363,11 @@ final class AnswerDialogView: QuietView, NSTextViewDelegate {
             choose?(index)
             return
         }
-        if currentPartTakesWords, !trimmedText.isEmpty {
-            selections[partIndex] = [trimmedText]
-        }
         if partIndex + 1 < parts.count {
-            partIndex += 1
-            rebuildPart()
+            go(toPart: partIndex + 1)
             return
         }
-        let count = max(parts.count, 1)
-        let answers = (0..<count).map { selections[$0] ?? [] }
+        let answers = (0..<max(parts.count, 1)).map(answer(toPart:))
         guard answers.allSatisfy({ !$0.isEmpty }) else { return }
         let submit = onSubmit
         dismiss()

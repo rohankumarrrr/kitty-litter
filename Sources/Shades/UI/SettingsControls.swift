@@ -34,8 +34,7 @@ class SettingsControl: NSView, FocusUpdating {
     }
 
     override func resignFirstResponder() -> Bool {
-        focusChanged()
-        needsDisplay = true
+        QuietFocus.left(self)
         return true
     }
 
