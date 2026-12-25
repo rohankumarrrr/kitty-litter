@@ -21,6 +21,7 @@ final class AnswerOnceT3Tests: XCTestCase {
         private var markAnswerTextOmitted = false
         private var runUserMessageIDs: [String: (id: String, afterCommands: Int)] = [:]
         private var corruptPart: String?
+        private var projectionLatestRunID: String?
 
         init(holding messages: [(String, String, String)], saying reports: [String: String], refusing refusals: [Refusal], arrivingFirst: [(String, String, String)]) {
             self.reports = reports
@@ -44,6 +45,7 @@ final class AnswerOnceT3Tests: XCTestCase {
             lock.withLock { runUserMessageIDs[run] = (messageID, afterCommands) }
         }
         func setCorruptPart(_ part: String?) { lock.withLock { corruptPart = part } }
+        func setProjectionLatestRunID(_ id: String?) { lock.withLock { projectionLatestRunID = id } }
 
         var stopsReadingOnceTold = false
         var isReadable: Bool { !stopsReadingOnceTold || lock.withLock { commands.isEmpty } }
@@ -104,7 +106,8 @@ final class AnswerOnceT3Tests: XCTestCase {
                 if corruptPart == "runs" { runs.append("{}") }
                 if corruptPart == "turnItems" { spoken.append("{}") }
                 if corruptPart == "messages" { said.append("{}") }
-                return #"{"thread":{"title":"Work"},"runs":[\#(runs.joined(separator: ","))],"turnItems":[\#(spoken.joined(separator: ","))],"messages":[\#(said.joined(separator: ","))]}"#
+                let threadLatest = projectionLatestRunID.map { #","latestRunId":"\#($0)""# } ?? ""
+                return #"{"thread":{"title":"Work"\#(threadLatest)},"runs":[\#(runs.joined(separator: ","))],"turnItems":[\#(spoken.joined(separator: ","))],"messages":[\#(said.joined(separator: ","))]}"#
             }
         }
 
@@ -123,7 +126,8 @@ final class AnswerOnceT3Tests: XCTestCase {
         arrivingFirst: [(String, String, String)] = [],
         listing: (latest: String, active: String?)? = nil,
         shellLoaded: Bool = true,
-        omitsThread: Bool = false
+        omitsThread: Bool = false,
+        omitsLiveThread: Bool = false
     ) async throws -> (T3Backend, Thread) {
         let thread = Thread(holding: messages, saying: reports, refusing: refusals, arrivingFirst: arrivingFirst)
         let local = try await LocalT3 { asked in
@@ -140,7 +144,8 @@ final class AnswerOnceT3Tests: XCTestCase {
             switch asked["tag"] as? String {
             case "orchestration.subscribeShell":
                 guard shellLoaded else { return nil }
-                if omitsThread {
+                let includeArchived = (asked["payload"] as? [String: Any])?["includeArchived"] as? Bool == true
+                if omitsThread || (omitsLiveThread && !includeArchived) {
                     return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshot":{"projects":[{"id":"p","title":"P","workspaceRoot":"/p"}],"threads":[]}}]}"#
                 }
                 let listedRun = listing ?? (latest: "run-\(thread.runCount)", active: nil)
@@ -628,16 +633,45 @@ final class AnswerOnceT3Tests: XCTestCase {
     func testAnAnswerFailsClosedWhenTheShellHasNotLoadedOrOmitsTheThread() async throws {
         let shown = card("Send the note", in: "run-1")
         for (shellLoaded, omitsThread) in [(false, false), (true, true)] {
-            let (backend, thread) = try await standIn(saying: ["run-1": asks("Send the note")], shellLoaded: shellLoaded, omitsThread: omitsThread)
-            let taken = try await press("Allow", on: shown, backend)
-            XCTAssertEqual(taken, .cantTell)
-            do {
-                _ = try await press("Deny", on: backend)
-                XCTFail("carried-out answers should throw so they retry")
-            } catch {
-                XCTAssertEqual(error as? T3Error, .notRunning)
+            for projectionLatest in [nil, "run-4"] as [String?] {
+                let (backend, thread) = try await standIn(saying: ["run-1": asks("Send the note")], shellLoaded: shellLoaded, omitsThread: omitsThread)
+                thread.setProjectionLatestRunID(projectionLatest)
+                let taken = try await press("Allow", on: shown, backend)
+                XCTAssertEqual(taken, .cantTell)
+                do {
+                    _ = try await press("Deny", on: backend)
+                    XCTFail("carried-out answers should throw so they retry")
+                } catch {
+                    XCTAssertEqual(error as? T3Error, .notRunning)
+                }
+                XCTAssertEqual(thread.tried, [])
             }
-            XCTAssertEqual(thread.tried, [])
         }
+
+        let (catalogOnly, thread) = try await standIn(saying: ["run-1": asks("Send the note")], omitsLiveThread: true)
+        thread.setProjectionLatestRunID("run-4")
+        let all = await catalogOnly.allThreads()
+        XCTAssertEqual(all?.map(\.id), ["t"])
+        let omitted = try await press("Allow", on: shown, catalogOnly)
+        XCTAssertEqual(omitted, .cantTell)
+        XCTAssertEqual(thread.tried, [])
+    }
+
+    func testACarriedOutAnswerRetriesWhenTheReadHasDroppedItems() async throws {
+        let (backend, thread) = try await standIn(saying: ["run-1": asks("Send the note")])
+        thread.setCorruptPart("messages")
+        do {
+            _ = try await press("Allow", on: backend)
+            XCTFail("a carried-out answer must throw so it retries instead of being dropped")
+        } catch {
+            XCTAssertEqual(error as? T3Error, .notRunning)
+        }
+        XCTAssertEqual(thread.tried, [])
+
+        let (answeredBackend, answeredThread) = try await standIn(holding: [(request, "run-2", "Allow")])
+        answeredThread.setCorruptPart("turnItems")
+        let taken = try await press("Deny", on: answeredBackend)
+        XCTAssertEqual(taken, .another("Allow"))
+        XCTAssertEqual(answeredThread.tried, [])
     }
 }

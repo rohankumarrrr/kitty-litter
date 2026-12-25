@@ -676,9 +676,12 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
   ];
 
   const seenQuestionIds = new Set(liveServerQuestions.map((q) => q.id));
+  const fallbackQuestions = (snap.waiting?.questions || [])
+    .filter((q) => q && !seenQuestionIds.has(q.id) && stillPending(q))
+    .map((q) => (q.machine === 'server' ? { ...q, canAnswer: false } : q));
   const questions = [
     ...liveServerQuestions.filter((q) => !q.isHandled),
-    ...(snap.waiting?.questions || []).filter((q) => q && !seenQuestionIds.has(q.id) && stillPending(q)),
+    ...fallbackQuestions,
   ];
 
   const { reports, ideas } = standingCards({ snapshot: snap, handled, threads: askingThreads });

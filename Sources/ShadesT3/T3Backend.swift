@@ -43,14 +43,22 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         func setHubConnection(_ isOpen: Bool) {
             lock.withLock {
                 hubIsLive = isOpen
-                if !isOpen { fetchedAt = nil }
+                if !isOpen {
+                    fetchedAt = nil
+                    list.markCurrencyStale()
+                }
             }
         }
 
         func snapshot() -> T3ThreadList { lock.withLock { list } }
         func runtimeMode(of threadID: String) -> String? { lock.withLock { list.runtimeMode(of: threadID) } }
         func workspaceRoot(of threadID: String) -> String? { lock.withLock { list.workspaceRoot(of: threadID) } }
-        func currency(of read: T3Wire.Projection, for threadID: String) -> T3ThreadList.Currency { lock.withLock { list.currency(of: read, for: threadID) } }
+        func currency(of read: T3Wire.Projection, for threadID: String) -> T3ThreadList.Currency {
+            lock.withLock {
+                guard hubIsLive else { return .unloaded }
+                return list.currency(of: read, for: threadID)
+            }
+        }
         func effortOptionID(for provider: String) -> String? { lock.withLock { list.effortOptionID(for: provider) } }
     }
 
@@ -218,15 +226,17 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
 
     func listsARun(missingFrom read: T3Wire.Projection, of threadID: String) async -> Bool {
         var hubState = await hub.currency(of: read, for: threadID)
-        let catalogState = catalog.currency(of: read, for: threadID)
-        if hubState == .missingRun || catalogState == .missingRun { return true }
-        if hubState == .unloaded && catalogState == .unloaded {
+        if hubState == .unloaded {
             await hub.waitForList()
             hubState = await hub.currency(of: read, for: threadID)
-            if hubState == .missingRun { return true }
         }
-        if hubState == .upToDate || catalogState == .upToDate { return false }
-        return read.thread.latestRunId == nil
+        let catalogState = catalog.currency(of: read, for: threadID)
+        if hubState == .missingRun || catalogState == .missingRun { return true }
+        switch hubState {
+        case .upToDate: return false
+        case .missingThread, .missingRun: return true
+        case .unloaded: return catalogState != .upToDate
+        }
     }
 
     public func followUp(threadID: String, _ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> {

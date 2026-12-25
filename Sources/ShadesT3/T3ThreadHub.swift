@@ -18,7 +18,23 @@ actor T3ThreadHub {
     private var waitingToAsk: Set<String> = []
     private let quickestAsk: Double
     private let slowestAsk: Double
+    private final class ConnectionEpoch: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = 0
+
+        var current: Int { lock.withLock { value } }
+
+        func bump() -> Int {
+            lock.withLock {
+                value += 1
+                return value
+            }
+        }
+    }
+
     private var loadWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+    private let connectionEpoch = ConnectionEpoch()
+    private var freshEpoch = -1
 
     init(
         socket: T3Socket,
@@ -41,23 +57,33 @@ actor T3ThreadHub {
         isStarted = true
         let payload = T3Wire.encode(T3Wire.SubscribeShell())
         let onShellItems = onShellItems
+        let onConnectionChange = onConnectionChange
+        let connectionEpoch = connectionEpoch
         subscription = await socket.subscribe(
             T3Wire.Method.subscribeShell,
             retriesOnFailure: true,
             payload: { _ in payload },
-            onConnectionChange: onConnectionChange,
+            onConnectionChange: { [weak self] isOpen in
+                onConnectionChange?(isOpen)
+                if !isOpen {
+                    let epoch = connectionEpoch.bump()
+                    Task { await self?.markCurrencyStale(epoch: epoch) }
+                }
+            },
             onEnd: { _ in }
         ) { [weak self] frame in
+            let epoch = connectionEpoch.current
             let items = (try? T3Wire.frames(T3Wire.ChunkFrame<T3Wire.ShellItem>.self, in: frame))?
                 .flatMap(\.items) ?? []
             onShellItems?(items)
-            await self?.apply(items)
+            await self?.apply(items, epoch: epoch)
         }
     }
 
     func stop() async {
         if let subscription { await socket.unsubscribe(subscription) }
         subscription = nil
+        list.markCurrencyStale()
         for watcher in watchers.values { watcher.finish() }
         watchers = [:]
         resumeWaiters()
@@ -80,12 +106,17 @@ actor T3ThreadHub {
         list.workspaceRoot(of: threadID)
     }
 
+    private var isCurrencyFresh: Bool {
+        list.isLoaded && list.isCurrencyFresh && freshEpoch >= connectionEpoch.current
+    }
+
     func currency(of read: T3Wire.Projection, for threadID: String) -> T3ThreadList.Currency {
-        list.currency(of: read, for: threadID)
+        guard freshEpoch >= connectionEpoch.current else { return .unloaded }
+        return list.currency(of: read, for: threadID)
     }
 
     func waitForList(timeout: Duration = .seconds(1)) async {
-        guard isStarted, !list.isLoaded, !Task.isCancelled else { return }
+        guard isStarted, !isCurrencyFresh, !Task.isCancelled else { return }
         let id = UUID()
         let timer = Task { [weak self] in
             try? await Task.sleep(for: timeout)
@@ -93,7 +124,7 @@ actor T3ThreadHub {
         }
         await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
-                if list.isLoaded || Task.isCancelled {
+                if isCurrencyFresh || Task.isCancelled {
                     continuation.resume()
                 } else {
                     loadWaiters[id] = continuation
@@ -150,14 +181,24 @@ actor T3ThreadHub {
         for waiter in pending { waiter.resume() }
     }
 
-    private func apply(_ items: [T3Wire.ShellItem]) {
+    private func markCurrencyStale(epoch: Int) {
+        guard epoch > freshEpoch else { return }
+        list.markCurrencyStale()
+    }
+
+    private func apply(_ items: [T3Wire.ShellItem], epoch: Int) {
         guard !items.isEmpty else { return }
+        var gotSnapshot = false
         for item in items {
             list.apply(item)
             if case .snapshot = item {
+                gotSnapshot = true
                 published = nil
                 waitingToAsk = []
             }
+        }
+        if gotSnapshot {
+            freshEpoch = max(freshEpoch, epoch)
         }
         if list.isLoaded {
             resumeWaiters()

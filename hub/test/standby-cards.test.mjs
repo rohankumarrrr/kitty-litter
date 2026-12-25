@@ -1299,16 +1299,26 @@ describe('Cards you answer on your phone while the Mac sleeps', () => {
     assert.deepEqual(told(), []);
   });
 
-  it('offers only Ignore on a fallback server approval even when T3 has no listed threads yet', async () => {
+  it('offers only Ignore on a fallback server approval and read-only on a fallback server question when T3 has no listed threads yet', async () => {
     night.t3.threads.clear();
     const fallback = { id: 'ap-empty', threadID: 'th-1', threadTitle: 'Tidy up', kind: 'command', summary: 'Run: Terminal', createdAt: Date.now(), machine: 'server' };
+    const question = {
+      id: 'q-empty',
+      threadID: 'th-1',
+      threadTitle: 'Tidy up',
+      text: 'Which size?',
+      form: { parts: [{ key: 'size', text: 'Which size?', options: ['Small'], values: ['s'], takesOwnWords: true, picksSeveral: false }] },
+      machine: 'server',
+    };
     await night.startHub();
-    await night.sleep(await night.wake(), night.snapshot({ waiting: { approvals: [fallback] } }));
+    await night.sleep(await night.wake(), night.snapshot({ waiting: { approvals: [fallback], questions: [question] } }));
     assert.equal(night.hub.t3.threads.size, 0);
     phone = night.look('activity');
     const shown = await phone.until('fallback approval', () => phone.rows.find((row) => row.kind === 'approval' && row.id === 'ap-empty'));
     assert.deepEqual(shown.choices.map(({ value }) => value), ['ignore']);
     assert.equal(await night.act({ act: 'approval', id: 'ap-empty', shown: shown.shown, value: 'accept' }), 409);
+    const shownQ = await phone.until('fallback question', () => phone.rows.find((row) => row.kind === 'question' && row.id === 'q-empty'));
+    assert.deepEqual(shownQ.parts, []);
   });
 
   it('returns 503 and never settles when an answer read has userMessageId without message text', async () => {

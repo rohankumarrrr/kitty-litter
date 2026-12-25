@@ -8,6 +8,13 @@ extension T3Backend {
         for (number, intent) in Self.tries(after: refused, steers: behavior == .steer) {
             let unread = refusal == nil ? T3Error.notRunning : T3Error.connectionLost
             guard let read = await reader.readWhole(answer.threadID) else { throw unread }
+            if read.hasDroppedItems {
+                if case .answered(let text?) = ThreadRequests(T3Wire.turns(in: read)).standing(of: answer) {
+                    return text == answer.text ? .yours : .another(text)
+                }
+                guard answer.isCarriedOut else { return .cantTell }
+                throw unread
+            }
             if let taken = Self.standing(of: answer, in: read).taken(for: answer.text) { return taken }
             if await listsARun(missingFrom: read, of: answer.threadID) {
                 guard answer.isCarriedOut else { return .cantTell }

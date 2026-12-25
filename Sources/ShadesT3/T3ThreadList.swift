@@ -45,6 +45,7 @@ struct T3ThreadList {
 
     let scratchRoot: String?
     private(set) var isLoaded = false
+    private(set) var isCurrencyFresh = false
     private var threads: [String: T3Wire.ThreadShell] = [:]
     private var projectsByID: [String: T3Wire.ProjectShell] = [:]
     private var scratchProjectIDs: Set<String> = []
@@ -60,11 +61,15 @@ struct T3ThreadList {
         case upToDate
     }
 
+    mutating func markCurrencyStale() {
+        isCurrencyFresh = false
+    }
+
     func currency(of read: T3Wire.Projection, for threadID: String) -> Currency {
         let runs = Set(read.runs.compactMap { $0.value?.id })
         if let latest = read.thread.latestRunId, !runs.contains(latest) { return .missingRun }
-        guard isLoaded else { return .unloaded }
-        guard let listed = threads[threadID] else { return read.thread.latestRunId == nil ? .missingThread : .upToDate }
+        guard isLoaded, isCurrencyFresh else { return .unloaded }
+        guard let listed = threads[threadID] else { return .missingThread }
         let missing = [listed.latestRunId, listed.activeRunId].compactMap { $0 }.contains { !runs.contains($0) }
         return missing ? .missingRun : .upToDate
     }
@@ -76,6 +81,7 @@ struct T3ThreadList {
             projectsByID = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
             rebuildScratchProjectIDs()
             isLoaded = true
+            isCurrencyFresh = true
         case let .projectsOnly(projects):
             for project in projects {
                 projectsByID[project.id] = project
