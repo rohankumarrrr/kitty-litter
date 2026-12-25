@@ -35,6 +35,8 @@ public struct Lockdown: Codable, Sendable, Equatable {
         self.kitten = kitten
         self.thread = thread
     }
+
+    public static let holdingEverything = Lockdown(kitten: "unreadable")
 }
 
 public struct Server: Codable, Sendable, Equatable {
@@ -119,6 +121,7 @@ public struct Settings: Codable, Sendable, Equatable {
     public var syncCommand: [String]?
     public var privateFolders: PrivateFolders?
     private let defaultModelsWhenSaved = Settings.defaultModels
+    public private(set) var couldntRead: [String] = []
 
     public var summaryStandIn: ModelChoice {
         ModelChoice(provider: quickModel.provider, model: quickModel.model, effort: "low")
@@ -180,36 +183,48 @@ public struct Settings: Codable, Sendable, Equatable {
 
     public init(from decoder: Decoder) throws {
         let saved = try decoder.container(keyedBy: CodingKeys.self)
-        let defaults = Settings()
+        let usual = Settings()
+        let strictest = Settings.strictest
+        var failed: [String] = []
+        func read<Value: Decodable>(_ key: CodingKeys, _ setting: KeyPath<Settings, Value>) -> Value {
+            do {
+                return saved.contains(key) ? try saved.decode(Value.self, forKey: key) : usual[keyPath: setting]
+            } catch {
+                failed.append(key.stringValue)
+                return strictest[keyPath: setting]
+            }
+        }
         let oldDefaults = (try? saved.decodeIfPresent([String: ModelChoice].self, forKey: .defaultModelsWhenSaved)) ?? Self.defaultModelsBeforeTheyWereSaved
-        func model(_ key: CodingKeys, default current: ModelChoice) throws -> ModelChoice {
-            guard let model = try saved.decodeIfPresent(ModelChoice.self, forKey: key) else { return current }
+        func model(_ key: CodingKeys, _ setting: KeyPath<Settings, ModelChoice>) -> ModelChoice {
+            let model = read(key, setting)
+            let current = usual[keyPath: setting]
             guard let old = oldDefaults[key.stringValue], model.provider == old.provider, model.model == old.model else { return model }
             return ModelChoice(provider: current.provider, model: current.model, effort: model.effort == old.effort ? current.effort : model.effort)
         }
-        quickModel = try model(.quickModel, default: defaults.quickModel)
-        frontierModel = try model(.frontierModel, default: defaults.frontierModel)
-        fallbackModel = try model(.fallbackModel, default: defaults.fallbackModel)
-        summaryModel = try model(.summaryModel, default: defaults.summaryModel)
-        quickMode = try saved.decodeIfPresent(RuntimeMode.self, forKey: .quickMode) ?? defaults.quickMode
-        frontierMode = try saved.decodeIfPresent(RuntimeMode.self, forKey: .frontierMode) ?? defaults.frontierMode
-        privateApps = try saved.decodeIfPresent([String].self, forKey: .privateApps) ?? defaults.privateApps
-        vocabulary = try saved.decodeIfPresent([String].self, forKey: .vocabulary) ?? defaults.vocabulary
-        talkKey = try saved.decodeIfPresent(HoldKey.self, forKey: .talkKey) ?? defaults.talkKey
-        dictateKey = try saved.decodeIfPresent(HoldKey.self, forKey: .dictateKey) ?? defaults.dictateKey
-        phone = try saved.decodeIfPresent(Bool.self, forKey: .phone) ?? defaults.phone
-        notifyFinished = try saved.decodeIfPresent(FinishedNotifications.self, forKey: .notifyFinished) ?? defaults.notifyFinished
-        doNotDisturb = try saved.decodeIfPresent(Bool.self, forKey: .doNotDisturb) ?? defaults.doNotDisturb
-        channelNotifications = try saved.decodeIfPresent([String: ChannelNotifications].self, forKey: .channelNotifications) ?? defaults.channelNotifications
-        textSize = try saved.decodeIfPresent(TextSize.self, forKey: .textSize) ?? defaults.textSize
-        openInMessages = try saved.decodeIfPresent(Bool.self, forKey: .openInMessages) ?? defaults.openInMessages
-        messagesFont = try saved.decodeIfPresent(String.self, forKey: .messagesFont)
-        followUpBehavior = try saved.decodeIfPresent(FollowUpBehavior.self, forKey: .followUpBehavior) ?? defaults.followUpBehavior
-        lockdown = try saved.decodeIfPresent(Lockdown.self, forKey: .lockdown)
-        server = (try? saved.decodeIfPresent(Server.self, forKey: .server)) ?? nil
-        phoneHub = (try? saved.decodeIfPresent(PhoneHubSettings.self, forKey: .phoneHub)) ?? nil
-        syncCommand = (try? saved.decodeIfPresent([String].self, forKey: .syncCommand)) ?? nil
-        privateFolders = try saved.decodeIfPresent(PrivateFolders.self, forKey: .privateFolders)
+        quickModel = model(.quickModel, \.quickModel)
+        frontierModel = model(.frontierModel, \.frontierModel)
+        fallbackModel = model(.fallbackModel, \.fallbackModel)
+        summaryModel = model(.summaryModel, \.summaryModel)
+        quickMode = read(.quickMode, \.quickMode)
+        frontierMode = read(.frontierMode, \.frontierMode)
+        privateApps = read(.privateApps, \.privateApps)
+        vocabulary = read(.vocabulary, \.vocabulary)
+        talkKey = read(.talkKey, \.talkKey)
+        dictateKey = read(.dictateKey, \.dictateKey)
+        phone = read(.phone, \.phone)
+        notifyFinished = read(.notifyFinished, \.notifyFinished)
+        doNotDisturb = read(.doNotDisturb, \.doNotDisturb)
+        channelNotifications = read(.channelNotifications, \.channelNotifications)
+        textSize = read(.textSize, \.textSize)
+        openInMessages = read(.openInMessages, \.openInMessages)
+        messagesFont = read(.messagesFont, \.messagesFont)
+        followUpBehavior = read(.followUpBehavior, \.followUpBehavior)
+        lockdown = read(.lockdown, \.lockdown)
+        server = read(.server, \.server)
+        phoneHub = read(.phoneHub, \.phoneHub)
+        syncCommand = read(.syncCommand, \.syncCommand)
+        privateFolders = read(.privateFolders, \.privateFolders)
+        couldntRead = failed
     }
 
     public func notifications(for channel: String) -> ChannelNotifications {
@@ -242,19 +257,58 @@ public struct Settings: Codable, Sendable, Equatable {
         "com.apple.Passwords",
     ]
 
+    public static let everyApp = "*"
+
+    public static func isPrivate(_ bundleID: String?, in apps: [String]) -> Bool {
+        apps.contains(everyApp) || apps.contains { $0.caseInsensitiveCompare(bundleID ?? "") == .orderedSame }
+    }
+
+    public static let wholeFile = "settings.json"
+
+    private static var strictest: Settings {
+        var settings = Settings(
+            quickMode: .approvalRequired,
+            frontierMode: .approvalRequired,
+            privateApps: defaultPrivateApps + [everyApp],
+            lockdown: .holdingEverything,
+            privateFolders: .unreadable
+        )
+        settings.couldntRead = [wholeFile]
+        return settings
+    }
+
+    public static let onlyFlagsSet = [
+        "server": "--server",
+        "phoneHub": "--phone-hub",
+        "syncCommand": "--sync-command",
+    ]
+
+    private func read(_ key: CodingKeys) -> Bool {
+        !couldntRead.contains(Self.wholeFile) && !couldntRead.contains(key.stringValue)
+    }
+
+    public mutating func areSaved() {
+        couldntRead = []
+    }
+
     public static var directory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("shades", isDirectory: true)
     }
 
-    public static var fileURL: URL { directory.appendingPathComponent("settings.json") }
+    public static var fileURL: URL { directory.appendingPathComponent(wholeFile) }
+
+    private static func unreadCopy(_ number: Int, beside file: URL) -> URL {
+        file.deletingLastPathComponent().appendingPathComponent(number == 1 ? "settings.broken.json" : "settings.broken.\(number).json")
+    }
+
+    public static func unreadCopies(beside file: URL = fileURL) -> [URL] {
+        (1...).lazy.map { unreadCopy($0, beside: file) }.prefix { FileManager.default.fileExists(atPath: $0.path) }.map { $0 }
+    }
 
     public static func load(from file: URL = fileURL) -> Settings {
-        let data = try? Data(contentsOf: file)
-        if let data, let settings = try? JSONDecoder().decode(Settings.self, from: data) { return settings }
-        var settings = Settings()
-        if FileManager.default.fileExists(atPath: file.path) { settings.privateFolders = .unreadable(keepingWhatsIn: data) }
-        return settings
+        guard FileManager.default.fileExists(atPath: file.path) else { return Settings() }
+        return (try? JSONDecoder().decode(Settings.self, from: Data(contentsOf: file))) ?? strictest
     }
 
     public static func moveKittensToFullAccessOnce(in folder: URL = directory) {
@@ -274,7 +328,7 @@ public struct Settings: Codable, Sendable, Equatable {
     public static func saveModelsMovedToNewDefaults(in file: URL = fileURL) {
         struct Saved: Decodable { var defaultModelsWhenSaved: [String: ModelChoice]? }
         guard let data = try? Data(contentsOf: file),
-              let settings = try? JSONDecoder().decode(Settings.self, from: data),
+              let settings = try? JSONDecoder().decode(Settings.self, from: data), settings.couldntRead.isEmpty,
               (try? JSONDecoder().decode(Saved.self, from: data))?.defaultModelsWhenSaved != defaultModels
         else { return }
         try? settings.save(to: file)
@@ -282,18 +336,34 @@ public struct Settings: Codable, Sendable, Equatable {
 
     public func save(to file: URL = fileURL) throws {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try encoded().write(to: file, options: .atomic)
+        let data = try encoded()
+        if FileManager.default.fileExists(atPath: file.path), !couldntRead.isEmpty || !Self.load(from: file).couldntRead.isEmpty {
+            try Self.keepUnreadCopy(of: file)
+        }
+        try data.write(to: file, options: .atomic)
+        if !FileManager.default.isReadableFile(atPath: file.path) {
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        }
+    }
+
+    // Outside the repo: a hard link needs no permission to read the file and no room on the disk, and an atomic write leaves the linked file as it was.
+    private static func keepUnreadCopy(of file: URL) throws {
+        let copy = unreadCopy(unreadCopies(beside: file).count + 1, beside: file)
+        do {
+            try FileManager.default.linkItem(at: file, to: copy)
+        } catch {
+            try FileManager.default.copyItem(at: file, to: copy)
+        }
     }
 
     public func saveKeepingWhatOnlyTheFlagsSet(to file: URL = fileURL) throws {
         var next = self
-        if let saved = try? Data(contentsOf: file), let onDisk = try? JSONDecoder().decode(Settings.self, from: saved) {
-            next.server = onDisk.server
-            next.phoneHub = onDisk.phoneHub
-            next.syncCommand = onDisk.syncCommand
+        if FileManager.default.fileExists(atPath: file.path) {
+            let onDisk = Self.load(from: file)
+            if onDisk.read(.server) { next.server = onDisk.server } else { next.server?.sendsScreen = false }
+            if onDisk.read(.phoneHub) { next.phoneHub = onDisk.phoneHub }
+            if onDisk.read(.syncCommand) { next.syncCommand = onDisk.syncCommand }
             next.privateFolders = onDisk.privateFolders
-        } else if FileManager.default.fileExists(atPath: file.path) {
-            next.privateFolders = Self.load(from: file).privateFolders
         }
         try next.save(to: file)
     }

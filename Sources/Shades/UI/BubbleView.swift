@@ -520,6 +520,7 @@ extension BubbleContent {
             CatWords.lostTheCorrection,
             CatWords.earlierMessageFailed,
             CatWords.lockdownKittenGone,
+            CatWords.lockdownUnreadable,
             CatWords.answersTakeNoFiles,
             CatWords.didntStart,
         ]

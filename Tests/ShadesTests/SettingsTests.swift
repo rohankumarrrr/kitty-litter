@@ -167,15 +167,19 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(Settings.load(from: file).privateFolders, PrivateFolders([folder.path]))
     }
 
-    func testSettingsThatCantBeReadHoldTheirPrivateListBackAndKeepWhatItSaid() throws {
+    func testSettingsThatCantBeReadHoldEveryThreadsWordsBackUntilYouGiveAList() throws {
         let file = try settingsFolder().appendingPathComponent("settings.json")
         XCTAssertNil(Settings.load(from: file).privateFolders, "none saved yet")
-        for (saved, list) in [("{", "unreadable" as NSObject), (#"{"phone": 7, "privateFolders": ["/code/a"]}"#, ["/code/a"] as NSArray), (#"{"phone": 7}"#, NSNull())] {
+        for saved in ["{", "[]", "7", ""] {
             try Data(saved.utf8).write(to: file)
-            XCTAssertNotNil(Settings.load(from: file).privateFolders, saved)
-            XCTAssertNil(Settings.load(from: file).privateFolders?.folders, saved)
+            XCTAssertEqual(Settings.load(from: file).privateFolders, .unreadable, saved)
             try Settings().saveKeepingWhatOnlyTheFlagsSet(to: file)
-            XCTAssertEqual(try savedList(in: file), list, saved)
+            XCTAssertNotNil(Settings.load(from: file).privateFolders, "\(saved): saving over it never turns it into no list")
+            XCTAssertNil(Settings.load(from: file).privateFolders?.folders, saved)
+        }
+        for (saved, folders) in [(#"{"phone": 7, "privateFolders": ["/code/a"]}"#, ["/code/a"]), (#"{"phone": 7}"#, nil)] {
+            try Data(saved.utf8).write(to: file)
+            XCTAssertEqual(Settings.load(from: file).privateFolders?.folders, folders, "\(saved): another setting never spoils the list")
         }
     }
 

@@ -125,6 +125,16 @@ final class PrivacyTests: XCTestCase {
         XCTAssertEqual(sources.called, [])
     }
 
+    func testAStarOnTheListHidesEveryAppEvenOneWithNoBundleID() async throws {
+        for id in ["com.example.editor", nil] {
+            let sources = FakeSources()
+            sources.listed = [Settings.everyApp]
+            sources.front = FrontApp(pid: 9, bundleID: id, name: "Editor")
+            assertHidesEverything(try await provider(sources).snapshot(CaptureOptions()))
+            XCTAssertEqual(sources.called, [])
+        }
+    }
+
     func testAnIncognitoWindowIsTreatedAsPrivate() async throws {
         let sources = FakeSources()
         sources.front = helium

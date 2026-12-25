@@ -70,7 +70,7 @@ extension AppController {
             await previous?.value
             guard let kitten = lockedDownKitten else {
                 sent?(nil, false)
-                return say(CatWords.lockdownKittenGone)
+                return say(settings.lockdown == .holdingEverything ? CatWords.lockdownUnreadable : CatWords.lockdownKittenGone)
             }
             await waitForThreadList()
             if let id = settings.lockdown?.thread, let thread = pinnedThread(id, of: kitten) {

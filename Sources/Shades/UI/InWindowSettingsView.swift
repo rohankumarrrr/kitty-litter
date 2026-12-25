@@ -737,13 +737,13 @@ final class SettingsPageView: QuietView {
             ], isFirst: false)
 
         case .privacy:
-            let lockedKitten = settings.lockdown.flatMap { lock in kittens.first { $0.id == lock.kitten } }
             var lockdownRows: [SettingsFlatRow] = []
-            if let lockedKitten {
+            if let lockdown = settings.lockdown {
+                let note = kittens.first { $0.id == lockdown.kitten }.map { "Active for \($0.name). Only that kitten's work runs in focus." }
                 let offButton = actionButton("Turn Off Lockdown", style: .outlined, id: "Turn Off Lockdown") { [weak self] in
                     self?.onLockdownOff?()
                 }
-                lockdownRows.append(SettingsFlatRow(title: "Lockdown", note: "Active for \(lockedKitten.name). Only that kitten's work runs in focus.", control: offButton))
+                lockdownRows.append(SettingsFlatRow(title: "Lockdown", note: note ?? "\(CatWords.lockdownHoldsEverything), since I don't know its kitten.", control: offButton))
             } else if !kittens.isEmpty {
                 let pickButton = menuButton("Off", id: "Lockdown") { [weak self] anchor in
                     guard let self else { return }
@@ -762,7 +762,7 @@ final class SettingsPageView: QuietView {
                 $0.privateApps = Self.list($1)
             }
             addGroup(title: "Screen privacy", rows: [
-                SettingsFlatRow(title: "Private apps", note: "Nothing is captured while one of these apps is in front.", control: appsField, stacked: true),
+                SettingsFlatRow(title: "Private apps", note: "Nothing is captured while one of these apps is in front. A \(Settings.everyApp) keeps every app private.", control: appsField, stacked: true),
             ], isFirst: false)
 
         case .phone:

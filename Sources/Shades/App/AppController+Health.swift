@@ -186,6 +186,7 @@ extension AppController {
         facts.inboxSaves = !inboxSaveFailed
         (facts.waitingLeft, facts.waitingLeftWithoutYou) = inbox.record.leftSince(now().addingTimeInterval(-7 * 24 * 3600))
         facts.missedAsks = missedAsks
+        facts.settingsNotRead = settings.couldntRead
         facts.shortcutsTaken = takenShortcuts
         facts.quickestUpdate = quickestUpdate
         facts.phoneNeedsPairingAgain = phone?.door.needsPairingAgain ?? false
@@ -205,7 +206,7 @@ extension AppController {
             facts.privateFolderGone = await Task.detached(priority: .utility) { !privateFolders.areAllThere }.value
         }
         facts.activityLayoutAnomalies = ActivityDiagnostics.summary
-        facts.lockdownKittenGone = settings.lockdown != nil && lockedDownKitten == nil
+        facts.lockdownKittenGone = settings.lockdown != nil && settings.lockdown != .holdingEverything && lockedDownKitten == nil
         facts.t3GivesRunIDs = !latestThreads.contains { $0.status == .completed && $0.lastRunID == nil }
         switch t3.frontDoorError {
         case let problem as FrontDoorProblem:

@@ -640,7 +640,7 @@ describe('What your phone shows and sends while the Mac sleeps', { timeout: 20_0
     });
 
     it("goes nowhere when that kitten can't take it now", async () => {
-      for (const [lockdown, says] of [[{ kitten: '/mac/spout' }, /Spout runs on your Mac/], [{ kitten: '/mac/gone' }, /isn't set up any more/]]) {
+      for (const [lockdown, says] of [[{ kitten: '/mac/spout' }, /Spout runs on your Mac/], [{ kitten: '/mac/gone' }, /can't tell which kitten Lockdown is for/]]) {
         const { route, started, sent } = await send('Add up the bills', lockdown);
         assert.deepEqual([started, sent], [[], []]);
         assert.match(route.answer, says);

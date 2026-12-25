@@ -602,6 +602,7 @@ final class AppController {
         let notifyChanged = updated.notifyFinished != settings.notifyFinished || updated.channelNotifications != settings.channelNotifications
         let serverChanged = updated.server != settings.server
         settings = updated
+        settings.areSaved()
         if serverChanged { cachedServerPlaces.removeAll() }
         saveSettings(updated)
         updateVocabulary(watch.threads)

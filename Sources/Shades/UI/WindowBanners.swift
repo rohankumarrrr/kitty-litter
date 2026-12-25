@@ -69,10 +69,9 @@ final class WindowBanners: QuietView {
                 ))
             }
             if let lockdown = book.waiting.lockdown {
-                let name = book.name(of: ChannelID.kitten(lockdown.kitten))
                 next.append(Entry(
                     id: "lockdown",
-                    message: "Lockdown: \(name)",
+                    message: book.kitten(lockdown.kitten).map { CatWords.lockdownOn($0.name) } ?? CatWords.lockdownHoldsEverything,
                     symbol: "lock.fill",
                     tone: .warning,
                     actionTitle: "Turn off"
