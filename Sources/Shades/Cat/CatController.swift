@@ -75,7 +75,7 @@ final class CatController {
         NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.screensChanged() }
+            MainActor.assumeIsolated { self?.screensChanged(to: Self.screens()) }
         }
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
@@ -292,12 +292,14 @@ final class CatController {
         finishArrival()
     }
 
-    private func screensChanged() {
-        home = ScreenBounds.clamp(home, size: Self.size, to: Self.screens())
-        if brain.state != .run {
-            brain.move(to: ScreenBounds.clamp(brain.position, size: Self.size, to: Self.screens()))
-            poke()
+    func screensChanged(to frames: [CGRect]) {
+        home = ScreenBounds.clamp(home, size: Self.size, to: frames)
+        if brain.state == .run {
+            brain.go(to: ScreenBounds.clamp(brain.target, size: Self.size, to: frames))
+        } else {
+            brain.move(to: ScreenBounds.clamp(brain.position, size: Self.size, to: frames))
         }
+        poke()
     }
 
     private func motionChanged() {
