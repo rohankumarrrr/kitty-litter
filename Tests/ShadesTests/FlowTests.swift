@@ -4850,6 +4850,17 @@ final class FlowTests: XCTestCase {
         XCTAssertEqual(stage.bubble, .approval(request(), position: 1, total: 1))
     }
 
+    func testClosingAFixLeavesTheCatBringingYouAnApproval() async {
+        stage.arriveImmediately = false
+        controller.threadsChanged([thread(.waitingForApproval, approvals: [request()])])
+        await controller.beginFix()
+        XCTAssertEqual(stage.ranTo, context.region, "a Fix still has the cat look where you pointed")
+        stage.hideInput()
+        XCTAssertEqual(stage.wentHome, 0, "it's still bringing you the approval")
+        stage.pendingArrival?()
+        XCTAssertEqual(stage.bubble, .approval(request(), position: 1, total: 1))
+    }
+
     func testAnswersGoBackAndTheCatGoesHome() async {
         controller.threadsChanged([thread(.waitingForApproval, approvals: [request()])])
         controller.bubbleAction(.approval(request(), .accept))

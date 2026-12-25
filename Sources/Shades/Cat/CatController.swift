@@ -13,7 +13,7 @@ final class CatController {
     private(set) var brain: CatBrain
     private(set) var home: CGPoint
     private var timer: Timer?
-    private var arrival: (() -> Void)?
+    private var arrivals: [() -> Void] = []
     private var shown: CatPose?
     private var shownTheme: CatTheme?
     private var mouseMonitors: [Any] = []
@@ -104,7 +104,7 @@ final class CatController {
 
     func run(to origin: CGPoint, arrived: (() -> Void)? = nil) {
         let target = ScreenBounds.clamp(origin, size: Self.size, to: Self.screens())
-        arrival = arrived
+        if let arrived { arrivals.append(arrived) }
         if target == brain.position {
             brain.move(to: target)
             finishArrival()
@@ -188,9 +188,9 @@ final class CatController {
     }
 
     private func finishArrival() {
-        let done = arrival
-        arrival = nil
-        done?()
+        let done = arrivals
+        arrivals = []
+        done.forEach { $0() }
     }
 
     private func apply() {
