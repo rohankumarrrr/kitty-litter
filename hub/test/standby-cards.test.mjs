@@ -522,15 +522,22 @@ describe('Cards you answer on your phone while the Mac sleeps', () => {
   });
 
   it('keeps news that came after you pressed Clear, and hides what was there', async () => {
-    const pressed = Date.now();
-    const row = (id, at, changes = {}) => ({ id, kind: 'note', text: `News ${id}`, threadID: 'th-1', threadTitle: 'Tidy up', at, machine: 'server', ...changes });
+    const at = Date.now();
+    const row = (id, news = 1) => ({ id, kind: 'note', text: `News ${news} of ${id}`, shown: `${id}:${news}`, threadID: 'th-1', threadTitle: 'Tidy up', at, newsAt: at, machine: 'server' });
     asks(ASK);
-    await sleepWith(night.snapshot({ waiting: { reports: [row('old', pressed - 5000), row('told-since', pressed - 5000, { newsAt: pressed + 600_000 }), row('since', pressed + 600_000)] } }));
-    const news = () => ['old', 'told-since', 'since'].filter((id) => phone.shows(`News ${id}`));
-    await phone.until('the news', () => news().length === 3);
+    await sleepWith(night.snapshot({ waiting: { reports: [row('old'), row('told-since')] } }));
+    const news = () => ['News 1 of old', 'News 1 of told-since', 'News 2 of told-since', 'News 1 of since'].filter(phone.shows);
+    await phone.until('the news', () => news().length === 2);
     assert.equal(await night.act({ act: 'clear', kind: 'note' }), 200);
-    await phone.until('the old one gone', () => !news().includes('old'));
-    assert.deepEqual(news(), ['told-since', 'since']);
+    await phone.until('the old ones gone', () => news().length === 0);
+    const { rows } = night.hub.state.pendingReconcileActions().find(({ kind }) => kind === 'clearInbox');
+    assert.deepEqual(rows, [{ id: 'old', shown: 'old:1' }, { id: 'told-since', shown: 'told-since:1' }], 'what your Mac clears once it hears');
+
+    phone.close();
+    await night.sleep(await night.wake(), night.snapshot({ waiting: { reports: [row('old'), row('told-since', 2), row('since')] } }));
+    phone = night.look('activity');
+    await phone.until('the newer news', () => news().length > 0);
+    assert.deepEqual(news(), ['News 2 of told-since', 'News 1 of since']);
   });
 
   describe('with a Mac too old to say which requests it has dealt with', () => {
@@ -604,6 +611,61 @@ describe('Cards you answer on your phone while the Mac sleeps', () => {
     assert.equal(await night.act({ act: 'ask', id: 'change-9', value: 'accept' }), 409);
     assert.deepEqual(told(), []);
     await phone.until('only Ignore', () => shown()[0]?.choices.every((choice) => choice.value === 'ignore'));
+  });
+
+  describe('while your Mac knows of a run the hub has not read', () => {
+    const heardOf = (lastRunID) => ({ listed: { 'th-1': { machine: 'server', title: 'Alpha: Tidy up', isWorking: false, lastRunID } } });
+    const readsNothingMore = () => {
+      const { t3 } = night.hub;
+      const reads = [t3.readThreadProjection, t3.readWholeThread];
+      [t3.readThreadProjection, t3.readWholeThread] = reads.map(() => async () => { throw new Error('T3 took too long'); });
+      return () => { [t3.readThreadProjection, t3.readWholeThread] = reads; };
+    };
+    const sleepAgain = async (last) => {
+      phone.close();
+      await night.sleep(await night.wake(), night.snapshot(last));
+      phone = night.look('activity');
+      await phone.until('Activity', () => phone.rows.length > 0);
+    };
+
+    it('leaves out what came before that run, since your Mac has seen it', async () => {
+      asks(ASK);
+      await sleepWith();
+      await night.hub.t3.getWholeThread('th-1');
+      const readsAgain = readsNothingMore();
+      asks(ASK);
+      await sleepAgain({ ...heardOf('run-2'), waiting: { settled: [requestOf('run-2', 'ask', ASK.ask)] } });
+      assert.deepEqual(cards(), [], 'a request you have answered came back');
+      readsAgain();
+      await lookAgain();
+      assert.deepEqual(cards(), []);
+    });
+
+    it("shows your Mac's card as your Mac did, and takes your answer to it", async () => {
+      asks(ASK);
+      await sleepWith();
+      await night.hub.t3.getWholeThread('th-1');
+      const readsAgain = readsNothingMore();
+      asks(ASK);
+      const request = requestOf('run-2', 'ask', ASK.ask);
+      await sleepAgain({ ...heardOf('run-2'), waiting: { reports: [{ ...fromTheMac({ ask: ASK }), request, shown: 'as the Mac drew it' }] } });
+      assert.deepEqual(cards().map(({ id, shown }) => ({ id, shown })), [{ id: 'change-1', shown: 'as the Mac drew it' }]);
+      readsAgain();
+      assert.equal(await night.act({ act: 'ask', id: 'change-1', value: 'accept' }), 200);
+      assert.deepEqual(told().map(({ messageId }) => messageId), [request]);
+    });
+
+    it('still shows what came after a run too long ago to be in what the hub read', async () => {
+      asks({ ask: 'Something else' });
+      thread.start('run-2', 'And tidy the rest');
+      thread.work(100);
+      thread.end();
+      asks(ASK);
+      await sleepWith(night.snapshot(heardOf('run-1')));
+      const { t3 } = night.hub;
+      assert.equal(t3.projections.get('th-1').runs.some(({ id }) => id === 'run-1'), false);
+      assert.deepEqual(cards().map(({ id }) => id.split(':').slice(0, 3).join(':')), ['server:th-1:run-3']);
+    });
   });
 
   it('leaves a card you answered on your Mac alone', async () => {
@@ -766,8 +828,8 @@ describe('What the phone hub keeps about your answers', () => {
     for (const saved of [
       { actions: [null, 5, 'x', {}, ['a'], good], refused: 'abc' },
       { actions: [good], refused: { [ASKED]: 'two' }, takenSince: 5 },
-      { actions: [good], refused: [], takenSince: { snapshot: null, actions: { a: 1 } } },
-      { actions: [good, { id: 3, kind: 'ignoreAsk' }], takenSince: { snapshot: null, actions: [null] } },
+      { actions: [good, { ...good, id: 'cleared', rows: [null, 5] }], refused: [], takenSince: { a: 1 } },
+      { actions: [good, { id: 3, kind: 'ignoreAsk' }], takenSince: [null, { ...good, id: 'cleared', rows: 'x' }] },
     ]) {
       const dir = makeTempDir();
       fs.writeFileSync(path.join(dir, 'reconcile.json'), JSON.stringify(saved));
@@ -784,6 +846,18 @@ describe('What the phone hub keeps about your answers', () => {
       assert.deepEqual(stateIn(dir).pendingReconcileActions(), []);
       assert.equal(stateIn(dir).handled().requests.size, 0);
     }
+  });
+
+  it('goes by what your Mac says next once it has heard a press, however little time has passed', () => {
+    const dir = makeTempDir();
+    const state = new HubState({ stateDir: dir, bridgeToken: 'b', now: () => 1 });
+    state.syncSnapshot({ syncedAt: 1 });
+    state.recordReconcileAction({ kind: 'doneReport', id: 'decision-1', shown: 'as it was', pressed: 'as it was' });
+    state.ackReconcileActions(state.pendingReconcileActions().map(({ key }) => key));
+    const isHidden = (from) => from.handled().hides({ id: 'decision-1', kind: 'decision', shown: 'as it was', at: 1 });
+    assert.deepEqual([state, stateIn(dir)].map(isHidden), [true, true]);
+    state.syncSnapshot({ syncedAt: 1 });
+    assert.deepEqual([state, stateIn(dir)].map(isHidden), [false, false]);
   });
 
   it('keeps a press on a row your Mac has not heard, when it has heard an earlier one on it', () => {

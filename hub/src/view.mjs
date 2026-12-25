@@ -515,6 +515,9 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
     const projection = t3.projections.get(shell.id);
     const wholeRead = wholeReads.get(shell.id);
     const lastRead = wholeRead || projection;
+    const asking = lastRead ? requestsOf(shell.id, lastRead) : null;
+    const isWhole = Boolean(wholeRead) || Boolean(projection) && t3.startOfRead(projection).isWhole;
+    const lacks = (run) => Boolean(run) && !asking.knows(run);
     askingThreads.set(shell.id, {
       id: shell.id,
       title: shell.title,
@@ -522,8 +525,9 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
       isWorking,
       lastRunID: listedEntry.lastRunID,
       updatedAt,
-      asking: lastRead ? requestsOf(shell.id, lastRead) : null,
-      isWhole: Boolean(wholeRead) || Boolean(projection) && t3.startOfRead(projection).isWhole,
+      asking,
+      isWhole,
+      isBehind: !wholeRead && Boolean(asking) && (lacks(listedEntry.lastRunID) || isWhole && lacks(snap.listed?.[shell.id]?.lastRunID)),
     });
     if (projection) {
       const parsed = transcriptOf(projection);

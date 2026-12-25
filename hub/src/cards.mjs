@@ -78,8 +78,9 @@ function asItStands(entry, thread) {
   const mark = known?.mark ?? markOfCard(entry.threadID, entry);
   const asIs = { ...entry, request: entry.request || answerIdOf(`card-${entry.id}`, mark) };
   if (!thread) return { ...asIs, canAnswer: false };
-  const { asking, isWhole } = thread;
+  const { asking } = thread;
   if (!asking) return { ...asIs, canAnswer: true };
+  const isWhole = thread.isWhole && !thread.isBehind;
   const newest = asking.newest(mark);
   const isAskedAgain = newest && (asking.knows(known?.run) ? asking.turns.get(newest.run) > asking.turns.get(known.run) : isWhole);
   const run = isAskedAgain ? newest.run : known?.run;
@@ -91,9 +92,11 @@ function asItStands(entry, thread) {
   return run === known?.run ? { ...asIs, canAnswer: true } : { ...entry, request: card.request, macShown: entry.shown, shown: undefined, canAnswer: true };
 }
 
-function hasBeenToTheMac(run, { turns }, listed) {
-  const heard = turns.get(listed?.lastRunID) ?? 0;
-  return turns.get(run) < heard || turns.get(run) === heard && !listed.isWorking;
+function hasBeenToTheMac(run, { asking, isWhole, isBehind }, listed) {
+  if (!listed?.lastRunID) return false;
+  if (!asking.knows(listed.lastRunID)) return isWhole || isBehind;
+  const heard = asking.turns.get(listed.lastRunID);
+  return asking.turns.get(run) < heard || asking.turns.get(run) === heard && !listed.isWorking;
 }
 
 export function standingCards({ snapshot, handled, threads }) {
@@ -117,7 +120,7 @@ export function standingCards({ snapshot, handled, threads }) {
   for (const thread of threads.values()) {
     if (thread.isWorking || !thread.asking) continue;
     for (const asked of thread.asking.inLastReport()) {
-      if (hasBeenToTheMac(asked.run, thread.asking, snapshot.listed?.[thread.id])) continue;
+      if (hasBeenToTheMac(asked.run, thread, snapshot.listed?.[thread.id])) continue;
       const card = { ...cardOf(thread, asked), canAnswer: true };
       if (shown.has(card.request) || handled.requests.has(card.request)) continue;
       if (!thread.asking.answerTo(asked.run, asked.mark)) live.push(card);

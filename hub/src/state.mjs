@@ -257,10 +257,12 @@ function sanitizeReconcile(raw) {
   const tries = isPlainObject(refused) ? Object.entries(refused).filter(([, number]) => Number.isInteger(number)) : [];
   return {
     actions: actionsIn(raw.actions),
-    ...(isPlainObject(takenSince) ? { takenSince: { snapshot: takenSince.snapshot, actions: actionsIn(takenSince.actions) } } : {}),
+    takenSince: actionsIn(takenSince),
     ...(tries.length ? { refused: Object.fromEntries(tries) } : {}),
   };
 }
+
+const nameOf = ({ id, shown }) => JSON.stringify([id, shown]);
 
 function madeAt(row) {
   return typeof row.newsAt === 'number' ? row.newsAt : row.at;
@@ -429,6 +431,9 @@ export class HubState {
     const merged = sanitizeSnapshot(payload, this.now());
     this.snapshot = merged;
     writePrivateFileAtomic(this.snapshotPath, JSON.stringify(merged), 0o600);
+    if (this.reconcile.takenSince.length === 0) return;
+    this.reconcile = { ...this.reconcile, takenSince: [] };
+    writePrivateFileAtomic(this.reconcilePath, JSON.stringify(this.reconcile), 0o600);
   }
 
   recordReconcileAction(action) {
@@ -453,11 +458,11 @@ export class HubState {
     const isAcked = (action) => acked.has(action.key) || acked.has(action.id);
     const takenByMac = this.reconcile.actions
       .filter(isAcked)
-      .map(({ id, at, kind, inboxKind, request, value, pressed, shown }) => ({ id, at, kind, inboxKind, request, value, pressed, shown }));
+      .map(({ id, at, kind, rows, request, value, pressed, shown }) => ({ id, at, kind, rows, request, value, pressed, shown }));
     this.reconcile = {
       ...this.reconcile,
       actions: this.reconcile.actions.filter((action) => !isAcked(action)),
-      takenSince: { snapshot: this.snapshot.syncedAt, actions: [...this.#takenSinceSnapshot(), ...takenByMac] },
+      takenSince: [...this.reconcile.takenSince, ...takenByMac],
     };
     writePrivateFileAtomic(this.reconcilePath, JSON.stringify(this.reconcile), 0o600);
   }
@@ -477,21 +482,16 @@ export class HubState {
     return [...this.reconcile.actions];
   }
 
-  #takenSinceSnapshot() {
-    const taken = this.reconcile.takenSince;
-    return taken && taken.snapshot === this.snapshot.syncedAt ? taken.actions : [];
-  }
-
   handled() {
-    const actions = [...this.#takenSinceSnapshot(), ...this.reconcile.actions];
+    const actions = [...this.reconcile.takenSince, ...this.reconcile.actions];
     const onRow = Map.groupBy(actions, (action) => action.id);
-    const cleared = new Map(actions.filter((action) => action.kind === 'clearInbox').map((action) => [action.inboxKind, action.at]));
+    const cleared = new Set(actions.flatMap((action) => arrayOfObjects(action.rows).map(nameOf)));
     const isAbout = (action, row) => (action.shown && row.shown ? action.shown === row.shown : !(madeAt(row) > action.at));
     return {
       presses: new Map(actions.map((action) => [action.pressed, action.value])),
       ids: new Set(onRow.keys()),
       requests: new Set([...(this.snapshot.waiting?.settled || []), ...actions.map((action) => action.request).filter(Boolean)]),
-      hides: (row) => Boolean(onRow.get(row.id)?.some((action) => isAbout(action, row))) || row.kind !== 'decision' && madeAt(row) <= cleared.get(row.kind),
+      hides: (row) => Boolean(onRow.get(row.id)?.some((action) => isAbout(action, row))) || cleared.has(nameOf(row)),
     };
   }
 

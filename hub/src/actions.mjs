@@ -123,7 +123,7 @@ export class StandbyActions {
       case 'done':
         return this.#handleDone(ask, model);
       case 'clear':
-        return this.#handleClear(ask);
+        return this.#handleClear(ask, model);
       case 'seen':
         return this.#handleSeen(ask);
       case 'read':
@@ -453,9 +453,10 @@ export class StandbyActions {
     return this.#settleCard('doneReport', entry);
   }
 
-  async #handleClear(ask) {
+  async #handleClear(ask, { reports }) {
     if (!VALID_CLEAR_KINDS.has(ask.kind)) return { status: 409 };
-    return this.#settle({ kind: 'clearInbox', inboxKind: ask.kind });
+    const rows = reports.filter(({ kind }) => kind === ask.kind).map(({ id, shown }) => ({ id, shown }));
+    return this.#settle({ kind: 'clearInbox', inboxKind: ask.kind, rows });
   }
 
   async #handleSeen(ask) {

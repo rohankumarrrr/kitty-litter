@@ -19,9 +19,18 @@ const MARK = markOf({ threadId: THREAD, kind: 'ask', words: [ASK] });
 const SAYS = { accept: 'pressed Allow', decline: 'pressed Deny' };
 const TRIES_IN_A_PRESS = 2;
 const REASONS = ['Its tests pass.', 'Two of its tests fail.'];
+const START_OF_TIME = 1_700_000_000_000;
+const CLOCKS = {
+  'no time passes': () => () => START_OF_TIME,
+  'every look at the clock is later than the last': () => {
+    let looks = 0;
+    return () => START_OF_TIME + (looks += 1);
+  },
+};
 
 class StandInT3 {
-  constructor() {
+  constructor(now) {
+    this.now = now;
     this.runs = [];
     this.items = [];
     this.story = [];
@@ -39,6 +48,8 @@ class StandInT3 {
 
   get working() { return this.runs.some((run) => run.status === 'running'); }
 
+  time() { return new Date(this.now()).toISOString(); }
+
   start(messageId, text) {
     const id = `run-${this.runs.length + 1}`;
     this.runs.push({ id, userMessageId: messageId, status: 'running', ordinal: this.runs.length + 1 });
@@ -46,8 +57,7 @@ class StandInT3 {
   }
 
   say(item, runId = this.runs.at(-1).id) {
-    const at = new Date(1_700_000_000_000 + this.items.length * 1000).toISOString();
-    this.items.push({ id: `item-${this.items.length}`, ordinal: this.items.length, runId, startedAt: at, ...item });
+    this.items.push({ id: `item-${this.items.length}`, ordinal: this.items.length, runId, startedAt: this.time(), ...item });
   }
 
   report(request) {
@@ -78,7 +88,7 @@ class StandInT3 {
   shell() {
     const last = this.runs.at(-1);
     return {
-      id: THREAD, projectId: 'p', title: 'Alpha: Tidy', status: last.status, latestRunId: last.id, activeRunId: this.working ? last.id : null, createdBy: 'user', lineage: {}, updatedAt: '2026-01-01T00:00:00.000Z',
+      id: THREAD, projectId: 'p', title: 'Alpha: Tidy', status: last.status, latestRunId: last.id, activeRunId: this.working ? last.id : null, createdBy: 'user', lineage: {}, updatedAt: this.time(),
     };
   }
 
@@ -174,9 +184,8 @@ class StandInMac {
   }
 
   snapshot() {
-    this.world.synced += 1;
     return {
-      syncedAt: this.world.synced,
+      syncedAt: this.world.now(),
       kittens: [{ id: '/k/alpha', name: 'Alpha', folder: '/k/alpha', seesScreen: true, runsOn: 'server', folderRepositoryKey: REPOSITORY }],
       listed: { [THREAD]: { machine: 'server', title: 'Alpha: Tidy', ...this.listed } },
       waiting: {
@@ -189,7 +198,7 @@ class StandInMac {
   tellHub() {
     this.link.emit('message', JSON.stringify({ type: 'snapshot_sync', snapshot: this.snapshot() }));
     const { askedIn } = this.world.t3;
-    if (this.settled.has(answerIdOf(askedIn, MARK))) this.world.hubHeardOf = askedIn;
+    if (this.settled.has(answerIdOf(askedIn, MARK))) this.world.runsTheHubHeardOf.add(askedIn);
   }
 
   wake() {
@@ -240,12 +249,13 @@ class StandInMac {
 }
 
 class World {
-  constructor(dir) {
+  constructor(dir, now) {
     this.dir = dir;
+    this.now = now;
     for (const name of fs.readdirSync(dir)) if (name.endsWith('.json')) fs.rmSync(path.join(dir, name));
-    this.t3 = new StandInT3();
-    this.synced = 0;
-    this.settledRun = null;
+    this.t3 = new StandInT3(now);
+    this.settledRuns = new Set();
+    this.runsTheHubHeardOf = new Set();
     this.problem = null;
     this.mac = new StandInMac(this);
     this.startHub();
@@ -255,8 +265,9 @@ class World {
   }
 
   startHub() {
-    const state = new HubState({ stateDir: this.dir, bridgeToken: 'b' });
-    const client = new T3Client({ origin: 'http://127.0.0.1:1', stateDir: this.dir });
+    const { now } = this;
+    const state = new HubState({ stateDir: this.dir, bridgeToken: 'b', now });
+    const client = new T3Client({ origin: 'http://127.0.0.1:1', stateDir: this.dir, now });
     client.projects.set('p', { id: 'p', title: 'Alpha', workspaceRoot: '/srv/alpha', repositoryIdentity: { canonicalKey: REPOSITORY } });
     client.connected = true;
     client.call = async (method, payload) => {
@@ -277,8 +288,8 @@ class World {
       const projection = this.t3.projection();
       Promise.resolve(during?.()).then(() => onChunk([{ kind: 'snapshot', projection }]));
     };
-    const actions = new StandbyActions({ state, t3: client, router: null });
-    this.hub = { state, client, actions, bridge: new MacBridge({ state }) };
+    const actions = new StandbyActions({ state, t3: client, router: null, now });
+    this.hub = { state, client, actions, bridge: new MacBridge({ state, now }) };
     this.hearShell();
   }
 
@@ -286,7 +297,7 @@ class World {
 
   cards() {
     const { state, client } = this.hub;
-    return buildStandbyPhoneView({ key: 'activity', state, t3: client, nowMs: 1_800_000_000_000 }).rows.filter((row) => row.kind === 'ask');
+    return buildStandbyPhoneView({ key: 'activity', state, t3: client, nowMs: this.now() }).rows.filter((row) => row.kind === 'ask');
   }
 
   look() {
@@ -304,15 +315,16 @@ class World {
     const stood = json?.stood;
     if (stood && (stood === value || !this.t3.story.includes(stood))) this.problem = `A press on ${value} was told ${stood} stands, but T3 was told ${this.t3.story.join(', ')}`;
     if (status !== 200) return status;
-    const recorded = [...(state.reconcile.takenSince?.actions || []), ...state.reconcile.actions];
+    const recorded = [...state.reconcile.takenSince, ...state.reconcile.actions];
     const settled = onMac ? onMac.request : recorded.findLast((action) => action.pressed === card.shown)?.request;
     if (!settled) {
       this.problem = 'An answer on your phone left nothing for your Mac to know it by';
       return status;
     }
-    this.settledRun = readAnswerId(settled).run;
-    if (!onMac) this.hubHeardOf = this.settledRun;
-    const [held] = this.t3.answersTo(this.settledRun);
+    const { run } = readAnswerId(settled);
+    this.settledRuns.add(run);
+    if (!onMac) this.runsTheHubHeardOf.add(run);
+    const [held] = this.t3.answersTo(run);
     if (value !== 'ignore' && held !== value) this.problem = `A press on ${value} was told it worked, but T3 holds ${held}`;
     return status;
   }
@@ -322,12 +334,12 @@ class World {
     const { isTakenBack } = this.t3.asking;
     const answers = this.t3.answersTo(this.t3.askedIn);
     if (answers.length > 1) return `T3 took ${answers.join(' then ')} for one request`;
-    const isSettled = this.settledRun === this.t3.askedIn;
+    const isSettled = this.settledRuns.has(this.t3.askedIn);
     const { bridge, client } = this.hub;
     const shown = this.cards().length;
     const hasReadTheThread = client.projections.get(THREAD)?.turnItems.length === this.t3.items.length;
     if (shown > 1) return 'The phone shows one request twice';
-    if (!bridge.macAwake && isSettled && shown && (this.hubHeardOf === this.t3.askedIn || hasReadTheThread)) return 'A card you answered is back on your phone';
+    if (!bridge.macAwake && isSettled && shown && (this.runsTheHubHeardOf.has(this.t3.askedIn) || hasReadTheThread)) return 'A card you answered is back on your phone';
     if (this.mac.link && this.macIsUpToDate && isSettled && this.mac.card) return 'A card you answered is back on your Mac';
     if (!bridge.macAwake && answers.length && hasReadTheThread && shown) return 'The hub has read your answer and still shows the card';
     if (!bridge.macAwake && isTakenBack && hasReadTheThread && shown) return 'A request the thread took back is still on your phone';
@@ -343,7 +355,7 @@ class World {
   key() {
     const { state, client, bridge } = this.hub;
     return JSON.stringify([
-      this.t3.story, this.t3.runs.map((run) => run.status), [...this.t3.receipts], this.t3.mishap, this.t3.askings, this.t3.items.length, this.seen, this.first, this.settledRun, this.hubHeardOf, this.macIsUpToDate,
+      this.t3.story, this.t3.runs.map((run) => run.status), [...this.t3.receipts], this.t3.mishap, this.t3.askings, this.t3.items.length, this.seen, this.first, [...this.settledRuns].sort(), [...this.runsTheHubHeardOf].sort(), this.macIsUpToDate,
       state.reconcile.actions.map((action) => [action.id, action.request, action.shown]), [...state.handled().requests].sort(), state.snapshot.waiting.reports.map((card) => [card.id, card.request, card.shown]),
       client.connected, client.threads.get(THREAD)?.status, client.projections.get(THREAD)?.turnItems.length, state.reconcile.refused, this.mac.refused, this.t3.turnedDown,
       bridge.macAwake, state.snapshot.listed[THREAD], this.mac.listed, client.startOfRead(client.projections.get(THREAD)).isWhole, this.mac.card, [...this.mac.settled].sort(), [...this.mac.filed], this.mac.heard.length, Boolean(this.mac.link),
@@ -470,8 +482,8 @@ const STEPS = {
   'your Mac sleeps': { can: (world) => world.mac.link, run: (world) => { world.mac.sleep(); world.macIsUpToDate = false; } },
 };
 
-async function play(dir, steps) {
-  const world = new World(dir);
+async function play(dir, steps, now) {
+  const world = new World(dir, now);
   await STEPS['you open the thread'].run(world);
   world.look();
   for (const name of steps) {
@@ -497,7 +509,7 @@ const STARTS = [
 
 const deepest = Number(process.env.ANSWER_ORDERS_DEPTH || 3);
 
-STARTS.forEach((start, index) => it(`takes one answer to one request and never brings it back, in every order after: ${start.join(', ') || 'your Mac sleeps'}`, async () => {
+for (const [clock, startClock] of Object.entries(CLOCKS)) STARTS.forEach((start, index) => it(`takes one answer to one request and never brings it back while ${clock}, in every order after: ${start.join(', ') || 'your Mac sleeps'}`, async () => {
   const dir = makeTempDir();
   const seen = new Set();
   let orders = [start];
@@ -505,7 +517,7 @@ STARTS.forEach((start, index) => it(`takes one answer to one request and never b
     for (let depth = 0; depth <= deepest; depth += 1) {
       const next = [];
       for (const steps of orders) {
-        const world = await play(dir, steps);
+        const world = await play(dir, steps, startClock());
         const key = world.key();
         const possible = Object.keys(STEPS).filter((name) => STEPS[name].can(world));
         const problem = world.check() || (seen.has(key) ? null : await world.pressEverythingLeft() || world.check());
@@ -520,5 +532,5 @@ STARTS.forEach((start, index) => it(`takes one answer to one request and never b
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
-  console.log(`start ${index}: ${seen.size} states`);
+  console.log(`start ${index}, ${clock}: ${seen.size} states`);
 }));
