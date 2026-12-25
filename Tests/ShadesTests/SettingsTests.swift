@@ -104,6 +104,26 @@ final class SettingsTests: XCTestCase {
         XCTAssertNil(Settings.load(from: file).server, "or put back a server you took out")
     }
 
+    func testACopyThatIsntTheInstalledAppNeverTurnsYourPhonePageOnOrOff() throws {
+        for isOn in [true, false] {
+            let file = try settingsFolder().appendingPathComponent("settings.json")
+            var saved = Settings()
+            saved.phone = isOn
+            try saved.save(to: file)
+            var heldByACopy = Settings.load(from: file)
+            heldByACopy.phone = false
+            heldByACopy.textSize = .larger
+            try heldByACopy.saveKeepingWhatOnlyTheFlagsSet(isInstalledApp: false, to: file)
+            XCTAssertEqual(Settings.load(from: file).phone, isOn, "a copy has no phone page of its own to say this for")
+            XCTAssertEqual(Settings.load(from: file).textSize, .larger, "what you changed there is kept")
+
+            var heldByTheApp = Settings.load(from: file)
+            heldByTheApp.phone = !isOn
+            try heldByTheApp.saveKeepingWhatOnlyTheFlagsSet(to: file)
+            XCTAssertEqual(Settings.load(from: file).phone, !isOn, "and the installed app still turns it on and off")
+        }
+    }
+
     func testTheSyncCommandFlagKeepsItsWordsAndTurnsAwayOneThatIsntAFullPath() throws {
         let file = try settingsFolder().appendingPathComponent("settings.json")
         var before = Settings()
