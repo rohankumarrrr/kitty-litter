@@ -540,6 +540,8 @@ function unwrappedAround(command, prompt) {
 
 const HIDES = /(?![\n\t\r])[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
 
+export const hasHiddenChars = (text) => text.search(HIDES) !== -1;
+
 function shownWhole(text) {
   if (typeof text !== 'string') return '';
   return text.replace(HIDES, (hidden) => `\\u{${hidden.codePointAt(0).toString(16)}}`).trim();

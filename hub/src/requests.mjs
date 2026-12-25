@@ -1,4 +1,4 @@
-import { stripScreenBlocks } from './t3.mjs';
+import { hasHiddenChars, stripScreenBlocks } from './t3.mjs';
 
 const TEXT_MAX_BYTES = 5 * 1024 * 1024;
 const IMAGE_MAX_BYTES = 10 * 1024 * 1024;
@@ -121,16 +121,6 @@ const SETTINGS_FILE_RES = SETTINGS_FILE_PATTERNS.map((source) => new RegExp(sour
 function touchesSettingsFiles(text) {
   const plain = text.normalize('NFKC').replace(/[\u2010-\u2015\u2212]/g, '-').replace(/[*_`~"'\\]/g, '');
   return SETTINGS_TOUCH_RE.test(text) || SETTINGS_FILE_RES.some((re) => re.test(plain));
-}
-
-function hasHiddenChars(text) {
-  for (const ch of text) {
-    const cp = ch.codePointAt(0);
-    if (cp < 0x20 || cp === 0x7f || (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2066 && cp <= 0x2069) || cp === 0x200b || cp === 0xfeff) {
-      return true;
-    }
-  }
-  return false;
 }
 
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
