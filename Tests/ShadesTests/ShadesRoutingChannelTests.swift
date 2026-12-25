@@ -235,6 +235,102 @@ final class ShadesRoutingChannelTests: XCTestCase {
         XCTAssertTrue(window.firstResponder === view.shadesPage.composer.textView, "Command-N focuses the Shades composer")
     }
 
+    private func agedBook() -> ChannelBook {
+        let cafe = AgentThread(id: "t-cafe", title: "Quiet cafe", projectTitle: nil, status: .completed, model: "m", updatedAt: at)
+        let found = Exchange(id: "e-cafe", asker: .you, askedAt: at, ask: "Find a quiet cafe", reply: "Found one.", repliedAt: at)
+        return makeBook(
+            threads: [cafe],
+            transcripts: [cafe.id: [found]],
+            shadesRoutes: [
+                ShadesRoute(id: "r-lunch", asked: "What time is lunch?", at: at, kind: .answered, answer: "Noon."),
+                ShadesRoute(id: "r-train", asked: "When is the next train?", at: at.addingTimeInterval(60), kind: .failed, note: "Offline"),
+            ],
+            catsWork: [cafe.id]
+        )
+    }
+
+    private func ages(on page: ShadesChannelView) -> [String] {
+        let cards = page.routeCards.map(\.content.age)
+        let rows = page.recentRows.compactMap(\.content.age)
+        return cards + rows
+    }
+
+    func testAgesOnShadesPageKeepUpWhileItsShowingAndAreRightAsSoonAsYoureBack() {
+        let window = ChannelsWindow(defaults: nil)
+        let page = window.view.shadesPage
+        var clock = at.addingTimeInterval(120)
+        page.now = { clock }
+        window.view.show(agedBook())
+        window.view.select(.channel(.shades))
+        window.view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(ages(on: page), ["1m", "2m", "2m"], "two routing cards, newest first, then Recent")
+
+        clock += 300
+        window.refreshTimes()
+        XCTAssertEqual(ages(on: page), ["6m", "7m", "7m"], "five minutes later")
+
+        window.view.select(.activity)
+        clock += 300
+        window.refreshTimes()
+        XCTAssertEqual(ages(on: page), ["6m", "7m", "7m"], "nobody can see it")
+
+        window.view.select(.channel(.shades))
+        XCTAssertEqual(ages(on: page), ["11m", "12m", "12m"], "right as soon as you're back")
+
+        window.view.setCustomPage(NSView())
+        window.view.layoutSubtreeIfNeeded()
+        XCTAssertTrue(page.isHidden)
+        clock += 300
+        window.view.setCustomPage(nil)
+        window.view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(ages(on: page), ["16m", "17m", "17m"], "and when Settings or Routines closes over it")
+    }
+
+    func testAgesAreRightAsSoonAsYouSeeTheWindowAgain() {
+        let window = ChannelsWindow(defaults: nil)
+        defer { window.keepTimes(whileSeen: false) }
+        let page = window.view.shadesPage
+        var clock = at.addingTimeInterval(120)
+        page.now = { clock }
+        window.view.show(agedBook())
+        window.view.select(.channel(.shades))
+        window.view.layoutSubtreeIfNeeded()
+        window.keepTimes(whileSeen: true)
+
+        window.keepTimes(whileSeen: false)
+        clock += 3600
+        XCTAssertEqual(ages(on: page), ["1m", "2m", "2m"], "nothing moves while another window covers it")
+
+        window.keepTimes(whileSeen: true)
+        XCTAssertEqual(ages(on: page), ["1h", "1h", "1h"])
+    }
+
+    func testANewAgeOnShadesPageLeavesTheKeyboardWhereItIs() throws {
+        QuietFocus.fullKeyboardAccess = { true }
+        defer { QuietFocus.fullKeyboardAccess = { NSApplication.shared.isFullKeyboardAccessEnabled } }
+        let window = KeyWindow(contentRect: NSRect(origin: .zero, size: ChannelsWindow.size), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let view = ChannelsView(frame: NSRect(origin: .zero, size: ChannelsWindow.size))
+        window.contentView = view
+        let page = view.shadesPage
+        var clock = at.addingTimeInterval(120)
+        page.now = { clock }
+        view.show(agedBook())
+        view.select(.channel(.shades))
+        view.layoutSubtreeIfNeeded()
+
+        let tryAgain = try XCTUnwrap(page.routeCards.first?.retryButton)
+        let cafe = try XCTUnwrap(page.recentRows.first)
+        let steps: [(control: NSView, ages: [String])] = [(tryAgain, ["6m", "7m", "7m"]), (cafe, ["11m", "12m", "12m"])]
+        for (control, expected) in steps {
+            XCTAssertTrue(window.makeFirstResponder(control))
+            clock += 300
+            page.refreshTimes()
+            XCTAssertEqual(ages(on: page), expected)
+            XCTAssertTrue(window.firstResponder === control, "the keyboard stays on \(type(of: control))")
+        }
+    }
+
     func testMobileShadesChannelExposesRouterChipsRoutedCardsMentionsAndRespectsMacPrivacy() throws {
         let steveThread = AgentThread(id: "t-steve", title: "Steve Pawsniak: Resume review", projectTitle: "Steve", status: .completed, model: "m", updatedAt: at, projectPath: steve.folder)
         let privateTalk = AgentThread(id: "talk-1", title: "PRIVATE-APP screen question", projectTitle: "Shades router", status: .completed, model: "m", updatedAt: at, projectPath: "/shades/router")

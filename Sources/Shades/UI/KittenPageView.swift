@@ -94,7 +94,7 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
     private(set) var loadOlderButton: QuietButton?
 
     private static let overscan: CGFloat = 160
-    private static let agesKeep: TimeInterval = 60
+    static let agesKeep: TimeInterval = 60
 
     var isResizing = false {
         didSet {
