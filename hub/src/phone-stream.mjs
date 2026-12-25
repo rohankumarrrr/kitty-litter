@@ -1,6 +1,6 @@
 import zlib from 'node:zlib';
 
-const VIEW_FIELDS_APART = new Set(['title']);
+const VIEW_FIELDS_APART = new Set(['title', 'subtitle', 'usage', 'you', 't3', 'unread']);
 const ROW_FIELDS_APART = new Set(['title', 'answer', 'context', 'working', 'reply']);
 const ROWS_START = '"rows":[';
 const PING = ': ping\n\n';
@@ -61,13 +61,17 @@ function parsed(json) {
 export class PhoneStream {
   #res;
   #gzip;
+  #packed = [];
 
   constructor(res, { gzip }) {
     this.#res = res;
     if (!gzip) return;
     this.#gzip = zlib.createGzip({ flush: zlib.constants.Z_FULL_FLUSH });
-    this.#gzip.on('data', (packed) => res.write(packed));
-    this.#gzip.on('end', () => res.end());
+    this.#gzip.on('data', (piece) => this.#packed.push(piece));
+    this.#gzip.on('end', () => {
+      this.#sendPacked();
+      res.end();
+    });
   }
 
   sendView(view) {
@@ -88,6 +92,10 @@ export class PhoneStream {
     else if (!this.#res.writableEnded) this.#res.end();
   }
 
+  #sendPacked() {
+    if (this.#packed.length > 0) this.#res.write(Buffer.concat(this.#packed.splice(0)));
+  }
+
   #sendEvent(parts) {
     const [first, ...others] = parts;
     const event = [`data: ${first}`, ...others];
@@ -101,10 +109,9 @@ export class PhoneStream {
       this.#res.write(parts.join(''));
       return;
     }
-    this.#res.cork();
     const last = parts.length - 1;
     parts.forEach((part, index) => {
-      this.#gzip.write(part, index === last ? () => this.#res.uncork() : undefined);
+      this.#gzip.write(part, index === last ? () => this.#sendPacked() : undefined);
     });
   }
 }

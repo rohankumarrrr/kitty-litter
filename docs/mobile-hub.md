@@ -18,7 +18,7 @@ The hub runs in two modes and switches between them automatically without droppi
    - Returns `503 {"error":"unavailable"}` on `POST /voice` while the Mac is asleep.
    - Records read marks, dismissed cards, server Shades routes, and new push subscriptions into `reconcile.json` and sends them back to `Shades.app` when the Mac wakes and reconnects.
 
-In both modes the hub packs the phone's stream the way the Mac does, as [kittens.md](kittens.md#on-your-phone) describes: each row, each ping and a thread's title on its own, and within a row, its title, answer, context, what it's working on and its latest reply. A view of many pieces still goes out in one write.
+In both modes the hub packs the phone's stream the way the Mac does, as [kittens.md](kittens.md#on-your-phone) describes: each row, each ping, a place's title and the line under it on its own, and within a row, its title, answer, context, what it's working on and its latest reply. A view of many pieces still goes out in one write.
 
 ## Security boundaries
 

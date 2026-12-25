@@ -33,6 +33,17 @@ function piecesOf(packed) {
   }
 }
 
+function unchunked(sent) {
+  const chunks = [];
+  for (let from = 0; from < sent.length;) {
+    const start = sent.indexOf('\r\n', from) + 2;
+    const end = start + Number.parseInt(sent.subarray(from, start).toString(), 16);
+    chunks.push(sent.subarray(start, end));
+    from = end + 2;
+  }
+  return Buffer.concat(chunks);
+}
+
 function openStream(port, key, encoding = 'gzip') {
   return new Promise((resolve, reject) => {
     const req = http.get({
@@ -124,7 +135,7 @@ function assertEachOnItsOwn(stream, expected) {
   assert.equal(pieces.filter((piece) => howOften(piece.text) === 1).length, expected);
 }
 
-describe('How the phone page\'s stream is packed', () => {
+describe('How the phone page\'s stream is packed', { timeout: 20_000 }, () => {
   it('packs each row and the thread\'s title on its own while the Mac is asleep', async () => {
     await withHub({}, async (hub, port) => {
       hub.state.syncSnapshot(snapshot(conversation));
@@ -199,8 +210,9 @@ describe('How the phone page\'s stream is packed', () => {
         { id: 'm5', kind: 'same' },
         { kind: 'note', text: 'Curly “quotes”, a slash /, a tab \t and a 🐈' },
       ],
-      subtitle: 'Alpha',
+      subtitle: words,
       title: words,
+      usage: { line: words },
     };
     await withHub({}, async (hub, port) => {
       const mac = await connectFakeMacBridge(port, bridgeToken, {
@@ -210,7 +222,7 @@ describe('How the phone page\'s stream is packed', () => {
         const stream = await openStream(port, threadKey);
         await stream.untilViews(1);
         assert.deepEqual(stream.views(), [fromTheMac]);
-        assertEachOnItsOwn(stream, 9);
+        assertEachOnItsOwn(stream, 11);
         stream.close();
       } finally {
         mac.ws.close();
@@ -231,27 +243,40 @@ describe('How the phone page\'s stream is packed', () => {
     });
   });
 
-  it('sends a view of many pieces out at once, and passes on what it can\'t read as it came', async () => {
-    const batches = [];
+  it('sends each view and each ping in one write, and passes on what it can\'t read as it came', async () => {
+    const writes = [];
     let landed = () => {};
-    const res = new Writable({
+    const socket = new Writable({
       writev(chunks, done) {
-        batches.push(Buffer.concat(chunks.map(({ chunk }) => chunk)));
+        writes.push(Buffer.concat(chunks.map(({ chunk }) => Buffer.from(chunk))));
+        done();
+        landed();
+      },
+      write(chunk, _, done) {
+        writes.push(Buffer.from(chunk));
         done();
         landed();
       },
     });
-    const stream = new PhoneStream(res, { gzip: true });
-    const rows = Array.from({ length: 200 }, (_, index) => ({ kind: 'message', id: `m${index}`, name: 'Alpha', text: `${index}: ${words}` }));
-    const send = (act) => new Promise((resolve) => {
+    const res = new http.ServerResponse(Object.assign(new http.IncomingMessage(null), { httpVersionMajor: 1, httpVersionMinor: 1 }));
+    res.assignSocket(socket);
+    res.writeHead(200);
+    const once = (act) => new Promise((resolve) => {
       landed = resolve;
       act();
     });
-    await send(() => stream.sendView({ key: 'home', title: 'Home', rows }));
-    assert.equal(batches.length, 1);
-    assert.equal(piecesOf(batches[0]).length, 204);
-    await send(() => stream.sendViewJson('not a view'));
-    assert.equal(zlib.gunzipSync(Buffer.concat(batches), upToHere).toString('utf8'), `data: ${JSON.stringify({ key: 'home', title: 'Home', rows })}\n\ndata: not a view\n\n`);
+    await once(() => res.flushHeaders());
+    writes.length = 0;
+    const stream = new PhoneStream(res, { gzip: true });
+    const view = { key: 'home', title: 'Home', rows: Array.from({ length: 200 }, (_, index) => ({ kind: 'message', id: `m${index}`, name: 'Alpha', text: `${index}: ${words}` })) };
+    await once(() => stream.sendView(view));
+    await once(() => stream.sendView({ ...view, title: 'Again' }));
+    await once(() => stream.sendViewJson('not a view'));
+    await once(() => stream.ping());
+    await new Promise(setImmediate);
+    const all = unchunked(Buffer.concat(writes));
+    assert.equal(zlib.gunzipSync(all, upToHere).toString('utf8'), `data: ${JSON.stringify(view)}\n\ndata: ${JSON.stringify({ ...view, title: 'Again' })}\n\ndata: not a view\n\n: ping\n\n`);
+    assert.deepEqual([writes.length, piecesOf(all).length], [4, 204 + 204 + 1 + 1]);
     stream.end();
   });
 
