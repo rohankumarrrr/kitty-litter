@@ -269,6 +269,8 @@ final class ComposerTests: XCTestCase {
 
         composer.showQuestion(question, kittenName: "Steve", jacket: nil, existingAnswers: [["one"], ["two"]])
         XCTAssertEqual(composer.questionDrawer.partIndex, 2, "a part answered in the thread still moves it on")
+        XCTAssertEqual(composer.questionDrawer.selections[0], ["two"], "and leaves the answer you changed as you changed it")
+        XCTAssertEqual(composer.questionDrawer.selections[1], ["two"])
     }
 
     func testQueueingSendNowRemoveFlushAndRestore() throws {
@@ -346,8 +348,6 @@ final class ComposerTests: XCTestCase {
         XCTAssertEqual(composer.mic.symbol, "mic")
     }
 
-    func testIMECompositionAndShiftReturnDoNotSend() throws {
-        let (window, composer) = hostComposer()
     func testCommandReturnWhileTheMicIsOnSendsTheFinalWordsOnceTheOtherWay() throws {
         for setting in [FollowUpBehavior.steer, .queue] {
             let (window, composer) = hostComposer()
@@ -377,6 +377,8 @@ final class ComposerTests: XCTestCase {
         }
     }
 
+    func testIMECompositionAndShiftReturnDoNotSend() throws {
+        let (window, composer) = hostComposer()
         var sent: [String] = []
         composer.onSend = { words, _, _, _ in sent.append(words) }
         XCTAssertTrue(window.makeFirstResponder(composer.textView))

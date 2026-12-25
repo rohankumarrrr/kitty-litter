@@ -111,7 +111,7 @@ final class QuestionDrawerView: QuietView {
         self.kittenName = kittenName
         self.jacket = jacket
         if existingAnswers.count > max(answersTaken, partIndex), existingAnswers.count < parts.count {
-            for (index, answer) in existingAnswers.enumerated() { selections[index] = answer }
+            for index in answersTaken..<existingAnswers.count { selections[index] = existingAnswers[index] }
             partIndex = existingAnswers.count
             rebuildChoices()
             needsLayout = true
