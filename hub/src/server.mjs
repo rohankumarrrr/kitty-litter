@@ -7,7 +7,7 @@ import { isValidSubscription, PushDispatcher } from './push.mjs';
 import { ServerRouter } from './router.mjs';
 import { HubState, MAX_FILE_BYTES, sha256Hex } from './state.mjs';
 import { T3Client } from './t3.mjs';
-import { buildMergedModel, buildStandbyPhoneView, diffPhoneView, parsePlaceKey, placeKeyOfThread } from './view.mjs';
+import { buildStandbyPhoneView, diffPhoneView, parsePlaceKey, placeKeyOfThread, pushAbout } from './view.mjs';
 import { acceptWebSocket, rejectUpgrade } from './ws.mjs';
 
 const MAX_REQUEST_BYTES = 64 * 1024;
@@ -258,26 +258,15 @@ export function createHubServer(options = {}) {
   t3.on('projection', pushStandbyViews);
   t3.on('connection', pushStandbyViews);
 
-  t3.on('threadTransition', ({ thread, nextStatus }) => {
+  async function pushNews({ thread, news }) {
     if (bridge.macAwake) return;
-    const isNeedsYou = nextStatus === 'waitingForApproval' || nextStatus === 'waitingForAnswer';
-    const isDone = nextStatus === 'completed' || nextStatus === 'failed';
-    if (!isNeedsYou && !isDone) return;
-    const kind = nextStatus === 'waitingForApproval'
-      ? 'approval'
-      : nextStatus === 'waitingForAnswer'
-        ? 'question'
-        : 'finished';
-    const alertId = `hub:${thread.id}:${thread.latestRunId || thread.pendingRuntimeRequest?.id || nextStatus}`;
-    const openKey = isNeedsYou ? 'activity' : placeKeyOfThread(thread.id, 'threads');
-    const model = buildMergedModel({ state, t3, localKittens, nowMs: now() });
-    push.notify({
-      alertId,
-      kitten: model.kittenById.get(model.listed.get(thread.id)?.ownerId),
-      kind,
-      openKey,
-      channelKey: thread.projectId || null,
-    }).catch(() => {});
+    const about = await pushAbout(thread, news, { state, t3, localKittens });
+    if (!about || bridge.macAwake) return;
+    await push.notify({ alertId: `hub:${thread.id}:${news.id}`, ...about });
+  }
+
+  t3.on('news', (item) => {
+    pushNews(item).catch(() => {});
   });
 
   const standbyClock = setInterval(() => {

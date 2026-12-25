@@ -32,6 +32,12 @@ export function createFakeT3Server({ environmentId = 'env-server-1', serverVersi
   const threadSubs = new Map();
   let nextRouterReply = 'Here is a quick answer.';
   let rejectSteerReason = null;
+  const held = new Map();
+
+  const unlessHeld = (tag, answer) => {
+    if (held.has(tag)) held.get(tag).push(answer);
+    else answer();
+  };
 
   const registerToken = (sessionId, token, { expiresAt = new Date(Date.now() + 20 * 86_400_000).toISOString(), scopes } = {}) => {
     validTokens.set(token, {
@@ -295,7 +301,7 @@ export function createFakeT3Server({ environmentId = 'env-server-1', serverVersi
         };
         threads.set(shell.id, shell);
         projections.set(shell.id, projection);
-        broadcastShell({ kind: 'thread.updated', location: 'active', thread: shell });
+        unlessHeld('thread.updated', () => broadcastShell({ kind: 'thread.updated', location: 'active', thread: shell }));
         replySuccess({ threadId: shell.id, projection, sequence: 1 });
         return;
       }
@@ -322,7 +328,7 @@ export function createFakeT3Server({ environmentId = 'env-server-1', serverVersi
 
       if (tag === 'orchestration.getTurnItem') {
         const item = turnItems.get(`${payload.threadId}:${payload.itemId}`) || null;
-        replySuccess({ item });
+        unlessHeld(tag, () => replySuccess({ item }));
         return;
       }
 
@@ -427,6 +433,17 @@ export function createFakeT3Server({ environmentId = 'env-server-1', serverVersi
     },
     setRejectSteer(reason) {
       rejectSteerReason = reason;
+    },
+    hold(tag) {
+      held.set(tag, []);
+      return () => {
+        const answers = held.get(tag);
+        held.delete(tag);
+        for (const answer of answers) answer();
+      };
+    },
+    hangUp() {
+      for (const ws of sockets) ws.terminate();
     },
     async start() {
       await new Promise((resolve) => httpServer.listen(0, '127.0.0.1', resolve));

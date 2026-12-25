@@ -753,10 +753,9 @@ export function parseShadesRequestBlock(body) {
       const key = label.toLowerCase();
       if (seenLabels.has(key)) return null;
       seenLabels.add(key);
-      if (SETTINGS_TOUCH_RE.test(label) || SETTINGS_TOUCH_RE.test(does)) return null;
       options.push({ label, does });
     }
-    if (SETTINGS_TOUCH_RE.test(choose) || SETTINGS_TOUCH_RE.test(why)) return null;
+    if ([choose, why, ...options.flatMap(({ label, does }) => [label, does])].some(touchesSettingsFiles)) return null;
     return { type: 'choose', choice: { choose, why, options } };
   }
 

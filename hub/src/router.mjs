@@ -145,19 +145,35 @@ export function kittenMayReceiveFilesOnServer({ kitten, kittens = [], serverSend
   return all.every((k) => kittenSeesScreen(k) && !kittenRefusesAttachedFiles(k));
 }
 
-export function threadMayReceiveFiles({ threadId, title = '', projectPath = null, repositoryKey = null, machine = 'server', kittens = [], t3 = null, listed = null, serverSendsScreen = false }) {
-  if (machine === 'server' && !serverSendsScreen) return false;
-  const directMatches = kittensBelongingToThread({ title, projectPath, repositoryKey }, kittens);
-  if (directMatches.some((k) => !kittenSeesScreen(k) || kittenRefusesAttachedFiles(k))) {
-    return false;
-  }
+function modeTakesFiles(shell) {
+  const provider = shell.providerInstanceId || shell.modelSelection?.instanceId || '';
+  // Outside the repo: T3's Antigravity provider runs every mode but full access as one that asks first, and only Claude and Codex have an Auto of their own.
+  if (provider.startsWith('antigravity')) return shell.runtimeMode === 'full-access';
+  if (shell.runtimeMode === 'auto') return ['claude', 'codex'].some((own) => provider.startsWith(own));
+  return Boolean(shell.runtimeMode);
+}
+
+function canBeToldApartOnServer(kitten) {
+  const places = [[kitten.folder, kitten.folderRepositoryKey], [kitten.project, kitten.projectRepositoryKey]];
+  return places.every(([folder, key]) => !folder || Boolean(key));
+}
+
+export function threadMayReceiveFiles({ threadId, title = '', projectPath = null, repositoryKey = null, kittens = [], t3 = null, listed = null, serverSendsScreen = false }) {
+  const target = t3?.threads?.get(threadId);
+  if (!serverSendsScreen || !target || !modeTakesFiles(target)) return false;
+  const refuses = (k) => !kittenSeesScreen(k) || kittenRefusesAttachedFiles(k);
+  const refusing = kittens.filter((k) => refuses(k) && !k.planned);
+  if (!refusing.every(canBeToldApartOnServer)) return false;
+  if (kittensBelongingToThread({ title, projectPath, repositoryKey }, kittens).some(refuses)) return false;
   const visited = new Set();
   let currentId = threadId;
-  while (currentId && !visited.has(currentId)) {
+  while (!visited.has(currentId)) {
     visited.add(currentId);
     const shell = t3?.threads?.get(currentId) || null;
     const entry = listed?.get ? listed.get(currentId) : null;
+    if (!shell && !entry) return false;
     const proj = shell && t3?.projects ? t3.projects.get(shell.projectId) : null;
+    if (shell && refusing.length > 0 && !proj?.repositoryIdentity?.canonicalKey) return false;
     const curMatches = kittensBelongingToThread(
       {
         title: shell?.title || entry?.title || '',
@@ -166,12 +182,12 @@ export function threadMayReceiveFiles({ threadId, title = '', projectPath = null
       },
       kittens,
     );
-    if (curMatches.some((k) => !kittenSeesScreen(k) || kittenRefusesAttachedFiles(k))) {
-      return false;
-    }
-    currentId = shell?.lineage?.parentThreadId || entry?.parentThreadId || null;
+    if (curMatches.some(refuses)) return false;
+    const cameFrom = shell?.lineage?.parentThreadId || entry?.parentThreadId || shell?.lineage?.rootThreadId || currentId;
+    if (cameFrom === currentId) return (shell || entry).createdBy === 'user';
+    currentId = cameFrom;
   }
-  return true;
+  return false;
 }
 
 function isInside(folder, place) {
@@ -340,6 +356,31 @@ export function formatKittenPrompt({ kitten, words, serverFolder = null, offClau
   return `${parts[0]}\n\n${parts[1]}\n${parts.slice(2).join('\n\n')}`;
 }
 
+function lockdownThreadOf({ state, t3 }) {
+  const { lockdown } = state.snapshot.waiting;
+  const isHere = (shell) => shell && !shell.archivedAt && !shell.deletedAt;
+  const pinned = t3.threads.get(lockdown.thread);
+  if (isHere(pinned)) return pinned;
+  const ours = state.localLockdownThread;
+  if (ours?.kittenID !== lockdown.kitten) return null;
+  const started = t3.threads.get(ours.threadID);
+  if (isHere(started)) return started;
+  return t3.notListedYet.has(ours.threadID) ? { id: ours.threadID, title: ours.title } : null;
+}
+
+export function lockdownTakesFiles({ state, t3, kittens, listed }) {
+  const { waiting: { lockdown }, serverSendsScreen } = state.snapshot;
+  const thread = lockdownThreadOf({ state, t3 });
+  if (thread) return threadMayReceiveFiles({ threadId: thread.id, title: thread.title, kittens, t3, listed, serverSendsScreen });
+  const kitten = kittens.find((k) => k.id === lockdown.kitten && !k.planned);
+  return kitten?.runsOn === 'server' && kittenMayReceiveFilesOnServer({ kitten, kittens, serverSendsScreen });
+}
+
+const LOCKDOWN_OVER = 'You turned Lockdown off while that waited its turn, so I held on to it. Send it again if you still want it to go.';
+const LOCKDOWN_KITTEN_GONE = "Lockdown's kitten isn't set up any more, so I held on to that. Turn Lockdown off on your Mac, or pick another kitten there.";
+const takesNoFiles = (name) => `${name} can't take files on this server.`;
+const runsOnYourMac = (name) => `${name} runs on your Mac, which is paused while your Mac is asleep. Ask again once your Mac wakes up.`;
+
 export class ServerRouter {
   constructor({ state, t3, stateDir, onUpdate = () => {}, now = () => Date.now() }) {
     this.state = state;
@@ -347,6 +388,7 @@ export class ServerRouter {
     this.routerDir = path.join(stateDir, 'router');
     this.onUpdate = onUpdate;
     this.now = now;
+    this.lockdownTurn = Promise.resolve();
   }
 
   activeClaudeFallback() {
@@ -436,7 +478,7 @@ export class ServerRouter {
     const serverSendsScreen = this.state.snapshot.serverSendsScreen === true;
     const allowsFiles = kittenMayReceiveFilesOnServer({ kitten, kittens: allKittens, serverSendsScreen });
     if (files.length > 0 && !allowsFiles) {
-      throw new Error(`${kitten.name} can't take files on this server.`);
+      throw new Error(takesNoFiles(kitten.name));
     }
     const uploaded = [];
     if (files.length > 0 && allowsFiles) {
@@ -463,7 +505,56 @@ export class ServerRouter {
     return { threadId: launched.threadId, title: launched.projection?.thread?.title || '' };
   }
 
-  async routeMessage({ words, files = [], kittens, sessions }) {
+  async #forward({ thread, words, files, kittens, listed }) {
+    const canTakeFiles = threadMayReceiveFiles({
+      threadId: thread.id,
+      title: thread.title,
+      projectPath: thread.projectPath || null,
+      repositoryKey: thread.repositoryKey || null,
+      kittens,
+      t3: this.t3,
+      listed,
+      serverSendsScreen: this.state.snapshot.serverSendsScreen === true,
+    });
+    const fileLeftOut = files.length > 0 && !canTakeFiles;
+    const attachments = [];
+    if (canTakeFiles) for (const file of files) attachments.push(await this.t3.uploadAttachment(file));
+    const screenNote = fileLeftOut ? ' Their screen was left out on purpose.' : '';
+    await this.t3.dispatchFollowUp({
+      threadId: thread.id,
+      text: `${words}\n\n---\nPassed on from the user's desktop cat, because it carries on from your work here. Reply here as usual, and the cat will let them know.${screenNote}`,
+      attachments,
+      followUpBehavior: this.state.snapshot.followUpBehavior,
+    });
+    return { fileLeftOut };
+  }
+
+  #sendInTurn(message) {
+    const sent = this.lockdownTurn.then(() => this.#sendLockedDown(message));
+    this.lockdownTurn = sent.catch(() => {});
+    return sent;
+  }
+
+  async #sendLockedDown({ words, files, kittens, listed }) {
+    const { lockdown } = this.state.snapshot.waiting;
+    if (!lockdown) return { kind: 'answered', answer: LOCKDOWN_OVER };
+    const kitten = kittens.find((k) => k.id === lockdown.kitten && !k.planned);
+    if (!kitten) return { kind: 'answered', answer: LOCKDOWN_KITTEN_GONE };
+    const to = { kind: 'lockdown', kittenID: kitten.id, kittenName: kitten.name };
+    const thread = lockdownThreadOf(this);
+    if (!thread && kitten.runsOn !== 'server') return { kind: 'answered', answer: runsOnYourMac(kitten.name) };
+    if (files.length > 0 && !lockdownTakesFiles({ state: this.state, t3: this.t3, kittens, listed })) throw new Error(takesNoFiles(kitten.name));
+    if (thread) {
+      await this.#forward({ thread, words, files, kittens, listed });
+      return { ...to, threadID: thread.id, threadTitle: thread.title };
+    }
+    const started = await this.startServerKittenThread({ kitten, words, files, kittens });
+    const title = started.title || words.slice(0, 80);
+    this.state.localLockdownThread = { kittenID: kitten.id, threadID: started.threadId, title };
+    return { ...to, threadID: started.threadId, threadTitle: title };
+  }
+
+  async routeMessage({ words, files = [], kittens, sessions, listed = null }) {
     const id = crypto.randomUUID();
     const at = this.now();
     const route = {
@@ -491,13 +582,18 @@ export class ServerRouter {
       return route;
     };
 
+    if (this.state.snapshot.waiting?.lockdown) {
+      try {
+        return finishRoute(await this.#sendInTurn({ words, files, kittens, listed }));
+      } catch (error) {
+        return finishRoute({ kind: 'failed', note: error.message });
+      }
+    }
+
     const mention = findDirectMention(words, kittens);
     if (mention) {
       if (mention.kitten.runsOn !== 'server') {
-        return finishRoute({
-          kind: 'answered',
-          answer: `${mention.kitten.name} runs on your Mac, which is paused while your Mac is asleep. Ask again once your Mac wakes up.`,
-        });
+        return finishRoute({ kind: 'answered', answer: runsOnYourMac(mention.kitten.name) });
       }
       try {
         const started = await this.startServerKittenThread({
@@ -571,10 +667,7 @@ export class ServerRouter {
           return finishRoute({ kind: 'answered', answer: "I couldn't match that to a kitten. Try naming one with @." });
         }
         if (picked.runsOn !== 'server') {
-          return finishRoute({
-            kind: 'answered',
-            answer: `${picked.name} runs on your Mac, which is paused while your Mac is asleep. Ask again once your Mac wakes up.`,
-          });
+          return finishRoute({ kind: 'answered', answer: runsOnYourMac(picked.name) });
         }
         const started = await this.startServerKittenThread({ kitten: picked, words, files, kittens });
         this.t3.archiveThread(talkThreadId).catch(() => {});
@@ -593,36 +686,10 @@ export class ServerRouter {
           return finishRoute({ kind: 'answered', answer: 'I lost track of which session that was for. Try opening the thread directly.' });
         }
         if (targetSession.machine !== 'server') {
-          return finishRoute({
-            kind: 'answered',
-            answer: `"${targetSession.title}" runs on your Mac, which is paused while your Mac is asleep. Ask again once your Mac wakes up.`,
-          });
+          return finishRoute({ kind: 'answered', answer: runsOnYourMac(`"${targetSession.title}"`) });
         }
-        const canTakeFiles = threadMayReceiveFiles({
-          threadId: targetSession.id,
-          title: targetSession.title,
-          projectPath: targetSession.projectPath || null,
-          repositoryKey: targetSession.repositoryKey || null,
-          machine: targetSession.machine,
-          kittens,
-          t3: this.t3,
-          serverSendsScreen: this.state.snapshot.serverSendsScreen === true,
-        });
-        const fileLeftOut = files.length > 0 && !canTakeFiles;
-        const uploaded = [];
-        if (files.length > 0 && canTakeFiles) {
-          for (const file of files) uploaded.push(await this.t3.uploadAttachment(file));
-        }
-        const screenNote = fileLeftOut ? ' Their screen was left out on purpose.' : '';
-        const forwardedText = `${words}\n\n---\nPassed on from the user's desktop cat, because it carries on from your work here. Reply here as usual, and the cat will let them know.${screenNote}`;
-        const followUpBehavior = this.state.snapshot.followUpBehavior;
-        const waits = followUpBehavior === 'queue' && targetSession.isActive;
-        await this.t3.dispatchFollowUp({
-          threadId: targetSession.id,
-          text: forwardedText,
-          attachments: uploaded,
-          followUpBehavior,
-        });
+        const waits = this.state.snapshot.followUpBehavior === 'queue' && targetSession.isActive;
+        const { fileLeftOut } = await this.#forward({ thread: targetSession, words, files, kittens, listed });
         this.t3.archiveThread(talkThreadId).catch(() => {});
         return finishRoute({
           kind: waits ? 'busySession' : 'session',

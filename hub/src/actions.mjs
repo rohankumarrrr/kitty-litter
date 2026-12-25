@@ -163,7 +163,7 @@ export class StandbyActions {
       const files = this.state.takeUploadedFiles(fileIds);
       if (files === null) return { status: 409 };
       const sessions = makeSessionBriefs(model);
-      this.router.routeMessage({ words, files, kittens: model.kittens, sessions }).catch(() => {});
+      this.router.routeMessage({ words, files, kittens: model.kittens, sessions, listed: model.listed }).catch(() => {});
       return { status: 200, json: {} };
     }
 
@@ -230,7 +230,6 @@ export class StandbyActions {
         title: thread?.title || listed?.title || '',
         projectPath: listed?.projectPath || null,
         repositoryKey: listed?.repositoryKey || null,
-        machine: 'server',
         kittens: model.kittens,
         t3: this.t3,
         listed: model.listed,
