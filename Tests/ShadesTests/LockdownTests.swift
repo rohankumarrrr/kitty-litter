@@ -1,5 +1,7 @@
 @testable import Shades
+import ShadesContext
 import ShadesCore
+import TestSupport
 import XCTest
 
 @MainActor
@@ -159,6 +161,70 @@ final class LockdownTests: XCTestCase {
         XCTAssertEqual(backend.sent.count, 1)
         XCTAssertEqual(backend.sent[0].prompt.projectID, "project-builder")
         XCTAssertFalse(backend.sent[0].prompt.text.contains("<screen>"), "Messages never takes your screen")
+    }
+
+    private var saidInShades: [ChannelMessage] {
+        guard let book = stage.channelsUpdated.last ?? stage.channelsShown.last, let shades = book.channel(.shades) else { return [] }
+        return shades.posts.flatMap { post -> [ChannelMessage] in
+            switch post {
+            case .message(let message), .alsoSent(let message, _): return [message]
+            case .thread(let id): return book.threads[id]?.messages ?? []
+            }
+        }
+    }
+
+    private var catSaid: [String] { saidInShades.filter { $0.speaker == .cat }.compactMap(\.text) }
+
+    private func carryOnWith(_ kitten: Kitten) {
+        controller = makeController(settings: Settings(frontierMode: .auto, lockdown: Lockdown(kitten: kitten.id, thread: "t")))
+        controller.threadsChanged([thread("t", of: kitten)])
+        controller.channelsPressed()
+    }
+
+    func testWhatYouAskIsPassedOnOnlyOnceTheKittensThreadHasIt() async throws {
+        carryOnWith(builder)
+        let (going, letGo) = AsyncStream<Void>.makeStream()
+        backend.heldBeforeStarted = Task { for await _ in going {} }
+        controller.messagesAction(.send("Add a header", to: .router, shownIn: .shades))
+        await until { !self.backend.sent.isEmpty }
+        XCTAssertEqual(catSaid, [], "T3 hasn't answered yet")
+        XCTAssertEqual(controller.inbox.shadesRoutes.last?.kind, .routing)
+
+        letGo.finish()
+        await settle()
+        XCTAssertEqual(catSaid, [CatWords.passedOnToSession])
+        let route = try XCTUnwrap(controller.inbox.shadesRoutes.last)
+        XCTAssertEqual(route.kind, .lockdown)
+        XCTAssertEqual(route.threadID, "t")
+        XCTAssertEqual(route.kittenName, builder.name)
+    }
+
+    func testWhatNeverReachedTheKittensThreadSaysWhyAndNeverThatItWasPassedOn() async throws {
+        for (kitten, files, problem) in [
+            (builder, [], CatWords.problem(URLError(.notConnectedToInternet), while: .agents)),
+            (rules, [Drop.bytes(Data("Invoice 12".utf8), name: "invoice.txt")], CatWords.cantTakeFiles("Work")),
+        ] {
+            carryOnWith(kitten)
+            backend.forwardError = files.isEmpty ? URLError(.notConnectedToInternet) : nil
+            controller.messagesAction(.send("Add a header", to: .router, shownIn: .shades, files: files))
+            await controller.attachTask?.value
+            await settle()
+            XCTAssertFalse(catSaid.contains(CatWords.passedOnToSession), kitten.name)
+            XCTAssertEqual(saidInShades.first { $0.speaker == .you }?.failure, problem, kitten.name)
+            let route = try XCTUnwrap(controller.inbox.shadesRoutes.last)
+            XCTAssertEqual(route.kind, .failed, kitten.name)
+            XCTAssertEqual(route.note, problem, kitten.name)
+        }
+    }
+
+    func testWhatTheKittensThreadAlreadyHasNeverSaysItFailedWhenTheConnectionDrops() async throws {
+        carryOnWith(builder)
+        backend.replies = [[]]
+        backend.droppedAfterReply = URLError(.networkConnectionLost)
+        controller.messagesAction(.send("Add a header", to: .router, shownIn: .shades))
+        await settle()
+        XCTAssertNil(try XCTUnwrap(saidInShades.first { $0.speaker == .you }).failure)
+        XCTAssertEqual(controller.inbox.shadesRoutes.last?.kind, .lockdown)
     }
 
     func testTypingInAnotherKittensChannelStillGoesThere() async {

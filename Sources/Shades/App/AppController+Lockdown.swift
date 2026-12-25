@@ -1,6 +1,12 @@
 import Foundation
 import ShadesCore
 
+struct LockdownLanding {
+    var landing: Landing
+    var kitten: Kitten?
+    var startsThread = false
+}
+
 extension AppController {
     var lockedDownKitten: Kitten? {
         guard let id = settings.lockdown?.kitten else { return nil }
@@ -60,22 +66,21 @@ extension AppController {
         snapshot: ScreenSnapshot?,
         youPicked: Bool = false,
         asked: Int? = nil,
-        sent: ((String?, Bool) -> Void)? = nil,
-        refused: (() -> Void)? = nil,
-        unheard: ((String) -> Void)? = nil
+        landed: ((LockdownLanding) -> Void)? = nil
     ) {
         let asked = asked ?? questionsAsked
         let previous = lockdownTurn
         lockdownTurn = Task {
             await previous?.value
             guard let kitten = lockedDownKitten else {
-                sent?(nil, false)
+                landed?(LockdownLanding(landing: .stopped(CatWords.didntStart)))
                 return say(settings.lockdown == .holdingEverything ? CatWords.lockdownUnreadable : CatWords.lockdownKittenGone)
             }
             await waitForThreadList()
             if let id = settings.lockdown?.thread, let thread = pinnedThread(id, of: kitten) {
-                forward(words, to: thread, snapshot: snapshot, youPicked: youPicked, behavior: settings.followUpBehavior, asked: asked, refused: refused, unheard: unheard)
-                sent?(id, false)
+                forward(words, to: thread, snapshot: snapshot, youPicked: youPicked, behavior: settings.followUpBehavior, asked: asked, landed: { landing in
+                    landed?(LockdownLanding(landing: landing, kitten: kitten))
+                })
                 return
             }
             await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
@@ -86,12 +91,8 @@ extension AppController {
                     done.resume()
                 }
                 give(words, to: kitten, snapshot: snapshot, youPicked: youPicked, asked: asked, onStarted: { landing in
-                    let id = landing.thread
-                    if let id { self.keepLockdownThread(id, of: kitten) }
-                    sent?(id, true)
-                    finish()
-                }, refused: {
-                    refused?()
+                    if let id = landing.thread { self.keepLockdownThread(id, of: kitten) }
+                    landed?(LockdownLanding(landing: landing, kitten: kitten, startsThread: true))
                     finish()
                 })
             }

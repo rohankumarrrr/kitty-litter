@@ -662,19 +662,19 @@ extension AppController {
     private func sendLockedDown(_ words: String, echoID: String, file: ScreenSnapshot?) {
         let sentAt = now()
         let fallbackTitle = String(words.prefix { !$0.isNewline }.prefix(60))
-        sendLockedDown(words, snapshot: file, youPicked: true, sent: { [weak self] id, starting in
+        sendLockedDown(words, snapshot: file, youPicked: true) { [weak self] sent in
             guard let self else { return }
-            guard let id else {
-                self.channels.failed(echoID, because: CatWords.didntStart)
-                self.updateShadesRoute(echoID) {
+            guard let id = sent.landing.thread else {
+                guard case .stopped(let why) = sent.landing else { return }
+                self.channels.failed(echoID, because: why)
+                return self.updateShadesRoute(echoID) {
                     $0.kind = .failed
-                    $0.note = CatWords.didntStart
+                    $0.note = why
                 }
-                return
             }
             self.channels.delivered(echoID)
-            let kitten = self.lockedDownKitten
-            if starting, let kitten {
+            let kitten = sent.kitten
+            if sent.startsThread, let kitten {
                 self.messagesThreads[id] = self.messagesThreads[id] ?? sentAt
                 self.channels.sent(ChannelMessage(exchangeID: "started-\(echoID)", kind: .ask, speaker: .you, text: words, at: sentAt, threadID: id, threadTitle: ""), in: .of(kitten))
             }
@@ -688,21 +688,8 @@ extension AppController {
                 $0.threadTitle = threadTitle
                 $0.note = nil
             }
-            self.catSays(starting ? CatWords.passedOnToKitten : CatWords.passedOnToSession)
-        }, refused: { [weak self] in
-            let why = CatWords.cantTakeFiles(self?.lockedDownKitten?.name ?? CatWords.shades)
-            self?.channels.failed(echoID, because: why)
-            self?.updateShadesRoute(echoID) {
-                $0.kind = .failed
-                $0.note = why
-            }
-        }, unheard: { [weak self] why in
-            self?.channels.failed(echoID, because: why)
-            self?.updateShadesRoute(echoID) {
-                $0.kind = .failed
-                $0.note = why
-            }
-        })
+            self.catSays(sent.startsThread ? CatWords.passedOnToKitten : CatWords.passedOnToSession)
+        }
     }
 
     private enum RouterTurnOutcome {
