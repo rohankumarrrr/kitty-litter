@@ -21,6 +21,7 @@ A desktop app for macOS whose cat, Shades, sees your screen when you ask, answer
 ```bash
 swift build
 swift test
+scripts/test-in-parts.sh  # every test in three parts at the same time, as GitHub runs them
 scripts/install.sh  # builds, signs and swaps in Shades.app, and rolls back if the new copy doesn't come up
 scripts/install.sh --pull  # the same, after stopping for uncommitted work and pulling
 scripts/bundle.sh   # just builds Shades.app
