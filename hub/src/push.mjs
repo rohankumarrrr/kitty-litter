@@ -263,7 +263,7 @@ export class PushDispatcher {
     return true;
   }
 
-  async notify({ alertId, who, kind, openKey, channelKey }) {
+  async notify({ alertId, kitten = null, kind, openKey, channelKey }) {
     if (!alertId || this.sentAlerts.has(alertId)) return { sent: 0, skipped: 'duplicate' };
     const needsYou = kind !== 'finished';
     if (!this.allowsNotification({ channelKey, needsYou })) {
@@ -276,7 +276,7 @@ export class PushDispatcher {
     }
 
     const payload = {
-      title: notificationTitle(who, kind),
+      title: notificationTitle(kitten?.name, kind),
       tag: String(alertId).slice(0, 160),
       key: String(openKey || 'activity').slice(0, 200),
     };

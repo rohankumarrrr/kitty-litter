@@ -455,9 +455,9 @@ describe('Interrogate guardrail regression tests', () => {
         },
       });
       const longTitle = 'A'.repeat(5000);
-      const r1 = await dispatcher.notify({ alertId: 'retry-1', who: longTitle, kind: 'finished', openKey: 'threads' });
+      const r1 = await dispatcher.notify({ alertId: 'retry-1', kitten: { name: longTitle }, kind: 'finished', openKey: 'threads' });
       assert.equal(r1.sent, 0);
-      const r2 = await dispatcher.notify({ alertId: 'retry-1', who: longTitle, kind: 'finished', openKey: 'threads' });
+      const r2 = await dispatcher.notify({ alertId: 'retry-1', kitten: { name: longTitle }, kind: 'finished', openKey: 'threads' });
       assert.equal(r2.sent, 1);
       assert.equal(attempts, 2);
       assert.ok(lastBodyLen <= 4096);
