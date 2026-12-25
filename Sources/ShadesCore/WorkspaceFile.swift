@@ -407,7 +407,7 @@ public enum WorkspaceFile {
     }
 
     private static func isNamedLikeAFile(_ code: String, _ kind: WorkspaceFileKind, _ fileExtension: String) -> Bool {
-        kind != .other || code.contains("/") || otherFileExtensions.contains(fileExtension)
+        kind != .other || (code.contains("/") && !code.contains("..")) || otherFileExtensions.contains(fileExtension)
     }
 
     public static func prepareSpacedMarkdownFileLinks(in text: String, roots: [String] = [], isServer: Bool = false) -> String {
@@ -432,14 +432,11 @@ public enum WorkspaceFile {
                 result.append(line)
                 continue
             }
-            if let first = trimmed.first, first == "`" || first == "~" {
-                let run = trimmed.prefix(while: { $0 == first }).count
-                if run >= 3 {
-                    fence = first
-                    fenceCount = run
-                    result.append(line)
-                    continue
-                }
+            if let opened = openingFence(trimmed) {
+                fence = opened.mark
+                fenceCount = opened.count
+                result.append(line)
+                continue
             }
             if !line.contains("](") || !line.contains(" ") {
                 result.append(line)
@@ -858,6 +855,14 @@ public enum WorkspaceFile {
         }
     }
 
+    private static func openingFence(_ line: Substring) -> (mark: Character, count: Int)? {
+        guard let mark = line.first, mark == "`" || mark == "~" else { return nil }
+        let rest = line.drop(while: { $0 == mark })
+        let count = line.distance(from: line.startIndex, to: rest.startIndex)
+        guard count >= 3, mark == "~" || !rest.contains("`") else { return nil }
+        return (mark, count)
+    }
+
     private static func withoutFencedCodeBlocks(_ text: String) -> String {
         var kept: [String] = []
         var fence: Character?
@@ -873,14 +878,11 @@ public enum WorkspaceFile {
                 kept.append("")
                 continue
             }
-            if let first = trimmed.first, first == "`" || first == "~" {
-                let run = trimmed.prefix(while: { $0 == first }).count
-                if run >= 3 {
-                    fence = first
-                    fenceCount = run
-                    kept.append("")
-                    continue
-                }
+            if let opened = openingFence(trimmed) {
+                fence = opened.mark
+                fenceCount = opened.count
+                kept.append("")
+                continue
             }
             kept.append(String(line))
         }
@@ -977,7 +979,7 @@ public enum WorkspaceFile {
                     let afterBracket = text.index(after: closeBracket)
                     if afterBracket < lineEnd, text[afterBracket] == ":" {
                         let rawDest = String(text[text.index(after: afterBracket)..<lineEnd]).trimmingCharacters(in: .whitespaces)
-                        if !rawDest.isEmpty {
+                        if isLinkDestination(rawDest) {
                             occupied.append(lineStart..<lineEnd)
                             if let target = markdownLinkPath(rawDest),
                                let ref = normalize(target, preparedRoots: preparedRoots, isServer: isServer) {
@@ -989,6 +991,12 @@ public enum WorkspaceFile {
             }
             lineStart = nextLine
         }
+    }
+
+    private static func isLinkDestination(_ raw: String) -> Bool {
+        let alone = stripTrailingMarkdownTitle(raw)
+        if alone.hasPrefix("<") { return alone.firstIndex(of: ">") == alone.indices.last }
+        return !alone.isEmpty && !alone.contains(where: \.isWhitespace)
     }
 
     private static func markdownLinkPath(_ raw: String) -> String? {
