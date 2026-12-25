@@ -174,6 +174,26 @@ final class T3ThreadReaderTests: XCTestCase {
         XCTAssertEqual(t3.reads.map { $0.after == nil }, [true, false, true, true, true])
     }
 
+    func testAT3ThatWasOnlySlowOnceIsAskedForWhatsNewAgain() async throws {
+        var limits = T3ThreadReader.Limits()
+        limits.endsWithin = .milliseconds(50)
+        limits.triesAgainAfter = .milliseconds(100)
+        let (reader, t3, _) = try await start(limits: limits)
+        try await assertReadsWhatT3Has(reader, t3, "the first read")
+        t3.marksTheEnd = false
+        t3.thread.aFewSecondsOfWork()
+        try await assertReadsWhatT3Has(reader, t3, "without the end")
+        t3.marksTheEnd = true
+        t3.forgetReads()
+        let id = id
+        let isBack = await until {
+            _ = await reader.read(id)
+            return t3.reads.last?.after != nil
+        }
+        XCTAssertTrue(isBack, "one slow answer mustn't leave it reading whole for as long as the connection lasts")
+        try await assertReadsWhatT3Has(reader, t3, "once it's quick again")
+    }
+
     func testAT3ThatStopsAnsweringGivesNothingRatherThanWhatItHad() async throws {
         var limits = T3ThreadReader.Limits()
         limits.endsWithin = .milliseconds(50)
