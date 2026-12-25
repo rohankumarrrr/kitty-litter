@@ -14,7 +14,7 @@ The hub runs in two modes and switches between them automatically without droppi
    - Marks Mac routines (`machine: "mac"`) as `text: "offline"` with `detail: "Paused · Mac asleep · Mac"`, while server routines (`machine: "server"`) stay live and controllable (pause/resume and Run now).
    - Marks Mac-only kittens (`runsOn !== "server"`) with `state: "Mac asleep"` and `dot: "offline"` on Home and disables their composer with `Paused · Mac asleep`.
    - Runs a text-only Shades router on the server for the `shades` channel, routing `@kitten` mentions and server work directly to local T3 and telling you plainly when an ask belongs to a paused Mac-only kitten or thread.
-   - Sends RFC 8291 (`aes128gcm`) + RFC 8292 (VAPID ES256) Web Push notifications when a server thread needs approval/answer or finishes while the Mac is asleep.
+   - Sends RFC 8291 (`aes128gcm`) + RFC 8292 (VAPID ES256) Web Push notifications when a server thread needs approval/answer or finishes while the Mac is asleep. Each says only who and what kind, as the Mac's own do: the kitten's name, or "An agent" when no kitten owns the thread, and never the thread's title, since your phone can show it on the lock screen.
    - Returns `503 {"error":"unavailable"}` on `POST /voice` while the Mac is asleep.
    - Records read marks, dismissed cards, server Shades routes, and new push subscriptions into `reconcile.json` and sends them back to `Shades.app` when the Mac wakes and reconnects.
 

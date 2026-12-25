@@ -117,7 +117,7 @@ describe('Web Push RFC 8291 & RFC 8292', () => {
         },
       });
 
-      const first = await dispatcher.notify({ alertId: 'a1', who: 'Builder', kind: 'approval', openKey: 'activity' });
+      const first = await dispatcher.notify({ alertId: 'a1', kitten: { name: 'Builder' }, kind: 'approval', openKey: 'activity' });
       assert.equal(first.sent, 1);
       assert.equal(sentRequests.length, 2);
       assert.equal(state.auth.pushSubscriptions.length, 1);
@@ -128,11 +128,11 @@ describe('Web Push RFC 8291 & RFC 8292', () => {
       assert.equal(decrypted.tag, 'a1');
       assert.equal(decrypted.key, 'activity');
 
-      const dup = await dispatcher.notify({ alertId: 'a1', who: 'Builder', kind: 'approval', openKey: 'activity' });
+      const dup = await dispatcher.notify({ alertId: 'a1', kitten: { name: 'Builder' }, kind: 'approval', openKey: 'activity' });
       assert.equal(dup.skipped, 'duplicate');
 
       state.syncSnapshot({ notifyFinished: 'off', doNotDisturb: false, channelNotifications: {} });
-      const blockedFinished = await dispatcher.notify({ alertId: 'a2', who: 'Builder', kind: 'finished', openKey: 'threads' });
+      const blockedFinished = await dispatcher.notify({ alertId: 'a2', kitten: { name: 'Builder' }, kind: 'finished', openKey: 'threads' });
       assert.equal(blockedFinished.skipped, 'prefs');
 
       const built = buildPushRequest({ title: 'hi', tag: 't1', key: 'home' }, sub1, vapid.privateKey);
