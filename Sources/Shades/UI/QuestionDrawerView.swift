@@ -90,6 +90,7 @@ final class QuestionDrawerView: QuietView {
             self.kittenName = kittenName
             self.jacket = jacket
             selections = Dictionary(uniqueKeysWithValues: existingAnswers.enumerated().map { ($0.offset, $0.element) })
+            answersTaken = existingAnswers.count
             partIndex = min(existingAnswers.count, max((question?.form?.parts.count ?? 1) - 1, 0))
             rebuildChoices()
             if question == nil {
@@ -108,12 +109,13 @@ final class QuestionDrawerView: QuietView {
         self.question = question
         self.kittenName = kittenName
         self.jacket = jacket
-        if existingAnswers.count > partIndex, existingAnswers.count < parts.count {
+        if existingAnswers.count > max(answersTaken, partIndex), existingAnswers.count < parts.count {
             for (index, answer) in existingAnswers.enumerated() { selections[index] = answer }
             partIndex = existingAnswers.count
             rebuildChoices()
             needsLayout = true
         }
+        answersTaken = existingAnswers.count
         promptLabel.text = promptText
         updateButtons()
         needsDisplay = true

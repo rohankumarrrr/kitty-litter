@@ -428,6 +428,33 @@ final class DraftStoreTests: XCTestCase {
         XCTAssertEqual(reloaded.draft(for: .place(.channel(.of(steve))))?.text, "Draft typed in Build B")
     }
 
+    func testABuildThatCantReadTheOldKeyPutsTheOldFileAsideAndKeepsSaving() throws {
+        let file = try tempFile()
+        let keychain = FakeDraftKeychain(build: "build-a")
+        keychain.readsOtherBuilds = false
+        func store() -> DraftStore {
+            DraftStore(fileURL: file, keys: KeychainDraftKeys(keychain: keychain), now: { self.baseDate }, debounce: 0)
+        }
+        store().set(SavedDraft(text: "Typed in build A", updatedAt: baseDate), for: .thread("t1"))
+        let old = try Data(contentsOf: file)
+
+        keychain.build = "build-b"
+        keychain.allowAdd = false
+        let locked = store()
+        locked.set(SavedDraft(text: "Typed in build B", updatedAt: baseDate), for: .thread("t2"))
+        XCTAssertEqual(try Data(contentsOf: file), old, "a locked Keychain, which takes no new key, leaves the file alone")
+
+        keychain.allowAdd = true
+        locked.flush()
+        XCTAssertEqual(store().draft(for: .thread("t2"))?.text, "Typed in build B")
+        XCTAssertEqual(try Data(contentsOf: DraftStore.setAside(file)), old, "the drafts it can't open are kept")
+
+        store().set(SavedDraft(text: "And again", updatedAt: baseDate), for: .thread("t3"))
+        XCTAssertEqual(store().draft(for: .thread("t2"))?.text, "Typed in build B")
+        XCTAssertEqual(store().draft(for: .thread("t3"))?.text, "And again")
+        XCTAssertEqual(keychain.added.count, 2, "one key a build, not one a launch")
+    }
+
     func testSwitchingAwayWhileKeychainLockedPreservesPreExistingEncryptedDraftOnUnlock() throws {
         let file = try tempFile()
         let keys = MemoryDraftKeys()

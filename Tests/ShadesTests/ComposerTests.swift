@@ -249,6 +249,28 @@ final class ComposerTests: XCTestCase {
         XCTAssertTrue(composer.questionDrawer.isHidden)
     }
 
+    func testBackInAQuestionStaysBackWhateverT3SaysNext() throws {
+        let (window, composer) = hostComposer()
+        let parts = ["Which branch?", "Which day?", "Any note?"].map {
+            AnswerForm.Part(key: $0, text: $0, options: ["One", "Two"], values: ["one", "two"], takesOwnWords: false)
+        }
+        let question = AgentQuestion(id: "q1", threadID: "t1", threadTitle: "Release", text: "Which branch?", form: AnswerForm(parts: parts))
+        composer.show(.question(question))
+        composer.showQuestion(question, kittenName: "Steve", jacket: nil, existingAnswers: [["one"]])
+        layout(composer, in: window)
+        XCTAssertEqual(composer.questionDrawer.partIndex, 1)
+
+        try Press.click(composer.questionDrawer.back)
+        composer.showQuestion(question, kittenName: "Steve", jacket: nil, existingAnswers: [["one"]])
+        XCTAssertEqual(composer.questionDrawer.partIndex, 0, "an update with nothing new in it undid Back")
+        XCTAssertTrue(composer.questionDrawer.pickNumberKey(2))
+        composer.showQuestion(question, kittenName: "Steve", jacket: nil, existingAnswers: [["one"]])
+        XCTAssertEqual(composer.questionDrawer.selections[0], ["two"], "nor does it undo what you picked instead")
+
+        composer.showQuestion(question, kittenName: "Steve", jacket: nil, existingAnswers: [["one"], ["two"]])
+        XCTAssertEqual(composer.questionDrawer.partIndex, 2, "a part answered in the thread still moves it on")
+    }
+
     func testQueueingSendNowRemoveFlushAndRestore() throws {
         let (window, composer) = hostComposer()
         var sent: [(String, Bool)] = []
@@ -283,7 +305,7 @@ final class ComposerTests: XCTestCase {
         XCTAssertEqual(sent.last?.0, "Third queued\nFourth queued")
         XCTAssertTrue(composer.queuedMessages.isEmpty)
 
-        composer.restoreQueuedMessages([QueuedMessage(id: "r1", text: "Retry me", attachments: [], alsoSent: false)], notice: "Couldn't send queued message.")
+        composer.restoreQueuedMessages([QueuedMessage(id: "r1", text: "Retry me", attachments: [], target: .thread(id: "t1", title: "Work"), alsoSent: false)], notice: "Couldn't send queued message.")
         layout(composer, in: window)
         XCTAssertEqual(composer.queuedMessages.map(\.text), ["Retry me"])
         XCTAssertEqual(composer.noticeView.text, "Couldn't send queued message.")
