@@ -148,6 +148,25 @@ final class StopAndCarryOnTests: XCTestCase {
         XCTAssertNil(controller.stoppedChildrenNotices["parent"])
     }
 
+    func testTheHelpersStillGoingAreSaidThoughT3ListsTheStoppedRunAWhileLonger() async throws {
+        let (controller, backend, _) = makeController()
+        let parent = makeThread("parent", title: "Coordinate", status: .running, activeRunID: "rp", lastRunID: "rp")
+        let child = makeThread("child", title: "Subtask A", status: .running, activeRunID: "rc", lastRunID: "rc", startedByAgent: true)
+        backend.origins["child"] = ThreadOrigin(title: "Subtask A", projectPath: steve.folder, startedBy: .thread("parent"))
+        controller.threadsChanged([parent, child])
+        controller.messagesAction(.stopThread("parent"))
+        await until { controller.stoppedChildrenNotices["parent"] == ["child"] }
+
+        controller.threadsChanged([parent, child])
+        XCTAssertEqual(controller.stoppedChildrenNotices["parent"], ["child"], "T3 hasn't said the run ended yet")
+        let stopped = makeThread("parent", title: "Coordinate", status: .interrupted, activeRunID: nil, lastRunID: "rp")
+        controller.threadsChanged([stopped, child])
+        XCTAssertEqual(controller.stoppedChildrenNotices["parent"], ["child"])
+
+        controller.threadsChanged([makeThread("parent", title: "Coordinate", status: .running, activeRunID: "rp2", lastRunID: "rp2"), child])
+        XCTAssertNil(controller.stoppedChildrenNotices["parent"], "it's working again, so there's nothing left over to say")
+    }
+
     func testCarryOnMakesOneExplicitTryPreservesModelAndModeAndIncludesOffClaudeReminder() async throws {
         let (controller, backend, _) = makeController()
         let claudeFailed = makeThread("t-claude", status: .failed, lastRunID: "rc1", provider: "claudeAgent", model: "claude-opus-5-5")

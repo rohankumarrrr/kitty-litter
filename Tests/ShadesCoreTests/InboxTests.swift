@@ -440,6 +440,18 @@ final class InboxTests: XCTestCase {
         XCTAssertTrue(inbox.entries.isEmpty)
     }
 
+    func testClearingWhatWasThereAtATimeLeavesWhatCameLater() {
+        var inbox = Inbox(since: start)
+        inbox.file(SortedReport(shipped: "A."), from: thread("s"), startedBy: .you, at: start, id: counter())
+        inbox.file(SortedReport(shipped: "B."), from: thread("n"), startedBy: .you, at: start.addingTimeInterval(60), id: { "later" })
+        inbox.clear(.shipped, thereAt: start.addingTimeInterval(-1), at: start.addingTimeInterval(90))
+        XCTAssertEqual(inbox.entries.map(\.text), ["A.", "B."])
+        inbox.clear(.shipped, thereAt: start, at: start.addingTimeInterval(90))
+        XCTAssertEqual(inbox.entries.map(\.text), ["B."])
+        inbox.clear(.shipped, at: start.addingTimeInterval(90))
+        XCTAssertTrue(inbox.entries.isEmpty)
+    }
+
     func testANoteAlongsideRowsIsntLostOrSaidTwice() {
         var inbox = Inbox(since: start)
         inbox.file(SortedReport(shipped: "A.", note: "Also this."), from: thread(), startedBy: .you, at: start, id: counter())

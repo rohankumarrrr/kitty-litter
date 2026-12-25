@@ -311,10 +311,44 @@ extension AppController {
     func send(_ words: String, to target: MessageTarget, shownIn channel: ChannelID?, alsoSent: Bool = false, echoID: String = "sent-\(UUID().uuidString)", files: [Drop] = [], fromPhone: Bool = false, alternate: Bool = false) {
         guard !files.isEmpty else { return send(words, to: target, shownIn: channel, alsoSent: alsoSent, echoID: echoID, snapshot: nil, alternate: alternate) }
         let words = words.isEmpty ? CatWords.summarize : words
-        let files = Array(files.prefix(Drop.mostAtOnce))
-        let shown = files.map {
-            ChannelFile(name: $0.name, thumbnail: $0.thumbnail(), isVideo: $0.isVideo, mimeType: $0.mimeType, byteCount: $0.byteCount)
+        let parts = stride(from: 0, to: files.count, by: Drop.mostAtOnce).map { Array(files[$0...].prefix(Drop.mostAtOnce)) }
+        guard parts.count > 1, case .thread = target else {
+            return attach(parts[0], to: words, for: target, shownIn: channel, alsoSent: alsoSent, echoID: echoID, fromPhone: fromPhone, alternate: alternate)
         }
+        Task {
+            var stopped: String?
+            for (index, part) in parts.enumerated() {
+                let said = index == 0 ? words : CatWords.moreFiles(part.count)
+                let partID = index == 0 ? echoID : "\(echoID)-\(index + 1)"
+                if let stopped {
+                    showSent(said, echoID: partID, files: part.map(Self.shown), to: target, in: channel)
+                    channels.failed(partID, because: stopped)
+                    continue
+                }
+                let landing = await withCheckedContinuation { next in
+                    attach(part, to: said, for: target, shownIn: channel, alsoSent: alsoSent, echoID: partID, fromPhone: fromPhone, alternate: alternate) { next.resume(returning: $0) }
+                }
+                if case .stopped(let why) = landing { stopped = why }
+            }
+        }
+    }
+
+    private static func shown(_ file: Drop) -> ChannelFile {
+        ChannelFile(name: file.name, thumbnail: file.thumbnail(), isVideo: file.isVideo, mimeType: file.mimeType, byteCount: file.byteCount)
+    }
+
+    private func attach(
+        _ files: [Drop],
+        to words: String,
+        for target: MessageTarget,
+        shownIn channel: ChannelID?,
+        alsoSent: Bool,
+        echoID: String,
+        fromPhone: Bool,
+        alternate: Bool,
+        landed: ((Landing) -> Void)? = nil
+    ) {
+        let shown = files.map(Self.shown)
         attachTask = Task {
             let snapshot = await Task.detached { Drop.snapshot(of: files) }.value
             guard let snapshot else {
@@ -322,9 +356,11 @@ extension AppController {
                     recordShadesRoute(ShadesRoute(id: echoID, asked: words, at: now(), kind: .failed, note: CatWords.cantReadThat, hasFiles: true, filesFromPhone: fromPhone))
                 }
                 showSent(words, echoID: echoID, files: shown, to: target, in: channel)
-                return channels.failed(echoID, because: CatWords.cantReadThat)
+                channels.failed(echoID, because: CatWords.cantReadThat)
+                landed?(.stopped(CatWords.cantReadThat))
+                return
             }
-            send(words, to: target, shownIn: channel, alsoSent: alsoSent, echoID: echoID, snapshot: snapshot, files: shown, fromPhone: fromPhone, alternate: alternate)
+            send(words, to: target, shownIn: channel, alsoSent: alsoSent, echoID: echoID, snapshot: snapshot, files: shown, fromPhone: fromPhone, alternate: alternate, landed: landed)
         }
     }
 
@@ -348,7 +384,7 @@ extension AppController {
         if refresh { channels.refresh() }
     }
 
-    private func send(_ words: String, to target: MessageTarget, shownIn channel: ChannelID?, alsoSent: Bool, echoID: String, snapshot: ScreenSnapshot?, files: [ChannelFile] = [], fromPhone: Bool = false, alternate: Bool = false) {
+    private func send(_ words: String, to target: MessageTarget, shownIn channel: ChannelID?, alsoSent: Bool, echoID: String, snapshot: ScreenSnapshot?, files: [ChannelFile] = [], fromPhone: Bool = false, alternate: Bool = false, landed: ((Landing) -> Void)? = nil) {
         func echo(threadID: String = "", title: String = "", startsThread: Bool = false, isReply: Bool = false) {
             guard let channel else { return }
             let message = ChannelMessage(exchangeID: echoID, kind: .ask, speaker: .you, text: words, at: now(), threadID: threadID, threadTitle: title, files: files, isSending: true)
@@ -388,7 +424,9 @@ extension AppController {
             if inbox.clearAppRelay(for: id) { keepInbox() }
             echo(threadID: id, title: title, isReply: true)
             guard let thread = latestThreads.first(where: { $0.id == id }) ?? channels.listed(id) else {
-                return channels.failed(echoID, because: CatWords.cantTakeFiles(title))
+                channels.failed(echoID, because: CatWords.cantTakeFiles(title))
+                landed?(.stopped(CatWords.cantTakeFiles(title)))
+                return
             }
             let choiceEntry = report.flatMap { reportID in inbox.entries.first { $0.id == reportID && $0.threadID == id && $0.choice != nil } }
             let own = inbox.entries.filter { $0.threadID == id && !$0.isStanding }
@@ -414,6 +452,7 @@ extension AppController {
                 }
                 self?.channels.failed(echoID, because: problem)
             } landed: { [weak self] landing in
+                landed?(landing)
                 guard let self, let entryID else { return }
                 switch landing {
                 case .reached, .reachedWithoutFile:
@@ -662,19 +701,19 @@ extension AppController {
     private func sendLockedDown(_ words: String, echoID: String, file: ScreenSnapshot?) {
         let sentAt = now()
         let fallbackTitle = String(words.prefix { !$0.isNewline }.prefix(60))
-        sendLockedDown(words, snapshot: file, youPicked: true, sent: { [weak self] id, starting in
+        sendLockedDown(words, snapshot: file, youPicked: true) { [weak self] sent in
             guard let self else { return }
-            guard let id else {
-                self.channels.failed(echoID, because: CatWords.didntStart)
-                self.updateShadesRoute(echoID) {
+            guard let id = sent.landing.thread else {
+                guard case .stopped(let why) = sent.landing else { return }
+                self.channels.failed(echoID, because: why)
+                return self.updateShadesRoute(echoID) {
                     $0.kind = .failed
-                    $0.note = CatWords.didntStart
+                    $0.note = why
                 }
-                return
             }
             self.channels.delivered(echoID)
-            let kitten = self.lockedDownKitten
-            if starting, let kitten {
+            let kitten = sent.kitten
+            if sent.startsThread, let kitten {
                 self.messagesThreads[id] = self.messagesThreads[id] ?? sentAt
                 self.channels.sent(ChannelMessage(exchangeID: "started-\(echoID)", kind: .ask, speaker: .you, text: words, at: sentAt, threadID: id, threadTitle: ""), in: .of(kitten))
             }
@@ -688,21 +727,8 @@ extension AppController {
                 $0.threadTitle = threadTitle
                 $0.note = nil
             }
-            self.catSays(starting ? CatWords.passedOnToKitten : CatWords.passedOnToSession)
-        }, refused: { [weak self] in
-            let why = CatWords.cantTakeFiles(self?.lockedDownKitten?.name ?? CatWords.shades)
-            self?.channels.failed(echoID, because: why)
-            self?.updateShadesRoute(echoID) {
-                $0.kind = .failed
-                $0.note = why
-            }
-        }, unheard: { [weak self] why in
-            self?.channels.failed(echoID, because: why)
-            self?.updateShadesRoute(echoID) {
-                $0.kind = .failed
-                $0.note = why
-            }
-        })
+            self.catSays(sent.startsThread ? CatWords.passedOnToKitten : CatWords.passedOnToSession)
+        }
     }
 
     private enum RouterTurnOutcome {

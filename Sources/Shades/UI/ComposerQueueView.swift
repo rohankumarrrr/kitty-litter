@@ -68,7 +68,7 @@ final class ComposerQueueView: QuietView {
     static func joined(_ items: [QueuedMessage]) -> (text: String, attachments: [Drop], alsoSent: Bool) {
         let text = items.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n")
         var files: [Drop] = []
-        for drop in items.flatMap(\.attachments) where files.count < ComposerAttachmentStrip.maxCount && !files.contains(drop) {
+        for drop in items.flatMap(\.attachments) where !files.contains(drop) {
             files.append(drop)
         }
         return (text, files, items.contains(where: \.alsoSent))

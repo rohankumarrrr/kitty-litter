@@ -14,15 +14,23 @@ actor T3ThreadHub {
     private var summaries: [String: String] = [:]
     private var questions: [String: T3ThreadList.QuestionWords] = [:]
     private var fetching: Set<String> = []
+    private var unanswered: [String: Int] = [:]
+    private var waitingToAsk: Set<String> = []
+    private let quickestAsk: Double
+    private let slowestAsk: Double
     private var loadWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
 
     init(
         socket: T3Socket,
         scratchRoot: String?,
+        quickestAsk: Double = 1,
+        slowestAsk: Double = 30,
         onShellItems: (@Sendable ([T3Wire.ShellItem]) -> Void)? = nil,
         onConnectionChange: (@Sendable (Bool) -> Void)? = nil
     ) {
         self.socket = socket
+        self.quickestAsk = quickestAsk
+        self.slowestAsk = slowestAsk
         self.onShellItems = onShellItems
         self.onConnectionChange = onConnectionChange
         list = T3ThreadList(scratchRoot: scratchRoot)
@@ -120,14 +128,45 @@ actor T3ThreadHub {
         guard !items.isEmpty else { return }
         for item in items {
             list.apply(item)
-            if case .snapshot = item { published = nil }
+            if case .snapshot = item {
+                published = nil
+                waitingToAsk = []
+            }
         }
         if list.isLoaded {
             resumeWaiters()
         }
+        fetchMissingWords()
+        publish()
+    }
+
+    private func fetchMissingWords() {
         fetchMissingSummaries()
         fetchMissingQuestions()
-        publish()
+        unanswered = unanswered.filter { asked, _ in
+            list.pendingApprovals.contains { $0.requestID == asked } || list.pendingQuestions.contains { $0.requestID == asked }
+        }
+    }
+
+    private func mayAsk(about requestID: String) -> Bool {
+        !fetching.contains(requestID) && !waitingToAsk.contains(requestID)
+    }
+
+    private func didntLoad(_ requestID: String) {
+        fetching.remove(requestID)
+        waitingToAsk.insert(requestID)
+        let tries = unanswered[requestID, default: 0]
+        unanswered[requestID] = tries + 1
+        let wait = min(quickestAsk * pow(2, Double(tries)), slowestAsk)
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            await self?.askAgain(about: requestID)
+        }
+    }
+
+    private func askAgain(about requestID: String) {
+        guard subscription != nil, waitingToAsk.remove(requestID) != nil else { return }
+        fetchMissingWords()
     }
 
     private func publish() {
@@ -145,45 +184,60 @@ actor T3ThreadHub {
         let pendingIDs = Set(pendingApprovals.map(\.requestID))
         summaries = summaries.filter { pendingIDs.contains($0.key) }
 
-        for pending in pendingApprovals where summaries[pending.requestID] == nil && !fetching.contains(pending.requestID) {
+        for pending in pendingApprovals where summaries[pending.requestID] == nil && mayAsk(about: pending.requestID) {
             fetching.insert(pending.requestID)
             Task { [weak self] in
                 guard let self else { return }
-                let summary = await self.loadSummary(pending)
-                await self.didLoad(summary, for: pending.requestID)
+                do {
+                    let summary = try await self.loadSummary(pending)
+                    await self.didLoad(summary, for: pending.requestID)
+                } catch {
+                    await self.didntLoad(pending.requestID)
+                }
             }
         }
     }
 
-    private func loadSummary(_ pending: T3ThreadList.PendingApproval) async -> String {
-        let item = await requestItem(requestID: pending.requestID, threadID: pending.threadID)
+    private func loadSummary(_ pending: T3ThreadList.PendingApproval) async throws -> String {
+        let item = try await requestItem(requestID: pending.requestID, threadID: pending.threadID)
         var related: T3Wire.TurnItem?
         if let ref = item?.nativeItemRef {
-            related = await turnItem(id: T3Wire.providerItemID(ref), threadID: pending.threadID)
+            related = try await turnItem(id: T3Wire.providerItemID(ref), threadID: pending.threadID)
         }
         return T3Wire.approvalSummary(kind: pending.kind, item: item, related: related, provider: pending.provider)
     }
 
-    private func requestItem(requestID: String, threadID: String) async -> T3Wire.TurnItem? {
+    private func requestItem(requestID: String, threadID: String) async throws -> T3Wire.TurnItem? {
         let id = T3Wire.approvalItemID(requestID: requestID)
-        if let item = await turnItem(id: id, threadID: threadID) { return item }
+        if let item = try await turnItem(id: id, threadID: threadID) { return item }
 
         // Outside the repo: an approval's item ID is T3's convention, not a promise, so it may not be found.
-        let projection: T3Wire.Projection? = try? await socket.call(
-            T3Wire.Method.getThreadProjection,
-            T3Wire.GetThreadProjection(threadId: threadID)
-        )
+        let projection: T3Wire.Projection? = try await unlessRefused {
+            try await self.socket.call(T3Wire.Method.getThreadProjection, T3Wire.GetThreadProjection(threadId: threadID))
+        }
         return projection?.turnItems.lazy.compactMap(\.value).first { $0.requestId == requestID }
     }
 
-    private func turnItem(id: String, threadID: String) async -> T3Wire.TurnItem? {
-        let request = T3Wire.GetTurnItem(threadId: threadID, itemId: id)
-        let result: T3Wire.TurnItemResult? = try? await socket.call(T3Wire.Method.getTurnItem, request)
+    private func turnItem(id: String, threadID: String) async throws -> T3Wire.TurnItem? {
+        let result: T3Wire.TurnItemResult? = try await unlessRefused {
+            try await self.socket.call(T3Wire.Method.getTurnItem, T3Wire.GetTurnItem(threadId: threadID, itemId: id))
+        }
         return result?.item
+    }
+
+    private func unlessRefused<Answer>(_ ask: () async throws -> Answer) async throws -> Answer? {
+        do {
+            return try await ask()
+        } catch T3Error.rejected {
+            return nil
+        } catch T3Error.incompatibleServer {
+            return nil
+        }
     }
 
     private func didLoad(_ summary: String, for requestID: String) {
         fetching.remove(requestID)
+        unanswered[requestID] = nil
         summaries[requestID] = summary
         publish()
     }
@@ -193,11 +247,16 @@ actor T3ThreadHub {
         let pendingIDs = Set(pendingQuestions.map(\.requestID))
         questions = questions.filter { pendingIDs.contains($0.key) }
 
-        for pending in pendingQuestions where questions[pending.requestID] == nil && !fetching.contains(pending.requestID) {
+        for pending in pendingQuestions where questions[pending.requestID] == nil && mayAsk(about: pending.requestID) {
             fetching.insert(pending.requestID)
             Task { [weak self] in
                 guard let self else { return }
-                let item = await self.requestItem(requestID: pending.requestID, threadID: pending.threadID)
+                let item: T3Wire.TurnItem?
+                do {
+                    item = try await self.requestItem(requestID: pending.requestID, threadID: pending.threadID)
+                } catch {
+                    return await self.didntLoad(pending.requestID)
+                }
                 let first = item?.questions?.first
                 let words = T3ThreadList.QuestionWords(
                     text: first?.question ?? "",
@@ -212,6 +271,7 @@ actor T3ThreadHub {
 
     private func didLoad(_ words: T3ThreadList.QuestionWords, for requestID: String) {
         fetching.remove(requestID)
+        unanswered[requestID] = nil
         questions[requestID] = words
         publish()
     }

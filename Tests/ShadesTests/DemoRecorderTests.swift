@@ -13,13 +13,16 @@ final class DemoRecorderTests: XCTestCase {
     }
 
     func testARecordingLoopsAndKeepsOnlyWhatChanged() async throws {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("shades-recording-\(UUID().uuidString).gif")
-        defer { try? FileManager.default.removeItem(at: file) }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("shades-recording-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("\(folder.lastPathComponent).gif")
+        let frames = folder.appendingPathComponent("frames", isDirectory: true)
         let frame = CGRect(x: 100, y: 100, width: 20, height: 20)
         let (before, after) = (square(0.2), square(0.8))
         var taken = 0
         let recorder = DemoRecorder(
             file: file,
+            framesFolder: frames,
             windows: { taken += 1; return [(taken <= 3 ? before : after, frame)] },
             onPage: false,
             phone: nil,
@@ -39,5 +42,7 @@ final class DemoRecorderTests: XCTestCase {
         XCTAssertEqual(seconds, 0.75, accuracy: 0.01, "and lasts as long as it was shown, three frames a quarter of a second apart")
         let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
         XCTAssertEqual(image.width, Int((20 + 48) * DemoRecorder.scale), "the window with room around it, sharp on a Retina screen")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: frames.appendingPathComponent(folder.lastPathComponent).path).sorted(), ["00.png", "01.png"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ".verify/shades/record/\(folder.lastPathComponent)"), "a test leaves nothing in the repo")
     }
 }

@@ -5075,6 +5075,53 @@ final class FlowTests: XCTestCase {
         XCTAssertEqual(shownBook?.threads["s"]?.messages.last?.failure, CatWords.cantReadThat)
     }
 
+    private var repliesWithFiles: [ChannelMessage] {
+        shownBook?.threads["s"]?.messages.filter { $0.speaker == .you && !$0.files.isEmpty } ?? []
+    }
+
+    private var forwarded: [FakeBackend.Sent] { backend.sent.filter { $0.mode == .forward } }
+
+    private func replyWithPages(_ count: Int, blank: Int? = nil, inMessages messages: Int) async {
+        kittens = [steve]
+        let thread = AgentThread(id: "s", title: "Tidy the site", projectTitle: "Steve", status: .completed, model: "m", updatedAt: clock, runtimeMode: .auto, projectPath: "/k/steve")
+        backend.origins["s"] = ThreadOrigin(title: thread.title, projectPath: thread.projectPath, startedBy: .person)
+        controller.threadsChanged([thread])
+        controller.channelsPressed()
+        let pages = (1...count).map { page -> Drop in
+            let words = page == blank ? "" : "Page \(page)"
+            return .bytes(Data(words.utf8), name: "page-\(page).txt")
+        }
+        controller.messagesAction(.send("Check these", to: .thread(id: "s", title: "Tidy the site"), shownIn: .of(steve), files: pages))
+        await until {
+            let failed = repliesWithFiles.filter { $0.failure != nil }.count
+            return repliesWithFiles.count == messages && forwarded.count + failed == messages
+        }
+        await settle()
+    }
+
+    func testMoreFilesThanOneMessageTakesGoInOrderWithYourWordsOnTheFirst() async {
+        await replyWithPages(23, inMessages: 3)
+        let sent = forwarded.map(\.prompt.text)
+        XCTAssertEqual(sent.compactMap(Prompts.ownWords), ["Check these", "And 10 more files for that.", "And 3 more files for that."])
+        XCTAssertEqual(sent.map { Prompts.droppedNames(in: $0).count }, [10, 10, 3])
+        XCTAssertEqual(sent.flatMap(Prompts.droppedNames), (1...23).map { "page-\($0).txt" }, "every one, in order")
+        XCTAssertEqual(repliesWithFiles.map(\.files.count), [10, 10, 3], "and each shows in the thread")
+        XCTAssertEqual(repliesWithFiles.compactMap(\.failure), [])
+    }
+
+    func testFilesPastTheFirstMessageStayBackAndSayWhyWhenItDidntGo() async {
+        backend.forwardError = URLError(.notConnectedToInternet)
+        await replyWithPages(12, inMessages: 2)
+        let why = CatWords.problem(URLError(.notConnectedToInternet), while: .agents)
+        XCTAssertEqual(repliesWithFiles.map(\.failure), [why, why])
+    }
+
+    func testAFileThatCantBeReadStopsTheOnesInTheMessagesAfterItToo() async {
+        await replyWithPages(12, blank: 3, inMessages: 2)
+        XCTAssertEqual(repliesWithFiles.map(\.failure), [CatWords.cantReadThat, CatWords.cantReadThat])
+        XCTAssertEqual(forwarded.count, 0, "nothing goes without your words")
+    }
+
     func testAReplyThatNeverGotThereSaysSoUnderItAndGoesAgainWithOnePress() async throws {
         kittens = [steve]
         controller.threadsChanged([AgentThread(id: "s", title: "Tidy the site", projectTitle: "Steve", status: .completed, model: "m", updatedAt: clock, runtimeMode: .auto, projectPath: "/k/steve")])

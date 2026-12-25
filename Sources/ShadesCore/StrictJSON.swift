@@ -5,10 +5,11 @@ enum StrictJSON {
     enum Failure: Error, Equatable {
         case invalid
         case repeatedKey
+        case numberTooBig
     }
 
-    static func parse(_ data: Data, allowingRepeats: Bool = true) throws -> Any {
-        var reader = Reader(bytes: [UInt8](data), allowingRepeats: allowingRepeats)
+    static func parse(_ data: Data, forgiving: Bool = true) throws -> Any {
+        var reader = Reader(bytes: [UInt8](data), forgiving: forgiving)
         let value = try reader.value(depth: 0)
         reader.skipSpace()
         guard reader.at == reader.bytes.count else { throw Failure.invalid }
@@ -16,12 +17,12 @@ enum StrictJSON {
     }
 
     static func validate(_ data: Data) throws {
-        _ = try parse(data, allowingRepeats: false)
+        _ = try parse(data, forgiving: false)
     }
 
     private struct Reader {
         let bytes: [UInt8]
-        let allowingRepeats: Bool
+        let forgiving: Bool
         var at = 0
 
         private var next: UInt8? { at < bytes.count ? bytes[at] : nil }
@@ -59,7 +60,7 @@ enum StrictJSON {
                 skipSpace()
                 guard next == UInt8(ascii: "\"") else { throw Failure.invalid }
                 let key = try string()
-                guard allowingRepeats || object[key] == nil else { throw Failure.repeatedKey }
+                guard forgiving || object[key] == nil else { throw Failure.repeatedKey }
                 skipSpace()
                 guard take(":") else { throw Failure.invalid }
                 object[key] = try value(depth: depth + 1)
@@ -128,6 +129,10 @@ enum StrictJSON {
             let text = String(decoding: bytes[start..<at], as: UTF8.self)
             if let whole = Int(text) { return whole }
             guard let number = Double(text) else { throw Failure.invalid }
+            guard number.isFinite else {
+                guard forgiving else { throw Failure.numberTooBig }
+                return text
+            }
             return number
         }
 

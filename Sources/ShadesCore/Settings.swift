@@ -358,7 +358,7 @@ public struct Settings: Codable, Sendable, Equatable {
         }
     }
 
-    public func saveKeepingWhatOnlyTheFlagsSet(to file: URL = fileURL) throws {
+    public func saveKeepingWhatOnlyTheFlagsSet(isInstalledApp: Bool = true, to file: URL = fileURL) throws {
         var next = self
         if FileManager.default.fileExists(atPath: file.path) {
             let onDisk = Self.load(from: file)
@@ -366,6 +366,7 @@ public struct Settings: Codable, Sendable, Equatable {
             if onDisk.read(.phoneHub) { next.phoneHub = onDisk.phoneHub }
             if onDisk.read(.syncCommand) { next.syncCommand = onDisk.syncCommand }
             next.privateFolders = onDisk.privateFolders
+            if !isInstalledApp { next.phone = onDisk.phone }
         }
         try next.save(to: file)
     }

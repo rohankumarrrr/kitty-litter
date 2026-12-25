@@ -971,9 +971,9 @@ public struct Inbox: Codable, Equatable, Sendable {
         log(since: before, at: date, leaving: exit)
     }
 
-    public mutating func clear(_ kind: InboxEntry.Kind, at date: Date) {
+    public mutating func clear(_ kind: InboxEntry.Kind, thereAt pressed: Date = .distantFuture, at date: Date) {
         let before = waiting
-        entries.removeAll { $0.kind == kind }
+        entries.removeAll { $0.kind == kind && max($0.at, $0.raisedAt ?? $0.at) <= pressed }
         log(since: before, at: date, leaving: .done)
     }
 
