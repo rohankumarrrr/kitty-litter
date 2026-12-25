@@ -158,6 +158,10 @@ function canBeToldApartOnServer(kitten) {
   return places.every(([folder, key]) => !folder || Boolean(key));
 }
 
+function isOnYourMac(repositoryKey, kittens) {
+  return Boolean(repositoryKey) && kittens.some((k) => [k.folderRepositoryKey, k.projectRepositoryKey].includes(repositoryKey));
+}
+
 export function threadMayReceiveFiles({ threadId, title = '', projectPath = null, repositoryKey = null, kittens = [], t3 = null, listed = null, serverSendsScreen = false }) {
   const target = t3?.threads?.get(threadId);
   if (!serverSendsScreen || !target || !modeTakesFiles(target)) return false;
@@ -173,7 +177,8 @@ export function threadMayReceiveFiles({ threadId, title = '', projectPath = null
     const entry = listed?.get ? listed.get(currentId) : null;
     if (!shell && !entry) return false;
     const proj = shell && t3?.projects ? t3.projects.get(shell.projectId) : null;
-    if (shell && refusing.length > 0 && !proj?.repositoryIdentity?.canonicalKey) return false;
+    if (shell && !isOnYourMac(proj?.repositoryIdentity?.canonicalKey, kittens)) return false;
+    if (!shell && entry.machine === 'server' && !isOnYourMac(entry.repositoryKey, kittens)) return false;
     const curMatches = kittensBelongingToThread(
       {
         title: shell?.title || entry?.title || '',

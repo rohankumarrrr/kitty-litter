@@ -17,6 +17,7 @@ const COLOR_NEEDS_YOU = '#ff5c72';
 const COLOR_IDLE = '#3dd68c';
 const COLOR_STALLED = '#f5a524';
 const CARRY_ON_WINDOW_MS = 24 * 60 * 60 * 1000;
+const NO_FILES_NOW = '… no files while your Mac sleeps';
 
 export function escapePlacePart(text) {
   if (/^[A-Za-z0-9\-_]+$/.test(text)) return text;
@@ -1134,7 +1135,8 @@ function buildShadesRows(model) {
         cat: catKeyFor('sit', kitten?.color),
         at: Math.round(route.updatedAt || route.at || model.nowMs),
       };
-      if (route.note) card.detail = route.note;
+      const detail = [route.fileLeftOut ? 'Your file was left out.' : null, route.note].filter(Boolean).join(' ');
+      if (detail) card.detail = detail;
       if (openKey) card.open = openKey;
       rows.push(card);
     }
@@ -1566,6 +1568,11 @@ export function buildStandbyPhoneView({ key, state, t3, localKittens = [], nowMs
       const channelKey = placeKeyOfKitten(kitten.id);
       const group = routineGroups.find((g) => g.kitten.id === kitten.id);
       const backlogItems = model.snap.priorities?.backlogs?.[kitten.id]?.items || [];
+      const files = isServer && kittenMayReceiveFilesOnServer({
+        kitten,
+        kittens: model.kittens,
+        serverSendsScreen: model.snap.serverSendsScreen === true,
+      });
       const view = {
         ...base,
         key: channelKey,
@@ -1577,13 +1584,9 @@ export function buildStandbyPhoneView({ key, state, t3, localKittens = [], nowMs
         box: isServer
           ? {
               label: `Starts a new thread with ${kitten.name}`,
-              placeholder: `Message ${kitten.name}`,
+              placeholder: `Message ${kitten.name}${files ? '' : NO_FILES_NOW}`,
               ready: true,
-              files: kittenMayReceiveFilesOnServer({
-                kitten,
-                kittens: model.kittens,
-                serverSendsScreen: model.snap.serverSendsScreen === true,
-              }),
+              files,
             }
           : {
               label: 'Paused · Mac asleep',
@@ -1618,21 +1621,22 @@ export function buildStandbyPhoneView({ key, state, t3, localKittens = [], nowMs
           : owner?.name || 'The Kitty Litter';
       const stoppable = canStopThread(thread.id, model);
       const entry = model.listed.get(thread.id);
+      const files = isServerThread && threadMayReceiveFiles({
+        threadId: thread.id,
+        title: thread.title || entry?.title || '',
+        projectPath: entry?.projectPath || null,
+        repositoryKey: entry?.repositoryKey || null,
+        kittens: model.kittens,
+        t3: model.t3,
+        listed: model.listed,
+        serverSendsScreen: model.snap.serverSendsScreen === true,
+      });
       const box = isServerThread
         ? {
             label: thread.title ? `Replies in ${thread.title}` : 'Replies in this thread',
-            placeholder: 'Reply…',
+            placeholder: files ? 'Reply…' : `Reply${NO_FILES_NOW}`,
             ready: true,
-            files: threadMayReceiveFiles({
-              threadId: thread.id,
-              title: thread.title || entry?.title || '',
-              projectPath: entry?.projectPath || null,
-              repositoryKey: entry?.repositoryKey || null,
-              kittens: model.kittens,
-              t3: model.t3,
-              listed: model.listed,
-              serverSendsScreen: model.snap.serverSendsScreen === true,
-            }),
+            files,
             ...(stoppable ? { stoppable: true, threadID: thread.id } : {}),
           }
         : {

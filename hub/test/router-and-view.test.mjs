@@ -39,15 +39,18 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
           role: 'Server worker',
           covers: 'Deployments',
           runsOn: 'server',
-          seesScreen: false,
           usesFallback: false,
         }),
       );
       const loaded = loadLocalKittens(kittensRoot);
       assert.equal(loaded.length, 1);
-      assert.equal(loaded[0].runsOn, 'server');
-      assert.equal(loaded[0].waitsForClaude, true);
-      assert.equal(loaded[0].refusesAttachedFiles, true);
+      assert.deepEqual([loaded[0].runsOn, loaded[0].seesScreen, loaded[0].waitsForClaude, loaded[0].refusesAttachedFiles], ['server', true, false, false]);
+      for (const [seesScreen, runsOn] of [[true, 'server'], [null, 'server'], [false, 'mac'], ['true', 'mac'], [1, 'mac']]) {
+        fs.writeFileSync(path.join(alphaDir, 'kitten.json'), JSON.stringify({ name: 'Alpha', role: 'Worker', covers: 'Deployments', runsOn: 'server', seesScreen }));
+        const [alpha] = loadLocalKittens(kittensRoot);
+        const isKeptOff = runsOn === 'mac';
+        assert.deepEqual([alpha.runsOn, alpha.seesScreen, alpha.waitsForClaude, alpha.refusesAttachedFiles], [runsOn, !isKeptOff, isKeptOff, isKeptOff]);
+      }
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -170,6 +173,19 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
           runsOn: 'server',
           projectRepositoryKey: 'github.com/example/strict',
         },
+        {
+          id: '/srv/kittens/pair',
+          name: 'Pair',
+          role: 'Shares a folder',
+          covers: 'Shared work',
+          folder: '/srv/kittens/pair',
+          project: '/srv/kittens/strict',
+          workspace: '/srv/kittens/strict',
+          planned: false,
+          seesScreen: true,
+          runsOn: 'server',
+          projectRepositoryKey: 'github.com/example/strict',
+        },
       ],
     });
 
@@ -194,8 +210,10 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
         body: JSON.stringify(payload),
       });
 
-      const blockedWaitsForClaude = await actPost({ act: 'send', key: 'c:/srv/kittens/strict', text: 'Run while Claude out' });
-      assert.equal(blockedWaitsForClaude.status, 409);
+      for (const id of ['strict', 'pair']) {
+        assert.equal((await actPost({ act: 'send', key: `c:/srv/kittens/${id}`, text: 'Run while Claude out' })).status, 409, id);
+      }
+      assert.equal(fakeT3.rpcLog.some((r) => r.tag === 'orchestration.launchThread'), false);
 
       const actView = buildStandbyPhoneView({ key: 'activity', state: hub.state, t3: hub.t3 });
       const chooseRow = actView.rows.find((r) => r.kind === 'choose');

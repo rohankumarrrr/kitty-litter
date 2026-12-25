@@ -100,6 +100,11 @@ export function parseArgs(argv = process.argv.slice(2), env = process.env) {
   };
 }
 
+export function screenAndMachine({ seesScreen, runsOn }) {
+  const maySee = (seesScreen ?? true) === true;
+  return { seesScreen: maySee, runsOn: maySee && runsOn === 'server' ? 'server' : 'mac' };
+}
+
 export function loadLocalKittens(kittensDir) {
   if (!kittensDir) return [];
   const resolved = path.resolve(expandHome(kittensDir));
@@ -124,7 +129,7 @@ export function loadLocalKittens(kittensDir) {
       const project = typeof profile.project === 'string' && profile.project.length > 0
         ? path.resolve(folder, expandHome(profile.project))
         : folder;
-      const seesScreen = typeof profile.seesScreen === 'boolean' ? profile.seesScreen : true;
+      const { seesScreen, runsOn } = screenAndMachine(profile);
       const usesFallback = typeof profile.usesFallback === 'boolean' ? profile.usesFallback : false;
       const takesAttachedFiles = typeof profile.takesAttachedFiles === 'boolean' ? profile.takesAttachedFiles : false;
       kittens.push({
@@ -139,7 +144,7 @@ export function loadLocalKittens(kittensDir) {
         color: typeof profile.color === 'string' ? profile.color : null,
         seesScreen,
         usesInbox: profile.inbox === true,
-        runsOn: profile.runsOn === 'server' ? 'server' : 'mac',
+        runsOn,
         usesFallback,
         takesAttachedFiles,
         waitsForClaude: !seesScreen && !usesFallback,

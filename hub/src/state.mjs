@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { ensurePrivateDir, writePrivateFileAtomic } from './config.mjs';
+import { ensurePrivateDir, screenAndMachine, writePrivateFileAtomic } from './config.mjs';
 
 export const MAX_UPLOAD_FILES = 10;
 export const MAX_FILE_BYTES = 50 * 1024 * 1024;
@@ -172,7 +172,9 @@ export function sanitizeSnapshot(raw, fallbackSyncedAt = null) {
     macEnvironmentId: typeof raw.macEnvironmentId === 'string' ? raw.macEnvironmentId : null,
     serverSendsScreen: raw.serverSendsScreen === true,
     privateFolders: wholeFolderList(isPlainObject(raw.privateFolders) ? raw.privateFolders.folders : raw.privateFolders),
-    kittens: arrayOfObjects(raw.kittens).filter((k) => typeof k.id === 'string' && typeof k.name === 'string'),
+    kittens: arrayOfObjects(raw.kittens)
+      .filter((k) => typeof k.id === 'string' && typeof k.name === 'string')
+      .map((k) => ({ ...k, ...screenAndMachine(k) })),
     threads: isPlainObject(raw.threads) ? raw.threads : {},
     listed: isPlainObject(raw.listed) ? raw.listed : {},
     schedules: arrayOfObjects(raw.schedules),
