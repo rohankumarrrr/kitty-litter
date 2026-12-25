@@ -1674,4 +1674,21 @@ final class PhonePageTests: XCTestCase {
         }
     }
 
+    func testMessagesAreNamedWhenTwoKittensInOneColourSpeakAndNotWhileOneWorks() {
+        let (steve, juno) = inOneColour()
+        func speakers(in id: String, of kitten: Kitten, _ status: AgentStatus, _ exchanges: [Exchange]) -> [String] {
+            let mac = Mac(ChannelBook.build(
+                kittens: [steve, juno], threads: [thread("a", of: steve), thread(id, of: kitten, status)], transcripts: [id: exchanges],
+                isReading: false, unreadable: 0, cantReachT3: false
+            ))
+            let phone = open(PhonePlace.key(.thread(id, in: .channel(.of(kitten)))), mac)
+            XCTAssertEqual(phone.errors, [])
+            return phone.read("[...document.querySelectorAll('#rows .speaker')].map((node) => node.textContent)") as? [String] ?? []
+        }
+        let asked = Exchange(id: "e1", asker: .agent(threadID: "a"), askedAt: noon, ask: "Book the train?", reply: "Booked.", repliedAt: noon)
+        XCTAssertEqual(speakers(in: "j", of: juno, .completed, [asked]), ["Steve Pawsniak", "Juno"])
+        let said = Exchange(id: "e1", asker: .you, askedAt: noon, ask: "Book the train", reply: "Booked.", repliedAt: noon)
+        let working = Exchange(id: "e2", asker: .you, askedAt: noon, ask: "And a hotel")
+        XCTAssertEqual(speakers(in: "j", of: juno, .running, [said, working]), [], "one kitten isn't two while it works")
+    }
 }

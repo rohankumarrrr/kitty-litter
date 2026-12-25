@@ -331,18 +331,18 @@ enum PagePlaces {
           }
         }
 
+        const speakerOf = (item) => (item.mine ? null : item.name || item.cat || null);
         function hasMultipleSpeakers(next) {
-          if (!conversation(next.key) && next.key !== 'shades') return false;
+          if (!conversation(next.key)) return false;
           const speakers = new Set();
           for (const item of next.rows) {
-            if ((item.kind === 'message' || item.kind === 'parent') && !item.mine) {
-              const who = item.cat || item.name;
-              if (who) speakers.add(who);
-            }
+            const who = item.kind === 'message' || item.kind === 'parent' ? speakerOf(item) : null;
+            if (who) speakers.add(who);
           }
-          if (speakers.size > 1) return true;
-          if (!next.cat) return speakers.size > 0;
-          return [...speakers].some((who) => who !== next.cat);
+          if (speakers.size !== 1) return speakers.size > 1;
+          if (!next.cat) return true;
+          const home = /^[tr]:/.test(next.key) ? homeOf(next) : next;
+          return Boolean(home) && !speakers.has(home.title);
         }
 
         function clearMotion(node, className, maxMs = 480) {
@@ -483,7 +483,7 @@ enum PagePlaces {
                 }
                 if (item.at) prevAt = item.at;
               }
-              const speakerKey = isTalk ? (item.mine ? null : (item.cat || item.name || null)) : null;
+              const speakerKey = isTalk ? speakerOf(item) : null;
               const showSpeaker = Boolean(isTalk && multi && speakerKey && speakerKey !== prevSpeaker);
               if (isTalk) prevSpeaker = speakerKey;
               let node = drawn.get(item);
