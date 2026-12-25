@@ -111,7 +111,7 @@ Links used to come out as plain words, so that nothing in a message could act, a
 | ⇧Esc | Mark all as read, as in Slack |
 | ⌘1 to ⌘9 | That row of the sidebar |
 | ⌘[ ⌘] | Back and forward through the places and threads you've looked at |
-| ⌘K | A box for jumping to a place or thread by name, where the arrows move, Return opens and Esc closes |
+| ⌘K | A box for jumping to a place or thread by name, where the arrows move, Return opens and Esc closes. **New thread** in it takes you to the box of the channel you're in, or Shades' from Activity or Threads |
 | ⌘F | The same box, finding a message by its words. Opening one scrolls to it and marks it for a moment |
 | ⌘⇧T | Threads |
 | ⌘⇧M | Activity |

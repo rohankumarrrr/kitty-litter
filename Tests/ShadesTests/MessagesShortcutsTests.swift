@@ -307,6 +307,30 @@ final class MessagesShortcutsTests: XCTestCase {
         XCTAssertFalse(view.perform(.compose), "and Activity has neither")
     }
 
+    func testNewThreadInTheJumpBoxPutsTheKeyboardInTheBoxYouCanSee() {
+        let window = ChannelsWindow(defaults: nil)
+        window.update(book())
+        let view = window.view
+        let steves = ChannelSelection.channel(.of(steve))
+        let shades = ChannelSelection.channel(.shades)
+        let places: [(from: ChannelSelection, to: ChannelSelection)] = [
+            (.activity, shades), (.threads, shades), (shades, shades),
+            (steves, steves), (.thread("s1", in: .channel(.of(steve))), steves),
+        ]
+        for place in places {
+            view.select(place.from)
+            view.perform(.jump)
+            view.jumpBox.query = "New thread"
+            XCTAssertEqual(view.jumpBox.items.first?.action, .newThread)
+            view.jumpBox.open()
+            XCTAssertTrue(view.jumpBox.isHidden)
+            XCTAssertEqual(view.selection, place.to, "from \(place.from)")
+            let box = place.to == shades ? view.shadesPage.composer : view.kittenPage.composer
+            XCTAssertTrue(window.window.firstResponder === box.textView, "from \(place.from)")
+            XCTAssertTrue(view.typingTarget?.composer === box, "and it's on the screen, from \(place.from)")
+        }
+    }
+
     func testTheShortcutsAreDrawnOnACardOverADimmedWindow() throws {
         let window = ChannelsWindow(defaults: nil)
         window.update(book())

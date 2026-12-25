@@ -1092,13 +1092,8 @@ extension ChannelsView {
             onSettings?()
         case .newThread:
             if isSettingsOpen { closeSettings() }
-            if let channelID = selection.channelID {
-                select(.channel(channelID))
-                kittenPage.focusComposer()
-            } else {
-                select(.channel(.shades))
-                kittenPage.focusComposer()
-            }
+            select(.channel(selection.channelID ?? .shades))
+            perform(.compose)
         case .select(let selection):
             if isSettingsOpen { closeSettings() }
             if let thread = selection.thread {
