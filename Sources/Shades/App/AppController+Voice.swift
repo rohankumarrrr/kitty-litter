@@ -25,7 +25,7 @@ extension AppController {
         switch voiceMode {
         case nil:
             talkDown(into: box)
-            finishAtTheLimit(box)
+            finishAtTheLimit()
         case .talk where hearing && boxTakesVoiceNow:
             voiceTask = Task { await talkUp() }
         default:
@@ -38,13 +38,13 @@ extension AppController {
         voiceTask = Task { await talkUp(sendInMessages: send) }
     }
 
-    private func finishAtTheLimit(_ box: VoiceBox) {
+    private func finishAtTheLimit() {
         guard voiceMode == .talk else { return }
         let take = takes
-        Task { [weak self, longestMicTake] in
+        micLimit = Task { [weak self, longestMicTake] in
             try? await Task.sleep(nanoseconds: UInt64(longestMicTake * 1_000_000_000))
-            guard let self, self.takes == take else { return }
-            self.micPressed(in: box)
+            guard let self, self.takes == take, self.hearing else { return }
+            self.voiceTask = Task { await self.talkUp() }
         }
     }
 

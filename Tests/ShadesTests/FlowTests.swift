@@ -7232,16 +7232,65 @@ extension FlowTests {
 }
 
 extension FlowTests {
-    func testAMicTakeFinishesAtTheEnginesLimit() async throws {
+    func testAMicTakeFinishesAtTheEnginesLimit() async {
         controller.longestMicTake = 0.01
         await controller.beginAsk()
         controller.micPressed(in: .ask)
         XCTAssertEqual(stage.listeningIn, .ask)
-        try await Task.sleep(nanoseconds: 100_000_000)
+        await controller.micLimit?.value
+        await controller.voiceTask?.value
         await settle()
         XCTAssertEqual(voice.ended, 1, "the engine has turned the mic off by then, so the take ends")
         XCTAssertNil(stage.listeningIn, "and the mic stops showing it's hearing you")
         XCTAssertTrue(backend.sent.contains { $0.prompt.text.contains("What is this?") }, "what you said still goes")
+    }
+
+    func testTheMicNeverComesBackOnAtTheLimitOfATakeYouFinished() async throws {
+        for kind in ["ask", "fix", "drop", "messages"] {
+            for ending in ["mic", "return", "cancel"] where ending != "return" || kind == "messages" {
+                try await setUp()
+                controller.longestMicTake = 0.01
+                let box = await openBox(kind)
+                controller.micPressed(in: box)
+                let limit = try XCTUnwrap(controller.micLimit, "\(kind): a mic's take has a limit")
+                switch ending {
+                case "mic": controller.micPressed(in: box)
+                case "return": controller.finishDictationInMessages(send: false)
+                default: controller.cancelListening()
+                }
+                await controller.voiceTask?.value
+                await settle()
+                _ = await openBox(kind)
+                XCTAssertNil(stage.listeningIn, "\(kind) by \(ending): the take is over")
+                let sent = (backend.sent.count, stage.sentInMessages.count)
+
+                await limit.value
+                await controller.micLimit?.value
+                await controller.voiceTask?.value
+                await settle()
+                XCTAssertEqual(voice.began, 1, "\(kind) by \(ending): the limit of a take you'd finished turned the mic back on")
+                XCTAssertEqual(backend.sent.count, sent.0, "\(kind) by \(ending): something you never said to it was sent")
+                XCTAssertEqual(stage.sentInMessages.count, sent.1, "\(kind) by \(ending): something you never said to it was sent")
+                XCTAssertNil(stage.listeningIn, "\(kind) by \(ending)")
+                XCTAssertNotEqual(stage.status, .listening, "\(kind) by \(ending)")
+            }
+        }
+    }
+
+    func testTheLimitOfAnOldTakeLeavesTheNextOneAlone() async throws {
+        controller.longestMicTake = 0.01
+        let box = await openBox("messages")
+        controller.micPressed(in: box)
+        let limit = try XCTUnwrap(controller.micLimit)
+        controller.micPressed(in: box)
+        await controller.voiceTask?.value
+        controller.longestMicTake = 3600
+        controller.micPressed(in: box)
+        await limit.value
+        XCTAssertEqual(voice.ended, 1, "the old take's limit ended a take you'd only just started")
+        XCTAssertEqual(stage.listeningIn, .messages)
+        controller.cancelListening()
+        controller.micLimit?.cancel()
     }
 
     func testABoxThatReplacesAnotherShutsTheMicForTheOldOne() async {

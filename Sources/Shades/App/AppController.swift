@@ -248,6 +248,7 @@ final class AppController {
     var voiceMode: VoiceMode?
     var takes = 0
     var longestMicTake: TimeInterval = 300
+    var micLimit: Task<Void, Never>?
     var hearing = false
     var voiceProblem: Error?
     var talkLook: Task<Capture, Never>?
