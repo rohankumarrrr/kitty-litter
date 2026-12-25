@@ -446,6 +446,8 @@ enum CatWords {
     static func lockdownOn(_ name: String) -> String { "Lockdown: \(name)" }
     static let lockdownNewThread = "Start a New Thread"
     static let lockdownOff = "Turn Off"
+    static let lockdownHoldsEverything = "Lockdown is holding everything"
+    static let lockdownUnreadable = "I couldn't read which kitten Lockdown is for, so I held on to that. Turn Lockdown off in my menu, or pick a kitten."
     static let lockdownKittenGone = "Lockdown's kitten isn't set up any more, so I held on to that. Turn Lockdown off in my menu, or pick another kitten."
     static let fixThis = "Fix what I pointed at. It's marked in red in the screenshot."
 

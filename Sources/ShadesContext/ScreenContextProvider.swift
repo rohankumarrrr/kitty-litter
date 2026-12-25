@@ -58,7 +58,7 @@ public final class ScreenContextProvider: ScreenContextProviding, @unchecked Sen
             )
         }
         let privateApps = sources.privateApps()
-        if let id = app.bundleID, privateApps.contains(where: { $0.caseInsensitiveCompare(id) == .orderedSame }) {
+        if Settings.isPrivate(app.bundleID, in: privateApps) {
             report.wasPrivate = true
             guard options.isViewingAppWindow, wantsAppWindow, let appWindowRequest else {
                 return ScreenSnapshot(isPrivate: true, isViewingAppWindow: options.isViewingAppWindow)

@@ -60,6 +60,9 @@ struct HealthFacts: Equatable {
     var otherCopies: [Int32] = []
     var phoneNeedsPairingAgain = false
     var lockdownKittenGone = false
+    var settingsNotRead: [String] = []
+    var settingsBrokenOnDisk: [String] = []
+    var unreadSettingsKept: [String] = []
     var shownName: String?
     var activityLayoutAnomalies: ActivityLayoutAnomalies?
 }
@@ -218,6 +221,7 @@ enum HealthCheck {
                 fix: "Turn Lockdown off in my menu, or pick another kitten there."
             ))
         }
+        if let finding = settingsFinding(facts) { results.append(finding) }
         switch (facts.frontDoorProblem, facts.frontDoorProjectTrouble) {
         case (.noFolder?, _):
             results.append(HealthFinding(
@@ -323,6 +327,44 @@ enum HealthCheck {
     }
 
     static let asks = "asks"
+    static let settings = "settings"
+
+    private static func settingsFinding(_ facts: HealthFacts) -> HealthFinding? {
+        func finding(_ problem: String, _ fix: String) -> HealthFinding {
+            HealthFinding(check: settings, ok: false, problem: problem, fix: fix, advice: true)
+        }
+        let file = Settings.wholeFile
+        let unread = facts.settingsNotRead
+        let broken = facts.settingsBrokenOnDisk
+        if !unread.isEmpty {
+            let problem = unread == [file]
+                ? "I couldn't read \(file) when I started, so I'm on my strictest choices: I look at no app, Lockdown holds what you ask, no report goes to the model that sums them up, and agents ask before they act, except on Antigravity, which can't."
+                : "I couldn't read \(listed(unread)) in \(file) when I started, so I'm using my usual choice there, or the strictest one for what sees your screen, what's private, who comes through Lockdown and what agents may do."
+            guard !broken.isEmpty else { return finding(problem, "The file reads fine now. Quit me and open me again, and I'll use it.") }
+            return finding(problem, "\(chooseAgain(unread)) I keep the file as it was, in one named settings.broken.")
+        }
+        if !broken.isEmpty {
+            let what = broken == [file] ? file : "\(listed(broken)) in \(file)"
+            return finding(
+                "I can't read \(what) any more. I'm still using what you chose, but from my next start I'd use my usual choice there, or the strictest one for anything private.",
+                "\(chooseAgain(broken)) I keep the file as it was, in one named settings.broken."
+            )
+        }
+        let kept = facts.unreadSettingsKept
+        guard !kept.isEmpty else { return nil }
+        return finding(
+            "Some of my settings couldn't be read, so they changed when I last saved them. What they were is in \(listed(kept)).",
+            "Go through my settings, then delete \(listed(kept)) from my folder in Application Support."
+        )
+    }
+
+    private static func chooseAgain(_ names: [String]) -> String {
+        let flags = Settings.onlyFlagsSet.filter { names == [Settings.wholeFile] || names.contains($0.key) }.values.sorted()
+        let byFlag = flags.isEmpty ? "" : " Only \(listed(flags)) can set the rest."
+        let byHand = names.contains("fallbackModel") ? " fallbackModel is only in the file." : ""
+        return "Go through my settings and choose them again.\(byFlag)\(byHand)"
+    }
+
     static let kittensCheck = "kittens check"
     static let claudeFallback = "Claude fallback"
 

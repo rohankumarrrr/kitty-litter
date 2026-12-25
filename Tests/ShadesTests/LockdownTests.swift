@@ -246,6 +246,17 @@ final class LockdownTests: XCTestCase {
         XCTAssertEqual(stage.bubble, .line(CatWords.lockdownKittenGone, threadID: nil))
     }
 
+    func testALockdownThatCouldntBeReadHoldsEverythingAndSaysSoUntilYouTurnItOff() async throws {
+        controller = makeController(settings: Settings(frontierMode: .auto, lockdown: .holdingEverything))
+        controller.threadsChanged([thread("thread-1", of: builder)])
+        await ask("Hello")
+        XCTAssertTrue(backend.sent.isEmpty)
+        XCTAssertEqual(stage.bubble, .line(CatWords.lockdownUnreadable, threadID: nil))
+        XCTAssertTrue(controller.lockdownHolds(.thread("thread-1")))
+        controller.lockdownOff()
+        XCTAssertNil(controller.settings.lockdown)
+    }
+
     func testOnlyItsKittensWorkPopsUpAndTheRestWaitsForOneCatchUp() async {
         controller.lockdownPicked(builder)
         let other = thread("m", of: money)
@@ -302,6 +313,23 @@ final class LockdownTests: XCTestCase {
         controller.lockdownPicked(builder)
         await controller.healthTask?.value
         XCTAssertEqual(reported.last, .some(nil))
+    }
+
+    func testTheSelfCheckNamesTheSettingsInUseThatCouldntBeReadUntilOnesSavedOverThem() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
+        addTeardownBlock { try? FileManager.default.removeItem(at: file) }
+        try Data(#"{"lockdown": 7}"#.utf8).write(to: file)
+        controller = makeController(settings: Settings.load(from: file))
+        XCTAssertEqual(controller.settings.lockdown, .holdingEverything)
+
+        await controller.runHealthCheck()
+        XCTAssertTrue(try XCTUnwrap(controller.health).contains { $0.check == HealthCheck.settings && $0.problem?.contains("lockdown") == true })
+        XCTAssertFalse(try XCTUnwrap(controller.health).contains { $0.check == "lockdown" }, "its kitten isn't gone, it just isn't known")
+
+        controller.lockdownPicked(builder)
+        await controller.healthTask?.value
+        XCTAssertEqual(savedSettings?.couldntRead, ["lockdown"], "saving still knows to keep the old file")
+        XCTAssertFalse(try XCTUnwrap(controller.health).contains { $0.check == HealthCheck.settings })
     }
 
     func testTheSelfCheckSaysWhenItsKittenIsGone() {

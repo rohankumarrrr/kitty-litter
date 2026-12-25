@@ -603,6 +603,7 @@ final class AppController {
         let serverChanged = updated.server != settings.server
         let followUpChanged = updated.followUpBehavior != settings.followUpBehavior
         settings = updated
+        settings.areSaved()
         if serverChanged { cachedServerPlaces.removeAll() }
         saveSettings(updated)
         updateVocabulary(watch.threads)

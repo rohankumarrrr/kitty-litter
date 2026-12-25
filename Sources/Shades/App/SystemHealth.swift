@@ -6,7 +6,7 @@ import ShadesVoice
 
 enum SystemHealth {
     @MainActor
-    static func facts(skillsFolder: URL = Kittens.defaultFolder.appendingPathComponent("_skills")) async -> HealthFacts {
+    static func facts(skillsFolder: URL = Kittens.defaultFolder.appendingPathComponent("_skills"), settingsFile: URL = Settings.fileURL) async -> HealthFacts {
         var facts = HealthFacts()
         facts.isBundled = Bundle.main.bundleURL.pathExtension == "app"
         facts.shownName = NSRunningApplication.current.localizedName
@@ -21,6 +21,8 @@ enum SystemHealth {
         facts.skillsInstalled = FileManager.default.fileExists(
             atPath: skillsFolder.appendingPathComponent("pstack/skills/poteto-mode/SKILL.md").path
         )
+        facts.settingsBrokenOnDisk = Settings.load(from: settingsFile).couldntRead
+        facts.unreadSettingsKept = Settings.unreadCopies(beside: settingsFile).map(\.lastPathComponent)
         facts.otherCopies = NSWorkspace.shared.runningApplications
             .filter { $0.processIdentifier != getpid() && $0.executableURL?.lastPathComponent.lowercased() == "shades" }
             .map(\.processIdentifier)

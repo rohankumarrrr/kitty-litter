@@ -42,12 +42,6 @@ public struct PrivateFolders: Codable, Sendable, Equatable {
         }
     }
 
-    static func unreadable(keepingWhatsIn settings: Data?) -> PrivateFolders {
-        struct Kept: Decodable { var privateFolders: SavedJSON? }
-        guard let settings, let kept = try? JSONDecoder().decode(Kept.self, from: settings) else { return unreadable }
-        return PrivateFolders(saved: .unreadable(kept.privateFolders ?? .null))
-    }
-
     public var areAllThere: Bool {
         (folders ?? []).allSatisfy { Self.isFolder($0) && access($0, R_OK | X_OK) == 0 }
     }

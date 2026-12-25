@@ -401,7 +401,7 @@ export function lockdownTakesFiles({ state, t3, kittens, listed }) {
 }
 
 const LOCKDOWN_OVER = 'You turned Lockdown off while that waited its turn, so I held on to it. Send it again if you still want it to go.';
-const LOCKDOWN_KITTEN_GONE = "Lockdown's kitten isn't set up any more, so I held on to that. Turn Lockdown off on your Mac, or pick another kitten there.";
+const LOCKDOWN_KITTEN_GONE = "I can't tell which kitten Lockdown is for, or it isn't set up any more, so I held on to that. Turn Lockdown off on your Mac, or pick another kitten there.";
 const takesNoFiles = (name) => `${name} can't take files on this server.`;
 const runsOnYourMac = (name) => `${name} runs on your Mac, which is paused while your Mac is asleep. Ask again once your Mac wakes up.`;
 const NO_FILES_HERE = "I can't take files while your Mac is asleep. Send the words without one, or wait for your Mac to wake.";
