@@ -79,6 +79,9 @@ describe('An approval on your phone while the Mac sleeps', () => {
     ['a write swift file prompt', 'file-change', claude({ prompt: 'Write src/app.swift' }, { type: 'file_change' })],
     ['an apply patch diff prompt', 'file-change', claude({ prompt: 'Apply patch.diff' }, { type: 'file_change' })],
     ['a bash script command prompt', 'command', claude({ prompt: 'bash script.sh' }, { type: 'command_execution' })],
+    ['a sh deploy script command prompt', 'command', claude({ prompt: 'sh ./deploy.sh' }, { type: 'command_execution' })],
+    ['a zsh -c npm test command prompt', 'command', claude({ prompt: '/bin/zsh -c "npm test"' }, { type: 'command_execution' })],
+    ['a git status command prompt', 'command', claude({ prompt: 'git status' }, { type: 'command_execution' })],
     ['a run npm test command prompt', 'command', claude({ prompt: 'run npm test' }, { type: 'command_execution' })],
     ['an allow npm test command prompt', 'command', claude({ prompt: 'Allow npm test' }, { type: 'command_execution' })],
     ['an open macOS app command prompt', 'command', claude({ prompt: 'open /Applications/Safari.app' }, { type: 'command_execution' })],
@@ -116,6 +119,19 @@ describe('An approval on your phone while the Mac sleeps', () => {
     ['an execute in Terminal prompt', 'command', claude({ prompt: 'Execute in Terminal' }, { type: 'command_execution', toolName: 'Terminal' })],
     ['a Terminal.app command prompt', 'command', claude({ prompt: 'Run: Terminal.app' }, { type: 'command_execution', toolName: 'Terminal' })],
     ['a custom toolName on item itself for command', 'command', claude({ toolName: 'CustomShell', prompt: 'Use CustomShell' }, { type: 'command_execution' })],
+    ['a custom item toolName alongside dynamic_tool related toolName', 'command', claude({ toolName: 'CustomShell', prompt: 'Use CustomShell' }, { type: 'command_execution', toolName: 'dynamic_tool' })],
+    ['an allow running shell commands prompt', 'command', claude({ prompt: 'Allow running shell commands' }, { type: 'command_execution' })],
+    ['a use the Bash tool to run commands prompt', 'command', claude({ prompt: 'Use the Bash tool to run commands' }, { type: 'command_execution', toolName: 'Bash' })],
+    ['a run a command in Terminal prompt', 'command', claude({ prompt: 'Run a command in Terminal' }, { type: 'command_execution', toolName: 'Terminal' })],
+    ['a use Bash to run a command prompt', 'command', claude({ prompt: 'Use Bash to run a command' }, { type: 'command_execution', toolName: 'Bash' })],
+    ['a run a script prompt', 'command', claude({ prompt: 'Run a script' }, { type: 'command_execution' })],
+    ['an approve using the Terminal app prompt', 'command', claude({ prompt: 'Approve using the Terminal app' }, { type: 'command_execution', toolName: 'Terminal' })],
+    ['a Terminal colon run prompt', 'command', claude({ prompt: 'Terminal: run' }, { type: 'command_execution', toolName: 'Terminal' })],
+    ['a bare shell path prompt', 'command', claude({ prompt: 'Run: /bin/zsh' }, { type: 'command_execution' })],
+    ['a bare usr bin bash input', 'command', claude({}, { type: 'command_execution', input: '/usr/bin/bash' })],
+    ['a custom item toolName alongside dynamic_tool for file-change', 'file-change', claude({ toolName: 'CustomPatcher', prompt: 'Use the CustomPatcher tool' }, { type: 'file_change', toolName: 'dynamic_tool' })],
+    ['a Codex command with hidden-char-only reason', 'command', codex({ prompt: 'npm test', reason: '\u200b' }, { type: 'command_execution' })],
+    ['a Codex command with whitespace and hidden-char-only reason', 'command', codex({ prompt: 'npm test', reason: ' \u200b\u202e ' }, { type: 'command_execution' })],
     ['an allow terminal to run prompt', 'command', claude({ prompt: 'Allow Terminal to run' }, { type: 'command_execution', toolName: 'Terminal' })],
     ['an allow terminal prompt', 'command', claude({ prompt: 'Allow Terminal' }, { type: 'command_execution', toolName: 'Terminal' })],
     ['an approve bash prompt', 'command', claude({ prompt: 'Approve bash' }, { type: 'command_execution', toolName: 'bash' })],
@@ -181,9 +197,17 @@ describe('An approval on your phone while the Mac sleeps', () => {
     ["what may be only Codex's reason for files", 'file-change', codex({ prompt: 'It tidies both.' }, { type: 'file_change' })],
   ]) it(`takes no yes when it shows ${what}`, () => assert.equal(saysWhatItWouldDo(kind, item), false));
 
-  it('treats whitespace-only Codex reason and prompt the same as Mac approvalSummary', () => {
+  it('treats whitespace-only and hidden-char-only Codex reason and prompt the same as Mac approvalSummary', () => {
     assert.equal(
       approvalSummary('command', codex({ prompt: 'npm test', reason: '   ' }, { type: 'command_execution' })),
+      'Run a command\nCodex says: npm test',
+    );
+    assert.equal(
+      approvalSummary('command', codex({ prompt: 'npm test', reason: '\u200b' }, { type: 'command_execution' })),
+      'Run a command\nCodex says: npm test',
+    );
+    assert.equal(
+      approvalSummary('command', codex({ prompt: 'npm test', reason: ' \u200b\u202e ' }, { type: 'command_execution' })),
       'Run a command\nCodex says: npm test',
     );
     assert.equal(
@@ -218,7 +242,7 @@ describe('An answer the phone hub finds in a thread', () => {
     }
   });
 
-  it('rejects non-positive run ordinals and unknown-run spoken assistant messages, and reads real text over textOmitted empty text', () => {
+  it('rejects non-positive run ordinals and unknown-run spoken assistant messages, and taints answers when any copy is textOmitted or streaming', () => {
     const base = {
       thread: { id: 'th-1' },
       runs: [{ id: 'run-1', ordinal: 1, status: 'completed', userMessageId: 'm-u-1' }],
@@ -263,7 +287,8 @@ describe('An answer the phone hub finds in a thread', () => {
         { id: 'u-2', type: 'user_message', runId: 'run-2', messageId: answerIdOf('run-1', mark), text: 'They pressed Allow.' },
       ],
     });
-    assert.equal(omittedMsg.answerTo('run-1', mark)?.text, 'They pressed Allow.');
+    assert.equal(omittedMsg.answerTo('run-1', mark)?.text, null);
+    assert.equal(omittedMsg.answerTo('run-1', mark)?.incomplete, true);
   });
 });
 

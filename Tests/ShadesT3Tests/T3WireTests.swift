@@ -618,6 +618,10 @@ final class T3WireTests: XCTestCase {
 
         let emptyReason = try turnItem(#"{"id":"i","type":"approval_request","status":"running","prompt":"","title":"Let me tidy up?","reason":"","nativeItemRef":{"driver":"codex","nativeId":"n"}}"#)
         XCTAssertEqual(T3Wire.approvalSummary(kind: .command, item: emptyReason), "Run a command\nCodex says: Let me tidy up?")
+        let hiddenReason = try turnItem(#"{"id":"i","type":"approval_request","status":"running","prompt":"npm test","reason":"\u200b","nativeItemRef":{"driver":"codex","nativeId":"n"}}"#)
+        XCTAssertEqual(T3Wire.approvalSummary(kind: .command, item: hiddenReason), "Run a command\nCodex says: npm test")
+        let hiddenAndWhitespaceReason = try turnItem(#"{"id":"i","type":"approval_request","status":"running","prompt":"npm test","reason":" \u200b\u202e ","nativeItemRef":{"driver":"codex","nativeId":"n"}}"#)
+        XCTAssertEqual(T3Wire.approvalSummary(kind: .command, item: hiddenAndWhitespaceReason), "Run a command\nCodex says: npm test")
     }
 
     func testEveryLetterOfACommandShowsHoweverLongAndEvenOnesThatHide() throws {

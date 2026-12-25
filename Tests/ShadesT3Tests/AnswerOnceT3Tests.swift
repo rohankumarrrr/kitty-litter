@@ -179,6 +179,7 @@ final class AnswerOnceT3Tests: XCTestCase {
         arrivingFirst: [(String, String, String)] = [],
         listing: (latest: String?, active: String?)? = nil,
         shellStatus: String = "completed",
+        hasPendingRequest: Bool = false,
         shellLoaded: Bool = true,
         omitsThread: Bool = false,
         omitsLiveThread: Bool = false,
@@ -212,7 +213,8 @@ final class AnswerOnceT3Tests: XCTestCase {
                 let listedRun = thread.currentListing
                 let latest = listedRun.latest.map { #""\#($0)""# } ?? "null"
                 let active = listedRun.active.map { #""\#($0)""# } ?? "null"
-                let listed = #"{"id":"t","projectId":"p","title":"Work","status":"\#(listedRun.status)","updatedAt":"2026-01-01T00:00:00.000Z","modelSelection":{"instanceId":"claudeAgent","model":"claude-opus-5-6"},"lineage":{},"latestRunId":\#(latest),"activeRunId":\#(active)}"#
+                let pending = hasPendingRequest ? #","pendingRuntimeRequest":{"id":"req-1","kind":"command","blocking":true}"# : ""
+                let listed = #"{"id":"t","projectId":"p","title":"Work","status":"\#(listedRun.status)","updatedAt":"2026-01-01T00:00:00.000Z","modelSelection":{"instanceId":"claudeAgent","model":"claude-opus-5-6"},"lineage":{},"latestRunId":\#(latest),"activeRunId":\#(active)\#(pending)}"#
                 return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshot":{"projects":[{"id":"p","title":"P","workspaceRoot":"/p"}],"threads":[\#(listed)]}}]}"#
             case "orchestration.subscribeThread":
                 guard thread.isReadable else { return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Failure","cause":[{"_tag":"Fail","error":{"message":"Not now."}}]}}"# }
@@ -853,6 +855,26 @@ final class AnswerOnceT3Tests: XCTestCase {
         thread.setCorruptPart("turnItems")
         let taken = try await press("Allow", on: unknown, backend)
         XCTAssertEqual(taken, .cantTell)
+        XCTAssertEqual(thread.tried, [])
+    }
+
+    func testPendingRuntimeRequestOnIdleShellFailsClosed() async throws {
+        let shown = card("Send the note", in: "run-1")
+        let (backend, thread) = try await standIn(
+            saying: ["run-1": asks("Send the note")],
+            listing: (latest: "run-1", active: nil),
+            shellStatus: "completed",
+            hasPendingRequest: true
+        )
+        thread.holds(runs: 1)
+        let taken = try await press("Allow", on: shown, backend)
+        XCTAssertEqual(taken, .cantTell)
+        do {
+            _ = try await press("Deny", on: backend)
+            XCTFail("carried-out answer must retry when shell has pendingRuntimeRequest")
+        } catch {
+            XCTAssertEqual(error as? T3Error, .notRunning)
+        }
         XCTAssertEqual(thread.tried, [])
     }
 }

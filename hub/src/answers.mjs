@@ -97,6 +97,7 @@ function isRunInFull({ id, ordinal, status, userMessageId, startedAt, completedA
 function isMessageInFull({ id, role, text, textOmitted, streaming, createdAt }) {
   return isName(id)
     && MESSAGE_ROLES.has(role)
+    && !(role !== 'user' && readAnswerId(id))
     && !textOmitted
     && typeof text === 'string'
     && (streaming === undefined || streaming === false)
@@ -104,16 +105,14 @@ function isMessageInFull({ id, role, text, textOmitted, streaming, createdAt }) 
 }
 
 function isItemInFull({ id, type, messageId, runId, parentItemId, text, streaming, textOmitted, startedAt, updatedAt }) {
-  if (!isName(id) || !isName(type)) return false;
-  if (type === 'user_message') return isName(messageId) && !textOmitted;
+  if (!isName(id) || !isName(type) || !isTimeOrAbsent(startedAt) || !isTimeOrAbsent(updatedAt)) return false;
+  if (type === 'user_message') return isName(messageId) && !textOmitted && (streaming === undefined || streaming === false);
   if (type !== 'assistant_message') return true;
   return isName(messageId)
     && [runId, parentItemId].every(isNameOrNull)
     && typeof text === 'string'
     && typeof streaming === 'boolean'
     && !textOmitted
-    && isTimeOrAbsent(startedAt)
-    && isTimeOrAbsent(updatedAt)
     && (isTime(startedAt) || isTime(updatedAt));
 }
 
@@ -184,7 +183,7 @@ function isInFull(threadId, { thread, runs, messages, turnItems }) {
   const hasKnownRun = ({ runId }) => runId === undefined || runId === null || known.has(runId);
   if (!messages.every(hasKnownRun) || !turnItems.every(hasKnownRun)) return false;
   const needsRun = ({ runId }) => isName(runId) && known.has(runId);
-  if (!messages.filter(({ role }) => role === 'assistant').every(needsRun)) return false;
+  if (!messages.filter(({ role }) => role === 'assistant' || role === 'user').every(needsRun)) return false;
   if (!turnItems.filter((item) => !item.parentItemId && (item.type === 'assistant_message' || item.type === 'user_message')).every(needsRun)) return false;
   const hasOrdinals = turnItems.some(({ ordinal }) => ordinal !== undefined);
   if (hasOrdinals && !turnItems.every((item, index) => Number.isInteger(item.ordinal) && (index === 0 || item.ordinal > turnItems[index - 1].ordinal))) return false;
@@ -226,13 +225,13 @@ export class ThreadRequests {
     const messages = list(projection.messages);
     const items = list(projection.turnItems);
     const belongs = fitsThread(threadId);
-    this.threadId = threadId;
-    this.matchesThread = projection.thread?.id === threadId;
-    this.hasValidRunOrder = areAll(runs, isRunInFull)
+    const hasConsistentRuns = areAll(runs, isRunInFull)
       && runs.every(belongs)
       && areAllDifferent(runs.map(({ id }) => id))
-      && areAllDifferent(runs.map(({ ordinal }) => ordinal))
-      && runs.every(({ ordinal }) => ordinal <= runs.length);
+      && areAllDifferent(runs.map(({ ordinal }) => ordinal));
+    this.threadId = threadId;
+    this.matchesThread = projection.thread?.id === threadId;
+    this.hasValidRunOrder = hasConsistentRuns && runs.every(({ ordinal }) => ordinal <= runs.length);
     Object.assign(this, projection.wholeness ?? wholenessOf(threadId, projection));
     this.turns = new Map(runs.map((run, index) => [run.id, typeof run.ordinal === 'number' ? run.ordinal : index + 1]));
     this.runs = [...runs].sort((a, b) => this.turns.get(a.id) - this.turns.get(b.id));
@@ -240,28 +239,51 @@ export class ThreadRequests {
     this.streamingRuns = new Set(items.filter((item) => item.type === 'assistant_message' && item.streaming !== false).map(({ runId }) => runId));
     const hasOrdinals = items.some(({ ordinal }) => ordinal !== undefined);
     this.replies = lastRepliesIn(threadId, this.said, hasOrdinals);
-    this.reports = this.runs.filter(({ id, status }) => status === 'completed' && this.replies.has(id))
-      .map(({ id, completedAt }) => ({ run: id, ...this.replies.get(id), at: Date.parse(completedAt || '') || this.replies.get(id).at || null }));
+    const canReadReports = this.matchesThread && (projection.wholeness === IN_PART ? hasConsistentRuns : this.hasValidRunOrder);
+    this.reports = canReadReports
+      ? this.runs.filter(({ id, status }) => status === 'completed' && this.replies.has(id))
+        .map(({ id, completedAt }) => ({ run: id, ...this.replies.get(id), at: Date.parse(completedAt || '') || this.replies.get(id).at || null }))
+      : [];
     this.runsToMakeRoom = new Set(items.filter(isToMakeRoom).map(({ messageId }) => messageId));
 
     this.answers = new Map();
-    const answerTextOf = ({ text, textOmitted, streaming }) => (textOmitted || streaming === true || typeof text !== 'string' || text === '' ? null : text);
-    const sent = [
-      ...messages.filter((message) => message.role !== 'assistant' && belongs(message)).map((message) => [message.id, message.runId, answerTextOf(message)]),
-      ...runs.filter(belongs).map((run) => [run.userMessageId, run.id, null]),
-      ...items.filter((item) => item.type === 'user_message' && belongs(item)).map((item) => [item.messageId, item.runId, answerTextOf(item)]),
-    ];
-    for (const [id, run, text] of sent) {
+    const recordAnswer = (id, run, text, isComplete) => {
       const answer = readAnswerId(id);
-      if (!answer) continue;
+      if (!answer) return;
       const known = this.answers.get(id);
-      const conflict = Boolean(known?.conflict) || (known?.text != null && text != null && known.text !== text);
+      const validText = isComplete && typeof text === 'string' && text !== '' ? text : null;
+      const incomplete = Boolean(known?.incomplete)
+        || !isComplete
+        || (known?.text != null && validText != null && known.text !== validText);
       this.answers.set(id, {
         mark: answer.mark,
         turns: [...(known?.turns ?? []), ...(this.turns.has(run) ? [this.turns.get(run)] : [])],
-        text: conflict ? null : (known?.text ?? text),
-        conflict,
+        text: incomplete ? null : (known?.text ?? validText),
+        incomplete,
       });
+    };
+    const recordRunAnswer = (id, run) => {
+      const answer = readAnswerId(id);
+      if (!answer) return;
+      const known = this.answers.get(id);
+      this.answers.set(id, {
+        mark: answer.mark,
+        turns: [...(known?.turns ?? []), ...(this.turns.has(run) ? [this.turns.get(run)] : [])],
+        text: known?.incomplete ? null : (known?.text ?? null),
+        incomplete: Boolean(known?.incomplete),
+      });
+    };
+    for (const message of messages) {
+      if (message.role !== 'user' || !belongs(message)) continue;
+      recordAnswer(message.id, message.runId, message.text, isMessageInFull(message) && message.text !== '');
+    }
+    for (const run of runs) {
+      if (!belongs(run)) continue;
+      recordRunAnswer(run.userMessageId, run.id);
+    }
+    for (const item of items) {
+      if (item.type !== 'user_message' || !belongs(item)) continue;
+      recordAnswer(item.messageId, item.runId, item.text, isItemInFull(item) && typeof item.text === 'string' && item.text !== '');
     }
   }
 

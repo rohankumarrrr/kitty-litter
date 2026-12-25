@@ -224,6 +224,21 @@ function spoiltByWhatCameLater({ request }) {
     ['live shell has pendingRuntimeRequest', ({ listed }) => {
       listed.pendingRuntimeRequest = { id: 'req-live', kind: 'command', blocking: true };
     }],
+    ['user_message turnItem still marked streaming', ({ read }) => {
+      const user = read.turnItems.find((item) => item.type === 'user_message');
+      user.streaming = true;
+    }],
+    ['user_message turnItem with corrupt started-at timestamp', ({ read }) => {
+      const user = read.turnItems.find((item) => item.type === 'user_message');
+      user.startedAt = 'not-a-timestamp';
+    }],
+    ['non-assistant turnItem with corrupt updated-at timestamp', ({ read }) => {
+      const nextOrdinal = read.turnItems.at(-1).ordinal + 1;
+      read.turnItems.push({ id: 'w-corrupt', ordinal: nextOrdinal, type: 'command_execution', runId: 'run-2', status: 'completed', updatedAt: 'not-a-timestamp' });
+    }],
+    ['unbacked user message with null runId', ({ read }) => {
+      read.messages.push({ id: 'u-stray', runId: null, role: 'user', text: 'Stray user words' });
+    }],
     ['earlier-ordinal run still active', ({ read }) => {
       read.runs[0].status = 'running';
     }],

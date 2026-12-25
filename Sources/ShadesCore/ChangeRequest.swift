@@ -381,6 +381,11 @@ public enum ChangeRequests {
         }
     }
 
+    public static func withoutWhatHides(in text: String) -> String {
+        guard hides(text: text) else { return text }
+        return String(String.UnicodeScalarView(text.unicodeScalars.filter { !hides($0) }))
+    }
+
     private static func hides(_ scalar: Unicode.Scalar) -> Bool {
         if scalar == "\n" || scalar == "\t" || scalar == "\r" { return false }
         if scalar.properties.isDefaultIgnorableCodePoint || scalar.properties.isNoncharacterCodePoint { return true }

@@ -332,7 +332,18 @@ function wordsAndSteps(threadId, read, isWhole) {
     thread: read.thread,
     wholeness: isWhole ? wholenessOf(threadId, read) : IN_PART,
     runs,
-    messages: (read.messages || []).filter((message) => message?.role !== 'assistant').map(({ id, runId, text }) => ({ id, runId, text })),
+    messages: (read.messages || [])
+      .filter((message) => message?.role === 'user')
+      .map(({ id, threadId: messageThreadId, runId, role, text, streaming, textOmitted, createdAt }) => ({
+        id,
+        ...(messageThreadId !== undefined ? { threadId: messageThreadId } : {}),
+        runId,
+        role,
+        text,
+        ...(streaming !== undefined ? { streaming } : {}),
+        ...(textOmitted !== undefined ? { textOmitted } : {}),
+        ...(createdAt !== undefined ? { createdAt } : {}),
+      })),
     isEmpty: rows.length === 0,
     start: latest.reduce((least, ordinal) => Math.min(least, ordinal), Infinity),
     end: latest.reduce((most, ordinal) => Math.max(most, ordinal), -Infinity),
@@ -550,7 +561,7 @@ const shownWhole = (text) => (typeof text === 'string' ? showingWhatHides(text).
 function whatItWouldDo(kind, item, provider) {
   const { input, fileName } = item?.related || {};
   const isCodex = (item?.nativeItemRef?.driver || provider).startsWith('codex');
-  const isEitherOne = isCodex && !shownWhole(item?.reason);
+  const isEitherOne = isCodex && !plainShown(item?.reason);
   const said = shownWhole(item?.prompt) || shownWhole(item?.title);
   const prompt = isEitherOne ? '' : said;
   const own = shownWhole(kind === 'command' ? input : fileName);
@@ -582,17 +593,20 @@ const HAS_TO_SAY_WHAT = new Set(['command', 'file-change', 'file-read']);
 const ONE_WORD = /^[\p{L}\p{N}_-]*$/u;
 const EDGE_PUNCTUATION = /^[\p{P}\p{S}\s]+|[\p{P}\p{S}\s]+$/gu;
 const LEADING_ARTICLE = /^(?:the|a|an|this)\s+/i;
-const TRAILING_TOOL_NOUN = /\s+(?:tool|command|shell|action|operation)$/i;
+const TRAILING_TOOL_NOUN = /\s+(?:tool|command|shell|action|operation|app)$/i;
 const TRAILING_APP = /\.app$/i;
-const TRAILING_ACTION = /\s+to\s+(?:run|execute|edit|change|write|read)$/i;
+const GENERIC_COMMAND_NOUN = '(?:(?:shell|bash|zsh|sh|terminal|command)\\s+)?(?:commands?|scripts?|shell|terminal(?:\\.app)?|tool|bash|zsh|sh|execution|app)';
+const TRAILING_ACTION = new RegExp(`\\s+to\\s+(?:run|execute|edit|change|write|read)(?:\\s+(?:a|an|the|some|this|multiple|several)?\\s*${GENERIC_COMMAND_NOUN})?$`, 'i');
+const TRAILING_COMMAND_TARGET = /\s+(?:in|with|using|via|on)\s+(.+)$/i;
+const COLON_ACTION = /^(.+?)\s*:\s*(?:run|execute|invoke|use|call|allow|approve)$/i;
 const PLACEHOLDER_FILE = /^(?:(?:a|an|the|some|this|multiple|several)\s+)?(?:files?(?:\s+changes?)?|patch(?:es)?|changes?)$/i;
 const RESULT_LABEL = /\bresult$/i;
 const GENERIC_FILE_TOOL = /^(?:(?:the|a|an|this)\s+)?(?:(?:edit|change|write|modify|update|create|delete|remove|read|view|open|apply|patch|file)\s+)?tool$/i;
 const GENERIC_FILE_PROMPT = /^(?:edit|change|write|modify|update|create|delete|remove|read|view|open|apply|use|allow|approve)(?:\s+(?:to|from|in|with|on|for))?(?:\s+(?:a|an|the|some|this|multiple|several))?\s+(?:files?(?:\s+changes?)?|patch(?:es)?|changes?|tool)$/i;
 const GENERIC_FILE_WORD = /^(?:edit|change|write|modify|update|create|delete|remove|read|view|open|apply|patch|file|tool)$/i;
-const PLACEHOLDER_COMMAND = /^(?:(?:a|an|the|this)\s+)?(?:(?:shell|bash|zsh|sh|terminal|command)\s+)?(?:command|shell|terminal(?:\.app)?|tool|bash|zsh|sh|execution)$/i;
-const GENERIC_COMMAND_PROMPT = /^(?:run|execute|invoke|use|call|allow|approve)(?:\s+(?:in|to|from|with|on|for))?(?:\s+(?:a|an|the|this))?\s+(?:(?:shell|bash|zsh|sh|terminal|command)\s+)?(?:command|shell|terminal(?:\.app)?|tool|bash|zsh|sh|execution)$/i;
-const COMMAND_LABELS = /^(?:(?:(?:allow|approve|use|run|execute|invoke|call)\s+)?(?:tool|command)|run|execute|command|tool|allow|approve|use)\s*:\s*/i;
+const PLACEHOLDER_COMMAND = new RegExp(`^(?:(?:a|an|the|some|this|multiple|several)\\s+)?(?:${GENERIC_COMMAND_NOUN}|(?:\\/?usr\\/)?\\/?bin\\/(?:ba|z|da|k|c|tc|fi)?sh)$`, 'i');
+const GENERIC_COMMAND_PROMPT = new RegExp(`^(?:run|execute|invoke|use|call|allow|approve)(?:\\s+(?:in|to|from|with|on|for|using|via))?(?:\\s+(?:a|an|the|some|this|multiple|several))?\\s+${GENERIC_COMMAND_NOUN}$`, 'i');
+const COMMAND_LABELS = /^(?:(?:(?:allow|approve|use|run|execute|invoke|call)\s+)?(?:tool|commands?)|run|execute|commands?|tool|allow|approve|use)\s*:\s*/i;
 const FILE_LABELS = /^(?:(?:(?:allow|approve|use|run|change|edit|write|read|apply|patch)\s+)?(?:tool|file|patch)|run|change|edit|write|read|tool|file|patch|allow|approve|use)\s*:\s*/i;
 const COMMAND_VERBS = /^(?:(?:use|using|allow|allowing|approve|approving|run|running|execute|executing|invoke|invoking|call|calling)(?:\s+(?:in|to|from|with|on|for))?|tool)\s+/i;
 const FILE_VERBS = /^(?:(?:use|using|allow|allowing|approve|approving|run|running|execute|executing|invoke|invoking|call|calling|edit|editing|change|changing|write|writing|read|reading|apply|applying|modify|modifying|update|updating|create|creating|delete|deleting|remove|removing|view|viewing|open|opening)(?:\s+(?:in|to|from|with|on|for))?|tool)\s+/i;
@@ -607,6 +621,10 @@ function matchesTool(value, tool) {
   return trimmed === target || trimmed.replace(TRAILING_APP, '') === target;
 }
 
+function matchesAnyTool(value, tools) {
+  return tools.some((tool) => matchesTool(value, tool));
+}
+
 function peel(value, labels, verbs) {
   let core = value;
   while (core) {
@@ -617,6 +635,31 @@ function peel(value, labels, verbs) {
       .replace(EDGE_PUNCTUATION, '')
       .replace(/\s+/g, ' ')
       .trim();
+    if (next === core) break;
+    core = next;
+  }
+  return core;
+}
+
+function peelCommand(value, tools) {
+  let core = value;
+  while (core) {
+    let next = core
+      .replace(COMMAND_LABELS, '')
+      .replace(COMMAND_VERBS, '')
+      .replace(TRAILING_ACTION, '')
+      .replace(EDGE_PUNCTUATION, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const colon = next.match(COLON_ACTION);
+    if (colon) next = colon[1].replace(EDGE_PUNCTUATION, '').trim();
+    const target = next.match(TRAILING_COMMAND_TARGET);
+    if (target) {
+      const tail = target[1].replace(EDGE_PUNCTUATION, '').trim();
+      if (PLACEHOLDER_COMMAND.test(tail) || matchesAnyTool(tail, tools)) {
+        next = next.slice(0, target.index).replace(EDGE_PUNCTUATION, '').trim();
+      }
+    }
     if (next === core) break;
     core = next;
   }
@@ -636,7 +679,7 @@ function normalizedAct(text, labels) {
 function chosenAct(kind, item, provider) {
   const { input, fileName } = item?.related || {};
   const isCodex = (item?.nativeItemRef?.driver || provider).startsWith('codex');
-  const isEitherOne = isCodex && !shownWhole(item?.reason);
+  const isEitherOne = isCodex && !plainShown(item?.reason);
   const rawSaid = shownWhole(item?.prompt) ? item.prompt : (shownWhole(item?.title) ? item.title : '');
   const rawPrompt = isEitherOne ? '' : rawSaid;
   const rawOwn = kind === 'command' ? input : fileName;
@@ -661,12 +704,12 @@ function chosenAct(kind, item, provider) {
   return { act: plainShown(rawPrompt), usesOwn: false, hasPrompt: Boolean(prompt) };
 }
 
-function isPlaceholderFile(text, tool) {
+function isPlaceholderFile(text, tools) {
   const value = normalizedAct(text, FILE_LABELS);
-  return !value || PLACEHOLDER_FILE.test(value) || RESULT_LABEL.test(value) || matchesTool(value, tool);
+  return !value || PLACEHOLDER_FILE.test(value) || RESULT_LABEL.test(value) || matchesAnyTool(value, tools);
 }
 
-function isGenericFilePrompt(text, tool) {
+function isGenericFilePrompt(text, tools) {
   const value = normalizedAct(text, FILE_LABELS);
   if (!value || ONE_WORD.test(value)) return true;
   const core = peel(value, FILE_LABELS, FILE_VERBS);
@@ -676,36 +719,36 @@ function isGenericFilePrompt(text, tool) {
     || GENERIC_FILE_TOOL.test(part)
     || GENERIC_FILE_WORD.test(part)
     || GENERIC_FILE_PROMPT.test(part)
-    || matchesTool(part, tool));
+    || matchesAnyTool(part, tools));
 }
 
-function isGenericCommand(value, tool) {
+function isGenericCommand(value, tools) {
   if (!value) return true;
-  const core = peel(value, COMMAND_LABELS, COMMAND_VERBS);
+  const core = peelCommand(value, tools);
   return [value, core].some((part) => !part
     || PLACEHOLDER_COMMAND.test(part)
     || GENERIC_COMMAND_PROMPT.test(part)
-    || matchesTool(part, tool));
+    || matchesAnyTool(part, tools));
 }
 
-function isGenericCommandInput(text, tool) {
-  return isGenericCommand(normalizedAct(text, COMMAND_LABELS), tool);
+function isGenericCommandInput(text, tools) {
+  return isGenericCommand(normalizedAct(text, COMMAND_LABELS), tools);
 }
 
-function isGenericCommandPrompt(text, tool) {
+function isGenericCommandPrompt(text, tools) {
   const value = normalizedAct(text, COMMAND_LABELS);
-  return ONE_WORD.test(value) || isGenericCommand(value, tool);
+  return ONE_WORD.test(value) || isGenericCommand(value, tools);
 }
 
 // Outside the repo: where T3 has no file to name it says "file", or "Edit result" for a tool such as Edit, and some providers' prompts are only a tool's name.
 export function saysWhatItWouldDo(kind, item, provider = '') {
   if (!HAS_TO_SAY_WHAT.has(kind)) return true;
   const { act, usesOwn, hasPrompt } = chosenAct(kind, item, provider);
-  const tool = plainShown(item?.related?.toolName) || plainShown(item?.toolName);
+  const tools = [plainShown(item?.related?.toolName), plainShown(item?.toolName)].filter(Boolean);
   if (kind === 'command') {
-    return usesOwn ? !isGenericCommandInput(act, tool) : (hasPrompt && !isGenericCommandPrompt(act, tool));
+    return usesOwn ? !isGenericCommandInput(act, tools) : (hasPrompt && !isGenericCommandPrompt(act, tools));
   }
-  return usesOwn ? !isPlaceholderFile(act, tool) : (hasPrompt && !isGenericFilePrompt(act, tool));
+  return usesOwn ? !isPlaceholderFile(act, tools) : (hasPrompt && !isGenericFilePrompt(act, tools));
 }
 
 export function parseAnswerForm(questions) {
@@ -1593,6 +1636,8 @@ export class T3Client extends EventEmitter {
     this.startsOfReads.set(read, startOfThis);
     const last = this.projections.get(threadId);
     const isLate = last && this.startOfRead(last).order > this.startOfRead(read).order;
+    const isSpoiltWhole = startOfThis.isWhole && !read.wholeness.isInFull;
+    if (isSpoiltWhole && last && !isLate && (this.startOfRead(last).isWhole ? Boolean(last.wholeness?.isInFull) : last.thread?.id === threadId)) return;
     const [older, newer] = isLate ? [read, last] : [last, read];
     const start = this.startOfRead(newer);
     if (isLate && (start.isWhole || start.hasAGapInside || !this.startOfRead(older).isWhole)) return;
@@ -1601,7 +1646,7 @@ export class T3Client extends EventEmitter {
     const joined = markingRunsAskedInAGap(kept ? withOlderRows(kept, newer) : newer, kept, hasGap);
     const isWhole = start.isWhole || !hasGap && this.startOfRead(kept).isWhole && !leavesAReplyHalfWritten(kept, newer);
     const hasAGapInside = Boolean(kept) && (hasGap || Boolean(this.startOfRead(kept).hasAGapInside));
-    this.startsOfReads.set(joined, { ...start, isWhole, hasAGapInside, isInOneRead: start.isWhole });
+    this.startsOfReads.set(joined, { ...start, isWhole, hasAGapInside, isInOneRead: start.isWhole, isSpoiltWhole: start.isWhole && !joined.wholeness?.isInFull });
     this.projections.set(threadId, joined);
     this.emit('projection', { threadId, projection: joined });
   }

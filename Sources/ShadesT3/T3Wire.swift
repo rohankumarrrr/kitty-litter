@@ -1351,7 +1351,7 @@ enum T3Wire {
     static func approvalSummary(kind: ApprovalKind, item: TurnItem?, related: TurnItem? = nil, provider: String = "") -> String {
         let said = shown(item?.prompt) ?? shown(item?.title)
         let isCodex = (item?.nativeItemRef?.driver ?? provider).hasPrefix("codex")
-        let isEitherOne = isCodex && shown(item?.reason) == nil
+        let isEitherOne = isCodex && plainShown(item?.reason) == nil
         let wouldDo = isEitherOne ? nil : said
         let aside = isEitherOne ? said.map { "\nCodex says: \($0)" } ?? "" : ""
         switch kind {
@@ -1391,6 +1391,11 @@ enum T3Wire {
     private static func shown(_ text: String?) -> String? {
         let whole = ChangeRequests.showingWhatHides(in: text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return whole.isEmpty ? nil : whole
+    }
+
+    private static func plainShown(_ text: String?) -> String? {
+        let plain = ChangeRequests.withoutWhatHides(in: text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return plain.isEmpty ? nil : plain
     }
 
     struct ServerConfig: Decodable {

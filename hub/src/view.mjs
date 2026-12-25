@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { isWorkingStatus } from './answers.mjs';
+import { IN_PART, isWorkingStatus } from './answers.mjs';
 import { requestsOf, shownOn, standingCards } from './cards.mjs';
 import { showingWhatHides } from './hidden.mjs';
 import { extractRequestsFromReply, extractWorkspaceFiles } from './requests.mjs';
@@ -535,9 +535,9 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
 
     const projection = t3.projections.get(shell.id);
     const wholeRead = wholeReads.get(shell.id);
-    const lastRead = wholeRead || projection;
-    const asking = lastRead ? requestsOf(shell.id, lastRead) : null;
     const start = projection ? t3.startOfRead(projection) : null;
+    const lastRead = wholeRead || (start?.isSpoiltWhole ? { thread: { id: shell.id }, wholeness: IN_PART, runs: [], messages: [], turnItems: [] } : projection);
+    const asking = lastRead ? requestsOf(shell.id, lastRead) : null;
     const isWhole = Boolean(wholeRead) || Boolean(start?.isWhole);
     const lacks = (run) => Boolean(run) && !asking.knows(run);
     const isAtWork = Boolean(shell.activeRunId) || Boolean(shell.pendingRuntimeRequest) || isWorkingStatus(shell.status);

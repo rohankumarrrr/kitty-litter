@@ -200,7 +200,7 @@ describe('What a push says on the lock screen while the Mac sleeps', { timeout: 
     function saidLast(id, reply) {
       const { title, projectId, createdBy } = t3.threads.get(id);
       t3.projections.set(id, {
-        thread: { title, projectId, createdBy, latestRunId: 'run-said' },
+        thread: { id, title, projectId, createdBy, latestRunId: 'run-said' },
         runs: [{ id: 'run-said', userMessageId: 'm-1', status: 'completed', ordinal: 1, startedAt: AT, completedAt: AT }],
         turnItems: [
           { id: 'turn-item:message:m-1', type: 'user_message', status: 'completed', runId: 'run-said', messageId: 'm-1', text: 'Count the jars', attachments: [], createdBy: 'user', startedAt: AT },

@@ -54,12 +54,14 @@ function cardOf(thread, { run, at, mark, request }) {
 }
 
 function canBeAnswered({ asking, isWholeNow, isUpToDate, isAtWork }, run, card) {
-  return !isAtWork && (isWholeNow ? isUpToDate && asking.stillAsks(run, card) : true);
+  return !isAtWork
+    && (!asking || !asking.mayHaveAnAnswer(run, markOfCard(card.threadID, card)))
+    && (isWholeNow ? isUpToDate && asking.stillAsks(run, card) : true);
 }
 
 function readFromWords(entry, thread) {
   const run = readAnswerId(entry.request)?.run;
-  return thread?.asking?.answerTo(run, markOfCard(entry.threadID, entry)) ? null : { ...entry, canAnswer: false };
+  return thread?.asking?.answerTo(run, markOfCard(entry.threadID, entry))?.text ? null : { ...entry, canAnswer: false };
 }
 
 function asItStands(entry, thread) {
@@ -72,7 +74,7 @@ function asItStands(entry, thread) {
   const newest = asking.newest(entry);
   const isAskedAgain = Boolean(newest && asking.knows(known?.run) && asking.turns.get(newest.run) > asking.turns.get(known.run));
   const { run, mark } = isAskedAgain ? newest : askedFirst;
-  if (asking.answerTo(run, mark) || asking.isTakenBack(run, entry)) return null;
+  if (asking.answerTo(run, mark)?.text || asking.isTakenBack(run, entry)) return null;
   const canAnswer = canBeAnswered(thread, run, entry);
   const asked = asking.askedIn(run, mark);
   if (!asked) return { ...asIs, canAnswer };
@@ -113,7 +115,7 @@ export function standingCards({ snapshot, handled, threads }) {
       if (hasBeenToTheMac(asked.run, thread, snapshot.listed?.[thread.id])) continue;
       const card = cardOf(thread, asked);
       if (shown.has(card.request) || isSettled(card)) continue;
-      if (!thread.asking.answerTo(asked.run, asked.mark)) live.push({ ...card, canAnswer: canBeAnswered(thread, asked.run, card) });
+      if (!thread.asking.answerTo(asked.run, asked.mark)?.text) live.push({ ...card, canAnswer: canBeAnswered(thread, asked.run, card) });
     }
   }
   const all = [...live, ...cards].map((card) => (card.canAnswer ? { ...card, canAnswer: macNamesRequests && card.machine === 'server' } : card));

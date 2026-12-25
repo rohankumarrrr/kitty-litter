@@ -74,6 +74,7 @@ struct T3ThreadList {
         guard isLoaded, isCurrencyFresh else { return .unloaded }
         guard let listed = threads[threadID] else { return .missingThread }
         guard let latest = listed.latestRunId, runs.contains(latest) else { return .missingRun }
+        if listed.pendingRuntimeRequest != nil { return .missingRun }
         if let active = listed.activeRunId {
             guard let run = decodedRuns.first(where: { $0.id == active }),
                   run.outcome == nil else { return .missingRun }

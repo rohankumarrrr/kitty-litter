@@ -339,8 +339,13 @@ export class StandbyActions {
     return stood === ask.value ? settled : anotherStands(stood);
   }
 
+  #unsureKey(kind, ask) {
+    return ask?.id && ask?.shown ? JSON.stringify([kind, ask.id, ask.shown]) : null;
+  }
+
   async #answerCard({ ask, kind, find, notesOf }) {
-    const unsure = this.unsure.get(ask.shown);
+    const key = this.#unsureKey(kind, ask);
+    const unsure = key ? this.unsure.get(key) : null;
     const card = this.#asShown(ask, find(this.#model())) || unsure;
     if (!card) return this.#pressedBefore(ask);
     if (ask.value === 'ignore') {
@@ -360,7 +365,8 @@ export class StandbyActions {
   }
 
   async #ignoreInTurn({ ask, kind, find, notesOf }) {
-    const unsure = this.unsure.get(ask.shown);
+    const key = this.#unsureKey(kind, ask);
+    const unsure = key ? this.unsure.get(key) : null;
     const current = this.#asShown(ask, find(this.#model())) || unsure;
     if (!current) return this.#pressedBefore(ask);
     if (!unsure) return this.#ignoreCard(kind, current);
@@ -370,11 +376,11 @@ export class StandbyActions {
     });
     if (trouble || standing.incompleteAnswer) return { status: 503 };
     if (standing.answer) {
-      this.unsure.delete(ask.shown);
+      if (key) this.unsure.delete(key);
       return this.#alreadyTold({ ask, kind, card: current, notes: notesOf(current), answer: standing.answer });
     }
     if (!standing.isComplete) return { status: 503 };
-    this.unsure.delete(ask.shown);
+    if (key) this.unsure.delete(key);
     return this.#ignoreCard(kind, current);
   }
 
@@ -391,6 +397,7 @@ export class StandbyActions {
 
   async #sendAnswer({ ask, kind, card, find, notesOf }) {
     const { threadID: threadId, request } = card;
+    const key = this.#unsureKey(kind, ask);
     let standing = null;
     let hasTried = false;
     let isTaken = false;
@@ -411,26 +418,26 @@ export class StandbyActions {
     });
     if (!hasTried && !standing) return { status: 503 };
     if (hasTried && await this.#reachT3(async () => lookAt(await this.t3.getWholeThread(threadId)))) {
-      this.unsure.set(ask.shown, card);
+      if (key) this.unsure.set(key, card);
       return { status: 503 };
     }
     if (standing.answer) {
-      this.unsure.delete(ask.shown);
+      if (key) this.unsure.delete(key);
       return this.#alreadyTold({ ask, kind, card, notes: notesOf(card), answer: standing.answer });
     }
     if (standing.incompleteAnswer) {
-      if (isTaken || hasTried) this.unsure.set(ask.shown, card);
+      if ((isTaken || hasTried) && key) this.unsure.set(key, card);
       return { status: 503 };
     }
     if (hasTried && ((trouble && trouble.status !== 409) || isTaken || !standing.isComplete)) {
-      this.unsure.set(ask.shown, card);
+      if (key) this.unsure.set(key, card);
       return { status: 503 };
     }
     if (!hasTried && !standing.isComplete) {
-      if (this.unsure.has(ask.shown) || standing.isStaleShell) return { status: 503 };
+      if ((key && this.unsure.has(key)) || standing.isStaleShell) return { status: 503 };
       return trouble || this.#pressedBefore(ask);
     }
-    this.unsure.delete(ask.shown);
+    if (key) this.unsure.delete(key);
     if (trouble) return trouble;
     return this.#pressedBefore(ask);
   }

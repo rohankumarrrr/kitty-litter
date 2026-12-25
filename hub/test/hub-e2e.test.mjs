@@ -114,7 +114,7 @@ describe('Always-On Mobile Hub end-to-end lifecycle', () => {
       prompt: 'npm test',
     });
     fakeT3.projections.set('th-srv-1', {
-      thread: { title: 'Alpha: Deploy service', projectId: serverProj.id, createdBy: 'user', latestRunId: 'run-srv-1' },
+      thread: { id: 'th-srv-1', title: 'Alpha: Deploy service', projectId: serverProj.id, createdBy: 'user', latestRunId: 'run-srv-1' },
       runs: [{ id: 'run-srv-1', userMessageId: 'm-srv-1', status: 'completed', ordinal: 1, startedAt: new Date().toISOString() }],
       turnItems: [
         { id: 'u-srv-1', type: 'user_message', runId: 'run-srv-1', messageId: 'm-srv-1', createdBy: 'user', text: 'Deploy it', startedAt: new Date().toISOString() },
