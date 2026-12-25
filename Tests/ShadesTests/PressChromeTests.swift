@@ -904,6 +904,81 @@ extension PressChromeTests {
 }
 
 extension PressChromeTests {
+    private func stoppedBook(saidSince: [Exchange] = [], helpers: [String] = []) -> ChannelBook {
+        let resume = thread("s1", of: steve, title: "Resume", status: saidSince.isEmpty && helpers.isEmpty ? .failed : .completed)
+        let ranOut = Exchange(id: "late", asker: .you, askedAt: at, ask: "Tidy my resume", reply: nil, repliedAt: at.addingTimeInterval(1), failure: "Ran out of time.")
+        let working = helpers.map { thread($0, of: steve, title: "Check links", status: .running) }
+        return ChannelBook.build(
+            kittens: [steve, pepper],
+            threads: [resume] + working,
+            transcripts: ["s1": helpers.isEmpty ? [ranOut] + saidSince : said("s1", "Tidy my resume", at: 0)],
+            isReading: false, unreadable: 0, cantReachT3: false,
+            stoppedChildren: helpers.isEmpty ? [:] : ["s1": helpers]
+        )
+    }
+
+    func testEscTakesAwayAStoppedNoticeYouCanSeeBeforeItClosesTheThread() throws {
+        let (panel, view, _) = messages(stoppedBook())
+        view.open(thread: "s1", from: .channel(.of(steve)))
+        view.layoutSubtreeIfNeeded()
+        panel.makeFirstResponder(nil)
+        XCTAssertEqual(view.threadPane.shownStoppedRows.map(\.message), ["Ran out of time."])
+
+        try escape(in: panel)
+        XCTAssertEqual(view.threadPane.shownStoppedRows.map(\.message), [], "the notice goes first")
+        XCTAssertEqual(view.selection.thread, "s1", "and the thread stays open")
+
+        try escape(in: panel)
+        XCTAssertNil(view.selection.thread)
+    }
+
+    func testEscWhileYoureTypingClosesTheThreadAndLeavesItsStoppedNotice() {
+        let (panel, view, _) = messages(stoppedBook())
+        view.open(thread: "s1", from: .channel(.of(steve)))
+        view.layoutSubtreeIfNeeded()
+        let composer = view.threadPane.composer
+        XCTAssertTrue(panel.makeFirstResponder(composer.textView))
+
+        XCTAssertTrue(composer.textView(composer.textView, doCommandBy: #selector(NSResponder.cancelOperation(_:))))
+        XCTAssertNil(view.selection.thread)
+
+        view.open(thread: "s1", from: .channel(.of(steve)))
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(view.threadPane.shownStoppedRows.map(\.message), ["Ran out of time."])
+    }
+
+    func testEscTakesAwayTheNoticeAboutHelpersAsItsCrossDoes() throws {
+        let (panel, view, calls) = messages(stoppedBook(helpers: ["c1"]))
+        view.open(thread: "s1", from: .channel(.of(steve)))
+        view.layoutSubtreeIfNeeded()
+        panel.makeFirstResponder(nil)
+        XCTAssertEqual(view.threadPane.shownStoppedRows.count, 1)
+
+        try escape(in: panel)
+        XCTAssertEqual(calls.actions.filter { $0 == .dismissStoppedChildren("s1") }.count, 1)
+        XCTAssertEqual(view.selection.thread, "s1")
+
+        view.show(book())
+        try escape(in: panel)
+        XCTAssertNil(view.selection.thread)
+    }
+
+    func testEscClosesTheThreadWhenItsStoppedNoticeIsOutOfSight() throws {
+        let since = said("since", "And the next page", at: 100, count: 20)
+        let (panel, view, _) = messages(stoppedBook(saidSince: since))
+        view.open(thread: "s1", from: .channel(.of(steve)))
+        view.layoutSubtreeIfNeeded()
+        panel.makeFirstResponder(nil)
+        let reading = view.threadPane.inSight
+        view.threadPane.layOutPageAbove()
+        view.threadPane.keep(reading)
+        XCTAssertEqual(view.threadPane.shownStoppedRows.count, 1, "it's there, further up")
+        XCTAssertFalse(view.threadPane.inSight.contains { $0.view is StoppedNoticeRow })
+
+        try escape(in: panel)
+        XCTAssertNil(view.selection.thread, "nothing you can see would have gone")
+    }
+
     func testNewMessagesTakesYouUpToTheNewLine() throws {
         for byKeyboard in [false, true] {
             QuietFocus.fullKeyboardAccess = { byKeyboard }

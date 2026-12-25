@@ -257,9 +257,9 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
 
     @discardableResult
     func dismissNewestFailure() -> Bool {
-        for view in views.reversed() {
-            if let stopped = view as? StoppedNoticeRow {
-                dismissFailure(stopped.noticeID)
+        for (view, _) in inSight {
+            if let stopped = view as? StoppedNoticeRow, let dismiss = stopped.onDismiss {
+                dismiss()
                 return true
             }
             if let row = view as? MessageRowView, row.hasVisibleFailure {

@@ -958,6 +958,8 @@ extension ChannelsView {
                 hideBacklogSheet()
             } else if isSettingsOpen {
                 closeSettings()
+            } else if selection.thread != nil, dismissNoticeInThread() {
+                return true
             } else if selection.thread != nil {
                 closeThread()
             } else {
@@ -1013,6 +1015,12 @@ extension ChannelsView {
             }
             return true
         }
+    }
+
+    private func dismissNoticeInThread() -> Bool {
+        guard let pane = loadedThreadPane, !pane.isHidden else { return false }
+        if let typing = window?.firstResponder as? NSTextView, typing.isEditable { return false }
+        return pane.dismissNewestFailure()
     }
 
     func threadOrder(in book: ChannelBook) -> [String] {
