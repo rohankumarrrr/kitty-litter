@@ -188,10 +188,27 @@ function spoiltByWhatCameLater({ request }) {
     ['live shell activeRunId contradicting completed run', ({ read, listed }) => {
       listed.activeRunId = read.runs.at(-1).id;
     }],
-    ...['preparing', 'queued', 'starting', 'running', 'waiting'].map((status) => [
-      `live shell working status ${status} with activeRunId null`,
+    ...['preparing', 'queued', 'starting', 'running', 'waiting', 'something_new_working', '', null].map((status) => [
+      `live shell non-idle status ${String(status)} with activeRunId null`,
       ({ listed }) => { listed.status = status; listed.activeRunId = null; },
     ]),
+    ['gapped run ordinals with skipped run', ({ read, listed }) => {
+      withALaterRun({ ordinal: read.runs.length + 2 }, 'All done.')({ read, listed });
+    }],
+    ['duplicate user_message messageId', ({ read }) => {
+      const user = read.turnItems.find((item) => item.type === 'user_message');
+      const nextOrdinal = read.turnItems.at(-1).ordinal + 1;
+      read.turnItems.push({ ...user, id: 'u-doubled', ordinal: nextOrdinal });
+    }],
+    ['mismatched user_message text versus messages', ({ read }) => {
+      const user = read.turnItems.find((item) => item.runId === 'run-2' && item.type === 'user_message');
+      user.text = 'Changed user text';
+    }],
+    ['paired empty top-level assistant_message in both messages and turnItems', ({ read }) => {
+      const nextOrdinal = read.turnItems.at(-1).ordinal + 1;
+      read.turnItems.push({ id: 'a-empty-pair', ordinal: nextOrdinal, type: 'assistant_message', messageId: 'm-empty-pair', runId: 'run-2', parentItemId: null, streaming: false, startedAt: LATER, updatedAt: LATER, text: '' });
+      read.messages.push({ id: 'm-empty-pair', runId: 'run-2', role: 'assistant', text: '' });
+    }],
     ['earlier-ordinal run still active', ({ read }) => {
       read.runs[0].status = 'running';
     }],
@@ -433,6 +450,8 @@ describe('An answer from your phone while the Mac sleeps', () => {
       ['file-change', 'Use the CustomPatcher tool', 'CustomPatcher'],
       ['command', 'Use the CustomShell tool', 'CustomShell'],
       ['command', 'Approve running a command', 'Terminal'],
+      ['command', 'Run tool: Terminal', 'Terminal'],
+      ['command', 'Allow Terminal to run', 'Terminal'],
     ]) {
       assert.equal(saysWhatItWouldDo(kind, item(prompt, toolName)), false, `${kind}: ${prompt}`);
     }

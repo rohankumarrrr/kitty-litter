@@ -1179,6 +1179,43 @@ extension PhoneTests {
         XCTAssertEqual(try css(from: link), defaultCSS)
     }
 
+    func testPhoneLinkPrunesStalePressesWhenBookStopsSending() throws {
+        let entry = InboxEntry(id: "ask-1", kind: .decision, text: "Merge it?", threadID: "a", threadTitle: "Work", at: noon, ask: AskRequest(ask: "Merge it", readFromWords: false), askedIn: "run-1")
+        let idle = book(waiting: Waiting(reports: [entry]))
+        let sending = book(waiting: Waiting(reports: [entry], sendingAnswers: [entry.id]))
+        let keys = MemoryPhoneKeys()
+        var actions: [MessagesAction] = []
+        let link = PhoneLink(keys: keys, grace: 20, hold: { idle }, release: {}, act: { actions.append($0) }, sendPush: { _ in nil }, now: { self.noon })
+        let code = link.door.openPairing(now: noon).code
+        let token = try XCTUnwrap(link.door.pair(code, now: noon))
+        let stream = link.openBridgeStream(key: "activity", page: nil, sendsProof: true)
+        defer { stream.close() }
+        func status(for payload: [String: Any]) throws -> Int {
+            let body = try JSONSerialization.data(withJSONObject: payload)
+            let req = PhoneServer.Request(
+                method: "POST",
+                path: "/act",
+                query: [:],
+                headers: ["authorization": "Bearer \(token)", "x-shades": "1", "content-type": "application/json"],
+                body: body
+            )
+            guard case .full(let code, _, _) = link.respond(to: req) else {
+                XCTFail("expected full response")
+                return 0
+            }
+            return code
+        }
+        let allow: [String: Any] = ["act": "ask", "id": entry.id, "value": "accept", "shown": entry.shown.proof]
+        XCTAssertEqual(try status(for: allow), 200)
+        XCTAssertEqual(actions.count, 1)
+        link.publish(sending)
+        XCTAssertEqual(try status(for: allow), 200)
+        link.publish(idle)
+        link.publish(sending)
+        XCTAssertEqual(try status(for: allow), 409)
+        XCTAssertEqual(actions.count, 1)
+    }
+
     private func css(from link: PhoneLink) throws -> String {
         guard case .asset(let asset) = link.respond(to: PhoneServer.Request(method: "GET", path: "/app.css", query: [:], headers: [:], body: Data())) else {
             XCTFail("expected /app.css asset")

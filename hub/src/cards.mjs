@@ -70,7 +70,7 @@ function asItStands(entry, thread) {
   const { asking } = thread;
   if (!asking) return { ...asIs, canAnswer: canBeAnswered(thread) };
   const newest = asking.newest(entry);
-  const isAskedAgain = newest && (asking.knows(known?.run) ? asking.turns.get(newest.run) > asking.turns.get(known.run) : thread.isWhole && !thread.isBehind);
+  const isAskedAgain = Boolean(newest && asking.knows(known?.run) && asking.turns.get(newest.run) > asking.turns.get(known.run));
   const { run, mark } = isAskedAgain ? newest : askedFirst;
   if (asking.answerTo(run, mark) || asking.isTakenBack(run, entry)) return null;
   const canAnswer = canBeAnswered(thread, run, entry);

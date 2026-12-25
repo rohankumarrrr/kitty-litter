@@ -615,6 +615,9 @@ final class T3WireTests: XCTestCase {
         XCTAssertEqual(T3Wire.approvalSummary(kind: .command, item: try item("codex"), related: command), "Run: rm -rf build\nCodex says: Let me tidy up?")
         let file = try turnItem(#"{"id":"n","type":"file_change","status":"running","fileName":"notes.txt"}"#)
         XCTAssertEqual(T3Wire.approvalSummary(kind: .fileRead, item: try item("codex"), related: file), "Read: notes.txt\nCodex says: Let me tidy up?")
+
+        let emptyReason = try turnItem(#"{"id":"i","type":"approval_request","status":"running","prompt":"","title":"Let me tidy up?","reason":"","nativeItemRef":{"driver":"codex","nativeId":"n"}}"#)
+        XCTAssertEqual(T3Wire.approvalSummary(kind: .command, item: emptyReason), "Run a command\nCodex says: Let me tidy up?")
     }
 
     func testEveryLetterOfACommandShowsHoweverLongAndEvenOnesThatHide() throws {

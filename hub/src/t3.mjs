@@ -583,6 +583,7 @@ const ONE_WORD = /^[\p{L}\p{N}_-]*$/u;
 const EDGE_PUNCTUATION = /^[\p{P}\p{S}\s]+|[\p{P}\p{S}\s]+$/gu;
 const LEADING_ARTICLE = /^(?:the|a|an|this)\s+/i;
 const TRAILING_TOOL_NOUN = /\s+(?:tool|command|shell|action|operation)$/i;
+const TRAILING_ACTION = /\s+to\s+(?:run|execute|edit|change|write|read)$/i;
 const PLACEHOLDER_FILE = /^(?:(?:a|an|the|some|this|multiple|several)\s+)?(?:files?(?:\s+changes?)?|patch(?:es)?|changes?)$/i;
 const RESULT_LABEL = /\bresult$/i;
 const GENERIC_FILE_TOOL = /^(?:(?:the|a|an|this)\s+)?(?:(?:edit|change|write|modify|update|create|delete|remove|read|view|open|apply|patch|file)\s+)?tool$/i;
@@ -593,7 +594,7 @@ const GENERIC_COMMAND_PROMPT = /^(?:run|execute|invoke|use|call|allow|approve)(?
 const COMMAND_VERBS = /^(?:use|using|allow|allowing|approve|approving|run|running|execute|executing|invoke|invoking|call|calling)(?:\s+(?:to|from))?\s+/i;
 const FILE_VERBS = /^(?:use|using|allow|allowing|approve|approving|run|running|execute|executing|invoke|invoking|call|calling|edit|editing|change|changing|write|writing|read|reading|apply|applying|modify|modifying|update|updating|create|creating|delete|deleting|remove|removing|view|viewing|open|opening)(?:\s+(?:to|from))?\s+/i;
 const FILE_LABELS = /^(?:(?:run|change|edit|write|read|tool|file|patch)\s*:\s*)+/i;
-const COMMAND_LABELS = /^(?:(?:run|execute|tool|command)\s*:\s*)+/i;
+const COMMAND_LABELS = /^(?:(?:(?:(?:run|execute|command)\s+)?tool|run|execute|command)\s*:\s*)+/i;
 const plainShown = (text) => (typeof text === 'string' ? withoutWhatHides(text).replace(/\s+/g, ' ').trim() : '');
 
 function matchesTool(value, tool) {
@@ -601,13 +602,13 @@ function matchesTool(value, tool) {
   const target = tool.toLowerCase();
   const lowered = value.toLowerCase();
   if (lowered === target) return true;
-  return lowered.replace(LEADING_ARTICLE, '').replace(TRAILING_TOOL_NOUN, '').trim() === target;
+  return lowered.replace(TRAILING_ACTION, '').replace(LEADING_ARTICLE, '').replace(TRAILING_TOOL_NOUN, '').trim() === target;
 }
 
 function peel(value, verbs) {
   let core = value;
   while (core) {
-    const next = core.replace(verbs, '').replace(EDGE_PUNCTUATION, '').replace(/\s+/g, ' ').trim();
+    const next = core.replace(verbs, '').replace(TRAILING_ACTION, '').replace(EDGE_PUNCTUATION, '').replace(/\s+/g, ' ').trim();
     if (next === core) break;
     core = next;
   }

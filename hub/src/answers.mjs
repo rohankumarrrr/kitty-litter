@@ -70,8 +70,9 @@ export function readAnswerId(id) {
 
 const STOPPED = ['interrupted', 'failed', 'cancelled'];
 const TERMINAL = new Set([...STOPPED, 'completed', 'rolled_back']);
+const IDLE_THREAD_STATUSES = new Set(['idle', ...TERMINAL]);
 const WORKING_STATUSES = new Set(['preparing', 'queued', 'starting', 'running', 'waiting']);
-export const isWorkingStatus = (status) => WORKING_STATUSES.has(status);
+export const isWorkingStatus = (status) => !IDLE_THREAD_STATUSES.has(status);
 const RUN_STATUSES = new Set([...TERMINAL, ...WORKING_STATUSES]);
 const MESSAGE_ROLES = new Set(['user', 'assistant', 'system']);
 
@@ -163,8 +164,9 @@ function isInFull(threadId, { thread, runs, messages, turnItems }) {
   if (thread?.id !== threadId) return false;
   if (!areAll(runs, isRunInFull) || !areAll(messages, isMessageInFull) || !areAll(turnItems, isItemInFull)) return false;
   if (!areAllDifferent(runs.map(({ id }) => id)) || !areAllDifferent(runs.map(({ ordinal }) => ordinal))) return false;
+  if (!runs.every(({ ordinal }) => ordinal <= runs.length)) return false;
   if (!areAllDifferent(messages.map(({ id }) => id)) || !areAllDifferent(turnItems.map(({ id }) => id))) return false;
-  if (!areAllDifferent(turnItems.filter((item) => item.type === 'assistant_message').map(({ messageId }) => messageId))) return false;
+  if (!areAllDifferent(turnItems.filter((item) => item.type === 'assistant_message' || item.type === 'user_message').map(({ messageId }) => messageId))) return false;
   const belongs = fitsThread(threadId);
   if (!runs.every(belongs) || !messages.every(belongs) || !turnItems.every(belongs)) return false;
   const known = new Set(runs.map(({ id }) => id));
@@ -189,20 +191,18 @@ export function wholenessOf(threadId, projection) {
   const spoken = messages.filter((message) => message.role === 'assistant' && hasWords(message));
   const silentAssistant = messages.filter((message) => message.role === 'assistant' && !hasWords(message));
   const silentAssistantRows = items.filter((item) => item.type === 'assistant_message' && !item.parentItemId && !String(item.id || '').includes('thinking') && !hasWords(item));
+  const userRows = items.filter((item) => item.type === 'user_message');
   const amongRows = new Set(replies.map((item) => entry(item.messageId, item)));
-  const allAssistantRows = new Set(items.filter((item) => item.type === 'assistant_message').map((item) => entry(item.messageId, item)));
-  const allAssistantMessages = new Set(messages.filter((message) => message.role === 'assistant').map((message) => entry(message.id, message)));
   const amongMessages = new Set(spoken.map((message) => entry(message.id, message)));
+  const userMessages = new Set(messages.filter((message) => message.role === 'user').map((message) => entry(message.id, message)));
   const messageIds = new Set(messages.map(({ id }) => id));
-  const missingSilent = [
-    ...silentAssistant.filter((message) => !allAssistantRows.has(entry(message.id, message))),
-    ...silentAssistantRows.filter((item) => !allAssistantMessages.has(entry(item.messageId, item))),
-  ];
+  const silentInDoubt = [...silentAssistant, ...silentAssistantRows];
+  const missingUsers = userRows.filter((item) => !userMessages.has(entry(item.messageId, item)));
   const missing = [...spoken.filter((message) => !amongRows.has(entry(message.id, message))), ...replies.filter((item) => !amongMessages.has(entry(item.messageId, item)))];
-  const hasUnknownMissing = [...missing, ...missingSilent].some(({ runId }) => !runId || !known.has(runId));
+  const hasUnknownMissing = [...missing, ...silentInDoubt, ...missingUsers].some(({ runId }) => !runId || !known.has(runId));
   return {
     isInFull: isInFull(threadId, projection) && !hasUnknownMissing,
-    runsInDoubt: new Set([...missing.map(({ runId }) => runId), ...missingSilent.map(({ runId }) => runId), ...runs.filter(({ userMessageId }) => !messageIds.has(userMessageId)).map(({ id }) => id)]),
+    runsInDoubt: new Set([...missing.map(({ runId }) => runId), ...silentInDoubt.map(({ runId }) => runId), ...missingUsers.map(({ runId }) => runId), ...runs.filter(({ userMessageId }) => !messageIds.has(userMessageId)).map(({ id }) => id)]),
     strays: [...replies, ...missing].filter(({ runId }) => !known.has(runId)).map((said) => requestsIn(threadId, said)),
   };
 }

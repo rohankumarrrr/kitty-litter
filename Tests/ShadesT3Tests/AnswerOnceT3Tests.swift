@@ -130,6 +130,8 @@ final class AnswerOnceT3Tests: XCTestCase {
                         ordinalPart = #","ordinal":0"#
                     } else if number == 2 && badOrdinalMode == "duplicate" {
                         ordinalPart = #","ordinal":1"#
+                    } else if number == 2 && badOrdinalMode == "gap" {
+                        ordinalPart = #","ordinal":3"#
                     } else {
                         ordinalPart = #","ordinal":\#(number)"#
                     }
@@ -790,8 +792,9 @@ final class AnswerOnceT3Tests: XCTestCase {
 
     func testIncompleteRunOrdinalsAndStraySpokenItemsFailClosed() async throws {
         let shown = card("Send the note", in: "run-1")
-        for mode in ["missing", "zero", "duplicate"] {
+        for mode in ["missing", "zero", "duplicate", "gap"] {
             let (backend, thread) = try await standIn(saying: ["run-1": asks("Send the note")])
+            if mode == "gap" { thread.holds(runs: 2) }
             thread.setBadOrdinalMode(mode)
             let taken = try await press("Allow", on: shown, backend)
             XCTAssertEqual(taken, .cantTell, mode)
@@ -821,7 +824,7 @@ final class AnswerOnceT3Tests: XCTestCase {
 
     func testWorkingShellStatusWithNilActiveRunFailsClosed() async throws {
         let shown = card("Send the note", in: "run-1")
-        for status in ["preparing", "queued", "starting", "running", "waiting"] {
+        for status in ["preparing", "queued", "starting", "running", "waiting", "something_new_working", ""] {
             let (backend, thread) = try await standIn(
                 saying: ["run-1": asks("Send the note")],
                 listing: (latest: "run-1", active: nil),

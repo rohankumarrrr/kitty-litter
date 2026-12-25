@@ -98,6 +98,7 @@ final class PhoneLink {
 
     func stop() {
         files = [:]
+        presses = [:]
         server.stop()
         watchers.forEach { $0.stream.close() }
         watchers.removeAll()
@@ -117,6 +118,7 @@ final class PhoneLink {
     func publish(_ book: ChannelBook) {
         guard self.book != nil else { return }
         self.book = book
+        presses = presses.filter { book.waiting.isSending($0.key) }
         plainWords.readAhead(book)
         watchers.forEach { show(book, to: $0) }
         notifyWatching(onlyIfChanged: true)
@@ -332,6 +334,7 @@ final class PhoneLink {
     }
 
     private func forget() {
+        presses = [:]
         guard book != nil else { return }
         book = nil
         priorities = Priorities()

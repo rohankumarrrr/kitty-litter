@@ -61,7 +61,7 @@ struct T3ThreadList {
         case upToDate
     }
 
-    private static let workingStatuses: Set<String> = ["preparing", "queued", "starting", "running", "waiting"]
+    private static let idleStatuses: Set<String> = ["idle", "completed", "failed", "interrupted", "cancelled", "rolled_back"]
 
     mutating func markCurrencyStale() {
         isCurrencyFresh = false
@@ -78,7 +78,7 @@ struct T3ThreadList {
             guard let run = decodedRuns.first(where: { $0.id == active }),
                   run.outcome == nil else { return .missingRun }
         }
-        if Self.workingStatuses.contains(listed.status), !decodedRuns.contains(where: { $0.outcome == nil }) {
+        if !Self.idleStatuses.contains(listed.status), !decodedRuns.contains(where: { $0.outcome == nil }) {
             return .missingRun
         }
         return .upToDate

@@ -105,6 +105,8 @@ describe('An approval on your phone while the Mac sleeps', () => {
     ['a generic shell execution prompt', 'command', claude({ prompt: 'Shell execution' }, { type: 'command_execution' })],
     ['a tool-labeled terminal prompt', 'command', claude({ prompt: 'Tool: Terminal' }, { type: 'command_execution', toolName: 'Terminal' })],
     ['a command-labeled terminal prompt', 'command', claude({ prompt: 'Command: Terminal' }, { type: 'command_execution', toolName: 'Terminal' })],
+    ['a run-tool-labeled terminal prompt', 'command', claude({ prompt: 'Run tool: Terminal' }, { type: 'command_execution', toolName: 'Terminal' })],
+    ['an allow terminal to run prompt', 'command', claude({ prompt: 'Allow Terminal to run' }, { type: 'command_execution', toolName: 'Terminal' })],
     ['an allow terminal prompt', 'command', claude({ prompt: 'Allow Terminal' }, { type: 'command_execution', toolName: 'Terminal' })],
     ['an approve bash prompt', 'command', claude({ prompt: 'Approve bash' }, { type: 'command_execution', toolName: 'bash' })],
     ['an approve running a command prompt', 'command', claude({ prompt: 'Approve running a command' }, { type: 'command_execution' })],

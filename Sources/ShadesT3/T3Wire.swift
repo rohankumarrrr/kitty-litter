@@ -1102,7 +1102,7 @@ enum T3Wire {
             var ordinals: Set<Int> = []
             var runIDs: Set<String> = []
             for run in decodedRuns {
-                guard let ordinal = run.ordinal, ordinal >= 1, ordinals.insert(ordinal).inserted else { return true }
+                guard let ordinal = run.ordinal, ordinal >= 1, ordinal <= decodedRuns.count, ordinals.insert(ordinal).inserted else { return true }
                 guard runIDs.insert(run.id).inserted else { return true }
             }
             let spoken = T3Wire.ownItems(turnItems.compactMap(\.value)).filter(\.isSpoken)
@@ -1349,9 +1349,9 @@ enum T3Wire {
 
     // Outside the repo: prompt says what would be done, and so does Codex's when its reason comes apart, in reason. An older T3 put Codex's reason in prompt, so with no reason there's no telling which it is.
     static func approvalSummary(kind: ApprovalKind, item: TurnItem?, related: TurnItem? = nil, provider: String = "") -> String {
-        let said = shown(item?.prompt ?? item?.title)
+        let said = shown(item?.prompt) ?? shown(item?.title)
         let isCodex = (item?.nativeItemRef?.driver ?? provider).hasPrefix("codex")
-        let isEitherOne = isCodex && item?.reason == nil
+        let isEitherOne = isCodex && shown(item?.reason) == nil
         let wouldDo = isEitherOne ? nil : said
         let aside = isEitherOne ? said.map { "\nCodex says: \($0)" } ?? "" : ""
         switch kind {

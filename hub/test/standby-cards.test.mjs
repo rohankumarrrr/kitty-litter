@@ -1519,6 +1519,46 @@ describe('Cards you answer on your phone while the Mac sleeps', () => {
     assert.deepEqual(await night.press({ act: 'approval', id: '', shown: apCard.shown, value: 'accept' }), { status: 409, stood: undefined });
     assert.deepEqual(responses(), []);
   });
+
+  it('never rebinds a Mac card with a missing or legacy run ID to an earlier run', async () => {
+    asks(ASK);
+    const futureRun = {
+      id: 'mac-future',
+      request: requestOf('run-2', 'ask', ASK.ask),
+      threadID: 'th-1',
+      threadTitle: 'Tidy up',
+      kind: 'decision',
+      text: ASK.ask,
+      ask: { ...ASK, readFromWords: false },
+      at: 1,
+      machine: 'server',
+    };
+    const legacyCard = {
+      id: 'c1',
+      request: requestOf('card-c1', 'ask', ASK.ask),
+      threadID: 'th-1',
+      threadTitle: 'Tidy up',
+      kind: 'decision',
+      text: ASK.ask,
+      ask: { ...ASK, readFromWords: false },
+      at: 1,
+      machine: 'server',
+    };
+    await sleepWith(night.snapshot({
+      listed: { 'th-1': { machine: 'server', title: 'Alpha: Tidy up', isWorking: false, lastRunID: 'run-1' } },
+      waiting: { reports: [futureRun, legacyCard] },
+    }));
+    for (const id of ['mac-future', 'c1']) {
+      const card = cards().find((row) => row.id === id);
+      assert.ok(card, id);
+      assert.deepEqual(await night.press({ act: 'ask', id, shown: card.shown, value: 'accept' }), { status: 409, stood: undefined }, id);
+      await phone.until(`only Ignore for ${id}`, () => {
+        const now = cards().find((row) => row.id === id);
+        return now && now.choices.length === 1 && now.choices[0].value === 'ignore';
+      });
+    }
+    assert.deepEqual(told(), []);
+  });
 });
 
 describe('What the phone hub keeps about your answers', () => {
