@@ -250,6 +250,62 @@ final class MessagesVoiceTests: XCTestCase {
         }
     }
 
+    private func replace(_ words: String, with new: String, in composer: ChannelComposer) {
+        composer.textView.insertText(new, replacementRange: (composer.textView.string as NSString).range(of: words))
+    }
+
+    func testChangingHeardWordsThenLeavingMidwayNeverDoublesThem() throws {
+        let changes = [
+            (name: "fixed", old: "bild", new: "build", box: "Please check the build", ends: "Please check the build and ship it."),
+            (name: "cleared", old: "Please check the bild", new: "", box: "", ends: "and ship it."),
+        ]
+        for change in changes {
+            for isBackBeforeItEnds in [false, true] {
+                for sends in [false, true] {
+                    let what = "\(change.name), back: \(isBackBeforeItEnds), sends: \(sends)"
+                    let view = ChannelsView(frame: NSRect(x: 0, y: 0, width: 820, height: 560))
+                    var sent: [String] = []
+                    view.onAction = { if case .send(let text, _, _, _, _, _) = $0 { sent.append(text) } }
+                    view.show(book())
+                    view.select(.thread("t", in: .channel(.of(steve))))
+                    let pane = view.threadPane
+                    pane.composer.textView.string = "Please"
+                    startListening(in: pane)
+                    pane.streamDictation("check the bild")
+                    replace(change.old, with: change.new, in: pane.composer)
+
+                    view.select(.thread("p", in: .channel(.of(pepper))))
+                    XCTAssertEqual(pane.composer.textView.string, "", what)
+                    if isBackBeforeItEnds {
+                        view.select(.thread("t", in: .channel(.of(steve))))
+                        XCTAssertEqual(pane.composer.textView.string, change.box, what)
+                    }
+                    let final = "Check the bild and ship it."
+                    if sends { pane.spoke(final) } else { pane.finishDictation(final) }
+                    view.select(.thread("t", in: .channel(.of(steve))))
+                    let isSent = sends && isBackBeforeItEnds
+                    XCTAssertEqual(sent, isSent ? [change.ends] : [], what)
+                    XCTAssertEqual(pane.composer.textView.string, isSent ? "" : change.ends, what)
+                }
+            }
+        }
+    }
+
+    func testATakeThatAddsNothingToABoxYouClearedLeavesItClear() throws {
+        let view = ChannelsView(frame: NSRect(x: 0, y: 0, width: 820, height: 560))
+        view.show(book())
+        view.select(.thread("t", in: .channel(.of(steve))))
+        let pane = view.threadPane
+        startListening(in: pane)
+        pane.streamDictation("never mind that")
+        replace("never mind that", with: "", in: pane.composer)
+        view.select(.thread("p", in: .channel(.of(pepper))))
+        pane.finishDictation("Never mind that.")
+        XCTAssertNil(pane.drafts[.thread("t")])
+        view.select(.thread("t", in: .channel(.of(steve))))
+        XCTAssertEqual(pane.composer.textView.string, "")
+    }
+
     func testTalkingToTheSecondPartOfAQuestionAnswersTheSecondPart() throws {
         let form = AnswerForm(parts: [
             .init(key: "where", text: "Which environment?", options: [], values: [], takesOwnWords: true),

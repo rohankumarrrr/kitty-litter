@@ -14,12 +14,21 @@ extension ChannelPane {
         var target: MessageTarget
         var isHeld = false
         var questionPart: Int?
+
+        var isEmpty: Bool { attachments.isEmpty && !text.contains { !$0.isWhitespace } }
     }
 
     struct AnsweringPart: Equatable {
         var questionID: String
         var part: Int
         var isInDrawer: Bool
+    }
+
+    struct SpokenBox {
+        let selection: ChannelSelection
+        let target: MessageTarget
+        let answering: AnsweringPart?
+        var leftWith: DictationDraft?
     }
 
     func shows(_ selection: ChannelSelection) -> Box? {
@@ -273,6 +282,7 @@ extension ChannelPane {
 
     func swapDraft(for selection: ChannelSelection, in book: ChannelBook) -> MessageTarget? {
         if let left = box(of: self.selection, in: book) {
+            if isSpoken(to: left, in: book) { spokenTo?.leftWith = composer.dictationSoFar }
             if let target = composer.target {
                 let active = activeQuestionContext(for: left, target: target)
                 let memoryTarget: MessageTarget = if let active,
@@ -301,8 +311,10 @@ extension ChannelPane {
         draftState.heldQuestionPart = nil
         held = nil
         parkQueue(of: box(of: self.selection, in: book))
-        let draft = box(of: selection, in: book).flatMap { loadDraft(for: $0, in: book) }
-        composer.showDraft(draft?.text ?? "", attachments: draft?.attachments ?? [], for: draft?.target)
+        let arriving = box(of: selection, in: book)
+        let draft = arriving.flatMap { loadDraft(for: $0, in: book) }
+        let said = arriving.flatMap { isSpoken(to: $0, in: book) ? spokenTo?.leftWith : nil }
+        composer.showDraft(draft?.text ?? "", attachments: draft?.attachments ?? [], for: draft?.target, hearing: said)
         guard let draft else { return nil }
         if draft.isHeld {
             held = draft.target
@@ -442,7 +454,11 @@ extension ChannelPane {
     }
 
     func startSpeaking() {
-        spokenTo = composer.target.map { (selection, $0, answering) }
+        spokenTo = composer.target.map { SpokenBox(selection: selection, target: $0, answering: answering) }
+    }
+
+    private func isSpoken(to box: Box, in book: ChannelBook) -> Bool {
+        spokenTo.flatMap { self.box(of: $0.selection, in: book) } == box
     }
 
     func streamDictation(_ text: String) {
@@ -450,23 +466,21 @@ extension ChannelPane {
         composer.streamDictation(text)
     }
 
+    private func finishedElsewhere(_ text: String, for spot: SpokenBox) -> Bool {
+        guard let book, let away = box(of: spot.selection, in: book), away != box(of: selection, in: book) else { return false }
+        composer.clearDictationState()
+        var draft = drafts[away] ?? Draft(text: "", target: spot.target, questionPart: spot.answering?.part)
+        draft.text = (spot.leftWith ?? DictationDraft(typed: draft.text)).finished(with: text)
+        drafts[away] = draft.isEmpty ? nil : draft
+        persistDraft(text: draft.text, target: draft.target, for: away, flush: true, questionPart: draft.questionPart)
+        NSSound.beep()
+        return true
+    }
+
     func finishDictation(_ text: String) {
         let spot = spokenTo
         spokenTo = nil
-        if let spot, let book, let away = box(of: spot.selection, in: book), away != box(of: selection, in: book) {
-            composer.clearDictationState()
-            let existing = drafts[away]
-            let typed = existing?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let updated = Draft(
-                text: typed.isEmpty ? text : "\(typed) \(text)",
-                attachments: existing?.attachments ?? [],
-                target: existing?.target ?? spot.target
-            )
-            drafts[away] = updated
-            persistDraft(text: updated.text, target: updated.target, for: away, flush: true)
-            NSSound.beep()
-            return
-        }
+        if let spot, finishedElsewhere(text, for: spot) { return }
         composer.finishDictation(finalText: text)
         updateComposer(keepingDraft: true)
         arrange(force: true)
@@ -475,20 +489,7 @@ extension ChannelPane {
     func spoke(_ text: String) {
         let spot = spokenTo
         spokenTo = nil
-        if let spot, let book, let away = box(of: spot.selection, in: book), away != box(of: selection, in: book) {
-            composer.clearDictationState()
-            let existing = drafts[away]
-            let typed = existing?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let updated = Draft(
-                text: typed.isEmpty ? text : "\(typed) \(text)",
-                attachments: existing?.attachments ?? [],
-                target: existing?.target ?? spot.target
-            )
-            drafts[away] = updated
-            persistDraft(text: updated.text, target: updated.target, for: away, flush: true)
-            NSSound.beep()
-            return
-        }
+        if let spot, finishedElsewhere(text, for: spot) { return }
         let words = composer.takeDictation(adding: text)
         let samePart = spot?.answering == nil || spot?.answering == answering
         if samePart, spot?.selection == selection, spot?.answering?.isInDrawer == true, composer.answerDrawer(with: words) {

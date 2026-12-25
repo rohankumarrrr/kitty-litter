@@ -372,6 +372,30 @@ final class KittenPageTests: XCTestCase {
         XCTAssertTrue(view.banners.entries.isEmpty)
     }
 
+    func testFixingAHeardWordThenGoingToAnotherKittensPageNeverDoublesIt() {
+        for isBackBeforeItEnds in [false, true] {
+            let view = makeView()
+            view.show(makeBook())
+            view.select(.channel(.of(steve)))
+            let page = view.kittenPage
+            page.startSpeaking()
+            page.composer.mic.showListening(true)
+            page.streamDictation("check the bild")
+            let bild = (page.composer.textView.string as NSString).range(of: "bild")
+            page.composer.textView.insertText("build", replacementRange: bild)
+
+            view.select(.channel(.of(pepper)))
+            XCTAssertEqual(page.composer.textView.string, "")
+            if isBackBeforeItEnds {
+                view.select(.channel(.of(steve)))
+                XCTAssertEqual(page.composer.textView.string, "check the build")
+            }
+            page.finishDictation("Check the bild and ship it.")
+            view.select(.channel(.of(steve)))
+            XCTAssertEqual(page.composer.textView.string, "check the build and ship it.")
+        }
+    }
+
     func testLiveDictationStreamsFinishesSendsAndCancelsOnKittenPage() {
         let view = makeView()
         var started: [String] = []

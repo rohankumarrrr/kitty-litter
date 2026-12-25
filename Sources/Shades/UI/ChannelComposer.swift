@@ -203,9 +203,7 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
     override var wantsUpdateLayer: Bool { true }
 
     private func syncDictationState(_ listening: Bool) {
-        if listening, dictation == nil {
-            dictation = DictationDraft(typed: textView.string)
-        }
+        if listening { dictation = dictationSoFar }
         updateActionButton()
     }
 
@@ -213,7 +211,9 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
 
     func streamDictation(_ text: String) {
         guard !textView.hasMarkedText() else { return }
-        var draft = dictation ?? DictationDraft(typed: textView.string)
+    var dictationSoFar: DictationDraft { dictation ?? DictationDraft(typed: textView.string) }
+
+        var draft = dictationSoFar
         let isTyping = window?.firstResponder === textView
         let caret = textView.selectedRange()
         let fromEnd = isTyping ? (textView.string as NSString).length - caret.location : 0
@@ -231,7 +231,7 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
 
     func takeDictation(adding text: String) -> String {
         if textView.hasMarkedText() { textView.unmarkText() }
-        var draft = dictation ?? DictationDraft(typed: textView.string)
+        var draft = dictationSoFar
         draft.hear(text)
         clearDictationState()
         return draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -810,13 +810,15 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
 
     var hasDraft: Bool { textView.string.contains { !$0.isWhitespace } || !attachments.isEmpty }
 
-    func showDraft(_ text: String, attachments drops: [Drop] = [], for target: MessageTarget? = nil) {
+    func showDraft(
+        _ text: String, attachments drops: [Drop] = [], for target: MessageTarget? = nil, hearing said: DictationDraft? = nil
+    ) {
         clearDictationState()
         if let target {
             clearRefusedFiles()
             self.target = target
         }
-        textView.string = text
+        textView.string = said?.text ?? text
         textView.undoManager?.removeAllActions()
         restoreAttachments(drops)
         customNotice = nil
@@ -830,6 +832,7 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
     func answerDrawer(with words: String) -> Bool {
         guard questionDrawer.answerCurrentPart(with: words) else { return false }
         textView.string = ""
+        dictation = said
         questionDrawer.updateComposerHasText(false)
         light()
         updateActionButton()
