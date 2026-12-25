@@ -119,6 +119,7 @@ public struct DelimitedTable: Sendable, Equatable {
         var field = ""
         var inQuotes = false
         var truncated = false
+        var stopped = false
 
         var index = text.startIndex
         if index < text.endIndex, text[index] == "\u{FEFF}" {
@@ -142,6 +143,7 @@ public struct DelimitedTable: Sendable, Equatable {
                 return true
             }
             truncated = true
+            stopped = true
             currentRow = []
             return false
         }
@@ -184,7 +186,7 @@ public struct DelimitedTable: Sendable, Equatable {
             }
         }
 
-        if !truncated && (!field.isEmpty || !currentRow.isEmpty) {
+        if !stopped && (!field.isEmpty || !currentRow.isEmpty) {
             _ = finishRow()
         }
 
