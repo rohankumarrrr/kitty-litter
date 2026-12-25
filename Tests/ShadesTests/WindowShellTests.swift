@@ -204,6 +204,40 @@ final class WindowShellTests: XCTestCase {
         }
     }
 
+    func testFoldingAKittenWhileYouSearchShowsAtOnceAndChangesNothingYouKeep() throws {
+        QuietFocus.fullKeyboardAccess = { true }
+        defer { QuietFocus.fullKeyboardAccess = { NSApplication.shared.isFullKeyboardAccessEnabled } }
+        let (window, view) = host(makeBook())
+        view.selectSection(.kittens)
+        view.layoutSubtreeIfNeeded()
+        let panel = view.kittensPanel
+        var kept: [Set<String>] = []
+        panel.onExpandedChanged = { kept.append($0) }
+        func search(_ words: String) {
+            panel.searchField.text = words
+            panel.searchField.onChange?(words)
+        }
+
+        search("pawsniak")
+        XCTAssertNotNil(panel.threadRow(for: "t-steve-1"))
+        let caret = try XCTUnwrap(panel.caretButton(for: .of(steve)))
+        XCTAssertTrue(window.makeFirstResponder(caret))
+        try Press.key(" ", keyCode: 49, on: caret)
+        XCTAssertNil(panel.threadRow(for: "t-steve-1"), "it folds, as it does with nothing typed")
+        XCTAssertNotNil(panel.kittenButton(for: .of(steve)), "and stays a match")
+        XCTAssertTrue(window.firstResponder === panel.caretButton(for: .of(steve)), "with the keyboard still on it")
+        try press(try XCTUnwrap(panel.caretButton(for: .of(steve))), in: view)
+        XCTAssertNotNil(panel.threadRow(for: "t-steve-1"))
+        try press(try XCTUnwrap(panel.caretButton(for: .of(steve))), in: view)
+
+        search("paw")
+        XCTAssertNotNil(panel.threadRow(for: "t-steve-1"), "new words show every match")
+        try press(try XCTUnwrap(panel.caretButton(for: .of(steve))), in: view)
+        search("")
+        XCTAssertNotNil(panel.threadRow(for: "t-steve-1"), "Steve was open before the search")
+        XCTAssertEqual(kept, [], "nothing pressed in a search is remembered")
+    }
+
     func testKittensPanelKeepsFixedOrderExpandsTopThreeAndShowsHangingThreads() throws {
         var manyThreads: [AgentThread] = []
         for index in 0..<7 {

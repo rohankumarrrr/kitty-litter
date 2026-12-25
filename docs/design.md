@@ -291,7 +291,7 @@ A 3-point capsule track in white at 16%. Its fill runs cyan to violet while it's
 Three things on one ground of chrome:
 
 - **The strip,** 56 wide, 8 in from the window's left: Activity, Kittens, Threads and Routines, each an icon with its name under it, and your picture at the foot, which opens Do Not Disturb, Lockdown, the shortcuts and Settings. It never moves.
-- **The panel** beside it, for a section that's a list: its title, a search field, then each kitten with its threads hanging under it. It can be dragged wider, dragged or clicked shut, and opened again from the page's header or with ⌘B. The strip lights the panel while it's open, and Activity again once it's shut over Activity.
+- **The panel** beside it, for a section that's a list: its title, a search field, then each kitten with its threads hanging under it. It can be dragged wider, dragged or clicked shut, and opened again from the page's header or with ⌘B. The strip lights the panel while it's open, and Activity again once it's shut over Activity. Folding a kitten in a search lasts for that search.
 - **The page,** one panel in `page` with a `panel` corner and a `chromeBorder` line, inset 8 from the window on its free sides. It's the only surface with an edge.
 
 The window never scrolls. What's in the page scrolls inside it.
