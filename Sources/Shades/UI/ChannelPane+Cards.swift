@@ -49,7 +49,7 @@ extension ChannelPane {
     private func recordAnswered(_ answered: DecisionCardView.Answered, title: String, subtitle: String?, bodyText: String?, bodyIsCode: Bool, review: String?) {
         guard role == .thread, let threadID = selection.thread else { return }
         var list = answeredDecisions[threadID] ?? []
-        guard !list.contains(where: { $0.answered.id == answered.id }) else { return }
+        list.removeAll { $0.answered.id == answered.id }
         list.append(AnsweredDecisionRecord(
             answered: answered,
             title: title,
@@ -81,6 +81,8 @@ extension ChannelPane {
     }
 
     private func wireFold(on card: DecisionCardView, title: String, subtitle: String?, bodyText: String?, bodyIsCode: Bool, review: String?) {
+        let id = card.decisionID
+        card.isAnsweredElsewhere = { [weak self] in self?.book?.waiting.sendingAnswers.contains(id) == true }
         card.onAnswered = { [weak self] answered in
             self?.recordAnswered(answered, title: title, subtitle: subtitle, bodyText: bodyText, bodyIsCode: bodyIsCode, review: review)
         }
@@ -353,7 +355,7 @@ extension ChannelPane {
             subtitle: sub,
             body: .markdown(bodyText),
             review: review,
-            footerNote: entry.repliedAt == nil ? nil : CatWords.inboxSent,
+            footerNote: CatWords.whereYourAnswerIs(entry),
             options: options,
             secondaryActions: secondary
         )
@@ -392,7 +394,7 @@ extension ChannelPane {
             subtitle: sub,
             body: .markdown(bodyText),
             review: review,
-            footerNote: entry.repliedAt == nil ? nil : CatWords.inboxSent,
+            footerNote: CatWords.whereYourAnswerIs(entry),
             options: options,
             secondaryActions: secondary
         )

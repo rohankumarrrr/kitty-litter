@@ -503,6 +503,7 @@ extension BubbleContent {
         let known: Set<String> = [
             CatWords.cantReachT3,
             CatWords.cantReachT3Yet,
+            CatWords.willTellItLater,
             CatWords.cantReadThat,
             CatWords.cantPoint,
             CatWords.noReply,

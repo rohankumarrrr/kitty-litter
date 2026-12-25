@@ -175,6 +175,9 @@ extension ChannelPane {
                 default: return nil
                 }
             })
+            answeredDecisions[threadID] = records.filter {
+                !activeDecisionIDs.contains($0.answered.id) || book.waiting.sendingAnswers.contains($0.answered.id)
+            }
             for record in records where !activeDecisionIDs.contains(record.answered.id) {
                 result.append(.answeredDecision(record))
             }

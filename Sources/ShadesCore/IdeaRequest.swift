@@ -39,6 +39,7 @@ public struct IdeaEntry: Codable, Equatable, Sendable, Identifiable {
     public var threadTitle: String
     public var kittenID: String?
     public var at: Date
+    public var answersRefused: Int?
 
     public init(
         id: String,

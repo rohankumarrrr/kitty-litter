@@ -36,7 +36,7 @@ extension AppController {
                 guard let self, !self.stage.isChannelsOpen else { return }
                 self.channels.close()
             },
-            act: { [weak self] in self?.messagesAction($0) },
+            act: { [weak self] in self?.messagesAction($0, fromPhone: true) },
             sendPush: sendPush,
             now: now,
             plainWords: plainWords
@@ -435,7 +435,8 @@ extension AppController {
             threadTitle: dict["threadTitle"] as? String,
             note: dict["note"] as? String,
             fileLeftOut: (dict["fileLeftOut"] as? Bool) ?? false,
-            hasFiles: dict["hasFiles"] as? Bool
+            hasFiles: dict["hasFiles"] as? Bool,
+            filesFromPhone: dict["hasFiles"] as? Bool
         )
     }
 

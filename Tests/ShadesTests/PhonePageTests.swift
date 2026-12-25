@@ -228,6 +228,46 @@ final class PhonePageTests: XCTestCase {
         XCTAssertEqual(thread.read("\(row("ap")).querySelector('.capsule.go').disabled") as? Bool, true, "confirm stays disabled until picked")
     }
 
+    func testACardWhoseAnswerIsGoingTakesNoOtherAndComesBackSayingSoIfItNeverWent() {
+        let options = [ChoiceRequest.Option(label: "Today", does: "Ships it now."), ChoiceRequest.Option(label: "Tomorrow", does: "Waits a day.")]
+        let entries = [
+            InboxEntry(id: "ask", kind: .decision, text: "Merge it", threadID: "a", threadTitle: "Work", at: noon, ask: AskRequest(ask: "Merge pull request #12.", review: "I'd allow it.", readFromWords: false)),
+            InboxEntry(id: "pick", kind: .decision, text: "Pick", threadID: "a", threadTitle: "Work", at: noon, choice: ChoiceRequest(choose: "When?", options: options, why: "It's ready.")),
+        ]
+        let shown = { [unowned self] (entries: [InboxEntry], sending: Set<String>) in
+            book(waiting: Waiting(owners: ["ask": steve.id, "pick": steve.id], reports: entries, sendingAnswers: sending))
+        }
+        let mac = Mac(shown(entries, []))
+        for key in ["activity", threadKey] {
+            mac.book = shown(entries, ["ask", "pick"])
+            var phone = open(key, mac)
+            for id in ["ask", "pick"] {
+                let answers = "[...\(row(id)).querySelectorAll('.options input, .pair button, button.go')]"
+                XCTAssertGreaterThan(phone.read("\(answers).length") as? Int ?? 0, 1, "\(id) on \(key)")
+                XCTAssertEqual(phone.read("\(answers).every((b) => b.disabled)") as? Bool, true, "\(id) on \(key) takes no other answer")
+                XCTAssertFalse(phone.read("\(row(id)).textContent") as? String ?? "" == "", id)
+            }
+            var failed = entries
+            for index in failed.indices { failed[index].answerFailedAt = noon }
+            mac.book = shown(failed, [])
+            phone = open(key, mac)
+            for id in ["ask", "pick"] {
+                XCTAssertEqual(phone.read("[...\(row(id)).querySelectorAll('.options input, .pair button')].some((b) => b.disabled)") as? Bool, false, "\(id) on \(key) can be pressed again")
+                XCTAssertTrue((phone.read("\(row(id)).textContent") as? String ?? "").contains(CatWords.answerDidntGo), "\(id) on \(key)")
+            }
+            XCTAssertEqual(phone.errors, [])
+        }
+        var once = entries
+        once[0].answerFailedAt = noon
+        var twice = once
+        twice[0].answerFailedAt = noon.addingTimeInterval(5)
+        XCTAssertNotEqual(
+            view("activity", in: shown(once, [])).rows.first { $0.id == "ask" },
+            view("activity", in: shown(twice, [])).rows.first { $0.id == "ask" },
+            "each failure draws the card again, so one that was pressed is never left dead"
+        )
+    }
+
     func testAKittensMessageIsBareProseAndYoursIsFilled() {
         let going = SentMessage(channel: .of(steve), message: ChannelMessage(exchangeID: "c", kind: .reply, speaker: .cat, text: "Hi.", at: noon, threadID: "", threadTitle: "", isStillGoing: true))
         let mac = Mac(book(sent: [going]))

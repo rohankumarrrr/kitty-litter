@@ -528,7 +528,11 @@ extension AppController {
     }
 
     func isClearOfScreenlessKittens(_ thread: AgentThread) async -> Bool {
-        await isClear(thread, of: loadKittens().filter { !$0.seesScreen })
+        await clearOfScreenlessKittens(thread) ?? false
+    }
+
+    func clearOfScreenlessKittens(_ thread: AgentThread) async -> Bool? {
+        await clearance(of: thread, from: loadKittens().filter { !$0.seesScreen })
     }
 
     func isClearOfFileRefusingKittens(_ thread: AgentThread) async -> Bool {
@@ -554,13 +558,19 @@ extension AppController {
     }
 
     private func isClear(_ thread: AgentThread, of excluded: [Kitten]) async -> Bool {
+        await clearance(of: thread, from: excluded) ?? false
+    }
+
+    private func clearance(of thread: AgentThread, from excluded: [Kitten]) async -> Bool? {
         if excluded.isEmpty { return true }
         if excluded.contains(where: { KittenBoard.belongs(thread, to: $0) }) { return false }
         let backend = self.backend
         let id = thread.id
-        return await firstOf(seconds: Self.rosterWait) {
-            await Self.traceIsClear(from: id, of: excluded, backend: backend)
-        } ?? false
+        switch await firstOf(seconds: Self.rosterWait, { await Self.follow(from: id, backend: backend) }) {
+        case .whole(let origins)?: return Self.areClear(origins, of: excluded)
+        case .nobodyKnows?: return false
+        case .unread?, nil: return nil
+        }
     }
 
     enum WithClaudeOut: Equatable {
@@ -607,18 +617,29 @@ extension AppController {
         }
     }
 
+    private enum Trace: Sendable {
+        case whole([ThreadOrigin])
+        case nobodyKnows, unread
+    }
+
     private nonisolated static func trace(from threadID: String, backend: AgentBackend) async -> [ThreadOrigin]? {
+        guard case .whole(let origins) = await follow(from: threadID, backend: backend) else { return nil }
+        return origins
+    }
+
+    private nonisolated static func follow(from threadID: String, backend: AgentBackend) async -> Trace {
         var next = threadID
         var origins: [String: ThreadOrigin] = [:]
         while origins[next] == nil {
-            guard let origin = await backend.origin(of: next) else { return nil }
+            guard let origin = await backend.origin(of: next) else { return .unread }
             origins[next] = origin
             switch origin.startedBy {
-            case .person: return Array(origins.values)
+            case .person: return .whole(Array(origins.values))
             case .thread(let starter): next = starter
-            case .unknown, .unread: return nil
+            case .unknown: return .nobodyKnows
+            case .unread: return .unread
             }
         }
-        return nil
+        return .nobodyKnows
     }
 }

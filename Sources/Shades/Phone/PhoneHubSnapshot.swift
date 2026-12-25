@@ -128,7 +128,7 @@ enum PhoneHubSnapshot {
             privateThreadIDs: privateThreadIDs,
             lockdown: config.lockdown
         )
-        snapshot["shadesRoutes"] = Array(book.shadesRoutes.suffix(maxRoutes)).map(encodeRoute)
+        snapshot["shadesRoutes"] = book.shadesRoutes.filter { !$0.answersAboutMacFiles }.suffix(maxRoutes).map(encodeRoute)
         return snapshot
     }
 

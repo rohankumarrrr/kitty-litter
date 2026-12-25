@@ -120,7 +120,15 @@ enum PageCards {
 
         function card(item) {
           const inChat = conversation(key) || key === 'shades';
-          return inChat ? decisionCard(item) : activityRow(item);
+          const node = inChat ? decisionCard(item) : activityRow(item);
+          if (item.sending && item.kind !== 'idea') showSending(node);
+          return node;
+        }
+
+        function showSending(node) {
+          node.querySelectorAll('.options input, .pair button, button.go').forEach((control) => { control.disabled = true; });
+          const confirm = node.querySelector('button.capsule.go');
+          if (confirm) confirm.textContent = words.sending;
         }
 
         function decisionCard(item) {

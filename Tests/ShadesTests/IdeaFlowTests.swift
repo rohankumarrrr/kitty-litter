@@ -165,6 +165,35 @@ final class IdeaFlowTests: XCTestCase {
         XCTAssertEqual(reviewCalls, reviewsBeforeNo, "suppressed idea skips Shades review")
     }
 
+    func testDoItPressedAgainAfterTheConnectionDroppedStartsTheWorkOnceAndANoIsKeptUntilT3IsBack() async throws {
+        backend.reports["t1"] = ideaBlock("Cache kitten icons across refreshes")
+        controller.threadsChanged([thread("t1", of: clawde)])
+        await until { self.controller.inbox.ideas.count == 1 }
+        let wanted = try XCTUnwrap(controller.inbox.ideas.first)
+        backend.losesAnswersToWhatWasSent = true
+        controller.inboxAction(.doIdea(id: wanted.id))
+        await controller.forwardTask?.value
+        XCTAssertEqual(controller.inbox.ideas.count, 1)
+        backend.losesAnswersToWhatWasSent = false
+        controller.inboxAction(.doIdea(id: wanted.id))
+        await controller.forwardTask?.value
+        XCTAssertTrue(controller.inbox.ideas.isEmpty)
+        XCTAssertEqual(backend.sent.filter { $0.mode == .forward }.count, 1)
+
+        backend.reports["t2"] = ideaBlock("Trim old demo snapshots")
+        controller.threadsChanged([thread("t2", of: clawde, run: "run-2")])
+        await until { self.controller.inbox.ideas.count == 1 }
+        controller.unsentAnswersWait = 0.01
+        backend.forwardError = URLError(.cannotConnectToHost)
+        controller.inboxAction(.dismissIdea(id: try XCTUnwrap(controller.inbox.ideas.first).id))
+        await controller.forwardTask?.value
+        XCTAssertTrue(controller.inbox.ideas.isEmpty)
+        XCTAssertEqual(controller.inbox.unsentAnswers.map(\.threadID), ["t2"])
+        backend.forwardError = nil
+        await until { self.controller.unsentTask == nil }
+        XCTAssertEqual(backend.sent.filter { $0.mode == .forward }.map(\.threadID), ["t1", "t2"])
+    }
+
     func testAKittensIdeaWithASizePastItsLimitIsFiledClippedAndCanStillBeTakenBack() async throws {
         let size = "Medium: two short sessions, one for the parser and one for its tests and docs"
         let idea = String(repeating: "Cache kitten icons across refreshes. ", count: 17).trimmingCharacters(in: .whitespaces)

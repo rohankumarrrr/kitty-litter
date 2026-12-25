@@ -274,6 +274,27 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         }
     }
 
+    // Outside the repo: T3 takes a command ID once, and gives the same answer, yes or no, each time it's sent again.
+    public func sendOnce(_ id: String, threadID: String, text: String, behavior: FollowUpBehavior) async throws {
+        try await connect()
+        var message = T3Wire.DispatchMessage(
+            commandId: id,
+            threadId: threadID,
+            messageId: id,
+            text: text,
+            attachments: [],
+            modelSelection: nil,
+            deliveryIntent: behavior == .steer ? "steer" : nil
+        )
+        do {
+            let _: T3Wire.DispatchResult = try await socket.call(T3Wire.Method.dispatchCommand, message)
+        } catch T3Error.rejected {
+            message.commandId = "\(id):queued"
+            message.deliveryIntent = nil
+            let _: T3Wire.DispatchResult = try await socket.call(T3Wire.Method.dispatchCommand, message)
+        }
+    }
+
     public func stopRun(threadID: String, runID: String) async throws -> Bool {
         try await connect()
         return try await isTaken(T3Wire.InterruptRun(commandId: Self.newID(), threadId: threadID, runId: runID))

@@ -509,6 +509,7 @@ public protocol AgentBackend: AnyObject, Sendable {
     func latestTranscript(threadID: String) async -> ThreadTranscript?
     func origin(of threadID: String) async -> ThreadOrigin?
     func deliver(threadID: String, text: String) async throws
+    func sendOnce(_ id: String, threadID: String, text: String, behavior: FollowUpBehavior) async throws
     func stopRun(threadID: String, runID: String) async throws -> Bool
     func continueRun(threadID: String, after run: String?, text: String) async throws -> Bool
     func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice?) async throws -> Bool
@@ -619,6 +620,9 @@ public extension AgentBackend {
     func finalReport(threadID: String) async -> String? { (try? await report(threadID: threadID, run: nil)) ?? nil }
     func origin(of threadID: String) async -> ThreadOrigin? { nil }
     func deliver(threadID: String, text: String) async throws { throw CocoaError(.featureUnsupported) }
+    func sendOnce(_ id: String, threadID: String, text: String, behavior: FollowUpBehavior) async throws {
+        for try await _ in forward(threadID: threadID, text: text, attachments: [], behavior: behavior) { return }
+    }
     func stopRun(threadID: String, runID: String) async throws -> Bool { false }
     func continueRun(threadID: String, after run: String?, text: String) async throws -> Bool { false }
     func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice?) async throws -> Bool { false }

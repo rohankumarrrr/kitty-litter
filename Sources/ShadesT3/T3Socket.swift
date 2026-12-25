@@ -89,6 +89,7 @@ actor T3Socket {
             else { throw T3Error.incompatibleServer(version: nil) }
             if exit.isSuccess, let value = exit.value { return value }
             if exit.isProtocolMismatch || exit.isSuccess { throw T3Error.incompatibleServer(version: nil) }
+            if exit.isInterruptOnly { throw T3Error.connectionLost }
             throw T3Error.rejected(exit.failureMessage)
         }.value
     }

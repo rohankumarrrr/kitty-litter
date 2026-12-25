@@ -46,6 +46,23 @@ final class ShadesRoutingReviewTests: XCTestCase {
         return controller
     }
 
+    private var hubConfig: PhoneHubSnapshot.Config {
+        PhoneHubSnapshot.Config(
+            serverSendsScreen: false,
+            quickModel: .quick,
+            frontierModel: .frontier,
+            fallbackModel: .fallback,
+            workMode: .fullAccess,
+            channelNotifications: [:],
+            notifyFinished: .off,
+            doNotDisturb: false,
+            followUpBehavior: .steer,
+            userStoppedRuns: [:],
+            repositoryByPath: [:],
+            now: at
+        )
+    }
+
     private func buildBook(
         from controller: AppController,
         threads: [AgentThread],
@@ -202,6 +219,50 @@ final class ShadesRoutingReviewTests: XCTestCase {
         let mobileShades = PhoneView(PhonePlace("shades", in: book), in: book, now: at.addingTimeInterval(120))
         let leaked = mobileShades.rows.compactMap(\.text).filter { $0.contains("4815-1623-42") }
         XCTAssertEqual(leaked, [], "direct answer about dropped Mac file leaked to mobile")
+    }
+
+    func testOnlyAnAnswerAboutAFileFromYourMacStaysOffYourPhoneAndTheHub() async throws {
+        for (fromPhone, shown) in [(true, ["What's the total?", "It says 12 lanterns."]), (false, [])] {
+            let backend = FakeBackend()
+            backend.projects = ["/shades/router": "project-router"]
+            backend.routerSays = ["What's the total?": "It says 12 lanterns."]
+            let controller = makeController(backend: backend)
+            controller.channelsPressed(selecting: .channel(.shades))
+            let sent = MessagesAction.send("What's the total?", to: .router, shownIn: .shades, files: [.bytes(Data("12 lanterns".utf8), name: "list.txt")])
+            if fromPhone {
+                controller.startPhone()
+                try XCTUnwrap(controller.phone).act(sent)
+            } else {
+                controller.messagesAction(sent)
+            }
+            defer { controller.stopPhone() }
+            await controller.attachTask?.value
+            await controller.messagesTurn?.value
+
+            let route = try XCTUnwrap(controller.inbox.shadesRoutes.last)
+            XCTAssertEqual(route.kind, .answered)
+            XCTAssertEqual(route.answer, "It says 12 lanterns.")
+            let saved = try JSONDecoder().decode(ShadesRoute.self, from: JSONEncoder().encode(route))
+            XCTAssertEqual(saved.answersAboutMacFiles, !fromPhone, "and a restart remembers")
+
+            let book = buildBook(from: controller, threads: [], transcripts: [:])
+            let phone = PhoneView(PhonePlace("shades", in: book), in: book, now: at.addingTimeInterval(120))
+            let words = phone.rows.compactMap(\.text).filter(["What's the total?", "It says 12 lanterns."].contains)
+            XCTAssertEqual(words, shown, "from \(fromPhone ? "the phone" : "the Mac")")
+            let hub = PhoneHubSnapshot.build(book: book, kittens: [steve], priorities: Priorities(), config: hubConfig)
+            XCTAssertEqual((hub["shadesRoutes"] as? [[String: Any]])?.compactMap { $0["answer"] as? String }, fromPhone ? ["It says 12 lanterns."] : [])
+        }
+    }
+
+    func testAnAnswerKeptBeforeItWasRecordedWhoseFileItWasCountsAsTheMacs() throws {
+        var kept = ShadesRoute(id: "r", asked: "What's the total?", at: at, kind: .answered, answer: "12 lanterns", hasFiles: true, filesFromPhone: true)
+        XCTAssertFalse(kept.answersAboutMacFiles)
+        var old = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(kept)) as? [String: Any])
+        old["filesFromPhone"] = nil
+        kept = try JSONDecoder().decode(ShadesRoute.self, from: JSONSerialization.data(withJSONObject: old))
+        XCTAssertTrue(kept.answersAboutMacFiles)
+        kept.hasFiles = nil
+        XCTAssertFalse(kept.answersAboutMacFiles, "one with no file shows as ever")
     }
 
     func testShadesRouteAnswerStripsScreenSessionsAndKittensPromptBlocks() async throws {

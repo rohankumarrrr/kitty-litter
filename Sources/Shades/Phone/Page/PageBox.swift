@@ -263,14 +263,17 @@ enum PageBox {
           attach(files);
         });
 
+        let boxesLeft = 0;
         async function attach(files) {
           if (!files.length || uploading) return;
+          const left = boxesLeft;
           banner(attached.length + files.length > 10 ? words.tooMany : '');
           uploading = true;
           $('send').disabled = true;
           if ($('mic')) $('mic').disabled = true;
           try {
             for (const file of files.slice(0, 10 - attached.length)) {
+              if (left !== boxesLeft) return;
               if (!file.size) { banner(words.emptyFile); continue; }
               const kind = fileKind(file);
               const isPicture = kind === 'image';
@@ -490,6 +493,7 @@ enum PageBox {
         }
 
         function unattach() {
+          boxesLeft += 1;
           if ($('attachsheet') && $('attachsheet').open) closeSheet($('attachsheet'));
           forget(attached);
           attached = [];

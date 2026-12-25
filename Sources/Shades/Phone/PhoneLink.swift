@@ -55,7 +55,7 @@ final class PhoneLink {
     private let server = PhoneServer()
     private let hold: () -> ChannelBook?
     private let release: () -> Void
-    private let act: (MessagesAction) -> Void
+    let act: (MessagesAction) -> Void
     private let now: () -> Date
     private let grace: TimeInterval
     private var watchers: [Watcher] = []

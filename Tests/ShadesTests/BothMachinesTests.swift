@@ -1,6 +1,7 @@
 @testable import Shades
 import ShadesContext
 import ShadesCore
+import ShadesT3
 import TestSupport
 import XCTest
 
@@ -394,6 +395,33 @@ final class BothMachinesTests: XCTestCase {
         XCTAssertTrue(switched)
         XCTAssertEqual(server.switched["settled-on-server"], .model(.frontier))
         XCTAssertNil(mac.switched["settled-on-server"])
+    }
+
+    func testAnAnswerSentOnceGoesToItsThreadsMachineUnderItsOwnIDAndSaysWhenTheServerIsOutOfReach() async throws {
+        _ = await listed()
+        try await both.sendOnce("a1", threadID: "here", text: "---\nYes.", behavior: .steer)
+        try await both.sendOnce("a2", threadID: "there", text: "---\nNo.", behavior: .queue)
+        XCTAssertEqual(mac.commandIDs, ["a1"])
+        XCTAssertEqual(server.commandIDs, ["a2"])
+        XCTAssertEqual(server.sent.last?.behavior, .queue)
+
+        for (problem, mayHaveArrived) in [(URLError(.cannotConnectToHost) as Error, false), (T3Error.notRunning, false), (T3Error.connectionLost, true), (T3Error.timedOut, true)] {
+            server.forwardError = problem
+            do {
+                try await both.sendOnce("a3", threadID: "there", text: "---\nYes.", behavior: .steer)
+                XCTFail("unreachable server did not throw")
+            } catch {
+                XCTAssertEqual(error.localizedDescription, CatWords.serverOutOfReach)
+                XCTAssertEqual((error as? ServerOutOfReach)?.mayHaveArrived, mayHaveArrived, "\(problem)")
+            }
+        }
+        do {
+            try await both.sendOnce("a4", threadID: "there", text: "<screen>\nwords\n</screen>", behavior: .steer)
+            XCTFail("a screen went to the server")
+        } catch {
+            XCTAssertTrue(error is ScreenStaysOnThisMac)
+        }
+        XCTAssertEqual(mac.commandIDs, ["a1"], "never to this Mac instead")
     }
 
     func testStopRunAndContinueRunRouteToTheThreadsOwnMachineAndKeepScreenOffTheServer() async throws {

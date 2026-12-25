@@ -93,6 +93,65 @@ final class ActivityAndDecisionsTests: XCTestCase {
         XCTAssertTrue(card.optionRows.allSatisfy(\.isReadOnly))
     }
 
+    func testAThreadOnlySaysWhatYouAnsweredOnceItWentAndNeverWhatWasPressedTooLate() throws {
+        let thread = AgentThread(id: "t1", title: "Deploy site", projectTitle: "Steve", status: .completed, model: "m", updatedAt: now, projectPath: "/k/steve")
+        let entry = InboxEntry(id: "ask1", kind: .decision, text: "Merge it", threadID: "t1", threadTitle: "Deploy site", at: now, ask: AskRequest(ask: "Merge pull request #12.", review: "I'd allow it.", readFromWords: false))
+        let book = { [unowned self] (entries: [InboxEntry], sending: Set<String>) in
+            ChannelBook.build(
+                kittens: [steve, clawde],
+                threads: [thread],
+                transcripts: ["t1": [Exchange(id: "e1", asker: .you, askedAt: now.addingTimeInterval(-600), ask: "Fix it.", reply: "Fixed.", repliedAt: now.addingTimeInterval(-300))]],
+                isReading: false,
+                unreadable: 0,
+                cantReachT3: false,
+                waiting: Waiting(owners: ["ask1": steve.id], reports: entries, sendingAnswers: sending)
+            )
+        }
+        let view = ChannelsView()
+        _ = hostWindow(view)
+        var actions: [MessagesAction] = []
+        view.onAction = { actions.append($0) }
+        view.show(book([entry], []))
+        view.select(.thread("t1", in: .channel(.of(steve))))
+        view.layoutSubtreeIfNeeded()
+        let pane = view.threadPane
+        let press = { (index: Int) in
+            let card = try XCTUnwrap(pane.shownDecisionCards.first { !$0.isFolded })
+            card.toggleOption(at: index)
+            card.confirmPicked()
+        }
+        let saidAnswers = { pane.shownDecisionCards.filter(\.isFolded).compactMap(\.answeredSummary) }
+
+        view.show(book([entry], ["ask1"]))
+        try press(1)
+        XCTAssertEqual(actions, [], "it's already being answered from somewhere else")
+        view.show(book([], []))
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(saidAnswers(), [], "so the thread doesn't say you denied it")
+
+        view.show(book([entry], []))
+        view.layoutSubtreeIfNeeded()
+        try press(0)
+        XCTAssertEqual(actions, [.inbox(.allow(id: "ask1"))])
+        view.show(book([entry], ["ask1"]))
+        var failed = entry
+        failed.answerFailedAt = now
+        view.show(book([failed], []))
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(pane.shownDecisionCards.map(\.isFolded), [false], "it never went, so it's there to press again")
+        view.show(book([], []))
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(saidAnswers(), [], "and what you pressed isn't what was answered elsewhere")
+
+        view.show(book([entry], []))
+        view.layoutSubtreeIfNeeded()
+        try press(0)
+        view.show(book([entry], ["ask1"]))
+        view.show(book([], []))
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(saidAnswers(), ["Allowed: Merge pull request #12."])
+    }
+
     func testNumberKeysOnlyTargetTheNewestWaitingDecisionCard() throws {
         let thread = AgentThread(id: "t1", title: "Deploy site", projectTitle: "Steve", status: .waitingForApproval, model: "m", updatedAt: now, projectPath: "/k/steve")
         let first = ApprovalRequest(id: "ap1", threadID: "t1", threadTitle: "Deploy site", kind: .command, summary: "ls", createdAt: now.addingTimeInterval(-300))

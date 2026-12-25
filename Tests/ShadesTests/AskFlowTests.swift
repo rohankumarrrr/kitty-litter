@@ -1,6 +1,7 @@
 import Foundation
 @testable import Shades
 import ShadesCore
+import ShadesT3
 import TestSupport
 import XCTest
 
@@ -12,7 +13,7 @@ final class AskFlowTests: XCTestCase {
     private var kittens: [Kitten] = []
     private var savedInbox: Inbox?
     private var notified: [NeedsYouAlert] = []
-    private let clock = Date(timeIntervalSince1970: 100_000)
+    private var clock = Date(timeIntervalSince1970: 100_000)
     private let clawde = Kitten(name: "Clawde", role: "The system", covers: "", folder: "/k/clawde", usesInbox: true)
     private let quinn = Kitten(name: "Quinn", role: "The rules", covers: "", folder: "/k/quinn", seesScreen: false, usesInbox: true)
     private let steve = Kitten(name: "Steve", role: "Professional", covers: "", folder: "/k/steve")
@@ -185,6 +186,196 @@ final class AskFlowTests: XCTestCase {
         XCTAssertEqual(told.last?.behavior, .queue)
         XCTAssertTrue(told.last?.prompt.text.contains("pressed Deny on your ask: \"Delete the old branch.\", so don't do it.") == true)
         XCTAssertEqual(told.count, 1)
+    }
+
+    func testAnAnswerT3NeverGotLeavesTheCardToPressAgainAndOnePressIsOneAnswer() async throws {
+        sorted = "NOTE: The fix is ready."
+        for press in [InboxAction.allow, InboxAction.deny] {
+            try await setUp()
+            await finishClawde(block(["ask": "Delete the old branch."]))
+            let entry = try XCTUnwrap(controller.inbox.entries.first { $0.ask != nil })
+            let sentBefore = told.count
+            backend.forwardError = URLError(.cannotConnectToHost)
+            controller.inboxAction(press(entry.id))
+            await settle()
+            let left = try XCTUnwrap(controller.inbox.entries.first { $0.id == entry.id }, "the card went though T3 never heard")
+            XCTAssertNotEqual(left, entry, "a card that shows as answered is drawn again to press")
+            XCTAssertEqual(savedInbox?.entries.contains { $0.id == entry.id }, true)
+
+            backend.forwardError = nil
+            controller.inboxAction(press(entry.id))
+            controller.inboxAction(press(entry.id))
+            await settle()
+            XCTAssertEqual(told.count, sentBefore + 1, "pressing twice sent it twice")
+            XCTAssertFalse(controller.inbox.entries.contains { $0.id == entry.id })
+        }
+    }
+
+    func testTheOppositeAnswerPressedWhileTheFirstIsGoingNeverGoesAndTheCardSaysSoMeanwhile() async throws {
+        sorted = "NOTE: The fix is ready."
+        await finishClawde(block(["ask": "Delete the old branch."]))
+        let entry = try XCTUnwrap(controller.inbox.entries.first { $0.ask != nil })
+        let (going, letGo) = AsyncStream<Void>.makeStream()
+        backend.heldBeforeStarted = Task { for await _ in going {} }
+        controller.inboxAction(.allow(id: entry.id))
+        XCTAssertEqual(controller.waiting.sendingAnswers, [entry.id], "at once, so no screen takes another")
+        controller.messagesAction(.inbox(.deny(id: entry.id)), fromPhone: true)
+        letGo.finish()
+        await settle()
+        XCTAssertEqual(told.count, 1)
+        XCTAssertTrue(told.last?.prompt.text.contains("pressed Allow") == true)
+        XCTAssertEqual(controller.waiting.sendingAnswers, [])
+        XCTAssertFalse(controller.inbox.entries.contains { $0.id == entry.id })
+    }
+
+    func testPressingAgainAfterTheConnectionDroppedSendsTheSameAnswerOnce() async throws {
+        sorted = "NOTE: The fix is ready."
+        await finishClawde(block(["ask": "Delete the old branch."]))
+        let entry = try XCTUnwrap(controller.inbox.entries.first { $0.ask != nil })
+        backend.losesAnswersToWhatWasSent = true
+        controller.inboxAction(.allow(id: entry.id))
+        await settle()
+        XCTAssertNotNil(controller.inbox.entries.first { $0.id == entry.id }?.answerFailedAt)
+        backend.losesAnswersToWhatWasSent = false
+        controller.inboxAction(.allow(id: entry.id))
+        await settle()
+        XCTAssertEqual(told.count, 1, "T3 had it the first time")
+        XCTAssertFalse(controller.inbox.entries.contains { $0.id == entry.id })
+    }
+
+    func testAnAnswerT3RefusedCanBePressedAgainAsANewOne() async throws {
+        sorted = "NOTE: The fix is ready."
+        await finishClawde(block(["ask": "Delete the old branch."]))
+        let entry = try XCTUnwrap(controller.inbox.entries.first { $0.ask != nil })
+        backend.forwardError = T3Error.rejected("Busy.")
+        controller.inboxAction(.allow(id: entry.id))
+        await settle()
+        backend.forwardError = nil
+        controller.inboxAction(.allow(id: entry.id))
+        await settle()
+        XCTAssertEqual(Set(backend.commandIDs).count, 2, "T3 says no for good to a command it refused once")
+        XCTAssertEqual(told.count, 1)
+    }
+
+    func testAnAnswerTriedAgainAfterARestartOrAnotherOneIsStillTheSameCommand() async throws {
+        sorted = "NOTE: The fix is ready."
+        await finishClawde(block(["ask": "Delete the old branch."]))
+        let entry = try XCTUnwrap(controller.inbox.entries.first { $0.ask != nil })
+        backend.losesAnswersToWhatWasSent = true
+        for press in [InboxAction.allow(id: entry.id), .deny(id: entry.id), .allow(id: entry.id)] {
+            controller.inboxAction(press)
+            await settle()
+        }
+        XCTAssertEqual(backend.commandIDs.count, 3)
+        XCTAssertEqual(backend.commandIDs[0], backend.commandIDs[2])
+        XCTAssertNotEqual(backend.commandIDs[0], backend.commandIDs[1])
+
+        controller.inbox = try JSONDecoder().decode(Inbox.self, from: JSONEncoder().encode(try XCTUnwrap(savedInbox)))
+        controller.answerWrites = [:]
+        backend.losesAnswersToWhatWasSent = false
+        controller.inboxAction(.allow(id: entry.id))
+        await settle()
+        XCTAssertEqual(backend.commandIDs.last, backend.commandIDs[0])
+        XCTAssertEqual(told.count, 2, "one Allow and one Deny, however often each was tried")
+    }
+
+    func testAnAnswerThatMayHaveArrivedIsNeverTakenForYourOwnReply() async throws {
+        for (problem, isYours) in [(T3Error.notRunning, true), (T3Error.connectionLost, false)] {
+            let entry = try await decide(merge.0, report: merge.1, reading: reading, by: steve, run: "run-\(isYours)")
+            backend.losesAnswersToWhatWasSent = !isYours
+            backend.forwardError = isYours ? problem : nil
+            controller.inboxAction(.allow(id: entry.id))
+            await settle()
+            clock += 1
+            var heard = try XCTUnwrap(controller.latestThreads.first { $0.id == "d" })
+            heard.lastWordsFromYouAt = clock
+            controller.threadsChanged([heard])
+            XCTAssertEqual(controller.inbox.entries.first { $0.id == entry.id }?.repliedAt != nil, isYours, "\(problem)")
+            controller.inbox.remove(entry.id, because: .ignored, at: clock)
+            backend.losesAnswersToWhatWasSent = false
+            backend.forwardError = nil
+        }
+    }
+
+    func testANewQuestionOnTheSameCardStartsAfreshWhateverHappenedToTheLastAnswer() async throws {
+        let entry = try await decide(merge.0, report: merge.1, reading: reading, by: steve)
+        backend.losesAnswersToWhatWasSent = true
+        controller.inboxAction(.allow(id: entry.id))
+        await settle()
+        XCTAssertNotNil(controller.inbox.entries.first { $0.id == entry.id }?.answerFailedAt)
+        backend.losesAnswersToWhatWasSent = false
+
+        clock += 60
+        let again = try await decide(merge.0, report: merge.1, reading: reading, by: steve, run: "run-e")
+        XCTAssertEqual(again.id, entry.id, "the row is the same one")
+        XCTAssertNil(again.answerFailedAt, "nothing was answered yet, so nothing may not have got there")
+        controller.inboxAction(.allow(id: again.id))
+        await settle()
+        XCTAssertEqual(told.count, 2, "the second Allow reaches the thread though its words are the first one's")
+        XCTAssertEqual(Set(backend.commandIDs).count, 2)
+        XCTAssertNil(controller.inbox.entries.first { $0.id == entry.id })
+    }
+
+    func testAnAnswerThatLandsAfterTheThreadAsksAgainLeavesTheNewQuestion() async throws {
+        let entry = try await decide(merge.0, report: merge.1, reading: reading, by: steve)
+        let (going, letGo) = AsyncStream<Void>.makeStream()
+        backend.heldBeforeStarted = Task { for await _ in going {} }
+        controller.inboxAction(.allow(id: entry.id))
+        await until { !self.backend.commandIDs.isEmpty }
+        backend.heldBeforeStarted = nil
+        clock += 60
+        let again = try await decide(merge.0, report: merge.1, reading: reading, by: steve, run: "run-e")
+        letGo.finish()
+        await settle()
+        let left = try XCTUnwrap(controller.inbox.entries.first { $0.id == entry.id })
+        XCTAssertEqual(left.raisedAt, again.raisedAt)
+        XCTAssertNil(left.repliedAt)
+    }
+
+    func testTryingAgainWithT3AwayNeverForgetsThatTheFirstTryMayHaveArrived() async throws {
+        let entry = try await decide(merge.0, report: merge.1, reading: reading, by: steve)
+        backend.losesAnswersToWhatWasSent = true
+        clock += 1
+        controller.inboxAction(.allow(id: entry.id))
+        await settle()
+        let written = clock
+        backend.losesAnswersToWhatWasSent = false
+        backend.sendOnceErrors = ["d": T3Error.notRunning]
+        clock += 30
+        controller.inboxAction(.allow(id: entry.id))
+        await settle()
+        XCTAssertEqual(backend.commandIDs.count, 2)
+        clock += 30
+        var heard = try XCTUnwrap(controller.latestThreads.first { $0.id == "d" })
+        heard.lastWordsFromYouAt = written
+        controller.threadsChanged([heard])
+        XCTAssertNil(controller.inbox.entries.first { $0.id == entry.id }?.repliedAt, "it was the app's own note, not your reply")
+    }
+
+    func testAnAllowWhileT3CantSayWhoStartedTheThreadLeavesTheCardForLater() async throws {
+        let entry = try await decide(merge.0, report: merge.1, reading: reading, by: steve)
+        XCTAssertNotNil(entry.ask)
+        backend.untraceable = ["d"]
+        controller.inboxAction(.allow(id: entry.id))
+        await settle()
+        XCTAssertTrue(told.isEmpty)
+        let left = try XCTUnwrap(controller.inbox.entries.first { $0.id == entry.id })
+        XCTAssertNotNil(left.ask, "not knowing isn't a no")
+        XCTAssertNotNil(left.answerFailedAt)
+        backend.untraceable = []
+        controller.inboxAction(.allow(id: entry.id))
+        await settle()
+        XCTAssertEqual(told.count, 1)
+    }
+
+    func testAnAnswerToACardThatsGoneIsntSent() async throws {
+        sorted = "NOTE: The fix is ready."
+        await finishClawde(block(["ask": "Delete the old branch."]))
+        let entry = try XCTUnwrap(controller.inbox.entries.first { $0.ask != nil })
+        controller.inboxAction(.ignore(id: entry.id))
+        controller.answerAsk(entry, .allowed)
+        await settle()
+        XCTAssertEqual(told.count, 0)
     }
 
     func testADecisionInPlainWordsGetsAnExactAskAndAllowSaysYesToOnlyThat() async throws {

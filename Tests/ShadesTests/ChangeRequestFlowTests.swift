@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 @testable import Shades
 import ShadesCore
+import ShadesT3
 import TestSupport
 import XCTest
 
@@ -15,7 +16,7 @@ final class ChangeRequestFlowTests: XCTestCase {
     private var notified: [NeedsYouAlert] = []
     private var withdrawn: [String] = []
     private var savedInbox: Inbox?
-    private let clock = Date(timeIntervalSince1970: 100_000)
+    private var clock = Date(timeIntervalSince1970: 100_000)
 
     private var clawde: Kitten { Kitten(name: "Clawde", role: "The system", covers: "", folder: home.appendingPathComponent("kittens/clawde").path, seesScreen: false, usesInbox: true) }
     private var steve: Kitten { Kitten(name: "Steve", role: "Professional", covers: "", folder: home.appendingPathComponent("kittens/steve").path) }
@@ -151,6 +152,148 @@ final class ChangeRequestFlowTests: XCTestCase {
         XCTAssertEqual(told.threadID, "w")
         XCTAssertTrue(told.prompt.text.contains("pressed Deny"))
         XCTAssertNil(Prompts.ownWords(in: told.prompt.text))
+    }
+
+    func testTheKittenHearsWhatYouDecidedOnceT3IsBackHoweverLongThatTakesAndOnlyOnce() async throws {
+        controller.unsentAnswersWait = 0.01
+        for isAllowed in [true, false] {
+            try Data(original.utf8).write(to: URL(fileURLWithPath: settingsFile))
+            let entry = try await finishClawde(reply(asking: commaFix), threadID: isAllowed ? "yes" : "no")
+            let heard = { [unowned self] in backend.sent.filter { $0.mode == .forward && $0.threadID == entry.threadID } }
+            let triedBefore = backend.commandIDs.count
+            backend.forwardError = URLError(.cannotConnectToHost)
+            controller.inboxAction(isAllowed ? .allow(id: entry.id) : .deny(id: entry.id))
+            await settle()
+            XCTAssertEqual(contents == original, !isAllowed)
+            XCTAssertEqual(stage.bubble, .line(CatWords.willTellItLater, threadID: nil))
+            XCTAssertEqual(savedInbox?.unsentAnswers.map(\.threadID), [entry.threadID], "a restart keeps it")
+
+            await until { self.backend.commandIDs.count >= triedBefore + 3 }
+            XCTAssertEqual(controller.inbox.unsentAnswers.count, 1, "T3 is still away, so it keeps trying with nothing else happening")
+            backend.forwardError = nil
+            await until { self.controller.unsentTask == nil }
+            XCTAssertEqual(heard().count, 1)
+            XCTAssertEqual(heard().first?.prompt.text.contains(isAllowed ? "pressed Allow" : "pressed Deny"), true)
+            XCTAssertEqual(savedInbox?.unsentAnswers, [])
+            XCTAssertEqual(Set(backend.commandIDs.dropFirst(triedBefore)).count, 1, "each try is the same command, which T3 takes once")
+        }
+    }
+
+    func testAnAnswerT3TookJustBeforeTheConnectionDroppedIsntSentTwice() async throws {
+        controller.unsentAnswersWait = 0.01
+        let entry = try await finishClawde(reply(asking: commaFix))
+        backend.losesAnswersToWhatWasSent = true
+        controller.inboxAction(.deny(id: entry.id))
+        await settle()
+        XCTAssertEqual(controller.inbox.unsentAnswers.count, 1, "The Kitty Litter can't tell that T3 has it")
+        backend.losesAnswersToWhatWasSent = false
+        await until { self.controller.unsentTask == nil }
+        XCTAssertEqual(backend.sent.filter { $0.mode == .forward }.count, 1)
+    }
+
+    func testAnAnswerIsKeptBeforeItsSentSoQuittingPartwayNeverLosesIt() async throws {
+        let entry = try await finishClawde(reply(asking: commaFix))
+        let (going, letGo) = AsyncStream<Void>.makeStream()
+        backend.heldBeforeStarted = Task { for await _ in going {} }
+        controller.inboxAction(.deny(id: entry.id))
+        await until { !self.backend.commandIDs.isEmpty }
+        XCTAssertEqual(savedInbox?.unsentAnswers.map(\.threadID), ["w"])
+        letGo.finish()
+        await settle()
+        XCTAssertEqual(savedInbox?.unsentAnswers, [])
+    }
+
+    func testAnAnswerForAThreadOnTheServerGoesThereAfterARestartAndNeverToThisMac() async throws {
+        let entry = try await finishClawde(reply(asking: commaFix), on: .server)
+        controller.unsentAnswersWait = 3600
+        backend.forwardError = URLError(.cannotConnectToHost)
+        controller.inboxAction(.deny(id: entry.id))
+        await settle()
+        let kept = try XCTUnwrap(savedInbox)
+        XCTAssertEqual(kept.unsentAnswers.map(\.isOnServer), [true])
+        controller.unsentTask?.cancel()
+
+        let mac = FakeBackend()
+        let server = FakeBackend()
+        let restarted = try restart(from: kept, mac: mac, server: server)
+        restarted.start()
+        await until { restarted.unsentTask == nil }
+        XCTAssertEqual(server.sent.map(\.threadID), ["w"], "the launch itself passes it on")
+        XCTAssertEqual(mac.sent.map(\.threadID), [])
+        XCTAssertEqual(savedInbox?.unsentAnswers, [])
+    }
+
+    func testAnAnswerPressedAfterARestartGoesToTheServerEvenWhileItsThreadsArentListed() async throws {
+        let entry = try await finishClawde(reply(asking: commaFix), on: .server)
+        XCTAssertEqual(savedInbox?.threadsOnServer, ["w"])
+        let mac = FakeBackend()
+        let server = FakeBackend()
+        let restarted = try restart(from: try XCTUnwrap(savedInbox), mac: mac, server: server)
+        XCTAssertTrue(restarted.latestThreads.isEmpty)
+        server.forwardError = T3Error.notRunning
+        restarted.inboxAction(.deny(id: entry.id))
+        await restarted.forwardTask?.value
+        XCTAssertEqual(restarted.inbox.unsentAnswers.map(\.isOnServer), [true])
+        XCTAssertEqual(server.commandIDs.count, 1)
+        XCTAssertEqual(mac.commandIDs, [], "this Mac's T3 would only turn it down, and it would be lost")
+        restarted.unsentTask?.cancel()
+    }
+
+    func testStoppingTheRetriesEndsThem() async throws {
+        controller.unsentAnswersWait = 0.01
+        let entry = try await finishClawde(reply(asking: commaFix))
+        backend.forwardError = URLError(.cannotConnectToHost)
+        controller.inboxAction(.deny(id: entry.id))
+        await settle()
+        let retries = try XCTUnwrap(controller.unsentTask)
+        await until { self.backend.commandIDs.count >= 3 }
+        retries.cancel()
+        await retries.value
+        XCTAssertEqual(controller.inbox.unsentAnswers.count, 1)
+    }
+
+    func testAKeptAnswerT3TurnsDownLaterSaysSoInsteadOfVanishing() async throws {
+        controller.unsentAnswersWait = 0.01
+        let entry = try await finishClawde(reply(asking: commaFix))
+        backend.forwardError = URLError(.cannotConnectToHost)
+        controller.inboxAction(.deny(id: entry.id))
+        await settle()
+        backend.forwardError = T3Error.rejected("The thread is gone.")
+        await until { self.controller.unsentTask == nil }
+        XCTAssertEqual(controller.inbox.unsentAnswers, [])
+        XCTAssertEqual(stage.bubble, .line(CatWords.answerTurnedDown, threadID: "w"))
+    }
+
+    private func restart(from kept: Inbox, mac: FakeBackend, server: FakeBackend) throws -> AppController {
+        AppController(
+            dependencies: AppDependencies(
+                backend: BothMachines(mac: mac, server: server),
+                context: FakeContext(log: Log()),
+                voice: FakeVoice(),
+                inserter: FakeInserter(),
+                keys: FakeKeys(),
+                settings: Settings(),
+                saveSettings: { _ in },
+                kittens: { [unowned self] in self.kittens },
+                home: home.path,
+                routerFolder: { "/shades/router" },
+                inbox: try JSONDecoder().decode(Inbox.self, from: JSONEncoder().encode(kept)),
+                saveInbox: { [unowned self] in self.savedInbox = $0 },
+                notify: { _ in },
+                withdrawNotifications: { _ in }
+            ),
+            stage: FakeStage(log: Log()),
+            now: { [unowned self] in self.clock }
+        )
+    }
+
+    func testAnAnswerT3RefusesIsntTriedAgain() async throws {
+        let entry = try await finishClawde(reply(asking: commaFix))
+        backend.forwardError = T3Error.rejected("The thread is gone.")
+        controller.inboxAction(.deny(id: entry.id))
+        await settle()
+        XCTAssertEqual(controller.inbox.unsentAnswers, [])
+        XCTAssertNil(controller.unsentTask)
     }
 
     func testAFileThatChangedSinceIsLeftAloneAndBothYouAndTheKittenHearWhy() async throws {
@@ -320,6 +463,27 @@ final class ChangeRequestFlowTests: XCTestCase {
     }
 
     func testEveryThreadThatAskedForTheSameChangeHearsWhatYouDecided() async throws {
+        let card = try await sharedCard()
+        controller.inboxAction(.deny(id: card.id))
+        await settle()
+        XCTAssertEqual(backend.sent.filter { $0.mode == .forward }.map(\.threadID), ["s", "w"])
+        XCTAssertTrue(backend.sent.filter { $0.mode == .forward }.allSatisfy { Prompts.ownWords(in: $0.prompt.text) == nil })
+    }
+
+    func testYouHearBothThatOneThreadRefusedYourAnswerAndThatTheOtherWillGetItLater() async throws {
+        controller.unsentAnswersWait = 3600
+        let card = try await sharedCard()
+        backend.sendOnceErrors = ["s": T3Error.rejected("The thread is gone."), "w": T3Error.notRunning]
+        controller.inboxAction(.deny(id: card.id))
+        await settle()
+        guard case let .line(said, _) = stage.bubble else { return XCTFail("nothing was said") }
+        XCTAssertTrue(said.contains(CatWords.problem(T3Error.rejected("The thread is gone."), while: .agents)), said)
+        XCTAssertTrue(said.contains(CatWords.willTellItLater), said)
+        XCTAssertEqual(controller.inbox.unsentAnswers.map(\.threadID), ["w"])
+        controller.unsentTask?.cancel()
+    }
+
+    private func sharedCard() async throws -> InboxEntry {
         var asking = thread("s", of: steve, status: .running)
         controller.threadsChanged([asking])
         backend.reports["s"] = reply(asking: commaFix)
@@ -336,10 +500,7 @@ final class ChangeRequestFlowTests: XCTestCase {
         let cards = controller.inbox.entries.filter { $0.change != nil }
         XCTAssertEqual(cards.count, 1)
         XCTAssertEqual(cards.first?.change?.alsoAskedIn, ["w"])
-        controller.inboxAction(.deny(id: try XCTUnwrap(cards.first).id))
-        await settle()
-        XCTAssertEqual(backend.sent.filter { $0.mode == .forward }.map(\.threadID), ["s", "w"])
-        XCTAssertTrue(backend.sent.filter { $0.mode == .forward }.allSatisfy { Prompts.ownWords(in: $0.prompt.text) == nil })
+        return try XCTUnwrap(cards.first)
     }
 
     func testALeftoverLookAtAChangeIsTidiedAwayAndIsntATalk() async {
