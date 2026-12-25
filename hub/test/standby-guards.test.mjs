@@ -15,11 +15,12 @@ const kitten = (name, changes = {}) => {
   const [folder, repository] = [`/mac/${name.toLowerCase()}`, `example.com/${name.toLowerCase()}`];
   return { id: folder, name, folder, project: folder, workspace: folder, role: 'Helper', covers: 'Work', planned: false, seesScreen: true, runsOn: 'server', folderRepositoryKey: repository, projectRepositoryKey: repository, ...changes };
 };
-const KITTENS = [kitten('Alpha'), kitten('Kettle', { seesScreen: false }), kitten('Spout', { runsOn: 'mac' })];
+const KITTENS = [kitten('Alpha'), kitten('Kettle', { seesScreen: false }), kitten('Spout', { runsOn: 'mac' }), kitten('Garden')];
+const POT = kitten('Pot', { project: '/mac/kettle', projectRepositoryKey: 'example.com/kettle' });
 
 describe('Files and the thread a thread came from', () => {
   const threads = new Map();
-  const projects = new Map(['alpha', 'kettle', 'garden'].map((id) => [id, { id, workspaceRoot: `/srv/${id}`, repositoryIdentity: { canonicalKey: `example.com/${id}` } }]));
+  const projects = new Map(['alpha', 'kettle', 'garden', 'orchard'].map((id) => [id, { id, workspaceRoot: `/srv/${id}`, repositoryIdentity: { canonicalKey: `example.com/${id}` } }]));
   projects.set('no-repository', { id: 'no-repository', workspaceRoot: '/srv/loose' });
   const thread = (id, projectId, lineage = {}, createdBy = 'user', changes = {}) => threads.set(id, { id, projectId, title: 'Water plan', lineage, createdBy, runtimeMode: 'full-access', providerInstanceId: 'claudeAgent', ...changes });
   const takesFiles = (threadId, listed = new Map(), kittens = KITTENS) => threadMayReceiveFiles({ threadId, kittens, t3: { threads, projects }, listed, serverSendsScreen: true });
@@ -58,13 +59,34 @@ describe('Files and the thread a thread came from', () => {
     thread('loose', 'no-repository');
     thread('from-loose', 'garden', partOf('loose'), 'agent');
     thread('yours', 'garden');
-    const takesAny = (kittens) => [...threads.keys()].filter((id) => takesFiles(id, new Map(), kittens));
-    assert.deepEqual(takesAny(KITTENS), ['yours']);
-    assert.deepEqual(takesAny([kitten('Alpha')]), ['loose', 'from-loose', 'yours']);
+    const takesAny = (...kittens) => [...threads.keys()].filter((id) => takesFiles(id, new Map(), kittens));
+    assert.deepEqual(takesAny(...KITTENS), ['yours']);
     const nowhere = { folderRepositoryKey: null, projectRepositoryKey: null };
-    assert.deepEqual(takesAny([kitten('Kettle', { seesScreen: false, ...nowhere })]), []);
-    assert.deepEqual(takesAny([kitten('Kettle', { seesScreen: false, project: '/mac/pots', projectRepositoryKey: null })]), []);
-    assert.deepEqual(takesAny([kitten('Kettle', { seesScreen: false, planned: true, ...nowhere })]), ['loose', 'from-loose', 'yours']);
+    assert.deepEqual(takesAny(kitten('Garden'), kitten('Kettle', { seesScreen: false, ...nowhere })), []);
+    assert.deepEqual(takesAny(kitten('Garden'), kitten('Kettle', { seesScreen: false, project: '/mac/pots', projectRepositoryKey: null })), []);
+    assert.deepEqual(takesAny(kitten('Garden'), kitten('Kettle', { seesScreen: false, planned: true, ...nowhere })), ['yours']);
+  });
+
+  it("go only where the Mac says it has the folder, whoever's thread it came from", () => {
+    thread('yours', 'garden');
+    thread('elsewhere', 'orchard');
+    thread('from-elsewhere', 'garden', partOf('elsewhere'), 'agent');
+    thread('loose', 'no-repository');
+    thread('no-project', null);
+    thread('from-a-gone-one', 'garden', partOf('gone'), 'agent');
+    const gone = (changes) => new Map([['gone', { id: 'gone', title: 'Sums', machine: 'server', projectPath: '/srv/orchard', createdBy: 'user', ...changes }]]);
+    const takesAny = (listed, ...kittens) => [...threads.keys()].filter((id) => takesFiles(id, listed, kittens));
+    assert.deepEqual(takesAny(new Map(), kitten('Garden')), ['yours']);
+    assert.deepEqual(takesAny(new Map(), kitten('Plum', { project: '/mac/orchard', projectRepositoryKey: 'example.com/orchard' })), ['elsewhere']);
+    assert.deepEqual(takesAny(new Map(), kitten('Garden', { project: '/mac/pots', projectRepositoryKey: 'example.com/pots' })), ['yours']);
+    assert.deepEqual(takesAny(new Map(), kitten('Loose', { folderRepositoryKey: undefined, projectRepositoryKey: undefined })), []);
+    assert.deepEqual(takesAny(new Map()), []);
+    assert.deepEqual(takesAny(gone({}), kitten('Garden')), ['yours']);
+    assert.deepEqual(takesAny(gone({ repositoryKey: 'example.com/garden' }), kitten('Garden')), ['yours', 'from-a-gone-one']);
+    assert.deepEqual(takesAny(gone({ machine: 'mac' }), kitten('Garden')), ['yours', 'from-a-gone-one']);
+    projects.set('garden-copy', { ...projects.get('garden'), id: 'garden-copy', workspaceRoot: '/srv/garden-copy' });
+    assert.deepEqual(takesAny(new Map(), kitten('Garden')), []);
+    projects.delete('garden-copy');
   });
 
   it('go only to a thread whose mode takes them, as on the Mac', () => {
@@ -110,7 +132,7 @@ describe('What your phone shows and sends while the Mac sleeps', { timeout: 20_0
   before(async () => {
     dir = makeTempDir();
     t3 = createFakeT3Server({ environmentId: 'env-guards' });
-    for (const id of ['alpha', 'kettle']) t3.projects.set(id, { id, title: id, workspaceRoot: `/srv/${id}`, repositoryIdentity: { canonicalKey: `example.com/${id}` } });
+    for (const id of ['alpha', 'kettle', 'garden']) t3.projects.set(id, { id, title: id, workspaceRoot: `/srv/${id}`, repositoryIdentity: { canonicalKey: `example.com/${id}` } });
     t3.threads.set('pinned', { id: 'pinned', projectId: 'alpha', title: 'Alpha: Pinned', status: 'completed', latestRunId: 'run-1', lineage: {}, createdBy: 'user', updatedAt: AT, runtimeMode: 'full-access', modelSelection: { instanceId: 'claudeAgent', model: 'm' } });
     t3.threads.set('from-the-macs', { ...t3.threads.get('pinned'), id: 'from-the-macs', createdBy: 'agent', latestUserAuthoredMessageAt: AT, lineage: { parentThreadId: 'on-the-mac' } });
     const { origin } = await t3.start();
@@ -137,6 +159,26 @@ describe('What your phone shows and sends while the Mac sleeps', { timeout: 20_0
   });
 
   const until = async (isSo) => { while (!isSo()) await new Promise(setImmediate); };
+
+  const lockTo = (lockdown, changes = {}) => hub.state.syncSnapshot({ kittens: KITTENS, privateFolders: [], waiting: { lockdown }, ...changes });
+  const post = (path, headers, body) => fetch(`${base}${path}`, { method: 'POST', headers: { authorization: `Bearer ${PHONE}`, 'x-shades': '1', ...headers }, body });
+  const act = (body) => post('/act', { 'content-type': 'application/json' }, JSON.stringify(body));
+
+  async function send(words, lockdown, { file, ...changes } = {}) {
+    lockTo(lockdown, changes);
+    const calls = t3.rpcLog.length;
+    const routes = hub.state.localRoutes.length;
+    const files = file ? [(await (await post(`/file?name=${file}`, { 'content-type': 'image/png' }, 'pixels')).json()).id] : [];
+    const response = await act({ act: 'send', key: 'shades', text: words, files });
+    assert.equal(response.status, 200);
+    await until(() => hub.state.localRoutes.length > routes && hub.state.localRoutes.at(-1).kind !== 'routing');
+    const made = t3.rpcLog.slice(calls);
+    return {
+      route: hub.state.localRoutes.at(-1),
+      started: made.filter((call) => call.tag === 'orchestration.launchThread').map((call) => call.payload),
+      sent: made.filter((call) => call.tag === 'orchestration.dispatchCommand' && call.payload.type === 'message.dispatch').map((call) => call.payload),
+    };
+  }
 
   describe('An approval', () => {
     let asked = 0;
@@ -186,26 +228,91 @@ describe('What your phone shows and sends while the Mac sleeps', { timeout: 20_0
     });
   });
 
-  describe('What you send Shades in Lockdown', () => {
-    const lockTo = (lockdown, changes = {}) => hub.state.syncSnapshot({ kittens: KITTENS, privateFolders: [], waiting: { lockdown }, ...changes });
-    const post = (path, headers, body) => fetch(`${base}${path}`, { method: 'POST', headers: { authorization: `Bearer ${PHONE}`, 'x-shades': '1', ...headers }, body });
+  describe('A kitten kept off your screen', () => {
+    const nothing = { started: [], sent: [] };
+    const waits = /^Kettle runs on your Mac/;
+    const withKettle = (seesScreen) => ({ kittens: [kitten('Alpha'), kitten('Kettle', { seesScreen })] });
+    const box = (key) => buildStandbyPhoneView({ key, state: hub.state, t3: hub.t3 }).box;
 
-    async function send(words, lockdown, { file, ...changes } = {}) {
-      lockTo(lockdown, changes);
+    it('starts nothing new on the server, however you ask for it', async () => {
+      t3.setNextRouterReply('KITTEN: 2');
+      for (const seesScreen of [false, 'true', 1, {}]) {
+        for (const [words, lockdown] of [['@Kettle add up the bills', null], ['Add up the bills', null], ['Add up the bills', { kitten: '/mac/kettle' }]]) {
+          const { route, started, sent } = await send(words, lockdown, withKettle(seesScreen));
+          assert.deepEqual({ started: started.filter((thread) => thread.title !== 'Shades router'), sent }, nothing);
+          assert.match(route.answer, waits);
+        }
+        const calls = t3.rpcLog.length;
+        assert.equal((await act({ act: 'send', key: 'c:/mac/kettle', text: 'Add up the bills' })).status, 409);
+        assert.deepEqual(t3.rpcLog.slice(calls), []);
+        assert.deepEqual([box('c:/mac/kettle').ready, box('c:/mac/kettle').placeholder], [false, 'Paused · Mac asleep']);
+      }
+    });
+
+    it('still starts one there when it may see your screen, said or not', async () => {
+      for (const seesScreen of [true, undefined, null]) {
+        const { started } = await send('@Kettle add up the bills', null, withKettle(seesScreen));
+        assert.deepEqual(started.map((thread) => thread.projectId), ['kettle']);
+      }
+    });
+
+    it('still gets your replies in a thread it has there', async () => {
+      t3.threads.set('kettles', { ...t3.threads.get('pinned'), id: 'kettles', projectId: 'kettle', title: 'Kettle: Bills' });
+      t3.broadcastShell({ kind: 'thread.updated', location: 'active', thread: t3.threads.get('kettles') });
+      await until(() => hub.t3.threads.has('kettles'));
+      lockTo(null, withKettle(false));
       const calls = t3.rpcLog.length;
-      const routes = hub.state.localRoutes.length;
-      const files = file ? [(await (await post(`/file?name=${file}`, { 'content-type': 'image/png' }, 'pixels')).json()).id] : [];
-      const response = await post('/act', { 'content-type': 'application/json' }, JSON.stringify({ act: 'send', key: 'shades', text: words, files }));
-      assert.equal(response.status, 200);
-      await until(() => hub.state.localRoutes.length > routes && hub.state.localRoutes.at(-1).kind !== 'routing');
-      const made = t3.rpcLog.slice(calls);
-      return {
-        route: hub.state.localRoutes.at(-1),
-        started: made.filter((call) => call.tag === 'orchestration.launchThread').map((call) => call.payload),
-        sent: made.filter((call) => call.tag === 'orchestration.dispatchCommand' && call.payload.type === 'message.dispatch').map((call) => call.payload),
-      };
-    }
+      assert.equal((await act({ act: 'send', key: 't:kettles@threads', text: 'And the rent' })).status, 200);
+      assert.deepEqual(t3.rpcLog.slice(calls).filter((call) => call.payload.type === 'message.dispatch').map((call) => call.payload.threadId), ['kettles']);
+    });
+  });
 
+  describe('What a box says about files', () => {
+    const placeholder = (key) => buildStandbyPhoneView({ key, state: hub.state, t3: hub.t3 }).box.placeholder;
+    it("is that they can't go, where they could if this were somewhere else or your Mac were awake", async () => {
+      t3.projects.set('orchard', { id: 'orchard', title: 'orchard', workspaceRoot: '/srv/orchard', repositoryIdentity: { canonicalKey: 'example.com/orchard' } });
+      t3.broadcastShell({ kind: 'project.updated', project: t3.projects.get('orchard') });
+      t3.threads.set('elsewhere', { ...t3.threads.get('pinned'), id: 'elsewhere', projectId: 'orchard', title: 'Pick apples', status: 'running', activeRunId: 'run-2', updatedAt: new Date(Date.now() + 60_000).toISOString() });
+      t3.broadcastShell({ kind: 'thread.updated', location: 'active', thread: t3.threads.get('elsewhere') });
+      await until(() => hub.t3.threads.has('elsewhere') && hub.t3.projects.has('orchard'));
+      const all = () => ['t:pinned@threads', 't:elsewhere@threads', 'c:/mac/alpha'].map(placeholder);
+      lockTo(null, { serverSendsScreen: true });
+      assert.deepEqual(all(), ['Reply…', 'Reply… no files here', 'Message Alpha']);
+      lockTo(null, { serverSendsScreen: false });
+      assert.deepEqual(all(), ['Reply…', 'Reply…', 'Message Alpha… no files now']);
+    });
+
+    it('and what you sent Shades says when its file was left out', async () => {
+      const cards = () => buildStandbyPhoneView({ key: 'shades', state: hub.state, t3: hub.t3 }).rows.filter((row) => row.kind === 'routed').map((row) => row.detail);
+      hub.state.clearStandbyOverlay();
+      t3.setNextRouterReply('SEND TO: 1');
+      const { sent, route } = await send('And the pears', null, { file: 'pears.png', serverSendsScreen: true });
+      assert.deepEqual(sent.filter((message) => message.threadId === 'elsewhere').map((message) => message.attachments.length), [0]);
+      assert.equal(route.fileLeftOut, true);
+      assert.deepEqual(cards(), ['Your file was left out.']);
+    });
+  });
+
+  describe("A kitten whose folder has no repository your Mac knows", () => {
+    const loose = kitten('Loose', { folder: '/srv/garden', project: '/srv/garden', workspace: '/srv/garden', folderRepositoryKey: undefined, projectRepositoryKey: undefined });
+    const box = () => buildStandbyPhoneView({ key: 'c:/mac/loose', state: hub.state, t3: hub.t3 }).box;
+
+    it('takes words on the server and no file', async () => {
+      const changes = { kittens: [kitten('Alpha'), loose], serverSendsScreen: true };
+      const refused = await send('@Loose add this up', null, { file: 'bill.png', ...changes });
+      assert.deepEqual([refused.started, refused.route.kind], [[], 'failed']);
+      assert.deepEqual([box().files, box().placeholder], [false, 'Message Loose… no files now']);
+      assert.deepEqual((await send('@Loose add this up', null, changes)).started.map((thread) => thread.projectId), ['garden']);
+    });
+
+    it("isn't mixed up with another folder at the same path", async () => {
+      const changes = { kittens: [{ ...loose, projectRepositoryKey: 'example.com/elsewhere' }], serverSendsScreen: true };
+      const { route, started } = await send('@Loose add this up', null, changes);
+      assert.deepEqual([started, route.kind], [[], 'failed']);
+    });
+  });
+
+  describe('What you send Shades in Lockdown', () => {
     it('starts one thread with that kitten and carries on in it, without asking the router', async () => {
       const first = await send('Add up the bills', { kitten: '/mac/alpha' });
       assert.deepEqual(first.started.map((thread) => thread.projectId), ['alpha']);
@@ -267,16 +374,21 @@ describe('What your phone shows and sends while the Mac sleeps', { timeout: 20_0
     it("never carries on in another kitten's thread", async () => {
       hub.state.clearStandbyOverlay();
       await send('Add up the bills', { kitten: '/mac/alpha' });
-      const { started, sent } = await send('And the rent', { kitten: '/mac/kettle' });
-      assert.deepEqual([started.map((thread) => thread.projectId), sent], [['kettle'], []]);
+      const { started, sent } = await send('And the rent', { kitten: '/mac/garden' });
+      assert.deepEqual([started.map((thread) => thread.projectId), sent], [['garden'], []]);
     });
 
     it('is held, in plain words, when Lockdown goes off while it waits its turn', async () => {
       hub.state.clearStandbyOverlay();
-      const sent = Promise.all([send('Add up the bills', { kitten: '/mac/alpha' }), send('And the rent', { kitten: '/mac/alpha' })]);
+      const release = t3.hold('orchestration.launchThread');
+      const calls = t3.rpcLog.length;
+      const first = send('Add up the bills', { kitten: '/mac/alpha' });
+      await until(() => t3.rpcLog.slice(calls).some((call) => call.tag === 'orchestration.launchThread'));
+      const second = send('And the rent', { kitten: '/mac/alpha' });
       await until(() => hub.state.localRoutes.length === 2);
       lockTo(null);
-      await sent;
+      release();
+      await Promise.all([first, second]);
       await until(() => hub.state.localRoutes.every((route) => route.kind !== 'routing'));
       assert.deepEqual(hub.state.localRoutes.map((route) => route.kind), ['lockdown', 'answered']);
       assert.match(hub.state.localRoutes[1].answer, /^You turned Lockdown off/);
@@ -284,9 +396,9 @@ describe('What your phone shows and sends while the Mac sleeps', { timeout: 20_0
 
     it("isn't sent without its file when that kitten can't have it", async () => {
       const nothing = { started: [], sent: [] };
-      for (const [lockdown, serverSendsScreen] of [[{ kitten: '/mac/alpha', thread: 'pinned' }, false], [{ kitten: '/mac/alpha' }, false], [{ kitten: '/mac/kettle' }, true]]) {
+      for (const [lockdown, serverSendsScreen] of [[{ kitten: '/mac/alpha', thread: 'pinned' }, false], [{ kitten: '/mac/alpha' }, false], [{ kitten: '/mac/pot' }, true]]) {
         hub.state.clearStandbyOverlay();
-        const { route, started, sent } = await send('Add this up', lockdown, { file: 'bill.png', serverSendsScreen });
+        const { route, started, sent } = await send('Add this up', lockdown, { file: 'bill.png', serverSendsScreen, kittens: [...KITTENS, POT] });
         assert.deepEqual({ started, sent }, nothing);
         assert.equal(route.kind, 'failed');
         assert.match(route.note, /can't take files on this server/);
@@ -302,7 +414,7 @@ describe('What your phone shows and sends while the Mac sleeps', { timeout: 20_0
         return [kittens.length, box.files];
       };
       hub.state.clearStandbyOverlay();
-      assert.deepEqual(page(null), [3, true]);
+      assert.deepEqual(page(null), [4, true]);
       const sends = { serverSendsScreen: true };
       assert.deepEqual(page({ kitten: '/mac/alpha' }), [0, false]);
       assert.deepEqual(page({ kitten: '/mac/alpha' }, sends), [0, true]);
