@@ -455,6 +455,113 @@ final class DraftStoreTests: XCTestCase {
         XCTAssertEqual(keychain.added.count, 2, "one key a build, not one a launch")
     }
 
+    private func set(_ text: String, for thread: String, in store: DraftStore, at time: Date? = nil) {
+        store.set(SavedDraft(text: text, updatedAt: time ?? baseDate), for: .thread(thread))
+    }
+
+    private func files(beside file: URL) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: file.deletingLastPathComponent().path).sorted()
+    }
+
+    func testGoingBackToABuildBringsBackWhatYouTypedInItAndLosesNothingFromTheOther() throws {
+        let file = try tempFile()
+        let keychain = FakeDraftKeychain(build: "build-a")
+        keychain.readsOtherBuilds = false
+        func store(_ build: String) -> DraftStore {
+            keychain.build = build
+            return DraftStore(fileURL: file, keys: KeychainDraftKeys(keychain: keychain), now: { self.baseDate }, debounce: 0)
+        }
+        set("First in A", for: "t1", in: store("build-a"))
+        set("First in B", for: "t2", in: store("build-b"))
+
+        let backInA = store("build-a")
+        XCTAssertEqual(backInA.draft(for: .thread("t1"))?.text, "First in A")
+        XCTAssertNil(backInA.draft(for: .thread("t2")))
+        set("Second in A", for: "t3", in: backInA)
+        XCTAssertEqual(try files(beside: file).count, 2, "what was read back in isn't kept twice")
+
+        let backInB = store("build-b")
+        XCTAssertEqual(backInB.draft(for: .thread("t2"))?.text, "First in B")
+        XCTAssertEqual(try files(beside: file).count, 2)
+
+        let again = store("build-a")
+        XCTAssertEqual(again.draft(for: .thread("t1"))?.text, "First in A")
+        XCTAssertEqual(again.draft(for: .thread("t3"))?.text, "Second in A")
+        for name in try files(beside: file) {
+            let saved = file.deletingLastPathComponent().appendingPathComponent(name)
+            let mode = try FileManager.default.attributesOfItem(atPath: saved.path)[.posixPermissions] as? Int
+            XCTAssertEqual(mode, 0o600, name)
+            XCTAssertNil(try Data(contentsOf: saved).range(of: Data("First in".utf8)), "\(name) isn't encrypted")
+        }
+        XCTAssertEqual(keychain.added.count, 2, "no key is added for reading back")
+    }
+
+    func testDraftsPutAsideAreNeverWrittenOver() throws {
+        let file = try tempFile()
+        let keychain = FakeDraftKeychain(build: "")
+        keychain.readsOtherBuilds = false
+        var left: [Data] = []
+        for build in ["build-a", "build-b", "build-c"] {
+            keychain.build = build
+            let store = DraftStore(fileURL: file, keys: KeychainDraftKeys(keychain: keychain), now: { self.baseDate }, debounce: 0)
+            set("Typed in \(build)", for: "t1", in: store)
+            left.append(try Data(contentsOf: file))
+        }
+        let folder = file.deletingLastPathComponent()
+        let kept = try files(beside: file).map { try Data(contentsOf: folder.appendingPathComponent($0)) }
+        XCTAssertEqual(Set(kept), Set(left))
+    }
+
+    func testDraftsNoBuildComesBackForGoAfterThirtyDays() throws {
+        let day: TimeInterval = 24 * 60 * 60
+        for isRunning in [false, true] {
+            let file = try tempFile()
+            let keychain = FakeDraftKeychain(build: "build-a")
+            keychain.readsOtherBuilds = false
+            var clock = Date()
+            func store() -> DraftStore {
+                DraftStore(fileURL: file, keys: KeychainDraftKeys(keychain: keychain), now: { clock }, debounce: 0)
+            }
+            set("Typed in A", for: "t1", in: store(), at: clock)
+            keychain.build = "build-b"
+            let running = store()
+            set("Typed in B", for: "t2", in: running, at: clock)
+            let old = DraftStore.setAside(file).path
+
+            clock += 29 * day
+            if isRunning { running.flush() } else { _ = store() }
+            XCTAssertTrue(FileManager.default.fileExists(atPath: old), "still running: \(isRunning)")
+            clock += 2 * day
+            if isRunning { running.flush() } else { _ = store() }
+            XCTAssertFalse(FileManager.default.fileExists(atPath: old), "still running: \(isRunning)")
+        }
+    }
+
+    func testDraftsPutAsideComeBackOnceALockedKeychainOpens() throws {
+        let file = try tempFile()
+        let keychain = FakeDraftKeychain(build: "build-a")
+        keychain.readsOtherBuilds = false
+        func store() -> DraftStore {
+            DraftStore(fileURL: file, keys: KeychainDraftKeys(keychain: keychain), now: { self.baseDate }, debounce: 0)
+        }
+        set("Typed in A", for: "t1", in: store())
+        keychain.build = "build-b"
+        let other = store()
+        set("Typed in B", for: "t2", in: other)
+        other.set(nil, for: .thread("t2"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+
+        keychain.build = "locked"
+        keychain.allowAdd = false
+        let locked = store()
+        XCTAssertNil(locked.draft(for: .thread("t1")))
+        keychain.build = "build-a"
+        set("Typed once it opened", for: "t3", in: locked)
+        XCTAssertEqual(locked.draft(for: .thread("t1"))?.text, "Typed in A")
+        XCTAssertEqual(store().draft(for: .thread("t1"))?.text, "Typed in A")
+        XCTAssertEqual(try files(beside: file), ["drafts.enc"])
+    }
+
     func testSwitchingAwayWhileKeychainLockedPreservesPreExistingEncryptedDraftOnUnlock() throws {
         let file = try tempFile()
         let keys = MemoryDraftKeys()
