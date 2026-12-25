@@ -14,6 +14,7 @@ actor T3ThreadReader {
         var letsGoAfter: Duration = .seconds(60)
         var readsWholeAgainAfter: Duration = .seconds(300)
         var endsWithin: Duration = .seconds(5)
+        var triesAgainAfter: Duration = .seconds(300)
         var givesUpAfter: Duration = .seconds(30)
     }
 
@@ -33,7 +34,7 @@ actor T3ThreadReader {
     private let limits: Limits
     private var held: [String: Held] = [:]
     private var wholeReads: [String: [CheckedContinuation<Void, Never>]] = [:]
-    private var neverEndsOn: Int?
+    private var neverEnded: (connection: Int, at: ContinuousClock.Instant)?
     private var sweep: Task<Void, Never>?
     private(set) var counts = ThreadReadCounts()
 
@@ -62,7 +63,7 @@ actor T3ThreadReader {
         case .startAgain:
             held[threadID] = nil
         case .neverEnded(let connection):
-            neverEndsOn = connection
+            neverEnded = (connection, ContinuousClock.now)
             held[threadID] = nil
         case .nothing:
             return nil
@@ -100,7 +101,8 @@ actor T3ThreadReader {
 
     private func usable(_ threadID: String, on connection: Int) -> T3ThreadCopy? {
         held = held.filter { $0.value.copy.connection == connection }
-        guard neverEndsOn != connection, let copy = held[threadID]?.copy else { return nil }
+        if let neverEnded, neverEnded.connection == connection, ContinuousClock.now - neverEnded.at < limits.triesAgainAfter { return nil }
+        guard let copy = held[threadID]?.copy else { return nil }
         guard ContinuousClock.now - copy.readWholeAt < limits.readsWholeAgainAfter else {
             held[threadID] = nil
             return nil

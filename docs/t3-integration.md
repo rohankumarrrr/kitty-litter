@@ -327,7 +327,7 @@ The copy takes `run.created`, `run.updated`, `turn-item.updated` and `plan.updat
 **Anything else throws the copy away and reads the whole thread**, there and then: an event it doesn't know or can't read, one it already had or that's out of order, one about another thread, a run rolled back, or a row with no place or in another's. So do these:
 
 - **The connection dropped**, T3 restarted, or it's another T3. A copy belongs to the connection it was read on, which is checked again as the question goes out.
-- **T3 doesn't say it's done** within 5 seconds of the last thing it sent, as a T3 older than the marker wouldn't. It isn't asked that way again until the next connection.
+- **T3 doesn't say it's done** within 5 seconds of the last thing it sent, as a T3 older than the marker wouldn't. It isn't asked that way again for five minutes, or until the next connection, so one slow answer doesn't cost more than that.
 - **Five minutes have passed** since it was last read whole, so nothing wrong could last longer than that.
 
 A read that's cut off gives nothing, never what it had so far. What stops or changes a thread, such as switching its model once it's idle, always reads it whole.
