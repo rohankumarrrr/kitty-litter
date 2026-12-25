@@ -125,15 +125,18 @@ public final class RuleCleaner: TextCleaning {
         return words
     }
 
-    private static let scratchMarkers: [[String]] = [
-        ["scratch", "that"], ["strike", "that"], ["delete", "that"], ["forget", "that"],
-    ]
+    private static let scratchMarkers: [[String]] = [["scratch", "that"], ["strike", "that"]]
+
+    private static func isScratchThat(_ words: [SpokenWord], at i: Int) -> Bool {
+        guard scratchMarkers.contains([words[i].key, words[i + 1].key]), i == 0 || words[i - 1].hasPause else { return false }
+        return i + 2 == words.count || words[i + 1].hasPause
+    }
 
     static func applyScratchThat(_ input: [SpokenWord]) -> [SpokenWord] {
         var words = input
         var i = 0
         while i + 1 < words.count {
-            guard scratchMarkers.contains([words[i].key, words[i + 1].key]) else {
+            guard isScratchThat(words, at: i) else {
                 i += 1
                 continue
             }
