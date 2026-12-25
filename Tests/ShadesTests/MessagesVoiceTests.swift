@@ -227,6 +227,86 @@ final class MessagesVoiceTests: XCTestCase {
         }
     }
 
+    private func box(of page: ChannelSelection, in view: ChannelsView) -> any SpeechComposerTarget {
+        if page.thread != nil { return view.threadPane }
+        if page == .channel(.shades) { return view.shadesPage }
+        return view.kittenPage
+    }
+
+    func testWhatYouSaidStaysInTheBoxWhenYouGoToAPageThatHidesIt() {
+        let pages: [ChannelSelection] = [
+            .channel(.shades), .channel(.of(steve)), .thread("t", in: .channel(.of(steve))), .activity, .threads,
+        ]
+        for page in pages.prefix(3) {
+            for away in pages where away != page {
+                for isWorkingOutTheWords in [false, true] {
+                    let what = "\(page) to \(away), working out the words: \(isWorkingOutTheWords)"
+                    let view = ChannelsView(frame: NSRect(x: 0, y: 0, width: 820, height: 560))
+                    view.show(book())
+                    view.select(page)
+                    let target = box(of: page, in: view)
+                    var isListening = true
+                    view.onStopListening = {
+                        isListening = false
+                        target.stopSpeaking()
+                        target.composer.mic.showListening(false)
+                    }
+                    target.composer.textView.string = "Please"
+                    target.startSpeaking()
+                    target.composer.mic.showListening(true)
+                    target.streamDictation("check the build")
+                    target.composer.textView.insertText(" today", replacementRange: NSRange(location: 22, length: 0))
+                    if isWorkingOutTheWords { target.composer.mic.showListening(false) }
+
+                    view.select(away)
+                    if isListening { target.finishDictation("check the build") }
+                    view.select(page)
+                    XCTAssertEqual(target.composer.textView.string, "Please check the build today", what)
+                }
+            }
+        }
+    }
+
+    func testClosingTheWindowMidwayKeepsWhatYouSaidInItsBox() {
+        let messages = ChannelsWindow()
+        let view = messages.view
+        view.show(book())
+        view.select(.thread("t", in: .channel(.of(steve))))
+        let pane = view.threadPane
+        messages.onClose = {
+            pane.stopSpeaking()
+            pane.composer.mic.showListening(false)
+        }
+        pane.composer.textView.string = "Please"
+        startListening(in: pane)
+        pane.streamDictation("check the build")
+        messages.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+        XCTAssertEqual(pane.composer.textView.string, "Please check the build")
+    }
+
+    func testWhatWasHeardStaysInTheBoxUnsentWhenTheTakeFails() async {
+        let stage = FakeStage(log: Log())
+        stage.isMessagesBoxTyping = true
+        let voice = FakeVoice()
+        voice.endError = URLError(.cannotConnectToHost)
+        let controller = controller(stage: stage, voice: voice)
+        controller.talkDown()
+        await controller.talkUp()
+        XCTAssertEqual(stage.keptInMessages, [""], "what was heard before it failed stays")
+
+        let view = ChannelsView(frame: NSRect(x: 0, y: 0, width: 820, height: 560))
+        view.onAction = { if case .send = $0 { XCTFail("a take that failed was sent") } }
+        view.show(book())
+        view.select(.thread("t", in: .channel(.of(steve))))
+        let pane = view.threadPane
+        startListening(in: pane)
+        pane.streamDictation("check the build")
+        pane.composer.mic.showListening(false)
+        XCTAssertTrue(pane.composer.actionButton.accessibilityPerformPress())
+        pane.keepDictation("")
+        XCTAssertEqual(pane.composer.textView.string, "check the build")
+    }
+
     func testATakeYouLeaveMidwayIsThereOnceInTheBoxItStartedIn() throws {
         for isBackBeforeItEnds in [false, true] {
             let view = ChannelsView(frame: NSRect(x: 0, y: 0, width: 820, height: 560))

@@ -215,6 +215,8 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
 
     var sendsTheOtherWay: Bool { afterDictation == .sendTheOtherWay }
 
+    func onlyKeepWords() { afterDictation = .keepWords }
+
     var typedText: String { dictation?.typed ?? textView.string }
 
     func streamDictation(_ text: String) {
@@ -785,7 +787,9 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
 
     override func viewDidHide() {
         super.viewDidHide()
-        if mic.isLit { onStopListening?() }
+        guard mic.isLit || dictation != nil else { return }
+        clearDictationState()
+        onStopListening?()
     }
 
     func textDidChange(_ notification: Notification) {

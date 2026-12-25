@@ -104,8 +104,10 @@ extension AppController {
             if forMessages {
                 let held = talkToMessages
                 talkToMessages = nil
-                if !text.isEmpty, let held, held == messagesClosings, stage.isMessagesBoxTyping {
-                    if sendInMessages {
+                if !text.isEmpty, let held, held == messagesClosings {
+                    if !stage.isMessagesBoxTyping {
+                        stage.keepInMessages(text)
+                    } else if sendInMessages {
                         stage.sendInMessages(text)
                     } else {
                         stage.finishDictationInMessages(text)
@@ -126,7 +128,7 @@ extension AppController {
             guard take == takes else { return }
             voiceMode = nil
             talkLook = nil
-            if talkToMessages != nil { stage.releaseMessagesBox() }
+            if talkToMessages != nil { stage.keepInMessages("") }
             talkToMessages = nil
             refreshStatus()
             say(CatWords.problem(error, while: .listening))

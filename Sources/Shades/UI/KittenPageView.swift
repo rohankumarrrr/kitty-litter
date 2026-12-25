@@ -12,6 +12,13 @@ protocol SpeechComposerTarget: AnyObject {
     func stopSpeaking()
 }
 
+extension SpeechComposerTarget {
+    func keepDictation(_ text: String) {
+        composer.onlyKeepWords()
+        finishDictation(text)
+    }
+}
+
 final class KittenPageView: QuietView, SpeechComposerTarget {
     private static let tileSide = Opal.Space.block + Opal.Space.small
     private static let topBarHeight = Opal.Space.section

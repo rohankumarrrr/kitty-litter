@@ -6633,7 +6633,7 @@ extension FlowTests {
         XCTAssertEqual(backend.sent.count, sends, "it goes where the box says, not to the cat")
     }
 
-    func testTalkingAfterYouStopTypingInMessagesSendsNothing() async {
+    func testTalkingAfterYouStopTypingInMessagesSendsNothingAndKeepsWhatYouSaidInItsBox() async {
         controller.start()
         await drainMainQueue()
         controller.channelsPressed()
@@ -6646,6 +6646,7 @@ extension FlowTests {
         await drainMainQueue()
         await settle()
         XCTAssertEqual(stage.sentInMessages, [])
+        XCTAssertEqual(stage.keptInMessages, ["Never mind."])
         XCTAssertFalse(log.all.contains("snapshot"))
     }
 
@@ -6783,7 +6784,7 @@ extension FlowTests {
         await controller.talkUp()
         await settle()
 
-        XCTAssertEqual(stage.sentInMessages, [], "the box you were talking to closed, so another one mustn't get your words")
+        XCTAssertEqual(stage.sentInMessages + stage.keptInMessages, [], "the box you were talking to closed, so another one mustn't get your words")
         XCTAssertFalse(stage.messagesBoxHeld)
         XCTAssertTrue(backend.sent.isEmpty)
         XCTAssertFalse(log.all.contains("snapshot"))

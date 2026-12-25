@@ -138,12 +138,17 @@ final class FakeStage: CatStage {
     var isMessagesBoxTyping = false
     var streamedInMessages: [String] = []
     var finishedDictationInMessages: [String] = []
+    var keptInMessages: [String] = []
     var sentInMessages: [String] = []
     var messagesBoxHeld = false
     func holdMessagesBox() { messagesBoxHeld = true }
     func streamInMessages(_ text: String) { streamedInMessages.append(text) }
     func finishDictationInMessages(_ text: String) {
         finishedDictationInMessages.append(text)
+        messagesBoxHeld = false
+    }
+    func keepInMessages(_ text: String) {
+        keptInMessages.append(text)
         messagesBoxHeld = false
     }
     func sendInMessages(_ text: String) {
