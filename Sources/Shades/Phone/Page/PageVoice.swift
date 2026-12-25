@@ -197,7 +197,8 @@ enum PageVoice {
             return;
           }
           voiceStream = media;
-          voiceChunks = [];
+          const chunks = [];
+          voiceChunks = chunks;
           voiceMime = pickVoiceMime();
           let recorder;
           try {
@@ -210,7 +211,7 @@ enum PageVoice {
           }
           voiceRecorder = recorder;
           recorder.ondataavailable = (event) => {
-            if (event.data && event.data.size > 0) voiceChunks.push(event.data);
+            if (event.data && event.data.size > 0) chunks.push(event.data);
           };
           recorder.onerror = () => {
             if (token !== voiceToken) return;
@@ -293,9 +294,9 @@ enum PageVoice {
               try { recorder.stop(); } catch (_) { done(); }
             });
           }
+          if (token !== voiceToken) return;
           stopVoiceHardware();
           voiceRecorder = null;
-          if (token !== voiceToken) return;
           const type = voiceMime || (recorder && recorder.mimeType) || 'audio/mp4';
           const blob = new Blob(voiceChunks, { type });
           voiceChunks = [];

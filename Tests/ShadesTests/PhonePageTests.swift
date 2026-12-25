@@ -1474,4 +1474,58 @@ final class PhonePageTests: XCTestCase {
         XCTAssertEqual(channelPhone.read("document.getElementById('words').placeholder") as? String, "Paused · Mac asleep")
         XCTAssertEqual(channelPhone.errors, [])
     }
+
+    private func openWithAMic(_ key: String, _ mac: Mac) -> PhoneScript {
+        let phone = open(key, mac)
+        let served = phone.mac
+        phone.mac = { $0.path == "/voice" ? .json(["text": "Heard \($0.body)."]) : served($0) }
+        phone.run("""
+            window.mics = [];
+            window.recordersFinish = true;
+            navigator.mediaDevices = { getUserMedia: async () => {
+              const mic = { on: true };
+              mics.push(mic);
+              return { take: 'take ' + mics.length, getTracks: () => [{ stop() { mic.on = false; } }] };
+            } };
+            window.Blob = class {
+              constructor(parts, options) {
+                this.type = options.type;
+                this.size = parts.length;
+                this.said = parts.map((part) => part.said).join(' and ');
+              }
+              async arrayBuffer() { return this.said; }
+            };
+            window.MediaRecorder = class {
+              constructor(stream) { this.take = stream.take; this.state = 'inactive'; }
+              start() { this.state = 'recording'; }
+              stop() {
+                this.state = 'inactive';
+                if (!recordersFinish) return;
+                if (this.ondataavailable) this.ondataavailable({ data: { size: 1, said: this.take } });
+                if (this.onstop) this.onstop();
+              }
+            };
+            """)
+        return phone
+    }
+
+    private func mics(_ phone: PhoneScript) -> [Bool] {
+        phone.read("mics.map((mic) => mic.on)") as? [Bool] ?? []
+    }
+
+    func testARecordingYouCancelAsItFinishesNeverStopsTheNextOne() {
+        let phone = openWithAMic(steveKey, Mac(book()))
+        phone.run("window.recordersFinish = false")
+        for button in ["#mic", "#voicedone", "#voicecancel", "#mic"] { phone.tap(button) }
+        XCTAssertEqual(mics(phone), [false, true])
+        phone.advance(3)
+        XCTAssertEqual(mics(phone), [false, true], "the one you cancelled lets go of its own microphone and no other")
+        XCTAssertFalse(phone.isHidden("voicerow"))
+        phone.run("window.recordersFinish = true")
+        phone.tap("#voicedone")
+        XCTAssertEqual(words(phone), "Heard take 2.")
+        XCTAssertEqual(mics(phone), [false, false])
+        XCTAssertEqual(phone.errors, [])
+    }
+
 }
