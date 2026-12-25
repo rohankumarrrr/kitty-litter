@@ -1426,6 +1426,55 @@ final class ChannelsWindowTests: XCTestCase {
         XCTAssertEqual(sent, [.answer(question, [["jan"], ["Pounds, please"]])])
     }
 
+    func testGoingBackInAQuestionShowsWhatYouTypedOnEveryPart() throws {
+        let question = twoPartQuestion()
+        let view = view()
+        var sent: [MessagesAction] = []
+        view.onAction = { sent.append($0) }
+        view.show(ChannelBook.build(kittens: [steve, pepper], threads: [], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false, waiting: Waiting(questions: [question], owners: ["q": steve.id])))
+        let dialog = try openAnswerDialog(in: view)
+        func type(_ words: String) {
+            dialog.textView.string = words
+            dialog.textDidChange(Notification(name: NSText.didChangeNotification))
+        }
+
+        type("Sometime in spring")
+        XCTAssertTrue(dialog.sendButton.accessibilityPerformPress())
+        XCTAssertEqual(dialog.textView.string, "", "the next part starts empty")
+        type("Pounds, ple")
+        XCTAssertTrue(dialog.backButton.accessibilityPerformPress())
+        XCTAssertEqual(dialog.textView.string, "Sometime in spring")
+        XCTAssertTrue(dialog.sendButton.isArmed)
+
+        type("")
+        XCTAssertFalse(dialog.sendButton.isArmed, "words you took out aren't still the answer")
+        type("Sometime in autumn")
+        XCTAssertTrue(dialog.sendButton.accessibilityPerformPress())
+        XCTAssertEqual(dialog.textView.string, "Pounds, ple", "even words you hadn't finished")
+        type("Pounds, please")
+        XCTAssertTrue(dialog.sendButton.accessibilityPerformPress())
+        XCTAssertEqual(sent, [.answer(question, [["Sometime in autumn"], ["Pounds, please"]])])
+    }
+
+    func testPickingAChoiceWhenYouGoBackReplacesTheWordsYouHadThere() throws {
+        let question = twoPartQuestion()
+        let view = view()
+        var sent: [MessagesAction] = []
+        view.onAction = { sent.append($0) }
+        view.show(ChannelBook.build(kittens: [steve, pepper], threads: [], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false, waiting: Waiting(questions: [question], owners: ["q": steve.id])))
+        let dialog = try openAnswerDialog(in: view)
+        dialog.textView.string = "Sometime in spring"
+        dialog.textDidChange(Notification(name: NSText.didChangeNotification))
+        XCTAssertTrue(dialog.sendButton.accessibilityPerformPress())
+        XCTAssertTrue(dialog.backButton.accessibilityPerformPress())
+        XCTAssertTrue(try XCTUnwrap(dialog.choiceRows.first { $0.title == "January" }).accessibilityPerformPress())
+        XCTAssertEqual(dialog.textView.string, "")
+        XCTAssertTrue(dialog.sendButton.accessibilityPerformPress())
+        XCTAssertTrue(try XCTUnwrap(dialog.choiceRows.first { $0.title == "EUR" }).accessibilityPerformPress())
+        XCTAssertTrue(dialog.sendButton.accessibilityPerformPress())
+        XCTAssertEqual(sent, [.answer(question, [["jan"], ["eur"]])])
+    }
+
     func testPickingSeveralChoicesSendsOnlyThoseOnceYouSaySo() throws {
         let question = AgentQuestion(id: "q", threadID: "t", threadTitle: "Work", text: "Which month?", form: AnswerForm(parts: [
             AnswerForm.Part(key: "month", text: "Which month?", options: ["December", "January"], values: ["dec", "jan"], takesOwnWords: true),
