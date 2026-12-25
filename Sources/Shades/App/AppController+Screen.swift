@@ -4,6 +4,7 @@ import ShadesCore
 extension AppController {
     func mayCaptureChannelsWindow() -> Bool {
         if stage.isChannelsOnSettingsOrCustomSection { return true }
+        if let privateFolders = settings.privateFolders, privateFolders.folders == nil { return false }
         guard let selection = stage.channelsSelection ?? channels.lookingAt else { return true }
         let kittens = loadKittens()
         let refusing = kittens.filter(\.refusesAppWindow)
@@ -23,7 +24,7 @@ extension AppController {
             if isWithShades(thread) || isCatsWork(thread) || thread.projectTitle == "Shades router" {
                 return false
             }
-            if refusing.contains(where: { KittenBoard.belongs(thread, to: $0) }) { return false }
+            if refusing.contains(where: { KittenBoard.belongs(thread, to: $0) }) || isHeldBack(thread) { return false }
             var checked = thread
             if checked.folders.isEmpty, let path = thread.projectPath { checked.folders = [path] }
             let hasKittenOwner = KittenBoard.owner(of: thread, among: kittens) != nil

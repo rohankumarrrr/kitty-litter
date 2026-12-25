@@ -175,6 +175,7 @@ private final class LoadingTestBackend: AgentBackend, ServerBackend, @unchecked 
     func signedInUntil(tryingAgain: Bool) async throws -> Date? { nil }
     func projectID(forRepository repository: String) async throws -> String? { nil }
     func folder(forRepository repository: String) async throws -> String? { nil }
+    func projectFolders() async -> [ProjectFolder] { [] }
     func start(_ prompt: ServerPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> { AsyncThrowingStream { $0.finish() } }
     func connect() async throws {}
     func start(_ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> { AsyncThrowingStream { $0.finish() } }

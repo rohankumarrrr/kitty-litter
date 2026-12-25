@@ -292,6 +292,7 @@ extension AppController {
             you: MessagesInk.pictureDataURI,
             userStoppedRuns: inbox.userStoppedRuns,
             repositoryByPath: phoneHubRepositories,
+            serverFolders: (backend as? BothMachines)?.serverFolders ?? [],
             now: now()
         )
         return PhoneHubSnapshot.build(book: book, kittens: kittens, priorities: priorities, config: config)

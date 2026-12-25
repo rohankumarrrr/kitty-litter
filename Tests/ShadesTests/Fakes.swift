@@ -550,6 +550,7 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
     var silentUntil: Task<Void, Never>?
 
     var repositoriesAsked: [String] = []
+    var foldersThere: [ProjectFolder] = []
     var neverSaysRepositories = false
 
     @MainActor func repository(atPath path: String) async -> String? {
@@ -821,6 +822,8 @@ final class FakeServerBackend: ServerBackend, @unchecked Sendable {
         return projects[repository]
     }
 
+    func projectFolders() async -> [ProjectFolder] { [] }
+
     func folder(forRepository repository: String) async throws -> String? {
         if isDown { throw URLError(.cannotConnectToHost) }
         return folders[repository]
@@ -857,6 +860,8 @@ extension FakeBackend: ServerBackend {
     @MainActor func folder(forRepository repository: String) async throws -> String? {
         repositories.first { $0.value == repository }?.key
     }
+
+    @MainActor func projectFolders() async -> [ProjectFolder] { foldersThere }
 
     func start(_ prompt: ServerPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> {
         start(AgentPrompt(text: prompt.text, model: prompt.model, runtimeMode: prompt.runtimeMode, projectID: prompt.projectID))

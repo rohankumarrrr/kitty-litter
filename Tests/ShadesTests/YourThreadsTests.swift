@@ -178,6 +178,36 @@ final class YourThreadsTests: XCTestCase {
         XCTAssertEqual(waiting.map(\.threadID), ["near"], "a folder that only starts the same isn't private")
     }
 
+    func testAKittensThreadGivesItsWordsOnlyFromAFolderThatCanBeTold() async throws {
+        let long = "SHIPPED ZEBRA. " + String(repeating: "More about it, so it isn't short. ", count: 30)
+        await turn("here", run: 1, openedBy: .you, says: long, in: [scratch]) { $0.title = "Steve: Here" }
+        XCTAssertNotEqual(leaks("ZEBRA"), [], "in a folder that's there")
+        for (id, folders) in [("gone", ["/no/such/folder"]), ("nowhere", [])] {
+            let before = toAModel.count
+            await turn(id, run: 1, openedBy: .you, says: long, in: folders) { $0.title = "Steve: Elsewhere" }
+            XCTAssertEqual(toAModel.count, before, id)
+        }
+    }
+
+    func testAListThatCantBeReadHoldsEveryThreadsWordsBack() async throws {
+        let long = "The buyer is ZEBRA. " + String(repeating: "More about it, so it isn't short. ", count: 30)
+        settings.privateFolders = .unreadable
+        controller = makeController()
+        await turn("mine", run: 1, openedBy: .you, says: long)
+        await turn("steves", run: 1, openedBy: .you, says: long, in: [scratch]) { $0.title = "Steve: Work" }
+        backend.projects["/shades/router"] = "project-router"
+        await controller.beginAsk()
+        stage.type("how is it going?")
+        await controller.replyTask?.value
+        await settleAll()
+        XCTAssertTrue(toAModel.contains { $0.prompt.projectID == "project-router" })
+        XCTAssertEqual(leaks("ZEBRA"), [])
+        XCTAssertNil(controller.inbox.yourThreadsSince, "and none of yours is read for what waits on you")
+        stage.isChannelsOnSettingsOrCustomSection = false
+        controller.channelsPressed(selecting: .channel(.of(steve)))
+        XCTAssertFalse(controller.mayCaptureChannelsWindow())
+    }
+
     func testWithNoListNoThreadOfYourOwnIsSentToAModel() async {
         settings.privateFolders = nil
         controller = makeController()
@@ -416,8 +446,9 @@ final class YourThreadsTests: XCTestCase {
         backend.projects["/shades/router"] = "project-router"
         await controller.beginAsk()
         stage.type("what's the weather?")
-        await controller.flow?.value
+        await controller.replyTask?.value
         await settleAll()
+        XCTAssertTrue(toAModel.contains { $0.prompt.projectID == "project-router" })
         XCTAssertEqual(leaks("ZEBRA"), [])
     }
 

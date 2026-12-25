@@ -190,10 +190,10 @@ enum DevFlags {
             try settings.save(to: file)
             return "From my next start, I don't read threads no kitten owns."
         }
-        guard !words.isEmpty, let kept = PrivateFolders(words == ["none"] ? [] : words), kept.folders.allSatisfy(isFolder) else { throw ServerFlagProblem.privateFoldersUsage }
+        guard !words.isEmpty, let kept = PrivateFolders(words == ["none"] ? [] : words), let folders = kept.folders, folders.allSatisfy(isFolder) else { throw ServerFlagProblem.privateFoldersUsage }
         settings.privateFolders = kept
         try settings.save(to: file)
-        return "Saved \(kept.folders.count) private folder\(kept.folders.count == 1 ? "" : "s"). From my next start, I read your own threads for what waits on you, and never one in there."
+        return "Saved \(folders.count) private folder\(folders.count == 1 ? "" : "s"). From my next start, I read your own threads for what waits on you, and never one in there."
     }
 
     private static func isFolder(_ path: String) -> Bool {
