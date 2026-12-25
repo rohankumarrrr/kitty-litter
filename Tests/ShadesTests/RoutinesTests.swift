@@ -246,6 +246,42 @@ final class RoutinesTests: XCTestCase {
         XCTAssertEqual(view.routinesPage.routineRows.count, 6)
     }
 
+    func testANewAgeOnAKittensPageLeavesTheKeyboardWhereItIs() throws {
+        QuietFocus.fullKeyboardAccess = { true }
+        defer { QuietFocus.fullKeyboardAccess = { NSApplication.shared.isFullKeyboardAccessEnabled } }
+        let picks = AgentThread(id: "t-picks", title: "Morning picks", projectTitle: "Steve", status: .completed, model: "m", updatedAt: now, projectPath: steve.folder)
+        let task = ScheduledTask(id: "r-picks", title: "Morning picks", projectID: "p-s", projectPath: steve.folder, enabled: true, schedule: .interval(everyMs: 3_600_000), threadID: picks.id, nextRunAt: now.addingTimeInterval(1800), machine: .server)
+        let (window, view) = host(makeBook(threads: [picks], schedules: [task]))
+        let page = view.kittenPage
+        var clock = now
+        page.now = { clock }
+        view.select(.channel(.of(steve)))
+        view.layoutSubtreeIfNeeded()
+
+        let routine = try XCTUnwrap(page.routineRows.first)
+        let recent = try XCTUnwrap(page.recentRows.first)
+        let steps: [(control: NSView, next: String, age: String)] = [
+            (routine.toggleSwitch, "next in 25m", "5m"),
+            (routine.linkControl, "next in 20m", "10m"),
+            (recent, "next in 15m", "15m"),
+        ]
+        for step in steps {
+            XCTAssertTrue(window.makeFirstResponder(step.control))
+            clock += 300
+            page.refreshTimes()
+            let line = page.routineRows.first?.entry.statusLine ?? ""
+            XCTAssertTrue(line.contains(step.next), line)
+            XCTAssertEqual(page.routineRows.first?.linkControl.accessibilityLabel(), "Morning picks, \(line)")
+            XCTAssertEqual(page.recentRows.first?.content.age, step.age)
+            XCTAssertTrue(window.firstResponder === step.control, "the keyboard stays on \(type(of: step.control))")
+        }
+
+        routine.toggleSwitch.isOn = false
+        clock += 300
+        page.refreshTimes()
+        XCTAssertEqual(page.routineRows.first?.toggleSwitch.isOn, true, "a pause T3 never took doesn't stay on the switch")
+    }
+
     func testAppControllerEndToEndRoutineToggleAndRunNowHitFakeBackendAndUpdateBook() async throws {
         let mac = FakeBackend()
         let server = FakeBackend()

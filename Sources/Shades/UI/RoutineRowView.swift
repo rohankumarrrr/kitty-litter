@@ -7,7 +7,7 @@ final class RoutineRowView: QuietView {
     private static let verticalPadding = Opal.Space.small
     private static let tileSide = Opal.Space.block
 
-    let entry: RoutineEntry
+    private(set) var entry: RoutineEntry
     let showsDivider: Bool
     let linkControl: RoutineRowLink
     let runNowButton: QuietButton
@@ -57,6 +57,14 @@ final class RoutineRowView: QuietView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    func show(statusLine: String) {
+        guard statusLine != entry.statusLine else { return }
+        entry.statusLine = statusLine
+        linkControl.show(statusLine: statusLine)
+        toggleSwitch.isOn = entry.task.enabled
+        needsDisplay = true
+    }
 
     func naturalHeight(columnWidth: CGFloat) -> CGFloat {
         let textHeight = TypeRole.name.line + Opal.Space.hair + TypeRole.caption.line
@@ -153,7 +161,7 @@ final class RoutineRowView: QuietView {
 }
 
 final class RoutineRowLink: SettingsControl {
-    let entry: RoutineEntry
+    private(set) var entry: RoutineEntry
     private(set) var isPressed = false {
         didSet {
             guard isPressed != oldValue else { return }
@@ -175,6 +183,11 @@ final class RoutineRowLink: SettingsControl {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    func show(statusLine: String) {
+        entry.statusLine = statusLine
+        setAccessibilityLabel("\(entry.title), \(entry.statusLine)")
+    }
 
     override var acceptsFirstResponder: Bool { entry.task.threadID != nil && QuietFocus.allows(self) }
     override var canBecomeKeyView: Bool { entry.task.threadID != nil && QuietFocus.allows(self) && !isHiddenOrHasHiddenAncestor }

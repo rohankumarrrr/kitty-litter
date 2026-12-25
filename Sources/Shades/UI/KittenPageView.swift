@@ -132,7 +132,7 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
     private var sectionFrames: [NSRect] = []
     private var lastComposerHeight: CGFloat = -1
     private var rowCache: [String: PageFlatRow] = [:]
-    private var routineRowCache: [String: (entry: RoutineEntry, showsDivider: Bool, row: RoutineRowView)] = [:]
+    private var routineRowCache: [String: RoutineRowView] = [:]
     private var lastLayoutWidth: CGFloat = -1
     private var lastColumnWidth: CGFloat = -1
     private var lastContentHeight: CGFloat = 0
@@ -152,6 +152,14 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
         var recent: [PageFlatRow.Content]
         var isCut: Bool
         var backlog: Backlog
+
+        var withoutAges: Snapshot {
+            var copy = self
+            for index in copy.inProgress.indices { copy.inProgress[index].age = nil }
+            for index in copy.routines.indices { copy.routines[index].statusLine = "" }
+            for index in copy.recent.indices { copy.recent[index].age = nil }
+            return copy
+        }
     }
 
     override init(frame: NSRect) {
@@ -222,6 +230,11 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
         guard let book, !isHiddenOrHasHiddenAncestor else { return }
         snapshotAt = .distantPast
         show(channelID, in: book, isNewSelection: false)
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        if let book { show(channelID, in: book, isNewSelection: false) }
     }
 
     func restyle() {
@@ -327,10 +340,12 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
 
         let next = makeSnapshot(for: id, in: book, currentNow: currentNow)
         snapshotAt = currentNow
-        let rebuilt = next != snapshot
+        let rebuilt = next.withoutAges != snapshot?.withoutAges
+        snapshot = next
         if rebuilt {
-            snapshot = next
             rebuild(from: next, in: book)
+        } else {
+            showAges(in: next)
         }
         if isNewSelection || switching {
             shell.scroll.contentView.scroll(to: .zero)
@@ -554,6 +569,12 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
         )
     }
 
+    private func showAges(in snap: Snapshot) {
+        for (row, content) in zip(inProgressRows, snap.inProgress) { row.update(content: content) }
+        for (row, entry) in zip(routineRows, snap.routines) { row.show(statusLine: entry.statusLine) }
+        for (row, content) in zip(recentRows, snap.recent) { row.update(content: content) }
+    }
+
     private func rebuild(from snap: Snapshot, in book: ChannelBook) {
         let status: KittenStatus? = switch snap.channelID {
         case .shades: nil
@@ -593,7 +614,7 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
         backlogRows = []
         loadOlderButton = nil
         var nextRowCache: [String: PageFlatRow] = [:]
-        var nextRoutineCache: [String: (entry: RoutineEntry, showsDivider: Bool, row: RoutineRowView)] = [:]
+        var nextRoutineCache: [String: RoutineRowView] = [:]
 
         if !snap.inProgress.isEmpty {
             let header = PageSectionHeader(title: "In progress", count: snap.inProgress.count)
@@ -612,8 +633,7 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
                 let showsDivider = index + 1 < snap.routines.count
                 let row: RoutineRowView
                 if let cached = routineRowCache[entry.id], cached.entry == entry, cached.showsDivider == showsDivider {
-                    row = cached.row
-                    nextRoutineCache[entry.id] = cached
+                    row = cached
                 } else {
                     row = RoutineRowView(entry: entry, showsDivider: showsDivider)
                     row.onOpenThread = { [weak self] threadID, home in
@@ -625,8 +645,8 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
                     row.onRunNow = { [weak self] in
                         self?.onAction?(.runRoutineNow(id: entry.task.id, machine: entry.task.machine))
                     }
-                    nextRoutineCache[entry.id] = (entry, showsDivider, row)
                 }
+                nextRoutineCache[entry.id] = row
                 routineRows.append(row)
                 addSectionView(row)
             }
