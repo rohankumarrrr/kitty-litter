@@ -73,6 +73,7 @@ probe-t3 usage                           # every provider's usage windows, banke
 probe-t3 asks                            # whether a command gets asked about in each mode on the fallback, and in Auto on Claude
 probe-t3 limits [<tries>] [<scenes>]     # a made-up kitten with a file its settings deny, tried on the real fallback: what it's given from its folder, then whether it keeps to the rule. Scenes are given, without, new, carried, which you stop in T3, and helper, and open or search keeps to one way of asking
 probe-t3 carry-on                        # a turn on Claude, which you stop in T3, carried on by Gemini twice at once, then back on Claude
+probe-t3 again                          # a test thread read every 3 seconds while it works, how many reads were whole and how many bytes they took, and whether what was kept says what reading it whole does
 probe-t3 report <thread>                 # how fast a thread's last report can be read, and how long it is
 probe-t3 runs [<thread>]                 # a test thread with two messages queued behind its first run, what T3 lists meanwhile, and what each run asked for, or how fast a thread's runs can be read
 probe-t3 router [<words>]                # what the router decides for made-up kittens and sessions, and nothing past that, including a made-up jacket whose size it must hand off and a follow-up asking whether it checked. Words pick the cases whose name has them

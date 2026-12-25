@@ -10,7 +10,7 @@ actor T3Socket {
 
     private struct Subscription {
         let method: String
-        let payload: @Sendable () -> Data
+        let payload: @Sendable (Int) -> Data
         let onChunk: ChunkHandler
         let onEnd: @Sendable (Error?) -> Void
         let onConnectionChange: (@Sendable (Bool) -> Void)?
@@ -39,6 +39,7 @@ actor T3Socket {
     private var retryDelay: Task<Void, Never>?
     private var isShutDown = false
     private var socket: URLSessionWebSocketTask?
+    private(set) var connection = 0
     private var lastFrameAt = Date()
     private var lastFailure: Error?
     private var tries = 0
@@ -96,7 +97,7 @@ actor T3Socket {
     func subscribe(
         _ method: String,
         retriesOnFailure: Bool = false,
-        payload: @escaping @Sendable () -> Data,
+        payload: @escaping @Sendable (_ connection: Int) -> Data,
         onConnectionChange: (@Sendable (Bool) -> Void)? = nil,
         onEnd: @escaping @Sendable (Error?) -> Void,
         onChunk: @escaping ChunkHandler
@@ -234,6 +235,7 @@ actor T3Socket {
 
     private func didOpen(_ socket: URLSessionWebSocketTask) {
         self.socket = socket
+        connection += 1
         lastFailure = nil
         lastTryFailed = false
         lastFrameAt = Date()
@@ -334,7 +336,7 @@ actor T3Socket {
         let requestID = makeRequestID()
         subscriptions[id]?.requestID = requestID
         subscriptionByRequest[requestID] = id
-        send(T3Wire.request(id: requestID, method: subscription.method, payload: subscription.payload()), on: socket)
+        send(T3Wire.request(id: requestID, method: subscription.method, payload: subscription.payload(connection)), on: socket)
     }
 
     private func acknowledge(_ requestID: String, on socket: URLSessionWebSocketTask) {

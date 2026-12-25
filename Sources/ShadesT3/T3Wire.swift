@@ -92,9 +92,10 @@ enum T3Wire {
     struct Lossy<Value: Decodable>: Decodable {
         let value: Value?
         init(from decoder: Decoder) { value = try? Value(from: decoder) }
+        init(_ value: Value) { self.value = value }
     }
 
-    struct Ignored: Decodable {}
+    struct Ignored: Decodable, Equatable {}
 
     struct RuntimeInfo: Decodable {
         let origin: String
@@ -611,9 +612,15 @@ enum T3Wire {
         let threadId: String
         let afterSequence: Int?
         var acceptBoundedSnapshot = true
+        var requestCompletionMarker: Bool?
 
         static func whole(threadID: String) -> SubscribeThread {
             SubscribeThread(threadId: threadID, afterSequence: nil, acceptBoundedSnapshot: false)
+        }
+
+        // Outside the repo: T3 replays up to 128 events or 1 MB, and past either answers with the whole thread instead.
+        static func rest(of threadID: String, after sequence: Int) -> SubscribeThread {
+            SubscribeThread(threadId: threadID, afterSequence: sequence, acceptBoundedSnapshot: false, requestCompletionMarker: true)
         }
     }
 
@@ -781,7 +788,7 @@ enum T3Wire {
             let sideChat: Bool?
         }
 
-        struct SelectedModel: Decodable {
+        struct SelectedModel: Decodable, Equatable {
             let instanceId: String?
             let model: String
             let options: [Lossy<ModelSelection.Option>]?
@@ -955,8 +962,100 @@ enum T3Wire {
         }
     }
 
-    struct Projection: Decodable {
-        struct Thread: Decodable {
+    enum ThreadNews: Decodable {
+        case snapshot(Projection, sequence: Int)
+        case change(ThreadChange, sequence: Int)
+        case caughtUp
+        case unknown
+
+        private enum Keys: String, CodingKey {
+            case kind, sequence, snapshotSequence, projection, event
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: Keys.self)
+            switch try container.decode(String.self, forKey: .kind) {
+            case "snapshot":
+                let projection = try container.decode(Projection.self, forKey: .projection)
+                self = .snapshot(projection, sequence: try container.decode(Int.self, forKey: .snapshotSequence))
+            case "event":
+                let change = try container.decode(ThreadChange.self, forKey: .event)
+                self = .change(change, sequence: try container.decode(Int.self, forKey: .sequence))
+            case "synchronized":
+                self = .caughtUp
+            default:
+                self = .unknown
+            }
+        }
+    }
+
+    struct ThreadChange: Decodable {
+        enum What {
+            case thread(Projection.Thread)
+            case run(Run)
+            case turnItem(TurnItem)
+            case plan(Plan)
+            case nothingRead
+            case unknown
+        }
+
+        let threadID: String
+        let what: What
+
+        private enum Keys: String, CodingKey {
+            case type, threadId, payload
+        }
+
+        private struct Whose: Decodable {
+            let id: String
+            let threadId: String?
+        }
+
+        // Outside the repo: T3 0.1.13 stores each of these as the whole thread, replacing the one before it.
+        private static let wholeThread: Set<String> = [
+            "thread.metadata-updated", "thread.visited", "thread.marked-unread",
+            "thread.settled", "thread.unsettled", "thread.pull-request-synced", "thread.issue-synced",
+        ]
+
+        // Outside the repo: in T3 0.1.13 none of these change a thread's items, runs, plans, title, folder, mode or model.
+        private static let nothingRead: Set<String> = [
+            "message.updated", "node.updated", "subagent.updated", "runtime-request.updated",
+            "provider-turn.updated", "provider-thread.updated",
+            "provider-session.attached", "provider-session.updated", "provider-session.detached",
+            "run-attempt.created", "run-attempt.updated", "run.background-work-cancelled", "run.output-submitted",
+            "checkpoint-scope.created", "checkpoint.captured",
+            "context-handoff.updated", "context-transfer.created", "context-transfer.updated",
+            "thread.visit-recorded", "thread.pull-request-link-updated",
+        ]
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: Keys.self)
+            let type = try container.decode(String.self, forKey: .type)
+            let threadID = try container.decode(String.self, forKey: .threadId)
+            self.threadID = threadID
+            func isThisThreads() throws -> Bool {
+                try container.decode(Whose.self, forKey: .payload).threadId == threadID
+            }
+            switch type {
+            case "run.created", "run.updated":
+                what = try isThisThreads() ? .run(container.decode(Run.self, forKey: .payload)) : .unknown
+            case "turn-item.updated":
+                what = try isThisThreads() ? .turnItem(container.decode(TurnItem.self, forKey: .payload)) : .unknown
+            case "plan.updated":
+                what = try isThisThreads() ? .plan(container.decode(Plan.self, forKey: .payload)) : .unknown
+            case _ where Self.wholeThread.contains(type):
+                let isThisThread = try container.decode(Whose.self, forKey: .payload).id == threadID
+                what = isThisThread ? .thread(try container.decode(Projection.Thread.self, forKey: .payload)) : .unknown
+            case _ where Self.nothingRead.contains(type):
+                what = .nothingRead
+            default:
+                what = .unknown
+            }
+        }
+    }
+
+    struct Projection: Decodable, Equatable {
+        struct Thread: Decodable, Equatable {
             let title: String
             let runtimeMode: String?
             let projectId: String?
@@ -996,7 +1095,7 @@ enum T3Wire {
         }
     }
 
-    struct Run: Decodable {
+    struct Run: Decodable, Equatable {
         enum Outcome {
             case completed, failed, stopped
         }
@@ -1019,8 +1118,8 @@ enum T3Wire {
         }
     }
 
-    struct TurnItem: Decodable {
-        struct Failure: Decodable {
+    struct TurnItem: Decodable, Equatable {
+        struct Failure: Decodable, Equatable {
             let message: String?
             let errorClass: String?
             let resetAt: Date?
@@ -1031,8 +1130,8 @@ enum T3Wire {
             }
         }
 
-        struct Question: Decodable {
-            struct Option: Decodable {
+        struct Question: Decodable, Equatable {
+            struct Option: Decodable, Equatable {
                 let label: String
                 let value: String?
             }
@@ -1043,12 +1142,12 @@ enum T3Wire {
             let multiSelect: Bool?
         }
 
-        struct NativeRef: Decodable {
+        struct NativeRef: Decodable, Equatable {
             let driver: String
             let nativeId: String
         }
 
-        struct Attachment: Decodable {
+        struct Attachment: Decodable, Equatable {
             let id: String
             let name: String
             var mimeType: String?
@@ -1059,6 +1158,7 @@ enum T3Wire {
         let type: String
         let status: String
         let runId: String?
+        let ordinal: Lossy<Int>?
         let parentItemId: String?
         let nativeItemRef: NativeRef?
         let startedAt: Date?
@@ -1460,3 +1560,5 @@ enum T3Wire {
 
     private static let summaryLimit = 400
 }
+
+extension T3Wire.Lossy: Equatable where Value: Equatable {}

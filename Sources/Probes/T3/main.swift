@@ -1538,6 +1538,7 @@ let probes: [String: () async throws -> Void] = [
     "steer": probeSteer,
     "steps": probeSteps,
     "report": probeReport,
+    "again": probeAgain,
     "runs": probeRuns,
     "origin": probeOrigin,
     "router": probeRouter,

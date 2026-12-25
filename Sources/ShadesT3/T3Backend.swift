@@ -56,6 +56,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
     private let auth: T3Auth
     private let socket: T3Socket
     private let hub: T3ThreadHub
+    private let reader: T3ThreadReader
     private let uploads: URLSession
     private let openLink: @Sendable (URL) async throws -> Void
     private let scratchRoot: String?
@@ -130,6 +131,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         }
         self.auth = auth
         self.socket = socket
+        reader = T3ThreadReader(socket: socket)
         scratchRoot = machine.scratchRoot
         serverWaits = machine.serverWaits
         let catalog = self.catalog
@@ -340,7 +342,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
 
     // Outside the repo: T3 hands a thread's words to the next provider, but never the pictures that came with them.
     private func pictures(sentIn run: String, of threadID: String) async -> [AgentAttachment] {
-        let sent = await wholeThread(threadID)?.turnItems.compactMap(\.value).filter { $0.isUserMessage && $0.runId == run } ?? []
+        let sent = await reader.readWhole(threadID)?.turnItems.compactMap(\.value).filter { $0.isUserMessage && $0.runId == run } ?? []
         var pictures: [AgentAttachment] = []
         for file in sent.flatMap({ $0.attachments?.compactMap(\.value) ?? [] }) {
             guard let type = file.mimeType, T3Wire.imageTypes.contains(type.lowercased()), let data = await picture(attachmentID: file.id) else { continue }
@@ -412,7 +414,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
     // Outside the repo: T3 can end a turn that's going when its thread changes provider or mode.
     private func idleThread(_ threadID: String) async throws -> T3Wire.Projection? {
         try await connect()
-        guard let thread = await wholeThread(threadID) else { throw T3Error.connectionLost }
+        guard let thread = await reader.readWhole(threadID) else { throw T3Error.connectionLost }
         return thread.isWorking ? nil : thread
     }
 
@@ -663,7 +665,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
 
     public func transcript(threadID: String) async -> ThreadTranscript? {
         if !catalog.isLoaded { _ = await allThreads() }
-        guard let projection = await wholeThread(threadID) else { return nil }
+        guard let projection = await reader.read(threadID) else { return nil }
         let known = catalog.snapshot()
         return T3Transcript.transcript(
             in: projection.turnItems.compactMap(\.value),
@@ -696,21 +698,11 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         )
     }
 
-    public func endedRuns(of thread: AgentThread) async throws -> [EndedRun] {
-        guard let projection = await wholeThread(thread.id) else { throw T3Error.connectionLost }
-        return T3Wire.endedRuns(in: projection)
-    }
+    public func threadReadCounts() async -> ThreadReadCounts { await reader.counts }
 
-    // Outside the repo: T3's getThreadProjection answers with only a thread's latest 75 or so rows.
-    private func wholeThread(_ threadID: String) async -> T3Wire.Projection? {
-        await firstSnapshot(
-            T3Wire.Method.subscribeThread,
-            payload: T3Wire.encode(T3Wire.SubscribeThread.whole(threadID: threadID)),
-            of: T3Wire.ThreadItem.self
-        ) { items -> T3Wire.Projection? in
-            for case let .snapshot(projection, _) in items { return projection }
-            return nil
-        }
+    public func endedRuns(of thread: AgentThread) async throws -> [EndedRun] {
+        guard let projection = await reader.read(thread.id) else { throw T3Error.connectionLost }
+        return T3Wire.endedRuns(in: projection)
     }
 
     private func firstSnapshot<Snapshot, Item: Decodable>(
@@ -727,7 +719,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
 
         let subscription = await socket.subscribe(
             method,
-            payload: { payload },
+            payload: { _ in payload },
             onConnectionChange: { isOpen in
                 if !isOpen { found.continuation.yield(nil) }
             },
@@ -898,6 +890,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
     }
 
     public func disconnect() async {
+        await reader.letGo()
         await hub.stop()
         await socket.shutdown()
     }
@@ -936,7 +929,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
 
         let subscription = await socket.subscribe(
             T3Wire.Method.subscribeThread,
-            payload: {
+            payload: { _ in
                 T3Wire.encode(T3Wire.SubscribeThread(threadId: threadID, afterSequence: tracker.lastSequence))
             },
             onConnectionChange: { isOpen in
@@ -1182,37 +1175,6 @@ private final class FirstToSettle: @unchecked Sendable {
         lock.withLock {
             defer { settled = true }
             return !settled
-        }
-    }
-}
-
-private final class OutageTimer: @unchecked Sendable {
-    private let lock = NSLock()
-    private var task: Task<Void, Never>?
-    private let limit: Duration
-    private let action: @Sendable () -> Void
-
-    init(limit: Duration, action: @escaping @Sendable () -> Void) {
-        self.limit = limit
-        self.action = action
-    }
-
-    func start() {
-        let limit = limit
-        let action = action
-        lock.withLock {
-            guard task == nil else { return }
-            task = Task {
-                try? await Task.sleep(for: limit)
-                if !Task.isCancelled { action() }
-            }
-        }
-    }
-
-    func cancel() {
-        lock.withLock {
-            task?.cancel()
-            task = nil
         }
     }
 }

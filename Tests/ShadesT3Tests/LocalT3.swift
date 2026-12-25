@@ -50,13 +50,16 @@ final class LocalT3: @unchecked Sendable {
 
     func push(_ text: String) {
         let bytes = Data(text.utf8)
-        let head = bytes.count < 126
-            ? Data([0x82, UInt8(bytes.count)])
-            : Data([0x82, 126, UInt8(bytes.count >> 8), UInt8(bytes.count & 255)])
-        let packet = head + bytes
+        let packet = Self.head(of: bytes.count) + bytes
         for connection in lock.withLock({ connections }) {
             connection.send(content: packet, completion: .contentProcessed { _ in })
         }
+    }
+
+    private static func head(of length: Int) -> Data {
+        if length < 126 { return Data([0x82, UInt8(length)]) }
+        if length <= Int(UInt16.max) { return Data([0x82, 126, UInt8(length >> 8), UInt8(length & 255)]) }
+        return Data([0x82, 127]) + withUnsafeBytes(of: UInt64(length).bigEndian) { Data($0) }
     }
 
     private func take(_ connection: NWConnection) {
@@ -123,8 +126,7 @@ final class LocalT3: @unchecked Sendable {
                 for frame in Self.unmasked([UInt8](data)) {
                     guard let text = reply(frame) else { continue }
                     let bytes = Data(text.utf8)
-                    let head = bytes.count < 126 ? Data([0x82, UInt8(bytes.count)]) : Data([0x82, 126, UInt8(bytes.count >> 8), UInt8(bytes.count & 255)])
-                    connection.send(content: head + bytes, completion: .contentProcessed { _ in })
+                    connection.send(content: Self.head(of: bytes.count) + bytes, completion: .contentProcessed { _ in })
                 }
                 return self.frames(connection, count + 1)
             }
