@@ -293,6 +293,23 @@ final class MessagesShortcutsTests: XCTestCase {
         XCTAssertLessThanOrEqual(row.frame.maxY, view.threadPane.scrollOffset + view.threadPane.visibleHeight)
     }
 
+    func testSearchShowsWhatYouAskedShadesEvenWithNoThread() throws {
+        let routes = (0..<30).map { ShadesRoute(id: "ask-\($0)", asked: $0 == 2 ? "When does the ferry leave?" : "Ask \($0)", at: at.addingTimeInterval(TimeInterval($0 * 60)), kind: .answered, answer: "Noon.") }
+        let sent = routes.map { route in
+            SentMessage(channel: .shades, message: ChannelMessage(exchangeID: route.id, kind: .ask, speaker: .you, text: route.asked, at: route.at, threadID: "", threadTitle: ""))
+        }
+        let view = ChannelsView(frame: NSRect(origin: .zero, size: ChannelsWindow.size))
+        view.show(ChannelBook.build(kittens: [steve, pepper], threads: [], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false, sent: sent, shadesRoutes: routes))
+        view.perform(.search)
+        view.jumpBox.query = "ferry"
+        XCTAssertEqual(view.jumpBox.items.map(\.found?.message.exchangeID), ["ask-2"])
+        view.jumpBox.open()
+        XCTAssertEqual(view.selection, .channel(.shades))
+        let card = try XCTUnwrap(view.shadesPage.routeCards.first { $0.content.id == "ask-2" })
+        XCTAssertNotNil(card.superview, "an old one is far down the page")
+        XCTAssertTrue(view.shadesPage.shell.scroll.documentVisibleRect.contains(card.convert(card.bounds, to: view.shadesPage.shell.document)), "and it's on the screen")
+    }
+
     func testNewPutsTheKeyboardInThePlacesBox() {
         let window = ChannelsWindow()
         window.update(book())

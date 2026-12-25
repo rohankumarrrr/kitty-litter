@@ -1117,8 +1117,12 @@ extension ChannelsView {
             } else {
                 select(selection)
             }
-            guard let message = item.found?.message.id else { return }
-            (selection.thread == nil ? pane : threadPane).reveal(message)
+            guard let message = item.found?.message else { return }
+            if selection.thread != nil {
+                threadPane.reveal(message.id)
+            } else if selection.channelID == .shades {
+                shadesPage.reveal(route: message.exchangeID)
+            }
         }
     }
 
