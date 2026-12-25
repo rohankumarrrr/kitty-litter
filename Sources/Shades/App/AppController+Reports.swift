@@ -275,7 +275,7 @@ extension AppController {
             case .thread(thread.id)?: return .itsOwnWorker
             case .thread(let launcher)?: next = launcher
             case .person?: return .another
-            case .unknown?, nil: return next == sender ? .untraced : .another
+            case .unknown?, .unread?, nil: return next == sender ? .untraced : .another
             }
         }
         return .another

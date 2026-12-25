@@ -678,7 +678,10 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
         return keptPictures["\(threadID):\(path)"]
     }
 
+    private(set) var originsAsked: [String] = []
+
     @MainActor func origin(of threadID: String) async -> ThreadOrigin? {
+        originsAsked.append(threadID)
         if untraceable.contains(threadID) { return nil }
         return origins[threadID] ?? ThreadOrigin(title: "Work", projectPath: nil, startedBy: .person)
     }
