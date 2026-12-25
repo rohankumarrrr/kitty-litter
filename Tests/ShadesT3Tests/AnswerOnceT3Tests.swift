@@ -991,6 +991,9 @@ final class AnswerOnceT3Tests: XCTestCase {
                 thread.addRawMessage(#"{"id":"\#(mine)","runId":"run-99","role":"user","text":"Allow"}"#)
                 thread.addRawTurnItem(#"{"id":"u-unknown-run","type":"user_message","status":"completed","runId":"run-99","messageId":"\#(mine)","text":"Allow"}"#)
             }),
+            ("exact AnswerID user message on unknown runId without turnItem", { thread in
+                thread.addRawMessage(#"{"id":"\#(mine)","runId":"run-99","role":"user","text":"Allow"}"#)
+            }),
         ]
 
         for (label, spoil) in incompleteCases {

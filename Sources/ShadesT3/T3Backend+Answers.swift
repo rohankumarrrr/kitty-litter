@@ -94,8 +94,10 @@ extension T3Wire {
         var validUserMessageIDs: Set<String> = []
         let kept = decodedMessages.compactMap { message -> SentMessage? in
             let validRole = message.role == nil || message.role == "user"
+            let knownRun = message.runId.map(knownRuns.contains) ?? true
             let text = answerText(message.text, omitted: message.textOmitted)
             let validMessage = validRole
+                && knownRun
                 && message.streaming != true
                 && message.textOmitted != true
                 && (messageCounts[message.id] ?? 0) == 1

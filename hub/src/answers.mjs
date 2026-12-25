@@ -207,12 +207,22 @@ export function wholenessOf(threadId, projection) {
   const amongMessages = new Set(spoken.map((message) => entry(message.id, message)));
   const userMessages = new Set(messages.filter((message) => message.role === 'user').map((message) => entry(message.id, message)));
   const messageIds = new Set(messages.map(({ id }) => id));
+  const messageById = new Map(messages.map((message) => [message.id, message]));
+  const userRowByMessageId = new Map(userRows.map((item) => [item.messageId, item]));
+  const hasRunMismatch = runs.some((run) => {
+    const message = messageById.get(run.userMessageId);
+    const row = userRowByMessageId.get(run.userMessageId);
+    return (message && message.runId !== run.id) || (row && row.runId !== run.id);
+  }) || userRows.some((row) => {
+    const message = messageById.get(row.messageId);
+    return message && message.runId !== row.runId;
+  });
   const silentInDoubt = [...silentAssistant, ...silentAssistantRows];
   const missingUsers = userRows.filter((item) => !userMessages.has(entry(item.messageId, item)));
   const missing = [...spoken.filter((message) => !amongRows.has(entry(message.id, message))), ...replies.filter((item) => !amongMessages.has(entry(item.messageId, item)))];
   const hasUnknownMissing = [...missing, ...silentInDoubt, ...missingUsers].some(({ runId }) => !runId || !known.has(runId));
   return {
-    isInFull: isInFull(threadId, projection) && !hasUnknownMissing,
+    isInFull: isInFull(threadId, projection) && !hasUnknownMissing && !hasRunMismatch,
     runsInDoubt: new Set([...missing.map(({ runId }) => runId), ...silentInDoubt.map(({ runId }) => runId), ...missingUsers.map(({ runId }) => runId), ...runs.filter(({ userMessageId }) => !messageIds.has(userMessageId)).map(({ id }) => id)]),
     strays: [...replies, ...missing].filter(({ runId }) => !known.has(runId)).map((said) => requestsIn(threadId, said)),
   };
@@ -250,32 +260,25 @@ export class ThreadRequests {
       : [];
     this.runsToMakeRoom = new Set(items.filter(isToMakeRoom).map(({ messageId }) => messageId));
 
-    this.answers = new Map();
-    const recordAnswer = (id, run, text, isComplete) => {
+    const seenAnswers = new Map();
+    const recordAnswer = (id, run, text, isComplete, hasText = true) => {
       const answer = readAnswerId(id);
       if (!answer) return;
-      const known = this.answers.get(id);
-      const validText = isComplete && typeof text === 'string' && text !== '' ? text : null;
-      const incomplete = Boolean(known?.incomplete)
-        || !isComplete
-        || (known?.text != null && validText != null && known.text !== validText);
-      this.answers.set(id, {
-        mark: answer.mark,
-        turns: [...(known?.turns ?? []), ...(this.turns.has(run) ? [this.turns.get(run)] : [])],
-        text: incomplete ? null : (known?.text ?? validText),
-        incomplete,
-      });
-    };
-    const recordRunAnswer = (id, run) => {
-      const answer = readAnswerId(id);
-      if (!answer) return;
-      const known = this.answers.get(id);
-      this.answers.set(id, {
-        mark: answer.mark,
-        turns: [...(known?.turns ?? []), ...(this.turns.has(run) ? [this.turns.get(run)] : [])],
-        text: known?.incomplete ? null : (known?.text ?? null),
-        incomplete: Boolean(known?.incomplete),
-      });
+      let seen = seenAnswers.get(id);
+      if (!seen) {
+        seen = { mark: answer.mark, runs: new Set(), texts: new Set(), incomplete: false, hasUnknownRun: false };
+        seenAnswers.set(id, seen);
+      }
+      if (run !== undefined && run !== null) {
+        seen.runs.add(run);
+        if (!this.turns.has(run)) seen.hasUnknownRun = true;
+      }
+      if (!isComplete) {
+        seen.incomplete = true;
+      } else if (hasText) {
+        if (typeof text === 'string' && text !== '') seen.texts.add(text);
+        else seen.incomplete = true;
+      }
     };
     const hasMessagesList = Array.isArray(projection.messages);
     const messageIdCounts = new Map();
@@ -289,13 +292,14 @@ export class ThreadRequests {
         && belongs(message)
         && messageIdCounts.get(message.id) === 1
         && isMessageInFull(message)
-        && message.text !== '';
+        && message.text !== ''
+        && (message.runId === undefined || message.runId === null || this.turns.has(message.runId));
       if (isValid) validUserMessageIds.add(message.id);
-      recordAnswer(message.id, message.runId, message.text, isValid);
+      recordAnswer(message.id, message.runId, message.text, isValid, true);
     }
     for (const run of runs) {
       if (!belongs(run)) continue;
-      recordRunAnswer(run.userMessageId, run.id);
+      recordAnswer(run.userMessageId, run.id, null, true, false);
     }
     const itemMessageIdCounts = new Map();
     for (const item of items) {
@@ -306,7 +310,7 @@ export class ThreadRequests {
     for (const item of items) {
       if (!readAnswerId(item.messageId)) continue;
       if (item.type === 'assistant_message') {
-        recordAnswer(item.messageId, item.runId, null, false);
+        recordAnswer(item.messageId, item.runId, null, false, true);
         continue;
       }
       if (item.type !== 'user_message') continue;
@@ -317,7 +321,20 @@ export class ThreadRequests {
         && item.text !== ''
         && this.turns.has(item.runId)
         && (!hasMessagesList || validUserMessageIds.has(item.messageId));
-      recordAnswer(item.messageId, item.runId, item.text, isValid);
+      recordAnswer(item.messageId, item.runId, item.text, isValid, true);
+    }
+    this.answers = new Map();
+    for (const [id, seen] of seenAnswers) {
+      const tainted = seen.incomplete || seen.hasUnknownRun || seen.runs.size > 1 || seen.texts.size > 1;
+      const [onlyRun] = seen.runs;
+      const [onlyText] = seen.texts;
+      const turns = !tainted && seen.runs.size === 1 && this.turns.has(onlyRun) ? [this.turns.get(onlyRun)] : [];
+      this.answers.set(id, {
+        mark: seen.mark,
+        turns,
+        text: tainted ? null : (onlyText ?? null),
+        incomplete: tainted,
+      });
     }
   }
 

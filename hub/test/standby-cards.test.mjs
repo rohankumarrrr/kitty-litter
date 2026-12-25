@@ -1904,6 +1904,7 @@ describe('Cards you answer on your phone while the Mac sleeps', () => {
     assert.deepEqual(settledAs(), []);
 
     delete t3.readWholeThread;
+    await t3.getWholeThread('th-1');
     night.t3.messageTakers.set('th-1', (message) => {
       thread.start(`run-${thread.runs.length + 1}`, message.text);
       thread.runs.at(-1).userMessageId = message.messageId;
@@ -1936,6 +1937,123 @@ describe('Cards you answer on your phone while the Mac sleeps', () => {
     assert.deepEqual(await night.press({ act: 'ask', id: card.id, shown: card.shown, value: 'accept' }), { status: 200, stood: undefined });
     assert.equal(taken().length, 1);
     delete t3.readWholeThread;
+  });
+
+  it('taints conflicting runIds on an AnswerID across messages, turnItems, and runs without settling or hiding cards', async () => {
+    asks(ASK);
+    thread.start('run-2', 'Check again');
+    thread.say('Still working.');
+    thread.end();
+    thread.start('run-3', 'Ask again');
+    thread.say(`Ready again.\n\n${block(ASK)}`);
+    thread.end();
+    thread.start('run-4', 'Follow up');
+    thread.say('Done.');
+    thread.end();
+    const run1Ask = requestOf('run-1', 'ask', ASK.ask);
+    const run3Ask = requestOf('run-3', 'ask', ASK.ask);
+    await sleepWith(night.snapshot({
+      waiting: { reports: [{ ...fromTheMac({ ask: ASK }), request: run3Ask }] },
+    }));
+    const [card] = cards();
+    assert.ok(card);
+    const { t3 } = night.hub;
+    const readWhole = t3.readWholeThread.bind(t3);
+    const allow = formatAskAnswerNote(ASK, true);
+
+    const conflicts = [
+      ['exact messages run-2 vs turnItems run-3', (real) => {
+        const nextOrd = real.turnItems.at(-1).ordinal + 1;
+        real.messages.push({ id: run3Ask, runId: 'run-2', role: 'user', text: allow });
+        real.turnItems.push({ id: 'u-conflict-r3', ordinal: nextOrd, type: 'user_message', runId: 'run-3', messageId: run3Ask, text: allow });
+      }],
+      ['older asking split across run-2 and run-4 never settles run-3', (real) => {
+        const nextOrd = real.turnItems.at(-1).ordinal + 1;
+        real.messages.push({ id: run1Ask, runId: 'run-2', role: 'user', text: allow });
+        real.turnItems.push({ id: 'u-conflict-r4', ordinal: nextOrd, type: 'user_message', runId: 'run-4', messageId: run1Ask, text: allow });
+      }],
+      ['runs run-3 userMessageId vs messages and turnItems run-2', (real) => {
+        const nextOrd = real.turnItems.at(-1).ordinal + 1;
+        real.runs.find((r) => r.id === 'run-3').userMessageId = run3Ask;
+        real.messages.push({ id: run3Ask, runId: 'run-2', role: 'user', text: allow });
+        real.turnItems.push({ id: 'u-conflict-run3', ordinal: nextOrd, type: 'user_message', runId: 'run-2', messageId: run3Ask, text: allow });
+      }],
+    ];
+    for (const [label, spoil] of conflicts) {
+      t3.readWholeThread = async (threadId) => {
+        const real = await readWhole(threadId);
+        spoil(real);
+        return real;
+      };
+      assert.deepEqual(await night.press({ act: 'ask', id: card.id, shown: card.shown, value: 'decline' }), { status: 409, stood: undefined }, label);
+      assert.deepEqual(settledAs(), [], label);
+      assert.deepEqual(told(), [], label);
+      assert.ok(cards().some((row) => row.id === card.id), `card stayed visible after ${label}`);
+    }
+    delete t3.readWholeThread;
+  });
+
+  it('preserves streaming assistant metadata and short-read answer taints in wordsAndSteps without leaking subagent rows', async () => {
+    asks(ASK);
+    await sleepWith();
+    const [card] = cards();
+    const { t3 } = night.hub;
+    const readShort = t3.readThreadProjection.bind(t3);
+    const readWhole = t3.readWholeThread.bind(t3);
+    const allow = formatAskAnswerNote(ASK, true);
+
+    t3.readWholeThread = async (threadId) => {
+      const real = await readWhole(threadId);
+      real.messages.find((m) => m.role === 'assistant').streaming = true;
+      return real;
+    };
+    await t3.getWholeThread('th-1');
+    await phone.until('Ignore-only while assistant message streams', () => cards()[0]?.choices.map(({ value }) => value).join() === 'ignore');
+
+    delete t3.readWholeThread;
+    await t3.getThreadProjection('th-1');
+    await phone.until('answerable again once assistant streaming ends', () => cards()[0]?.choices.length === 3);
+
+    t3.readThreadProjection = async (threadId) => {
+      const real = await readShort(threadId);
+      const nextOrd = real.turnItems.at(-1).ordinal + 1;
+      real.messages.push({ id: ASKED, runId: 'run-1', role: 'user', text: allow });
+      real.messages.push({ id: ASKED, runId: 'run-1', role: 'assistant', text: 'Secret assistant text' });
+      real.turnItems.push({ id: 'u-sub-collide', ordinal: nextOrd, type: 'user_message', runId: 'run-1', parentItemId: 'sub-1', messageId: ASKED, text: 'Secret subagent text' });
+      return real;
+    };
+    await t3.getThreadProjection('th-1');
+    const cached = t3.cardProjections.get('th-1');
+    assert.ok(cached.messages.some((m) => m.id === ASKED && m.role === 'assistant' && m.text === ''));
+    assert.ok(cached.turnItems.some((i) => i.id === 'u-sub-collide' && i.parentItemId === 'sub-1' && i.text === ''));
+    assert.ok(cards().some((row) => row.id === card.id), 'colliding short read never hides unanswered card');
+    delete t3.readThreadProjection;
+  });
+
+  it('never overwrites projections with a spoilt whole read after a routine short read', async () => {
+    asks(ASK);
+    await sleepWith();
+    const { t3 } = night.hub;
+    await t3.getThreadProjection('th-1');
+    const before = t3.projections.get('th-1');
+    assert.ok(before.turnItems.length > 0);
+    let emitted = 0;
+    const onProjection = () => { emitted += 1; };
+    t3.on('projection', onProjection);
+    const readWhole = t3.readWholeThread.bind(t3);
+    t3.readWholeThread = async (threadId) => {
+      const real = await readWhole(threadId);
+      real.messages = null;
+      real.runs = [];
+      real.turnItems = [];
+      return real;
+    };
+    await t3.getWholeThread('th-1');
+    t3.off('projection', onProjection);
+    delete t3.readWholeThread;
+    assert.equal(t3.projections.get('th-1'), before);
+    assert.equal(t3.projections.get('th-1').turnItems.length, before.turnItems.length);
+    assert.equal(emitted, 0);
   });
 });
 

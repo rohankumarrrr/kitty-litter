@@ -266,7 +266,7 @@ function whatTheMacHasFromBefore(projection, { messages, runs }, { macs, macsLas
   const first = messages.length > 0 ? firstOfItsLatestRows(projection) : null;
   const began = first ? parseTimestamp(first.startedAt || first.updatedAt) : Infinity;
   const stored = first?.type === 'assistant_message' ? lastSaidAt(first) : began;
-  const repliesInTheRead = new Set(projection.turnItems.filter(({ type }) => type === 'assistant_message').map(lastSaidAt));
+  const repliesInTheRead = new Set(projection.turnItems.filter((item) => !item.parentItemId && item.type === 'assistant_message').map(lastSaidAt));
   const isReplaced = hasNewerWords(messages[0], runs, macsLastRunID);
   const askedBefore = new Set(missing.filter(({ kind, at }) => kind === 'ask' && at <= stored).map(({ exchangeID }) => exchangeID));
   return missing

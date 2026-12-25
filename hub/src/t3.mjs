@@ -309,7 +309,7 @@ function isOneOfItsLatest(item) {
 }
 
 export function firstOfItsLatestRows(projection) {
-  return projection.turnItems.find(isOneOfItsLatest) || null;
+  return projection.turnItems.find((item) => !item.parentItemId && isOneOfItsLatest(item)) || null;
 }
 
 // Outside the repo: T3 leaves out of a short read the rows of a run you took back, and a message still in line for its turn. A whole one has both.
@@ -323,6 +323,12 @@ function withoutWhatItDid({ id, ordinal, type, runId, toolName, nativeItemRef, s
   return { id, ordinal, type, runId, toolName, nativeItemRef, status, startedAt, completedAt, updatedAt };
 }
 
+function isCollidingSubagentAnswer(item) {
+  return Boolean(item.parentItemId)
+    && (item.type === 'user_message' || item.type === 'assistant_message')
+    && Boolean(readAnswerId(item.messageId));
+}
+
 function wordsAndSteps(threadId, read, isWhole) {
   const belongs = fitsThread(threadId);
   const runs = (read.runs || []).filter((run) => run && typeof run === 'object' && belongs(run));
@@ -334,13 +340,14 @@ function wordsAndSteps(threadId, read, isWhole) {
     wholeness: isWhole ? wholenessOf(threadId, read) : IN_PART,
     runs,
     messages: (read.messages || [])
-      .filter((message) => message?.role === 'user' && belongs(message))
+      .filter((message) => message && typeof message === 'object' && belongs(message)
+        && (message.role === 'user' || message.streaming === true || Boolean(readAnswerId(message.id))))
       .map(({ id, threadId: messageThreadId, runId, role, text, streaming, textOmitted, createdAt }) => ({
         id,
         ...(messageThreadId !== undefined ? { threadId: messageThreadId } : {}),
         runId,
         role,
-        text,
+        text: role === 'user' ? text : '',
         ...(streaming !== undefined ? { streaming } : {}),
         ...(textOmitted !== undefined ? { textOmitted } : {}),
         ...(createdAt !== undefined ? { createdAt } : {}),
@@ -348,7 +355,24 @@ function wordsAndSteps(threadId, read, isWhole) {
     isEmpty: rows.length === 0,
     start: latest.reduce((least, ordinal) => Math.min(least, ordinal), Infinity),
     end: latest.reduce((most, ordinal) => Math.max(most, ordinal), -Infinity),
-    turnItems: rows.filter((item) => !item.parentItemId).map((item) => (isSaid(item) ? item : withoutWhatItDid(item))),
+    turnItems: rows
+      .filter((item) => !item.parentItemId || isCollidingSubagentAnswer(item))
+      .map((item) => {
+        if (item.parentItemId) {
+          const { id, ordinal, type, threadId: itemThreadId, runId, messageId, parentItemId } = item;
+          return {
+            id,
+            ordinal,
+            type,
+            ...(itemThreadId !== undefined ? { threadId: itemThreadId } : {}),
+            runId,
+            messageId,
+            parentItemId,
+            ...(type === 'user_message' ? { text: '' } : { streaming: false }),
+          };
+        }
+        return isSaid(item) ? item : withoutWhatItDid(item);
+      }),
   };
 }
 
@@ -364,7 +388,8 @@ function withOlderRows(kept, read) {
     .filter((item) => item.ordinal < read.start && !inBoth.has(item.id))
     .map((item) => (item.status === 'running' ? asOver(item) : item));
   const olderRuns = kept.runs.filter((run) => older.some((item) => item.runId === run.id) && !read.runs.some(({ id }) => id === run.id));
-  const olderMessages = kept.messages.filter((message) => !read.messages.some(({ id }) => id === message.id));
+  const olderMessages = kept.messages.filter((message) => (message.role === 'user' || Boolean(readAnswerId(message.id)))
+    && !read.messages.some(({ id }) => id === message.id));
   return {
     ...read,
     runs: [...olderRuns.map(asOver), ...read.runs],
@@ -375,12 +400,12 @@ function withOlderRows(kept, read) {
 }
 
 function leavesAReplyHalfWritten(kept, read) {
-  return kept.turnItems.some((item) => item.streaming && item.ordinal < read.start);
+  return kept.turnItems.some((item) => !item.parentItemId && item.streaming && item.ordinal < read.start);
 }
 
 function markingRunsAskedInAGap(joined, kept, hasGap) {
-  const sent = new Set(joined.turnItems.map(({ messageId }) => messageId));
-  const ranBefore = new Set((kept?.turnItems || []).map(({ runId }) => runId));
+  const sent = new Set(joined.turnItems.filter((item) => !item.parentItemId).map(({ messageId }) => messageId));
+  const ranBefore = new Set((kept?.turnItems || []).filter((item) => !item.parentItemId).map(({ runId }) => runId));
   const inAGapBefore = new Set((kept?.runs || []).filter(({ wasAskedInAGap }) => wasAskedInAGap).map(({ id }) => id));
   const wasAskedInAGap = ({ id, userMessageId }) => Boolean(userMessageId) && !sent.has(userMessageId) && (ranBefore.has(id) ? inAGapBefore.has(id) : hasGap);
   return { ...joined, runs: joined.runs.map((run) => ({ ...run, wasAskedInAGap: wasAskedInAGap(run) })) };
@@ -593,15 +618,19 @@ export function approvalSummary(kind, item, provider = '') {
 const HAS_TO_SAY_WHAT = new Set(['command', 'file-change', 'file-read']);
 const ONE_WORD = /^[\p{L}\p{N}_-]*$/u;
 const TRAILING_APP = /\.app$/i;
-const SHELL_NAME = '(?:ba|z|da|k|c|tc|fi)?sh';
-const SHELL_PATH = `(?:\\/[\\w.+-]+)+\\/${SHELL_NAME}`;
-const SHELL_BIN = `(?:(?:\\/[\\w.+-]+)*\\/)?${SHELL_NAME}`;
-const ENV_PREFIX = `(?:(?:\\/[\\w.+-]+)*\\/)?env(?:\\s+(?:-[a-zA-Z]+|--|[A-Za-z_][A-Za-z0-9_]*=\\S*))*\\s+`;
-const BARE_SHELL_PATH = new RegExp(`^${SHELL_PATH}$`, 'i');
-const LEADING_ENV_BEFORE_SHELL = new RegExp(`(^|\\s)${ENV_PREFIX}(?=${SHELL_BIN}(?:\\s|$))`, 'gi');
+const SHELL_BASENAMES = new Set([
+  'sh', 'bash', 'zsh', 'dash', 'fish', 'ksh', 'csh', 'tcsh', 'ash', 'mksh', 'pwsh', 'powershell', 'cmd',
+]);
+const ENV_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const ENV_ARG_SHORT = new Set(['u', 'C', 'P', 'S']);
+const ENV_ARG_LONG = new Set([
+  '--unset', '--chdir', '--split-string', '--block-signal', '--default-signal', '--ignore-signal',
+]);
+const SHELL_ARG_OPTS = new Set(['-o', '+o', '--rcfile', '--init-file', '-O', '+O']);
+const UNQUOTED_LIST_OPS = new Set([';', '&&', '||', '|', '&', '\n']);
 const RESULT_LABEL = /\bresult$/i;
-const LEADING_COLON_TOOL = /^([\p{L}\p{N}_-]+(?:\.app)?)\s*:\s*(.+)$/u;
-const SHELL_WRAPPER = new RegExp(`^(?:${ENV_PREFIX})?${SHELL_BIN}(?:\\s+-[a-zA-Z]+)*\\s+-[a-zA-Z]*c[a-zA-Z]*\\s+(?:'([\\s\\S]*)'|"([\\s\\S]*)")$`, 'i');
+const LEADING_COLON_TOOL = /^([\p{L}\p{N}_-]+(?:\.app)?)\s*:\s*([\s\S]+)$/u;
+const COLON_PREFIX = /^([^\s:]+(?:\s+[^\s:]+){0,5})\s*:\s*([\s\S]+)$/;
 const TOKEN_EDGE_PUNCT = /^[^\p{L}\p{N}/._-]+|[^\p{L}\p{N}_-]+$/gu;
 const GENERIC_WORDS = new Set([
   'a', 'an', 'the', 'this', 'some', 'multiple', 'several',
@@ -612,26 +641,289 @@ const GENERIC_WORDS = new Set([
   'modify', 'modifying', 'update', 'updating', 'create', 'creating', 'delete', 'deleting', 'remove', 'removing',
   'view', 'viewing', 'open', 'opening',
   'tool', 'tools', 'app', 'action', 'operation', 'result',
-  'command', 'commands', 'shell', 'bash', 'zsh', 'sh', 'dash', 'ksh', 'csh', 'tcsh', 'fish', 'terminal', 'terminal.app', 'script', 'scripts', 'execution',
+  'command', 'commands', 'shell', 'bash', 'zsh', 'sh', 'dash', 'ksh', 'csh', 'tcsh', 'fish', 'ash', 'mksh', 'pwsh', 'powershell', 'cmd', 'terminal', 'terminal.app', 'script', 'scripts', 'execution',
   'file', 'files', 'patch', 'patches', 'changes', 'diff', 'diffs',
 ]);
 const plainShown = (text) => (typeof text === 'string' ? withoutWhatHides(text).replace(/\s+/g, ' ').trim() : '');
 
-function unwrapShellForCheck(input) {
-  let value = typeof input === 'string' ? withoutWhatHides(input).trim() : '';
-  while (value) {
-    const next = unwrappedCommand(value);
-    if (next !== value) {
-      value = next.trim();
+function basenameWithoutExe(token) {
+  return String(token || '').split(/[/\\]/).pop().replace(/\.exe$/i, '').toLowerCase();
+}
+
+function isShellPathToken(token) {
+  return (token.includes('/') || token.includes('\\')) && SHELL_BASENAMES.has(basenameWithoutExe(token));
+}
+
+function tokenizeShellArgv(input) {
+  const tokens = [];
+  let i = 0;
+  const n = input.length;
+  while (i < n) {
+    const ch = input[i];
+    if (ch === '\n') {
+      tokens.push({ text: '\n', quoted: false });
+      i += 1;
       continue;
     }
-    const match = value.match(SHELL_WRAPPER);
-    if (!match) break;
-    const inner = (match[1] ?? match[2] ?? '').trim();
-    if (inner === value) break;
-    value = inner;
+    if (/\s/.test(ch)) {
+      i += 1;
+      continue;
+    }
+    if (ch === ';' || ch === '|' || ch === '&') {
+      const pair = input.slice(i, i + 2);
+      if (pair === '&&' || pair === '||') {
+        tokens.push({ text: pair, quoted: false });
+        i += 2;
+      } else {
+        tokens.push({ text: ch, quoted: false });
+        i += 1;
+      }
+      continue;
+    }
+    let buf = '';
+    let quoted = false;
+    while (i < n) {
+      const c = input[i];
+      if (/\s/.test(c) || c === ';' || c === '|' || c === '&') break;
+      if (c === "'") {
+        quoted = true;
+        i += 1;
+        while (i < n && input[i] !== "'") {
+          buf += input[i];
+          i += 1;
+        }
+        if (i < n) i += 1;
+      } else if (c === '"') {
+        quoted = true;
+        i += 1;
+        while (i < n && input[i] !== '"') {
+          if (input[i] === '\\' && i + 1 < n) {
+            const next = input[i + 1];
+            if (next === '"' || next === '\\' || next === '$' || next === '`') {
+              buf += next;
+              i += 2;
+              continue;
+            }
+            if (next === '\n') {
+              i += 2;
+              continue;
+            }
+          }
+          buf += input[i];
+          i += 1;
+        }
+        if (i < n) i += 1;
+      } else if (c === '\\' && i + 1 < n) {
+        if (input[i + 1] === '\n') {
+          i += 2;
+        } else {
+          buf += input[i + 1];
+          i += 2;
+        }
+      } else {
+        buf += c;
+        i += 1;
+      }
+    }
+    tokens.push({ text: buf, quoted });
   }
-  return value;
+  return tokens;
+}
+
+function unwrapShellOnce(raw, tools) {
+  const tokens = tokenizeShellArgv(raw);
+  if (tokens.length === 0) return { done: true, text: '' };
+  let index = 0;
+  let sawWrapper = false;
+  while (index < tokens.length) {
+    while (index < tokens.length && !tokens[index].quoted && ENV_ASSIGNMENT.test(tokens[index].text)) {
+      sawWrapper = true;
+      index += 1;
+    }
+    if (index >= tokens.length) break;
+    if (basenameWithoutExe(tokens[index].text) !== 'env') break;
+    sawWrapper = true;
+    index += 1;
+    while (index < tokens.length) {
+      const tok = tokens[index];
+      if (!tok.quoted && UNQUOTED_LIST_OPS.has(tok.text)) break;
+      if (tok.text === '--') {
+        index += 1;
+        break;
+      }
+      if (tok.text === '-') {
+        index += 1;
+        continue;
+      }
+      if (!tok.quoted && ENV_ASSIGNMENT.test(tok.text)) {
+        index += 1;
+        continue;
+      }
+      if (tok.text.startsWith('--')) {
+        const eq = tok.text.indexOf('=');
+        const flag = eq >= 0 ? tok.text.slice(0, eq) : tok.text;
+        if (flag === '--split-string') {
+          const val = eq >= 0 ? tok.text.slice(eq + 1) : (tokens[index + 1]?.text ?? '');
+          index += eq >= 0 ? 1 : 2;
+          const extra = tokenizeShellArgv(val);
+          tokens.splice(index, 0, ...extra);
+          continue;
+        }
+        if (ENV_ARG_LONG.has(flag)) {
+          index += eq >= 0 ? 1 : 2;
+          continue;
+        }
+        index += 1;
+        continue;
+      }
+      if (tok.text.startsWith('-') && tok.text.length > 1) {
+        let consumed = false;
+        for (let j = 1; j < tok.text.length; j += 1) {
+          const ch = tok.text[j];
+          if (!ENV_ARG_SHORT.has(ch)) continue;
+          const rest = tok.text.slice(j + 1);
+          if (ch === 'S') {
+            const val = rest !== '' ? rest : (tokens[index + 1]?.text ?? '');
+            index += rest !== '' ? 1 : 2;
+            const extra = tokenizeShellArgv(val);
+            tokens.splice(index, 0, ...extra);
+          } else {
+            index += rest !== '' ? 1 : 2;
+          }
+          consumed = true;
+          break;
+        }
+        if (!consumed) index += 1;
+        continue;
+      }
+      break;
+    }
+  }
+  if (index >= tokens.length) return sawWrapper ? { done: true, text: '' } : null;
+  if (!tokens[index].quoted && UNQUOTED_LIST_OPS.has(tokens[index].text)) return null;
+  const cmdBase = basenameWithoutExe(tokens[index].text);
+  if (!SHELL_BASENAMES.has(cmdBase)) {
+    if (!sawWrapper) return null;
+    return { done: true, text: tokens.slice(index).map((t) => t.text).join(' ') };
+  }
+  index += 1;
+  let hasCommandFlag = false;
+  const isCmd = cmdBase === 'cmd';
+  const isPwsh = cmdBase === 'pwsh' || cmdBase === 'powershell';
+  while (index < tokens.length) {
+    const tok = tokens[index];
+    if (!tok.quoted && UNQUOTED_LIST_OPS.has(tok.text)) break;
+    if (tok.text === '--' || tok.text === '-') {
+      index += 1;
+      break;
+    }
+    if (isCmd && /^\/[ck]$/i.test(tok.text)) {
+      hasCommandFlag = true;
+      index += 1;
+      break;
+    }
+    if (isCmd && /^\/[a-z]+$/i.test(tok.text)) {
+      index += 1;
+      continue;
+    }
+    if (isPwsh && /^-(?:c|cmd|command)$/i.test(tok.text)) {
+      hasCommandFlag = true;
+      index += 1;
+      break;
+    }
+    if (SHELL_ARG_OPTS.has(tok.text)) {
+      index += 2;
+      continue;
+    }
+    if (tok.text.startsWith('--')) {
+      const eq = tok.text.indexOf('=');
+      const flag = eq >= 0 ? tok.text.slice(0, eq) : tok.text;
+      if (flag === '--command') {
+        if (eq >= 0) return { unwrap: tok.text.slice(eq + 1) };
+        hasCommandFlag = true;
+        index += 1;
+        continue;
+      }
+      if (SHELL_ARG_OPTS.has(flag) && eq < 0) {
+        index += 2;
+        continue;
+      }
+      index += 1;
+      continue;
+    }
+    if (/^[-+][a-zA-Z0-9]+$/.test(tok.text)) {
+      if (tok.text.startsWith('-') && tok.text.includes('c')) hasCommandFlag = true;
+      index += 1;
+      continue;
+    }
+    break;
+  }
+  if (index >= tokens.length) return { done: true, text: '' };
+  if (hasCommandFlag) {
+    if (tokens.slice(index + 1).some((tok) => !tok.quoted && UNQUOTED_LIST_OPS.has(tok.text))) {
+      return { done: true, text: tokens.slice(index).map((t) => t.text).join(' ') };
+    }
+    return { unwrap: tokens[index].text };
+  }
+  const operands = tokens.slice(index).map((t) => t.text).join(' ');
+  return isOnlyGenericWords(operands, tools) ? { done: true, text: '' } : null;
+}
+
+function unwrapShellCommand(input, tools = []) {
+  let value = typeof input === 'string' ? withoutWhatHides(input).trim() : '';
+  let changed = false;
+  for (let depth = 0; depth < 8 && value; depth += 1) {
+    const step = unwrapShellOnce(value, tools);
+    if (!step) break;
+    changed = true;
+    if (step.done) return step.text.trim();
+    const next = step.unwrap.trim();
+    if (next === value) break;
+    value = next;
+  }
+  return changed ? value : null;
+}
+
+function toolTokenSet(tools) {
+  return new Set(tools.flatMap((tool) => {
+    const parts = tokenizeForCheck(tool);
+    return parts.flatMap((part) => [part, part.replace(TRAILING_APP, '')]);
+  }).filter(Boolean));
+}
+
+function unwrapPromptShell(raw, tools) {
+  const cleaned = typeof raw === 'string' ? withoutWhatHides(raw).trim() : '';
+  if (!cleaned) return '';
+  const direct = unwrapShellCommand(cleaned, tools);
+  if (direct !== null) return direct;
+  const toolTokens = toolTokenSet(tools);
+  let candidate = cleaned;
+  for (let step = 0; step < 6 && candidate; step += 1) {
+    const colon = candidate.match(COLON_PREFIX);
+    if (colon) {
+      const lhsTokens = tokenizeForCheck(colon[1]);
+      const rhs = colon[2].trim();
+      const lhsIsGeneric = lhsTokens.length > 0 && lhsTokens.every((token) => isGenericToken(token, toolTokens));
+      const lhsIsSingleLabel = LEADING_COLON_TOOL.test(candidate);
+      if (lhsIsGeneric || lhsIsSingleLabel) {
+        const unwrapped = unwrapShellCommand(rhs, tools);
+        if (unwrapped !== null) return unwrapped;
+        if (lhsIsGeneric) {
+          candidate = rhs;
+          continue;
+        }
+      }
+    }
+    const word = candidate.match(/^(\S+)\s+([\s\S]+)$/);
+    if (!word) break;
+    const head = word[1].replace(TOKEN_EDGE_PUNCT, '').toLowerCase();
+    const rest = word[2].trim();
+    if (!head || !isGenericToken(head, toolTokens)) break;
+    const unwrapped = unwrapShellCommand(rest, tools);
+    if (unwrapped !== null) return unwrapped;
+    candidate = rest;
+  }
+  return cleaned;
 }
 
 function tokenizeForCheck(text) {
@@ -642,18 +934,15 @@ function tokenizeForCheck(text) {
 }
 
 function isGenericToken(token, toolTokens) {
-  if (!token || GENERIC_WORDS.has(token) || BARE_SHELL_PATH.test(token) || toolTokens.has(token)) return true;
+  if (!token || GENERIC_WORDS.has(token) || isShellPathToken(token) || toolTokens.has(token)) return true;
   const withoutApp = token.replace(TRAILING_APP, '');
   return withoutApp !== token && (GENERIC_WORDS.has(withoutApp) || toolTokens.has(withoutApp));
 }
 
 function isOnlyGenericWords(text, tools) {
-  const value = plainShown(text).replace(LEADING_ENV_BEFORE_SHELL, '$1').trim();
+  const value = plainShown(text);
   if (!value || RESULT_LABEL.test(value)) return true;
-  const toolTokens = new Set(tools.flatMap((tool) => {
-    const parts = tokenizeForCheck(tool);
-    return parts.flatMap((part) => [part, part.replace(TRAILING_APP, '')]);
-  }).filter(Boolean));
+  const toolTokens = toolTokenSet(tools);
   const tokens = tokenizeForCheck(value);
   if (tokens.length === 0 || tokens.every((token) => isGenericToken(token, toolTokens))) return true;
   const labeled = value.match(LEADING_COLON_TOOL);
@@ -664,7 +953,7 @@ function isOnlyGenericWords(text, tools) {
   return false;
 }
 
-function chosenAct(kind, item, provider) {
+function chosenAct(kind, item, provider, tools) {
   const { input, fileName } = item?.related || {};
   const isCodex = (item?.nativeItemRef?.driver || provider).startsWith('codex');
   const isEitherOne = isCodex && !plainShown(item?.reason);
@@ -673,31 +962,36 @@ function chosenAct(kind, item, provider) {
   const rawOwn = kind === 'command' ? input : fileName;
   const shownOwn = shownWhole(rawOwn);
   const shownPrompt = shownWhole(rawPrompt);
-  const readAct = (raw) => plainShown(kind === 'command' ? unwrapShellForCheck(raw) : raw);
-  const own = readAct(rawOwn);
+  const readOwnAct = (raw) => {
+    if (kind !== 'command') return plainShown(raw);
+    const unwrapped = unwrapShellCommand(raw, tools);
+    return plainShown(unwrapped !== null ? unwrapped : raw);
+  };
+  const readPromptAct = (raw) => plainShown(kind === 'command' ? unwrapPromptShell(raw, tools) : raw);
+  const own = readOwnAct(rawOwn);
   const prompt = isEitherOne ? '' : plainShown(item?.prompt);
   if (!isCodex) {
     return shownOwn
       ? { act: own, usesOwn: true, hasPrompt: Boolean(prompt) }
-      : { act: readAct(rawPrompt), usesOwn: false, hasPrompt: Boolean(prompt) };
+      : { act: readPromptAct(rawPrompt), usesOwn: false, hasPrompt: Boolean(prompt) };
   }
   if (kind !== 'command') {
     return shownPrompt
-      ? { act: readAct(rawPrompt), usesOwn: false, hasPrompt: Boolean(prompt) }
+      ? { act: readPromptAct(rawPrompt), usesOwn: false, hasPrompt: Boolean(prompt) }
       : { act: own, usesOwn: Boolean(shownOwn), hasPrompt: Boolean(prompt) };
   }
-  if (!shownOwn) return { act: readAct(rawPrompt), usesOwn: false, hasPrompt: Boolean(prompt) };
+  if (!shownOwn) return { act: readPromptAct(rawPrompt), usesOwn: false, hasPrompt: Boolean(prompt) };
   if (!shownPrompt || shownPrompt === shownOwn || shownPrompt.startsWith(shownOwn)) {
     return { act: own, usesOwn: true, hasPrompt: Boolean(prompt) };
   }
-  return { act: readAct(rawPrompt), usesOwn: false, hasPrompt: Boolean(prompt) };
+  return { act: readPromptAct(rawPrompt), usesOwn: false, hasPrompt: Boolean(prompt) };
 }
 
 // Outside the repo: where T3 has no file to name it says "file", or "Edit result" for a tool such as Edit, and some providers' prompts are only a tool's name.
 export function saysWhatItWouldDo(kind, item, provider = '') {
   if (!HAS_TO_SAY_WHAT.has(kind)) return true;
-  const { act, usesOwn, hasPrompt } = chosenAct(kind, item, provider);
   const tools = [plainShown(item?.related?.toolName), plainShown(item?.toolName)].filter(Boolean);
+  const { act, usesOwn, hasPrompt } = chosenAct(kind, item, provider, tools);
   if (usesOwn) return !isOnlyGenericWords(act, tools);
   return hasPrompt && !ONE_WORD.test(plainShown(act)) && !isOnlyGenericWords(act, tools);
 }
@@ -1590,9 +1884,16 @@ export class T3Client extends EventEmitter {
     const isSpoiltWhole = startOfThis.isWhole && !read.wholeness.isInFull;
     this.#keepCardProjection(threadId, read, startOfThis, isSpoiltWhole);
     const last = this.projections.get(threadId);
-    const isLate = last && this.startOfRead(last).order > this.startOfRead(read).order;
-    if (isSpoiltWhole && last && !isLate && this.startOfRead(last).isWhole && last.wholeness?.isInFull) return;
-    const [older, newer] = isLate ? [read, last] : [last, read];
+    const hasStructurallyValidTranscript = (projection.runs === undefined || Array.isArray(projection.runs)) && Array.isArray(projection.turnItems);
+    const isSpoiltTranscript = isSpoiltWhole && (
+      projection.messages !== undefined
+      || !hasStructurallyValidTranscript
+      || (read.isEmpty && Boolean(last && !last.isEmpty))
+    );
+    if (isSpoiltTranscript && last && !this.startOfRead(last).isSpoiltTranscript) return;
+    const prior = last && !this.startOfRead(last).isSpoiltTranscript ? last : null;
+    const isLate = prior && this.startOfRead(prior).order > this.startOfRead(read).order;
+    const [older, newer] = isLate ? [read, prior] : [prior, read];
     const start = this.startOfRead(newer);
     if (isLate && (start.isWhole || start.hasAGapInside || !this.startOfRead(older).isWhole)) return;
     const kept = start.isWhole ? null : older;
@@ -1600,7 +1901,7 @@ export class T3Client extends EventEmitter {
     const joined = markingRunsAskedInAGap(kept ? withOlderRows(kept, newer) : newer, kept, hasGap);
     const isWhole = start.isWhole || !hasGap && this.startOfRead(kept).isWhole && !leavesAReplyHalfWritten(kept, newer);
     const hasAGapInside = Boolean(kept) && (hasGap || Boolean(this.startOfRead(kept).hasAGapInside));
-    this.startsOfReads.set(joined, { ...start, isWhole, hasAGapInside, isInOneRead: start.isWhole });
+    this.startsOfReads.set(joined, { ...start, isWhole, hasAGapInside, isInOneRead: start.isWhole, isSpoiltTranscript });
     this.projections.set(threadId, joined);
     this.emit('projection', { threadId, projection: joined });
   }

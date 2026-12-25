@@ -1131,6 +1131,7 @@ enum T3Wire {
                 return !knownRuns.contains(runID)
             }) { return true }
             if decodedMessages.contains(where: { message in
+                if let runID = message.runId, !knownRuns.contains(runID) { return true }
                 guard message.streaming == true else { return false }
                 guard message.role == "assistant", let runID = message.runId else { return true }
                 return !knownRuns.contains(runID)

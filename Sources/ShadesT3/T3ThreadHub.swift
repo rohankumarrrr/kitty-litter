@@ -362,14 +362,16 @@ actor T3ThreadHub {
         let projection: T3Wire.Projection? = try await unlessRefused {
             try await self.socket.call(T3Wire.Method.getThreadProjection, T3Wire.GetThreadProjection(threadId: threadID))
         }
-        return projection?.turnItems.lazy.compactMap(\.value).first { $0.requestId == requestID }
+        guard let projection, projection.matchesThread(threadID) else { return nil }
+        return projection.turnItems.lazy.compactMap(\.value).first { $0.requestId == requestID }
     }
 
     private func turnItem(id: String, threadID: String) async throws -> T3Wire.TurnItem? {
         let result: T3Wire.TurnItemResult? = try await unlessRefused {
             try await self.socket.call(T3Wire.Method.getTurnItem, T3Wire.GetTurnItem(threadId: threadID, itemId: id))
         }
-        return result?.item
+        guard let item = result?.item, item.threadId == nil || item.threadId == threadID else { return nil }
+        return item
     }
 
     private func unlessRefused<Answer>(_ ask: () async throws -> Answer) async throws -> Answer? {

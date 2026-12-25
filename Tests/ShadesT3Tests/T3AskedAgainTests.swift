@@ -6,11 +6,16 @@ final class T3AskedAgainTests: XCTestCase {
     private final class Script: @unchecked Sendable {
         private let lock = NSLock()
         private var items: [String: String]
+        private var projection: String?
         private var decisions: [String] = []
 
-        init(_ items: [String: String]) { self.items = items }
+        init(_ items: [String: String], projection: String? = nil) {
+            self.items = items
+            self.projection = projection
+        }
 
         func item(_ id: String) -> String? { lock.withLock { items[id] } }
+        func fallbackProjection() -> String? { lock.withLock { projection } }
         func show(_ item: String?, as id: String) { lock.withLock { items[id] = item } }
         func take(_ payload: [String: Any]?) { lock.withLock { decisions.append(payload?["decision"] as? String ?? "answers") } }
         var taken: [String] { lock.withLock { decisions } }
@@ -21,8 +26,8 @@ final class T3AskedAgainTests: XCTestCase {
     private let ran = "turn-item:provider:claudeAgent:native-item:n1"
     private let day = Date(timeIntervalSince1970: 1_800_000_000)
 
-    private func standIn(_ items: [String: String], shell: String? = nil) async throws -> (T3Backend, Script) {
-        let script = Script(items)
+    private func standIn(_ items: [String: String], shell: String? = nil, projection: String? = nil) async throws -> (T3Backend, Script) {
+        let script = Script(items, projection: projection)
         let local = try await LocalT3 { asked in
             switch asked.path {
             case "/.well-known/t3/environment": return (200, [:], #"{"environmentId":"e","serverVersion":"1","orchestrationProtocolVersion":2}"#)
@@ -39,6 +44,9 @@ final class T3AskedAgainTests: XCTestCase {
             case "orchestration.getTurnItem":
                 guard let item = script.item(payload?["itemId"] as? String ?? "") else { break }
                 return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Success","value":{"item":\#(item)}}}"#
+            case "orchestration.getThreadProjection":
+                guard let projection = script.fallbackProjection() else { break }
+                return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Success","value":\#(projection)}}"#
             case "orchestration.dispatchCommand":
                 script.take(payload)
                 return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Success","value":{"sequence":2}}}"#
@@ -162,5 +170,17 @@ final class T3AskedAgainTests: XCTestCase {
             XCTAssertEqual(error as? T3Error, .connectionLost)
         }
         XCTAssertEqual(missingScript.taken, [])
+    }
+
+    func testFallbackProjectionWithWrongThreadIDIsRejectedForApprovals() async throws {
+        let wrongProjection = #"{"thread":{"id":"other-thread","title":"Other"},"runs":[],"turnItems":[{"id":"i","type":"runtime_request","status":"waiting","requestId":"req","prompt":"npm test"}]}"#
+        let (backend, script) = try await standIn([:], projection: wrongProjection)
+        do {
+            try await backend.respond(to: approval("Run: npm test"), with: .accept)
+            XCTFail("wrong-thread fallback projection must never confirm an approval")
+        } catch {
+            XCTAssertEqual(error as? T3Error, .connectionLost)
+        }
+        XCTAssertEqual(script.taken, [])
     }
 }
