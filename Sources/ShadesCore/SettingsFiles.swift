@@ -216,9 +216,11 @@ public struct SettingsFiles: Sendable {
         }
         let data = Data(after.utf8)
         do {
-            guard try StrictJSON.parse(data, allowingRepeats: false) is [String: Any] else { throw Problem("The file wouldn't be a JSON object afterwards.") }
+            guard try StrictJSON.parse(data, forgiving: false) is [String: Any] else { throw Problem("The file wouldn't be a JSON object afterwards.") }
         } catch StrictJSON.Failure.repeatedKey {
             throw Problem("The file would have the same key twice in one place.")
+        } catch StrictJSON.Failure.numberTooBig {
+            throw Problem("The file would have a number in it that's too big to use.")
         } catch StrictJSON.Failure.invalid {
             throw Problem("The file wouldn't be valid JSON afterwards.")
         }

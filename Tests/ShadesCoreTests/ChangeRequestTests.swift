@@ -295,6 +295,54 @@ final class ChangeRequestTests: XCTestCase {
             XCTAssertThrowsError(try StrictJSON.validate(Data(twice.utf8)), twice) { XCTAssertEqual($0 as? StrictJSON.Failure, .repeatedKey, twice) }
         }
         XCTAssertNoThrow(try StrictJSON.validate(Data("{\"a\": {\"a\": 1}, \"b\": [{\"a\": 1}, {\"a\": 2}]}".utf8)), "the same key in different objects is fine")
+        for huge in ["{\"a\": 1e999}", "{\"a\": [-1e999]}"] {
+            XCTAssertThrowsError(try StrictJSON.validate(Data(huge.utf8)), huge) { XCTAssertEqual($0 as? StrictJSON.Failure, .numberTooBig, huge) }
+        }
+        for small in ["{\"a\": 1e300}", "{\"a\": 1e-999}", "{\"a\": 123456789012345678901234567890}"] {
+            XCTAssertNoThrow(try StrictJSON.validate(Data(small.utf8)), small)
+        }
+    }
+
+    func testAChangeThatPutsInANumberTooBigToUseSaysSoOnItsCard() throws {
+        for (file, ask) in [
+            (kittenSettings, ["replace": "\"permissions\": {", "with": "\"cleanupPeriodDays\": 1e999, \"permissions\": {"]),
+            (kittenProfile, ["replace": "\"name\"", "with": "\"limit\": -1e999, \"name\""]),
+        ] {
+            let checked = files.check(try asked(encoded(ask.merging(["file": file.path]) { $1 })))
+            XCTAssertEqual(checked.problem, "The file would have a number in it that's too big to use.")
+            let before = try Data(contentsOf: file)
+            XCTAssertThrowsError(try files.apply(checked))
+            XCTAssertEqual(try Data(contentsOf: file), before)
+        }
+    }
+
+    func testANumberTooBigToUseAlreadyInAFileHidesNothingAChangeWouldLoosen() throws {
+        let written = try String(contentsOf: kittenSettings, encoding: .utf8)
+        try written.replacingOccurrences(of: "\"permissions\": {", with: "\"cleanupPeriodDays\": 1e999, \"permissions\": {").write(to: kittenSettings, atomically: true, encoding: .utf8)
+        let loosened = files.check(try asked(encoded(["file": kittenSettings.path, "replace": "\"cleanupPeriodDays\": 1e999, \"permissions\": {\n    \"deny\": [\n      \"Read(~/.t3/userdata/**)\",", "with": "\"permissions\": {\n    \"deny\": ["])))
+        XCTAssertNil(loosened.problem)
+        XCTAssertFalse(loosened.opensScreenBlock.isEmpty, "it still says what it would open")
+        XCTAssertTrue(loosened.widens.contains { $0.contains("Read(~/.t3/userdata/**)") }, "\(loosened.widens)")
+        XCTAssertTrue(loosened.widens.contains { $0.contains("cleanupPeriodDays") && $0.contains("1e999") }, "\(loosened.widens)")
+
+        let kept = files.check(try asked(encoded(["file": kittenSettings.path, "replace": "\"Bash(swift test)\"", "with": "\"Bash(ls)\""])))
+        XCTAssertEqual(kept.problem, "The file would have a number in it that's too big to use.")
+
+        let profile = try String(contentsOf: kittenProfile, encoding: .utf8)
+        try profile.replacingOccurrences(of: "\"name\"", with: "\"limit\": 1e999, \"name\"").write(to: kittenProfile, atomically: true, encoding: .utf8)
+        let seeing = files.check(try asked(encoded(["file": kittenProfile.path, "replace": "\"limit\": 1e999, ", "with": ""])))
+        XCTAssertNil(seeing.problem)
+        XCTAssertEqual(seeing.opensScreenBlock, [])
+        XCTAssertTrue(seeing.widens.contains { $0.contains("limit") }, "\(seeing.widens)")
+    }
+
+    func testANumberTooBigToUseBesideAWorktreesOwnSettingsLeavesItsRequestWorking() throws {
+        let folder = worktree.appendingPathComponent(".claude")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("{\"cleanupPeriodDays\": 1e999, \"permissions\": {\"deny\": [\"Bash(rm)\"]}}".utf8).write(to: folder.appendingPathComponent("settings.json"))
+        let made = files.check(try asked(encoded(["file": folder.appendingPathComponent("settings.local.json").path, "create": "{\"permissions\": {\"allow\": [\"Bash(ls)\"]}}"])))
+        XCTAssertNil(made.problem)
+        XCTAssertEqual(made.widens, ["Adds `Bash(ls)` to `permissions.allow`."])
     }
 
     func testTheFileIsKeptWithATildeForHome() throws {
