@@ -45,8 +45,34 @@ extension ChannelPane {
         replyingTo = nil
         composer.alsoSends = false
         composer.clearDismissedQuestions()
-        composer.showQueuedMessages([])
+        if let book { parkQueue(of: box(of: selection, in: book)) }
         composer.showQuestion(nil, kittenName: "", jacket: nil)
+    }
+
+    private func parkQueue(of box: Box?) {
+        guard let box, !composer.queuedMessages.isEmpty else { return }
+        parkedQueues[box] = composer.queuedMessages
+        composer.showQueuedMessages([])
+    }
+
+    func showParkedQueue() {
+        guard let thread = selection.thread, let book, isWorking(on: thread, in: book),
+              let box = box(of: selection, in: book), let parked = parkedQueues.removeValue(forKey: box)
+        else { return }
+        composer.showQueuedMessages(parked)
+    }
+
+    func sendParkedQueues(in book: ChannelBook) {
+        for case (.thread(let id), let parked) in parkedQueues where book.knows(thread: id) && !isWorking(on: id, in: book) {
+            parkedQueues[.thread(id)] = nil
+            let message = ComposerQueueView.joined(parked)
+            let target = MessageTarget.thread(id: id, title: book.title(ofThread: id))
+            onAction?(.send(message.text, to: target, shownIn: book.home(ofThread: id) ?? .shades, alsoSent: message.alsoSent, files: message.attachments))
+        }
+    }
+
+    private func isWorking(on thread: String, in book: ChannelBook) -> Bool {
+        book.canStop(thread: thread) || book.threads[thread]?.isGoing == true
     }
 
     func replying(to entry: InboxEntry?) {
@@ -266,7 +292,7 @@ extension ChannelPane {
         draftState.leavingQuestion = nil
         draftState.heldQuestionPart = nil
         held = nil
-        composer.showQueuedMessages([])
+        parkQueue(of: box(of: self.selection, in: book))
         let draft = box(of: selection, in: book).flatMap { loadDraft(for: $0, in: book) }
         composer.showDraft(draft?.text ?? "", attachments: draft?.attachments ?? [])
         guard let draft else { return nil }

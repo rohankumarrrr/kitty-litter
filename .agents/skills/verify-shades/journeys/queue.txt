@@ -1,0 +1,24 @@
+channels
+wait 1.5
+notification demo-tidy
+wait 0.6
+draft And the FAQ too
+key command-return
+wait 0.6
+draw .verify/shades/queue/1-queued
+channel clawde
+wait 0.6
+draw .verify/shades/queue/2-elsewhere
+notification demo-tidy
+wait 0.6
+draw .verify/shades/queue/3-back
+channel clawde
+wait 0.6
+finish demo-tidy
+wait 5
+draw .verify/shades/queue/4-run-ended
+notification demo-tidy
+wait 0.6
+draw .verify/shades/queue/5-after
+front
+windows

@@ -1479,6 +1479,7 @@ final class ChannelsView: QuietView {
             pane.show(selection, in: book, isNewSelection: isFresh || initialSelection != nil)
         }
         _threadPane?.syncMigratedDrafts(book.started)
+        _threadPane?.sendParkedQueues(in: book)
         (plainWords ?? _jumpBox?.plainWords)?.readAhead(book)
         if let box = _jumpBox, !box.isHidden { box.update(book) }
         onSeen?(selection)
