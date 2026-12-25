@@ -77,10 +77,12 @@ enum PageBox {
           const all = drafts();
           keepDraft(from, '');
           keepDraft(to, [all[to], all[from]].filter(Boolean).join('\n'));
+          if (voiceBox === from) voiceBox = to;
         }
         function moveStarted(newThreads) {
           let moved = false;
-          for (const box of Object.keys(drafts()).filter((box) => box.startsWith('t:sent-'))) {
+          for (const box of new Set([...Object.keys(drafts()), voiceBox])) {
+            if (!box || !box.startsWith('t:sent-')) continue;
             const [thread, kitten] = box.split('@');
             const now = newThreads[thread] || kitten;
             if (now === box) continue;

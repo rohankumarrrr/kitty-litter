@@ -276,7 +276,6 @@ enum PageVoice {
         async function finishVoice() {
           if (voiceState !== 'listening') return;
           const token = voiceToken;
-          const fromBox = voiceBox;
           const recorder = voiceRecorder;
           voiceState = 'transcribing';
           syncVoiceUI();
@@ -310,10 +309,10 @@ enum PageVoice {
             banner(words.voiceTooBig);
             return;
           }
-          await sendVoice(blob, fromBox, token);
+          await sendVoice(blob, token);
         }
 
-        async function sendVoice(blob, fromBox, token) {
+        async function sendVoice(blob, token) {
           const holding = pass;
           const abort = typeof AbortController === 'function' ? new AbortController() : null;
           voiceAbort = abort;
@@ -360,13 +359,14 @@ enum PageVoice {
             return;
           }
           const spoken = (data.text || '').trim();
+          const box = voiceBox;
           resetVoice();
           if (!spoken) {
             banner(words.voiceNothing);
             return;
           }
           banner('');
-          appendSpoken(fromBox, spoken);
+          appendSpoken(box, spoken);
         }
 
         $('mic').onclick = () => { startVoice(); };

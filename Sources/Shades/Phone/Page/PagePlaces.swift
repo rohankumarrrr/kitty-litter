@@ -135,7 +135,7 @@ enum PagePlaces {
           if (how === true) how = 'push';
           if (how === false) how = 'cut';
           if (!next || next === key) return;
-          cancelRecording();
+          if (voiceBox !== boxOf(next)) cancelRecording();
           closeSwiped();
           const fromY = $('search').hidden ? scrollYPos() : searchY;
           if (!$('search').hidden) searching(false);

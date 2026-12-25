@@ -1548,4 +1548,35 @@ final class PhonePageTests: XCTestCase {
         XCTAssertEqual(phone.errors, [])
     }
 
+    func testARecordingYouStartAfterSendingGoesIntoTheThreadYourMessageOpens() {
+        let topic = PhonePlace.key(.thread("sent-1", in: .channel(.of(steve))))
+        let became = PhonePlace.key(.thread("new", in: .channel(.of(steve))))
+        let mac = Mac(book())
+        let phone = openWithAMic(steveKey, mac)
+        let served = phone.mac
+        phone.mac = { $0.act == "send" ? nil : served($0) }
+        phone.type("Look over my resume", into: "#words")
+        phone.tap("#send")
+        phone.tap("#mic")
+        mac.book = starting()
+        phone.mac = { $0.act == "send" ? .json(["open": topic]) : served($0) }
+        phone.settle()
+        XCTAssertEqual(phone.key, topic)
+        XCTAssertEqual(mics(phone), [true], "the page went there by itself, so you're still recording")
+        XCTAssertFalse(phone.isHidden("voicerow"), "and the box says so")
+        mac.book = starting(as: "new")
+        phone.send(text(json(view(phone.key, in: mac.book))), on: phone.streams[0])
+        phone.settle()
+        XCTAssertEqual(phone.key, became)
+        XCTAssertFalse(phone.isHidden("voicerow"), "and still does once the thread has started")
+        phone.tap("#voicedone")
+        XCTAssertEqual(words(phone), "Heard take 1.")
+        phone.tap("#mic")
+        XCTAssertEqual(mics(phone), [false, true])
+        go(pepperKey, phone)
+        XCTAssertEqual(mics(phone), [false, false], "going somewhere yourself still turns the microphone off")
+        XCTAssertEqual(words(phone), "")
+        XCTAssertEqual(phone.errors, [])
+    }
+
 }
