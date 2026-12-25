@@ -228,7 +228,10 @@ final class FilePreviewOverlay: QuietView {
         var data: Data
         var rawText: String?
         var textTruncated: Bool
-        var prettyJSON: String?
+        var json: FilePreviewFormat.JSONReading?
+        var prettyJSON: String? {
+            if case .pretty(let text) = json { text } else { nil }
+        }
         var table: DelimitedTable?
         var image: NSImage?
         var pdfDocument: PDFDocument?
@@ -257,7 +260,7 @@ final class FilePreviewOverlay: QuietView {
                 self.kind = document != nil ? .pdf : .binary
                 self.rawText = nil
                 self.textTruncated = false
-                self.prettyJSON = nil
+                self.json = nil
                 self.table = nil
                 self.image = nil
             case .image:
@@ -266,7 +269,7 @@ final class FilePreviewOverlay: QuietView {
                 self.kind = decoded != nil ? .image : .binary
                 self.rawText = nil
                 self.textTruncated = false
-                self.prettyJSON = nil
+                self.json = nil
                 self.table = nil
                 self.pdfDocument = nil
             case .markdown, .json, .csv, .tsv, .code, .text:
@@ -274,7 +277,7 @@ final class FilePreviewOverlay: QuietView {
                     self.kind = detected
                     self.rawText = decoded.text
                     self.textTruncated = decoded.truncated
-                    self.prettyJSON = detected == .json && !decoded.truncated ? FilePreviewFormat.prettyJSON(from: data) : nil
+                    self.json = detected == .json && !decoded.truncated ? FilePreviewFormat.readJSON(data) : nil
                     if detected == .csv {
                         self.table = DelimitedTable.parse(decoded.text, delimiter: ",")
                     } else if detected == .tsv {
@@ -286,7 +289,7 @@ final class FilePreviewOverlay: QuietView {
                     self.kind = .binary
                     self.rawText = nil
                     self.textTruncated = false
-                    self.prettyJSON = nil
+                    self.json = nil
                     self.table = nil
                 }
                 self.image = nil
@@ -303,7 +306,7 @@ final class FilePreviewOverlay: QuietView {
                     self.rawText = nil
                     self.textTruncated = false
                 }
-                self.prettyJSON = nil
+                self.json = nil
                 self.table = nil
                 self.image = nil
                 self.pdfDocument = nil
@@ -491,15 +494,16 @@ final class FilePreviewOverlay: QuietView {
         return FilePresentation.symbol(for: request.name, mimeType: request.mimeType)
     }
 
-    fileprivate var noticeLine: String? {
+    var noticeLine: String? {
         guard case .loaded(let loaded) = state else { return nil }
-        if loaded.kind == .json && loaded.prettyJSON == nil {
-            return CatWords.invalidJSONNotice
-        }
         if loaded.textTruncated || loaded.table?.truncated == true {
             return CatWords.previewTruncated
         }
-        return nil
+        switch loaded.json {
+        case .invalid: return CatWords.invalidJSONNotice
+        case .tooLargeToFormat: return CatWords.largeJSONNotice
+        case .pretty, .nothingToFormat, nil: return nil
+        }
     }
 
     fileprivate var showsFooter: Bool {

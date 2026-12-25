@@ -230,16 +230,26 @@ public enum FilePreviewFormat {
         return (decoded, false)
     }
 
-    public static func prettyJSON(from data: Data, maxCharacters: Int = maxPrettyJSONCharacters) -> String? {
-        guard data.count <= maxCharacters else { return nil }
+    public enum JSONReading: Equatable, Sendable {
+        case pretty(String)
+        case nothingToFormat
+        case tooLargeToFormat
+        case invalid
+    }
+
+    public static func readJSON(_ data: Data, maxCharacters: Int = maxPrettyJSONCharacters) -> JSONReading {
         let trimmed = data.starts(with: [0xEF, 0xBB, 0xBF]) ? data.dropFirst(3) : data
-        guard let object = try? JSONSerialization.jsonObject(with: trimmed, options: [.fragmentsAllowed]),
-              JSONSerialization.isValidJSONObject(object),
+        guard let object = try? JSONSerialization.jsonObject(with: trimmed, options: [.fragmentsAllowed]) else { return .invalid }
+        guard data.count <= maxCharacters else { return .tooLargeToFormat }
+        guard JSONSerialization.isValidJSONObject(object),
               let formatted = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys]),
-              formatted.count <= maxCharacters,
-              let text = String(data: formatted, encoding: .utf8),
-              text.count <= maxCharacters
-        else { return nil }
+              let text = String(data: formatted, encoding: .utf8)
+        else { return .nothingToFormat }
+        return formatted.count <= maxCharacters ? .pretty(text) : .tooLargeToFormat
+    }
+
+    public static func prettyJSON(from data: Data, maxCharacters: Int = maxPrettyJSONCharacters) -> String? {
+        guard data.count <= maxCharacters, case .pretty(let text) = readJSON(data, maxCharacters: maxCharacters) else { return nil }
         return text
     }
 

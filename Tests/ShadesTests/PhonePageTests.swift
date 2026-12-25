@@ -759,6 +759,19 @@ final class PhonePageTests: XCTestCase {
         XCTAssertEqual(phone.read("document.getElementById('linkpreview').hidden") as? Bool, false, "direct HTTPS file link reveals Preview")
     }
 
+    func testACutJSONFileSaysItsCutRatherThanBroken() {
+        let phone = open(threadKey, Mac(book(reply: "Done.")))
+        for (text, truncated, notice) in [
+            (#"{"a": 1, "b"#, true, CatWords.previewTruncated),
+            (#"{"a": 1, "b"#, false, CatWords.invalidJSONNotice),
+            ("42", false, ""),
+        ] {
+            phone.run("renderFilePreview({ kind: 'json', name: 'a.json', text: '\(text)', truncated: \(truncated) })")
+            XCTAssertEqual(phone.text("filenotice"), notice, "\(text), cut: \(truncated)")
+        }
+        XCTAssertEqual(phone.errors, [])
+    }
+
     func testWorkingLinesShowInActivityAndReplyBarsAsPlainText() {
         let payload = "<img src=x onerror=alert(1)> [click](https://evil.com)"
         let working = AgentThread(id: "w", title: "Tidy", projectTitle: steve.name, status: .running, model: "m", updatedAt: noon, projectPath: steve.folder, lastRunID: "r", activeRunID: "r")

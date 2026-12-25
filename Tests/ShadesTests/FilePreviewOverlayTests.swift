@@ -220,6 +220,29 @@ final class FilePreviewOverlayTests: XCTestCase {
         }
     }
 
+    func testAJSONFileIsCalledBrokenOnlyWhenItIs() async throws {
+        func list(_ count: Int) -> String { "[" + Array(repeating: #"{"k":"v","n":1}"#, count: count).joined(separator: ",") + "]" }
+        let files: [(name: String, text: String, notice: String?)] = [
+            ("small.json", #"{"a":1}"#, nil),
+            ("number.json", "42", nil),
+            ("large.json", list(15_000), CatWords.largeJSONNotice),
+            ("cut.json", list(40_000), CatWords.previewTruncated),
+            ("broken.json", "{broken", CatWords.invalidJSONNotice),
+        ]
+        let shown = host(files: files.map { ExchangeFile(name: $0.name, attachmentID: $0.name, mimeType: "application/json", byteCount: $0.text.utf8.count) })
+        shown.view.fetchAttachment = { _, id, _ in
+            files.first { $0.name == id }.map { DownloadedAttachment(id: id, mimeType: "application/json", data: Data($0.text.utf8)) }
+        }
+        let row = try XCTUnwrap(shown.view.threadPane.shownMessageRows.first { $0.message.id == "e1:ask" })
+        for (index, file) in files.enumerated() {
+            row.fileTiles[index].onPress?()
+            let overlay = try XCTUnwrap(shown.view.threadPane.filePreview, file.name)
+            await until { overlay.textView != nil }
+            XCTAssertEqual(overlay.noticeLine, file.notice, file.name)
+            shown.view.threadPane.dismissFilePreview(restoreFocus: false)
+        }
+    }
+
     func testGuardrailsTableOutOfRangeDrawLinkBarNoOpenLinkMenuModalIsolationAndLargeFileSpeed() async throws {
         let table = DelimitedTable(headers: ["A", "B"], rows: [["1", "2"]])
         let tableView = FilePreviewTableView(table: table)

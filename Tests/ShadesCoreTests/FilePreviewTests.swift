@@ -108,5 +108,17 @@ final class FilePreviewTests: XCTestCase {
 
         let bigJSON = Data(("[" + Array(repeating: #"{"a":1,"b":"hello"}"#, count: 12_000).joined(separator: ",") + "]").utf8)
         XCTAssertNil(FilePreviewFormat.prettyJSON(from: bigJSON), "oversized JSON must skip pretty-print")
+        XCTAssertEqual(FilePreviewFormat.readJSON(bigJSON), .tooLargeToFormat, "and still says it's fine")
+    }
+
+    func testOnlyJSONThatCantBeReadIsInvalid() {
+        XCTAssertEqual(FilePreviewFormat.readJSON(Data(#"{"a":1}"#.utf8)), .pretty("{\n  \"a\" : 1\n}"))
+        for plain in ["42", #""words""#, "true", "null"] {
+            XCTAssertEqual(FilePreviewFormat.readJSON(Data(plain.utf8)), .nothingToFormat, plain)
+        }
+        let swellsPastTheLimit = Data(("[" + Array(repeating: "1", count: 60).joined(separator: ",") + "]").utf8)
+        XCTAssertEqual(FilePreviewFormat.readJSON(swellsPastTheLimit, maxCharacters: 200), .tooLargeToFormat)
+        XCTAssertEqual(FilePreviewFormat.readJSON(Data("{broken".utf8)), .invalid)
+        XCTAssertEqual(FilePreviewFormat.readJSON(Data(("[" + String(repeating: "1,", count: 200)).utf8), maxCharacters: 200), .invalid, "a large one that's broken still says so")
     }
 }
