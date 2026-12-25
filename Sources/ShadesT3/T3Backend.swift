@@ -54,12 +54,8 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
                     if case .snapshot = $0 { return true }
                     return false
                 }
-                let hasNonSnapshot = items.contains {
-                    if case .snapshot = $0 { return false }
-                    return true
-                }
                 if hasSnapshot { hubIsLive = true }
-                if list.isLoaded || hasNonSnapshot { liveVersion += 1 }
+                liveVersion += 1
                 guard list.isLoaded else { return }
                 for item in items { list.mergeLive(item) }
             }
@@ -646,6 +642,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         if let cached = catalog.cachedThreads(maxAge: Self.catalogRefreshInterval) {
             return cached
         }
+        await hub.waitForList()
         let mark = catalog.fetchMark
         let scratchRoot = scratchRoot
         let list = await firstSnapshot(

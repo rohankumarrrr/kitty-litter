@@ -1498,6 +1498,27 @@ describe('Cards you answer on your phone while the Mac sleeps', () => {
     assert.deepEqual(await night.press({ act: 'approval', id: apCard.id, shown: apCard.shown, value: 'accept' }), { status: 200, stood: undefined });
     assert.deepEqual([told().length, responses().length], [1, 1]);
   });
+
+  it('offers only Ignore on stacked generic approval prompts and rejects empty approval IDs with 409', async () => {
+    thread.start('run-1', 'Go on');
+    night.t3.turnItems.set('th-1:turn-item:runtime-request:ap-patch', {
+      id: 'item-patch',
+      prompt: 'Use the CustomPatcher tool',
+      nativeItemRef: { driver: 'claudeAgent', nativeId: 'n-patch' },
+    });
+    night.t3.turnItems.set('th-1:turn-item:provider:claudeAgent:native-item:n-patch', {
+      id: 'n-patch',
+      type: 'file_change',
+      toolName: 'CustomPatcher',
+    });
+    thread.needs('ap-patch', 'file-change');
+    await sleepWith();
+    const apCard = await phone.until('generic custom-tool approval', () => phone.rows.find((row) => row.kind === 'approval' && row.id === 'ap-patch'));
+    assert.deepEqual(apCard.choices.map(({ value }) => value), ['ignore']);
+    assert.deepEqual(await night.press({ act: 'approval', id: apCard.id, shown: apCard.shown, value: 'accept' }), { status: 409, stood: undefined });
+    assert.deepEqual(await night.press({ act: 'approval', id: '', shown: apCard.shown, value: 'accept' }), { status: 409, stood: undefined });
+    assert.deepEqual(responses(), []);
+  });
 });
 
 describe('What the phone hub keeps about your answers', () => {

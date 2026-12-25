@@ -27,12 +27,20 @@ final class AnswerOnceT3Tests: XCTestCase {
         private var straySpokenRun: (set: Bool, run: String?) = (false, nil)
         private var liveShellID: String?
         private var pushFrame: (@Sendable (String) -> Void)?
+        private var listing: (latest: String?, active: String?, status: String)?
 
-        init(holding messages: [(String, String, String)], saying reports: [String: String], refusing refusals: [Refusal], arrivingFirst: [(String, String, String)]) {
+        init(
+            holding messages: [(String, String, String)],
+            saying reports: [String: String],
+            refusing refusals: [Refusal],
+            arrivingFirst: [(String, String, String)],
+            listing: (latest: String?, active: String?, status: String)? = nil
+        ) {
             self.reports = reports
             self.messages = messages.map { (id: $0.0, run: $0.1, text: $0.2) }
             self.refusals = refusals
             beforeTaking = arrivingFirst.map { (id: $0.0, run: $0.1, text: $0.2) }
+            self.listing = listing
         }
 
         var tried: [String] { lock.withLock { commands.map { "\($0.id)\($0.intent.map { " \($0)" } ?? "")" } } }
@@ -56,12 +64,18 @@ final class AnswerOnceT3Tests: XCTestCase {
         func attachPush(_ push: @escaping @Sendable (String) -> Void) { lock.withLock { pushFrame = push } }
         func recordLiveShellID(_ id: String) { lock.withLock { liveShellID = id } }
         var currentLiveShellID: String? { lock.withLock { liveShellID } }
-        func pushShellUpdate(latest: String?, active: String?) {
-            let (id, push) = lock.withLock { (liveShellID, pushFrame) }
+        var currentListing: (latest: String?, active: String?, status: String) {
+            lock.withLock { listing ?? (latest: "run-\(runs)", active: nil, status: "completed") }
+        }
+        func pushShellUpdate(latest: String?, active: String?, status: String = "completed") {
+            let (id, push) = lock.withLock {
+                listing = (latest: latest, active: active, status: status)
+                return (liveShellID, pushFrame)
+            }
             guard let id, let push else { return }
             let latestJSON = latest.map { #""\#($0)""# } ?? "null"
             let activeJSON = active.map { #""\#($0)""# } ?? "null"
-            let listed = #"{"id":"t","projectId":"p","title":"Work","status":"completed","updatedAt":"2026-01-01T00:00:01.000Z","modelSelection":{"instanceId":"claudeAgent","model":"claude-opus-5-6"},"lineage":{},"latestRunId":\#(latestJSON),"activeRunId":\#(activeJSON)}"#
+            let listed = #"{"id":"t","projectId":"p","title":"Work","status":"\#(status)","updatedAt":"2026-01-01T00:00:01.000Z","modelSelection":{"instanceId":"claudeAgent","model":"claude-opus-5-6"},"lineage":{},"latestRunId":\#(latestJSON),"activeRunId":\#(activeJSON)}"#
             push(#"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"thread.updated","location":"active","thread":\#(listed)}]}"#)
         }
         func pushShellExit() {
@@ -162,12 +176,14 @@ final class AnswerOnceT3Tests: XCTestCase {
         refusing refusals: [Refusal] = [],
         arrivingFirst: [(String, String, String)] = [],
         listing: (latest: String?, active: String?)? = nil,
+        shellStatus: String = "completed",
         shellLoaded: Bool = true,
         omitsThread: Bool = false,
         omitsLiveThread: Bool = false,
         holdNextShellSnapshot: (@Sendable () -> Bool)? = nil
     ) async throws -> (T3Backend, Thread) {
-        let thread = Thread(holding: messages, saying: reports, refusing: refusals, arrivingFirst: arrivingFirst)
+        let initialListing = listing.map { (latest: $0.latest, active: $0.active, status: shellStatus) }
+        let thread = Thread(holding: messages, saying: reports, refusing: refusals, arrivingFirst: arrivingFirst, listing: initialListing)
         let local = try await LocalT3 { asked in
             switch asked.path {
             case "/.well-known/t3/environment": return (200, [:], #"{"environmentId":"e","serverVersion":"1","orchestrationProtocolVersion":2}"#)
@@ -191,10 +207,10 @@ final class AnswerOnceT3Tests: XCTestCase {
                 if omitsThread || (omitsLiveThread && !isEverything) {
                     return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshot":{"projects":[{"id":"p","title":"P","workspaceRoot":"/p"}],"threads":[]}}]}"#
                 }
-                let listedRun = listing ?? (latest: "run-\(thread.runCount)", active: nil)
+                let listedRun = thread.currentListing
                 let latest = listedRun.latest.map { #""\#($0)""# } ?? "null"
                 let active = listedRun.active.map { #""\#($0)""# } ?? "null"
-                let listed = #"{"id":"t","projectId":"p","title":"Work","status":"completed","updatedAt":"2026-01-01T00:00:00.000Z","modelSelection":{"instanceId":"claudeAgent","model":"claude-opus-5-6"},"lineage":{},"latestRunId":\#(latest),"activeRunId":\#(active)}"#
+                let listed = #"{"id":"t","projectId":"p","title":"Work","status":"\#(listedRun.status)","updatedAt":"2026-01-01T00:00:00.000Z","modelSelection":{"instanceId":"claudeAgent","model":"claude-opus-5-6"},"lineage":{},"latestRunId":\#(latest),"activeRunId":\#(active)}"#
                 return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshot":{"projects":[{"id":"p","title":"P","workspaceRoot":"/p"}],"threads":[\#(listed)]}}]}"#
             case "orchestration.subscribeThread":
                 guard thread.isReadable else { return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Failure","cause":[{"_tag":"Fail","error":{"message":"Not now."}}]}}"# }
@@ -801,5 +817,39 @@ final class AnswerOnceT3Tests: XCTestCase {
             }
             XCTAssertEqual(thread.tried, [])
         }
+    }
+
+    func testWorkingShellStatusWithNilActiveRunFailsClosed() async throws {
+        let shown = card("Send the note", in: "run-1")
+        for status in ["preparing", "queued", "starting", "running", "waiting"] {
+            let (backend, thread) = try await standIn(
+                saying: ["run-1": asks("Send the note")],
+                listing: (latest: "run-1", active: nil),
+                shellStatus: status
+            )
+            thread.holds(runs: 1)
+            let taken = try await press("Allow", on: shown, backend)
+            XCTAssertEqual(taken, .cantTell, status)
+            do {
+                _ = try await press("Deny", on: backend)
+                XCTFail("carried-out answer must retry when shell status is \(status)")
+            } catch {
+                XCTAssertEqual(error as? T3Error, .notRunning, status)
+            }
+            XCTAssertEqual(thread.tried, [], status)
+        }
+    }
+
+    func testLegacyCardWithDroppedTurnItemNeverMatchesOlderAskingAnswer() async throws {
+        let unknown = card("Send the note", in: nil)
+        let mark = try XCTUnwrap(AnswerID.parts(of: try XCTUnwrap(card("Send the note", in: "run-1").request))).mark
+        let (backend, thread) = try await standIn(
+            holding: [("shades-answer:run-1:\(mark)", "run-2", "Deny")],
+            saying: ["run-1": asks("Send the note")]
+        )
+        thread.setCorruptPart("turnItems")
+        let taken = try await press("Allow", on: unknown, backend)
+        XCTAssertEqual(taken, .cantTell)
+        XCTAssertEqual(thread.tried, [])
     }
 }

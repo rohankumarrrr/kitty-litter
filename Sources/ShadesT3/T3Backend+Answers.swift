@@ -12,7 +12,8 @@ extension T3Backend {
                 if let exact = T3Wire.sentMessages(in: read).filter({ $0.id == answer.request }).compactMap(\.text).first {
                     return exact == answer.text ? .yours : .another(exact)
                 }
-                if !read.hasIncompleteRunsOrSpoken,
+                let isLegacyCard = AnswerID.parts(of: answer.request)?.run.hasPrefix("card-") == true
+                if !read.hasIncompleteRunsOrSpoken, !isLegacyCard,
                    case .answered(let text?) = ThreadRequests(T3Wire.turns(in: read)).standing(of: answer)
                 {
                     return text == answer.text ? .yours : .another(text)

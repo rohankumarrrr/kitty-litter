@@ -3,7 +3,7 @@ import { afterEach, describe, it } from 'node:test';
 import { isDeepStrictEqual } from 'node:util';
 import { answerIdOf, markOf, ThreadRequests, wholenessOf } from '../src/answers.mjs';
 import { extractRequestsFromReply } from '../src/requests.mjs';
-import { T3Client } from '../src/t3.mjs';
+import { saysWhatItWouldDo, T3Client } from '../src/t3.mjs';
 import { startStandby } from './standby.mjs';
 
 const THREAD = 'th-1';
@@ -211,6 +211,18 @@ function spoiltByWhatCameLater({ request }) {
       const reply = read.turnItems.findLast((item) => item.runId === 'run-2' && item.type === 'assistant_message');
       reply.startedAt = 'not-a-timestamp';
     }],
+    ['numeric zero timestamp', ({ read }) => {
+      const reply = read.turnItems.findLast((item) => item.runId === 'run-2' && item.type === 'assistant_message');
+      reply.startedAt = 0;
+    }],
+    ['numeric year timestamp', ({ read }) => {
+      const reply = read.turnItems.findLast((item) => item.runId === 'run-2' && item.type === 'assistant_message');
+      reply.updatedAt = 2026;
+    }],
+    ['array timestamp', ({ read }) => {
+      const reply = read.turnItems.findLast((item) => item.runId === 'run-2' && item.type === 'assistant_message');
+      reply.startedAt = [LATER];
+    }],
     ['doubled assistant_message turnItem sharing messageId with fresh id', ({ read }) => {
       const reply = read.turnItems.findLast((item) => item.runId === 'run-2' && item.type === 'assistant_message');
       const nextOrdinal = read.turnItems.at(-1).ordinal + 1;
@@ -409,4 +421,30 @@ describe('An answer from your phone while the Mac sleeps', () => {
       assert.equal(done.answerTo('run-1', mark)?.text, 'They pressed Deny.');
     });
   }
+
+  it('rejects stacked label, verb, article, and custom-tool approval prompts while keeping concrete acts', () => {
+    const item = (prompt, toolName) => ({ title: null, nativeItemRef: { driver: 'claudeAgent', nativeId: 'n-1' }, prompt, related: toolName ? { toolName } : {} });
+    for (const [kind, prompt, toolName] of [
+      ['file-change', 'Use Edit tool', 'Edit'],
+      ['file-change', 'Use the Edit tool', 'Edit'],
+      ['file-change', 'Allow Write tool', 'Write'],
+      ['file-read', 'Use Read tool', 'Read'],
+      ['command', 'Command: Terminal', 'Terminal'],
+      ['file-change', 'Use the CustomPatcher tool', 'CustomPatcher'],
+      ['command', 'Use the CustomShell tool', 'CustomShell'],
+      ['command', 'Approve running a command', 'Terminal'],
+    ]) {
+      assert.equal(saysWhatItWouldDo(kind, item(prompt, toolName)), false, `${kind}: ${prompt}`);
+    }
+    for (const [kind, prompt, toolName] of [
+      ['file-change', 'Edit README.md', 'Edit'],
+      ['file-change', 'Write src/app.swift', 'Write'],
+      ['file-change', 'Apply patch.diff', 'CustomPatcher'],
+      ['command', 'run npm test', 'CustomShell'],
+      ['command', 'Allow npm test', 'Terminal'],
+      ['command', 'bash script.sh', 'bash'],
+    ]) {
+      assert.equal(saysWhatItWouldDo(kind, item(prompt, toolName)), true, `${kind}: ${prompt}`);
+    }
+  });
 });

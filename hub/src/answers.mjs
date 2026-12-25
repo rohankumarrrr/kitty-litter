@@ -77,7 +77,8 @@ const MESSAGE_ROLES = new Set(['user', 'assistant', 'system']);
 
 const isName = (value) => typeof value === 'string' && value !== '';
 const isNameOrNull = (value) => value === null || isName(value);
-const isTimeOrAbsent = (value) => value === undefined || value === null || Number.isFinite(Date.parse(value));
+const isTime = (value) => typeof value === 'string' && Number.isFinite(Date.parse(value));
+const isTimeOrAbsent = (value) => value === undefined || value === null || isTime(value);
 const areAll = (values, isRight) => Array.isArray(values) && values.every((value) => Boolean(value) && isRight(value));
 const areAllDifferent = (values) => new Set(values).size === values.length;
 const fitsThread = (threadId) => (part) => part.threadId === undefined || part.threadId === threadId;
@@ -101,7 +102,7 @@ function isItemInFull({ id, type, messageId, runId, parentItemId, text, streamin
     && !textOmitted
     && isTimeOrAbsent(startedAt)
     && isTimeOrAbsent(updatedAt)
-    && Number.isFinite(Date.parse(startedAt || updatedAt));
+    && (isTime(startedAt) || isTime(updatedAt));
 }
 
 function list(value) {

@@ -581,18 +581,38 @@ export function approvalSummary(kind, item, provider = '') {
 const HAS_TO_SAY_WHAT = new Set(['command', 'file-change', 'file-read']);
 const ONE_WORD = /^[\p{L}\p{N}_-]*$/u;
 const EDGE_PUNCTUATION = /^[\p{P}\p{S}\s]+|[\p{P}\p{S}\s]+$/gu;
+const LEADING_ARTICLE = /^(?:the|a|an|this)\s+/i;
+const TRAILING_TOOL_NOUN = /\s+(?:tool|command|shell|action|operation)$/i;
 const PLACEHOLDER_FILE = /^(?:(?:a|an|the|some|this|multiple|several)\s+)?(?:files?(?:\s+changes?)?|patch(?:es)?|changes?)$/i;
 const RESULT_LABEL = /\bresult$/i;
-const GENERIC_FILE_TOOL = /^(?:(?:the|a|an|this)\s+)?(?:edit|change|write|modify|update|create|delete|remove|read|view|open|apply|patch|file)\s+tool$/i;
+const GENERIC_FILE_TOOL = /^(?:(?:the|a|an|this)\s+)?(?:(?:edit|change|write|modify|update|create|delete|remove|read|view|open|apply|patch|file)\s+)?tool$/i;
 const GENERIC_FILE_PROMPT = /^(?:edit|change|write|modify|update|create|delete|remove|read|view|open|apply|use|allow|approve)(?:\s+(?:to|from))?(?:\s+(?:a|an|the|some|this|multiple|several))?\s+(?:files?(?:\s+changes?)?|patch(?:es)?|changes?|tool)$/i;
-const FILE_VERB = /^(?:use|allow|approve|run|invoke|call|edit|change|write|read)\s+([\s\S]+)$/i;
 const GENERIC_FILE_WORD = /^(?:edit|change|write|modify|update|create|delete|remove|read|view|open|apply|patch|file|tool)$/i;
 const PLACEHOLDER_COMMAND = /^(?:(?:a|an|the|this)\s+)?(?:(?:shell|bash|zsh|sh|terminal|command)\s+)?(?:command|shell|terminal|tool|bash|zsh|sh|execution)$/i;
 const GENERIC_COMMAND_PROMPT = /^(?:run|execute|invoke|use|call|allow|approve)(?:\s+(?:a|an|the|this))?\s+(?:(?:shell|bash|zsh|sh|terminal|command)\s+)?(?:command|shell|terminal|tool|bash|zsh|sh|execution)$/i;
-const COMMAND_VERB = /^(?:run|execute|invoke|use|call|allow|approve)\s+([\s\S]+)$/i;
-const FILE_LABELS = /^(?:(?:run|change|edit|write|read|tool)\s*:\s*)+/i;
-const COMMAND_LABELS = /^(?:(?:run|execute|tool)\s*:\s*)+/i;
+const COMMAND_VERBS = /^(?:use|using|allow|allowing|approve|approving|run|running|execute|executing|invoke|invoking|call|calling)(?:\s+(?:to|from))?\s+/i;
+const FILE_VERBS = /^(?:use|using|allow|allowing|approve|approving|run|running|execute|executing|invoke|invoking|call|calling|edit|editing|change|changing|write|writing|read|reading|apply|applying|modify|modifying|update|updating|create|creating|delete|deleting|remove|removing|view|viewing|open|opening)(?:\s+(?:to|from))?\s+/i;
+const FILE_LABELS = /^(?:(?:run|change|edit|write|read|tool|file|patch)\s*:\s*)+/i;
+const COMMAND_LABELS = /^(?:(?:run|execute|tool|command)\s*:\s*)+/i;
 const plainShown = (text) => (typeof text === 'string' ? withoutWhatHides(text).replace(/\s+/g, ' ').trim() : '');
+
+function matchesTool(value, tool) {
+  if (!tool) return false;
+  const target = tool.toLowerCase();
+  const lowered = value.toLowerCase();
+  if (lowered === target) return true;
+  return lowered.replace(LEADING_ARTICLE, '').replace(TRAILING_TOOL_NOUN, '').trim() === target;
+}
+
+function peel(value, verbs) {
+  let core = value;
+  while (core) {
+    const next = core.replace(verbs, '').replace(EDGE_PUNCTUATION, '').replace(/\s+/g, ' ').trim();
+    if (next === core) break;
+    core = next;
+  }
+  return core;
+}
 
 function normalizedAct(text, labels) {
   let value = plainShown(text);
@@ -634,26 +654,29 @@ function chosenAct(kind, item, provider) {
 
 function isPlaceholderFile(text, tool) {
   const value = normalizedAct(text, FILE_LABELS);
-  if (!value || PLACEHOLDER_FILE.test(value) || RESULT_LABEL.test(value)) return true;
-  return Boolean(tool) && value.toLowerCase() === tool.toLowerCase();
+  return !value || PLACEHOLDER_FILE.test(value) || RESULT_LABEL.test(value) || matchesTool(value, tool);
 }
 
 function isGenericFilePrompt(text, tool) {
   const value = normalizedAct(text, FILE_LABELS);
-  if (!value || ONE_WORD.test(value) || PLACEHOLDER_FILE.test(value) || RESULT_LABEL.test(value) || GENERIC_FILE_TOOL.test(value) || GENERIC_FILE_PROMPT.test(value)) return true;
-  const loweredTool = tool.toLowerCase();
-  if (loweredTool && value.toLowerCase() === loweredTool) return true;
-  const afterVerb = FILE_VERB.exec(value)?.[1]?.trim();
-  if (!afterVerb) return false;
-  return GENERIC_FILE_WORD.test(afterVerb) || Boolean(loweredTool && afterVerb.toLowerCase() === loweredTool);
+  if (!value || ONE_WORD.test(value)) return true;
+  const core = peel(value, FILE_VERBS);
+  return [value, core].some((part) => !part
+    || PLACEHOLDER_FILE.test(part)
+    || RESULT_LABEL.test(part)
+    || GENERIC_FILE_TOOL.test(part)
+    || GENERIC_FILE_WORD.test(part)
+    || GENERIC_FILE_PROMPT.test(part)
+    || matchesTool(part, tool));
 }
 
 function isGenericCommand(value, tool) {
-  if (!value || PLACEHOLDER_COMMAND.test(value) || GENERIC_COMMAND_PROMPT.test(value)) return true;
-  const loweredTool = tool.toLowerCase();
-  if (loweredTool && value.toLowerCase() === loweredTool) return true;
-  const afterVerb = COMMAND_VERB.exec(value)?.[1]?.trim();
-  return Boolean(afterVerb && loweredTool && afterVerb.toLowerCase() === loweredTool);
+  if (!value) return true;
+  const core = peel(value, COMMAND_VERBS);
+  return [value, core].some((part) => !part
+    || PLACEHOLDER_COMMAND.test(part)
+    || GENERIC_COMMAND_PROMPT.test(part)
+    || matchesTool(part, tool));
 }
 
 function isGenericCommandInput(text, tool) {
@@ -1273,6 +1296,7 @@ export class T3Client extends EventEmitter {
 
   #threadAsking(requestId) {
     if (!this.hasListedThreads || !this.shellFresh) throw new Error('T3 Code has not listed its threads yet');
+    if (typeof requestId !== 'string' || !requestId) return null;
     return [...this.threads.values()].find((shell) => shell.pendingRuntimeRequest?.id === requestId) || null;
   }
 
