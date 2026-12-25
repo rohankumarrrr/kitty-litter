@@ -33,11 +33,22 @@ enum VocabularyGate {
     ) -> String {
         var result = base
         for replacement in replacements where allowed(replacement.heard, replacement.term) {
-            if let range = result.range(of: replacement.heard, options: .caseInsensitive) {
+            if let range = wholeWords(replacement.heard, in: result) {
                 result.replaceSubrange(range, with: replacement.term)
             }
         }
         return result
+    }
+
+    private static func wholeWords(_ words: String, in text: String) -> Range<String.Index>? {
+        func isInAWord(_ character: Character?) -> Bool { character.map { $0.isLetter || $0.isNumber } ?? false }
+        var from = text.startIndex
+        while let range = text.range(of: words, options: .caseInsensitive, range: from..<text.endIndex) {
+            let isWhole = !isInAWord(text[..<range.lowerBound].last) && !isInAWord(text[range.upperBound...].first)
+            if isWhole { return range }
+            from = text.index(after: range.lowerBound)
+        }
+        return nil
     }
 
     private static func compact(_ text: String) -> String {

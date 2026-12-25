@@ -255,6 +255,16 @@ final class VocabularyGateTests: XCTestCase {
         XCTAssertFalse(VocabularyGate.allows(heard: "the solar", term: "DiaSorin", isEveryday: everyday))
     }
 
+    func testReplacesAWholeWordAndNeverPartOfOne() {
+        func apply(_ heard: String, _ term: String, to text: String) -> String {
+            VocabularyGate.apply(replacements: [(heard: heard, term: term)], to: text, allowed: { _, _ in true })
+        }
+        XCTAssertEqual(apply("art", "Arto", to: "Start with art, then rest."), "Start with Arto, then rest.")
+        XCTAssertEqual(apply("E3", "T3", to: "Row E34 is in E3's list"), "Row E34 is in T3's list")
+        XCTAssertEqual(apply("art", "Arto", to: "Start the party"), "Start the party")
+        XCTAssertEqual(apply("art", "Arto", to: "ART"), "Arto")
+    }
+
     func testAppliesOnlyWhatPasses() {
         let result = VocabularyGate.apply(
             replacements: [(heard: "fluid audio", term: "FluidAudio"), (heard: "2 plus", term: "Opus")],
