@@ -45,6 +45,15 @@ function arrayOfStrings(value) {
   return Array.isArray(value) ? value.filter((item) => typeof item === 'string') : [];
 }
 
+function knownTimeZone(value) {
+  if (typeof value !== 'string' || !value) return null;
+  try {
+    return new Intl.DateTimeFormat('en-US', { timeZone: value }).resolvedOptions().timeZone;
+  } catch {
+    return null;
+  }
+}
+
 function wholeFolderList(value) {
   const isWhole = Array.isArray(value) && value.every((folder) => typeof folder === 'string' && folder.startsWith('/'));
   return isWhole ? value : null;
@@ -54,6 +63,7 @@ function defaultSnapshot() {
   return {
     syncedAt: null,
     macEnvironmentId: null,
+    timeZone: null,
     serverSendsScreen: false,
     privateFolders: null,
     kittens: [],
@@ -170,6 +180,7 @@ export function sanitizeSnapshot(raw, fallbackSyncedAt = null) {
     ...base,
     syncedAt: typeof raw.syncedAt === 'number' && Number.isFinite(raw.syncedAt) ? raw.syncedAt : fallbackSyncedAt,
     macEnvironmentId: typeof raw.macEnvironmentId === 'string' ? raw.macEnvironmentId : null,
+    timeZone: knownTimeZone(raw.timeZone),
     serverSendsScreen: raw.serverSendsScreen === true,
     privateFolders: wholeFolderList(isPlainObject(raw.privateFolders) ? raw.privateFolders.folders : raw.privateFolders),
     kittens: arrayOfObjects(raw.kittens)

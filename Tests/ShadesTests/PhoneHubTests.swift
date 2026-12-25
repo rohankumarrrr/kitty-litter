@@ -227,7 +227,8 @@ final class PhoneHubTests: XCTestCase {
             you: nil,
             userStoppedRuns: [:],
             repositoryByPath: [FolderPath.standard(steveDir.path): "github.com/example/steve"],
-            now: noon
+            now: noon,
+            timeZone: try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
         )
 
         let snapshot = PhoneHubSnapshot.build(
@@ -270,6 +271,7 @@ final class PhoneHubTests: XCTestCase {
         XCTAssertEqual(schedules.first?["machine"] as? String, "mac")
 
         XCTAssertEqual(snapshot["macEnvironmentId"] as? String, "mac-env-1")
+        XCTAssertEqual(snapshot["timeZone"] as? String, "Asia/Tokyo")
         XCTAssertEqual(snapshot["serverSendsScreen"] as? Bool, false)
         XCTAssertEqual(snapshot["usageLine"] as? String, "Claude usage is at 85%")
         XCTAssertEqual(PhoneHubClient.maxFrameBytes, 80 * 1024 * 1024)

@@ -106,7 +106,19 @@ function parseMs(value) {
   return 0;
 }
 
-function relativePast(ms, nowMs) {
+const dateFormats = new Map();
+
+function dateText(ms, timeZone, options) {
+  const key = `${timeZone}|${Object.entries(options).join('|')}`;
+  if (!dateFormats.has(key)) dateFormats.set(key, new Intl.DateTimeFormat('en-US', { ...options, ...(timeZone ? { timeZone } : {}) }));
+  return dateFormats.get(key).format(ms);
+}
+
+const MONTH_AND_DAY = { month: 'short', day: 'numeric' };
+const WHOLE_DAY = { year: 'numeric', ...MONTH_AND_DAY };
+const dayNumber = (ms, timeZone) => Date.parse(`${dateText(ms, timeZone, WHOLE_DAY)} UTC`) / 86_400_000;
+
+function relativePast(ms, nowMs, timeZone) {
   const mins = Math.floor(Math.max(0, nowMs - ms) / 60_000);
   if (mins < 1) return 'just now';
   if (mins < 60) return `${mins}m ago`;
@@ -114,10 +126,10 @@ function relativePast(ms, nowMs) {
   if (hours < 24) return `${hours}h ago`;
   const days = Math.floor(hours / 24);
   if (days < 14) return `${days}d ago`;
-  return new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  return dateText(ms, timeZone, MONTH_AND_DAY);
 }
 
-function relativeFuture(ms, nowMs) {
+function relativeFuture(ms, nowMs, timeZone) {
   const diffSec = (ms - nowMs) / 1000;
   if (diffSec <= 0) return 'due now';
   const mins = Math.ceil(diffSec / 60);
@@ -129,21 +141,18 @@ function relativeFuture(ms, nowMs) {
   if (hours < 24) return `in ${hours}h`;
   const days = Math.floor(hours / 24);
   if (days < 7) return `in ${days}d`;
-  return new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  return dateText(ms, timeZone, MONTH_AND_DAY);
 }
 
-function formatDayHeading(ms, nowMs) {
-  const date = new Date(ms);
-  const now = new Date(nowMs);
-  if (date.toDateString() === now.toDateString()) return 'Today';
-  const yesterday = new Date(nowMs - 86_400_000);
-  if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
-  const opts = { weekday: 'long', month: 'short', day: 'numeric' };
-  if (date.getFullYear() !== now.getFullYear()) opts.year = 'numeric';
-  return date.toLocaleDateString('en-US', opts);
+function formatDayHeading(ms, nowMs, timeZone) {
+  const daysAgo = dayNumber(nowMs, timeZone) - dayNumber(ms, timeZone);
+  if (daysAgo === 0) return 'Today';
+  if (daysAgo === 1) return 'Yesterday';
+  const isThisYear = dateText(ms, timeZone, { year: 'numeric' }) === dateText(nowMs, timeZone, { year: 'numeric' });
+  return dateText(ms, timeZone, { weekday: 'long', ...(isThisYear ? MONTH_AND_DAY : WHOLE_DAY) });
 }
 
-function formatScheduleLabel(schedule, nowMs) {
+function formatScheduleLabel(schedule, nowMs, timeZone) {
   if (!schedule || typeof schedule !== 'object') return null;
   if (schedule.type === 'interval' && typeof schedule.everyMs === 'number') {
     const mins = Math.max(1, Math.floor(schedule.everyMs / 60_000));
@@ -186,10 +195,9 @@ function formatScheduleLabel(schedule, nowMs) {
   if (schedule.type === 'once') {
     const runAt = parseMs(schedule.runAt);
     if (!runAt) return 'Once';
-    const d = new Date(runAt);
-    const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-    if (d.toDateString() === new Date(nowMs).toDateString()) return `Once at ${time}`;
-    return `Once · ${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}, ${time}`;
+    const time = dateText(runAt, timeZone, { hour: 'numeric', minute: '2-digit' });
+    if (dayNumber(runAt, timeZone) === dayNumber(nowMs, timeZone)) return `Once at ${time}`;
+    return `Once · ${dateText(runAt, timeZone, MONTH_AND_DAY)}, ${time}`;
   }
   if (schedule.type === 'webhook') return 'Webhook';
   return null;
@@ -677,7 +685,7 @@ function buildRoutineGroups(model) {
     } else {
       const machineLabel = 'server';
       const lastRan = thread?.lastRunEndedAt || task.lastRunAt;
-      const scheduleText = formatScheduleLabel(task.schedule, nowMs);
+      const scheduleText = formatScheduleLabel(task.schedule, nowMs, model.snap.timeZone);
       const threadRunning = thread && thread.isWorking && thread.status !== 'waitingForApproval' && thread.status !== 'waitingForAnswer';
       const taskRunning = !thread && task.lastRunStatus === 'running';
       if (threadRunning || taskRunning) {
@@ -686,8 +694,8 @@ function buildRoutineGroups(model) {
       } else if (!task.enabled) {
         const failed = thread?.status === 'failed' || (!thread && task.lastRunStatus === 'failed');
         const parts = ['Paused'];
-        if (failed && lastRan) parts.push(`last run failed ${relativePast(lastRan, nowMs)}`);
-        else if (lastRan) parts.push(`last ran ${relativePast(lastRan, nowMs)}`);
+        if (failed && lastRan) parts.push(`last run failed ${relativePast(lastRan, nowMs, model.snap.timeZone)}`);
+        else if (lastRan) parts.push(`last ran ${relativePast(lastRan, nowMs, model.snap.timeZone)}`);
         else if (scheduleText) parts.push(scheduleText);
         else parts.push('never ran');
         parts.push(machineLabel);
@@ -701,19 +709,19 @@ function buildRoutineGroups(model) {
         detail = `Needs you · ${machineLabel}`;
       } else if (thread?.status === 'failed') {
         const reason = thread.stoppedByUsageLimit ? 'Stopped by Claude limit' : 'Last run failed';
-        detail = [reason, lastRan ? relativePast(lastRan, nowMs) : null, machineLabel].filter(Boolean).join(' · ');
+        detail = [reason, lastRan ? relativePast(lastRan, nowMs, model.snap.timeZone) : null, machineLabel].filter(Boolean).join(' · ');
         stateText = 'warning';
       } else if (thread?.status === 'interrupted') {
-        detail = ['Last run stopped', lastRan ? relativePast(lastRan, nowMs) : null, machineLabel].filter(Boolean).join(' · ');
+        detail = ['Last run stopped', lastRan ? relativePast(lastRan, nowMs, model.snap.timeZone) : null, machineLabel].filter(Boolean).join(' · ');
         stateText = 'warning';
       } else if (task.lastRunStatus === 'failed' || task.lastRunError) {
-        detail = ['Last run failed', lastRan ? relativePast(lastRan, nowMs) : null, machineLabel].filter(Boolean).join(' · ');
+        detail = ['Last run failed', lastRan ? relativePast(lastRan, nowMs, model.snap.timeZone) : null, machineLabel].filter(Boolean).join(' · ');
         stateText = 'warning';
       } else {
         const parts = [];
         if (scheduleText) parts.push(scheduleText);
-        if (task.nextRunAt) parts.push(`next ${relativeFuture(task.nextRunAt, nowMs)}`);
-        else if (lastRan) parts.push(`last ran ${relativePast(lastRan, nowMs)}`);
+        if (task.nextRunAt) parts.push(`next ${relativeFuture(task.nextRunAt, nowMs, model.snap.timeZone)}`);
+        else if (lastRan) parts.push(`last ran ${relativePast(lastRan, nowMs, model.snap.timeZone)}`);
         parts.push(machineLabel);
         stateText = 'scheduled';
         detail = parts.join(' · ');
@@ -1018,7 +1026,7 @@ function buildActivityRows(model) {
         kind: 'issue',
         id: `issue:${t.id}`,
         title: t.title,
-        detail: `${relativePast(t.updatedAt, model.nowMs)} · ${t.machine === 'mac' ? 'Paused · Mac asleep' : t.status}`,
+        detail: `${relativePast(t.updatedAt, model.nowMs, model.snap.timeZone)} · ${t.machine === 'mac' ? 'Paused · Mac asleep' : t.status}`,
       };
       if (stopped) row.text = 'Stopped';
       else if (t.machine === 'mac') row.text = 'Paused · Mac asleep';
@@ -1071,7 +1079,7 @@ function buildShadesRows(model) {
   const rows = [];
   let lastDay = '';
   for (const route of routes) {
-    const day = formatDayHeading(route.at || model.nowMs, model.nowMs);
+    const day = formatDayHeading(route.at || model.nowMs, model.nowMs, model.snap.timeZone);
     if (day !== lastDay) {
       rows.push({ kind: 'day', text: day });
       lastDay = day;
@@ -1114,7 +1122,7 @@ function buildShadesRows(model) {
       });
     } else if (route.kind !== 'failed') {
       const kitten = route.kittenID ? model.kittenById.get(route.kittenID) : null;
-      const kittenName = kitten?.name || route.kittenName;
+      const kittenName = route.kittenName || kitten?.name;
       const actionLabels = {
         kitten: kittenName ? `Routed to ${kittenName}` : 'Routed to a kitten',
         directMention: kittenName ? `Sent to ${kittenName}` : 'Sent to a kitten',
@@ -1165,7 +1173,7 @@ function buildKittenChannelRows(kitten, model) {
       text: thread.title,
       at: thread.updatedAt,
     };
-    const day = formatDayHeading(parentMsg.at || thread.updatedAt || model.nowMs, model.nowMs);
+    const day = formatDayHeading(parentMsg.at || thread.updatedAt || model.nowMs, model.nowMs, model.snap.timeZone);
     if (day !== lastDay) {
       rows.push({ kind: 'day', text: day });
       lastDay = day;
@@ -1177,7 +1185,7 @@ function buildKittenChannelRows(kitten, model) {
     if (repliesCount > 0) {
       row.replies = repliesCount;
       const last = msgs[msgs.length - 1];
-      if (last?.at) row.lastReply = `Last reply ${relativePast(last.at, model.nowMs)}`;
+      if (last?.at) row.lastReply = `Last reply ${relativePast(last.at, model.nowMs, model.snap.timeZone)}`;
     }
     const entry = model.listed.get(thread.id);
     if (entry?.isWorking && entry.machine === 'server') {
@@ -1536,6 +1544,7 @@ export function buildStandbyPhoneView({ key, state, t3, localKittens = [], nowMs
 
   if (parsed.kind === 'shades') {
     const { lockdown } = model.snap.waiting;
+    const files = lockdown ? lockdownTakesFiles(model) : model.snap.serverSendsScreen === true;
     const chips = (lockdown ? [] : model.kittens)
       .filter((k) => !k.planned)
       .map((k) => ({
@@ -1554,9 +1563,9 @@ export function buildStandbyPhoneView({ key, state, t3, localKittens = [], nowMs
       ...(chips.length > 0 ? { kittens: chips } : {}),
       box: {
         label: 'To me, without looking at your screen',
-        placeholder: 'Message Shades',
+        placeholder: `Message Shades${files ? '' : NO_FILES_NOW}`,
         ready: true,
-        files: !lockdown || lockdownTakesFiles(model),
+        files,
       },
       rows: buildShadesRows(model),
     };

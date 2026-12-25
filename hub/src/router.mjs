@@ -255,7 +255,7 @@ export function findDirectMention(words, kittens) {
   return { kitten: matched, body: rest || words.trim() };
 }
 
-export function buildQuickRouterPrompt({ question, kittens, notSetUp = [], sessions = [], offClaude = false }) {
+export function buildQuickRouterPrompt({ question, kittens, notSetUp = [], sessions = [], offClaude = false, fileCount = 0 }) {
   const reminder = offClaude ? `\n\n${OFF_CLAUDE_FRONT_DOOR_REMINDER}` : '';
   const kittenLines = kittens.map((k, idx) => `${idx + 1}. ${k.name}, ${k.role}: ${k.covers}`);
   if (notSetUp.length > 0) {
@@ -275,6 +275,10 @@ export function buildQuickRouterPrompt({ question, kittens, notSetUp = [], sessi
   const sessionsBlock = sessionLines.length > 0
     ? `<sessions>\n${sessionLines.join('\n').replace(/<\s*\/?\s*sessions\b[^>]*>/gi, '(sessions tag)')}\n</sessions>`
     : '<sessions>None right now.</sessions>';
+
+  const filesNote = fileCount === 0
+    ? ''
+    : `They attached ${fileCount === 1 ? 'a file' : `${fileCount} files`} you can't see here. Never guess what's in it. If a good answer depends on it, send this to the session or kitten it's for.\n\n`;
 
   return [
     `You are Shades, a small cat living on the user's desktop, in an app called The Kitty Litter, and you run their AI agents for them. They just said something to you while working, and they never want to have to explain themselves.${reminder}`,
@@ -301,7 +305,7 @@ export function buildQuickRouterPrompt({ question, kittens, notSetUp = [], sessi
     '',
     '<screen>Not captured.</screen>',
     '',
-    `Their question: ${question}`,
+    `${filesNote}Their question: ${question}`,
   ].join('\n');
 }
 
@@ -341,13 +345,15 @@ export function parseRouterReply(fullText) {
   return { corrections, kind: 'answer', text: trimmed };
 }
 
-export function formatKittenPrompt({ kitten, words, serverFolder = null, offClaude = false, attachedNames = [] }) {
+const CORRECTION_NOTE = " As far as Shades can tell, their words above correct something you look after, so deal with that the way your instructions say, once you've checked their words really do say it. The rest may not be your work.";
+
+export function formatKittenPrompt({ kitten, words, serverFolder = null, offClaude = false, attachedNames = [], isCorrection = false }) {
   const folder = serverFolder || kitten.folder;
   const worksElsewhere = kitten.project && kitten.project !== kitten.folder;
   const instructions = worksElsewhere
     ? `Your instructions and what you know about them are in ${folder}. Read its CLAUDE.md before anything else.`
     : 'Your instructions and what you know about them are in your folder.';
-  const intro = `Shades, the user's desktop cat, gave you this because it's your area. ${instructions} Reply here as usual, and Shades will let them know.`;
+  const intro = `Shades, the user's desktop cat, gave you this because it's your area. ${instructions} Reply here as usual, and Shades will let them know.${isCorrection ? CORRECTION_NOTE : ''}`;
   const parts = [words, '---'];
   if (offClaude) {
     parts.push(formatOffClaudeLimits([folder]));
@@ -388,6 +394,10 @@ export function lockdownTakesFiles({ state, t3, kittens, listed }) {
 
 const LOCKDOWN_OVER = 'You turned Lockdown off while that waited its turn, so I held on to it. Send it again if you still want it to go.';
 const LOCKDOWN_KITTEN_GONE = "Lockdown's kitten isn't set up any more, so I held on to that. Turn Lockdown off on your Mac, or pick another kitten there.";
+const NO_FILES_HERE = "I can't take files while your Mac is asleep. Send the words without one, or wait for your Mac to wake.";
+const DIDNT_SEE_FILES = "I can't look at files while your Mac is asleep, so I answered without yours.";
+const LOST_THE_CORRECTION = 'I spotted a correction, but lost track of whose it was. Mind saying it again?';
+const correctionWaits = (names) => `That corrects something ${names.join(' and ')} should know, and I couldn't pass it on while your Mac is asleep. Tell me again once it wakes.`;
 const takesNoFiles = (name) => `${name} can't take files on this server.`;
 const runsOnYourMac = (name) => `${name} runs on your Mac, which is paused while your Mac is asleep. Ask again once your Mac wakes up.`;
 
@@ -471,7 +481,7 @@ export class ServerRouter {
     return null;
   }
 
-  async startServerKittenThread({ kitten, words, files = [], kittens = [] }) {
+  async startServerKittenThread({ kitten, words, files = [], kittens = [], isCorrection = false }) {
     if (kitten.runsOn !== 'server') {
       throw new Error(`${kitten.name} runs on your Mac, which is asleep right now.`);
     }
@@ -501,6 +511,7 @@ export class ServerRouter {
       serverFolder: resolved.serverFolder,
       offClaude: choice.offClaude,
       attachedNames: uploaded.map((u) => u.name),
+      isCorrection,
     });
     const launched = await this.t3.launchThread({
       projectId: resolved.projectId,
@@ -514,7 +525,21 @@ export class ServerRouter {
     return { threadId: launched.threadId, title: launched.projection?.thread?.title || '' };
   }
 
-  async #forward({ thread, words, files, kittens, listed }) {
+  async #passOnCorrection({ owners, words, kittens }) {
+    const reached = [];
+    const waiting = [];
+    for (const kitten of owners) {
+      try {
+        const { threadId, title } = await this.startServerKittenThread({ kitten, words, kittens, isCorrection: true });
+        reached.push({ kitten, threadId, title });
+      } catch {
+        waiting.push(kitten.name);
+      }
+    }
+    return { reached, waiting };
+  }
+
+  async #forward({ thread, words, files, kittens, listed, isCorrection = false }) {
     const canTakeFiles = threadMayReceiveFiles({
       threadId: thread.id,
       title: thread.title,
@@ -531,7 +556,7 @@ export class ServerRouter {
     const screenNote = fileLeftOut ? ' Their screen was left out on purpose.' : '';
     await this.t3.dispatchFollowUp({
       threadId: thread.id,
-      text: `${words}\n\n---\nPassed on from the user's desktop cat, because it carries on from your work here. Reply here as usual, and the cat will let them know.${screenNote}`,
+      text: `${words}\n\n---\nPassed on from the user's desktop cat, because it carries on from your work here. Reply here as usual, and the cat will let them know.${isCorrection ? CORRECTION_NOTE : ''}${screenNote}`,
       attachments,
       followUpBehavior: this.state.snapshot.followUpBehavior,
     });
@@ -599,6 +624,8 @@ export class ServerRouter {
       }
     }
 
+    if (files.length > 0 && this.state.snapshot.serverSendsScreen !== true) return finishRoute({ kind: 'failed', note: NO_FILES_HERE });
+
     const mention = findDirectMention(words, kittens);
     if (mention) {
       if (mention.kitten.runsOn !== 'server') {
@@ -646,6 +673,7 @@ export class ServerRouter {
       notSetUp: plannedKittens,
       sessions,
       offClaude: frontDoor.offClaude,
+      fileCount: files.length,
     });
 
     let talkThreadId = null;
@@ -669,45 +697,59 @@ export class ServerRouter {
         return finishRoute({ kind: 'failed', note: result.error });
       }
       const parsed = parseRouterReply(result.text);
+      const owners = parsed.corrections.map((number) => activeKittens[number - 1]).filter(Boolean);
+      const lostOne = owners.length < parsed.corrections.length;
+      const passOnTo = async (kittensToTell) => {
+        const { reached, waiting } = await this.#passOnCorrection({ owners: kittensToTell, words, kittens });
+        const asides = [lostOne ? LOST_THE_CORRECTION : null, waiting.length > 0 ? correctionWaits(waiting) : null].filter(Boolean);
+        return { reached, asides };
+      };
+      const finishWithCorrections = async (patch, alreadyTold = null) => {
+        const { asides } = await passOnTo(owners.filter((kitten) => kitten !== alreadyTold));
+        if (patch.kind === 'answered') return finishRoute({ ...patch, answer: [patch.answer, ...asides].join('\n\n') });
+        return finishRoute({ ...patch, note: asides.join(' ') || null });
+      };
 
       if (parsed.kind === 'kitten') {
         const picked = activeKittens[parsed.number - 1];
         if (!picked) {
-          return finishRoute({ kind: 'answered', answer: "I couldn't match that to a kitten. Try naming one with @." });
+          return finishWithCorrections({ kind: 'answered', answer: "I couldn't match that to a kitten. Try naming one with @." });
         }
         if (picked.runsOn !== 'server') {
-          return finishRoute({ kind: 'answered', answer: runsOnYourMac(picked.name) });
+          return finishWithCorrections({ kind: 'answered', answer: runsOnYourMac(picked.name) }, picked);
         }
-        const started = await this.startServerKittenThread({ kitten: picked, words, files, kittens });
+        const isCorrection = owners.includes(picked);
+        const started = await this.startServerKittenThread({ kitten: picked, words, files, kittens, isCorrection });
         this.t3.archiveThread(talkThreadId).catch(() => {});
-        return finishRoute({
-          kind: 'kitten',
+        return finishWithCorrections({
+          kind: isCorrection ? 'correction' : 'kitten',
           kittenID: picked.id,
           kittenName: picked.name,
           threadID: started.threadId,
           threadTitle: started.title || words.slice(0, 80),
-        });
+        }, picked);
       }
 
       if (parsed.kind === 'session') {
         const targetSession = sessions[parsed.number - 1];
         if (!targetSession) {
-          return finishRoute({ kind: 'answered', answer: 'I lost track of which session that was for. Try opening the thread directly.' });
+          return finishWithCorrections({ kind: 'answered', answer: 'I lost track of which session that was for. Try opening the thread directly.' });
         }
         if (targetSession.machine !== 'server') {
-          return finishRoute({ kind: 'answered', answer: runsOnYourMac(`"${targetSession.title}"`) });
+          return finishWithCorrections({ kind: 'answered', answer: runsOnYourMac(`"${targetSession.title}"`) });
         }
         const waits = this.state.snapshot.followUpBehavior === 'queue' && targetSession.isActive;
-        const { fileLeftOut } = await this.#forward({ thread: targetSession, words, files, kittens, listed });
+        const home = owners.find((kitten) => foldersOnMac(targetSession, { ...kitten, project: null }).length > 0);
+        const { fileLeftOut } = await this.#forward({ thread: targetSession, words, files, kittens, listed, isCorrection: Boolean(home) });
         this.t3.archiveThread(talkThreadId).catch(() => {});
-        return finishRoute({
-          kind: waits ? 'busySession' : 'session',
+        return finishWithCorrections({
+          kind: home ? 'correction' : waits ? 'busySession' : 'session',
           kittenID: targetSession.kittenID || null,
           kittenName: targetSession.kittenName || null,
           threadID: targetSession.id,
           threadTitle: targetSession.title,
           fileLeftOut,
-        });
+        }, home);
       }
 
       if (parsed.kind === 'handoff') {
@@ -719,21 +761,35 @@ export class ServerRouter {
           generateTitle: true,
           modelChoice: choice.model,
           runtimeMode: choice.runtimeMode,
-          text: `What they asked for: ${parsed.task}\n\nTheir own words: ${words}`,
+          text: `What they asked for: ${parsed.task}\n\nTheir own words: ${words}${files.length > 0 ? "\n\nThey attached a file that didn't come along. If you need it, ask them for it." : ''}`,
           attachments: [],
         });
         this.t3.archiveThread(talkThreadId).catch(() => {});
-        return finishRoute({
+        return finishWithCorrections({
           kind: 'handoff',
           threadID: launchedWork.threadId,
           threadTitle: parsed.task,
+          fileLeftOut: files.length > 0,
         });
       }
 
       this.t3.settleThread(talkThreadId).catch(() => {});
+      const { reached, asides } = await passOnTo(owners);
+      if (!parsed.text && reached.length > 0) {
+        return finishRoute({
+          kind: 'correction',
+          kittenID: reached[0].kitten.id,
+          kittenName: reached.map(({ kitten }) => kitten.name).join(', '),
+          threadID: reached[0].threadId,
+          threadTitle: reached[0].title || words.slice(0, 80),
+          fileLeftOut: files.length > 0,
+          note: asides.join(' ') || null,
+        });
+      }
+      if (parsed.text && files.length > 0) asides.push(DIDNT_SEE_FILES);
       return finishRoute({
         kind: 'answered',
-        answer: parsed.text || 'Hm, nothing came back. Try again?',
+        answer: [parsed.text, ...asides].filter(Boolean).join('\n\n') || 'Hm, nothing came back. Try again?',
       });
     } catch (error) {
       if (talkThreadId) this.t3.settleThread(talkThreadId).catch(() => {});
