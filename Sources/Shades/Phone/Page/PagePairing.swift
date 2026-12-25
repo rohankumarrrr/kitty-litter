@@ -134,14 +134,17 @@ enum PagePairing {
           view = null;
           cancelVoice();
           cancelTurn();
-          closeSwiped();
           kept.clear();
           seenIds.clear();
           openSteps.clear();
+          answers.clear();
+          received = null;
+          landing = null;
           lastPlaces = [];
           const stored = localStorage.getItem('shades.key');
           if (!stored || stored === pass) for (const item of ['shades.key', 'shades.drafts']) localStorage.removeItem(item);
           pass = null;
+          blank('home');
           $('words').value = '';
           attached = [];
           chips();
@@ -155,6 +158,12 @@ enum PagePairing {
           $('bar').hidden = false;
           $('top').classList.remove('away', 'searching');
           banner('');
+          for (const id of ['pillname', 'pillcat', 'label', 'alsotext', 'jumpnew', 'linktitle', 'linkaddress', 'marks']) $(id).replaceChildren();
+          delete $('pillcat').dataset.cat;
+          $('pill').removeAttribute('aria-label');
+          $('linkopen').removeAttribute('href');
+          $('query').value = '';
+          $('words').placeholder = '';
           for (const id of ['top', 'scroll', 'usage', 'intro', 'notify', 'rows', 'box', 'tabs', 'search', 'found']) $(id).hidden = true;
           drawn = new WeakMap();
           dividers = new Map();
@@ -163,9 +172,7 @@ enum PagePairing {
           hasCodeBlocks = false;
           openIdeaGroups.clear();
           $('macstatus').hidden = true;
-          $('macstatus').textContent = '';
           clearFilePreview();
-          $('usage').textContent = '';
           if (navigator.standalone || matchMedia('(display-mode: standalone)').matches) $('pairhow').textContent = words.pairHomeScreen;
           $('pair').hidden = false;
         }

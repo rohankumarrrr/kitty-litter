@@ -817,6 +817,23 @@ final class PhonePageTests: XCTestCase {
         XCTAssertEqual(["top", "intro", "notify", "rows", "box", "tabs", "search", "found"].allSatisfy(phone.isHidden), true, "and nothing kittens said shows")
     }
 
+    func testAPhoneYourMacNoLongerTakesForgetsWhatYouTypedInAQuestionAndWhereYouWere() {
+        let colour = AnswerForm.Part(key: "colour", text: "Which colour?", options: ["Plum"], values: ["p"], takesOwnWords: true)
+        let mac = Mac(book(waiting: Waiting(questions: [AgentQuestion(id: "q", threadID: "a", threadTitle: "Work", text: "Which colour?", form: AnswerForm(parts: [colour]))])))
+        let phone = open("activity", mac)
+        phone.type("A dusty teal", into: "#rows .part input")
+        XCTAssertEqual(phone.read("[...answers.values()].flat(2)") as? [String], ["A dusty teal"])
+        go(threadKey, phone)
+        XCTAssertEqual(phone.read("document.title") as? String, "\(CatWords.threadTitle) \u{2014} The Kitty Litter")
+        mac.refusing = true
+        for stream in phone.streams { phone.end(stream) }
+        phone.advance(5)
+        XCTAssertFalse(phone.isHidden("pair"), "the Mac no longer takes this phone's key")
+        XCTAssertEqual(phone.read("answers.size") as? Int, 0, "the answer you'd typed goes with the pairing")
+        XCTAssertEqual(phone.read("document.title") as? String, "The Kitty Litter", "and so does the name of the thread you were in")
+        XCTAssertEqual(phone.errors, [])
+    }
+
     func testWhatAMessageSaysIsTextAndNoAddressInItLoadsOrOpensByItself() {
         let reply = "See https://example.com/docs and ![a cat](https://example.com/cat.png)\n\n<img src=x onerror=alert(1)> [run me](javascript:alert(1))"
         let mac = Mac(book(reply: reply))
