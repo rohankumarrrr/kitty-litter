@@ -67,6 +67,7 @@ enum CatWords {
     static let previewUnsupported = "This file can't be previewed here."
     static let previewTruncated = "Showing the start of a large file."
     static let invalidJSONNotice = "Not valid JSON \u{00b7} showing raw text"
+    static let largeJSONNotice = "Too large to format \u{00b7} showing raw text"
     static let openExternally = "Open in App"
     static let openInBrowser = "Open in Browser"
     static let openInDefaultApp = "Open in default app"

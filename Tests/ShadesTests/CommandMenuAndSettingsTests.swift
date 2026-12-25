@@ -2,6 +2,7 @@ import AppKit
 @testable import Shades
 import ShadesContext
 import ShadesCore
+import ShadesVoice
 import TestSupport
 import XCTest
 
@@ -123,6 +124,60 @@ final class CommandMenuAndSettingsTests: XCTestCase {
         XCTAssertFalse(view.jumpBox.isHidden)
     }
 
+    func testHealthSaysWhatMacOSAllowsNowEachTimeYouComeBackToIt() {
+        let window = ChannelsWindow(defaults: nil)
+        window.update(makeBook())
+        let settings = window.view.inWindowSettings
+        var access = SettingsPermissionItem.Access.missing
+        settings.page.permissionsProvider = {
+            [SettingsPermissionItem(title: "Screen Recording", note: "Screen capture.", pane: .screenRecording, access: access)]
+        }
+        func said() -> [String?] { allSubviews(of: settings.page).compactMap { $0 as? SettingsFlatRow }.filter { $0.title == "Screen Recording" }.map(\.valueText) }
+        func badge() -> Int? { settings.sidebar.rows[.health]?.badgeCount }
+
+        window.view.openSettings(SettingsForm(settings: Settings(), channels: []))
+        settings.select(.health)
+        XCTAssertEqual(said(), [nil], "a button rather than a word")
+        XCTAssertEqual(badge(), 1)
+
+        access = .granted
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        XCTAssertEqual(said(), ["Granted"], "back from System Settings")
+        XCTAssertEqual(badge(), 0)
+
+        settings.select(.general)
+        access = .missing
+        settings.select(.health)
+        XCTAssertEqual(said(), [nil])
+        XCTAssertEqual(badge(), 1)
+    }
+
+    func testHealthSaysWhatTheMicrophoneIsAllowed() {
+        func microphone(_ authorization: MicrophoneSource.Authorization) -> SettingsPermissionItem? {
+            SettingsPageView.livePermissions(microphone: authorization).last
+        }
+        XCTAssertEqual(microphone(.granted)?.access, .granted)
+        XCTAssertEqual(microphone(.denied)?.access, .missing)
+        XCTAssertEqual(microphone(.notAsked)?.access, .notAsked)
+        XCTAssertEqual(SettingsPageView.livePermissions().last, microphone(MicrophoneSource.authorization), "what macOS says, never taken for granted")
+
+        let view = ChannelsView()
+        let window = host(view)
+        view.show(makeBook())
+        let settings = view.inWindowSettings
+        for (authorization, word, issues) in [(MicrophoneSource.Authorization.granted, "Granted", 0), (.denied, nil, 1), (.notAsked, "Not asked yet", 0)] as [(MicrophoneSource.Authorization, String?, Int)] {
+            settings.page.permissionsProvider = { [microphone(authorization)].compactMap { $0 } }
+            view.openSettings(SettingsForm(settings: Settings(), channels: []))
+            settings.select(.health)
+            let row = allSubviews(of: settings.page).compactMap { $0 as? SettingsFlatRow }.first { $0.title == "Microphone" }
+            XCTAssertEqual(row?.valueText, word, "\(authorization)")
+            XCTAssertEqual(allSubviews(of: settings.page).contains { $0.accessibilityIdentifier() == "Open Microphone" }, authorization == .denied, "\(authorization)")
+            XCTAssertEqual(settings.sidebar.rows[.health]?.badgeCount, issues, "\(authorization)")
+            view.closeSettings()
+        }
+        withExtendedLifetime(window) {}
+    }
+
     func testInWindowSettingsSwapsSidebarAppliesChangesInstantlyAndRestoresOnBackOrEscape() throws {
         defer {
             MessagesInk.textSize = .standard
@@ -149,8 +204,8 @@ final class CommandMenuAndSettingsTests: XCTestCase {
         view.inWindowSettings.page.openFolder = { openedFolders.append($0) }
         view.inWindowSettings.page.permissionsProvider = {
             [
-                SettingsPermissionItem(title: "Screen Recording", note: "Screen capture.", pane: .screenRecording, granted: false),
-                SettingsPermissionItem(title: "Accessibility", note: "Dictation.", pane: .accessibility, granted: true),
+                SettingsPermissionItem(title: "Screen Recording", note: "Screen capture.", pane: .screenRecording, access: .missing),
+                SettingsPermissionItem(title: "Accessibility", note: "Dictation.", pane: .accessibility, access: .granted),
             ]
         }
 

@@ -91,19 +91,23 @@ extension ChannelPane {
             }
         }
 
+        func placeRuns(of exchangeID: String, speaker: Speaker, isGoing: Bool) -> Bool {
+            var placedGoingRun = false
+            for run in runsByExchange[exchangeID] ?? [] where !placedRuns.contains(run.id) {
+                let runIsGoing = run.endedAt == nil && isGoing
+                guard WorkStepRow.isWorthShowing(run, isGoing: runIsGoing, now: currentNow) else { continue }
+                placedRuns.insert(run.id)
+                result.append(.work(run, speaker: speaker, isGoing: runIsGoing))
+                if runIsGoing { placedGoingRun = true }
+            }
+            return placedGoingRun
+        }
+
         for row in rows {
             switch row {
             case .message(let message):
                 if message.kind == .reply {
-                    var placedGoingRun = false
-                    if let run = runsByExchange[message.exchangeID]?.first(where: { !placedRuns.contains($0.id) }) {
-                        let runIsGoing = run.endedAt == nil && (isThreadGoing || message.isStillGoing)
-                        if WorkStepRow.isWorthShowing(run, isGoing: runIsGoing, now: currentNow) {
-                            placedRuns.insert(run.id)
-                            result.append(.work(run, speaker: message.speaker, isGoing: runIsGoing))
-                            placedGoingRun = runIsGoing
-                        }
-                    }
+                    let placedGoingRun = placeRuns(of: message.exchangeID, speaker: message.speaker, isGoing: isThreadGoing || message.isStillGoing)
                     if let failure = message.failure, message.text == nil, message.files.isEmpty {
                         let isLatest = message.id == lastFailedReplyID
                         if isLatest { placedThreadStoppedNotice = true }
@@ -135,13 +139,8 @@ extension ChannelPane {
                     } else {
                         result.append(.channel(row))
                     }
-                    if !replyExchanges.contains(message.exchangeID),
-                       let run = runsByExchange[message.exchangeID]?.first(where: { !placedRuns.contains($0.id) }) {
-                        let runIsGoing = run.endedAt == nil && isThreadGoing
-                        if WorkStepRow.isWorthShowing(run, isGoing: runIsGoing, now: currentNow) {
-                            placedRuns.insert(run.id)
-                            result.append(.work(run, speaker: defaultSpeaker, isGoing: runIsGoing))
-                        }
+                    if !replyExchanges.contains(message.exchangeID) {
+                        _ = placeRuns(of: message.exchangeID, speaker: defaultSpeaker, isGoing: isThreadGoing)
                     }
                 }
             case .approval, .question, .report:

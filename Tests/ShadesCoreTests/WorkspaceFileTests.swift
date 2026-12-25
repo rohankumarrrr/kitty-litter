@@ -1,5 +1,5 @@
 import Foundation
-import ShadesCore
+@testable import ShadesCore
 import XCTest
 
 final class WorkspaceFileTests: XCTestCase {
@@ -366,6 +366,24 @@ final class WorkspaceFileTests: XCTestCase {
         XCTAssertTrue(WorkspaceFile.isValidContent(Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]), for: .image))
         XCTAssertTrue(WorkspaceFile.isValidContent(Data([0xFF, 0xD8, 0xFF, 0xE0]), for: .image))
         XCTAssertTrue(WorkspaceFile.isValidContent(Data("GIF89a".utf8), for: .image))
+    }
+
+    func testVersionsAndSettingsNamesInCodeArentFiles() {
+        for code in ["1.4.2", "v2.0.1", "user.name", "settings.phone", "obj.field", "schema.proto"] {
+            XCTAssertEqual(WorkspaceFile.references(in: "It's `\(code)` now.").map(\.path), [], code)
+            XCTAssertNil(WorkspaceFile.normalizeInlineCode(code), code)
+        }
+        for code in ["report.docx", "budget.xlsx", "slides.pptx", "recording.m4a", "summary.pdf", "outputs/schema.proto", "outputs/1.4.2"] {
+            XCTAssertEqual(WorkspaceFile.references(in: "Saved `\(code)`.").map(\.path), [code], code)
+            XCTAssertEqual(WorkspaceFile.normalizeInlineCode(code)?.path, code)
+        }
+        XCTAssertEqual(WorkspaceFile.references(in: "Saved [the schema](schema.proto).").map(\.path), ["schema.proto"], "a link says it's a file")
+    }
+
+    func testThePhoneHubKnowsTheSameFileNames() throws {
+        let hub = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("hub/src/requests.mjs"), encoding: .utf8)
+        let list = try XCTUnwrap(hub.firstMatch(of: #/const OTHER_FILE_EXTENSIONS = new Set\(\[(?<items>[\s\S]*?)\]\);/#)?.output.items)
+        XCTAssertEqual(Set(list.matches(of: #/'(\w+)'/#).map { String($0.output.1) }), WorkspaceFile.otherFileExtensions, "Copy WorkspaceFile.otherFileExtensions into OTHER_FILE_EXTENSIONS in hub/src/requests.mjs.")
     }
 
     func testGuardrailsRejectCrossUserHomeNestedRootTruncationAndHandleComplexMarkdown() {

@@ -1065,6 +1065,69 @@ final class ChannelsWindowTests: XCTestCase {
         XCTAssertEqual(seen, [.activity, .channel(.of(steve)), inThread])
     }
 
+    private var pagesOverTheConversation: [(name: String, open: (ChannelsView) -> Void)] {
+        let form = SettingsForm(settings: Settings(), channels: [])
+        return [
+            ("Settings", { $0.openSettings(form) }),
+            ("Routines", { $0.selectCustomSection(ChannelsView.routinesSectionID) }),
+            ("Usage", { $0.openUsage() }),
+            ("Settings over Usage", { $0.openUsage(); $0.openSettings(form) }),
+            ("Settings over Routines", { $0.selectCustomSection(ChannelsView.routinesSectionID); $0.openSettings(form) }),
+        ]
+    }
+
+    func testANotificationsThreadShowsOverWhateverPageWasOpen() {
+        for page in pagesOverTheConversation {
+            for place in [inThread, .channel(.of(pepper)), .activity] {
+                let view = view()
+                view.show(book())
+                view.select(inThread)
+                page.open(view)
+                view.show(book())
+                XCTAssertTrue(view.isShowingCustomPage, "\(page.name) stays while kittens talk")
+
+                view.show(book(), selecting: place)
+                XCTAssertFalse(view.isShowingCustomPage, "\(page.name) makes way for \(place)")
+                XCTAssertFalse(view.isSettingsOpen, page.name)
+                XCTAssertNil(view.activeCustomSection, page.name)
+                XCTAssertEqual(view.selection, place, page.name)
+            }
+        }
+    }
+
+    func testNothingCountsAsSeenUnderAPageUntilItCloses() async {
+        for page in pagesOverTheConversation {
+            let view = view()
+            view.show(book())
+            view.select(inThread)
+            var seen: [ChannelSelection] = []
+            view.onSeen = { seen.append($0) }
+            page.open(view)
+            view.show(book(exchanges: 2))
+            await nextTurn()
+            XCTAssertEqual(seen, [], "\(page.name) covers what just came in")
+
+            view.perform(.activity)
+            await nextTurn()
+            XCTAssertEqual(seen, [.activity], "going elsewhere from \(page.name) never passes the thread it covered off as read")
+        }
+
+        let view = view()
+        view.show(book())
+        view.select(inThread)
+        var seen: [ChannelSelection] = []
+        view.onSeen = { seen.append($0) }
+        view.openSettings(SettingsForm(settings: Settings(), channels: []))
+        view.show(book(exchanges: 2))
+        view.closeSettings()
+        await nextTurn()
+        XCTAssertEqual(seen, [inThread], "closing Settings shows the thread again")
+    }
+
+    private func nextTurn() async {
+        await withCheckedContinuation { turn in DispatchQueue.main.async { turn.resume() } }
+    }
+
     func testTheNewLineStaysWhereItWasWithAWayUpToItUntilYouMoveOn() throws {
         let view = view()
         var unread = book(exchanges: 30)

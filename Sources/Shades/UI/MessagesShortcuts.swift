@@ -832,12 +832,6 @@ final class CheatsheetView: QuietView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    override var wantsUpdateLayer: Bool { true }
-
-    override func updateLayer() {
-        layer?.backgroundColor = MessagesInk.sidebar.withAlphaComponent(0.55).cgColor
-    }
-
     private typealias Groups = ArraySlice<(title: String, rows: [(keys: String, does: String)])>
 
     private static func height(of groups: Groups) -> CGFloat {
@@ -1098,13 +1092,8 @@ extension ChannelsView {
             onSettings?()
         case .newThread:
             if isSettingsOpen { closeSettings() }
-            if let channelID = selection.channelID {
-                select(.channel(channelID))
-                kittenPage.focusComposer()
-            } else {
-                select(.channel(.shades))
-                kittenPage.focusComposer()
-            }
+            select(.channel(selection.channelID ?? .shades))
+            perform(.compose)
         case .select(let selection):
             if isSettingsOpen { closeSettings() }
             if let thread = selection.thread {

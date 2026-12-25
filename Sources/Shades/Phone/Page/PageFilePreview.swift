@@ -370,7 +370,7 @@ enum PageFilePreview {
               ]);
             } else {
               setModePills([]);
-              setPreviewNotice(words.invalidJSON);
+              if (!data.truncated) setPreviewNotice(words.invalidJSON);
             }
             const pre = el('pre', 'file-pre');
             if (pretty != null && previewMode === 'formatted') {

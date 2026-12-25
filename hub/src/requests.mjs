@@ -72,6 +72,11 @@ const BLOCKED_EXTENSIONS = new Set([
 ]);
 
 const BARE_DOC_EXTENSIONS = new Set(['pdf', 'md', 'markdown', 'csv', 'tsv', 'tex', 'bib', 'rtf']);
+const OTHER_FILE_EXTENSIONS = new Set([
+  'aac', 'bmp', 'doc', 'docx', 'epub', 'heif', 'ipynb', 'm4a', 'm4v',
+  'mov', 'mp3', 'mp4', 'odp', 'ods', 'odt', 'ppt', 'pptx', 'tif',
+  'tiff', 'wav', 'xls', 'xlsx', 'zip',
+]);
 const DOMAIN_TLDS = new Set(['ai', 'app', 'cloud', 'co', 'codes', 'com', 'dev', 'edu', 'gov', 'io', 'net', 'org', 'sh', 'so', 'tech', 'xyz']);
 const SHELL_COMMANDS = new Set([
   'awk', 'bash', 'cat', 'cd', 'chmod', 'chown', 'code', 'cp', 'curl',
@@ -602,7 +607,8 @@ export function extractWorkspaceFiles(reply, roots = [], isServer = false, limit
     occupied.push([span.start, span.end]);
     if (!isLikelyInlineCodePath(span.inner)) continue;
     const ref = normalizeWorkspaceFile(span.inner, preparedRoots, isServer);
-    if (ref) candidates.push({ pos: span.start, ref });
+    if (!ref || (ref.kind === 'other' && !span.inner.includes('/') && !OTHER_FILE_EXTENSIONS.has(ref.ext))) continue;
+    candidates.push({ pos: span.start, ref });
   }
 
   occupied.sort((a, b) => a[0] - b[0]);

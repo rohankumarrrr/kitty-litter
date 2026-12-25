@@ -45,8 +45,9 @@ extension AppController {
                 self?.sendFix(description, snapshot: snapshot, onOwnWindow: onOwnWindow)
             },
             onCancel: { [weak self] in
-                self?.fixIsOpen = false
-                self?.stage.catGoHome()
+                guard let self else { return }
+                fixIsOpen = false
+                if !catIsAway { stage.catGoHome() }
             }
         ))
     }
