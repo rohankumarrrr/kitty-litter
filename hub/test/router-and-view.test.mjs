@@ -224,7 +224,7 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
       }
       const [chooseRow, askRow, ideaRow] = cards;
       assert.match(chooseRow.answer, /Postgres/);
-      assert.match(ideaRow.title, /Add metrics endpoint/);
+      assert.match(ideaRow.text, /Add metrics endpoint/);
 
       for (const [act, id, values] of [
         ['choose', chooseRow.id, ['0', '1']],

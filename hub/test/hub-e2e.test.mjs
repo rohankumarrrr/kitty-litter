@@ -397,8 +397,9 @@ describe('Always-On Mobile Hub end-to-end lifecycle', () => {
       await new Promise((r) => setTimeout(r, 40));
 
       await hub.t3.getThreadProjection('th-srv-1');
-      const allowChange = await actPost({ act: 'ask', id: 'server:th-srv-1:run-srv-1:1', value: 'accept' });
-      assert.equal(allowChange.status, 409);
+      for (const value of ['accept', 'decline']) {
+        assert.equal((await actPost({ act: 'ask', id: 'server:th-srv-1:run-srv-1:1', value })).status, 409, value);
+      }
       const ignoreChange = await actPost({ act: 'ask', id: 'server:th-srv-1:run-srv-1:1', value: 'ignore' });
       assert.equal(ignoreChange.status, 200);
 

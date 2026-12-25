@@ -1110,10 +1110,10 @@ function buildActivityRows(model) {
       const row = {
         kind: 'report',
         id: entry.id,
-        title: entry.idea.idea,
+        title: kitten?.name || 'Shades',
         name: kitten?.name || 'Shades',
         footer: `${detail}. ${ANSWERED_ON_YOUR_MAC}`,
-        text: entry.idea.why,
+        text: `${entry.idea.idea}\n\n${entry.idea.why}`,
         cat: catKeyFor('sit', kitten?.color),
         at: Math.round(entry.at || model.nowMs),
         group: kitten?.id || 'shades',

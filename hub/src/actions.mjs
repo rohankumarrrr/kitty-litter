@@ -298,9 +298,7 @@ export class StandbyActions {
     if (!entry) return { status: 409 };
 
     if (entry.change) {
-      if (ask.value !== 'ignore' && ask.value !== 'decline') {
-        return { status: 409 };
-      }
+      if (ask.value !== 'ignore') return { status: 409 };
       this.state.localAnsweredCards.add(entry.id);
       this.state.recordReconcileAction({ kind: 'dismissChange', id: entry.id, value: ask.value });
       this.onChange();
