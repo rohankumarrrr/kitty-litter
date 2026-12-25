@@ -92,7 +92,7 @@ class ChannelsPanel: NSPanel {
 }
 
 extension NSWindow {
-    fileprivate var fieldEditorControl: NSView? {
+    var fieldEditorControl: NSView? {
         guard let text = firstResponder as? NSTextView, text.isFieldEditor else { return nil }
         return text.delegate as? NSView
     }

@@ -59,6 +59,29 @@ enum OpalMenu {
     }
 }
 
+@MainActor
+private struct KeyboardHolder {
+    private weak var responder: NSResponder?
+    private var caret: NSRange?
+
+    init(_ view: NSView) {
+        responder = view
+    }
+
+    init(in window: NSWindow?) {
+        responder = window?.fieldEditorControl ?? window?.firstResponder
+        if window?.fieldEditorControl != nil { caret = (window?.firstResponder as? NSTextView)?.selectedRange() }
+    }
+
+    func takeBack(in window: NSWindow?) {
+        guard let window, let responder else { return }
+        if let view = responder as? NSView, view.window !== window { return }
+        window.makeFirstResponder(responder)
+        guard let caret, let editor = window.firstResponder as? NSTextView, NSMaxRange(caret) <= (editor.string as NSString).length else { return }
+        editor.setSelectedRange(caret)
+    }
+}
+
 final class OpalMenuView: QuietView {
     private static let labelHeight = Opal.Space.row
     private static let separatorHeight = Opal.Space.tight * 2 + Opal.line
@@ -73,7 +96,7 @@ final class OpalMenuView: QuietView {
     private(set) var rowFrames: [NSRect] = []
     private(set) var openSubmenu: OpalMenuView?
     private weak var scrim: OpalOverlayScrim?
-    private weak var previousResponder: NSResponder?
+    private var keyboardBefore: KeyboardHolder?
     private var pivot: NSPoint = .zero
     private var opensUp = false
     private var tracking: NSTrackingArea?
@@ -177,7 +200,7 @@ final class OpalMenuView: QuietView {
         setFrameOrigin(NSPoint(x: x.rounded(), y: y.rounded()))
         overlay.addSubview(self)
         pivot = NSPoint(x: min(max(target.midX - x, 0), bounds.width), y: opensUp ? bounds.maxY : bounds.minY)
-        previousResponder = window?.firstResponder
+        keyboardBefore = KeyboardHolder(in: window)
         if alignSelected != nil {
             Motion.byKey { Motion.show(self, .menu(from: pivot, opensUp: opensUp)) }
         } else {
@@ -201,7 +224,7 @@ final class OpalMenuView: QuietView {
         setFrameOrigin(NSPoint(x: x.rounded(), y: y.rounded()))
         overlay.addSubview(self)
         pivot = NSPoint(x: 0, y: bounds.maxY)
-        previousResponder = window?.firstResponder
+        keyboardBefore = KeyboardHolder(in: window)
         Motion.show(self, .menu(from: pivot, opensUp: true))
         window?.makeFirstResponder(self)
     }
@@ -222,16 +245,17 @@ final class OpalMenuView: QuietView {
         setFrameOrigin(NSPoint(x: x.rounded(), y: y.rounded()))
         overlay.addSubview(self)
         pivot = NSPoint(x: 0, y: opensUp ? bounds.maxY : 0)
-        previousResponder = window?.firstResponder
+        keyboardBefore = KeyboardHolder(in: window)
         Motion.show(self, .menu(from: pivot, opensUp: opensUp))
         window?.makeFirstResponder(self)
     }
 
     func dismiss() {
         closeSubmenu()
-        let prior = previousResponder
-        previousResponder = nil
+        let prior = keyboardBefore
+        keyboardBefore = nil
         let targetWindow = window
+        let hadKeyboard = targetWindow?.firstResponder === self
         let callback = onDismiss
         onDismiss = nil
         if let scrim {
@@ -241,9 +265,7 @@ final class OpalMenuView: QuietView {
         } else {
             Motion.remove(self, .menu(from: pivot, opensUp: opensUp))
         }
-        if let prior, targetWindow?.firstResponder === self {
-            targetWindow?.makeFirstResponder(prior)
-        }
+        if hadKeyboard { prior?.takeBack(in: targetWindow) }
         callback?()
     }
 
@@ -257,12 +279,9 @@ final class OpalMenuView: QuietView {
         let x = rightX + menu.frame.width <= parent.bounds.width - Opal.Space.small ? rightX : max(Opal.Space.small, frame.minX - menu.frame.width)
         let y = min(max(rowInParent.minY - menu.density.pad, Opal.Space.small), max(Opal.Space.small, parent.bounds.height - menu.frame.height - Opal.Space.small))
         menu.setFrameOrigin(NSPoint(x: x.rounded(), y: y.rounded()))
+        menu.keyboardBefore = KeyboardHolder(self)
         menu.onDismiss = { [weak self] in self?.dismiss() }
-        menu.onCloseSubmenu = { [weak self] in
-            guard let self else { return }
-            self.closeSubmenu()
-            self.window?.makeFirstResponder(self)
-        }
+        menu.onCloseSubmenu = { [weak self] in self?.closeSubmenu() }
         parent.addSubview(menu)
         openSubmenu = menu
         Motion.show(menu, .menu(from: NSPoint(x: 0, y: menu.density.pad), opensUp: false))
@@ -271,12 +290,11 @@ final class OpalMenuView: QuietView {
     }
 
     func closeSubmenu() {
-        guard let openSubmenu else { return }
-        openSubmenu.closeSubmenu()
-        openSubmenu.onDismiss = nil
-        openSubmenu.onCloseSubmenu = nil
-        Motion.remove(openSubmenu, .menu(from: .zero, opensUp: false))
-        self.openSubmenu = nil
+        guard let closing = openSubmenu else { return }
+        openSubmenu = nil
+        closing.onDismiss = nil
+        closing.onCloseSubmenu = nil
+        if closing.superview != nil { closing.dismiss() }
     }
 
     func activate(_ index: Int) {
@@ -560,7 +578,7 @@ final class OpalPopover: QuietView {
     var onDismiss: (() -> Void)?
 
     private weak var scrim: OpalOverlayScrim?
-    private weak var previousResponder: NSResponder?
+    private var keyboardBefore: KeyboardHolder?
     private var pivot: NSPoint = .zero
     private var opensUp = false
 
@@ -621,15 +639,16 @@ final class OpalPopover: QuietView {
         setFrameOrigin(NSPoint(x: x, y: y.rounded()))
         overlay.addSubview(self)
         pivot = NSPoint(x: min(max(target.midX - x, 0), bounds.width), y: opensUp ? bounds.maxY : bounds.minY)
-        previousResponder = window?.firstResponder
+        keyboardBefore = KeyboardHolder(in: window)
         Motion.show(self, .menu(from: pivot, opensUp: opensUp))
         window?.makeFirstResponder(self)
     }
 
     func dismiss() {
-        let prior = previousResponder
-        previousResponder = nil
+        let prior = keyboardBefore
+        keyboardBefore = nil
         let targetWindow = window
+        let hadKeyboard = (targetWindow?.firstResponder as? NSView)?.isDescendant(of: self) == true
         let callback = onDismiss
         onDismiss = nil
         if let scrim {
@@ -639,9 +658,7 @@ final class OpalPopover: QuietView {
         } else {
             Motion.remove(self, .menu(from: pivot, opensUp: opensUp))
         }
-        if let prior, targetWindow?.firstResponder === self {
-            targetWindow?.makeFirstResponder(prior)
-        }
+        if hadKeyboard { prior?.takeBack(in: targetWindow) }
         callback?()
     }
 

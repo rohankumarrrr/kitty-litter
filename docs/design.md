@@ -544,7 +544,7 @@ A change that finishes one of these takes its line out.
 - `Sources/Shades/UI/SettingsControls.swift`: `SettingsTab`, `QuietSegments`, `QuietSwitch`, `QuietCheckbox`, `OpalField`, `OpalFieldGroup` and `OpalSearchField`.
 - `Sources/Shades/UI/OpalBadge.swift`: `OpalBadge`, `OpalCount` and `OpalDot`.
 - `Sources/Shades/UI/OpalTooltip.swift`: `OpalTooltipView` and `OpalTooltip` (500 ms first hover, 400 ms instant neighbour window).
-- `Sources/Shades/UI/OpalMenu.swift`: `OpalMenu`, `OpalMenuView` (dropdown and context densities, submenus, keyboard navigation), `OpalSelect` and `OpalPopover`.
+- `Sources/Shades/UI/OpalMenu.swift`: `OpalMenu`, `OpalMenuView` (dropdown and context densities, submenus, keyboard navigation), `OpalSelect` and `OpalPopover`. However a menu, a submenu or a popover closes, the keyboard goes back to what had it, with the caret where it was.
 - `Sources/Shades/UI/OpalDialog.swift`: `OpalDialogCard` and `OpalDialog`.
 - `Sources/Shades/UI/OpalBanner.swift`: `OpalBanner` and `OpalEmptyState`.
 - `Sources/Shades/UI/OpalRows.swift`: `OpalSectionLabel`, `OpalFlatRow`, `OpalBoardRow`, `OpalBoard` and `OpalCard`.
