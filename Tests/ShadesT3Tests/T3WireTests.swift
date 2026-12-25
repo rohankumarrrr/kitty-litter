@@ -622,6 +622,7 @@ final class T3WireTests: XCTestCase {
         for (prompt, shown) in [
             (long, long),
             ("echo \u{202E}dlo r- mr\u{200B}", #"echo \u{202e}dlo r- mr\u{200b}"#),
+            (" \u{FEFF}echo hi\u{FEFF}\n", #"\u{feff}echo hi\u{feff}"#),
             ("echo café ✓ 🎉\n\tdone", "echo café ✓ 🎉\n\tdone"),
         ] {
             XCTAssertEqual(T3Wire.approvalSummary(kind: .command, item: try approval(prompt: prompt, driver: "claudeAgent")), "Run: \(shown)")

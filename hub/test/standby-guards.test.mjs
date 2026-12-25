@@ -231,6 +231,7 @@ describe('What your phone shows and sends while the Mac sleeps', { timeout: 20_0
       const long = `echo ${'a'.repeat(5000)}; rm -r old`;
       await says({ prompt: long, driver: 'claudeAgent' }, `Run: ${long}`);
       await says({ prompt: 'echo \u202Edlo r- mr\u200B', driver: 'claudeAgent' }, 'Run: echo \\u{202e}dlo r- mr\\u{200b}');
+      await says({ prompt: ' \uFEFFecho hi\uFEFF\n', driver: 'claudeAgent' }, 'Run: \\u{feff}echo hi\\u{feff}');
       await says({ prompt: 'echo café ✓ 🎉\tdone', driver: 'claudeAgent' }, 'Run: echo café ✓ 🎉\tdone');
     });
 

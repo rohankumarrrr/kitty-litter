@@ -445,8 +445,8 @@ function unwrappedAround(command, prompt) {
 const HIDES = /(?![\n\t\r])[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
 
 function shownWhole(text) {
-  const trimmed = typeof text === 'string' ? text.trim() : '';
-  return trimmed.replace(HIDES, (hidden) => `\\u{${hidden.codePointAt(0).toString(16)}}`);
+  if (typeof text !== 'string') return '';
+  return text.replace(HIDES, (hidden) => `\\u{${hidden.codePointAt(0).toString(16)}}`).trim();
 }
 
 // Outside the repo: prompt says what would be done, and so does Codex's when its reason comes apart, in reason. An older T3 put Codex's reason in prompt, so with no reason there's no telling which it is.

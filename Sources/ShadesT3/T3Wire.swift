@@ -1361,8 +1361,8 @@ enum T3Wire {
     }
 
     private static func shown(_ text: String?) -> String? {
-        guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
-        return ChangeRequests.showingWhatHides(in: trimmed)
+        let whole = ChangeRequests.showingWhatHides(in: text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return whole.isEmpty ? nil : whole
     }
 
     struct ServerConfig: Decodable {
