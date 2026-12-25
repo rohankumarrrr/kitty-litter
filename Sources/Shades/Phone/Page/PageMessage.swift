@@ -116,7 +116,12 @@ enum PageMessage {
               if (block.kind === 'code') {
                 lines += 2 + countLines(block.code);
               } else if (block.kind === 'table') {
-                lines += 2 + (block.rows ? block.rows.length * 2.5 : 0);
+                lines += 2;
+                for (const row of block.rows || []) {
+                  let text = '';
+                  for (const cell of row) for (const part of cell) text += part.text || '';
+                  lines += Math.max(2.5, 1 + countLines(text));
+                }
               } else if (block.kind === 'rule') {
                 lines += 2;
               } else if (block.spans) {
