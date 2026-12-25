@@ -310,6 +310,7 @@ enum MessageSearch {
         if Markup.isPlainText(text) { return text }
         var output = ""
         output.reserveCapacity(text.utf8.count)
+        var marks = EmphasisMarks()
         var inFence: (char: Character, count: Int)?
         var lineStart = text.startIndex
         let end = text.endIndex
@@ -342,19 +343,23 @@ enum MessageSearch {
                 continue
             }
             if let opened = openingFence(trimmed) {
+                marks.endParagraph()
                 inFence = opened
                 continue
             }
             if trimmed.isEmpty || isThematicBreak(trimmed) || isTableDivider(trimmed) {
+                marks.endParagraph()
                 appendSpace()
                 continue
             }
             let content = stripLinePrefix(trimmed)
-            stripInline(content, into: &output)
+            if content.startIndex != trimmed.startIndex { marks.endParagraph() }
+            stripInline(content, into: &output, marks: &marks)
             appendSpace()
         }
+        marks.endParagraph()
         if output.last == " " { output.removeLast() }
-        return output
+        return marks.removed(from: output)
     }
 
     private static func openingFence(_ line: Substring) -> (char: Character, count: Int)? {
@@ -454,7 +459,7 @@ enum MessageSearch {
         if !output.isEmpty, output.last != " " { output.append(" ") }
     }
 
-    private static func stripInline(_ slice: Substring, into output: inout String) {
+    private static func stripInline(_ slice: Substring, into output: inout String, marks: inout EmphasisMarks) {
         var index = slice.startIndex
         let end = slice.endIndex
 
@@ -506,7 +511,7 @@ enum MessageSearch {
                 if openBracket < end, slice[openBracket] == "[",
                    let (label, afterLink) = parseLink(slice, openBracket: openBracket)
                 {
-                    stripInline(label, into: &output)
+                    stripInline(label, into: &output, marks: &marks)
                     index = afterLink
                     continue
                 }
@@ -542,18 +547,13 @@ enum MessageSearch {
                 index = slice.index(after: index)
                 continue
             }
-            if ch == "*" || ch == "~" {
-                index = slice.index(after: index)
-                continue
-            }
-            if ch == "_" {
-                let prevIsWord = index > slice.startIndex && isWordChar(slice[slice.index(before: index)])
-                let next = slice.index(after: index)
-                let nextIsWord = next < end && isWordChar(slice[next])
-                if prevIsWord && nextIsWord {
-                    output.append(ch)
-                }
-                index = next
+            if EmphasisMarks.isMark(ch) {
+                let run = slice[index...].prefix { $0 == ch }
+                let before = index > slice.startIndex ? slice[slice.index(before: index)] : nil
+                let after = run.endIndex < end ? slice[run.endIndex] : nil
+                marks.note(ch, count: run.count, at: output.utf8.count, after: before, before: after)
+                output.append(contentsOf: run)
+                index = run.endIndex
                 continue
             }
             output.append(ch)
@@ -643,7 +643,7 @@ enum MessageSearch {
         }
         while end > start {
             let last = slice[slice.index(before: end)]
-            if last == "." || last == "," || last == ";" || last == "!" || last == "?" || last == ")" || last == "]" {
+            if ".,;:!?)]*_~".contains(last) {
                 end = slice.index(before: end)
             } else {
                 break
@@ -658,10 +658,6 @@ enum MessageSearch {
     private static func isASCIIPunctuation(_ ch: Character) -> Bool {
         guard let ascii = ch.asciiValue else { return false }
         return (ascii >= 33 && ascii <= 47) || (ascii >= 58 && ascii <= 64) || (ascii >= 91 && ascii <= 96) || (ascii >= 123 && ascii <= 126)
-    }
-
-    private static func isWordChar(_ ch: Character) -> Bool {
-        ch.isLetter || ch.isNumber
     }
 
     private static func snippet(of plain: String, around words: [String]) -> String {
