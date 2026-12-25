@@ -5,6 +5,8 @@ import https from 'node:https';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const DEFAULT_MAX_FRAME_BYTES = 80 * 1024 * 1024;
+const MAX_HEADER_BYTES = 14;
+const SMALL_PIECE_BYTES = 16 * 1024;
 
 function acceptDigest(key) {
   return crypto.createHash('sha1').update(`${key}${WS_GUID}`).digest('base64');
@@ -45,6 +47,24 @@ function encodeFrame(opcode, payloadBuf, mask) {
   return frame;
 }
 
+function unmask(payload, maskKey) {
+  const words = new Uint32Array(payload.buffer, payload.byteOffset, payload.length >>> 2);
+  const [maskWord] = new Uint32Array(Uint8Array.from(maskKey).buffer);
+  for (let i = 0; i < words.length; i += 1) words[i] ^= maskWord;
+  for (let i = words.length * 4; i < payload.length; i += 1) payload[i] ^= maskKey[i & 3];
+}
+
+function addPiece(pieces, piece) {
+  let firstMerged = pieces.length;
+  let mergedBytes = piece.length;
+  while (firstMerged > 0 && mergedBytes < SMALL_PIECE_BYTES && pieces[firstMerged - 1].length <= mergedBytes) {
+    firstMerged -= 1;
+    mergedBytes += pieces[firstMerged].length;
+  }
+  const smaller = pieces.splice(firstMerged);
+  pieces.push(smaller.length === 0 ? piece : Buffer.concat([...smaller, piece], mergedBytes));
+}
+
 export class WebSocketConnection extends EventEmitter {
   constructor(socket, { isClient, maxFrameBytes = DEFAULT_MAX_FRAME_BYTES, initialBuffer = null } = {}) {
     super();
@@ -52,7 +72,9 @@ export class WebSocketConnection extends EventEmitter {
     this.isClient = Boolean(isClient);
     this.maxFrameBytes = maxFrameBytes;
     this.closed = false;
-    this.buffer = initialBuffer && initialBuffer.length > 0 ? Buffer.from(initialBuffer) : Buffer.alloc(0);
+    this.arrived = [];
+    this.arrivedBytes = 0;
+    this.neededBytes = 0;
     this.fragments = [];
     this.fragmentOpcode = null;
     this.fragmentBytes = 0;
@@ -73,7 +95,8 @@ export class WebSocketConnection extends EventEmitter {
     socket.on('close', () => this.#finish(1006, ''));
     socket.on('end', () => this.#finish(1000, ''));
 
-    if (this.buffer.length > 0) {
+    if (initialBuffer && initialBuffer.length > 0) {
+      this.#keep(Buffer.from(initialBuffer));
       queueMicrotask(() => this.#drain());
     }
   }
@@ -134,14 +157,49 @@ export class WebSocketConnection extends EventEmitter {
 
   #onData(chunk) {
     if (this.closed) return;
-    this.buffer = this.buffer.length === 0 ? chunk : Buffer.concat([this.buffer, chunk]);
-    this.#drain();
+    this.emit('received');
+    this.#keep(chunk);
+    if (this.arrivedBytes >= this.neededBytes) this.#drain();
+  }
+
+  #keep(chunk) {
+    addPiece(this.arrived, chunk);
+    this.arrivedBytes += chunk.length;
+  }
+
+  #isShortOf(bytes) {
+    this.neededBytes = bytes;
+    return this.arrivedBytes < bytes;
+  }
+
+  #peekHeader() {
+    const [first] = this.arrived;
+    if (first.length >= MAX_HEADER_BYTES) return first;
+    return Buffer.concat(this.arrived, Math.min(MAX_HEADER_BYTES, this.arrivedBytes));
+  }
+
+  #take(count) {
+    const taken = Buffer.allocUnsafeSlow(count);
+    let filled = 0;
+    let emptied = 0;
+    while (filled < count) {
+      const piece = this.arrived[emptied];
+      const copied = piece.copy(taken, filled);
+      filled += copied;
+      if (copied === piece.length) emptied += 1;
+      else this.arrived[emptied] = piece.subarray(copied);
+    }
+    this.arrived.splice(0, emptied);
+    this.arrivedBytes -= count;
+    this.neededBytes = 0;
+    return taken;
   }
 
   #drain() {
-    while (!this.closed && this.buffer.length >= 2) {
-      const b0 = this.buffer[0];
-      const b1 = this.buffer[1];
+    while (!this.closed && !this.#isShortOf(2)) {
+      const header = this.#peekHeader();
+      const b0 = header[0];
+      const b1 = header[1];
       const fin = (b0 & 0x80) !== 0;
       const rsv = b0 & 0x70;
       const opcode = b0 & 0x0f;
@@ -163,12 +221,12 @@ export class WebSocketConnection extends EventEmitter {
       }
 
       if (length === 126) {
-        if (this.buffer.length < 4) return;
-        length = this.buffer.readUInt16BE(2);
+        if (this.#isShortOf(4)) return;
+        length = header.readUInt16BE(2);
         offset = 4;
       } else if (length === 127) {
-        if (this.buffer.length < 10) return;
-        const big = this.buffer.readBigUInt64BE(2);
+        if (this.#isShortOf(10)) return;
+        const big = header.readBigUInt64BE(2);
         if (big > BigInt(this.maxFrameBytes)) {
           this.close(1009, 'too-big');
           return;
@@ -182,22 +240,12 @@ export class WebSocketConnection extends EventEmitter {
         return;
       }
 
-      const maskBytes = masked ? 4 : 0;
-      const frameEnd = offset + maskBytes + length;
-      if (this.buffer.length < frameEnd) return;
+      const headerLength = offset + (masked ? 4 : 0);
+      if (this.#isShortOf(headerLength + length)) return;
 
-      let payload;
-      if (masked) {
-        const maskKey = this.buffer.subarray(offset, offset + 4);
-        const start = offset + 4;
-        payload = Buffer.allocUnsafe(length);
-        for (let i = 0; i < length; i += 1) {
-          payload[i] = this.buffer[start + i] ^ maskKey[i & 3];
-        }
-      } else {
-        payload = Buffer.from(this.buffer.subarray(offset, frameEnd));
-      }
-      this.buffer = this.buffer.subarray(frameEnd);
+      const maskKey = this.#take(headerLength).subarray(offset);
+      const payload = this.#take(length);
+      if (masked) unmask(payload, maskKey);
 
       if (opcode >= 0x8) {
         if (!fin || length > 125) {
@@ -233,7 +281,7 @@ export class WebSocketConnection extends EventEmitter {
           this.close(1009, 'too-big');
           return;
         }
-        this.fragments.push(payload);
+        addPiece(this.fragments, payload);
         if (fin) {
           const full = Buffer.concat(this.fragments);
           const kind = this.fragmentOpcode;

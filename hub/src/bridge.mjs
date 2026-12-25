@@ -16,7 +16,7 @@ export class MacBridge extends EventEmitter {
 
     this.ws = null;
     this.macAwake = false;
-    this.lastPongAt = 0;
+    this.lastHeardAt = 0;
     this.heartbeatTimer = null;
     this.pendingHttp = new Map();
     this.sseStreams = new Map();
@@ -31,8 +31,11 @@ export class MacBridge extends EventEmitter {
     this.#clearHeartbeat();
     this.ws = ws;
     this.macAwake = true;
-    this.lastPongAt = this.now();
+    this.lastHeardAt = this.now();
 
+    ws.on('received', () => {
+      if (this.ws === ws) this.lastHeardAt = this.now();
+    });
     ws.on('message', (raw) => this.#onMessage(ws, raw));
     ws.on('error', () => {});
     ws.on('close', () => this.#onDisconnect(ws));
@@ -108,7 +111,7 @@ export class MacBridge extends EventEmitter {
     this.#clearHeartbeat();
     this.heartbeatTimer = setInterval(() => {
       if (this.ws !== ws || !ws.isOpen) return;
-      if (this.now() - this.lastPongAt > this.heartbeatTimeoutMs) {
+      if (this.now() - this.lastHeardAt > this.heartbeatTimeoutMs) {
         ws.terminate();
         return;
       }
@@ -125,7 +128,6 @@ export class MacBridge extends EventEmitter {
 
   #onMessage(ws, raw) {
     if (this.ws !== ws) return;
-    this.lastPongAt = this.now();
     const text = Buffer.isBuffer(raw) ? raw.toString('utf8') : String(raw);
     let msg;
     try {
