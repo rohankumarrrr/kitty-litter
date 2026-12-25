@@ -610,6 +610,31 @@ final class PressPhoneTests: XCTestCase {
         }
     }
 
+    func testFilesStillGoingUpWhenYouLeaveNeverAttachWhereYouWent() async throws {
+        for comesBack in [false, true] {
+            try await open(at: threadKey)
+            phone.holdingUploads = true
+            phone.picks = try (1...3).map { try picture(named: "photo-\($0).png") }
+            try await phone.tap("#attach")
+            try await sheetReady("attachsheet")
+            try await phone.tap("#attachmedia")
+            try await sheetClosed("attachsheet")
+            try await phone.until("the first is going up") { phone.uploads.count == 1 }
+
+            try await phone.run("go('shades', 'cut')")
+            try await shows("shades")
+            if comesBack {
+                try await phone.run("go(place, 'cut')", ["place": threadKey])
+                try await shows(threadKey)
+            }
+            phone.letUploadsGo()
+            try await phone.until("it's done with the files you picked") { try await phone.read("uploading") as? Bool == false }
+            try await expect("attached.length", 0, "nothing you picked for the thread is in a box you never put it in")
+            XCTAssertEqual(phone.uploads.count, 1, "and the rest never go up")
+            try await expect("$('attach').disabled", false, "you can attach something here")
+        }
+    }
+
     func testTakingOffAPhotoWhileItGoesUpStopsIt() async throws {
         try await open(at: threadKey)
         phone.holdingUploads = true

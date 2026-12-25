@@ -1370,7 +1370,7 @@ final class ActivityPageView: QuietView {
         if let ask = entry.ask {
             let detail = CatWords.askCard(ask, decision: ask.readFromWords ? entry.text : nil, by: kitten?.name ?? "The kitten")
             let review = CatWords.askReview(ask)
-            let meta = [entry.threadTitle, age, entry.repliedAt != nil ? CatWords.inboxSent : nil].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+            let meta = [entry.threadTitle, age, CatWords.whereYourAnswerIs(entry)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
             var overflowTitles: [String] = []
             if ask.readFromWords { overflowTitles.append("Reply") }
             overflowTitles.append(CatWords.ignore)
@@ -1425,7 +1425,7 @@ final class ActivityPageView: QuietView {
         if let choice = entry.choice {
             let detail = CatWords.choiceActivityDetail(choice, by: kitten?.name ?? "The kitten")
             let review = CatWords.choiceReview(choice)
-            let meta = [entry.threadTitle, age, entry.repliedAt != nil ? CatWords.inboxSent : nil].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+            let meta = [entry.threadTitle, age, CatWords.whereYourAnswerIs(entry)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
             let spec = RowSpec(
                 id: entry.id,
                 threadID: entry.threadID,

@@ -146,6 +146,11 @@ final class AppController {
     var notForInboxSince = Date.distantPast
     var looks: [String: RunLook] = [:]
     var inFlightIdeas: Set<String> = []
+    var inFlightAnswers: Set<String> = []
+    var inFlightKeptAnswers: Set<String> = []
+    var answerWrites: [String: Date] = [:]
+    var unsentTask: Task<Void, Never>?
+    var unsentAnswersWait: TimeInterval = 30
     var notKittens: Set<String> = []
     var inboxNudge = false
     var nudgeOnClose = false
@@ -346,7 +351,8 @@ final class AppController {
         self.stage = stage
         self.now = now
         launchedAt = now()
-        if !claudeLimit.serverThreads.isEmpty { backend.rememberOnServer(claudeLimit.serverThreads) }
+        let onServer = claudeLimit.serverThreads.union(inbox.unsentAnswers.filter(\.isOnServer).map(\.threadID)).union(inbox.threadsOnServer)
+        if !onServer.isEmpty { backend.rememberOnServer(onServer) }
         inbox.readYourThreads(settings.privateFolders?.folders != nil, from: launchedAt)
         channels = ChannelFeed(backend: dependencies.backend, kittens: dependencies.kittens, web: dependencies.webPicture)
         channels.onChange = { [weak self] in self?.channelsChanged($0) }
@@ -419,6 +425,7 @@ final class AppController {
         startKeys()
         startInbox()
         if !clearExpiredClaudeLimit() { scheduleClaudeLimitReset() }
+        sendUnsentAnswers()
         clearNotifications()
         if settings.phone { startPhone() }
     }

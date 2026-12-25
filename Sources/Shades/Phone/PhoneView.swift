@@ -358,6 +358,7 @@ struct PhoneView: Encodable, Equatable {
         var steps: [String]?
         var failure: String?
         var sending: Bool?
+        var failedAt: Double?
         var retry: Bool?
         var at: Double?
         var open: String?
@@ -809,7 +810,7 @@ struct PhoneView: Encodable, Equatable {
         var sequence = 0
         let routedThreadIDs = Set(book.shadesRoutes.compactMap(\.threadID))
         for route in book.shadesRoutes {
-            if route.attachedFiles && route.kind == .answered { continue }
+            if route.answersAboutMacFiles { continue }
             let ask = ChannelMessage(
                 exchangeID: "route-ask:\(route.id)",
                 kind: .ask,
@@ -1263,7 +1264,9 @@ struct PhoneView: Encodable, Equatable {
             let text = CatWords.choiceRow(choice, by: kitten?.name ?? "it")
             return card("choose", id: entry.id, kitten: kitten, title: choice.choose, text: text, at: entry.at, in: book) {
                 $0.answer = choice.review
-                $0.footer = entry.repliedAt == nil ? nil : CatWords.inboxSent
+                $0.footer = CatWords.whereYourAnswerIs(entry)
+                $0.sending = book.waiting.sendingAnswers.contains(entry.id) ? true : nil
+                $0.failedAt = entry.answerFailedAt.map(millis)
                 $0.open = PhonePlace.reply(to: entry)
                 $0.choices = choice.options.enumerated().map { index, option in
                     Choice(label: option.label, value: String(index), does: option.does)
@@ -1275,7 +1278,9 @@ struct PhoneView: Encodable, Equatable {
             let text = CatWords.askRow(ask, decision: ask.readFromWords ? entry.text : nil, by: kitten?.name ?? "it")
             return card("ask", id: entry.id, kitten: kitten, title: entry.threadTitle, text: text, at: entry.at, in: book) {
                 $0.answer = ask.review
-                $0.footer = entry.repliedAt == nil ? nil : CatWords.inboxSent
+                $0.footer = CatWords.whereYourAnswerIs(entry)
+                $0.sending = book.waiting.sendingAnswers.contains(entry.id) ? true : nil
+                $0.failedAt = entry.answerFailedAt.map(millis)
                 $0.open = ask.readFromWords ? PhonePlace.reply(to: entry) : nil
                 $0.choices = [Choice(label: "Deny", value: ApprovalDecision.decline.rawValue), Choice(label: "Allow", value: ApprovalDecision.accept.rawValue)]
                     + (ask.readFromWords ? [Choice(label: "Reply", value: "reply")] : []) + [Self.ignore]

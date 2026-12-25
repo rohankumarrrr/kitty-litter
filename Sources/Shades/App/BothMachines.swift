@@ -3,6 +3,7 @@ import ShadesCore
 import ShadesT3
 
 struct ServerOutOfReach: LocalizedError {
+    var mayHaveArrived = false
     var errorDescription: String? { CatWords.serverOutOfReach }
 }
 
@@ -174,7 +175,9 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
 
     private static func said(_ error: Error) -> Error {
         switch error {
-        case is URLError, T3Error.notRunning, T3Error.connectionLost, T3Error.timedOut, T3Error.unauthorized, T3Error.wrongServer,
+        case T3Error.connectionLost, T3Error.timedOut:
+            return ServerOutOfReach(mayHaveArrived: true)
+        case is URLError, T3Error.notRunning, T3Error.unauthorized, T3Error.wrongServer,
              T3Error.serverOutOfReachBySSH, T3Error.serverSignInFailed, T3Error.serverAddressNotSecure, T3Error.serverSignInHostRefused:
             return ServerOutOfReach()
         default:
@@ -259,6 +262,11 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
     func deliver(threadID: String, text: String) async throws {
         guard !isOnServer(threadID) || mayGo(to: threadID, text: text, attachments: []) else { throw ScreenStaysOnThisMac() }
         try await onTheServer(threadID) { try await $0.deliver(threadID: threadID, text: text) }
+    }
+
+    func sendOnce(_ id: String, threadID: String, text: String, behavior: FollowUpBehavior) async throws {
+        guard !isOnServer(threadID) || mayGo(to: threadID, text: text, attachments: []) else { throw ScreenStaysOnThisMac() }
+        try await onTheServer(threadID) { try await $0.sendOnce(id, threadID: threadID, text: text, behavior: behavior) }
     }
 
     func stopRun(threadID: String, runID: String) async throws -> Bool {

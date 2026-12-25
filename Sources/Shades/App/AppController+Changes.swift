@@ -235,16 +235,6 @@ extension AppController {
         inbox.remove(entry.id, because: outcome == .denied ? .denied : .allowed, at: now())
         keepInbox()
         inboxChanged()
-        let text = Prompts.changeAnswered(change, outcome)
-        forwardTask = Task {
-            for thread in [entry.threadID] + change.alsoAskedIn {
-                do {
-                    inbox.appWillWrite(to: thread, at: now())
-                    for try await _ in backend.forward(threadID: thread, text: text, attachments: [], behavior: settings.followUpBehavior) {}
-                } catch {
-                    say(CatWords.problem(error, while: .agents))
-                }
-            }
-        }
+        forwardTask = Task { await tellOrKeep(Prompts.changeAnswered(change, outcome), for: [entry.threadID] + change.alsoAskedIn) }
     }
 }

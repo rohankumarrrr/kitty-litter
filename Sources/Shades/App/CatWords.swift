@@ -314,6 +314,8 @@ enum CatWords {
     static let loadingOlder = "Loading older messages…"
     static let olderReplies = "Older replies are in T3."
     static let cantReachT3Yet = "I can't reach T3 Code. Open it and try again."
+    static let answerTurnedDown = "T3 Code turned down the answer you gave earlier, so this thread never heard it. Tell it yourself."
+    static let willTellItLater = "I can't reach T3 Code, so I'll pass your answer on as soon as I can."
     static let stillGoing = "Still working on it…"
     static func noThreadsYet(_ name: String) -> String { "You and \(name) haven't started a thread yet." }
     static func notSetUpYet(_ kitten: Kitten) -> String {
@@ -438,6 +440,12 @@ enum CatWords {
 
     static let inboxCaption = appName
     static let inboxSent = "Sent. Waiting to hear back."
+    static let answerDidntGo = "Your answer may not have got there. Press the same one again."
+
+    static func whereYourAnswerIs(_ entry: InboxEntry) -> String? {
+        if entry.repliedAt != nil { return inboxSent }
+        return entry.answerFailedAt == nil ? nil : answerDidntGo
+    }
 
     static let doNotDisturb = "Do Not Disturb"
     static let doNotDisturbOn = "Do Not Disturb is on"

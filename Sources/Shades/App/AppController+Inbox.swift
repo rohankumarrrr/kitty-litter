@@ -280,6 +280,7 @@ extension AppController {
     }
 
     func keepInbox() {
+        inbox.rememberMachines(of: latestThreads)
         do {
             try saveInbox(inbox)
             inboxSaveFailed = false

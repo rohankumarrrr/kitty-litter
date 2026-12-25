@@ -247,6 +247,7 @@ final class DecisionCardView: ChannelRowView {
     var onSubmitMulti: (([String]) -> Void)?
     var onAnswered: ((Answered) -> Void)?
     var onFoldChanged: (() -> Void)?
+    var isAnsweredElsewhere: () -> Bool = { false }
 
     private(set) var pickedOptionIDs: [String] = []
     private(set) var isFolded: Bool
@@ -445,6 +446,12 @@ final class DecisionCardView: ChannelRowView {
 
     func confirmPicked() {
         guard !isFolded, !pickedOptionIDs.isEmpty else { return }
+        guard !isAnsweredElsewhere() else {
+            submitButton.retitle(CatWords.sending)
+            submitButton.isArmed = false
+            needsLayout = true
+            return
+        }
         if picksSeveral {
             let picked = options.filter { pickedOptionIDs.contains($0.id) }
             let labels = picked.map(\.title).joined(separator: ", ")

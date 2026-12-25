@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 public struct InboxEntry: Codable, Equatable, Sendable, Identifiable {
@@ -23,6 +24,8 @@ public struct InboxEntry: Codable, Equatable, Sendable, Identifiable {
     public var turnSeenAt: Date?
     public var pullRequest: Int?
     public var saidInBubble: Bool?
+    public var answerFailedAt: Date?
+    public var answersRefused: Int?
 
     public init(
         id: String,
@@ -84,6 +87,22 @@ public struct InboxEntry: Codable, Equatable, Sendable, Identifiable {
     var followsItsThread: Bool { kind == .decision && !isStanding }
 }
 
+public struct UnsentAnswer: Codable, Hashable, Sendable {
+    public var id: String
+    public var threadID: String
+    public var text: String
+    public var at: Date
+    public var isOnServer: Bool
+
+    public init(id: String, threadID: String, text: String, at: Date, isOnServer: Bool) {
+        self.id = id
+        self.threadID = threadID
+        self.text = text
+        self.at = at
+        self.isOnServer = isOnServer
+    }
+}
+
 public struct Inbox: Codable, Equatable, Sendable {
     public private(set) var entries: [InboxEntry] = []
     private var since: Date
@@ -111,19 +130,22 @@ public struct Inbox: Codable, Equatable, Sendable {
     private var storedIdeas: [IdeaEntry]?
     private var dismissedIdeas: [SuppressedIdea]?
     private var appRelays: [String: AppRelay]?
+    private var onServer: [String]?
+    private var unsent: [UnsentAnswer]?
     public private(set) var yourThreadsSince: Date?
     public var record = WaitingRecord()
     private var appWrites: [String: [Date]] = [:]
 
     private enum CodingKeys: String, CodingKey {
         case entries, since, handled, read, readTo, markedUnread, corrections, general, withShades, answeredInGeneral
-        case alsoShownInGeneral, missed, alsoShown, shownOnPhone, reacted, forYou, requests, upward, readingsAreChecked, toServer, pinned, routes, stoppedByYou, storedIdeas, dismissedIdeas, appRelays, yourThreadsSince
+        case alsoShownInGeneral, missed, alsoShown, shownOnPhone, reacted, forYou, requests, upward, readingsAreChecked, toServer, pinned, routes, stoppedByYou, storedIdeas, dismissedIdeas, appRelays, onServer, unsent, yourThreadsSince
     }
 
     public static let placesKept = 300
     public static let routesKept = 100
     public static let maxIdeasPerKitten = 6
     public static let ideaSuppressionDays: TimeInterval = 30 * 86_400
+    public static let unsentAnswersKept = 100
 
     public var ideas: [IdeaEntry] { storedIdeas ?? [] }
     public var suppressedIdeas: [SuppressedIdea] { dismissedIdeas ?? [] }
@@ -384,6 +406,7 @@ public struct Inbox: Codable, Equatable, Sendable {
             if let row = rowYouAskedOn(from: thread.id) {
                 answer(row, with: note, youAsked: true)
                 entries[row].repliedAt = nil
+                entries[row].answerFailedAt = nil
                 entries[row].raisedAt = Self.raised(thread, filedAt: at)
                 log(since: before, at: at, leaving: .reportDidntAsk, entering: (startedBy, thread.turnEnded, .answerToYou))
                 return true
@@ -488,6 +511,7 @@ public struct Inbox: Codable, Equatable, Sendable {
         entries[index].text = text
         entries[index].ask = nil
         entries[index].answer = nil
+        entries[index].answerFailedAt = nil
         entries[index].raisedAt = Self.raised(thread, filedAt: date)
         entries[index].pullRequest = Self.openPullRequest(of: thread)
         record.updated(entries[index].id, to: text)
@@ -716,7 +740,12 @@ public struct Inbox: Codable, Equatable, Sendable {
     }
 
     public mutating func appWillWrite(to threadID: String, at date: Date) {
+        guard !isExpectingAppWrite(to: threadID, at: date) else { return }
         appWrites[threadID, default: []].append(date)
+    }
+
+    public func isExpectingAppWrite(to threadID: String, at date: Date) -> Bool {
+        appWrites[threadID]?.contains(date) == true
     }
 
     public mutating func appDidntWrite(to threadID: String, at date: Date) {
@@ -890,6 +919,50 @@ public struct Inbox: Codable, Equatable, Sendable {
         } else if entries[index].needsYou {
             record.cameBack(id)
         }
+    }
+
+    public var unsentAnswers: [UnsentAnswer] { unsent ?? [] }
+
+    public mutating func keepUnsent(_ answers: [UnsentAnswer]) {
+        unsent = Array((unsentAnswers + answers).suffix(Self.unsentAnswersKept))
+    }
+
+    public mutating func sentAtLast(_ answer: UnsentAnswer) {
+        let left = unsentAnswers.filter { $0.id != answer.id }
+        unsent = left.isEmpty ? nil : left
+    }
+
+    public mutating func answerDidntGo(_ id: String, wasRefused: Bool, at date: Date) {
+        if let index = entries.firstIndex(where: { $0.id == id }) {
+            entries[index].answerFailedAt = date
+            let refused = entries[index].answersRefused ?? 0
+            if wasRefused { entries[index].answersRefused = refused + 1 }
+        } else if wasRefused, let index = ideas.firstIndex(where: { $0.id == id }) {
+            let refused = ideas[index].answersRefused ?? 0
+            storedIdeas?[index].answersRefused = refused + 1
+        }
+    }
+
+    public func answerID(to card: String, saying text: String) -> String {
+        let entry = entries.first { $0.id == card }
+        let refused = entry?.answersRefused ?? ideas.first { $0.id == card }?.answersRefused ?? 0
+        let asked = entry?.raisedAt.map { String(Int(($0.timeIntervalSince1970 * 1000).rounded())) } ?? ""
+        let digest = SHA256.hash(data: Data("\(card)\n\(asked)\n\(refused)\n\(text)".utf8))
+        return "shades-answer:" + digest.prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+
+    public func stillAsks(_ entry: InboxEntry) -> Bool {
+        entries.contains { $0.id == entry.id && $0.raisedAt == entry.raisedAt }
+    }
+
+    public var threadsOnServer: [String] { onServer ?? [] }
+
+    public mutating func rememberMachines(of threads: [AgentThread]) {
+        let asking = Set(entries.filter(\.needsYou).flatMap { [$0.threadID] + ($0.change?.alsoAskedIn ?? []) } + ideas.map(\.threadID))
+        let known = Set(threadsOnServer)
+        let new = threads.filter { $0.machine == .server && asking.contains($0.id) && !known.contains($0.id) }.map(\.id)
+        guard !new.isEmpty else { return }
+        onServer = Array((threadsOnServer + new).suffix(Self.placesKept))
     }
 
     public mutating func remove(_ id: String, because exit: WaitingVisit.Exit, at date: Date) {

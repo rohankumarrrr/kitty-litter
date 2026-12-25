@@ -27,6 +27,7 @@ public struct ShadesRoute: Codable, Equatable, Sendable, Identifiable {
     public var note: String?
     public var fileLeftOut: Bool
     public var hasFiles: Bool?
+    public var filesFromPhone: Bool?
     public var talkThreadID: String?
 
     public init(
@@ -43,6 +44,7 @@ public struct ShadesRoute: Codable, Equatable, Sendable, Identifiable {
         note: String? = nil,
         fileLeftOut: Bool = false,
         hasFiles: Bool? = nil,
+        filesFromPhone: Bool? = nil,
         talkThreadID: String? = nil
     ) {
         self.id = id
@@ -58,11 +60,16 @@ public struct ShadesRoute: Codable, Equatable, Sendable, Identifiable {
         self.note = note
         self.fileLeftOut = fileLeftOut
         self.hasFiles = hasFiles
+        self.filesFromPhone = filesFromPhone
         self.talkThreadID = talkThreadID
     }
 
     public var attachedFiles: Bool {
         hasFiles == true
+    }
+
+    public var answersAboutMacFiles: Bool {
+        kind == .answered && attachedFiles && filesFromPhone != true
     }
 
     public var canRetry: Bool {

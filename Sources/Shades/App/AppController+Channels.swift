@@ -122,7 +122,7 @@ extension AppController {
 
     var waiting: Waiting {
         let owners = KittenBoard.Owners(loadKittens())
-        var waiting = Waiting(approvals: approvals.pending, reports: inbox.entries, ideas: inbox.ideas, sendingIdeas: inFlightIdeas, away: away, doNotDisturb: settings.doNotDisturb, lockdown: settings.lockdown)
+        var waiting = Waiting(approvals: approvals.pending, reports: inbox.entries, ideas: inbox.ideas, sendingIdeas: inFlightIdeas, sendingAnswers: inFlightAnswers, away: away, doNotDisturb: settings.doNotDisturb, lockdown: settings.lockdown)
         waiting.notifications = settings.channelNotifications
         waiting.phone = settings.phone
         waiting.followUpBehavior = settings.followUpBehavior
@@ -147,10 +147,10 @@ extension AppController {
         messagesAction(.seen(selection, keepingUnread: kept))
     }
 
-    func messagesAction(_ action: MessagesAction) {
+    func messagesAction(_ action: MessagesAction, fromPhone: Bool = false) {
         switch action {
         case .send(let words, let target, let channel, let alsoSent, let files, let alternate):
-            send(words, to: target, shownIn: channel, alsoSent: alsoSent, files: files, alternate: alternate)
+            send(words, to: target, shownIn: channel, alsoSent: alsoSent, files: files, fromPhone: fromPhone, alternate: alternate)
         case .startTopic(let words, let kitten, let id, let files):
             send(words, to: .newThread(kitten), shownIn: .of(kitten), echoID: id, files: files)
         case .approval(let request, let decision):
@@ -307,7 +307,7 @@ extension AppController {
         keepInbox()
     }
 
-    func send(_ words: String, to target: MessageTarget, shownIn channel: ChannelID?, alsoSent: Bool = false, echoID: String = "sent-\(UUID().uuidString)", files: [Drop] = [], alternate: Bool = false) {
+    func send(_ words: String, to target: MessageTarget, shownIn channel: ChannelID?, alsoSent: Bool = false, echoID: String = "sent-\(UUID().uuidString)", files: [Drop] = [], fromPhone: Bool = false, alternate: Bool = false) {
         guard !files.isEmpty else { return send(words, to: target, shownIn: channel, alsoSent: alsoSent, echoID: echoID, snapshot: nil, alternate: alternate) }
         let words = words.isEmpty ? CatWords.summarize : words
         let files = Array(files.prefix(Drop.mostAtOnce))
@@ -318,12 +318,12 @@ extension AppController {
             let snapshot = await Task.detached { Drop.snapshot(of: files) }.value
             guard let snapshot else {
                 if case .router = target {
-                    recordShadesRoute(ShadesRoute(id: echoID, asked: words, at: now(), kind: .failed, note: CatWords.cantReadThat, hasFiles: true))
+                    recordShadesRoute(ShadesRoute(id: echoID, asked: words, at: now(), kind: .failed, note: CatWords.cantReadThat, hasFiles: true, filesFromPhone: fromPhone))
                 }
                 showSent(words, echoID: echoID, files: shown, to: target, in: channel)
                 return channels.failed(echoID, because: CatWords.cantReadThat)
             }
-            send(words, to: target, shownIn: channel, alsoSent: alsoSent, echoID: echoID, snapshot: snapshot, files: shown, alternate: alternate)
+            send(words, to: target, shownIn: channel, alsoSent: alsoSent, echoID: echoID, snapshot: snapshot, files: shown, fromPhone: fromPhone, alternate: alternate)
         }
     }
 
@@ -347,7 +347,7 @@ extension AppController {
         if refresh { channels.refresh() }
     }
 
-    private func send(_ words: String, to target: MessageTarget, shownIn channel: ChannelID?, alsoSent: Bool, echoID: String, snapshot: ScreenSnapshot?, files: [ChannelFile] = [], alternate: Bool = false) {
+    private func send(_ words: String, to target: MessageTarget, shownIn channel: ChannelID?, alsoSent: Bool, echoID: String, snapshot: ScreenSnapshot?, files: [ChannelFile] = [], fromPhone: Bool = false, alternate: Bool = false) {
         func echo(threadID: String = "", title: String = "", startsThread: Bool = false, isReply: Bool = false) {
             guard let channel else { return }
             let message = ChannelMessage(exchangeID: echoID, kind: .ask, speaker: .you, text: words, at: now(), threadID: threadID, threadTitle: title, files: files, isSending: true)
@@ -356,12 +356,12 @@ extension AppController {
         switch target {
         case .router where settings.lockdown != nil:
             let sentAt = now()
-            recordShadesRoute(ShadesRoute(id: echoID, asked: words, at: sentAt, kind: .routing, hasFiles: snapshot != nil ? true : nil), refresh: channel == nil)
+            recordShadesRoute(ShadesRoute(id: echoID, asked: words, at: sentAt, kind: .routing, hasFiles: snapshot != nil ? true : nil, filesFromPhone: snapshot != nil ? fromPhone : nil), refresh: channel == nil)
             echo()
             sendLockedDown(words, echoID: echoID, file: snapshot)
         case .router:
             let sentAt = now()
-            recordShadesRoute(ShadesRoute(id: echoID, asked: words, at: sentAt, kind: .routing, hasFiles: snapshot != nil ? true : nil), refresh: channel == nil)
+            recordShadesRoute(ShadesRoute(id: echoID, asked: words, at: sentAt, kind: .routing, hasFiles: snapshot != nil ? true : nil, filesFromPhone: snapshot != nil ? fromPhone : nil), refresh: channel == nil)
             echo()
             let previous = messagesTurn
             let asked = questionsAsked

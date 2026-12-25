@@ -2,6 +2,7 @@ import CoreGraphics
 @testable import Shades
 import ShadesContext
 import ShadesCore
+import ShadesT3
 import XCTest
 
 @MainActor
@@ -420,6 +421,25 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
         lock.withLock { _sent.append(Sent(mode: .forward, threadID: threadID, prompt: prompt, behavior: behavior)) }
         if let holdTurn, text.hasPrefix(holdTurn) { return heldTurn(threadID: threadID) }
         return play(threadID: threadID, prompt: prompt)
+    }
+
+    var losesAnswersToWhatWasSent = false
+    var sendOnceErrors: [String: Error] = [:]
+    private var _commandIDs: [String] = []
+    private var takenCommandIDs: Set<String> = []
+    var commandIDs: [String] { lock.withLock { _commandIDs } }
+
+    @MainActor func sendOnce(_ id: String, threadID: String, text: String, behavior: FollowUpBehavior) async throws {
+        let isTaken = lock.withLock { () -> Bool in
+            _commandIDs.append(id)
+            return takenCommandIDs.contains(id)
+        }
+        if let refused = sendOnceErrors[threadID] { throw refused }
+        if !isTaken {
+            for try await _ in forward(threadID: threadID, text: text, attachments: [], behavior: behavior) { break }
+            lock.withLock { _ = takenCommandIDs.insert(id) }
+        }
+        if losesAnswersToWhatWasSent { throw T3Error.connectionLost }
     }
 
     @MainActor func deliver(threadID: String, text: String) async throws {
