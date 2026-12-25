@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -88,6 +89,32 @@ describe('T3 Effect-RPC v2 client & auth', () => {
       assert.notEqual(renewedToken, expiringToken);
       await new Promise((r) => setTimeout(r, 40));
       assert.ok(fakeT3.revokedSessions.includes(expiringSessionId));
+    } finally {
+      client.stop();
+      await fakeT3.stop();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("hears a thread's answer from its start, asking in the shape T3 takes", async () => {
+    const dir = makeTempDir();
+    const fakeT3 = createFakeT3Server();
+    const { origin } = await fakeT3.start();
+    const token = makeSignedToken('sess-hears');
+    fakeT3.registerToken('sess-hears', token);
+    fakeT3.projections.set('talk', {
+      thread: { title: 'Talk' },
+      runs: [{ id: 'r1', status: 'completed' }],
+      turnItems: [{ id: 'a1', type: 'assistant_message', runId: 'r1', text: 'Twelve.', updatedAt: new Date().toISOString() }],
+      plans: [],
+    });
+    const client = new T3Client({ origin, stateDir: dir, execFileImpl: async () => ({ stdout: JSON.stringify({ sessionId: 'sess-hears', token, expiresAt: new Date(Date.now() + 20 * 86_400_000).toISOString() }) }) });
+    const connected = once(client, 'connection');
+    client.start();
+    await connected;
+    try {
+      const { text, status } = await client.followThreadOnce('talk');
+      assert.deepEqual({ text, status }, { text: 'Twelve.', status: 'completed' });
     } finally {
       client.stop();
       await fakeT3.stop();

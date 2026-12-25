@@ -7,6 +7,7 @@ import { isValidSubscription, PushDispatcher } from './push.mjs';
 import { ServerRouter } from './router.mjs';
 import { HubState, MAX_FILE_BYTES, sha256Hex } from './state.mjs';
 import { T3Client } from './t3.mjs';
+import { Transcripts } from './transcripts.mjs';
 import { buildStandbyPhoneView, diffPhoneView, parsePlaceKey, placeKeyOfThread, pushAbout } from './view.mjs';
 import { acceptWebSocket, rejectUpgrade } from './ws.mjs';
 
@@ -161,9 +162,11 @@ export function createHubServer(options = {}) {
   });
 
   const watchers = new Set();
+  const transcripts = new Transcripts({ t3, state, isAsleep: () => !bridge.macAwake, openThreads, now, rereadMs: options.rereadMs });
 
   const pushStandbyViews = () => {
     if (bridge.macAwake) return;
+    transcripts.look();
     for (const watcher of watchers) {
       sendStandbySnapshotToWatcher(watcher);
     }
@@ -171,6 +174,11 @@ export function createHubServer(options = {}) {
 
   const router = new ServerRouter({ state, t3, stateDir, onUpdate: pushStandbyViews, now });
   const actions = new StandbyActions({ state, t3, router, localKittens, onChange: pushStandbyViews, now });
+
+  function openThreads() {
+    return new Set([...watchers].map((watcher) => parsePlaceKey(watcher.key).threadId).filter(Boolean)
+      .map((threadId) => state.localStartedTopics.get(threadId) || threadId));
+  }
 
   function sendStandbySnapshotToWatcher(watcher) {
     if (watcher.closed || bridge.macAwake) return;
@@ -181,10 +189,6 @@ export function createHubServer(options = {}) {
       localKittens,
       nowMs: now(),
     });
-    const parsed = parsePlaceKey(watcher.key);
-    if (parsed.kind === 'thread' && t3.connected && t3.threads.has(parsed.threadId) && !t3.projections.has(parsed.threadId)) {
-      t3.getThreadProjection(parsed.threadId).catch(() => {});
-    }
     const viewJson = JSON.stringify(view);
     if (watcher.lastStandbyJson === viewJson) return;
     const diffed = diffPhoneView(view, watcher.lastShownView);
@@ -223,6 +227,7 @@ export function createHubServer(options = {}) {
         attachWatcherToMac(watcher);
       }
     } else {
+      transcripts.macSlept();
       for (const watcher of watchers) {
         watcher.bridgeSseId = null;
         watcher.lastShownView = null;
@@ -233,6 +238,7 @@ export function createHubServer(options = {}) {
   });
 
   bridge.on('snapshotSync', () => {
+    transcripts.macSpoke();
     if (!bridge.macAwake) pushStandbyViews();
   });
 
@@ -246,7 +252,10 @@ export function createHubServer(options = {}) {
 
   t3.on('shell', pushStandbyViews);
   t3.on('schedules', pushStandbyViews);
-  t3.on('projection', pushStandbyViews);
+  t3.on('projection', ({ threadId }) => {
+    transcripts.landed(threadId);
+    pushStandbyViews();
+  });
   t3.on('connection', pushStandbyViews);
 
   async function pushNews({ thread, news }) {
@@ -479,6 +488,7 @@ export function createHubServer(options = {}) {
           attachWatcherToMac(watcher);
         } else {
           sendStandbySnapshotToWatcher(watcher);
+          transcripts.look();
         }
         return;
       }
@@ -718,6 +728,7 @@ export function createHubServer(options = {}) {
     push,
     router,
     actions,
+    transcripts,
     watchers,
     bridgeToken,
     async start() {
@@ -737,6 +748,7 @@ export function createHubServer(options = {}) {
     },
     async stop() {
       clearInterval(standbyClock);
+      transcripts.stop();
       for (const watcher of [...watchers]) closeWatcher(watcher);
       bridge.stop();
       t3.stop();

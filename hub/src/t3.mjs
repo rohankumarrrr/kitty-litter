@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { writePrivateFileAtomic } from './config.mjs';
+import { SteadyLines } from './steady-lines.mjs';
 import { connectWebSocket } from './ws.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -186,7 +187,7 @@ function stepKindForItem(item) {
   }
 }
 
-function parseTimestamp(value) {
+export function parseTimestamp(value) {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   if (typeof value === 'string') {
     const parsed = Date.parse(value);
@@ -194,6 +195,8 @@ function parseTimestamp(value) {
   }
   return 0;
 }
+
+export const OVER = new Set(['completed', 'failed', 'interrupted', 'cancelled', 'rolled_back']);
 
 export function parseRunsWork(items, runs, plans, exchangeForRun) {
   const ownItems = (items || [])
@@ -235,7 +238,7 @@ export function parseRunsWork(items, runs, plans, exchangeForRun) {
         stepEntries.push({ kind, idx, item });
       }
     }
-    const isOver = ['completed', 'failed', 'interrupted', 'cancelled', 'rolled_back'].includes(run.status);
+    const isOver = OVER.has(run.status);
     let latest = null;
     if (stepEntries.length > 0) {
       let currentPos = -1;
@@ -282,6 +285,89 @@ export function parseRunsWork(items, runs, plans, exchangeForRun) {
   return out;
 }
 
+const SAID = new Set(['user_message', 'assistant_message', 'error']);
+
+export function isSaid(item) {
+  return SAID.has(item?.type);
+}
+
+export function lastSaidAt(item) {
+  return parseTimestamp(item.updatedAt || item.startedAt);
+}
+
+function rowsOf(projection) {
+  return (Array.isArray(projection.turnItems) ? projection.turnItems : []).filter(Boolean);
+}
+
+// Outside the repo: T3 adds to its latest rows every stop request, and every question and approval still waiting, however old.
+const SENT_HOWEVER_OLD = new Set(['run_interrupt_request', 'user_input_request', 'approval_request']);
+
+function isOneOfItsLatest(item) {
+  return !SENT_HOWEVER_OLD.has(item.type);
+}
+
+export function firstOfItsLatestRows(projection) {
+  return projection.turnItems.find(isOneOfItsLatest) || null;
+}
+
+// Outside the repo: T3 leaves out of a short read the rows of a run you took back, and a message still in line for its turn. A whole one has both.
+function isLeftOutOfAShortRead(item, run) {
+  if (!run) return false;
+  if (run.status === 'rolled_back') return true;
+  return item.type === 'user_message' && item.inputIntent === 'queued_turn' && (run.status === 'queued' || (run.status === 'cancelled' && !run.startedAt));
+}
+
+function withoutWhatItDid({ id, ordinal, type, runId, toolName, nativeItemRef, status, startedAt, completedAt, updatedAt }) {
+  return { id, ordinal, type, runId, toolName, nativeItemRef, status, startedAt, completedAt, updatedAt };
+}
+
+function wordsAndSteps(read) {
+  const runs = read.runs || [];
+  const runsById = new Map(runs.map((run) => [run.id, run]));
+  const rows = rowsOf(read).filter((item) => !isLeftOutOfAShortRead(item, runsById.get(item.runId)));
+  const latest = rows.filter(isOneOfItsLatest).map(({ ordinal }) => ordinal);
+  return {
+    thread: read.thread,
+    runs,
+    isEmpty: rows.length === 0,
+    start: latest.reduce((least, ordinal) => Math.min(least, ordinal), Infinity),
+    end: latest.reduce((most, ordinal) => Math.max(most, ordinal), -Infinity),
+    turnItems: rows.filter((item) => !item.parentItemId).map((item) => (isSaid(item) ? item : withoutWhatItDid(item))),
+  };
+}
+
+function asOver(each) {
+  return OVER.has(each.status) ? each : { ...each, status: 'completed' };
+}
+
+// Outside the repo: T3 numbers a thread's rows as it stores them and sends them in that order. A reply is dated from its first word and stored later, after anything you wrote meanwhile.
+function withOlderRows(kept, read) {
+  if (read.isEmpty) return read;
+  const inBoth = new Set(read.turnItems.map((item) => item.id));
+  const older = kept.turnItems
+    .filter((item) => item.ordinal < read.start && !inBoth.has(item.id))
+    .map((item) => (item.status === 'running' ? asOver(item) : item));
+  const olderRuns = kept.runs.filter((run) => older.some((item) => item.runId === run.id) && !read.runs.some(({ id }) => id === run.id));
+  return {
+    ...read,
+    runs: [...olderRuns.map(asOver), ...read.runs],
+    start: Math.min(kept.start, read.start),
+    turnItems: [...older, ...read.turnItems],
+  };
+}
+
+function leavesAReplyHalfWritten(kept, read) {
+  return kept.turnItems.some((item) => item.streaming && item.ordinal < read.start);
+}
+
+function markingRunsAskedInAGap(joined, kept, hasGap) {
+  const sent = new Set(joined.turnItems.map(({ messageId }) => messageId));
+  const ranBefore = new Set((kept?.turnItems || []).map(({ runId }) => runId));
+  const inAGapBefore = new Set((kept?.runs || []).filter(({ wasAskedInAGap }) => wasAskedInAGap).map(({ id }) => id));
+  const wasAskedInAGap = ({ id, userMessageId }) => Boolean(userMessageId) && !sent.has(userMessageId) && (ranBefore.has(id) ? inAGapBefore.has(id) : hasGap);
+  return { ...joined, runs: joined.runs.map((run) => ({ ...run, wasAskedInAGap: wasAskedInAGap(run) })) };
+}
+
 export function parseTranscript(projection) {
   const runs = Array.isArray(projection?.runs) ? projection.runs : [];
   const items = Array.isArray(projection?.turnItems) ? projection.turnItems : [];
@@ -290,6 +376,7 @@ export function parseTranscript(projection) {
   for (const run of runs) {
     if (run && run.id && run.userMessageId) askedInRun.set(run.id, run.userMessageId);
   }
+  const askedInAGap = new Set(runs.filter((run) => run?.wasAskedInAGap).map(({ id }) => id));
 
   const ownItems = items
     .filter((i) => i && !i.parentItemId)
@@ -309,7 +396,9 @@ export function parseTranscript(projection) {
   const ensureExchange = (item) => {
     const idx = item.runId ? exchangeForRun(item.runId) : null;
     if (idx !== null && idx !== undefined) return idx;
-    if (exchanges.length > 0) return exchanges.length - 1;
+    const isItsOwn = askedInAGap.has(item.runId);
+    if (exchanges.length > 0 && !isItsOwn) return exchanges.length - 1;
+    if (isItsOwn) byMessage.set(askedInRun.get(item.runId), exchanges.length);
     exchanges.push({
       id: item.id,
       asker: 'you',
@@ -321,7 +410,7 @@ export function parseTranscript(projection) {
       earlierNotes: 0,
       files: [],
     });
-    return 0;
+    return exchanges.length - 1;
   };
 
   for (const item of ownItems) {
@@ -371,7 +460,7 @@ export function parseTranscript(projection) {
         : words;
       if (exchanges[idx].reply !== null) exchanges[idx].earlierNotes += 1;
       exchanges[idx].reply = capped;
-      exchanges[idx].repliedAt = parseTimestamp(item.updatedAt || item.startedAt);
+      exchanges[idx].repliedAt = lastSaidAt(item);
       exchanges[idx].failure = null;
     } else if (item.type === 'error') {
       const idx = ensureExchange(item);
@@ -389,6 +478,13 @@ export function parseTranscript(projection) {
   });
 
   return { exchanges, runs: runsWork };
+}
+
+const transcripts = new WeakMap();
+
+export function transcriptOf(projection) {
+  if (!transcripts.has(projection)) transcripts.set(projection, parseTranscript(projection));
+  return transcripts.get(projection);
 }
 
 export function deriveAgentStatus(shell) {
@@ -734,6 +830,10 @@ export class T3Client extends EventEmitter {
     this.notListedYet = new Set();
     this.scheduledTasks = new Map();
     this.projections = new Map();
+    this.readsStarted = 0;
+    this.startsOfReads = new WeakMap();
+    this.readsUnderWay = new Map();
+    this.workingLines = new SteadyLines();
     this.pendingRequestDetails = new Map();
     this.scratchProjectId = null;
     this.usageLimits = null;
@@ -1137,6 +1237,7 @@ export class T3Client extends EventEmitter {
   async launchThread({ projectId, title = '', generateTitle = true, modelChoice, runtimeMode = 'full-access', text, attachments = [] }) {
     const threadId = crypto.randomUUID();
     const messageId = crypto.randomUUID();
+    const start = this.#startRead(threadId, { isWhole: true });
     const result = await this.call('orchestration.launchThread', {
       commandId: crypto.randomUUID(),
       threadId,
@@ -1150,6 +1251,7 @@ export class T3Client extends EventEmitter {
       initialMessage: { messageId, text, attachments },
     });
     if (result?.projection) {
+      this.startsOfReads.set(result.projection, start);
       this.projections.set(result.threadId || threadId, result.projection);
     }
     if (result?.threadId && !this.threads.has(result.threadId)) this.notListedYet.add(result.threadId);
@@ -1242,19 +1344,79 @@ export class T3Client extends EventEmitter {
     });
   }
 
+  #startRead(threadId, { isWhole = false } = {}) {
+    this.readsStarted += 1;
+    return { order: this.readsStarted, at: this.now(), shell: this.threads.get(threadId) || null, isWhole };
+  }
+
+  startOfRead(projection) {
+    return this.startsOfReads.get(projection) || { order: 0, at: this.now(), shell: null, isWhole: false };
+  }
+
+  // Outside the repo: T3's getThreadProjection answers with only a thread's latest 75 or so rows.
+  readWholeThread(threadId) {
+    const start = this.#startRead(threadId, { isWhole: true });
+    let subId;
+    let timer;
+    let drop;
+    return new Promise((resolve, reject) => {
+      drop = () => reject(new Error('T3 connection lost'));
+      this.on('connection', drop);
+      timer = setTimeout(() => reject(new Error('T3 took too long over a whole thread')), CALL_TIMEOUT_MS);
+      timer.unref?.();
+      subId = this.subscribe('orchestration.subscribeThread', { threadId, acceptBoundedSnapshot: false }, {
+        onChunk: (items) => {
+          const projection = items.find((item) => item?.kind === 'snapshot')?.projection;
+          if (!projection) return;
+          this.startsOfReads.set(projection, start);
+          resolve(projection);
+        },
+        onEnd: () => reject(new Error('T3 Code turned that down.')),
+      });
+    }).finally(() => {
+      clearTimeout(timer);
+      this.off('connection', drop);
+      this.unsubscribe(subId);
+    });
+  }
+
   readThreadProjection(threadId) {
-    return this.call('orchestration.getThreadProjection', { threadId });
+    const underWay = this.readsUnderWay.get(threadId);
+    if (underWay && underWay.shell === (this.threads.get(threadId) || null)) return underWay.projection;
+    const start = this.#startRead(threadId);
+    const projection = this.call('orchestration.getThreadProjection', { threadId }).then((read) => {
+      if (read) this.startsOfReads.set(read, start);
+      return read;
+    }).finally(() => {
+      if (this.readsUnderWay.get(threadId)?.projection === projection) this.readsUnderWay.delete(threadId);
+    });
+    this.readsUnderWay.set(threadId, { shell: start.shell, projection });
+    return projection;
   }
 
   keepThreadProjection(threadId, projection) {
-    this.projections.set(threadId, projection);
-    this.emit('projection', { threadId, projection });
+    const start = this.startOfRead(projection);
+    const last = this.projections.get(threadId);
+    if (last && this.startOfRead(last).order > start.order) return;
+    const read = wordsAndSteps(projection);
+    const kept = start.isWhole ? null : last;
+    const hasGap = !start.isWhole && !(kept && kept.end >= read.start);
+    const joined = markingRunsAskedInAGap(kept ? withOlderRows(kept, read) : read, kept, hasGap);
+    const isWhole = start.isWhole || !hasGap && this.startOfRead(kept).isWhole && !leavesAReplyHalfWritten(kept, read);
+    this.startsOfReads.set(joined, { ...start, isWhole });
+    this.projections.set(threadId, joined);
+    this.emit('projection', { threadId, projection: joined });
   }
 
   async getThreadProjection(threadId) {
     const projection = await this.readThreadProjection(threadId);
     if (projection) this.keepThreadProjection(threadId, projection);
     return projection;
+  }
+
+  forgetThread(threadId) {
+    this.projections.delete(threadId);
+    this.workingLines.forget(threadId);
   }
 
   async searchThreads(query, limit = 50) {
@@ -1429,7 +1591,7 @@ export class T3Client extends EventEmitter {
 
       subId = this.subscribe(
         'orchestration.subscribeThread',
-        () => ({ threadId, afterSequence: null, acceptBoundedSnapshot: false }),
+        () => ({ threadId, acceptBoundedSnapshot: false }),
         {
           onChunk: (chunks) => {
             for (const entry of chunks) {
