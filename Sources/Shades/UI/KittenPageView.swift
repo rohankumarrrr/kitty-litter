@@ -264,10 +264,7 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
             NSSound.beep()
             return
         }
-        let base = composer.dictationBaseText ?? composer.textView.string
-        composer.clearDictationState()
-        let typed = base.trimmingCharacters(in: .whitespacesAndNewlines)
-        let words = typed.isEmpty ? text : "\(typed) \(text)"
+        let words = composer.takeDictation(adding: text)
         guard let spot, spot.id == channelID, let book, spot.target.isReady, spot.target.isStill(in: book) else {
             composer.textView.string = words
             if let target = composer.target {
@@ -369,14 +366,15 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
             if flush { draftStore?.flush() }
             return
         }
-        let text = composer.textView.string
-        drafts[id] = composer.hasDraft ? ChannelPane.Draft(text: text, attachments: composer.attachments, target: target) : nil
+        let text = composer.typedText
+        let hasDraft = text.contains { !$0.isWhitespace } || !composer.attachments.isEmpty
+        drafts[id] = hasDraft ? ChannelPane.Draft(text: text, attachments: composer.attachments, target: target) : nil
         persistDraft(text: text, target: target, for: id, flush: flush)
     }
 
     private func restoreDraft(for id: ChannelID, target: MessageTarget?) {
         if let memory = drafts.removeValue(forKey: id) {
-            composer.showDraft(memory.text, attachments: memory.attachments)
+            composer.showDraft(memory.text, attachments: memory.attachments, for: target ?? memory.target)
             return
         }
         let box = ChannelPane.Box.place(.channel(id))

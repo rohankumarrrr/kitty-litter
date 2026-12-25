@@ -16,6 +16,12 @@ extension ChannelPane {
         var questionPart: Int?
     }
 
+    struct AnsweringPart: Equatable {
+        var questionID: String
+        var part: Int
+        var isInDrawer: Bool
+    }
+
     func shows(_ selection: ChannelSelection) -> Box? {
         switch role {
         case .place: return .place(selection.place)
@@ -275,15 +281,17 @@ extension ChannelPane {
                 } else {
                     target
                 }
-                let inMemory: Draft? = composer.hasDraft ? Draft(
-                    text: composer.textView.string,
+                let text = composer.typedText
+                let hasDraft = text.contains { !$0.isWhitespace } || !composer.attachments.isEmpty
+                let inMemory: Draft? = hasDraft ? Draft(
+                    text: text,
                     attachments: composer.attachments,
                     target: memoryTarget,
                     isHeld: held != nil,
                     questionPart: active?.part
                 ) : nil
                 drafts[left] = inMemory
-                persistDraft(text: composer.textView.string, target: target, for: left, flush: true, questionPart: active?.part)
+                persistDraft(text: text, target: target, for: left, flush: true, questionPart: active?.part)
             } else {
                 drafts[left] = nil
                 draftStore?.flush()
@@ -294,7 +302,7 @@ extension ChannelPane {
         held = nil
         parkQueue(of: box(of: self.selection, in: book))
         let draft = box(of: selection, in: book).flatMap { loadDraft(for: $0, in: book) }
-        composer.showDraft(draft?.text ?? "", attachments: draft?.attachments ?? [])
+        composer.showDraft(draft?.text ?? "", attachments: draft?.attachments ?? [], for: draft?.target)
         guard let draft else { return nil }
         if draft.isHeld {
             held = draft.target
@@ -345,7 +353,7 @@ extension ChannelPane {
         var effectiveRestored = restored
         if !hadTarget, !composer.hasDraft, target != nil, let book, let currentBox = box(of: selection, in: book),
            let loaded = loadDraft(for: currentBox, in: book) {
-            composer.showDraft(loaded.text, attachments: loaded.attachments)
+            composer.showDraft(loaded.text, attachments: loaded.attachments, for: loaded.target)
             if loaded.isHeld {
                 held = loaded.target
                 draftState.heldQuestionPart = loaded.questionPart
@@ -425,11 +433,16 @@ extension ChannelPane {
         }
     }
 
-    func startSpeaking() {
-        spokenTo = composer.target.map { target in
-            let answered = if case .question(let question) = target { parts.answers[question.id]?.count ?? 0 } else { 0 }
-            return (selection, target, answered)
+    private var answering: AnsweringPart? {
+        if let question = composer.questionDrawer.question {
+            return AnsweringPart(questionID: question.id, part: composer.questionDrawer.partIndex, isInDrawer: true)
         }
+        guard case .question(let question)? = composer.target else { return nil }
+        return AnsweringPart(questionID: question.id, part: parts.answers[question.id]?.count ?? 0, isInDrawer: false)
+    }
+
+    func startSpeaking() {
+        spokenTo = composer.target.map { (selection, $0, answering) }
     }
 
     func streamDictation(_ text: String) {
@@ -476,12 +489,16 @@ extension ChannelPane {
             NSSound.beep()
             return
         }
-        let base = composer.dictationBaseText ?? composer.textView.string
-        composer.clearDictationState()
-        let typed = base.trimmingCharacters(in: .whitespacesAndNewlines)
-        let words = typed.isEmpty ? text : "\(typed) \(text)"
-        let samePart = if case .question(let question) = spot?.target { parts.answers[question.id]?.count ?? 0 == spot?.answered } else { true }
-        guard let spot, spot.selection == selection, let book, spot.target.isReady, spot.target.isStill(in: book), samePart else {
+        let words = composer.takeDictation(adding: text)
+        let samePart = spot?.answering == nil || spot?.answering == answering
+        if samePart, spot?.selection == selection, spot?.answering?.isInDrawer == true, composer.answerDrawer(with: words) {
+            updateComposer()
+            arrange(force: true)
+            return
+        }
+        guard let spot, spot.selection == selection, let book, spot.target.isReady, spot.target.isStill(in: book), samePart,
+              spot.answering?.isInDrawer != true
+        else {
             composer.textView.string = words
             updateComposer(keepingDraft: true)
             if let book, let currentBox = box(of: selection, in: book), let target = composer.target {

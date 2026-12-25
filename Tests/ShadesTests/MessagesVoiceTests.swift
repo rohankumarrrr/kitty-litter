@@ -188,6 +188,108 @@ final class MessagesVoiceTests: XCTestCase {
         pane.stopSpeaking()
         XCTAssertEqual(pane.composer.textView.string, "Draft")
     }
+
+    private func typeAtTheEnd(_ words: String, in composer: ChannelComposer) {
+        composer.textView.insertText(words, replacementRange: NSRange(location: (composer.textView.string as NSString).length, length: 0))
+    }
+
+    private func startListening(in pane: ChannelPane) {
+        pane.startSpeaking()
+        pane.composer.mic.showListening(true)
+    }
+
+    func testWhatYouTypeWhileTheMicIsOnStaysHoweverTheTakeEnds() throws {
+        for ending in ["finished", "sent", "cancelled"] {
+            let view = ChannelsView(frame: NSRect(x: 0, y: 0, width: 820, height: 560))
+            var sent: [String] = []
+            view.onAction = { if case .send(let text, _, _, _, _, _) = $0 { sent.append(text) } }
+            view.show(book())
+            view.select(.thread("t", in: .channel(.of(steve))))
+            let pane = view.threadPane
+
+            startListening(in: pane)
+            pane.streamDictation("check the tests")
+            typeAtTheEnd(", all of them", in: pane.composer)
+            pane.streamDictation("check the tests again")
+            XCTAssertEqual(pane.composer.textView.string, "check the tests again, all of them")
+            pane.composer.mic.showListening(false)
+            switch ending {
+            case "finished":
+                pane.finishDictation("Check the tests again")
+                XCTAssertEqual(pane.composer.textView.string, "Check the tests again, all of them")
+            case "sent":
+                pane.spoke("Check the tests again")
+                XCTAssertEqual(sent, ["Check the tests again, all of them"])
+            default:
+                pane.stopSpeaking()
+                XCTAssertEqual(pane.composer.textView.string, ", all of them")
+            }
+        }
+    }
+
+    func testATakeYouLeaveMidwayIsThereOnceInTheBoxItStartedIn() throws {
+        for isBackBeforeItEnds in [false, true] {
+            let view = ChannelsView(frame: NSRect(x: 0, y: 0, width: 820, height: 560))
+            view.show(book())
+            view.select(.thread("t", in: .channel(.of(steve))))
+            let pane = view.threadPane
+            pane.composer.textView.string = "Please"
+            startListening(in: pane)
+            pane.streamDictation("check the")
+
+            view.select(.thread("p", in: .channel(.of(pepper))))
+            XCTAssertEqual(pane.composer.textView.string, "", "another thread's box shows words said in the first")
+            if isBackBeforeItEnds {
+                view.select(.thread("t", in: .channel(.of(steve))))
+                pane.streamDictation("check the build")
+                XCTAssertEqual(pane.composer.textView.string, "Please check the build")
+            }
+            pane.finishDictation("check the build.")
+            view.select(.thread("t", in: .channel(.of(steve))))
+            XCTAssertEqual(pane.composer.textView.string, "Please check the build.")
+        }
+    }
+
+    func testTalkingToTheSecondPartOfAQuestionAnswersTheSecondPart() throws {
+        let form = AnswerForm(parts: [
+            .init(key: "where", text: "Which environment?", options: [], values: [], takesOwnWords: true),
+            .init(key: "why", text: "Why?", options: [], values: [], takesOwnWords: true),
+        ])
+        let question = AgentQuestion(id: "q", threadID: "t", threadTitle: "Work", text: "Which environment?", form: form)
+        let view = ChannelsView(frame: NSRect(x: 0, y: 0, width: 820, height: 560))
+        var answered: [[[String]]] = []
+        view.onAction = { if case .answer(_, let answers) = $0 { answered.append(answers) } }
+        view.show(book(questions: [question]))
+        view.select(.thread("t", in: .channel(.of(steve))))
+        let pane = view.threadPane
+
+        XCTAssertTrue(pane.composer.questionDrawer.answerCurrentPart(with: "Staging"))
+        pane.startSpeaking()
+        pane.spoke("The totals are wrong")
+        XCTAssertEqual(answered, [[["Staging"], ["The totals are wrong"]]])
+        XCTAssertEqual(pane.composer.textView.string, "")
+    }
+
+    func testWordsSaidToOnePartNeverAnswerThePartYouMovedToMeanwhile() throws {
+        let form = AnswerForm(parts: [
+            .init(key: "where", text: "Which environment?", options: [], values: [], takesOwnWords: true),
+            .init(key: "why", text: "Why?", options: [], values: [], takesOwnWords: true),
+        ])
+        let question = AgentQuestion(id: "q", threadID: "t", threadTitle: "Work", text: "Which environment?", form: form)
+        let view = ChannelsView(frame: NSRect(x: 0, y: 0, width: 820, height: 560))
+        var answered: [[[String]]] = []
+        view.onAction = { if case .answer(_, let answers) = $0 { answered.append(answers) } }
+        view.show(book(questions: [question]))
+        view.select(.thread("t", in: .channel(.of(steve))))
+        let pane = view.threadPane
+
+        pane.startSpeaking()
+        XCTAssertTrue(pane.composer.questionDrawer.answerCurrentPart(with: "Staging"))
+        pane.spoke("Production")
+        XCTAssertEqual(answered, [])
+        XCTAssertEqual(pane.composer.questionDrawer.partIndex, 1)
+        XCTAssertEqual(pane.composer.textView.string, "Production", "it waits in the box for you to say where it goes")
+    }
 }
 
 private final class HeldVoice: VoiceEngine {

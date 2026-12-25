@@ -37,10 +37,9 @@ final class MemoryDraftKeys: DraftKeyStoring {
     }
 
     func create() -> SymmetricKey? {
-        guard canCreate else { return nil }
+        guard canCreate, !cantRead else { return nil }
         let key = SymmetricKey(size: .bits256)
         keys.insert(key, at: 0)
-        cantRead = false
         return key
     }
 }
@@ -50,7 +49,7 @@ protocol DraftKeychain {
     func add(account: String, data: Data, label: String) -> Bool
 }
 
-// Outside the repo: without a Team ID, a build can't read Keychain items an earlier build saved, and modifying or deleting one shows a dialog that waits.
+// Outside the repo: without a Team ID, a build can't read Keychain items an earlier build saved, and modifying or deleting one shows a dialog that waits. A locked Keychain takes no new item.
 final class KeychainDraftKeys: DraftKeyStoring {
     private static let keyBytes = 32
     private static let label = "Shades: drafts key"
@@ -155,7 +154,7 @@ final class DraftStore {
     private let debounce: TimeInterval
     private var cachedKey: SymmetricKey?
     private var entries: [String: SavedDraft] = [:]
-    private var lockedExistingFile = false
+    private var hasUnopenedFile = false
     private var removedWhileLocked: Set<String> = []
     private var isDirty = false
     private var timer: Timer?
@@ -249,7 +248,7 @@ final class DraftStore {
             if entries[newKey] == nil {
                 entries[newKey] = saved
             }
-            if lockedExistingFile {
+            if hasUnopenedFile {
                 removedWhileLocked.insert(oldKey)
                 removedWhileLocked.remove(newKey)
             }
@@ -285,12 +284,11 @@ final class DraftStore {
             cachedKey = keys.loadAll().first
         case .data(let raw):
             let available = keys.loadAll()
-            if available.isEmpty {
-                lockedExistingFile = true
+            guard let decrypted = Self.decrypt(raw, withAnyOf: available) else {
+                hasUnopenedFile = true
                 return
             }
             cachedKey = available.first
-            guard let decrypted = Self.decrypt(raw, withAnyOf: available) else { return }
             let cutoff = now()
             let kept = decrypted.drafts.filter { _, saved in
                 Self.hasText(saved.text) && !isExpired(saved, at: cutoff)
@@ -308,19 +306,22 @@ final class DraftStore {
             isDirty = false
             return
         }
-        if lockedExistingFile {
-            let available = keys.loadAll()
+        if hasUnopenedFile {
+            let available = keysOnceUnlocked()
             guard !available.isEmpty else { return }
-            cachedKey = available.first
-            if case .data(let raw) = Self.readFile(at: fileURL),
-               let existing = Self.decrypt(raw, withAnyOf: available) {
-                let cutoff = now()
-                for (key, saved) in existing.drafts
-                where entries[key] == nil && !removedWhileLocked.contains(key) && Self.hasText(saved.text) && !isExpired(saved, at: cutoff) {
-                    entries[key] = saved
+            if case .data(let raw) = Self.readFile(at: fileURL) {
+                if let existing = Self.decrypt(raw, withAnyOf: available) {
+                    let cutoff = now()
+                    for (key, saved) in existing.drafts
+                    where entries[key] == nil && !removedWhileLocked.contains(key) && Self.hasText(saved.text) && !isExpired(saved, at: cutoff) {
+                        entries[key] = saved
+                    }
+                } else if rename(fileURL.path, Self.setAside(fileURL).path) != 0 {
+                    return
                 }
             }
-            lockedExistingFile = false
+            cachedKey = available.first
+            hasUnopenedFile = false
             removedWhileLocked = []
         }
 
@@ -339,6 +340,17 @@ final class DraftStore {
         } catch {
             return
         }
+    }
+
+    static func setAside(_ file: URL) -> URL {
+        file.deletingPathExtension().appendingPathExtension("old.\(file.pathExtension)")
+    }
+
+    private func keysOnceUnlocked() -> [SymmetricKey] {
+        let saved = keys.loadAll()
+        guard saved.isEmpty, let created = keys.create() else { return saved }
+        let now = keys.loadAll()
+        return now.isEmpty ? [created] : now
     }
 
     private func resolveKeyForWrite() -> SymmetricKey? {
