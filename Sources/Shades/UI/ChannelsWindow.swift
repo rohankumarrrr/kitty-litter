@@ -814,6 +814,10 @@ final class ChannelsView: QuietView {
         }
     }
 
+    func refreshPermissions() {
+        if isSettingsOpen { _inWindowSettings?.refreshPermissions() }
+    }
+
     func closeSettings() {
         guard isSettingsOpen else { return }
         if isSheetOpen { setSheetOpen(false) }
@@ -2040,6 +2044,7 @@ final class ChannelsWindow: NSObject, NSWindowDelegate {
     }
 
     @objc private func appBecameActive() {
+        view.refreshPermissions()
         if window.isKeyWindow { onBecomeFront?() }
     }
 

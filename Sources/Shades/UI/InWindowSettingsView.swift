@@ -1,6 +1,7 @@
 import AppKit
 import ShadesContext
 import ShadesCore
+import ShadesVoice
 
 enum SettingsSection: String, CaseIterable, Equatable {
     case general
@@ -83,10 +84,26 @@ enum SettingsSection: String, CaseIterable, Equatable {
 }
 
 struct SettingsPermissionItem: Equatable {
+    enum Access: Equatable {
+        case granted, missing, notAsked
+
+        init(_ isGranted: Bool) {
+            self = isGranted ? .granted : .missing
+        }
+
+        init(_ microphone: MicrophoneSource.Authorization) {
+            switch microphone {
+            case .granted: self = .granted
+            case .denied: self = .missing
+            case .notAsked: self = .notAsked
+            }
+        }
+    }
+
     var title: String
     var note: String
     var pane: Permissions.Pane
-    var granted: Bool
+    var access: Access
 }
 
 final class SettingsBackButton: SettingsControl {
@@ -784,8 +801,10 @@ final class SettingsPageView: QuietView {
         case .health:
             let items = permissions ?? permissionsProvider?() ?? Self.cachedLivePermissions ?? Self.livePermissions()
             let permissionRows = items.map { item -> SettingsFlatRow in
-                if item.granted {
-                    return SettingsFlatRow(title: item.title, note: item.note, valueText: "Granted")
+                switch item.access {
+                case .granted: return SettingsFlatRow(title: item.title, note: item.note, valueText: "Granted")
+                case .notAsked: return SettingsFlatRow(title: item.title, note: item.note, valueText: "Not asked yet")
+                case .missing: break
                 }
                 let openButton = actionButton("Open Settings", style: .outlined, id: "Open \(item.title)") { [weak self] in
                     self?.onOpenPermission?(item.pane)
@@ -824,12 +843,13 @@ final class SettingsPageView: QuietView {
 
     private static var cachedLivePermissions: [SettingsPermissionItem]?
 
-    nonisolated static func livePermissions() -> [SettingsPermissionItem] {
-        [
-            SettingsPermissionItem(title: "Screen Recording", note: "Lets Shades see your screen when you ask.", pane: .screenRecording, granted: Permissions.hasScreenRecording),
-            SettingsPermissionItem(title: "Accessibility", note: "Lets Shades read selected text and insert dictation.", pane: .accessibility, granted: Permissions.hasAccessibility),
-            SettingsPermissionItem(title: "Input Monitoring", note: "Lets hold-to-talk and dictation keys listen globally.", pane: .inputMonitoring, granted: CGPreflightListenEventAccess()),
-            SettingsPermissionItem(title: "Microphone", note: "Lets Shades hear hold-to-talk and dictation.", pane: .microphone, granted: true),
+    nonisolated static func livePermissions(microphone: MicrophoneSource.Authorization = MicrophoneSource.authorization) -> [SettingsPermissionItem] {
+        let microphoneNote = "Lets Shades hear hold-to-talk and dictation." + (microphone == .notAsked ? " macOS asks the first time you talk." : "")
+        return [
+            SettingsPermissionItem(title: "Screen Recording", note: "Lets Shades see your screen when you ask.", pane: .screenRecording, access: .init(Permissions.hasScreenRecording)),
+            SettingsPermissionItem(title: "Accessibility", note: "Lets Shades read selected text and insert dictation.", pane: .accessibility, access: .init(Permissions.hasAccessibility)),
+            SettingsPermissionItem(title: "Input Monitoring", note: "Lets hold-to-talk and dictation keys listen globally.", pane: .inputMonitoring, access: .init(CGPreflightListenEventAccess())),
+            SettingsPermissionItem(title: "Microphone", note: microphoneNote, pane: .microphone, access: .init(microphone)),
         ]
     }
 
@@ -1012,15 +1032,15 @@ final class InWindowSettingsController {
         if !kittens.isEmpty { self.kittens = kittens }
         if let section { self.section = section }
         sidebar.select(self.section)
-        updateHealthBadge()
         page.show(form, section: self.section, kittens: self.kittens)
+        refreshPermissions()
     }
 
     func update(_ form: SettingsForm, kittens: [Kitten] = []) {
         self.form = form
         if !kittens.isEmpty { self.kittens = kittens }
-        updateHealthBadge()
         page.update(form, kittens: self.kittens)
+        refreshPermissions()
     }
 
     func select(_ section: SettingsSection) {
@@ -1029,21 +1049,18 @@ final class InWindowSettingsController {
         if let form {
             page.show(form, section: section, kittens: kittens)
         }
+        if section == .health { refreshPermissions() }
     }
 
-    func updateHealthBadge() {
-        if let provider = page.permissionsProvider {
-            let items = provider()
-            sidebar.setIssueCount(items.filter { !$0.granted }.count, for: .health)
-            return
-        }
-        SettingsPageView.refreshLivePermissions { [weak self] items in
-            guard let self else { return }
-            self.sidebar.setIssueCount(items.filter { !$0.granted }.count, for: .health)
-            if self.section == .health, let form = self.form {
-                self.page.update(form, kittens: self.kittens, cachedPermissions: items)
-            }
-        }
+    func refreshPermissions() {
+        if let provider = page.permissionsProvider { return showPermissions(provider()) }
+        SettingsPageView.refreshLivePermissions { [weak self] in self?.showPermissions($0) }
+    }
+
+    private func showPermissions(_ items: [SettingsPermissionItem]) {
+        sidebar.setIssueCount(items.filter { $0.access == .missing }.count, for: .health)
+        guard section == .health, let form else { return }
+        page.update(form, kittens: kittens, cachedPermissions: items)
     }
 
     func restyle() {
