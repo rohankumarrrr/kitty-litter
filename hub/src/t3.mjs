@@ -420,20 +420,32 @@ export function deriveAgentStatus(shell) {
   }
 }
 
-export function approvalSummary(kind, item, related = null) {
+const SUMMARY_LIMIT = 400;
+
+function unwrappedCommand(input) {
+  const wrapped = input.trim();
+  const inner = /^(?:\S*\/)?(?:zsh|bash|sh) -l?c '([\s\S]*)'$/.exec(wrapped)?.[1].replaceAll("'\\''", '\0');
+  return inner === undefined || inner.includes("'") ? wrapped : inner.replaceAll('\0', "'");
+}
+
+export function approvalSummary(kind, item) {
+  const { related } = item || {};
   const said = item?.prompt || item?.title || item?.reason || '';
+  // Outside the repo: Claude puts what it would do in prompt, but Codex puts its reason there and what it would do in the item it names.
+  const wouldDo = item?.nativeItemRef && item.nativeItemRef.driver !== 'claudeAgent' ? '' : said;
   const shorten = (text) => {
-    const line = String(text || '').trim().split(/\r?\n/)[0] || '';
-    if (!line) return null;
-    return line.length > 180 ? `${line.slice(0, 179)}…` : line;
+    const trimmed = String(text || '').trim();
+    return trimmed.length > SUMMARY_LIMIT ? `${trimmed.slice(0, SUMMARY_LIMIT)}…` : trimmed;
   };
   switch (kind) {
     case 'command': {
-      const cmd = typeof related?.input === 'string' ? related.input : said;
-      return shorten(cmd) ? `Run: ${shorten(cmd)}` : 'Run a command';
+      const command = shorten(typeof related?.input === 'string' ? unwrappedCommand(related.input) : wouldDo);
+      return command ? `Run: ${command}` : 'Run a command';
     }
-    case 'file-change':
-      return shorten(related?.fileName || said) ? `Change: ${shorten(related?.fileName || said)}` : 'Change some files';
+    case 'file-change': {
+      const file = shorten(related?.fileName || wouldDo);
+      return file ? `Change: ${file}` : 'Change some files';
+    }
     case 'file-read':
       return shorten(said) ? `Read: ${shorten(said)}` : 'Read a file';
     case 'mcp-elicitation': {
@@ -1010,13 +1022,14 @@ export class T3Client extends EventEmitter {
   }
 
   async #fetchPendingRequestDetail(threadId, pending) {
-    const itemId = `turn-item:runtime-request:${encodeURIComponent(pending.id)}`;
+    const read = async (itemId) => (await this.call('orchestration.getTurnItem', { threadId, itemId }))?.item || null;
     try {
-      const res = await this.call('orchestration.getTurnItem', { threadId, itemId });
-      if (res && res.item) {
-        this.pendingRequestDetails.set(pending.id, res.item);
-        this.emit('shell');
-      }
+      const item = await read(`turn-item:runtime-request:${encodeURIComponent(pending.id)}`);
+      if (!item) return;
+      const ref = item.nativeItemRef;
+      const related = ref ? await read(`turn-item:provider:${encodeURIComponent(ref.driver)}:native-item:${encodeURIComponent(ref.nativeId)}`) : null;
+      this.pendingRequestDetails.set(pending.id, { ...item, related });
+      this.emit('shell');
     } catch {
     }
   }

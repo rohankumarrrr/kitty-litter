@@ -259,6 +259,7 @@ export class HubState {
     this.localStartedTopics = new Map();
     this.localStartingThreads = new Map();
     this.localIgnoredApprovals = new Set();
+    this.localLockdownThread = null;
     this.localAnsweredCards = new Set();
 
     this.#loadAssetsFromDisk();
@@ -486,6 +487,7 @@ export class HubState {
     this.localStartedTopics.clear();
     this.localStartingThreads.clear();
     this.localIgnoredApprovals.clear();
+    this.localLockdownThread = null;
     this.localAnsweredCards.clear();
   }
 }
