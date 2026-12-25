@@ -32,17 +32,36 @@ extension ChannelPane {
     }
 
     func answer(_ question: AgentQuestion, with answer: [String]) {
-        parts.picked[question.shown] = nil
         let answers = (parts.answers[question.shown] ?? []) + [answer]
-        if answers.count >= question.form?.parts.count ?? 1 {
-            parts.answers[question.shown] = nil
-            onAction?(.answer(question, answers))
-        } else {
-            parts.answers[question.shown] = answers
-            rebuild(.question(question))
-        }
+        guard answers.count < question.form?.parts.count ?? 1 else { return send(answers, to: question) }
+        parts.picked[question.shown] = nil
+        parts.answers[question.shown] = answers
+        rebuild(.question(question))
         updateComposer()
         arrange(force: true)
+    }
+
+    func send(_ answers: [[String]], to question: AgentQuestion) {
+        parts.picked[question.shown] = nil
+        let beganOnTheCard = parts.answers.removeValue(forKey: question.shown) != nil
+        if beganOnTheCard { recordEveryPart(answers, of: question) }
+        onAction?(.answer(question, answers))
+        updateComposer()
+        arrange(force: true)
+    }
+
+    private func recordEveryPart(_ answers: [[String]], of question: AgentQuestion) {
+        let said = zip(question.form?.parts ?? [], answers).map { part, answer in
+            (question: part.text, answer: CatWords.answer(answer, to: part))
+        }
+        recordAnswered(
+            DecisionCardView.Answered(id: question.id, summaryLine: CatWords.answered(said.map(\.answer)), pickedOptionIDs: []),
+            title: CatWords.yourAnswers,
+            subtitle: subtitle(book?.kitten(of: question.id), title: question.threadTitle),
+            bodyText: said.map { "\($0.question)\n\n> \($0.answer)" }.joined(separator: "\n\n"),
+            bodyIsCode: false,
+            review: nil
+        )
     }
 
     private func rebuild(_ row: ChannelRow) {
@@ -89,11 +108,13 @@ extension ChannelPane {
         }
     }
 
-    private func wireFold(on card: DecisionCardView, title: String, subtitle: String?, bodyText: String?, bodyIsCode: Bool, review: String?) {
+    private func wireFold(on card: DecisionCardView, title: String, subtitle: String?, bodyText: String?, bodyIsCode: Bool, review: String?, isOneOfSeveral: Bool = false) {
         let id = card.decisionID
         card.isAnsweredElsewhere = { [weak self] in self?.book?.waiting.sendingAnswers.contains(id) == true }
-        card.onAnswered = { [weak self] answered in
-            self?.recordAnswered(answered, title: title, subtitle: subtitle, bodyText: bodyText, bodyIsCode: bodyIsCode, review: review)
+        if !isOneOfSeveral {
+            card.onAnswered = { [weak self] answered in
+                self?.recordAnswered(answered, title: title, subtitle: subtitle, bodyText: bodyText, bodyIsCode: bodyIsCode, review: review)
+            }
         }
         card.onFoldChanged = { [weak self] in
             guard let self else { return }
@@ -238,7 +259,8 @@ extension ChannelPane {
                 self?.answer(question, with: ordered)
             }
         }
-        wireFold(on: card, title: title, subtitle: sub, bodyText: nil, bodyIsCode: false, review: nil)
+        let isOneOfSeveral = (question.form?.parts.count ?? 1) > 1
+        wireFold(on: card, title: title, subtitle: sub, bodyText: nil, bodyIsCode: false, review: nil, isOneOfSeveral: isOneOfSeveral)
         return card
     }
 

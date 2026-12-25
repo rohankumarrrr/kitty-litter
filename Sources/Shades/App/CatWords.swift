@@ -269,6 +269,13 @@ enum CatWords {
     static let answerInT3 = "This one's answered in T3."
     static let picksSeveral = "Pick as many as you like."
     static let sendPicked = "Send"
+    static let yourAnswers = "Your answers"
+    static func answered(_ answers: [String]) -> String { "Answered: " + answers.joined(separator: " · ") }
+    static func answer(_ values: [String], to part: AnswerForm.Part) -> String {
+        let options = Dictionary(zip(part.values, part.options), uniquingKeysWith: { first, _ in first })
+        let said = values.map { options[$0] ?? $0 }.joined(separator: ", ")
+        return said.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
     static let nextPart = "Next"
     static let heldDraft = "That question was answered meanwhile, so this won't send"
     static func part(_ index: Int, of count: Int, _ text: String) -> String { count > 1 ? "\(index + 1) of \(count): \(text)" : text }
