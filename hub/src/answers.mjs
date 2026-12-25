@@ -84,12 +84,23 @@ const areAll = (values, isRight) => Array.isArray(values) && values.every((value
 const areAllDifferent = (values) => new Set(values).size === values.length;
 const fitsThread = (threadId) => (part) => part.threadId === undefined || part.threadId === threadId;
 
-function isRunInFull({ id, ordinal, status, userMessageId }) {
-  return isName(id) && Number.isInteger(ordinal) && ordinal >= 1 && RUN_STATUSES.has(status) && isName(userMessageId);
+function isRunInFull({ id, ordinal, status, userMessageId, startedAt, completedAt }) {
+  return isName(id)
+    && Number.isInteger(ordinal)
+    && ordinal >= 1
+    && RUN_STATUSES.has(status)
+    && isName(userMessageId)
+    && isTimeOrAbsent(startedAt)
+    && isTimeOrAbsent(completedAt);
 }
 
-function isMessageInFull({ id, role, text, textOmitted }) {
-  return isName(id) && MESSAGE_ROLES.has(role) && !textOmitted && typeof text === 'string';
+function isMessageInFull({ id, role, text, textOmitted, streaming, createdAt }) {
+  return isName(id)
+    && MESSAGE_ROLES.has(role)
+    && !textOmitted
+    && typeof text === 'string'
+    && (streaming === undefined || streaming === false)
+    && isTimeOrAbsent(createdAt);
 }
 
 function isItemInFull({ id, type, messageId, runId, parentItemId, text, streaming, textOmitted, startedAt, updatedAt }) {
@@ -214,7 +225,14 @@ export class ThreadRequests {
     const runs = list(projection.runs);
     const messages = list(projection.messages);
     const items = list(projection.turnItems);
+    const belongs = fitsThread(threadId);
     this.threadId = threadId;
+    this.matchesThread = projection.thread?.id === threadId;
+    this.hasValidRunOrder = areAll(runs, isRunInFull)
+      && runs.every(belongs)
+      && areAllDifferent(runs.map(({ id }) => id))
+      && areAllDifferent(runs.map(({ ordinal }) => ordinal))
+      && runs.every(({ ordinal }) => ordinal <= runs.length);
     Object.assign(this, projection.wholeness ?? wholenessOf(threadId, projection));
     this.turns = new Map(runs.map((run, index) => [run.id, typeof run.ordinal === 'number' ? run.ordinal : index + 1]));
     this.runs = [...runs].sort((a, b) => this.turns.get(a.id) - this.turns.get(b.id));
@@ -227,20 +245,22 @@ export class ThreadRequests {
     this.runsToMakeRoom = new Set(items.filter(isToMakeRoom).map(({ messageId }) => messageId));
 
     this.answers = new Map();
-    const answerTextOf = ({ text, textOmitted }) => (textOmitted || typeof text !== 'string' || text === '' ? null : text);
+    const answerTextOf = ({ text, textOmitted, streaming }) => (textOmitted || streaming === true || typeof text !== 'string' || text === '' ? null : text);
     const sent = [
-      ...messages.map((message) => [message.id, message.runId, answerTextOf(message)]),
-      ...runs.map((run) => [run.userMessageId, run.id, null]),
-      ...items.filter((item) => item.type === 'user_message').map((item) => [item.messageId, item.runId, answerTextOf(item)]),
+      ...messages.filter((message) => message.role !== 'assistant' && belongs(message)).map((message) => [message.id, message.runId, answerTextOf(message)]),
+      ...runs.filter(belongs).map((run) => [run.userMessageId, run.id, null]),
+      ...items.filter((item) => item.type === 'user_message' && belongs(item)).map((item) => [item.messageId, item.runId, answerTextOf(item)]),
     ];
     for (const [id, run, text] of sent) {
       const answer = readAnswerId(id);
       if (!answer) continue;
       const known = this.answers.get(id);
+      const conflict = Boolean(known?.conflict) || (known?.text != null && text != null && known.text !== text);
       this.answers.set(id, {
         mark: answer.mark,
         turns: [...(known?.turns ?? []), ...(this.turns.has(run) ? [this.turns.get(run)] : [])],
-        text: known?.text ?? text,
+        text: conflict ? null : (known?.text ?? text),
+        conflict,
       });
     }
   }
@@ -250,8 +270,10 @@ export class ThreadRequests {
   }
 
   answerTo(run, mark) {
+    if (!this.matchesThread) return null;
     const exact = this.answers.get(answerIdOf(run, mark));
-    if (exact || !this.knows(run)) return exact || null;
+    if (exact) return exact;
+    if (!this.hasValidRunOrder || !this.knows(run)) return null;
     return this.#alike(mark).find(({ turns }) => turns.length > 0 && Math.max(...turns) > this.turns.get(run)) || null;
   }
 

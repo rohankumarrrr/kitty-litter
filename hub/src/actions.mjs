@@ -323,7 +323,7 @@ export class StandbyActions {
     if (answer) return answer.text === null ? { incompleteAnswer: true } : { answer };
     const listed = this.t3.threads.get(card.threadID);
     const isUpToDate = this.t3.shellFresh && asking.isUpToDateWith(listed, this.state.snapshot.listed?.[card.threadID]);
-    const isAtWork = listed?.activeRunId !== null || isWorkingStatus(listed?.status);
+    const isAtWork = listed?.activeRunId !== null || Boolean(listed?.pendingRuntimeRequest) || isWorkingStatus(listed?.status);
     const isStillAsked = isUpToDate && !isAtWork && asking.stillAsks(run, card);
     const now = isStillAsked && this.#asShown(ask, find(this.#model(new Map([[card.threadID, whole]]))));
     return {

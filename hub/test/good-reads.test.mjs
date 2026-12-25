@@ -209,6 +209,21 @@ function spoiltByWhatCameLater({ request }) {
       read.turnItems.push({ id: 'a-empty-pair', ordinal: nextOrdinal, type: 'assistant_message', messageId: 'm-empty-pair', runId: 'run-2', parentItemId: null, streaming: false, startedAt: LATER, updatedAt: LATER, text: '' });
       read.messages.push({ id: 'm-empty-pair', runId: 'run-2', role: 'assistant', text: '' });
     }],
+    ['message still marked streaming', ({ read }) => {
+      read.messages[0].streaming = true;
+    }],
+    ['message with corrupt created-at timestamp', ({ read }) => {
+      read.messages[0].createdAt = 'not-a-timestamp';
+    }],
+    ['run with corrupt started-at timestamp', ({ read }) => {
+      read.runs[0].startedAt = 12345;
+    }],
+    ['run with corrupt completed-at timestamp', ({ read }) => {
+      read.runs[0].completedAt = 'not-a-timestamp';
+    }],
+    ['live shell has pendingRuntimeRequest', ({ listed }) => {
+      listed.pendingRuntimeRequest = { id: 'req-live', kind: 'command', blocking: true };
+    }],
     ['earlier-ordinal run still active', ({ read }) => {
       read.runs[0].status = 'running';
     }],

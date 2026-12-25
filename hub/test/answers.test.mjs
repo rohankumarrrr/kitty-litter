@@ -81,6 +81,7 @@ describe('An approval on your phone while the Mac sleeps', () => {
     ['a bash script command prompt', 'command', claude({ prompt: 'bash script.sh' }, { type: 'command_execution' })],
     ['a run npm test command prompt', 'command', claude({ prompt: 'run npm test' }, { type: 'command_execution' })],
     ['an allow npm test command prompt', 'command', claude({ prompt: 'Allow npm test' }, { type: 'command_execution' })],
+    ['an open macOS app command prompt', 'command', claude({ prompt: 'open /Applications/Safari.app' }, { type: 'command_execution' })],
     ['more permissions', 'permission', codex({ prompt: 'Use the network' })],
     ["a tool's question", 'mcp-elicitation', claude({ prompt: 'Which day?', appName: 'Calendar' })],
   ]) it(`takes your yes to ${what}`, () => assert.equal(saysWhatItWouldDo(kind, item), true));
@@ -106,6 +107,15 @@ describe('An approval on your phone while the Mac sleeps', () => {
     ['a tool-labeled terminal prompt', 'command', claude({ prompt: 'Tool: Terminal' }, { type: 'command_execution', toolName: 'Terminal' })],
     ['a command-labeled terminal prompt', 'command', claude({ prompt: 'Command: Terminal' }, { type: 'command_execution', toolName: 'Terminal' })],
     ['a run-tool-labeled terminal prompt', 'command', claude({ prompt: 'Run tool: Terminal' }, { type: 'command_execution', toolName: 'Terminal' })],
+    ['an allow-tool-labeled terminal prompt', 'command', claude({ prompt: 'Allow tool: Terminal' }, { type: 'command_execution', toolName: 'Terminal' })],
+    ['an allow-labeled terminal prompt', 'command', claude({ prompt: 'Allow: Terminal' }, { type: 'command_execution', toolName: 'Terminal' })],
+    ['an approve-labeled bash prompt', 'command', claude({ prompt: 'Approve: bash' }, { type: 'command_execution', toolName: 'bash' })],
+    ['a use-tool-labeled CustomShell prompt', 'command', claude({ prompt: 'Use tool: CustomShell' }, { type: 'command_execution', toolName: 'CustomShell' })],
+    ['an allow-command-labeled bash prompt', 'command', claude({ prompt: 'Allow command: bash' }, { type: 'command_execution', toolName: 'bash' })],
+    ['a run tool bash prompt', 'command', claude({ prompt: 'Run tool bash' }, { type: 'command_execution', toolName: 'bash' })],
+    ['an execute in Terminal prompt', 'command', claude({ prompt: 'Execute in Terminal' }, { type: 'command_execution', toolName: 'Terminal' })],
+    ['a Terminal.app command prompt', 'command', claude({ prompt: 'Run: Terminal.app' }, { type: 'command_execution', toolName: 'Terminal' })],
+    ['a custom toolName on item itself for command', 'command', claude({ toolName: 'CustomShell', prompt: 'Use CustomShell' }, { type: 'command_execution' })],
     ['an allow terminal to run prompt', 'command', claude({ prompt: 'Allow Terminal to run' }, { type: 'command_execution', toolName: 'Terminal' })],
     ['an allow terminal prompt', 'command', claude({ prompt: 'Allow Terminal' }, { type: 'command_execution', toolName: 'Terminal' })],
     ['an approve bash prompt', 'command', claude({ prompt: 'Approve bash' }, { type: 'command_execution', toolName: 'bash' })],
@@ -138,6 +148,16 @@ describe('An approval on your phone while the Mac sleeps', () => {
     ['an allow write tool prompt', 'file-change', claude({ prompt: 'Allow Write tool' }, { type: 'file_change', toolName: 'Write' })],
     ['a use read tool prompt', 'file-read', claude({ prompt: 'Use Read tool' }, { type: 'dynamic_tool', toolName: 'Read' })],
     ['a use the CustomPatcher tool prompt', 'file-change', claude({ prompt: 'Use the CustomPatcher tool' }, { type: 'file_change', toolName: 'CustomPatcher' })],
+    ['an allow-tool-labeled Edit prompt', 'file-change', claude({ prompt: 'Allow tool: Edit' }, { type: 'file_change', toolName: 'Edit' })],
+    ['an allow-labeled Edit prompt', 'file-change', claude({ prompt: 'Allow: Edit' }, { type: 'file_change', toolName: 'Edit' })],
+    ['an approve-file-labeled Edit prompt', 'file-change', claude({ prompt: 'Approve file: Edit' }, { type: 'file_change', toolName: 'Edit' })],
+    ['a use-file-labeled Write prompt', 'file-change', claude({ prompt: 'Use file: Write' }, { type: 'file_change', toolName: 'Write' })],
+    ['an allow-tool-labeled CustomPatcher prompt', 'file-change', claude({ prompt: 'Allow tool: CustomPatcher' }, { type: 'file_change', toolName: 'CustomPatcher' })],
+    ['an allow-tool-labeled Read prompt', 'file-read', claude({ prompt: 'Allow tool: Read' }, { type: 'dynamic_tool', toolName: 'Read' })],
+    ['an allow-labeled Read prompt', 'file-read', claude({ prompt: 'Allow: Read' }, { type: 'dynamic_tool', toolName: 'Read' })],
+    ['a custom toolName on item itself for file-change', 'file-change', claude({ toolName: 'CustomPatcher', prompt: 'Use the CustomPatcher tool' }, { type: 'file_change' })],
+    ['a Codex command with whitespace-only reason', 'command', codex({ prompt: 'npm test', reason: '   ' }, { type: 'command_execution' })],
+    ['a command with whitespace-only prompt and non-empty title', 'command', claude({ prompt: '   ', title: 'Run a script' }, { type: 'command_execution' })],
     ['an allow edit prompt', 'file-change', claude({ prompt: 'Allow Edit' }, { type: 'file_change', toolName: 'Edit' })],
     ['an approve write prompt', 'file-change', claude({ prompt: 'Approve Write' }, { type: 'file_change', toolName: 'Write' })],
     ['a file-change whose fileName equals toolName', 'file-change', claude({ prompt: 'Edit' }, { type: 'file_change', toolName: 'Edit', fileName: 'Edit' })],
@@ -160,6 +180,17 @@ describe('An approval on your phone while the Mac sleeps', () => {
     ["what may be only Codex's reason", 'command', codex({ prompt: 'It needs the network.' }, { type: 'command_execution' })],
     ["what may be only Codex's reason for files", 'file-change', codex({ prompt: 'It tidies both.' }, { type: 'file_change' })],
   ]) it(`takes no yes when it shows ${what}`, () => assert.equal(saysWhatItWouldDo(kind, item), false));
+
+  it('treats whitespace-only Codex reason and prompt the same as Mac approvalSummary', () => {
+    assert.equal(
+      approvalSummary('command', codex({ prompt: 'npm test', reason: '   ' }, { type: 'command_execution' })),
+      'Run a command\nCodex says: npm test',
+    );
+    assert.equal(
+      approvalSummary('command', claude({ prompt: '   ', title: 'Run a script' }, { type: 'command_execution' })),
+      'Run: Run a script',
+    );
+  });
 });
 
 describe('An answer the phone hub finds in a thread', () => {
@@ -167,7 +198,8 @@ describe('An answer the phone hub finds in a thread', () => {
   const mark = markOf({ threadId: 'th-1', kind: 'ask', words });
   const reply = '```shades-request\n{"ask": "Merge it"}\n```';
   const threadWith = (...sent) => new ThreadRequests('th-1', {
-    runs: ['run-1', 'run-2', 'run-3'].map((id, index) => ({ id, ordinal: index + 1, status: 'completed' })),
+    thread: { id: 'th-1' },
+    runs: ['run-1', 'run-2', 'run-3'].map((id, index) => ({ id, ordinal: index + 1, status: 'completed', userMessageId: `m-${id}` })),
     turnItems: [
       { id: 'said', type: 'assistant_message', runId: 'run-2', text: reply },
       ...sent.map(([asked, runId], index) => ({ id: `item-${index}`, type: 'user_message', runId, messageId: answerIdOf(asked, mark), text: 'They pressed Allow.' })),
@@ -219,6 +251,7 @@ describe('An answer the phone hub finds in a thread', () => {
     assert.equal(new ThreadRequests('th-1', unknownRun).isInFull, false);
 
     const omittedMsg = new ThreadRequests('th-1', {
+      thread: { id: 'th-1' },
       runs: [
         { id: 'run-1', ordinal: 1, status: 'completed', userMessageId: 'm-u-1' },
         { id: 'run-2', ordinal: 2, status: 'completed', userMessageId: answerIdOf('run-1', mark) },

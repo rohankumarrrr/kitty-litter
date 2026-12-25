@@ -540,7 +540,7 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
     const start = projection ? t3.startOfRead(projection) : null;
     const isWhole = Boolean(wholeRead) || Boolean(start?.isWhole);
     const lacks = (run) => Boolean(run) && !asking.knows(run);
-    const isAtWork = Boolean(shell.activeRunId) || isWorkingStatus(shell.status);
+    const isAtWork = Boolean(shell.activeRunId) || Boolean(shell.pendingRuntimeRequest) || isWorkingStatus(shell.status);
     const macsListed = snap.listed?.[shell.id];
     const macsLastRun = macsListed?.lastRunID;
     const macsActiveRun = macsListed?.activeRunID;

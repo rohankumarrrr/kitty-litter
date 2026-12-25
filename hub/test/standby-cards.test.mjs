@@ -1559,6 +1559,88 @@ describe('Cards you answer on your phone while the Mac sleeps', () => {
     }
     assert.deepEqual(told(), []);
   });
+
+  it('never settles a card from a spoilt read with wrong thread.id or invalid/gapped run ordinals', async () => {
+    asks(ASK);
+    await sleepWith();
+    const [firstCard] = cards();
+    assert.deepEqual(await night.press({ act: 'ask', id: firstCard.id, shown: firstCard.shown, value: 'accept' }), { status: 200, stood: undefined });
+    thread.end();
+    asks(ASK);
+    await lookAgain();
+    const [reaskCard] = cards();
+    assert.ok(reaskCard && reaskCard.id !== firstCard.id);
+    const reaskRequest = requestOf('run-3', 'ask', ASK.ask);
+    const { t3 } = night.hub;
+    const readWhole = t3.readWholeThread.bind(t3);
+    const beforeSettled = settledAs().length;
+    const beforeTold = told().length;
+
+    const realWhole = structuredClone(await readWhole('th-1'));
+    const cases = [
+      ['wrong thread.id', (copy) => {
+        copy.thread.id = 'th-other';
+        copy.messages.push({ id: reaskRequest, runId: 'run-3', role: 'user', text: formatAskAnswerNote(ASK, true) });
+      }],
+      ['missing thread', (copy) => {
+        delete copy.thread;
+        copy.messages.push({ id: reaskRequest, runId: 'run-3', role: 'user', text: formatAskAnswerNote(ASK, true) });
+      }],
+      ['wrong message threadId', (copy) => {
+        copy.messages.push({ id: reaskRequest, threadId: 'th-other', runId: 'run-3', role: 'user', text: formatAskAnswerNote(ASK, true) });
+      }],
+      ['gapped ordinals', (copy) => {
+        copy.runs[1].ordinal = 4;
+      }],
+      ['missing ordinals and swapped runs', (copy) => {
+        for (const run of copy.runs) delete run.ordinal;
+        const [a, b] = [copy.runs[1], copy.runs[2]];
+        copy.runs[1] = b;
+        copy.runs[2] = a;
+      }],
+      ['duplicate ordinals', (copy) => {
+        copy.runs[2].ordinal = 1;
+      }],
+    ];
+
+    for (const [label, spoil] of cases) {
+      delete t3.readWholeThread;
+      await t3.getWholeThread('th-1');
+      let reads = 0;
+      const bad = structuredClone(realWhole);
+      spoil(bad);
+      t3.readWholeThread = async () => {
+        reads += 1;
+        return structuredClone(bad);
+      };
+      assert.deepEqual(await night.press({ act: 'ask', id: reaskCard.id, shown: reaskCard.shown, value: 'decline' }), { status: 409, stood: undefined }, label);
+      assert.equal(reads, 1, label);
+      assert.equal(settledAs().length, beforeSettled, label);
+      assert.equal(told().length, beforeTold, label);
+    }
+    delete t3.readWholeThread;
+  });
+
+  it('shows Codex approval with whitespace-only reason as Ignore-only and refuses accept', async () => {
+    thread.start('run-1', 'Go on');
+    night.t3.turnItems.set('th-1:turn-item:runtime-request:ap-codex-ws', {
+      id: 'item-codex-ws',
+      prompt: 'npm test',
+      reason: '   ',
+      nativeItemRef: { driver: 'codex', nativeId: 'n-codex-ws' },
+    });
+    night.t3.turnItems.set('th-1:turn-item:provider:codex:native-item:n-codex-ws', {
+      id: 'n-codex-ws',
+      type: 'command_execution',
+    });
+    thread.needs('ap-codex-ws', 'command');
+    await sleepWith();
+    const apCard = await phone.until('codex whitespace reason approval', () => phone.rows.find((row) => row.kind === 'approval' && row.id === 'ap-codex-ws'));
+    assert.equal(apCard.text, 'Run a command\nCodex says: npm test');
+    assert.deepEqual(apCard.choices.map(({ value }) => value), ['ignore']);
+    assert.deepEqual(await night.press({ act: 'approval', id: apCard.id, shown: apCard.shown, value: 'accept' }), { status: 409, stood: undefined });
+    assert.deepEqual(responses(), []);
+  });
 });
 
 describe('What the phone hub keeps about your answers', () => {

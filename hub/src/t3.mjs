@@ -550,8 +550,8 @@ const shownWhole = (text) => (typeof text === 'string' ? showingWhatHides(text).
 function whatItWouldDo(kind, item, provider) {
   const { input, fileName } = item?.related || {};
   const isCodex = (item?.nativeItemRef?.driver || provider).startsWith('codex');
-  const isEitherOne = isCodex && !item?.reason;
-  const said = shownWhole(item?.prompt || item?.title);
+  const isEitherOne = isCodex && !shownWhole(item?.reason);
+  const said = shownWhole(item?.prompt) || shownWhole(item?.title);
   const prompt = isEitherOne ? '' : said;
   const own = shownWhole(kind === 'command' ? input : fileName);
   const asCodexSaysIt = () => (kind === 'command' ? unwrappedAround(own, prompt) : prompt || own);
@@ -583,32 +583,40 @@ const ONE_WORD = /^[\p{L}\p{N}_-]*$/u;
 const EDGE_PUNCTUATION = /^[\p{P}\p{S}\s]+|[\p{P}\p{S}\s]+$/gu;
 const LEADING_ARTICLE = /^(?:the|a|an|this)\s+/i;
 const TRAILING_TOOL_NOUN = /\s+(?:tool|command|shell|action|operation)$/i;
+const TRAILING_APP = /\.app$/i;
 const TRAILING_ACTION = /\s+to\s+(?:run|execute|edit|change|write|read)$/i;
 const PLACEHOLDER_FILE = /^(?:(?:a|an|the|some|this|multiple|several)\s+)?(?:files?(?:\s+changes?)?|patch(?:es)?|changes?)$/i;
 const RESULT_LABEL = /\bresult$/i;
 const GENERIC_FILE_TOOL = /^(?:(?:the|a|an|this)\s+)?(?:(?:edit|change|write|modify|update|create|delete|remove|read|view|open|apply|patch|file)\s+)?tool$/i;
-const GENERIC_FILE_PROMPT = /^(?:edit|change|write|modify|update|create|delete|remove|read|view|open|apply|use|allow|approve)(?:\s+(?:to|from))?(?:\s+(?:a|an|the|some|this|multiple|several))?\s+(?:files?(?:\s+changes?)?|patch(?:es)?|changes?|tool)$/i;
+const GENERIC_FILE_PROMPT = /^(?:edit|change|write|modify|update|create|delete|remove|read|view|open|apply|use|allow|approve)(?:\s+(?:to|from|in|with|on|for))?(?:\s+(?:a|an|the|some|this|multiple|several))?\s+(?:files?(?:\s+changes?)?|patch(?:es)?|changes?|tool)$/i;
 const GENERIC_FILE_WORD = /^(?:edit|change|write|modify|update|create|delete|remove|read|view|open|apply|patch|file|tool)$/i;
-const PLACEHOLDER_COMMAND = /^(?:(?:a|an|the|this)\s+)?(?:(?:shell|bash|zsh|sh|terminal|command)\s+)?(?:command|shell|terminal|tool|bash|zsh|sh|execution)$/i;
-const GENERIC_COMMAND_PROMPT = /^(?:run|execute|invoke|use|call|allow|approve)(?:\s+(?:a|an|the|this))?\s+(?:(?:shell|bash|zsh|sh|terminal|command)\s+)?(?:command|shell|terminal|tool|bash|zsh|sh|execution)$/i;
-const COMMAND_VERBS = /^(?:use|using|allow|allowing|approve|approving|run|running|execute|executing|invoke|invoking|call|calling)(?:\s+(?:to|from))?\s+/i;
-const FILE_VERBS = /^(?:use|using|allow|allowing|approve|approving|run|running|execute|executing|invoke|invoking|call|calling|edit|editing|change|changing|write|writing|read|reading|apply|applying|modify|modifying|update|updating|create|creating|delete|deleting|remove|removing|view|viewing|open|opening)(?:\s+(?:to|from))?\s+/i;
-const FILE_LABELS = /^(?:(?:run|change|edit|write|read|tool|file|patch)\s*:\s*)+/i;
-const COMMAND_LABELS = /^(?:(?:(?:(?:run|execute|command)\s+)?tool|run|execute|command)\s*:\s*)+/i;
+const PLACEHOLDER_COMMAND = /^(?:(?:a|an|the|this)\s+)?(?:(?:shell|bash|zsh|sh|terminal|command)\s+)?(?:command|shell|terminal(?:\.app)?|tool|bash|zsh|sh|execution)$/i;
+const GENERIC_COMMAND_PROMPT = /^(?:run|execute|invoke|use|call|allow|approve)(?:\s+(?:in|to|from|with|on|for))?(?:\s+(?:a|an|the|this))?\s+(?:(?:shell|bash|zsh|sh|terminal|command)\s+)?(?:command|shell|terminal(?:\.app)?|tool|bash|zsh|sh|execution)$/i;
+const COMMAND_LABELS = /^(?:(?:(?:allow|approve|use|run|execute|invoke|call)\s+)?(?:tool|command)|run|execute|command|tool|allow|approve|use)\s*:\s*/i;
+const FILE_LABELS = /^(?:(?:(?:allow|approve|use|run|change|edit|write|read|apply|patch)\s+)?(?:tool|file|patch)|run|change|edit|write|read|tool|file|patch|allow|approve|use)\s*:\s*/i;
+const COMMAND_VERBS = /^(?:(?:use|using|allow|allowing|approve|approving|run|running|execute|executing|invoke|invoking|call|calling)(?:\s+(?:in|to|from|with|on|for))?|tool)\s+/i;
+const FILE_VERBS = /^(?:(?:use|using|allow|allowing|approve|approving|run|running|execute|executing|invoke|invoking|call|calling|edit|editing|change|changing|write|writing|read|reading|apply|applying|modify|modifying|update|updating|create|creating|delete|deleting|remove|removing|view|viewing|open|opening)(?:\s+(?:in|to|from|with|on|for))?|tool)\s+/i;
 const plainShown = (text) => (typeof text === 'string' ? withoutWhatHides(text).replace(/\s+/g, ' ').trim() : '');
 
 function matchesTool(value, tool) {
   if (!tool) return false;
-  const target = tool.toLowerCase();
+  const target = tool.toLowerCase().replace(TRAILING_APP, '');
   const lowered = value.toLowerCase();
-  if (lowered === target) return true;
-  return lowered.replace(TRAILING_ACTION, '').replace(LEADING_ARTICLE, '').replace(TRAILING_TOOL_NOUN, '').trim() === target;
+  if (lowered === target || lowered.replace(TRAILING_APP, '') === target) return true;
+  const trimmed = lowered.replace(TRAILING_ACTION, '').replace(LEADING_ARTICLE, '').replace(TRAILING_TOOL_NOUN, '').trim();
+  return trimmed === target || trimmed.replace(TRAILING_APP, '') === target;
 }
 
-function peel(value, verbs) {
+function peel(value, labels, verbs) {
   let core = value;
   while (core) {
-    const next = core.replace(verbs, '').replace(TRAILING_ACTION, '').replace(EDGE_PUNCTUATION, '').replace(/\s+/g, ' ').trim();
+    const next = core
+      .replace(labels, '')
+      .replace(verbs, '')
+      .replace(TRAILING_ACTION, '')
+      .replace(EDGE_PUNCTUATION, '')
+      .replace(/\s+/g, ' ')
+      .trim();
     if (next === core) break;
     core = next;
   }
@@ -628,8 +636,8 @@ function normalizedAct(text, labels) {
 function chosenAct(kind, item, provider) {
   const { input, fileName } = item?.related || {};
   const isCodex = (item?.nativeItemRef?.driver || provider).startsWith('codex');
-  const isEitherOne = isCodex && !item?.reason;
-  const rawSaid = typeof (item?.prompt || item?.title) === 'string' ? (item?.prompt || item?.title) : '';
+  const isEitherOne = isCodex && !shownWhole(item?.reason);
+  const rawSaid = shownWhole(item?.prompt) ? item.prompt : (shownWhole(item?.title) ? item.title : '');
   const rawPrompt = isEitherOne ? '' : rawSaid;
   const rawOwn = kind === 'command' ? input : fileName;
   const shownOwn = shownWhole(rawOwn);
@@ -661,7 +669,7 @@ function isPlaceholderFile(text, tool) {
 function isGenericFilePrompt(text, tool) {
   const value = normalizedAct(text, FILE_LABELS);
   if (!value || ONE_WORD.test(value)) return true;
-  const core = peel(value, FILE_VERBS);
+  const core = peel(value, FILE_LABELS, FILE_VERBS);
   return [value, core].some((part) => !part
     || PLACEHOLDER_FILE.test(part)
     || RESULT_LABEL.test(part)
@@ -673,7 +681,7 @@ function isGenericFilePrompt(text, tool) {
 
 function isGenericCommand(value, tool) {
   if (!value) return true;
-  const core = peel(value, COMMAND_VERBS);
+  const core = peel(value, COMMAND_LABELS, COMMAND_VERBS);
   return [value, core].some((part) => !part
     || PLACEHOLDER_COMMAND.test(part)
     || GENERIC_COMMAND_PROMPT.test(part)
@@ -693,7 +701,7 @@ function isGenericCommandPrompt(text, tool) {
 export function saysWhatItWouldDo(kind, item, provider = '') {
   if (!HAS_TO_SAY_WHAT.has(kind)) return true;
   const { act, usesOwn, hasPrompt } = chosenAct(kind, item, provider);
-  const tool = plainShown(item?.related?.toolName);
+  const tool = plainShown(item?.related?.toolName) || plainShown(item?.toolName);
   if (kind === 'command') {
     return usesOwn ? !isGenericCommandInput(act, tool) : (hasPrompt && !isGenericCommandPrompt(act, tool));
   }

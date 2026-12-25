@@ -988,7 +988,7 @@ describe('When the hub reads a thread', () => {
     t3.threads.set('open', shell('open'));
     for (const messages of [[{ id: answer, role: 'user', text: 'They pressed Allow.' }], []]) {
       const read = t3.getThreadProjection('open');
-      asked.at(-1).resolve({ messages, turnItems: [words('latest', 0)] });
+      asked.at(-1).resolve({ thread: { id: 'open' }, messages, turnItems: [words('latest', 0)] });
       await read;
       assert.equal(requestsOf('open', t3.projections.get('open')).answerTo('run-1', 'some-mark')?.text, 'They pressed Allow.');
     }
