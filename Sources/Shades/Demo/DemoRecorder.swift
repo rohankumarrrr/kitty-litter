@@ -20,11 +20,20 @@ final class DemoRecorder {
     private let onPage: Bool
     private let phone: DemoPhone?
     private let now: () -> Date
+    private let framesFolder: URL
     private var shots: [Shot] = []
     private var loop: Task<Void, Never>?
 
-    init(file: URL, windows: @escaping () -> [(CGImage, CGRect)], onPage: Bool, phone: DemoPhone?, now: @escaping () -> Date = Date.init) {
+    init(
+        file: URL,
+        framesFolder: URL = URL(fileURLWithPath: ".verify/shades/record", isDirectory: true),
+        windows: @escaping () -> [(CGImage, CGRect)],
+        onPage: Bool,
+        phone: DemoPhone?,
+        now: @escaping () -> Date = Date.init
+    ) {
         self.file = file
+        self.framesFolder = framesFolder
         self.windows = windows
         self.onPage = onPage
         self.phone = phone
@@ -68,7 +77,7 @@ final class DemoRecorder {
             CGImageDestinationAddImage(destination, frame.image, [kCGImagePropertyGIFDictionary: delay] as CFDictionary)
         }
         guard CGImageDestinationFinalize(destination) else { return "couldn't write \(file.path)" }
-        let pictures = URL(fileURLWithPath: ".verify/shades/record", isDirectory: true).appendingPathComponent(file.deletingPathExtension().lastPathComponent)
+        let pictures = framesFolder.appendingPathComponent(file.deletingPathExtension().lastPathComponent)
         try? FileManager.default.removeItem(at: pictures)
         try? FileManager.default.createDirectory(at: pictures, withIntermediateDirectories: true)
         for (index, frame) in frames.enumerated() {
