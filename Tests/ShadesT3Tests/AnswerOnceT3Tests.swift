@@ -23,7 +23,9 @@ final class AnswerOnceT3Tests: XCTestCase {
         private var runUserMessageIDs: [String: (id: String, afterCommands: Int)] = [:]
         private var corruptPart: String?
         private var projectionThreadID: String?
+        private var foreignRunThreadID: String?
         private var omitMessagesField = false
+        private var postSendStreaming = false
         private var extraMessageJSON: [String] = []
         private var extraTurnItemJSON: [String] = []
         private var projectionLatestRunID: String?
@@ -63,7 +65,9 @@ final class AnswerOnceT3Tests: XCTestCase {
         }
         func setCorruptPart(_ part: String?) { lock.withLock { corruptPart = part } }
         func setProjectionThreadID(_ id: String?) { lock.withLock { projectionThreadID = id } }
+        func setForeignRunThreadID(_ id: String?) { lock.withLock { foreignRunThreadID = id } }
         func setOmitMessagesField(_ omit: Bool) { lock.withLock { omitMessagesField = omit } }
+        func setPostSendStreaming(_ streaming: Bool) { lock.withLock { postSendStreaming = streaming } }
         func addRawMessage(_ json: String) { lock.withLock { extraMessageJSON.append(json) } }
         func addRawTurnItem(_ json: String) { lock.withLock { extraTurnItemJSON.append(json) } }
         func setProjectionLatestRunID(_ id: String?) { lock.withLock { projectionLatestRunID = id } }
@@ -126,7 +130,7 @@ final class AnswerOnceT3Tests: XCTestCase {
             lock.withLock {
                 var runs = (1...self.runs).map { number in
                     let id = "run-\(number)"
-                    let status = runStatuses[id] ?? "completed"
+                    let status = (postSendStreaming && !commands.isEmpty && id == "run-2") ? "running" : (runStatuses[id] ?? "completed")
                     let override = runUserMessageIDs[id].flatMap { commands.count >= $0.afterCommands ? $0.id : nil }
                     let userMessage = override
                         ?? (omitAnswerText && !commands.isEmpty ? messages.first { $0.run == id }?.id : nil)
@@ -143,7 +147,8 @@ final class AnswerOnceT3Tests: XCTestCase {
                     } else {
                         ordinalPart = #","ordinal":\#(number)"#
                     }
-                    return #"{"id":"\#(id)","userMessageId":"\#(userMessage)","status":"\#(status)"\#(ordinalPart)}"#
+                    let runThreadPart = (number == 1 ? foreignRunThreadID : nil).map { #","threadId":"\#($0)""# } ?? ""
+                    return #"{"id":"\#(id)","userMessageId":"\#(userMessage)","status":"\#(status)"\#(ordinalPart)\#(runThreadPart)}"#
                 }
                 let shownMessages = (staleAfterSend || omitAnswerText) && !commands.isEmpty ? [] : messages
                 var said = shownMessages.map { message in
@@ -167,6 +172,10 @@ final class AnswerOnceT3Tests: XCTestCase {
                 if corruptPart == "runs" { runs.append("{}") }
                 if corruptPart == "turnItems" { spoken.append("{}") }
                 if corruptPart == "messages" { said.append("{}") }
+                if postSendStreaming && !commands.isEmpty {
+                    said.append(#"{"id":"m-live","runId":"run-2","role":"assistant","text":"On","streaming":true}"#)
+                    spoken.append(#"{"id":"a-live","type":"assistant_message","status":"running","runId":"run-2","messageId":"m-live","text":"On it...","streaming":true,"startedAt":"2026-11-05T04:01:00.000Z"}"#)
+                }
                 said.append(contentsOf: extraMessageJSON)
                 spoken.append(contentsOf: extraTurnItemJSON)
                 let threadIDPart = projectionThreadID.map { #""id":"\#($0)","# } ?? ""
@@ -756,8 +765,12 @@ final class AnswerOnceT3Tests: XCTestCase {
 
         let (answeredBackend, answeredThread) = try await standIn(holding: [(request, "run-2", "Allow")])
         answeredThread.setCorruptPart("turnItems")
-        let taken = try await press("Deny", on: answeredBackend)
-        XCTAssertEqual(taken, .another("Allow"))
+        do {
+            _ = try await press("Deny", on: answeredBackend)
+            XCTFail("a carried-out answer must retry when the read has corrupt turnItems")
+        } catch {
+            XCTAssertEqual(error as? T3Error, .notRunning)
+        }
         XCTAssertEqual(answeredThread.tried, [])
 
         let (missingTextBackend, missingTextThread) = try await standIn()
@@ -942,18 +955,41 @@ final class AnswerOnceT3Tests: XCTestCase {
 
     func testIncompleteProjectionWithoutMessagesStreamingOrMissingSpokenItemFailsClosed() async throws {
         let shown = card("Send the note", in: "run-1")
+        let mine = try XCTUnwrap(shown.request)
         let incompleteCases: [(String, (Thread) -> Void)] = [
             ("missing messages array", { thread in
                 thread.setOmitMessagesField(true)
             }),
-            ("streaming assistant turnItem", { thread in
-                thread.addRawTurnItem(#"{"id":"a-live","type":"assistant_message","status":"running","runId":"run-2","messageId":"m-live","text":"Working...","streaming":true,"startedAt":"2026-11-05T04:01:00.000Z"}"#)
+            ("streaming user message", { thread in
+                thread.addRawMessage(#"{"id":"m-user-stream","runId":"run-2","role":"user","text":"Wait","streaming":true}"#)
             }),
-            ("streaming message entry", { thread in
-                thread.addRawMessage(#"{"id":"m-stream","runId":"run-2","role":"assistant","text":"Working...","streaming":true}"#)
+            ("streaming user_message turnItem", { thread in
+                thread.addRawTurnItem(#"{"id":"u-live","type":"user_message","status":"running","runId":"run-2","messageId":"m-u-live","text":"Wait","streaming":true,"startedAt":"2026-11-05T04:01:00.000Z"}"#)
+            }),
+            ("streaming assistant turnItem with unknown runId", { thread in
+                thread.addRawTurnItem(#"{"id":"a-live-unknown","type":"assistant_message","status":"running","runId":"run-99","messageId":"m-live","text":"Working...","streaming":true,"startedAt":"2026-11-05T04:01:00.000Z"}"#)
+            }),
+            ("streaming assistant message with unknown runId", { thread in
+                thread.addRawMessage(#"{"id":"m-stream-unknown","runId":"run-99","role":"assistant","text":"Working...","streaming":true}"#)
             }),
             ("spoken assistant message missing from turnItems", { thread in
                 thread.addRawMessage(#"{"id":"m-dropped","runId":"run-2","role":"assistant","text":"Never mind."}"#)
+            }),
+            ("foreign threadId on a run", { thread in
+                thread.setForeignRunThreadID("other-thread")
+            }),
+            ("foreign threadId on a message", { thread in
+                thread.addRawMessage(#"{"id":"m-foreign","threadId":"other-thread","runId":"run-2","role":"user","text":"Hello"}"#)
+            }),
+            ("foreign threadId on a turnItem", { thread in
+                thread.addRawTurnItem(#"{"id":"u-foreign","threadId":"other-thread","type":"user_message","status":"completed","runId":"run-2","messageId":"m-foreign-item","text":"Hello"}"#)
+            }),
+            ("orphaned user_message turnItem with AnswerID missing from messages", { thread in
+                thread.addRawTurnItem(#"{"id":"u-orphan","type":"user_message","status":"completed","runId":"run-2","messageId":"\#(mine)","text":"Allow"}"#)
+            }),
+            ("user_message turnItem with AnswerID on unknown runId", { thread in
+                thread.addRawMessage(#"{"id":"\#(mine)","runId":"run-99","role":"user","text":"Allow"}"#)
+                thread.addRawTurnItem(#"{"id":"u-unknown-run","type":"user_message","status":"completed","runId":"run-99","messageId":"\#(mine)","text":"Allow"}"#)
             }),
         ]
 
@@ -969,6 +1005,75 @@ final class AnswerOnceT3Tests: XCTestCase {
                 XCTAssertEqual(error as? T3Error, .notRunning, label)
             }
             XCTAssertEqual(thread.tried, [], label)
+        }
+    }
+
+    func testLiveStreamingAssistantReplyBlocksPreSendAndConfirmsPostSend() async throws {
+        let shown = card("Send the note", in: "run-1")
+
+        let (itemPreBackend, itemPreThread) = try await standIn(saying: ["run-1": asks("Send the note")])
+        itemPreThread.addRawTurnItem(#"{"id":"a-live","type":"assistant_message","status":"running","runId":"run-2","messageId":"m-live","text":"Working...","streaming":true,"startedAt":"2026-11-05T04:01:00.000Z"}"#)
+        let itemBlocked = try await press("Allow", on: shown, itemPreBackend)
+        XCTAssertEqual(itemBlocked, .changed)
+        XCTAssertEqual(itemPreThread.tried, [])
+
+        let (msgPreBackend, msgPreThread) = try await standIn(saying: ["run-1": asks("Send the note")])
+        msgPreThread.addRawMessage(#"{"id":"m-live","runId":"run-2","role":"assistant","text":"Working...","streaming":true}"#)
+        let msgBlocked = try await press("Allow", on: shown, msgPreBackend)
+        XCTAssertEqual(msgBlocked, .changed)
+        XCTAssertEqual(msgPreThread.tried, [])
+
+        let (postBackend, postThread) = try await standIn(saying: ["run-1": asks("Send the note")])
+        postThread.setPostSendStreaming(true)
+        let confirmed = try await press("Allow", on: shown, postBackend)
+        XCTAssertEqual(confirmed, .yours)
+        XCTAssertEqual(postThread.held, ["Allow"])
+    }
+
+    func testConflictingRunIDsTaintAnswerAndNonMessageItemNeverTaints() async throws {
+        let shown = card("Send the note", in: "run-1")
+        let mine = try XCTUnwrap(shown.request)
+
+        let (conflictBackend, conflictThread) = try await standIn(saying: ["run-1": asks("Send the note")])
+        conflictThread.addRawMessage(#"{"id":"\#(mine)","runId":"run-2","role":"user","text":"Allow"}"#)
+        conflictThread.addRawTurnItem(#"{"id":"u-conflict-run","type":"user_message","status":"completed","runId":"run-3","messageId":"\#(mine)","text":"Allow"}"#)
+        let blocked = try await press("Deny", on: shown, conflictBackend)
+        XCTAssertEqual(blocked, .cantTell)
+        do {
+            _ = try await press("Deny", on: conflictBackend, for: mine)
+            XCTFail("carried-out answer must retry when message and turnItem disagree on runId")
+        } catch {
+            XCTAssertEqual(error as? T3Error, .notRunning)
+        }
+        XCTAssertEqual(conflictThread.tried, [])
+
+        let (nonMsgBackend, nonMsgThread) = try await standIn(saying: ["run-1": asks("Send the note")])
+        nonMsgThread.addRawMessage(#"{"id":"\#(mine)","runId":"run-2","role":"user","text":"Allow"}"#)
+        nonMsgThread.addRawTurnItem(#"{"id":"u-ok","type":"user_message","status":"completed","runId":"run-2","messageId":"\#(mine)","text":"Allow"}"#)
+        nonMsgThread.addRawTurnItem(#"{"id":"cmd-same-mid","type":"command_execution","status":"completed","runId":"run-2","messageId":"\#(mine)","input":"echo ok"}"#)
+        let stood = try await press("Deny", on: shown, nonMsgBackend)
+        XCTAssertEqual(stood, .another("Allow"))
+        XCTAssertEqual(nonMsgThread.tried, [])
+    }
+
+    func testEndedRunsDropsTaintedAnswersAndRejectsWrongThread() async throws {
+        let shown = card("Send the note", in: "run-1")
+        let mine = try XCTUnwrap(shown.request)
+        let taintedJSON = #"{"thread":{"id":"t","title":"Work"},"runs":[{"id":"run-1","userMessageId":"m-1","status":"completed","ordinal":1},{"id":"run-2","userMessageId":"m-2","status":"completed","ordinal":2}],"turnItems":[],"messages":[{"id":"\#(mine)","runId":"run-2","role":"assistant","text":"Allow"}]}"#
+        let taintedProjection = try T3Wire.decoder().decode(T3Wire.Projection.self, from: Data(taintedJSON.utf8))
+        XCTAssertEqual(T3Wire.endedRuns(in: taintedProjection).flatMap(\.answers), [])
+
+        let copyJSON = #"{"thread":{"id":"t","title":"Work"},"runs":[{"id":"run-1","userMessageId":"m-1","status":"completed","ordinal":1},{"id":"run-2","userMessageId":"\#(mine)","status":"completed","ordinal":2}],"turnItems":[{"id":"u-2","type":"user_message","status":"completed","runId":"run-2","messageId":"\#(mine)","text":"Allow"}]}"#
+        let copyProjection = try T3Wire.decoder().decode(T3Wire.Projection.self, from: Data(copyJSON.utf8))
+        XCTAssertEqual(T3Wire.endedRuns(in: copyProjection).flatMap(\.answers), [HeldAnswer(id: mine, text: "Allow")])
+
+        let (wrongBackend, wrongThread) = try await standIn(saying: ["run-1": asks("Send the note")])
+        wrongThread.setProjectionThreadID("other-thread")
+        do {
+            _ = try await wrongBackend.endedRuns(of: AgentThread(id: "t", title: "Work", projectTitle: "P", status: .completed, model: "claude-opus-5-6", updatedAt: day))
+            XCTFail("endedRuns must reject wrong-thread projection")
+        } catch {
+            XCTAssertEqual(error as? T3Error, .connectionLost)
         }
     }
 

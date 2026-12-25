@@ -760,7 +760,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
     public func threadReadCounts() async -> ThreadReadCounts { await reader.counts }
 
     public func endedRuns(of thread: AgentThread) async throws -> [EndedRun] {
-        guard let projection = await reader.read(thread.id) else { throw T3Error.connectionLost }
+        guard let projection = await reader.read(thread.id), projection.matchesThread(thread.id) else { throw T3Error.connectionLost }
         return T3Wire.endedRuns(in: projection)
     }
 

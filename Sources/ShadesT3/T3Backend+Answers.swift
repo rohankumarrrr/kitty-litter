@@ -9,21 +9,6 @@ extension T3Backend {
             let unread = refusal == nil ? T3Error.notRunning : T3Error.connectionLost
             guard let read = await reader.readWhole(answer.threadID) else { throw unread }
             if read.isIncomplete(for: answer.threadID) {
-                if read.matchesThread(answer.threadID),
-                   let exact = T3Wire.exactAnswer(for: answer.request, in: read)
-                {
-                    if let text = exact.text {
-                        return text == answer.text ? .yours : .another(text)
-                    }
-                    guard answer.isCarriedOut else { return .cantTell }
-                    throw unread
-                }
-                let isLegacyCard = AnswerID.parts(of: answer.request)?.run.hasPrefix("card-") == true
-                if read.matchesThread(answer.threadID), !read.hasIncompleteRunsOrSpoken, !isLegacyCard,
-                   case .answered(let text?) = ThreadRequests(T3Wire.turns(in: read)).standing(of: answer)
-                {
-                    return text == answer.text ? .yours : .another(text)
-                }
                 guard answer.isCarriedOut else { return .cantTell }
                 throw unread
             }
@@ -102,29 +87,44 @@ extension T3Wire {
     }
 
     static func sentMessages(in projection: Projection) -> [SentMessage] {
+        let knownRuns = Set(projection.runs.compactMap(\.value).map(\.id))
+        let hasMessagesList = projection.messages != nil
         let decodedMessages = (projection.messages ?? []).compactMap(\.value)
         let messageCounts = Dictionary(decodedMessages.map { ($0.id, 1) }, uniquingKeysWith: +)
+        var validUserMessageIDs: Set<String> = []
         let kept = decodedMessages.compactMap { message -> SentMessage? in
-            guard AnswerID.parts(of: message.id) != nil else { return nil }
             let validRole = message.role == nil || message.role == "user"
             let text = answerText(message.text, omitted: message.textOmitted)
-            let tainted = !validRole
-                || message.streaming == true
-                || message.textOmitted == true
-                || (messageCounts[message.id] ?? 0) > 1
-                || text == nil
+            let validMessage = validRole
+                && message.streaming != true
+                && message.textOmitted != true
+                && (messageCounts[message.id] ?? 0) == 1
+                && text != nil
+            if validMessage { validUserMessageIDs.insert(message.id) }
+            guard AnswerID.parts(of: message.id) != nil else { return nil }
+            let tainted = !validMessage
             return SentMessage(id: message.id, run: message.runId, text: tainted ? nil : text, isTainted: tainted)
         }
         let decodedItems = projection.turnItems.compactMap(\.value)
-        let itemCounts = Dictionary(decodedItems.compactMap(\.messageId).map { ($0, 1) }, uniquingKeysWith: +)
+        let itemCounts = Dictionary(
+            decodedItems
+                .filter { $0.isUserMessage || $0.isAssistantMessage }
+                .compactMap(\.messageId)
+                .map { ($0, 1) },
+            uniquingKeysWith: +
+        )
         let shown = decodedItems.compactMap { item -> SentMessage? in
             guard let messageID = item.messageId, AnswerID.parts(of: messageID) != nil else { return nil }
             if item.isUserMessage {
                 let text = answerText(item.text, omitted: item.textOmitted)
+                let hasKnownRun = item.runId.map(knownRuns.contains) == true
+                let backedByMessage = !hasMessagesList || validUserMessageIDs.contains(messageID)
                 let tainted = item.parentItemId != nil
                     || item.streaming == true
                     || item.textOmitted == true
                     || (itemCounts[messageID] ?? 0) > 1
+                    || !hasKnownRun
+                    || !backedByMessage
                     || text == nil
                 return SentMessage(id: messageID, run: item.runId, text: tainted ? nil : text, isTainted: tainted)
             }
@@ -142,32 +142,38 @@ extension T3Wire {
 
     private static func resolvedAnswer(id: String, in messages: [SentMessage]) -> HeldAnswer {
         let texts = Set(messages.compactMap(\.text))
-        let isTainted = messages.contains(where: \.isTainted) || texts.count > 1
+        let nonNilRuns = Set(messages.compactMap(\.run))
+        let isTainted = messages.contains(where: \.isTainted) || texts.count > 1 || nonNilRuns.count > 1
         return HeldAnswer(id: id, text: isTainted ? nil : texts.first)
-    }
-
-    static func exactAnswer(for request: String, in projection: Projection) -> HeldAnswer? {
-        let matching = sentMessages(in: projection).filter { $0.id == request }
-        guard !matching.isEmpty else { return nil }
-        return resolvedAnswer(id: request, in: matching)
     }
 
     static func turns(in projection: Projection) -> [ThreadTurn] {
         let runs = projection.runs.compactMap(\.value).sorted { ($0.ordinal ?? .max) < ($1.ordinal ?? .max) }
-        let spoken = ownItems(projection.turnItems.compactMap(\.value)).filter(\.isSpoken)
+        let decodedItems = projection.turnItems.compactMap(\.value)
+        let decodedMessages = (projection.messages ?? []).compactMap(\.value)
+        let streamingRuns = Set(
+            decodedItems
+                .filter { $0.isAssistantMessage && $0.streaming == true }
+                .compactMap(\.runId)
+            + decodedMessages
+                .filter { $0.role == "assistant" && $0.streaming == true }
+                .compactMap(\.runId)
+        )
+        let spoken = ownItems(decodedItems).filter(\.isSpoken)
         let spokenByRun = Dictionary(grouping: spoken.compactMap { item in
             item.runId.flatMap { run in item.text.map { (run, $0) } }
         }, by: \.0).mapValues { $0.map(\.1) }
         let answers = heldAnswers(in: projection, among: Set(runs.map(\.id)))
         let asked = runs.map { run in
             let words = run.status == "rolled_back" ? [] : (spokenByRun[run.id] ?? [])
+            let isStreaming = streamingRuns.contains(run.id)
             return ThreadTurn(
                 run: run.id,
-                report: run.outcome == .completed ? words.last : nil,
+                report: run.outcome == .completed && !isStreaming ? words.last : nil,
                 answers: answers[run.id] ?? [],
                 spoken: words,
-                isActive: run.outcome == nil,
-                isCompleted: run.outcome == .completed
+                isActive: run.outcome == nil || isStreaming,
+                isCompleted: run.outcome == .completed && !isStreaming
             )
         }
         return asked + (answers[nil].map { [ThreadTurn(run: nil, report: nil, answers: $0)] } ?? [])
@@ -175,8 +181,10 @@ extension T3Wire {
 
     private static func heldAnswers(in projection: Projection, among runs: Set<String>) -> [String?: [HeldAnswer]] {
         let sent = Dictionary(grouping: sentMessages(in: projection), by: \.id)
-        let held = sent.sorted { $0.key < $1.key }.map { id, messages in
-            (run: messages.lazy.compactMap(\.run).first(where: runs.contains), answer: resolvedAnswer(id: id, in: messages))
+        let held = sent.sorted { $0.key < $1.key }.map { id, messages -> (run: String?, answer: HeldAnswer) in
+            let nonNilRuns = Set(messages.compactMap(\.run))
+            let run = nonNilRuns.count == 1 ? nonNilRuns.first.flatMap { runs.contains($0) ? $0 : nil } : nil
+            return (run: run, answer: resolvedAnswer(id: id, in: messages))
         }
         return Dictionary(grouping: held, by: \.run).mapValues { $0.map(\.answer) }
     }

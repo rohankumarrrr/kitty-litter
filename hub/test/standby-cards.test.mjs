@@ -1885,6 +1885,58 @@ describe('Cards you answer on your phone while the Mac sleeps', () => {
     assert.deepEqual(await night.press({ act: 'idea', id: ideaCard.id, shown: ideaCard.shown, value: 'no' }), { status: 409, stood: 'do' });
     assert.deepEqual(settledAs(), ['do']);
   });
+
+  it('blocks pre-send dispatch when an assistant message is streaming, and confirms post-send when the newly started run is already streaming', async () => {
+    asks(ASK);
+    await sleepWith();
+    const [card] = cards();
+    const { t3 } = night.hub;
+    const readWhole = t3.readWholeThread.bind(t3);
+
+    t3.readWholeThread = async (threadId) => {
+      const real = await readWhole(threadId);
+      const reply = real.messages.find((message) => message.role === 'assistant');
+      reply.streaming = true;
+      return real;
+    };
+    assert.deepEqual(await night.press({ act: 'ask', id: card.id, shown: card.shown, value: 'accept' }), { status: 409, stood: undefined });
+    assert.deepEqual(told(), []);
+    assert.deepEqual(settledAs(), []);
+
+    delete t3.readWholeThread;
+    night.t3.messageTakers.set('th-1', (message) => {
+      thread.start(`run-${thread.runs.length + 1}`, message.text);
+      thread.runs.at(-1).userMessageId = message.messageId;
+      thread.items.at(-1).messageId = message.messageId;
+      const nextOrd = thread.items.reduce((max, item) => (Number.isInteger(item.ordinal) ? Math.max(max, item.ordinal) : max), -1) + 1;
+      thread.items.push({
+        id: 'a-live',
+        ordinal: nextOrd,
+        type: 'assistant_message',
+        runId: thread.runs.at(-1).id,
+        messageId: 'm-live',
+        parentItemId: null,
+        streaming: true,
+        startedAt: '2026-11-05T04:01:00.000Z',
+        updatedAt: '2026-11-05T04:01:00.000Z',
+        text: 'On it...',
+      });
+      thread.save();
+    });
+    const postReadWhole = t3.readWholeThread.bind(t3);
+    t3.readWholeThread = async (threadId) => {
+      const real = await postReadWhole(threadId);
+      const liveMessage = real.messages.find((message) => message.id === 'm-live');
+      if (liveMessage) {
+        liveMessage.text = 'On';
+        liveMessage.streaming = true;
+      }
+      return real;
+    };
+    assert.deepEqual(await night.press({ act: 'ask', id: card.id, shown: card.shown, value: 'accept' }), { status: 200, stood: undefined });
+    assert.equal(taken().length, 1);
+    delete t3.readWholeThread;
+  });
 });
 
 describe('What the phone hub keeps about your answers', () => {

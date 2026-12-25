@@ -593,10 +593,15 @@ export function approvalSummary(kind, item, provider = '') {
 const HAS_TO_SAY_WHAT = new Set(['command', 'file-change', 'file-read']);
 const ONE_WORD = /^[\p{L}\p{N}_-]*$/u;
 const TRAILING_APP = /\.app$/i;
-const BARE_SHELL_PATH = /^(?:\/usr)?\/bin\/(?:ba|z|da|k|c|tc|fi)?sh$/i;
+const SHELL_NAME = '(?:ba|z|da|k|c|tc|fi)?sh';
+const SHELL_PATH = `(?:\\/[\\w.+-]+)+\\/${SHELL_NAME}`;
+const SHELL_BIN = `(?:(?:\\/[\\w.+-]+)*\\/)?${SHELL_NAME}`;
+const ENV_PREFIX = `(?:(?:\\/[\\w.+-]+)*\\/)?env(?:\\s+(?:-[a-zA-Z]+|--|[A-Za-z_][A-Za-z0-9_]*=\\S*))*\\s+`;
+const BARE_SHELL_PATH = new RegExp(`^${SHELL_PATH}$`, 'i');
+const LEADING_ENV_BEFORE_SHELL = new RegExp(`(^|\\s)${ENV_PREFIX}(?=${SHELL_BIN}(?:\\s|$))`, 'gi');
 const RESULT_LABEL = /\bresult$/i;
 const LEADING_COLON_TOOL = /^([\p{L}\p{N}_-]+(?:\.app)?)\s*:\s*(.+)$/u;
-const SHELL_WRAPPER = /^(?:\/usr)?\/bin\/(?:ba|z|da|k|c|tc|fi)?sh\s+-[a-z]*c\s+(?:'([\s\S]*)'|"([\s\S]*)")$/i;
+const SHELL_WRAPPER = new RegExp(`^(?:${ENV_PREFIX})?${SHELL_BIN}(?:\\s+-[a-zA-Z]+)*\\s+-[a-zA-Z]*c[a-zA-Z]*\\s+(?:'([\\s\\S]*)'|"([\\s\\S]*)")$`, 'i');
 const TOKEN_EDGE_PUNCT = /^[^\p{L}\p{N}/._-]+|[^\p{L}\p{N}_-]+$/gu;
 const GENERIC_WORDS = new Set([
   'a', 'an', 'the', 'this', 'some', 'multiple', 'several',
@@ -607,13 +612,13 @@ const GENERIC_WORDS = new Set([
   'modify', 'modifying', 'update', 'updating', 'create', 'creating', 'delete', 'deleting', 'remove', 'removing',
   'view', 'viewing', 'open', 'opening',
   'tool', 'tools', 'app', 'action', 'operation', 'result',
-  'command', 'commands', 'shell', 'bash', 'zsh', 'sh', 'terminal', 'terminal.app', 'script', 'scripts', 'execution',
+  'command', 'commands', 'shell', 'bash', 'zsh', 'sh', 'dash', 'ksh', 'csh', 'tcsh', 'fish', 'terminal', 'terminal.app', 'script', 'scripts', 'execution',
   'file', 'files', 'patch', 'patches', 'changes', 'diff', 'diffs',
 ]);
 const plainShown = (text) => (typeof text === 'string' ? withoutWhatHides(text).replace(/\s+/g, ' ').trim() : '');
 
 function unwrapShellForCheck(input) {
-  let value = typeof input === 'string' ? input.trim() : '';
+  let value = typeof input === 'string' ? withoutWhatHides(input).trim() : '';
   while (value) {
     const next = unwrappedCommand(value);
     if (next !== value) {
@@ -643,7 +648,7 @@ function isGenericToken(token, toolTokens) {
 }
 
 function isOnlyGenericWords(text, tools) {
-  const value = plainShown(text);
+  const value = plainShown(text).replace(LEADING_ENV_BEFORE_SHELL, '$1').trim();
   if (!value || RESULT_LABEL.test(value)) return true;
   const toolTokens = new Set(tools.flatMap((tool) => {
     const parts = tokenizeForCheck(tool);

@@ -45,7 +45,8 @@ extension AppController {
                 return
             }
             let answered = ended.flatMap(\.answers).filter { answer in
-                inbox.settle(answer.id, in: thread.id, saidNo: PressedButton(in: answer.text) == .no, at: now(), title: title(ofThread:))
+                guard let text = answer.text else { return false }
+                return inbox.settle(answer.id, in: thread.id, saidNo: PressedButton(in: text) == .no, at: now(), title: title(ofThread:))
             }
             if !answered.isEmpty {
                 keepInbox()

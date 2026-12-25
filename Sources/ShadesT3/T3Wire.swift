@@ -1113,21 +1113,49 @@ enum T3Wire {
             }
         }
         func matchesThread(_ threadID: String) -> Bool {
-            thread.id == nil || thread.id == threadID
+            guard thread.id == nil || thread.id == threadID else { return false }
+            let fits: (String?) -> Bool = { $0 == nil || $0 == threadID }
+            return runs.compactMap(\.value).allSatisfy { fits($0.threadId) }
+                && (messages ?? []).compactMap(\.value).allSatisfy { fits($0.threadId) }
+                && turnItems.compactMap(\.value).allSatisfy { fits($0.threadId) }
         }
         func isIncomplete(for threadID: String) -> Bool {
             guard matchesThread(threadID), let messages else { return true }
             if hasDroppedItems || hasIncompleteRunsOrSpoken { return true }
+            let knownRuns = Set(runs.compactMap(\.value).map(\.id))
             let decodedItems = turnItems.compactMap(\.value)
             let decodedMessages = messages.compactMap(\.value)
-            if decodedItems.contains(where: { $0.streaming == true }) { return true }
-            if decodedMessages.contains(where: { $0.streaming == true }) { return true }
+            if decodedItems.contains(where: { item in
+                guard item.streaming == true else { return false }
+                guard item.isAssistantMessage, let runID = item.runId else { return true }
+                return !knownRuns.contains(runID)
+            }) { return true }
+            if decodedMessages.contains(where: { message in
+                guard message.streaming == true else { return false }
+                guard message.role == "assistant", let runID = message.runId else { return true }
+                return !knownRuns.contains(runID)
+            }) { return true }
+            let messageCounts = Dictionary(decodedMessages.map { ($0.id, 1) }, uniquingKeysWith: +)
+            let validUserMessageIDs = Set(decodedMessages.compactMap { message -> String? in
+                guard message.role == nil || message.role == "user",
+                      message.streaming != true,
+                      message.textOmitted != true,
+                      (messageCounts[message.id] ?? 0) == 1,
+                      let text = message.text, !text.isEmpty
+                else { return nil }
+                return message.id
+            })
+            if decodedItems.contains(where: { item in
+                guard item.isUserMessage, let messageID = item.messageId, AnswerID.parts(of: messageID) != nil else { return false }
+                guard let runID = item.runId, knownRuns.contains(runID) else { return true }
+                return !validUserMessageIDs.contains(messageID)
+            }) { return true }
             let spokenItems = Set(T3Wire.ownItems(decodedItems).filter(\.isSpoken).compactMap { item -> String? in
                 guard let messageID = item.messageId, let text = item.text else { return nil }
                 return "\(messageID)\u{0}\(item.runId ?? "")\u{0}\(text)"
             })
             let spokenMessages = decodedMessages.filter {
-                $0.role == "assistant" && $0.text?.contains(where: { !$0.isWhitespace }) == true
+                $0.role == "assistant" && $0.streaming != true && $0.text?.contains(where: { !$0.isWhitespace }) == true
             }
             return spokenMessages.contains { message in
                 guard let text = message.text else { return true }
@@ -1159,6 +1187,7 @@ enum T3Wire {
 
     struct Message: Decodable, Equatable {
         let id: String
+        let threadId: String?
         let runId: String?
         let role: String?
         let text: String?
@@ -1172,6 +1201,7 @@ enum T3Wire {
         }
 
         let id: String
+        let threadId: String?
         let userMessageId: String
         let status: String
         let ordinal: Int?
@@ -1226,6 +1256,7 @@ enum T3Wire {
         }
 
         let id: String
+        let threadId: String?
         let type: String
         let status: String
         let runId: String?
@@ -1334,7 +1365,7 @@ enum T3Wire {
         let ended = Dictionary(projection.runs.compactMap(\.value).filter { $0.outcome != nil }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return turns(in: projection).compactMap { turn in
             turn.run.flatMap { ended[$0] }.map { run in
-                EndedRun(id: run.id, report: turn.report, startedAt: run.startedAt, endedAt: run.completedAt, answers: turn.answers)
+                EndedRun(id: run.id, report: turn.report, startedAt: run.startedAt, endedAt: run.completedAt, answers: turn.answers.filter { $0.text != nil })
             }
         }
     }

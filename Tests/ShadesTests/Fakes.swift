@@ -474,7 +474,7 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
             if losesAnswersToWhatWasSent { throw T3Error.connectionLost }
             return text == answer.text ? .yours : .another(text)
         case .changed: return .changed
-        case .cantTell: return .cantTell
+        case .cantTell, .unknownLegacy: return .cantTell
         case .asks: guard await isShown() else { return .changed }
         }
         if refusesNextAnswer || refused.last < refusedNumbers[id, default: 0] {

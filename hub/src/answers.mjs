@@ -100,7 +100,7 @@ function isMessageInFull({ id, role, text, textOmitted, streaming, createdAt }) 
     && !(role !== 'user' && readAnswerId(id))
     && !textOmitted
     && typeof text === 'string'
-    && (streaming === undefined || streaming === false)
+    && (role === 'assistant' ? (streaming === undefined || typeof streaming === 'boolean') : (streaming === undefined || streaming === false))
     && isTimeOrAbsent(createdAt);
 }
 
@@ -237,7 +237,10 @@ export class ThreadRequests {
     this.turns = new Map(runs.map((run, index) => [run.id, typeof run.ordinal === 'number' ? run.ordinal : index + 1]));
     this.runs = [...runs].sort((a, b) => this.turns.get(a.id) - this.turns.get(b.id));
     this.said = items.filter(isReply);
-    this.streamingRuns = new Set(items.filter((item) => item.type === 'assistant_message' && item.streaming !== false).map(({ runId }) => runId));
+    this.streamingRuns = new Set([
+      ...items.filter((item) => item.type === 'assistant_message' && item.streaming !== false).map(({ runId }) => runId),
+      ...messages.filter((message) => message.role === 'assistant' && message.streaming === true).map(({ runId }) => runId),
+    ]);
     const hasOrdinals = items.some(({ ordinal }) => ordinal !== undefined);
     this.replies = lastRepliesIn(threadId, this.said, hasOrdinals);
     const canReadReports = this.matchesThread && (projection.wholeness === IN_PART ? hasConsistentRuns : this.hasValidRunOrder);
