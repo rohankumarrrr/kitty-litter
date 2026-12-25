@@ -832,12 +832,6 @@ final class CheatsheetView: QuietView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    override var wantsUpdateLayer: Bool { true }
-
-    override func updateLayer() {
-        layer?.backgroundColor = MessagesInk.sidebar.withAlphaComponent(0.55).cgColor
-    }
-
     private typealias Groups = ArraySlice<(title: String, rows: [(keys: String, does: String)])>
 
     private static func height(of groups: Groups) -> CGFloat {

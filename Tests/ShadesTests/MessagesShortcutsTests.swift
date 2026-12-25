@@ -307,6 +307,32 @@ final class MessagesShortcutsTests: XCTestCase {
         XCTAssertFalse(view.perform(.compose), "and Activity has neither")
     }
 
+    func testTheShortcutsAreDrawnOnACardOverADimmedWindow() throws {
+        let window = ChannelsWindow(defaults: nil)
+        window.update(book())
+        let view = window.view
+        view.perform(.cheatsheet)
+        view.layoutSubtreeIfNeeded()
+        let sheet = view.cheatsheet
+        let drawn = try XCTUnwrap(ChannelImages.bitmap(of: sheet, scale: 1))
+        func color(_ x: CGFloat, _ y: CGFloat) throws -> NSColor { try XCTUnwrap(drawn.colorAt(x: Int(x), y: Int(y))?.usingColorSpace(.sRGB)) }
+
+        let outside = try color(4, 4)
+        XCTAssertGreaterThan(outside.alphaComponent, 0.3, "the window is dimmed")
+        XCTAssertLessThan(outside.alphaComponent, 0.8, "and still shows")
+
+        let card = sheet.card
+        let plain = try color(card.minX + Opal.Space.small, card.midY)
+        let raised = try XCTUnwrap(Ink.hex(Opal.raised).usingColorSpace(.sRGB))
+        XCTAssertEqual(plain.alphaComponent, 1, accuracy: 0.01, "the card is solid")
+        XCTAssertEqual(plain.brightnessComponent, raised.brightnessComponent, accuracy: 0.05)
+
+        let left = Int(card.minX + Opal.Space.roomy)
+        let top = Int(card.minY + Opal.Space.large)
+        let title = try (left..<(left + 60)).flatMap { x in try (top..<(top + Int(TypeRole.title.line))).map { try color(CGFloat(x), CGFloat($0)).brightnessComponent } }
+        XCTAssertGreaterThan(try XCTUnwrap(title.max()), raised.brightnessComponent + 0.4, "with its title on it")
+    }
+
     func testCloseClosesMessagesAndTheLinkOpensEveryShortcut() throws {
         let view = view()
         var closed = 0
