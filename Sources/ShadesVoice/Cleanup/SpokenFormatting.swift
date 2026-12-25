@@ -19,6 +19,11 @@ enum SpokenFormatting {
     }
 
     private static func applyEndMarks(_ text: String) -> String {
+        guard let earlier = text.lastIndex(of: "\n") else { return applyEndMark(text) }
+        return text[...earlier] + applyEndMark(String(text[text.index(after: earlier)...]))
+    }
+
+    private static func applyEndMark(_ text: String) -> String {
         var words = WordList.parse(text)
         guard words.count >= 3 else { return text }
         let tail = words.suffix(2).map(\.key)
@@ -40,6 +45,10 @@ enum SpokenFormatting {
     ]
 
     private static func applyLineBreaks(_ text: String) -> String {
+        text.split(separator: "\n", omittingEmptySubsequences: false).map { breakLine(String($0)) }.joined(separator: "\n")
+    }
+
+    private static func breakLine(_ text: String) -> String {
         let words = WordList.parse(text)
         guard words.count >= 3 else { return text }
         var result = ""

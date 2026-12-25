@@ -32,10 +32,10 @@ public final class CleanupPipeline {
         guard !raw.isEmpty else { return Outcome(text: "", source: .raw, rejection: nil) }
         if RuleCleaner.isOnlyFillers(raw) { return Outcome(text: "", source: .rules, rejection: nil) }
 
-        let tidied = rules.tidy(raw)
+        let corrected = rules.correct(raw)
 
         var rejection: String?
-        if let model, !tidied.isEmpty, let cleaned = await model.clean(tidied) {
+        if let model, !corrected.isEmpty, let cleaned = await model.clean(corrected) {
             let verdict = CleanupGuard.check(raw: raw, cleaned: cleaned)
             if verdict.isAccepted {
                 return finish(rules.format(cleaned), source: .model)
@@ -43,8 +43,8 @@ public final class CleanupPipeline {
             rejection = String(describing: verdict)
         }
 
-        if CleanupGuard.check(raw: raw, cleaned: tidied).isAccepted {
-            return finish(tidied, source: .rules, rejection: rejection)
+        if CleanupGuard.check(raw: raw, cleaned: corrected).isAccepted {
+            return finish(rules.format(corrected), source: .rules, rejection: rejection)
         }
         return finish(raw, source: .raw, rejection: rejection)
     }

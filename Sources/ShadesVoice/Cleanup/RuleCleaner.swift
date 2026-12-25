@@ -6,6 +6,10 @@ public final class RuleCleaner: TextCleaning {
     public func clean(_ raw: String) async -> String? { tidy(raw) }
 
     public func tidy(_ raw: String) -> String {
+        format(correct(raw))
+    }
+
+    func correct(_ raw: String) -> String {
         var words = WordList.parse(raw)
         words = Self.removeFillers(words)
         words = Self.collapseStutters(words)
@@ -25,7 +29,7 @@ public final class RuleCleaner: TextCleaning {
         var words = words
         guard !words.isEmpty else { return "" }
         words[0].capitalize()
-        return SpokenFormatting.apply(to: fixPronounI(addEndPunctuation(WordList.render(words))))
+        return fixPronounI(addEndPunctuation(WordList.render(words)))
     }
 
     private static let fillers: Set<String> = [
@@ -165,10 +169,9 @@ public final class RuleCleaner: TextCleaning {
     private static let strongMarkers: [[String]] = [
         ["no", "wait", "actually"], ["no", "sorry", "i", "mean"], ["actually", "make", "that"], ["sorry", "i", "mean"],
         ["no", "i", "mean"], ["no", "wait"], ["wait", "no"], ["no", "actually"], ["no", "sorry"], ["or", "rather"],
-        ["make", "that"],
     ]
 
-    private static let weakMarkers: [[String]] = [["i", "mean"], ["actually"], ["sorry"], ["no"], ["rather"]]
+    private static let weakMarkers: [[String]] = [["make", "that"], ["i", "mean"], ["actually"], ["sorry"], ["no"], ["rather"]]
 
     static func applyCorrections(_ input: [SpokenWord]) -> [SpokenWord] {
         var words = input

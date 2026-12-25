@@ -14,11 +14,16 @@ extension AppController {
     }
 
     func keyReleased(_ key: HoldKey) {
-        if key == settings.talkKey, voiceMode == .talk {
-            voiceTask = Task { await talkUp() }
-        } else if key == settings.dictateKey, voiceMode == .dictate {
-            voiceTask = Task { await dictateUp() }
+        guard key == takeKey else { return }
+        switch voiceMode {
+        case .talk: voiceTask = Task { await talkUp() }
+        case .dictate: voiceTask = Task { await dictateUp() }
+        case nil: break
         }
+    }
+
+    func keyCancelled(_ key: HoldKey) {
+        if key == takeKey { cancelListening() }
     }
 
     func micPressed(in box: VoiceBox) {
@@ -64,7 +69,7 @@ extension AppController {
         guard box == nil || boxTakesVoiceNow else { return }
         if talkToMessages != nil { stage.holdMessagesBox() }
         if !boxTakesVoiceNow { talkLook = startLook(CaptureOptions()) }
-        guard beginListening(.talk) else {
+        guard beginListening(.talk, by: box == nil ? settings.talkKey : nil) else {
             talkLook = nil
             if talkToMessages != nil { stage.releaseMessagesBox() }
             talkToMessages = nil
@@ -157,11 +162,12 @@ extension AppController {
     }
 
     func dictateDown() {
-        guard voiceMode == nil, beginListening(.dictate) else { return }
+        guard voiceMode == nil, beginListening(.dictate, by: settings.dictateKey) else { return }
         stage.catHold(CatWords.listening)
     }
 
     func dictateUp() async {
+        guard hearing, voiceMode == .dictate else { return }
         let take = takes
         hearing = false
         stage.catLevel(0)
@@ -190,7 +196,7 @@ extension AppController {
         }
     }
 
-    func beginListening(_ mode: VoiceMode) -> Bool {
+    func beginListening(_ mode: VoiceMode, by key: HoldKey?) -> Bool {
         do {
             try voice.begin()
         } catch {
@@ -200,6 +206,7 @@ extension AppController {
         }
         voiceMode = mode
         takes += 1
+        takeKey = key
         hearing = true
         refreshStatus()
         return true

@@ -36,6 +36,7 @@ public enum HoldKey: String, Codable, Sendable, CaseIterable {
 public protocol KeyHoldMonitoring: AnyObject {
     var onPress: ((HoldKey) -> Void)? { get set }
     var onRelease: ((HoldKey) -> Void)? { get set }
+    var onCancel: ((HoldKey) -> Void)? { get set }
     func start(keys: [HoldKey]) throws
     func stop()
 }

@@ -248,6 +248,7 @@ final class AppController {
     }
     var voiceMode: VoiceMode?
     var takes = 0
+    var takeKey: HoldKey?
     var longestMicTake: TimeInterval = 300
     var micLimit: Task<Void, Never>?
     var hearing = false
@@ -412,6 +413,9 @@ final class AppController {
         }
         keys.onRelease = { [weak self] key in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.keyReleased(key) } }
+        }
+        keys.onCancel = { [weak self] key in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.keyCancelled(key) } }
         }
         stage.showText(size: settings.textSize, font: settings.messagesFont)
         stage.catDoNotDisturb(settings.doNotDisturb)

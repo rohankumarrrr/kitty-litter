@@ -120,6 +120,39 @@ final class CleanupPipelineTests: XCTestCase {
         XCTAssertEqual(outcome.text, "Push it to GitHub.")
     }
 
+    private final class CarefulCleaner: TextCleaning {
+        private(set) var heard: [String] = []
+        func clean(_ raw: String) async -> String? {
+            heard.append(raw)
+            return raw
+        }
+    }
+
+    func testTheLinesAndListsYouSayReachTheFinalTextWhoeverCleansIt() async {
+        let said = [
+            "Hi team, new line, the build is green.": "Hi team,\nThe build is green.",
+            "Um, first part. New paragraph. Second part.": "First part.\n\nSecond part.",
+            "Bullet point, fix the bug. Bullet point, update the docs.": "- Fix the bug\n- Update the docs",
+            "Here are the steps. Number one, fix the bug. Number two, update the docs.": "Here are the steps:\n1. Fix the bug\n2. Update the docs",
+            "Hi team, new line, is it done question mark": "Hi team,\nIs it done?",
+        ]
+        for (raw, expected) in said {
+            let careful = CarefulCleaner()
+            for (who, model) in [("the model", careful), ("the rules", nil), ("the rules, once the model gives up", CannedCleaner(reply: nil))] as [(String, TextCleaning?)] {
+                let outcome = await CleanupPipeline(model: model).clean(raw)
+                XCTAssertEqual(outcome.text, expected, who)
+            }
+            XCTAssertFalse(careful.heard.contains { $0.contains("\n") }, "the layout goes on once, after the model")
+        }
+    }
+
+    func testLinesTheModelLaidOutItselfStay() async {
+        let pipeline = CleanupPipeline(model: CannedCleaner(reply: "Hi team,\n\nThe build is green. New line. Ship it.\nThanks"))
+        let outcome = await pipeline.clean("Hi team, the build is green. New line. Ship it. Thanks")
+        XCTAssertEqual(outcome.text, "Hi team,\n\nThe build is green.\nShip it.\nThanks")
+        XCTAssertEqual(outcome.source, .model)
+    }
+
     func testFormattingRunsOnTheModelsText() async {
         let raw = "Bullet point, fix the bug. Bullet point, update the docs."
         let pipeline = CleanupPipeline(model: CannedCleaner(reply: raw))

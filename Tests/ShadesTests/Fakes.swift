@@ -777,6 +777,7 @@ final class FakeInserter: TextInserting {
 final class FakeKeys: KeyHoldMonitoring {
     var onPress: ((HoldKey) -> Void)?
     var onRelease: ((HoldKey) -> Void)?
+    var onCancel: ((HoldKey) -> Void)?
     func start(keys: [HoldKey]) throws {}
     func stop() {}
 }

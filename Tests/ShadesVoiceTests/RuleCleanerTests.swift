@@ -57,6 +57,19 @@ final class RuleCleanerTests: XCTestCase {
         assertCleans("I'll be there at nine, or rather nine thirty.", to: "I'll be there at nine thirty.")
     }
 
+    func testMakeThatInsideASentenceCorrectsNothing() {
+        for text in [
+            "Put the summary first and make that the main page.",
+            "Open the settings page and make that the default page.",
+            "Can you make that three pages instead of four?",
+            "I want to make that Monday meeting.",
+        ] {
+            assertCleans(text, to: text)
+        }
+        assertCleans("Let's say Tuesday, make that Wednesday.", to: "Let's say Wednesday.")
+        assertCleans("I need four copies. Make that five copies.", to: "I need five copies.")
+    }
+
     func testScratchThatDropsTheClauseBefore() {
         assertCleans("Turn left on Main Street. Scratch that. Turn right on Main Street.", to: "Turn right on Main Street.")
     }

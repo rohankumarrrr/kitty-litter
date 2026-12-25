@@ -141,9 +141,6 @@ MainActor.assumeIsolated {
         if !keepsToItself { stage.channelsDraftStore = DraftStore.live() }
         real.readPriorities = { Priorities.read(for: $0) }
         notifications?.onClick = { [weak real] in real?.showInMessages($0) }
-        keys.onCancel = { [weak real] _ in
-            MainActor.assumeIsolated { real?.cancelListening() }
-        }
         keys.onEscape = { [weak stage] in
             MainActor.assumeIsolated { stage?.escapeFromEventTap() }
         }
