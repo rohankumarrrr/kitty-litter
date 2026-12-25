@@ -41,6 +41,7 @@ final class PhonePageTests: XCTestCase {
     private final class Mac {
         var book: ChannelBook
         var refusing = false
+        var isOutOfReach = false
         var acts: [PhoneAsk] = []
         var searches: [String] = []
         var sends: [String] { acts.filter { $0.act == "send" }.map { "\($0.key ?? "") \($0.text ?? "")" } }
@@ -67,6 +68,7 @@ final class PhonePageTests: XCTestCase {
             case "/act":
                 guard let ask = try? JSONDecoder().decode(PhoneAsk.self, from: Data(request.body.utf8)) else { return .status(400) }
                 mac.acts.append(ask)
+                if mac.isOutOfReach { return .status(503) }
                 guard let done = ask.action(in: mac.book, newTopic: { "topic-1" }) else { return .status(409) }
                 return .json(done.opens.map { ["open": $0] } ?? [:])
             case "/search":
@@ -174,6 +176,41 @@ final class PhonePageTests: XCTestCase {
         XCTAssertEqual(asks("two"), ["1 of 2: Which font?", "2 of 2: Which pages?"])
         XCTAssertEqual(asks("one"), ["Which font?"])
         XCTAssertEqual(asks("t3"), ["Which font?"], "and one answered in T3 still says it")
+    }
+
+    func testEveryButtonOnACardCanBePressedAgainWhenYourMacDidntGetTheFirstPress() {
+        let command = ApprovalRequest(id: "ap", threadID: "a", threadTitle: "Work", kind: .command, summary: "Run: ls", createdAt: noon)
+        let font = AnswerForm.Part(key: "font", text: "Which font?", options: ["Silkscreen", "System"], values: ["s", "y"], takesOwnWords: false)
+        let options = ["Now", "Later"].map { ChoiceRequest.Option(label: $0, does: "Ships \($0.lowercased()).") }
+        let reports = [
+            InboxEntry(id: "ask", kind: .decision, text: "Ask", threadID: "a", threadTitle: "Work", at: noon, ask: AskRequest(ask: "Merge PR 12.", why: "CI green.", review: "Safe.", readFromWords: false)),
+            InboxEntry(id: "pick", kind: .decision, text: "Pick", threadID: "a", threadTitle: "Work", at: noon, choice: ChoiceRequest(choose: "When?", options: options, why: "It's ready.")),
+        ]
+        let mac = Mac(book(waiting: Waiting(
+            approvals: [command],
+            questions: [AgentQuestion(id: "font", threadID: "a", threadTitle: "Work", text: "Which font?", form: AnswerForm(parts: [font]))],
+            owners: ["ap": steve.id, "ask": steve.id, "pick": steve.id],
+            reports: reports
+        )))
+        mac.isOutOfReach = true
+        let phone = open("activity", mac)
+        for (id, labels) in [
+            ("ap", ["Deny", "Allow", "Allow for this session", "Ignore"]),
+            ("ask", ["Deny", "Allow", "Ignore"]),
+            ("pick", ["Ignore"]),
+            ("font", ["Silkscreen", "System"]),
+        ] {
+            let buttons = "[...\(row(id)).querySelectorAll('.buttons button')]"
+            for label in labels {
+                mac.acts.removeAll { $0.act != "seen" }
+                phone.run("\(buttons).find((b) => b.textContent === '\(label)').onclick()")
+                XCTAssertEqual(phone.read("\(buttons).find((b) => b.textContent === '\(label)').disabled") as? Bool, true, "\(label) can't be pressed twice while it's going")
+                phone.settle()
+                XCTAssertEqual(Set(mac.acts.filter { $0.act != "seen" }.map(\.id)), [id], "\(label) on \(id)")
+                XCTAssertEqual(phone.read("\(buttons).some((b) => b.disabled)") as? Bool, false, "\(label) on \(id) can be pressed again")
+            }
+        }
+        XCTAssertEqual(phone.errors, [])
     }
 
     func testAllowIsTheOnePrimaryOnAnApprovalsCardLitInItsKittensColour() {

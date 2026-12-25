@@ -249,6 +249,15 @@ final class DesktopAppTests: XCTestCase {
         XCTAssertEqual(stage.needsYouBadge, 0, "no badge once nothing needs you")
     }
 
+    func testTheOpenWindowHearsAtOnceThatYouChoseQueueOverSteer() {
+        controller.channelsPressed()
+        XCTAssertEqual(stage.channelsShown.last?.waiting.followUpBehavior, .steer)
+        var settings = controller.settings
+        settings.followUpBehavior = .queue
+        controller.apply(settings)
+        XCTAssertEqual(stage.channelsUpdated.last?.waiting.followUpBehavior, .queue)
+    }
+
     func testClickingTheDockIconOpensTheKittyLitter() {
         let delegate = AppDelegate(controller: controller, menuBar: menuBar())
         XCTAssertFalse(delegate.applicationShouldHandleReopen(NSApplication.shared, hasVisibleWindows: true), "the cat is always showing, so that's never the question")

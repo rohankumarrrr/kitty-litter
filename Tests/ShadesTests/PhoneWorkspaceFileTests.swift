@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import PDFKit
 @testable import Shades
 import ShadesContext
 import ShadesCore
@@ -148,6 +149,45 @@ final class PhoneWorkspaceFileTests: XCTestCase {
         }
         await until { controller.channels.messages(in: "t-penny").count == 2 && controller.channels.messages(in: "t-cat-work").count == 2 }
         return (key, stream)
+    }
+
+    private func marks(on page: String) throws -> (width: Int, height: Int, red: Int, blue: Int) {
+        let data = try XCTUnwrap(Data(base64Encoded: String(page.dropFirst("data:image/jpeg;base64,".count))))
+        let picture = try XCTUnwrap(NSBitmapImageRep(data: data))
+        var red = 0, blue = 0
+        for x in stride(from: 5, to: picture.pixelsWide, by: 10) {
+            for y in stride(from: 5, to: picture.pixelsHigh, by: 10) {
+                guard let color = picture.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                if color.redComponent > 0.8, color.blueComponent < 0.3 { red += 1 }
+                if color.blueComponent > 0.8, color.redComponent < 0.3 { blue += 1 }
+            }
+        }
+        return (picture.pixelsWide, picture.pixelsHigh, red, blue)
+    }
+
+    func testAPDFsPageShowsWholeHoweverItsTurnedAndWhereverItStarts() throws {
+        for start in [CGPoint.zero, CGPoint(x: 30, y: 50)] {
+            var sheet = CGRect(origin: start, size: CGSize(width: 200, height: 400))
+            let drawn = NSMutableData()
+            let context = try XCTUnwrap(CGContext(consumer: XCTUnwrap(CGDataConsumer(data: drawn)), mediaBox: &sheet, nil))
+            context.beginPDFPage(nil)
+            context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+            context.fill(CGRect(x: sheet.minX, y: sheet.minY, width: 40, height: 40))
+            context.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 1))
+            context.fill(CGRect(x: sheet.maxX - 40, y: sheet.maxY - 40, width: 40, height: 40))
+            context.endPDFPage()
+            context.closePDF()
+            let document = try XCTUnwrap(PDFDocument(data: drawn as Data))
+            for turned in [0, 90, 180, 270] {
+                document.page(at: 0)?.rotation = turned
+                let data = try XCTUnwrap(document.dataRepresentation())
+                let page = try XCTUnwrap(PhoneLink.renderPDFPages(data: data, start: 0, maxPages: 1)?.pages.first)
+                let seen = try marks(on: page)
+                XCTAssertEqual(seen.width > seen.height, turned % 180 != 0, "turned \(turned), the sheet lies the way it's read")
+                XCTAssertEqual(seen.red, 64, "turned \(turned) from \(start): the mark in its first corner")
+                XCTAssertEqual(seen.blue, 64, "turned \(turned) from \(start): the mark in its last corner")
+            }
+        }
     }
 
     func testServesAllowlistedFilesWithSandboxAttachmentHeadersAndEnforcesAllGuardrails() async throws {

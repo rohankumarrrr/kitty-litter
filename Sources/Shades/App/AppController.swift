@@ -601,6 +601,7 @@ final class AppController {
         let openChanged = updated.openInMessages != settings.openInMessages
         let notifyChanged = updated.notifyFinished != settings.notifyFinished || updated.channelNotifications != settings.channelNotifications
         let serverChanged = updated.server != settings.server
+        let followUpChanged = updated.followUpBehavior != settings.followUpBehavior
         settings = updated
         if serverChanged { cachedServerPlaces.removeAll() }
         saveSettings(updated)
@@ -623,6 +624,7 @@ final class AppController {
             phoneHub?.syncAssetsNow()
         }
         if openChanged { renderBubble() }
+        if followUpChanged { channels.refresh() }
         if !phoneChanged { phoneHub?.scheduleSnapshotSync() }
         stage.settingsChanged(settingsForm)
     }

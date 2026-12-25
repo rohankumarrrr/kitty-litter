@@ -121,6 +121,7 @@ struct Waiting: Equatable {
     var lockdown: Lockdown?
     var notifications: [String: ChannelNotifications] = [:]
     var phone = false
+    var followUpBehavior = FollowUpBehavior.steer
 
     var count: Int { approvals.count + questions.count + reports.filter(\.needsYou).count }
 
