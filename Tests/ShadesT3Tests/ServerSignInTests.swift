@@ -8,6 +8,7 @@ final class ServerSignInTests: XCTestCase {
 
     private static let usable = #"{"authenticated":true,"scopes":["orchestration:read","orchestration:operate"],"permissions":["orchestration:read","orchestration:operate","filesystem:read","access:write"]}"#
     private static let scopes = T3Wire.scopes + [T3Wire.mintsSessions]
+    private let host = "box-\(UUID().uuidString.lowercased()).example.ts.net"
     private var folder: URL!
     private var ssh: URL!
 
@@ -43,8 +44,10 @@ final class ServerSignInTests: XCTestCase {
         return words.split(separator: "end").map(Array.init)
     }
 
-    private func server(address: String = "https://box.example.ts.net", environment: String = "e", host: String = "box") -> Server {
-        Server(address: URL(string: address)!, environmentID: environment, signInHost: host)
+    private var asked: [URLRequest] { FakeServer.asked.filter { $0.url?.host == host } }
+
+    private func server(address: String? = nil, environment: String = "e", host signInHost: String = "box") -> Server {
+        Server(address: URL(string: address ?? "https://\(host)")!, environmentID: environment, signInHost: signInHost)
     }
 
     private func auth(_ server: Server, store: T3CredentialStoring = MemoryCredentialStore(), renewBefore: TimeInterval = 0) -> T3Auth {
@@ -58,7 +61,7 @@ final class ServerSignInTests: XCTestCase {
         let store = MemoryCredentialStore()
         let request = try await auth(server(), store: store).socketRequest(forceNewSession: false)
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer t-new")
-        XCTAssertEqual(request.url?.absoluteString, "wss://box.example.ts.net/ws?orchestrationProtocol=2")
+        XCTAssertEqual(request.url?.absoluteString, "wss://\(host)/ws?orchestrationProtocol=2")
         XCTAssertEqual(store.load(), T3Credential(sessionID: "new-1", token: "t-new"))
         XCTAssertEqual(sshCalls, [[
             "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-T", "--", "box",
@@ -112,7 +115,7 @@ final class ServerSignInTests: XCTestCase {
             XCTAssertEqual(error as? T3Error, .wrongServer)
         }
         XCTAssertEqual(sshCalls, [])
-        XCTAssertEqual(FakeServer.asked.compactMap { $0.value(forHTTPHeaderField: "Authorization") }, [], "no sign-in went to it")
+        XCTAssertEqual(asked.compactMap { $0.value(forHTTPHeaderField: "Authorization") }, [], "no sign-in went to it")
     }
 
     func testAnAddressThatIsntHTTPSIsNeverAsked() async throws {
@@ -125,7 +128,7 @@ final class ServerSignInTests: XCTestCase {
                 XCTAssertEqual(error as? T3Error, .serverAddressNotSecure, address)
             }
         }
-        XCTAssertEqual(FakeServer.asked.count, 0)
+        XCTAssertEqual(FakeServer.asked.filter { $0.url?.scheme != "https" || $0.url?.user != nil }, [])
         XCTAssertEqual(sshCalls, [])
     }
 
@@ -210,7 +213,7 @@ final class ServerSignInTests: XCTestCase {
         let endsAt = await auth.sessionEndsAt
         XCTAssertEqual(try XCTUnwrap(endsAt).timeIntervalSinceNow, 30 * 24 * 60 * 60, accuracy: 60)
 
-        let posts = { FakeServer.asked.filter { $0.httpMethod == "POST" } }
+        let posts = { self.asked.filter { $0.httpMethod == "POST" } }
         let asked = try XCTUnwrap(posts().first { $0.url?.path == "/api/auth/pairing-token" })
         XCTAssertEqual(
             try JSONSerialization.jsonObject(with: Data(FakeServer.body(of: asked).utf8)) as? NSDictionary,
@@ -223,7 +226,7 @@ final class ServerSignInTests: XCTestCase {
         let revoke = try XCTUnwrap(posts().first { $0.url?.path == "/api/auth/clients/revoke" })
         XCTAssertEqual(FakeServer.body(of: revoke), #"{"sessionId":"saved"}"#)
         XCTAssertEqual(revoke.value(forHTTPHeaderField: "Authorization"), "Bearer \(renewed)")
-        XCTAssertTrue(posts().allSatisfy { $0.url?.host == "box.example.ts.net" && $0.url?.scheme == "https" })
+        XCTAssertTrue(posts().allSatisfy { $0.url?.scheme == "https" })
     }
 
     func testWhenTheServerWontRenewOverHTTPSItSignsInOverSSHAgain() async throws {
@@ -286,7 +289,7 @@ final class ServerSignInTests: XCTestCase {
 
     func testACopyTryingAFlowOutNeverRevokesASignInItDidntMake() async throws {
         FakeServer.sessions = ["t-saved": Self.usable.replacingOccurrences(of: #","access:write""#, with: ""), "t-new": Self.usable]
-        let revokes = { FakeServer.asked.filter { $0.url?.path == "/api/auth/clients/revoke" }.map { FakeServer.body(of: $0) } }
+        let revokes = { self.asked.filter { $0.url?.path == "/api/auth/clients/revoke" }.map { FakeServer.body(of: $0) } }
         FakeServer.posts = ["/api/auth/clients/revoke": { _, _ in (200, #"{"revoked":true}"#) }]
 
         let store = MemoryCredentialStore()
