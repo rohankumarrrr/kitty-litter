@@ -338,7 +338,7 @@ extension AppController {
 
     func applyPhoneHubReconcile(_ actions: [[String: Any]]) -> [String] {
         var applied: [String] = []
-        var inboxChanged = false
+        var changedInbox = false
         var authChanged = false
         let threadsByID = Dictionary(uniqueKeysWithValues: latestThreads.map { ($0.id, $0) })
 
@@ -351,7 +351,7 @@ extension AppController {
                 if let threadID = action["threadId"] as? String {
                     recordPendingPhoneHubRead(threadID: threadID, readAt: actionAt)
                     if let thread = threadsByID[threadID], (thread.lastRunEndedAt ?? thread.updatedAt) <= actionAt {
-                        if inbox.markRead([thread]) { inboxChanged = true }
+                        if inbox.markRead([thread]) { changedInbox = true }
                     }
                 }
             case "markRead":
@@ -360,7 +360,7 @@ extension AppController {
                         recordPendingPhoneHubRead(threadID: threadID, readAt: actionAt)
                     }
                     let matched = ids.compactMap { threadsByID[$0] }.filter { ($0.lastRunEndedAt ?? $0.updatedAt) <= actionAt }
-                    if !matched.isEmpty, inbox.markRead(matched) { inboxChanged = true }
+                    if !matched.isEmpty, inbox.markRead(matched) { changedInbox = true }
                 }
             case "markUnread":
                 if let threadID = action["threadId"] as? String {
@@ -372,32 +372,32 @@ extension AppController {
                     } else {
                         inbox.markThreadUnread(threadID)
                     }
-                    inboxChanged = true
+                    changedInbox = true
                 }
             case "clearInbox":
                 if let rawKind = action["inboxKind"] as? String, let inboxKind = InboxEntry.Kind(rawValue: rawKind) {
-                    inbox.clear(inboxKind, at: now())
-                    inboxChanged = true
+                    inbox.clear(inboxKind, thereAt: actionAt, at: now())
+                    changedInbox = true
                 }
             case "doneReport":
                 if inbox.entries.contains(where: { $0.id == id }) {
                     inbox.remove(id, because: .done, at: now())
-                    inboxChanged = true
+                    changedInbox = true
                 }
             case "repliedReport":
                 if inbox.entries.contains(where: { $0.id == id }) {
                     inbox.remove(id, because: .replied, at: now())
-                    inboxChanged = true
+                    changedInbox = true
                 } else if let threadID = action["threadId"] as? String {
                     for entry in inbox.entries where entry.threadID == threadID && entry.needsYou {
                         inbox.remove(entry.id, because: .replied, at: now())
-                        inboxChanged = true
+                        changedInbox = true
                     }
                 }
             case "dismissChange", "ignoreAsk", "ignoreChoose":
                 if inbox.entries.contains(where: { $0.id == id }) {
                     inbox.remove(id, because: .ignored, at: now())
-                    inboxChanged = true
+                    changedInbox = true
                 }
             case "ignoreApproval":
                 let hadApprovals = !approvals.isEmpty
@@ -407,13 +407,13 @@ extension AppController {
             case "ideaAction":
                 let value = action["value"] as? String
                 if inbox.removeIdea(id, suppressForDays: value == "no", at: now()) != nil {
-                    inboxChanged = true
+                    changedInbox = true
                 }
             case "shadesRoute":
                 if let routeDict = action["route"] as? [String: Any], let route = decodeReconcileRoute(routeDict) {
                     if !inbox.shadesRoutes.contains(where: { $0.id == route.id }) {
                         inbox.recordRoute(route)
-                        inboxChanged = true
+                        changedInbox = true
                     }
                 }
             case "pushSubscribe":
@@ -433,9 +433,9 @@ extension AppController {
             applied.append(id)
         }
 
-        if inboxChanged {
+        if changedInbox {
             keepInbox()
-            channels.refresh()
+            inboxChanged()
         }
         if authChanged {
             phoneHub?.syncAuthNow()

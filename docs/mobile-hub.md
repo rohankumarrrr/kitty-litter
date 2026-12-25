@@ -52,7 +52,7 @@ Authenticated WebSocket endpoint (`Authorization: Bearer <bridge-token>`, single
 | Mac → Hub | `reconcile_ack` | Acknowledge applied standby reconcile action IDs |
 | Hub → Mac | `http_req` | Proxy an incoming phone HTTP request while the Mac is awake |
 | Hub → Mac | `sse_open` / `sse_close` | Open or close a proxied phone SSE watcher |
-| Hub → Mac | `reconcile` | Deliver queued actions taken while the Mac slept (read marks, Shades routes, cleared items, push subscriptions) |
+| Hub → Mac | `reconcile` | Deliver queued actions taken while the Mac slept (read marks, Shades routes, cleared items, push subscriptions). Clear takes only the rows that were there when you pressed it |
 | Both | `ping` / `pong` | Keepalive heartbeat (10 s interval, 25 s timeout). A `pong` returns its `ping`'s `ts`, so the Mac knows which one was answered |
 
 Any bytes from the Mac keep the heartbeat happy on the hub's side, not only whole messages, so a big snapshot can take as long as a slow link needs. A Mac that goes silent for more than 25 seconds is still let go, partway through a frame or not.

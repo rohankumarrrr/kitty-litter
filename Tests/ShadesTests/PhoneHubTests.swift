@@ -516,6 +516,61 @@ final class PhoneHubTests: XCTestCase {
         XCTAssertTrue(controller.inbox.shadesRoutes.contains { $0.id == "route-srv-1" && $0.answer == "All clear." })
     }
 
+    private func controllerWithNewsWhileAsleep(at noon: Date, stage: FakeStage, withdrew: @escaping ([String]) -> Void = { _ in }) -> AppController {
+        let steve = Kitten(name: "Steve", role: "Helper", covers: "help", folder: "/k/steve", usesInbox: true)
+        func thread(_ id: String, at date: Date) -> AgentThread {
+            AgentThread(id: id, title: "Steve: Work \(id)", projectTitle: "Steve", status: .completed, model: "m", updatedAt: date, projectPath: steve.folder, lastRunID: "run-\(id)", lastRunEndedAt: date)
+        }
+        var inbox = Inbox(since: noon.addingTimeInterval(-3600))
+        let threads = [("before", -600.0), ("after", 600.0), ("asks", 600.0)].map { thread($0.0, at: noon.addingTimeInterval($0.1)) }
+        inbox.file(SortedReport(shipped: "The header is in."), from: threads[0], startedBy: .you, at: noon.addingTimeInterval(-600), id: { "row-before" })
+        inbox.file(SortedReport(shipped: "The footer is in."), from: threads[1], startedBy: .you, at: noon.addingTimeInterval(600), id: { "row-after" })
+        inbox.file(SortedReport(decision: "Merge it?"), from: threads[2], startedBy: .you, at: noon.addingTimeInterval(600), id: { "row-asks" })
+        let controller = AppController(
+            dependencies: AppDependencies(
+                backend: FakeBackend(),
+                context: FakeContext(log: Log()),
+                voice: FakeVoice(),
+                inserter: FakeInserter(),
+                keys: FakeKeys(),
+                settings: Settings(),
+                saveSettings: { _ in },
+                kittens: { [steve] },
+                inbox: inbox,
+                withdrawNotifications: withdrew,
+                phoneKeys: MemoryPhoneKeys(),
+                phoneHubTokens: MemoryPhoneHubTokens()
+            ),
+            stage: stage,
+            now: { noon.addingTimeInterval(600) }
+        )
+        controller.threadsChanged(threads)
+        return controller
+    }
+
+    func testClearingOnYourPhoneWhileTheMacSleptLeavesWhatCameInAfterYouPressedIt() {
+        let noon = Date(timeIntervalSince1970: 1_750_000_000)
+        let controller = controllerWithNewsWhileAsleep(at: noon, stage: FakeStage(log: Log()))
+        XCTAssertEqual(controller.inbox.entries.map(\.id), ["row-before", "row-after", "row-asks"])
+        _ = controller.applyPhoneHubReconcile([["id": "act-clear", "kind": "clearInbox", "inboxKind": "shipped", "at": noon.timeIntervalSince1970 * 1000]])
+        XCTAssertEqual(controller.inbox.entries.map(\.id), ["row-after", "row-asks"], "you hadn't seen that one")
+
+        controller.inboxAction(.clear(.shipped))
+        XCTAssertEqual(controller.inbox.entries.map(\.id), ["row-asks"], "Clear on the Mac still takes them all")
+    }
+
+    func testWhatYouHandledOnYourPhoneWhileTheMacSleptTakesTheBadgeAndItsNotificationAway() {
+        let noon = Date(timeIntervalSince1970: 1_750_000_000)
+        let stage = FakeStage(log: Log())
+        var withdrawn: [String] = []
+        let controller = controllerWithNewsWhileAsleep(at: noon, stage: stage) { withdrawn += $0 }
+        XCTAssertEqual(stage.needsYouBadge, 1)
+        XCTAssertEqual(withdrawn, [])
+        _ = controller.applyPhoneHubReconcile([["id": "row-asks", "kind": "doneReport", "at": noon.addingTimeInterval(601).timeIntervalSince1970 * 1000]])
+        XCTAssertEqual(stage.needsYouBadge, 0)
+        XCTAssertEqual(withdrawn, ["row-asks"])
+    }
+
     func testEndToEndBridgeWithRealNodeHubDaemon() async throws {
         let nodePaths = ["/usr/local/bin/node", "/opt/homebrew/bin/node", "/usr/bin/node"]
         guard let nodeBin = nodePaths.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
