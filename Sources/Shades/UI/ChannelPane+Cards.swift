@@ -14,6 +14,13 @@ extension ChannelPane {
         var bodyText: String?
         var bodyIsCode: Bool
         var review: String?
+
+        func asItStands(_ stood: Waiting.Stood?) -> Self {
+            guard let stood else { return self }
+            var record = self
+            record.answered.summaryLine = CatWords.stood(stood.button, on: title)
+            return record
+        }
     }
 
     func part(of question: AgentQuestion) -> (index: Int, part: AnswerForm.Part)? {

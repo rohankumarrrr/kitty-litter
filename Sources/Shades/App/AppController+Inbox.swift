@@ -175,6 +175,7 @@ extension AppController {
     }
 
     func inboxAction(_ action: InboxAction) {
+        if let card = action.card { stood[card] = nil }
         switch action {
         case .open(let threadID):
             openThread(threadID)

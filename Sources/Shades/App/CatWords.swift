@@ -404,7 +404,13 @@ enum CatWords {
     static func notSetUp(_ kitten: Kitten) -> String {
         "\(kitten.name) isn't a T3 project yet. Add \(kitten.workspace) in T3 and try again."
     }
-    static let answeredAlready = "You'd already answered that one another way, so I left your first answer as it was."
+    static func stood(_ button: PressedButton?) -> String {
+        guard let button else { return "The thread already has your answer to that one, so the first one stands." }
+        return "The thread had already heard “\(button.label)” from you, so that one stands."
+    }
+    static func stood(_ button: PressedButton?, on title: String) -> String {
+        "\(button.map { "“\($0.label)” stands" } ?? "Your first answer stands"): \(title)"
+    }
     static let cantAllowYet = "I can't check that with T3 yet. Try Allow again in a moment."
     static let allowNeedsYourWords = "An Allow can't answer that one. Reply in your own words instead."
     static let lostTheSession = "I lost track of which session that was for. Try asking again?"

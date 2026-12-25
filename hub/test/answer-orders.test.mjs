@@ -17,6 +17,7 @@ const REPOSITORY = 'github.com/example/alpha';
 const ROWS_IN_A_READ = 3;
 const MARK = markOf({ threadId: THREAD, kind: 'ask', words: [ASK] });
 const SAYS = { accept: 'pressed Allow', decline: 'pressed Deny' };
+const TRIES_IN_A_PRESS = 2;
 
 class StandInT3 {
   constructor() {
@@ -26,7 +27,7 @@ class StandInT3 {
     this.askings = [];
     this.receipts = new Map();
     this.mishap = null;
-    this.hearAnswer = () => {};
+    this.turnedDown = 0;
     this.ask();
   }
 
@@ -75,6 +76,12 @@ class StandInT3 {
     const mishap = this.mishap;
     this.mishap = null;
     if (mishap === 'message lost') throw new Error('T3 Code closed the connection');
+    if (mishap === 'press refused') {
+      this.turnedDown = (this.turnedDown + 1) % TRIES_IN_A_PRESS;
+      if (this.turnedDown) this.mishap = mishap;
+      this.receipts.set(payload.commandId, 'refused');
+      throw Object.assign(new Error('That thread takes nothing right now.'), { rejected: true });
+    }
     if (mishap?.startsWith('steer refused') && payload.deliveryIntent === 'steer') {
       if (mishap === 'steer refused') this.receipts.set(payload.commandId, 'refused');
       throw Object.assign(new Error('That run cannot be steered.'), { rejected: true });
@@ -105,6 +112,7 @@ class StandInMac {
     this.listed = {};
     this.heard = [];
     this.link = null;
+    this.refused = {};
   }
 
   hearOfRuns() {
@@ -183,12 +191,17 @@ class StandInMac {
     const { run, mark } = readAnswerId(request);
     const taken = () => new ThreadRequests(THREAD, this.world.t3.projection()).answerTo(run, mark);
     const text = `They ${SAYS[value]} on it.`;
-    for (const [number, deliveryIntent] of taken() ? [] : [[1, 'steer'], [1, null], [2, null]]) {
+    const first = (this.refused[request] || 0) + 1;
+    for (const [number, deliveryIntent] of taken() ? [] : [[first, 'steer'], [first, null], [first + 1, null]]) {
       try {
         this.world.t3.dispatch({ commandId: number === 1 ? request : `${request}:${number}`, messageId: request, text, deliveryIntent });
         break;
       } catch (error) {
-        if (!error.rejected && !taken()) return 503;
+        if (!error.rejected) {
+          if (taken()) break;
+          return 503;
+        }
+        if (!deliveryIntent) this.refused[request] = number;
       }
     }
     if (!taken()) return 409;
@@ -246,9 +259,11 @@ class World {
   async press(value) {
     const { bridge, actions, state } = this.hub;
     const onMac = bridge.macAwake && this.mac.card;
-    const status = onMac
-      ? await this.mac.press(onMac.id, value)
-      : (await actions.perform({ act: 'ask', id: this.seen, value })).status;
+    const { status, json } = onMac
+      ? { status: await this.mac.press(onMac.id, value) }
+      : await actions.perform({ act: 'ask', id: this.seen, value });
+    const stood = json?.stood;
+    if (stood && (stood === value || !this.t3.story.includes(stood))) this.problem = `A press on ${value} was told ${stood} stands, but T3 was told ${this.t3.story.join(', ')}`;
     if (status !== 200) return status;
     const recorded = [...(state.reconcile.takenSince?.actions || []), ...state.reconcile.actions];
     const settled = onMac ? onMac.request : recorded.at(-1)?.request;
@@ -288,16 +303,21 @@ class World {
     return JSON.stringify([
       this.t3.story, this.t3.runs.map((run) => run.status), [...this.t3.receipts], this.t3.mishap, this.seen, this.settledRun, this.hubHeardOf, this.macIsUpToDate,
       state.reconcile.actions.map((action) => [action.id, action.request]), [...state.handled().requests].sort(), state.snapshot.waiting.reports.map((card) => [card.id, card.request]),
-      client.connected, client.threads.get(THREAD)?.status, client.projections.get(THREAD)?.turnItems.length, [...client.refusedAnswers],
+      client.connected, client.threads.get(THREAD)?.status, client.projections.get(THREAD)?.turnItems.length, state.reconcile.refused, this.mac.refused, this.t3.turnedDown,
       bridge.macAwake, state.snapshot.listed[THREAD], this.mac.listed, client.startOfRead(client.projections.get(THREAD)).isWhole, this.mac.card, [...this.mac.settled].sort(), [...this.mac.filed], this.mac.heard.length, Boolean(this.mac.link),
     ]);
+  }
+
+  pressesUntilHeard() {
+    return 1 + [...this.t3.receipts.values()].filter((receipt) => receipt === 'refused').length;
   }
 
   async pressEverythingLeft() {
     const { bridge, client } = this.hub;
     if (asleep(this) && client.connected && !this.t3.mishap && this.cards().length) {
       this.look();
-      const status = await this.press('accept');
+      let status = 409;
+      for (let presses = 0; presses < this.pressesUntilHeard() && status === 409 && this.cards()[0]?.id === this.seen; presses += 1) status = await this.press('accept');
       if (status === 503) return 'A card on your phone can never be answered';
       if (status === 409 && this.cards().length && this.cards()[0].id === this.seen) return 'A card on your phone turns every answer away';
     }
@@ -305,7 +325,7 @@ class World {
     if (!bridge.macAwake) this.mac.wake();
     this.mac.readT3();
     this.mac.hear();
-    if (this.mac.card) await this.press('decline');
+    for (let presses = 0; presses < this.pressesUntilHeard() && this.mac.card; presses += 1) await this.press('decline');
     return this.mac.card ? 'A card on your Mac turns every answer away' : null;
   }
 
@@ -349,6 +369,7 @@ const STEPS = {
   'T3 takes the next message and says it failed': mishap('reply says it failed'),
   'T3 refuses to steer': mishap('steer refused'),
   'T3 refuses to steer and forgets it did': mishap('steer refused and forgotten'),
+  'T3 refuses the next press for good': mishap('press refused'),
   'the hub reaches T3 again': {
     can: (world) => !world.hub.client.connected,
     run: async (world) => {
@@ -406,6 +427,7 @@ const STARTS = [
   ['your Mac wakes', 'your Mac reads T3 and the hub', 'your Mac tells the hub', 'you press Allow', 'your Mac sleeps'],
   ['you press Ignore on your phone', 'your Mac wakes', 'your Mac reads T3 and the hub'],
   ['T3 refuses to steer', 'you press Allow', 'it asks the same again'],
+  ['T3 refuses the next press for good', 'you press Allow', 'the hub restarts'],
 ];
 
 const deepest = Number(process.env.ANSWER_ORDERS_DEPTH || 3);

@@ -393,6 +393,7 @@ export function createFakeT3Server({ environmentId = 'env-server-1', serverVersi
         const t = threads.get(payload.threadId);
         const mishap = payload.type === 'message.dispatch' ? mishaps.shift() : null;
         if (mishap === 'message lost') return ws.terminate();
+        if (mishap === 'refused') return refuse('That thread takes nothing right now.');
         if (payload.type === 'message.dispatch' && rejectSteerReason && payload.deliveryIntent === 'steer') {
           return refuse(rejectSteerReason);
         }

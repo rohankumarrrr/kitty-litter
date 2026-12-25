@@ -134,13 +134,14 @@ public struct Inbox: Codable, Equatable, Sendable {
     private var onServer: [String]?
     private var unsent: [UnsentAnswer]?
     private var settled: [String: SettledRequest]?
+    private var refused: [String: Int]?
     public private(set) var yourThreadsSince: Date?
     public var record = WaitingRecord()
     private var appWrites: [String: [Date]] = [:]
 
     private enum CodingKeys: String, CodingKey {
         case entries, since, handled, read, readTo, markedUnread, corrections, general, withShades, answeredInGeneral
-        case alsoShownInGeneral, missed, alsoShown, shownOnPhone, reacted, forYou, requests, upward, readingsAreChecked, toServer, pinned, routes, stoppedByYou, storedIdeas, dismissedIdeas, appRelays, onServer, unsent, settled, yourThreadsSince
+        case alsoShownInGeneral, missed, alsoShown, shownOnPhone, reacted, forYou, requests, upward, readingsAreChecked, toServer, pinned, routes, stoppedByYou, storedIdeas, dismissedIdeas, appRelays, onServer, unsent, settled, refused, yourThreadsSince
     }
 
     public static let placesKept = 300
@@ -937,6 +938,13 @@ public struct Inbox: Codable, Equatable, Sendable {
     public mutating func sentAtLast(_ answer: UnsentAnswer) {
         let left = unsentAnswers.filter { $0.id != answer.id }
         unsent = left.isEmpty ? nil : left
+    }
+
+    public func triesRefused(of request: String) -> Int { refused?[request] ?? 0 }
+
+    public mutating func refusedTry(_ number: Int, of request: String) {
+        let open = Set(entries.compactMap(\.request) + ideas.map(\.request) + unsentAnswers.map(\.id))
+        refused = (refused ?? [:]).filter { open.contains($0.key) }.merging([request: number]) { $1 }
     }
 
     public mutating func answerDidntGo(_ id: String, at date: Date) {

@@ -128,6 +128,8 @@ extension AppController {
         waiting.phone = settings.phone
         waiting.followUpBehavior = settings.followUpBehavior
         waiting.settled = inbox.settledRequests.mapValues(\.threadID)
+        let open = Set(inbox.entries.map(\.id) + inbox.ideas.map(\.id))
+        waiting.stood = stood.filter { !open.contains($0.key) }
         waiting.shadesWork = watch.rows(at: now()).filter { !hiddenThreads.contains($0.id) && owners.of($0) == nil }
         for thread in latestThreads where (!thread.pendingApprovals.isEmpty || thread.pendingQuestion != nil) && !hiddenThreads.contains(thread.id) {
             let owner = owners.of(thread)?.id

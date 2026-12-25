@@ -259,9 +259,9 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
         toTheServer(threadID, text: text, attachments: attachments) { $0.forward(threadID: threadID, text: text, attachments: attachments, behavior: behavior) }
     }
 
-    func answer(request id: String, in threadID: String, text: String, behavior: FollowUpBehavior) async throws -> Bool {
+    func answer(request id: String, after refused: RefusedTries, in threadID: String, text: String, behavior: FollowUpBehavior) async throws -> AnswerTaken {
         guard !isOnServer(threadID) || mayGo(to: threadID, text: text, attachments: []) else { throw ScreenStaysOnThisMac() }
-        return try await onTheServer(threadID) { try await $0.answer(request: id, in: threadID, text: text, behavior: behavior) }
+        return try await onTheServer(threadID) { try await $0.answer(request: id, after: refused, in: threadID, text: text, behavior: behavior) }
     }
 
     func deliver(threadID: String, text: String) async throws {

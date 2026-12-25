@@ -1,29 +1,26 @@
 import Foundation
 import ShadesCore
 
-final class RefusedAnswers: @unchecked Sendable {
-    private let lock = NSLock()
-    private var tries: [String: Int] = [:]
-
-    subscript(id: String) -> Int {
-        get { lock.withLock { tries[id] ?? 0 } }
-        set { lock.withLock { tries[id] = newValue } }
-    }
-}
-
 extension T3Backend {
-    public func answer(request id: String, in threadID: String, text: String, behavior: FollowUpBehavior) async throws -> Bool {
+    public func answer(request id: String, after refused: RefusedTries, in threadID: String, text: String, behavior: FollowUpBehavior) async throws -> AnswerTaken {
         try await connect()
         guard let before = await reader.readWhole(threadID) else { throw T3Error.notRunning }
-        if let held = T3Wire.answer(to: id, in: before) { return held.text == text }
-        try await dispatchAnswer(id, to: threadID, text: text, steers: behavior == .steer)
-        guard let after = await reader.readWhole(threadID), let held = T3Wire.answer(to: id, in: after) else { return true }
-        return held.text == text
+        if let held = T3Wire.answer(to: id, in: before) { return held.taken(for: text) }
+        var refusal: Error?
+        do {
+            try await dispatchAnswer(id, after: refused, to: threadID, text: text, steers: behavior == .steer)
+        } catch T3Error.rejected(let reason) {
+            refusal = T3Error.rejected(reason)
+        }
+        guard let after = await reader.readWhole(threadID) else { throw T3Error.connectionLost }
+        if let held = T3Wire.answer(to: id, in: after) { return held.taken(for: text) }
+        if let refusal { throw refusal }
+        return .yours
     }
 
     // Outside the repo: T3 runs a command ID once, forgets some refusals and keeps the rest for good, so an ID is only given up once it's refused without a steer too.
-    private func dispatchAnswer(_ id: String, to threadID: String, text: String, steers: Bool) async throws {
-        let first = refusedAnswers[id] + 1
+    private func dispatchAnswer(_ id: String, after refused: RefusedTries, to threadID: String, text: String, steers: Bool) async throws {
+        let first = refused.last + 1
         var refusal: Error?
         let tries: [(number: Int, intent: String?)] = [(first, steers ? "steer" : nil), (first, nil), (first + 1, nil)]
         for (number, intent) in tries {
@@ -41,7 +38,7 @@ extension T3Backend {
                 return
             } catch T3Error.rejected(let reason) {
                 refusal = T3Error.rejected(reason)
-                if intent == nil { refusedAnswers[id] = number }
+                if intent == nil { await refused.note(number) }
             }
         }
         if let refusal { throw refusal }
@@ -51,6 +48,8 @@ extension T3Backend {
 extension T3Wire {
     struct HeldAnswer: Equatable {
         let text: String?
+
+        func taken(for answer: String) -> AnswerTaken { text == answer ? .yours : .another(text) }
     }
 
     struct SentMessage {

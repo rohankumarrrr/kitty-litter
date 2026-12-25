@@ -184,7 +184,7 @@ export async function startStandby(hubOptions = {}) {
     waiting: { approvals: [], questions: [], reports: [], ideas: [], settled: [], ...changes.waiting },
   });
 
-  return {
+  const night = {
     t3,
     pushes,
     stateDir,
@@ -250,14 +250,17 @@ export async function startStandby(hubOptions = {}) {
       return place;
     },
 
-    async act(ask) {
+    async press(ask) {
       const response = await fetch(`http://127.0.0.1:${port}/act`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${PHONE}`, 'Content-Type': 'application/json', 'X-Shades': '1' },
         body: JSON.stringify(ask),
       });
-      return response.status;
+      const said = await response.json().catch(() => null);
+      return { status: response.status, stood: said?.stood };
     },
+
+    act: async (ask) => (await night.press(ask)).status,
 
     async stop() {
       for (const place of [...open]) place.close();
@@ -266,4 +269,5 @@ export async function startStandby(hubOptions = {}) {
       fs.rmSync(stateDir, { recursive: true, force: true });
     },
   };
+  return night;
 }

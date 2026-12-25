@@ -55,7 +55,6 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
 
     private let auth: T3Auth
     let socket: T3Socket
-    let refusedAnswers = RefusedAnswers()
     private let hub: T3ThreadHub
     let reader: T3ThreadReader
     private let uploads: URLSession

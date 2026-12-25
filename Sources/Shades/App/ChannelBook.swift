@@ -108,6 +108,11 @@ struct SentMessage: Equatable {
 }
 
 struct Waiting: Equatable {
+    struct Stood: Equatable {
+        var threadID: String
+        var button: PressedButton?
+    }
+
     var approvals: [ApprovalRequest] = []
     var questions: [AgentQuestion] = []
     var owners: [String: String] = [:]
@@ -116,6 +121,7 @@ struct Waiting: Equatable {
     var ideas: [IdeaEntry] = []
     var sendingIdeas: Set<String> = []
     var sendingAnswers: Set<String> = []
+    var stood: [String: Stood] = [:]
     var settled: [String: String] = [:]
     var shadesWork: [AgentThread] = []
     var away: [Missed] = []

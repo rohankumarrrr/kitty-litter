@@ -3,7 +3,7 @@ import ShadesCore
 import XCTest
 
 final class AnswerOnceT3Tests: XCTestCase {
-    private enum Refusal { case keptForGood, forgotten, stoppedPartway }
+    private enum Refusal { case keptForGood, forgotten, stoppedPartway, anyTry, replyLost }
 
     private final class Thread: @unchecked Sendable {
         private let lock = NSLock()
@@ -22,6 +22,9 @@ final class AnswerOnceT3Tests: XCTestCase {
         var tried: [String] { lock.withLock { commands.map { "\($0.id)\($0.intent.map { " \($0)" } ?? "")" } } }
         var held: [String] { lock.withLock { messages.map(\.text) } }
 
+        var stopsReadingOnceTold = false
+        var isReadable: Bool { !stopsReadingOnceTold || lock.withLock { commands.isEmpty } }
+
         func takes(_ payload: [String: Any]) -> Bool? {
             lock.withLock {
                 let id = payload["commandId"] as? String ?? ""
@@ -33,15 +36,19 @@ final class AnswerOnceT3Tests: XCTestCase {
                 }
                 beforeTaking = []
                 if let receipt = receipts[id] { return receipt }
-                if intent == "steer", !refusals.isEmpty {
-                    let refusal = refusals.removeFirst()
-                    if refusal == .stoppedPartway { return nil }
-                    if refusal == .keptForGood { receipts[id] = false }
+                let isForSteersOnly = refusals.first.map([.keptForGood, .forgotten, .stoppedPartway].contains) == true
+                let trouble = refusals.isEmpty || isForSteersOnly && intent != "steer" ? nil : refusals.removeFirst()
+                switch trouble {
+                case .keptForGood?, .anyTry?:
+                    receipts[id] = false
                     return false
+                case .forgotten?: return false
+                case .stoppedPartway?: return nil
+                case .replyLost?, nil: break
                 }
                 receipts[id] = true
                 messages.append((payload["messageId"] as? String ?? "", "run-2", payload["text"] as? String ?? ""))
-                return true
+                return trouble == .replyLost ? nil : true
             }
         }
 
@@ -72,6 +79,7 @@ final class AnswerOnceT3Tests: XCTestCase {
             guard let asked = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any], let id = asked["id"] else { return nil }
             switch asked["tag"] as? String {
             case "orchestration.subscribeThread":
+                guard thread.isReadable else { return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Failure","cause":[{"_tag":"Fail","error":{"message":"Not now."}}]}}"# }
                 return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshotSequence":1,"projection":\#(thread.projection)}]}"#
             case "orchestration.dispatchCommand":
                 switch thread.takes(asked["payload"] as? [String: Any] ?? [:]) {
@@ -95,54 +103,65 @@ final class AnswerOnceT3Tests: XCTestCase {
         return (T3Backend(machine: machine, credentials: store, label: "Shades test", sessionTTL: "30d", renewBefore: 3600, revokesSignInsItDidntMake: false, openLink: { _ in }), thread)
     }
 
+    private var refused = 0
+
+    @MainActor
+    private func press(_ text: String, on backend: T3Backend, for request: String? = nil) async throws -> AnswerTaken {
+        let tries = RefusedTries(last: refused) { [weak self] number in await self?.note(number) }
+        return try await backend.answer(request: request ?? self.request, after: tries, in: "t", text: text, behavior: .steer)
+    }
+
+    @MainActor
+    private func note(_ number: Int) { refused = number }
+
     func testPressingTwiceSendsOneAnswer() async throws {
         let (backend, thread) = try await standIn()
-        let first = try await backend.answer(request: request, in: "t", text: "Allow", behavior: .steer)
-        let second = try await backend.answer(request: request, in: "t", text: "Allow", behavior: .steer)
-        let changedYourMind = try await backend.answer(request: request, in: "t", text: "Deny", behavior: .steer)
-        XCTAssertEqual([first, second, changedYourMind], [true, true, false])
+        let first = try await press("Allow", on: backend)
+        let second = try await press("Allow", on: backend)
+        let changedYourMind = try await press("Deny", on: backend)
+        XCTAssertEqual([first, second, changedYourMind], [.yours, .yours, .another("Allow")])
         XCTAssertEqual(thread.tried, ["\(request) steer"])
         XCTAssertEqual(thread.held, ["Allow"])
     }
 
     func testAnAnswerFromYourPhoneStandsWhetherItsThereAlreadyOrGetsThereWhileYouPress() async throws {
         let (late, held) = try await standIn(holding: [(request, "run-2", "Allow")])
-        let tooLate = try await late.answer(request: request, in: "t", text: "Deny", behavior: .steer)
-        XCTAssertFalse(tooLate)
+        let tooLate = try await press("Deny", on: late)
+        XCTAssertEqual(tooLate, .another("Allow"))
         XCTAssertEqual(held.tried, [], "there's nothing left to send")
 
         let (racing, raced) = try await standIn(arrivingFirst: [(request, "run-2", "Allow")])
-        let lost = try await racing.answer(request: request, in: "t", text: "Deny", behavior: .steer)
-        XCTAssertFalse(lost, "you're told the answer T3 took, not the one it didn't")
+        let lost = try await press("Deny", on: racing)
+        XCTAssertEqual(lost, .another("Allow"), "you're told the answer T3 took, not the one it didn't")
         XCTAssertEqual(raced.held, ["Allow"])
     }
 
     func testAnAnswerToALaterAskingOfTheSameThingAnswersTheOlderCardAndNeverTheOtherWayRound() async throws {
         let (older, answered) = try await standIn(holding: [("shades-answer:run-3:0123", "run-4", "Allow")])
-        let stale = try await older.answer(request: request, in: "t", text: "Deny", behavior: .steer)
-        XCTAssertFalse(stale)
+        let stale = try await press("Deny", on: older)
+        XCTAssertEqual(stale, .another("Allow"))
         XCTAssertEqual(answered.held, ["Allow"])
 
         let (newer, askedAgain) = try await standIn(holding: [(request, "run-2", "Allow")])
-        let fresh = try await newer.answer(request: "shades-answer:run-3:0123", in: "t", text: "Deny", behavior: .steer)
-        XCTAssertTrue(fresh, "it asked again after your first answer")
+        let fresh = try await press("Deny", on: newer, for: "shades-answer:run-3:0123")
+        XCTAssertEqual(fresh, .yours, "it asked again after your first answer")
         XCTAssertEqual(askedAgain.held, ["Allow", "Deny"])
 
         let (other, unrelated) = try await standIn(holding: [("shades-answer:run-1:4567", "run-2", "Allow")])
-        let anotherAsk = try await other.answer(request: request, in: "t", text: "Deny", behavior: .steer)
-        XCTAssertTrue(anotherAsk)
+        let anotherAsk = try await press("Deny", on: other)
+        XCTAssertEqual(anotherAsk, .yours)
         XCTAssertEqual(unrelated.held, ["Allow", "Deny"])
     }
 
     func testARefusedSteerGoesInUnderItsOwnIDUnlessThatIDIsUsedUp() async throws {
         let (forgets, forgetful) = try await standIn(refusing: [.forgotten])
-        let sent = try await forgets.answer(request: request, in: "t", text: "Allow", behavior: .steer)
-        XCTAssertTrue(sent)
+        let sent = try await press("Allow", on: forgets)
+        XCTAssertEqual(sent, .yours)
         XCTAssertEqual(forgetful.tried, ["\(request) steer", request], "your phone would send this same ID, so a new one here could be a second answer")
 
         let (keeps, strict) = try await standIn(refusing: [.keptForGood])
-        let sentAgain = try await keeps.answer(request: request, in: "t", text: "Allow", behavior: .steer)
-        XCTAssertTrue(sentAgain)
+        let sentAgain = try await press("Allow", on: keeps)
+        XCTAssertEqual(sentAgain, .yours)
         XCTAssertEqual(strict.tried, ["\(request) steer", request, "\(request):2"])
         XCTAssertEqual(strict.held, ["Allow"])
     }
@@ -150,21 +169,80 @@ final class AnswerOnceT3Tests: XCTestCase {
     func testAnAnswerT3StoppedPartwayMayBeThereSoItNeverGoesAsAnotherCommand() async throws {
         let (backend, thread) = try await standIn(refusing: [.stoppedPartway])
         do {
-            _ = try await backend.answer(request: request, in: "t", text: "Allow", behavior: .steer)
+            _ = try await press("Allow", on: backend)
             XCTFail("T3 stopped partway through")
         } catch {
             XCTAssertEqual(error as? T3Error, .connectionLost, "stopping partway isn't a no")
         }
         XCTAssertEqual(thread.tried, ["\(request) steer"])
-        let again = try await backend.answer(request: request, in: "t", text: "Allow", behavior: .steer)
-        XCTAssertTrue(again)
+        let again = try await press("Allow", on: backend)
+        XCTAssertEqual(again, .yours)
         XCTAssertEqual(thread.tried, ["\(request) steer", "\(request) steer"])
+        XCTAssertEqual(thread.held, ["Allow"])
+    }
+
+    func testDenyAfterAnAllowThatNeverArrivedIsTheAnswerTheThreadHolds() async throws {
+        let (backend, thread) = try await standIn(refusing: [.stoppedPartway])
+        do {
+            _ = try await press("Allow", on: backend)
+            XCTFail("nothing says T3 has it")
+        } catch {
+            XCTAssertEqual(error as? T3Error, .connectionLost)
+        }
+        XCTAssertEqual(thread.held, [])
+        let taken = try await press("Deny", on: backend)
+        XCTAssertEqual(taken, .yours)
+        XCTAssertEqual(thread.held, ["Deny"])
+    }
+
+    func testDenyAfterAnAllowWhoseReplyWasLostIsNeverSentAndYoureToldAllowStands() async throws {
+        let (backend, thread) = try await standIn(refusing: [.replyLost])
+        do {
+            _ = try await press("Allow", on: backend)
+            XCTFail("the reply was lost")
+        } catch {
+            XCTAssertEqual(error as? T3Error, .connectionLost)
+        }
+        let taken = try await press("Deny", on: backend)
+        XCTAssertEqual(taken, .another("Allow"))
+        XCTAssertEqual(thread.tried, ["\(request) steer"], "no second answer is sent")
+        XCTAssertEqual(thread.held, ["Allow"])
+    }
+
+    func testAPressAfterT3RefusedTheLastOneIsANewCommandAndTheThreadStillHearsOneAnswer() async throws {
+        let (backend, thread) = try await standIn(refusing: [.anyTry, .anyTry])
+        do {
+            _ = try await press("Allow", on: backend)
+            XCTFail("T3 refused it")
+        } catch {
+            XCTAssertEqual(error as? T3Error, .rejected("That run cannot be steered."))
+        }
+        XCTAssertEqual(refused, 2)
+        let before = thread.tried
+        let taken = try await press("Deny", on: backend)
+        XCTAssertEqual(taken, .yours)
+        XCTAssertEqual(thread.tried, before + ["\(request):3 steer"], "T3 repeats its no to a command it has refused")
+        XCTAssertEqual(thread.held, ["Deny"])
+    }
+
+    func testAnAnswerIsNeverSaidToBeTakenWhileTheThreadCantBeRead() async throws {
+        let (backend, thread) = try await standIn(arrivingFirst: [(request, "run-2", "Allow")])
+        thread.stopsReadingOnceTold = true
+        do {
+            _ = try await press("Deny", on: backend)
+            XCTFail("T3's yes was to the Allow that got there first")
+        } catch {
+            XCTAssertEqual(error as? T3Error, .connectionLost)
+        }
+        thread.stopsReadingOnceTold = false
+        let taken = try await press("Deny", on: backend)
+        XCTAssertEqual(taken, .another("Allow"))
         XCTAssertEqual(thread.held, ["Allow"])
     }
 
     func testQueueNeverSteersAnAnswer() async throws {
         let (backend, thread) = try await standIn()
-        _ = try await backend.answer(request: request, in: "t", text: "Allow", behavior: .queue)
+        _ = try await backend.answer(request: request, after: RefusedTries(last: 0) { _ in }, in: "t", text: "Allow", behavior: .queue)
         XCTAssertEqual(thread.tried, [request])
     }
 }

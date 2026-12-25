@@ -178,7 +178,7 @@ extension ChannelPane {
                 !activeDecisionIDs.contains($0.answered.id) || book.waiting.sendingAnswers.contains($0.answered.id)
             }
             for record in records where !activeDecisionIDs.contains(record.answered.id) {
-                result.append(.answeredDecision(record))
+                result.append(.answeredDecision(record.asItStands(book.waiting.stood[record.answered.id])))
             }
         }
         return result

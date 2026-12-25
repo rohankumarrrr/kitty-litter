@@ -39,6 +39,49 @@ final class AnswerIDTests: XCTestCase {
         XCTAssertNil(AnswerID.parts(of: "shades-answer:only"))
     }
 
+    private struct Said: Decodable {
+        var ask: String?
+        var readFromWords: Bool?
+        var choice: ChoiceRequest?
+        var idea: IdeaRequest?
+        var value: String
+        var note: String
+    }
+
+    func testYourMacAndThePhoneHubTellAThreadTheSameWordsForOneButton() throws {
+        let said = try JSONDecoder().decode([Said].self, from: Data(contentsOf: repoFile("hub/test/answer-notes.json")))
+        XCTAssertEqual(said.map(\.value), ["accept", "decline", "accept", "decline", "0", "1", "do", "later", "no"])
+        for answer in said {
+            let note: String
+            if let choice = answer.choice {
+                note = Prompts.choiceAnswered(choice, option: try XCTUnwrap(Int(answer.value)))
+            } else if let idea = answer.idea {
+                note = Prompts.ideaAnswered(idea, answer.value == "do" ? .doIt : answer.value == "later" ? .later : .no)
+            } else {
+                let ask = AskRequest(ask: try XCTUnwrap(answer.ask), readFromWords: answer.readFromWords == true)
+                note = Prompts.askAnswered(ask, answer.value == "accept" ? .allowed : .denied)
+            }
+            XCTAssertEqual(note, answer.note, "Prompts+Changes.swift and hub/src/requests.mjs must say one answer the same, or neither can tell which button stood")
+            XCTAssertEqual(PressedButton(in: note, on: answer.choice)?.value, answer.value)
+        }
+        XCTAssertNil(PressedButton(in: "They pressed Allow on your ask."), "only the app's own note says which button it was")
+        XCTAssertNil(PressedButton(in: nil))
+    }
+
+    func testHowManyTriesT3RefusedIsKeptOnlyWhileTheRequestIsOpen() throws {
+        var inbox = Inbox(since: .distantPast)
+        let first = ask("change-1", in: "run-1")
+        let second = ask("change-2", "Send the note", in: "run-1")
+        for card in [first, second] { inbox.ask(card, startedBy: .you, held: false) }
+        inbox.refusedTry(2, of: try XCTUnwrap(first.request))
+        inbox = try JSONDecoder().decode(Inbox.self, from: JSONEncoder().encode(inbox))
+        XCTAssertEqual(inbox.triesRefused(of: try XCTUnwrap(first.request)), 2, "a restart never forgets it")
+        inbox.remove(first.id, because: .denied, at: noon)
+        inbox.refusedTry(1, of: try XCTUnwrap(second.request))
+        XCTAssertEqual(inbox.triesRefused(of: try XCTUnwrap(first.request)), 0)
+        XCTAssertEqual(inbox.triesRefused(of: try XCTUnwrap(second.request)), 1)
+    }
+
     func testACardFromBeforeThisStillHasAnIDOfItsOwn() {
         let first = ask("change-1", in: nil).request
         XCTAssertEqual(first, ask("change-1", in: nil).request)

@@ -82,7 +82,7 @@ final class AskFlowTests: XCTestCase {
 
     private var told: [FakeBackend.Sent] { backend.sent.filter { $0.mode == .forward } }
 
-    private func block(_ object: [String: String]) -> String {
+    private func block(_ object: [String: Any]) -> String {
         let json = String(decoding: try! JSONSerialization.data(withJSONObject: object, options: .sortedKeys), as: UTF8.self)
         return "The fix is ready.\n\n```shades-request\n\(json)\n```"
     }
@@ -247,14 +247,67 @@ final class AskFlowTests: XCTestCase {
         sorted = "NOTE: The fix is ready."
         await finishClawde(block(["ask": "Delete the old branch."]))
         let entry = try XCTUnwrap(controller.inbox.entries.first { $0.ask != nil })
-        backend.forwardError = T3Error.rejected("Busy.")
+        for restarts in [false, true] {
+            backend.refusesNextAnswer = true
+            controller.inboxAction(.allow(id: entry.id))
+            await settle()
+            XCTAssertNotNil(controller.inbox.entries.first { $0.id == entry.id }?.answerFailedAt)
+            if restarts { try restart() }
+        }
+        XCTAssertEqual(told.count, 0)
+        controller.inboxAction(.deny(id: entry.id))
+        await settle()
+        XCTAssertEqual(Set(backend.answersTried).count, 1, "it's the same request")
+        XCTAssertEqual(told.count, 1, "T3 repeats its no to a command it has refused, so the next press needs a new one, after a restart too")
+        XCTAssertTrue(told.last?.prompt.text.contains("pressed Deny") == true)
+        XCTAssertFalse(controller.inbox.entries.contains { $0.id == entry.id })
+        XCTAssertEqual(controller.waiting.stood, [:])
+    }
+
+    private func restart() throws {
+        let saved = try XCTUnwrap(savedInbox)
+        controller.inbox = try JSONDecoder().decode(Inbox.self, from: JSONEncoder().encode(saved))
+        controller.inbox.record = saved.record
+        controller.answerWrites = [:]
+    }
+
+    func testDenyReallyDeniesWhenYourAllowNeverGotToT3() async throws {
+        sorted = "NOTE: The fix is ready."
+        await finishClawde(block(["ask": "Delete the old branch."]))
+        let entry = try XCTUnwrap(controller.inbox.entries.first { $0.ask != nil })
+        backend.forwardError = T3Error.connectionLost
         controller.inboxAction(.allow(id: entry.id))
         await settle()
+        XCTAssertEqual(told.count, 0)
+        XCTAssertNotNil(controller.inbox.entries.first { $0.id == entry.id }?.answerFailedAt, "nothing says it was allowed")
+
         backend.forwardError = nil
-        controller.inboxAction(.allow(id: entry.id))
+        controller.inboxAction(.deny(id: entry.id))
         await settle()
-        XCTAssertEqual(Set(backend.answersTried).count, 1, "it's the same request, and T3Backend knows which tries T3 refused")
         XCTAssertEqual(told.count, 1)
+        XCTAssertTrue(told.last?.prompt.text.contains("pressed Deny") == true)
+        XCTAssertFalse(controller.inbox.entries.contains { $0.id == entry.id })
+        XCTAssertEqual(controller.inbox.record.visits.map(\.exit), [.denied])
+        XCTAssertEqual(controller.waiting.stood, [:])
+        XCTAssertNotEqual(stage.bubble, .line(CatWords.stood(.allow), threadID: nil))
+    }
+
+    func testWhicheverOptionTheThreadHeardFirstIsTheOneYoureToldStands() async throws {
+        sorted = "NOTE: The fix is ready."
+        let options: [[String: String]] = [["label": "Tonight", "does": "Ship it tonight."], ["label": "Monday", "does": "Wait for Monday."]]
+        await finishClawde(block(["choose": "When should it go out?", "options": options, "why": "Both work."]))
+        let entry = try XCTUnwrap(controller.inbox.entries.first { $0.choice != nil })
+        backend.losesAnswersToWhatWasSent = true
+        controller.inboxAction(.choose(id: entry.id, option: 1))
+        await settle()
+        backend.losesAnswersToWhatWasSent = false
+        controller.inboxAction(.choose(id: entry.id, option: 0))
+        await settle()
+        XCTAssertEqual(told.count, 1)
+        let monday = try XCTUnwrap(PressedButton(in: told.last?.prompt.text, on: entry.choice))
+        XCTAssertEqual([monday.label, monday.value], ["Monday", "1"])
+        XCTAssertEqual(stage.bubble, .line(CatWords.stood(monday), threadID: nil))
+        XCTAssertEqual(controller.waiting.stood[entry.id]?.button, monday)
         XCTAssertFalse(controller.inbox.entries.contains { $0.id == entry.id })
     }
 
@@ -269,15 +322,16 @@ final class AskFlowTests: XCTestCase {
             XCTAssertNotNil(controller.inbox.entries.first { $0.id == entry.id }?.answerFailedAt)
         }
 
-        controller.inbox = try JSONDecoder().decode(Inbox.self, from: JSONEncoder().encode(try XCTUnwrap(savedInbox)))
-        controller.answerWrites = [:]
+        try restart()
         backend.losesAnswersToWhatWasSent = false
         controller.inboxAction(.deny(id: entry.id))
         await settle()
         XCTAssertEqual(Set(backend.answersTried).count, 1, "one request, one ID, whatever you press")
         XCTAssertEqual(told.count, 1)
         XCTAssertTrue(told.last?.prompt.text.contains("pressed Allow") == true, "the first answer T3 took stands")
-        XCTAssertEqual(stage.bubble, .line(CatWords.answeredAlready, threadID: nil), "and you're told so")
+        XCTAssertEqual(stage.bubble, .line("The thread had already heard “Allow” from you, so that one stands.", threadID: nil), "and you're told so")
+        XCTAssertEqual(controller.waiting.stood, [entry.id: Waiting.Stood(threadID: "w", button: .allow)], "and so is every screen")
+        XCTAssertEqual(controller.inbox.record.visits.map(\.exit), [.allowed], "the record keeps what the thread heard, not what you pressed last")
         XCTAssertFalse(controller.inbox.entries.contains { $0.id == entry.id })
     }
 

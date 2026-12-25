@@ -837,7 +837,6 @@ export class T3Client extends EventEmitter {
     this.startsOfReads = new WeakMap();
     this.readsUnderWay = new Map();
     this.workingLines = new SteadyLines();
-    this.refusedAnswers = new Map();
     this.pendingRequestDetails = new Map();
     this.scratchProjectId = null;
     this.usageLimits = null;
@@ -1280,9 +1279,9 @@ export class T3Client extends EventEmitter {
     return this.call('orchestration.dispatchCommand', payload);
   }
 
-  async dispatchFollowUp({ threadId, text, attachments = [], followUpBehavior = 'steer', createdBy = 'user', answerId = null }) {
+  async dispatchFollowUp({ threadId, text, attachments = [], followUpBehavior = 'steer', createdBy = 'user', answer = null }) {
     const deliveryIntent = followUpBehavior === 'queue' ? null : 'steer';
-    if (answerId) return this.#dispatchAnswer({ threadId, text, attachments, deliveryIntent, createdBy }, answerId);
+    if (answer) return this.#dispatchAnswer({ threadId, text, attachments, deliveryIntent, createdBy }, answer);
     try {
       return await this.dispatchMessage({ threadId, text, attachments, deliveryIntent, createdBy });
     } catch (error) {
@@ -1294,18 +1293,18 @@ export class T3Client extends EventEmitter {
   }
 
   // Outside the repo: T3 runs a command ID once, forgets some refusals and keeps the rest for good, so an ID is only given up once it's refused without a steer too.
-  async #dispatchAnswer(message, answerId) {
-    const first = (this.refusedAnswers.get(answerId) || 0) + 1;
+  async #dispatchAnswer(message, { id, lastRefused, noteRefused }) {
+    const first = lastRefused + 1;
     const tries = [[first, message.deliveryIntent], [first, null], [first + 1, null]];
     let refusal;
     for (const [number, deliveryIntent] of tries) {
-      const commandId = number === 1 ? answerId : `${answerId}:${number}`;
+      const commandId = number === 1 ? id : `${id}:${number}`;
       try {
-        return await this.dispatchMessage({ ...message, deliveryIntent, messageId: answerId, commandId });
+        return await this.dispatchMessage({ ...message, deliveryIntent, messageId: id, commandId });
       } catch (error) {
         if (!error?.rejected) throw error;
         refusal = error;
-        if (!deliveryIntent) this.refusedAnswers.set(answerId, number);
+        if (!deliveryIntent) noteRefused(number);
       }
     }
     throw refusal;

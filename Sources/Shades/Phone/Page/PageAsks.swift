@@ -39,17 +39,42 @@ enum PageAsks {
           return post(path, body);
         }
 
+        const pressedCards = new Map();
+        const buttonsOf = (id) => {
+          const card = view && view.rows.find((row) => row.id === id);
+          const choices = ((card && card.choices) || []).map((choice) => [choice.value, choice.label]);
+          return new Map([['do', words.doIt], ['later', words.later], ['no', words.no], ...choices]);
+        };
+
+        function sayWhatStood(id, value) {
+          const buttons = pressedCards.get(id);
+          pressedCards.delete(id);
+          banner(words.stood(buttons && buttons.get(value)));
+        }
+
+        function sayWhatStands(next) {
+          for (const [id, value] of Object.entries(next.stood || {})) if (pressedCards.has(id)) sayWhatStood(id, value);
+        }
+
+        async function sayWhyNot(response, id) {
+          const said = await response.json().catch(() => null);
+          if (said && typeof said.stood === 'string') sayWhatStood(id, said.stood); else banner(words.gone);
+        }
+
         async function act(body, quiet) {
           const asked = Date.now();
           const holding = pass;
+          const isAnswer = ['ask', 'choose', 'idea'].includes(body.act);
+          if (isAnswer) { pressedCards.set(body.id, buttonsOf(body.id)); banner(''); }
           const response = await request('/act', body);
           if (response && response.ok) {
-            if (quiet) reached(); else banner('');
+            if (quiet || isAnswer) reached(); else banner('');
             if (!quiet) setTimeout(() => { if (stream && heard < asked) listen(); }, 3000);
             return response.json();
           }
           if (response && response.status === 401) { refused(holding); return null; }
-          if (!quiet) banner(response && response.status === 409 ? words.gone : words.unreachable);
+          if (isAnswer && response && response.status === 409) await sayWhyNot(response, body.id);
+          else if (!quiet) banner(response && response.status === 409 ? words.gone : words.unreachable);
           return null;
         }
 

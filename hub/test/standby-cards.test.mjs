@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { answerIdOf, markOf } from '../src/answers.mjs';
+import { formatAskAnswerNote } from '../src/requests.mjs';
 import { startStandby, until } from './standby.mjs';
 
 const block = (request) => `It's ready.\n\n\`\`\`shades-request\n${JSON.stringify(request)}\n\`\`\``;
@@ -110,6 +111,120 @@ describe('Cards you answer on your phone while the Mac sleeps', () => {
       assert.ok(told().every((message) => message.messageId === ASKED), 'every try carries the one ID');
     });
   }
+
+  const isBackWithT3 = () => until('the hub is back with T3', () => night.hub.t3.connected);
+  const settledAs = () => night.hub.state.pendingReconcileActions().map((action) => action.value);
+
+  for (const [what, request, first, second, words] of [
+    ['a request', ASK, { act: 'ask', value: 'accept' }, { act: 'ask', value: 'decline' }, ['Allow', 'Deny']],
+    ['a choice', CHOICE, { act: 'choose', value: '0' }, { act: 'choose', value: '1' }, ['Tonight', 'Monday']],
+    ['an idea', IDEA, { act: 'idea', value: 'do' }, { act: 'idea', value: 'no' }, ['Do it', 'No']],
+  ]) {
+    it(`takes your second answer when the first never got to T3: ${what}`, async () => {
+      asks(request);
+      await sleepWith();
+      const [{ id }] = cards();
+      night.t3.mishaps.push('message lost');
+      assert.equal(await night.act({ ...first, id }), 503, 'nothing says your first answer was taken');
+      await isBackWithT3();
+      assert.deepEqual(await night.press({ ...second, id }), { status: 200, stood: undefined });
+      assert.equal(taken().length, 1);
+      assert.ok(taken()[0].includes(words[1]) && !taken()[0].includes(`pressed ${words[0]}`), taken()[0]);
+      assert.deepEqual(settledAs(), [second.value]);
+      await lookAgain();
+      assert.deepEqual(cards(), []);
+    });
+
+    it(`sends no second answer and says the first one stands when only T3's reply was lost: ${what}`, async () => {
+      asks(request);
+      await sleepWith();
+      const [{ id }] = cards();
+      night.t3.mishaps.push('reply lost');
+      assert.equal(await night.act({ ...first, id }), 503);
+      await isBackWithT3();
+      assert.deepEqual(await night.press({ ...second, id }), { status: 409, stood: first.value });
+      assert.equal(taken().length, 1);
+      assert.deepEqual(settledAs(), [first.value], 'your Mac hears which one stood');
+      await lookAgain();
+      assert.deepEqual(cards(), []);
+    });
+  }
+
+  it('says Allow stands when you press Deny on a card you have already allowed', async () => {
+    asks(ASK);
+    await sleepWith();
+    const [{ id }] = cards();
+    assert.equal(await night.act({ act: 'ask', id, value: 'accept' }), 200);
+    assert.deepEqual(await night.press({ act: 'ask', id, value: 'decline' }), { status: 409, stood: 'accept' });
+    assert.equal(taken().length, 1);
+  });
+
+  it('never says a Deny was taken while it cannot read what the thread holds', async () => {
+    asks(ASK);
+    await sleepWith();
+    const [{ id }] = cards();
+    const take = night.t3.messageTakers.get('th-1');
+    night.t3.messageTakers.set('th-1', (message) => take({ ...message, text: formatAskAnswerNote(ASK, true) }));
+    night.t3.setTrouble((tag) => (tag === 'orchestration.getThreadProjection' ? 'refused' : null));
+    assert.equal(await night.act({ act: 'ask', id, value: 'decline' }), 503, "T3's yes was to the Allow that got there first");
+    assert.deepEqual(settledAs(), []);
+    night.t3.setTrouble(() => null);
+    assert.deepEqual(await night.press({ act: 'ask', id, value: 'decline' }), { status: 409, stood: 'accept' });
+    assert.deepEqual(settledAs(), ['accept']);
+    assert.equal(taken().length, 1);
+  });
+
+  for (const restarts of [false, true]) {
+    it(`sends your next press as a new command once T3 has refused the last one${restarts ? ', after the hub restarts too' : ''}`, async () => {
+      asks(ASK);
+      await sleepWith();
+      const [{ id }] = cards();
+      night.t3.mishaps.push('refused', 'refused', 'refused');
+      assert.deepEqual(await night.press({ act: 'ask', id, value: 'accept' }), { status: 409, stood: undefined });
+      assert.deepEqual([taken(), settledAs()], [[], []]);
+      const refused = new Set(told().map((message) => message.commandId));
+      if (restarts) {
+        phone.close();
+        await night.hub.stop();
+        await night.startHub();
+      }
+      await lookAgain();
+      assert.deepEqual(cards().map((card) => card.id), [id], 'a card T3 refused the answer to still waits');
+      assert.equal(await night.act({ act: 'ask', id, value: 'decline' }), 200);
+      assert.equal(taken().length, 1);
+      assert.match(taken()[0], /pressed Deny/);
+      assert.ok(!refused.has(told().at(-1).commandId), 'T3 repeats its no to a command it has refused');
+    });
+  }
+
+  it('keeps count of what T3 refused when your Mac takes its list', async () => {
+    asks(ASK);
+    await sleepWith();
+    const [{ id }] = cards();
+    night.t3.mishaps.push('refused', 'refused', 'refused');
+    assert.equal(await night.act({ act: 'ask', id, value: 'accept' }), 409);
+    const { state } = night.hub;
+    state.recordReconcileAction({ kind: 'seen', threadId: 'th-1' });
+    state.ackReconcileActions(state.pendingReconcileActions().map((action) => action.id));
+    assert.equal(await night.act({ act: 'ask', id, value: 'accept' }), 200);
+    assert.equal(taken().length, 1);
+  });
+
+  it('takes a new answer when the thread asks again with the same words', async () => {
+    asks(ASK);
+    await sleepWith();
+    const [first] = cards();
+    assert.equal(await night.act({ act: 'ask', id: first.id, value: 'accept' }), 200);
+    thread.end();
+    asks(ASK);
+    await lookAgain();
+    const [second, ...others] = cards();
+    assert.deepEqual(others, []);
+    assert.notEqual(second.id, first.id);
+    assert.deepEqual(await night.press({ act: 'ask', id: second.id, value: 'decline' }), { status: 200, stood: undefined });
+    assert.deepEqual(taken().map((text) => /pressed (\w+)/.exec(text)[1]), ['Allow', 'Deny']);
+    assert.notEqual(told()[0].messageId, told()[1].messageId);
+  });
 
   it('takes a card away once the thread shows your answer, though T3 never told the hub it had it', async () => {
     asks(ASK);

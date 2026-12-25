@@ -27,6 +27,8 @@ import {
 const VALID_APPROVAL_DECISIONS = new Set(['accept', 'acceptForSession', 'decline']);
 const VALID_CLEAR_KINDS = new Set(['shipped', 'note']);
 
+const anotherStands = (value = '') => ({ status: 409, json: { stood: value } });
+
 function validateAnswerParts(form, answers) {
   if (!form || !Array.isArray(form.parts) || !Array.isArray(answers) || answers.length !== form.parts.length) {
     return null;
@@ -301,22 +303,25 @@ export class StandbyActions {
     }
   }
 
-  #alreadyTold({ ask, kind, card, text }) {
+  #alreadyTold({ ask, kind, card, notes }) {
     const projection = this.t3.projections.get(card.threadID);
     const { run, mark } = readAnswerId(card.request);
     const answer = projection && requestsOf(card.threadID, projection).answerTo(run, mark);
     if (!answer) return null;
-    const isThisAnswer = answer.text === text;
-    const settled = this.#settleCard(kind, card, isThisAnswer ? ask.value : 'ignore');
-    return isThisAnswer ? settled : { status: 409 };
+    const [stood] = [...notes].find(([, note]) => note === answer.text) || [];
+    const settled = this.#settleCard(kind, card, stood || 'ignore');
+    return stood === ask.value ? settled : anotherStands(stood);
   }
 
   #pressedBefore(ask) {
     const { values } = this.state.handled();
-    return { status: values.has(ask.id) && values.get(ask.id) === ask.value ? 200 : 409 };
+    if (!values.has(ask.id)) return { status: 409 };
+    const value = values.get(ask.id);
+    if (value === ask.value) return { status: 200 };
+    return value === 'ignore' ? { status: 409 } : anotherStands(value);
   }
 
-  async #answerCard({ ask, kind, find, note }) {
+  async #answerCard({ ask, kind, find, notesOf }) {
     const shown = find(this.#model()) || this.unsure.get(ask.id);
     if (!shown) return this.#pressedBefore(ask);
     if (ask.value === 'ignore') return this.#settleCard(kind, shown, 'ignore');
@@ -326,11 +331,12 @@ export class StandbyActions {
       const unread = await this.#reachT3(() => this.t3.getWholeThread(threadId));
       if (unread) return unread;
       this.unsure.delete(ask.id);
-      const told = this.#alreadyTold({ ask, kind, card: shown, text: note(shown) });
+      const told = this.#alreadyTold({ ask, kind, card: shown, notes: notesOf(shown) });
       if (told) return told;
       const model = this.#model();
       const card = find(model);
-      const text = card?.canAnswer && note(card);
+      const notes = card?.canAnswer ? notesOf(card) : new Map();
+      const text = notes.get(ask.value);
       if (!text) {
         this.onChange();
         return this.#pressedBefore(ask);
@@ -340,14 +346,20 @@ export class StandbyActions {
         text,
         followUpBehavior: model.snap.followUpBehavior,
         createdBy: 'agent',
-        answerId: card.request,
+        answer: {
+          id: card.request,
+          lastRefused: this.state.refusedTries(card.request),
+          noteRefused: (number) => this.state.noteRefusedTry(card.request, number),
+        },
       }));
       const cantTell = await this.#reachT3(() => this.t3.getThreadProjection(threadId));
-      const kept = this.#alreadyTold({ ask, kind, card, text });
+      const kept = this.#alreadyTold({ ask, kind, card, notes });
       if (kept) return kept;
-      if (!refused) return this.#settleCard(kind, card, ask.value);
-      if (cantTell) this.unsure.set(ask.id, card);
-      return cantTell || refused;
+      if (cantTell) {
+        this.unsure.set(ask.id, card);
+        return { status: 503 };
+      }
+      return refused || this.#settleCard(kind, card, ask.value);
     });
   }
 
@@ -382,17 +394,16 @@ export class StandbyActions {
       ask,
       kind: 'ignoreAsk',
       find: (from) => from.reports.find((r) => r.id === ask.id && r.ask),
-      note: (card) => formatAskAnswerNote(card.ask, ask.value === 'accept'),
+      notesOf: (card) => new Map(['accept', 'decline'].map((value) => [value, formatAskAnswerNote(card.ask, value === 'accept')])),
     });
   }
 
   async #handleChooseCard(ask) {
-    const index = Number.parseInt(String(ask.value), 10);
     return this.#answerCard({
-      ask,
+      ask: { ...ask, value: String(ask.value) },
       kind: 'ignoreChoose',
       find: (from) => from.reports.find((r) => r.id === ask.id && r.choice),
-      note: (card) => card.choice.options[index] && formatChoiceAnswerNote(card.choice, index),
+      notesOf: ({ choice }) => new Map(choice.options.map((_, index) => [String(index), formatChoiceAnswerNote(choice, index)])),
     });
   }
 
@@ -402,7 +413,7 @@ export class StandbyActions {
       ask,
       kind: 'ideaAction',
       find: (from) => from.ideas.find((i) => i.id === ask.id),
-      note: (card) => formatIdeaAnswerNote(card.idea, ask.value),
+      notesOf: ({ idea }) => new Map(['do', 'later', 'no'].map((value) => [value, formatIdeaAnswerNote(idea, value)])),
     });
   }
 

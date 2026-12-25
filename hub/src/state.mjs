@@ -249,6 +249,8 @@ function defaultAuth() {
   };
 }
 
+const REFUSALS_KEPT = 200;
+
 function defaultReconcile() {
   return {
     actions: [],
@@ -443,9 +445,21 @@ export class HubState {
       .filter((a) => acked.has(a.id))
       .map(({ id, kind, inboxKind, request, value }) => ({ id, kind, inboxKind, request, value }));
     this.reconcile = {
+      ...this.reconcile,
       actions: this.reconcile.actions.filter((a) => !acked.has(a.id)),
       takenSince: { snapshot: this.snapshot.syncedAt, actions: [...this.#takenSinceSnapshot(), ...takenByMac] },
     };
+    writePrivateFileAtomic(this.reconcilePath, JSON.stringify(this.reconcile), 0o600);
+  }
+
+  refusedTries(request) {
+    const last = this.reconcile.refused?.[request];
+    return Number.isInteger(last) ? last : 0;
+  }
+
+  noteRefusedTry(request, number) {
+    const others = Object.entries(this.reconcile.refused || {}).filter(([id]) => id !== request);
+    this.reconcile.refused = Object.fromEntries([...others, [request, number]].slice(-REFUSALS_KEPT));
     writePrivateFileAtomic(this.reconcilePath, JSON.stringify(this.reconcile), 0o600);
   }
 

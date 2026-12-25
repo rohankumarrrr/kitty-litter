@@ -482,6 +482,21 @@ public enum ExpectedRun: Sendable, Equatable {
     case run(String?)
 }
 
+public enum AnswerTaken: Sendable, Equatable {
+    case yours
+    case another(String?)
+}
+
+public struct RefusedTries: Sendable {
+    public let last: Int
+    public let note: @Sendable (Int) async -> Void
+
+    public init(last: Int, note: @escaping @Sendable (Int) async -> Void) {
+        self.last = last
+        self.note = note
+    }
+}
+
 public protocol AgentBackend: AnyObject, Sendable {
     func connect() async throws
     func connect(for threadID: String) async throws
@@ -490,7 +505,7 @@ public protocol AgentBackend: AnyObject, Sendable {
     func start(_ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error>
     func followUp(threadID: String, _ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error>
     func forward(threadID: String, text: String, attachments: [AgentAttachment], behavior: FollowUpBehavior) -> AsyncThrowingStream<AgentReplyEvent, Error>
-    func answer(request id: String, in threadID: String, text: String, behavior: FollowUpBehavior) async throws -> Bool
+    func answer(request id: String, after refused: RefusedTries, in threadID: String, text: String, behavior: FollowUpBehavior) async throws -> AnswerTaken
     func watchThreads() -> AsyncStream<[AgentThread]>
     func respond(to request: ApprovalRequest, with decision: ApprovalDecision) async throws
     func answer(_ question: AgentQuestion, with answers: [[String]]) async throws
@@ -601,9 +616,9 @@ public extension AgentBackend {
     func forward(threadID: String, text: String, attachments: [AgentAttachment], behavior: FollowUpBehavior) -> AsyncThrowingStream<AgentReplyEvent, Error> {
         AsyncThrowingStream { $0.finish() }
     }
-    func answer(request id: String, in threadID: String, text: String, behavior: FollowUpBehavior) async throws -> Bool {
+    func answer(request id: String, after refused: RefusedTries, in threadID: String, text: String, behavior: FollowUpBehavior) async throws -> AnswerTaken {
         for try await _ in forward(threadID: threadID, text: text, attachments: [], behavior: behavior) { break }
-        return true
+        return .yours
     }
     func projectID(atPath path: String) async -> String? { nil }
     func repository(atPath path: String) async -> String? { nil }

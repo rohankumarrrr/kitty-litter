@@ -244,6 +244,6 @@ extension AppController {
         let requests = ([entry.threadID] + change.alsoAskedIn).compactMap { thread in
             entry.request(sharedBy: thread).map { (id: $0, thread: thread) }
         }
-        forwardTask = Task { await tellOrKeep(Prompts.changeAnswered(change, outcome), answering: requests) }
+        forwardTask = Task { await tellOrKeep(Prompts.changeAnswered(change, outcome), on: entry.id, answering: requests) }
     }
 }

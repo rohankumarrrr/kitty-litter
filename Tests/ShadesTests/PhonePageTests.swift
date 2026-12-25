@@ -42,6 +42,7 @@ final class PhonePageTests: XCTestCase {
         var book: ChannelBook
         var refusing = false
         var isOutOfReach = false
+        var whatStood: String?
         var acts: [PhoneAsk] = []
         var searches: [String] = []
         var sends: [String] { acts.filter { $0.act == "send" }.map { "\($0.key ?? "") \($0.text ?? "")" } }
@@ -69,6 +70,7 @@ final class PhonePageTests: XCTestCase {
                 guard let ask = try? JSONDecoder().decode(PhoneAsk.self, from: Data(request.body.utf8)) else { return .status(400) }
                 mac.acts.append(ask)
                 if mac.isOutOfReach { return .status(503) }
+                if let stood = mac.whatStood { return .json(["stood": stood], status: 409) }
                 guard let done = ask.action(in: mac.book, newTopic: { "topic-1" }) else { return .status(409) }
                 return .json(done.opens.map { ["open": $0] } ?? [:])
             case "/search":
@@ -266,6 +268,93 @@ final class PhonePageTests: XCTestCase {
             view("activity", in: shown(twice, [])).rows.first { $0.id == "ask" },
             "each failure draws the card again, so one that was pressed is never left dead"
         )
+    }
+
+    private func waitingOnBoth(_ stood: [String: Waiting.Stood] = [:], showing cards: Set<String> = ["ask", "pick", "idea"]) -> ChannelBook {
+        let options = [ChoiceRequest.Option(label: "Today", does: "Ships it now."), ChoiceRequest.Option(label: "Tomorrow", does: "Waits a day.")]
+        let entries = [
+            InboxEntry(id: "ask", kind: .decision, text: "Merge it", threadID: "a", threadTitle: "Work", at: noon, ask: AskRequest(ask: "Merge pull request #12.", review: "I'd allow it.", readFromWords: false)),
+            InboxEntry(id: "pick", kind: .decision, text: "Pick", threadID: "a", threadTitle: "Work", at: noon, choice: ChoiceRequest(choose: "When?", options: options, why: "It's ready.")),
+        ].filter { cards.contains($0.id) }
+        var waiting = Waiting(owners: ["ask": steve.id, "pick": steve.id, "idea": steve.id], reports: entries)
+        waiting.stood = stood
+        return book(waiting: waiting)
+    }
+
+    private func press(_ value: String, on id: String, _ phone: PhoneScript) {
+        phone.run("act({ act: '\(id == "pick" ? "choose" : id)', id: '\(id)', value: '\(value)' })")
+        phone.settle()
+    }
+
+    func testAPressAfterAnAnswerThatStandsSaysWhichOneStandsWhetherYourMacIsAwakeOrAsleep() {
+        for (id, pressed, stood, label) in [("ask", "decline", PressedButton.allow, "Allow"), ("ask", "accept", .deny, "Deny"), ("idea", "no", .doIt, "Do it")] {
+            let asleep = Mac(waitingOnBoth())
+            asleep.whatStood = stood.value
+            var phone = open("activity", asleep)
+            press(pressed, on: id, phone)
+            XCTAssertEqual(phone.text("banner"), "The thread had already heard “\(label)” from you, so that one stands.", "from the hub")
+            XCTAssertEqual(phone.text("banner"), CatWords.stood(stood), "in the same words as your Mac")
+            XCTAssertEqual(phone.errors, [])
+
+            guard id == "ask" else { continue }
+            let awake = Mac(waitingOnBoth())
+            phone = open("activity", awake)
+            press(pressed, on: id, phone)
+            XCTAssertEqual(phone.text("banner"), "", "your Mac is still sending it")
+            awake.book = waitingOnBoth([id: Waiting.Stood(threadID: "a", button: stood)], showing: ["pick"])
+            phone.send(text(json(view(phone.key, in: awake.book))), on: phone.streams[0])
+            phone.settle()
+            XCTAssertEqual(phone.text("banner"), CatWords.stood(stood), "from your Mac")
+            XCTAssertEqual(phone.errors, [])
+        }
+    }
+
+    func testAChoiceThatStandsIsNamedAsItsCardNamedItAndAnUnknownAnswerIsNeverGuessedAt() {
+        for (stood, said) in [("1", "The thread had already heard “Tomorrow” from you, so that one stands."), ("", CatWords.stood(nil)), ("7", CatWords.stood(nil))] {
+            let mac = Mac(waitingOnBoth())
+            mac.whatStood = stood
+            let phone = open("activity", mac)
+            press("0", on: "pick", phone)
+            XCTAssertEqual(phone.text("banner"), said)
+        }
+    }
+
+    func testAnAnswerThatStandsIsSaidOnlyOnThePhoneThatPressedAndOnlyOnce() {
+        let stood = ["ask": Waiting.Stood(threadID: "a", button: .allow)]
+        let mac = Mac(waitingOnBoth())
+        let phone = open("activity", mac)
+        mac.book = waitingOnBoth(stood, showing: ["pick"])
+        phone.send(text(json(view(phone.key, in: mac.book))), on: phone.streams[0])
+        phone.settle()
+        XCTAssertEqual(phone.text("banner"), "", "you pressed it on your Mac, which said so")
+
+        mac.book = waitingOnBoth()
+        phone.send(text(json(view(phone.key, in: mac.book))), on: phone.streams[0])
+        phone.settle()
+        press("decline", on: "ask", phone)
+        for shown in [stood, stood] {
+            mac.book = waitingOnBoth(shown, showing: ["pick"])
+            phone.send(text(json(view(phone.key, in: mac.book))), on: phone.streams[0])
+            phone.settle()
+        }
+        XCTAssertEqual(phone.text("banner"), CatWords.stood(.allow))
+        press("0", on: "pick", phone)
+        XCTAssertEqual(phone.text("banner"), "", "it goes once you press something else")
+        phone.send(text(json(view(phone.key, in: mac.book))), on: phone.streams[0])
+        phone.settle()
+        XCTAssertEqual(phone.text("banner"), "")
+    }
+
+    func testThePhoneHearsWhichButtonStoodAndNeverItsWords() throws {
+        let choice = ChoiceRequest(choose: "When?", options: [.init(label: "Today", does: "Now."), .init(label: "Tomorrow", does: "Later.")], why: "It's ready.")
+        let tomorrow = try XCTUnwrap(PressedButton(in: Prompts.choiceAnswered(choice, option: 1), on: choice))
+        XCTAssertEqual(view("activity", in: waitingOnBoth(["pick": Waiting.Stood(threadID: "a", button: tomorrow)], showing: [])).stood, ["pick": "1"])
+        XCTAssertNil(view("activity", in: waitingOnBoth()).stood)
+        let hidden = ChannelBook.build(
+            kittens: [steve], threads: [thread("a", of: steve)], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false,
+            waiting: waitingOnBoth(["pick": Waiting.Stood(threadID: "a", button: tomorrow)], showing: []).waiting, catsWork: ["a"]
+        )
+        XCTAssertNil(view("activity", in: hidden).stood, "nothing about a thread that stays on your Mac")
     }
 
     func testAKittensMessageIsBareProseAndYoursIsFilled() {

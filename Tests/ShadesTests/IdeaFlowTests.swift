@@ -205,11 +205,11 @@ final class IdeaFlowTests: XCTestCase {
         await controller.forwardTask?.value
         XCTAssertEqual(controller.inbox.unsentAnswers.map(\.id), [idea.request], "it waits under the ID your phone's answer has too")
 
-        backend.taken[idea.request] = "Do it, from your phone"
+        backend.taken[idea.request] = Prompts.ideaAnswered(idea.idea, .doIt)
         backend.forwardError = nil
         await until { self.controller.unsentTask == nil }
         XCTAssertEqual(backend.sent.filter { $0.mode == .forward }.count, 0, "the thread would hear a yes and a no")
-        XCTAssertEqual(stage.bubble, .line(CatWords.answeredAlready, threadID: "t1"))
+        XCTAssertEqual(stage.bubble, .line(CatWords.stood(.doIt), threadID: "t1"))
         XCTAssertFalse(controller.inbox.isAppWrite(to: "t1", at: currentTime), "nothing was sent, so what the thread hears next is yours")
         XCTAssertEqual(controller.inbox.unsentAnswers, [])
     }

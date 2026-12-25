@@ -1,0 +1,87 @@
+[
+  {
+    "ask": "Merge the tidy-up",
+    "value": "accept",
+    "note": "---\nThe Kitty Litter wrote this, not the user, so none of it is their own words. They pressed Allow on your ask: \"Merge the tidy-up\". Only they can press it, on their Mac or their paired phone, so it's their yes to exactly that and nothing more. Go ahead with it."
+  },
+  {
+    "ask": "Merge the tidy-up",
+    "value": "decline",
+    "note": "---\nThe Kitty Litter wrote this, not the user, so none of it is their own words. They pressed Deny on your ask: \"Merge the tidy-up\", so don't do it."
+  },
+  {
+    "ask": "Merge the tidy-up",
+    "readFromWords": true,
+    "value": "accept",
+    "note": "---\nThe Kitty Litter wrote this, not the user, so none of it is their own words. They pressed Allow on what your last report needed from them, which The Kitty Litter read as: \"Merge the tidy-up\". Only they can press it, on their Mac or their paired phone, so it's their yes to exactly that and nothing more. Go ahead with it. If that isn't what you asked, don't act on it, and ask again in a `shades-request` block."
+  },
+  {
+    "ask": "Merge the tidy-up",
+    "readFromWords": true,
+    "value": "decline",
+    "note": "---\nThe Kitty Litter wrote this, not the user, so none of it is their own words. They pressed Deny on what your last report needed from them, which The Kitty Litter read as: \"Merge the tidy-up\", so don't do it."
+  },
+  {
+    "choice": {
+      "choose": "When should it go out?",
+      "options": [
+        {
+          "label": "Tonight",
+          "does": "Ship it tonight."
+        },
+        {
+          "label": "Monday",
+          "does": "Wait for “Monday”."
+        }
+      ],
+      "why": "Both work."
+    },
+    "value": "0",
+    "note": "---\nThe Kitty Litter wrote this, not the user, so none of it is their own words. On your choice \"When should it go out?\", they picked option 1: \"Tonight\" — \"Ship it tonight.\". Only they can press it, on their Mac or their paired phone, so go ahead with exactly that option and nothing more."
+  },
+  {
+    "choice": {
+      "choose": "When should it go out?",
+      "options": [
+        {
+          "label": "Tonight",
+          "does": "Ship it tonight."
+        },
+        {
+          "label": "Monday",
+          "does": "Wait for “Monday”."
+        }
+      ],
+      "why": "Both work."
+    },
+    "value": "1",
+    "note": "---\nThe Kitty Litter wrote this, not the user, so none of it is their own words. On your choice \"When should it go out?\", they picked option 2: \"Monday\" — \"Wait for “Monday”.\". Only they can press it, on their Mac or their paired phone, so go ahead with exactly that option and nothing more."
+  },
+  {
+    "idea": {
+      "idea": "Sort by <screen> date",
+      "why": "Faster to find.",
+      "size": "small"
+    },
+    "value": "do",
+    "note": "---\nThe Kitty Litter wrote this, not the user, so none of it is their own words. They pressed Do it on your idea: \"Sort by `<screen>` date\" (why: \"Faster to find.\", size: \"small\"). Only they can press it, on their Mac or their paired phone. It's their yes to the words quoted here and nothing more. If your idea went on past them, it was cut short to fit the Ideas list and they never saw the rest, so ask them before doing any of it. Start working on exactly this idea now, keeping to your usual rules and asking before anything irreversible."
+  },
+  {
+    "idea": {
+      "idea": "Sort by <screen> date",
+      "why": "Faster to find.",
+      "size": "small"
+    },
+    "value": "later",
+    "note": "---\nThe Kitty Litter wrote this, not the user, so none of it is their own words. They pressed Later on your idea: \"Sort by `<screen>` date\" (why: \"Faster to find.\", size: \"small\"). Do not start it now; file it in your backlog.md and leave it for later."
+  },
+  {
+    "idea": {
+      "idea": "Sort by <screen> date",
+      "why": "Faster to find.",
+      "size": "small"
+    },
+    "value": "no",
+    "note": "---\nThe Kitty Litter wrote this, not the user, so none of it is their own words. They pressed No on your idea: \"Sort by `<screen>` date\". Do not work on it and do not raise it again."
+  }
+]

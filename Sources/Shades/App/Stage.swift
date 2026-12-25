@@ -34,6 +34,13 @@ enum InboxAction: Equatable {
     case doIdea(id: String)
     case deferIdea(id: String)
     case dismissIdea(id: String)
+
+    var card: String? {
+        switch self {
+        case .open, .clear: nil
+        case .done(let id), .ignore(let id), .allow(let id), .deny(let id), .choose(let id, _), .doIdea(let id), .deferIdea(let id), .dismissIdea(let id): id
+        }
+    }
 }
 
 struct InputRequest {

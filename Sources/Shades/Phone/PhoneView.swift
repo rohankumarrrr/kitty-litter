@@ -412,6 +412,7 @@ struct PhoneView: Encodable, Equatable {
     var routines: Link?
     var macAsleep: Bool?
     var macNotice: String?
+    var stood: [String: String]?
 
     init(_ place: PhonePlace, in book: ChannelBook, now: Date, newFrom: [String: String] = [:], t3 environments: [Machine: String] = [:], priorities: Priorities = Priorities(), takesFiles: (MessageTarget) -> Bool = { $0.takesFiles }, usage: String? = nil, dashboard: PhoneUsage? = nil) {
         key = place.key
@@ -419,6 +420,8 @@ struct PhoneView: Encodable, Equatable {
         places = Self.places(in: book, routineGroups: routineGroups, usage: dashboard)
         cantReachT3 = book.cantReachT3
         self.usage = usage
+        let mayBeSaid = book.waiting.stood.filter { !PhonePlace.staysOnMac(.thread($0.value.threadID, in: .activity), in: book) }
+        stood = mayBeSaid.isEmpty ? nil : mayBeSaid.mapValues { $0.button?.value ?? "" }
         newThreads = Self.boxesOfNewThreads(in: book)
         let also = place.alsoSendTo(in: book).map { CatWords.alsoSendTo(book.name(of: $0)) }
         box = place.target.map { target in

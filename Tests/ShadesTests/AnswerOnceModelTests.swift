@@ -16,6 +16,7 @@ final class AnswerOnceModelTests: XCTestCase {
         case macDenies = "you press Deny on your Mac"
         case sendingFails = "T3 can't be reached for your next press"
         case replyIsLost = "T3 takes your next press and your Mac never hears back"
+        case pressIsRefused = "T3 refuses your next press for good"
         case restarts = "the app restarts"
     }
 
@@ -73,7 +74,8 @@ final class AnswerOnceModelTests: XCTestCase {
             case .macHearsHub: !unheard.isEmpty
             case .macMissesAck: !heard.isEmpty
             case .macDenies: card != nil
-            case .sendingFails, .replyIsLost: backend.forwardError == nil && !backend.losesAnswersToWhatWasSent
+            case .sendingFails, .replyIsLost: backend.forwardError == nil && !backend.losesAnswersToWhatWasSent && !backend.refusesNextAnswer
+            case .pressIsRefused: backend.forwardError == nil && !backend.losesAnswersToWhatWasSent && !backend.refusesNextAnswer && backend.refusedNumbers.isEmpty && backend.taken[request] == nil
             case .restarts: true
             }
         }
@@ -102,15 +104,21 @@ final class AnswerOnceModelTests: XCTestCase {
             case .macMissesAck: _ = controller.applyPhoneHubReconcile(heard)
             case .macDenies:
                 let id = card!
-                let heardBack = backend.forwardError == nil && !backend.losesAnswersToWhatWasSent
+                let isRefused = backend.refusesNextAnswer && backend.taken[request] == nil
+                let heardBack = backend.forwardError == nil && !backend.losesAnswersToWhatWasSent && !isRefused
                 if isIdea { controller.answerIdea(id, .later) } else { controller.deny(id) }
                 await controller.forwardTask?.value
                 backend.forwardError = nil
                 backend.losesAnswersToWhatWasSent = false
+                backend.refusesNextAnswer = false
                 isAnswered = isAnswered || heardBack
+                if heardBack, backend.taken[request] == "phone" ? controller.waiting.stood[id] == nil : !controller.waiting.stood.isEmpty {
+                    trouble = "Your Mac was wrong about whether an answer from your phone stood"
+                }
                 if !heardBack, card == nil { trouble = "Your Mac can't tell whether your answer got there, and its card is gone" }
             case .sendingFails: backend.forwardError = URLError(.networkConnectionLost)
             case .replyIsLost: backend.losesAnswersToWhatWasSent = true
+            case .pressIsRefused: backend.refusesNextAnswer = true
             case .restarts: start(with: try JSONDecoder().decode(Inbox.self, from: JSONEncoder().encode(controller.inbox)))
             }
         }
@@ -128,7 +136,7 @@ final class AnswerOnceModelTests: XCTestCase {
         }
 
         var key: String {
-            "\(answersT3Took) \(backend.taken[request] ?? "-") \(unheard.count) \(heard.count) \(heard.first?["value"] ?? "") \(isAnswered) \(hasRead) \(card != nil) \(controller.inbox.isSettled(request)) \(backend.forwardError != nil) \(backend.losesAnswersToWhatWasSent)"
+            "\(answersT3Took) \(backend.taken[request] ?? "-") \(unheard.count) \(heard.count) \(heard.first?["value"] ?? "") \(isAnswered) \(hasRead) \(card != nil) \(controller.inbox.isSettled(request)) \(backend.forwardError != nil) \(backend.losesAnswersToWhatWasSent) \(backend.refusesNextAnswer) \(backend.refusedNumbers) \(controller.inbox.triesRefused(of: request))"
         }
     }
 

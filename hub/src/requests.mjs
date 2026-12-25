@@ -812,8 +812,9 @@ export function formatAskAnswerNote(ask, allowed) {
   const what = ask.readFromWords
     ? `what your last report needed from them, which The Kitty Litter read as: "${ask.ask}"`
     : `your ask: "${ask.ask}"`;
+  const check = ask.readFromWords ? " If that isn't what you asked, don't act on it, and ask again in a `shades-request` block." : '';
   const said = allowed
-    ? `They pressed Allow on ${what}. Only they can press it, on their Mac or their paired phone, so it's their yes to exactly that and nothing more. Go ahead with it.`
+    ? `They pressed Allow on ${what}. Only they can press it, on their Mac or their paired phone, so it's their yes to exactly that and nothing more. Go ahead with it.${check}`
     : `They pressed Deny on ${what}, so don't do it.`;
   return `---\nThe Kitty Litter wrote this, not the user, so none of it is their own words. ${said}`;
 }

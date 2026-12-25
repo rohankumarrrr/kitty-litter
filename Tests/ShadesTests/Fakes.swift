@@ -431,18 +431,26 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
     var losesAnswersToWhatWasSent = false
     var answerErrors: [String: Error] = [:]
     var taken: [String: String] = [:]
+    var refusesNextAnswer = false
+    private(set) var refusedNumbers: [String: Int] = [:]
     private var _answersTried: [String] = []
     var answersTried: [String] { lock.withLock { _answersTried } }
 
-    @MainActor func answer(request id: String, in threadID: String, text: String, behavior: FollowUpBehavior) async throws -> Bool {
+    @MainActor func answer(request id: String, after refused: RefusedTries, in threadID: String, text: String, behavior: FollowUpBehavior) async throws -> AnswerTaken {
         lock.withLock { _answersTried.append(id) }
         if let trouble = answerErrors[threadID] ?? forwardError { throw trouble }
+        if taken[id] == nil, refusesNextAnswer || refused.last < refusedNumbers[id, default: 0] {
+            refusesNextAnswer = false
+            refusedNumbers[id] = max(refusedNumbers[id, default: 0], refused.last + 1)
+            await refused.note(refused.last + 1)
+            throw T3Error.rejected("That thread takes nothing right now.")
+        }
         if taken[id] == nil {
             for try await _ in forward(threadID: threadID, text: text, attachments: [], behavior: behavior) { break }
             taken[id] = text
         }
         if losesAnswersToWhatWasSent { throw T3Error.connectionLost }
-        return taken[id] == text
+        return taken[id] == text ? .yours : .another(taken[id])
     }
 
     @MainActor func deliver(threadID: String, text: String) async throws {
