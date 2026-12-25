@@ -29,6 +29,7 @@ struct T3ThreadCopy {
             thread: thread,
             runs: runs.map { T3Wire.Lossy($0) },
             turnItems: turnItems.map { T3Wire.Lossy($0) },
+            messages: nil,
             plans: plans.map { T3Wire.Lossy($0) }
         )
     }

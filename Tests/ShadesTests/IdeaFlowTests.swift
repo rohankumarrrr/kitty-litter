@@ -194,6 +194,26 @@ final class IdeaFlowTests: XCTestCase {
         XCTAssertEqual(backend.sent.filter { $0.mode == .forward }.map(\.threadID), ["t1", "t2"])
     }
 
+    func testANoThatWaitedForT3NeverFollowsTheAnswerYourPhoneGaveMeanwhile() async throws {
+        backend.reports["t1"] = ideaBlock("Cache kitten icons across refreshes")
+        controller.threadsChanged([thread("t1", of: clawde)])
+        await until { self.controller.inbox.ideas.count == 1 }
+        let idea = try XCTUnwrap(controller.inbox.ideas.first)
+        controller.unsentAnswersWait = 0.01
+        backend.forwardError = URLError(.cannotConnectToHost)
+        controller.inboxAction(.dismissIdea(id: idea.id))
+        await controller.forwardTask?.value
+        XCTAssertEqual(controller.inbox.unsentAnswers.map(\.id), [idea.request], "it waits under the ID your phone's answer has too")
+
+        backend.taken[idea.request] = "Do it, from your phone"
+        backend.forwardError = nil
+        await until { self.controller.unsentTask == nil }
+        XCTAssertEqual(backend.sent.filter { $0.mode == .forward }.count, 0, "the thread would hear a yes and a no")
+        XCTAssertEqual(stage.bubble, .line(CatWords.answeredAlready, threadID: "t1"))
+        XCTAssertFalse(controller.inbox.isAppWrite(to: "t1", at: currentTime), "nothing was sent, so what the thread hears next is yours")
+        XCTAssertEqual(controller.inbox.unsentAnswers, [])
+    }
+
     func testAKittensIdeaWithASizePastItsLimitIsFiledClippedAndCanStillBeTakenBack() async throws {
         let size = "Medium: two short sessions, one for the parser and one for its tests and docs"
         let idea = String(repeating: "Cache kitten icons across refreshes. ", count: 17).trimmingCharacters(in: .whitespaces)

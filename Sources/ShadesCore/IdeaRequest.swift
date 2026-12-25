@@ -39,7 +39,7 @@ public struct IdeaEntry: Codable, Equatable, Sendable, Identifiable {
     public var threadTitle: String
     public var kittenID: String?
     public var at: Date
-    public var answersRefused: Int?
+    public var askedIn: String?
 
     public init(
         id: String,
@@ -47,7 +47,8 @@ public struct IdeaEntry: Codable, Equatable, Sendable, Identifiable {
         threadID: String,
         threadTitle: String,
         kittenID: String? = nil,
-        at: Date
+        at: Date,
+        askedIn: String? = nil
     ) {
         self.id = id
         self.idea = idea
@@ -55,6 +56,7 @@ public struct IdeaEntry: Codable, Equatable, Sendable, Identifiable {
         self.threadTitle = threadTitle
         self.kittenID = kittenID
         self.at = at
+        self.askedIn = askedIn
     }
 
     public var ownerKey: String { kittenID ?? threadID }

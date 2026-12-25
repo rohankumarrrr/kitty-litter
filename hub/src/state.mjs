@@ -209,6 +209,7 @@ export function sanitizeSnapshot(raw, fallbackSyncedAt = null) {
       ideas: arrayOfObjects(waitingRaw.ideas),
       lockdown: isPlainObject(waitingRaw.lockdown) ? waitingRaw.lockdown : null,
       sendingIdeas: arrayOfStrings(waitingRaw.sendingIdeas),
+      settled: Array.isArray(waitingRaw.settled) ? arrayOfStrings(waitingRaw.settled) : null,
     },
     shadesRoutes: arrayOfObjects(raw.shadesRoutes),
     priorities: {
@@ -272,21 +273,17 @@ export class HubState {
     this.snapshot = sanitizeSnapshot(this.#readJson(this.snapshotPath, defaultSnapshot()));
     this.reconcile = this.#readJson(this.reconcilePath, defaultReconcile());
     if (!Array.isArray(this.reconcile.actions)) this.reconcile = defaultReconcile();
+    this.onRecorded = () => {};
     this.uploadedFiles = new Map();
     this.localRoutes = [];
     this.localReadThreads = new Set();
     this.localUnreadFrom = new Map();
-    this.localDismissedReports = new Set();
-    this.localClearedKinds = new Set();
-    this.localDismissedIdeas = new Set();
     this.localDismissedStoppedChildren = new Set();
     this.localUserStopped = new Map();
     this.localCarriedOnRuns = new Set();
     this.localStartedTopics = new Map();
     this.localStartingThreads = new Map();
-    this.localIgnoredApprovals = new Set();
     this.localLockdownThread = null;
-    this.localAnsweredCards = new Set();
 
     this.#loadAssetsFromDisk();
   }
@@ -435,18 +432,40 @@ export class HubState {
       this.reconcile.actions = this.reconcile.actions.slice(-500);
     }
     writePrivateFileAtomic(this.reconcilePath, JSON.stringify(this.reconcile), 0o600);
+    this.onRecorded(entry);
     return entry;
   }
 
   ackReconcileActions(ids) {
     if (!Array.isArray(ids) || ids.length === 0) return;
     const acked = new Set(ids);
-    this.reconcile.actions = this.reconcile.actions.filter((a) => !acked.has(a.id));
+    const takenByMac = this.reconcile.actions
+      .filter((a) => acked.has(a.id))
+      .map(({ id, kind, inboxKind, request, value }) => ({ id, kind, inboxKind, request, value }));
+    this.reconcile = {
+      actions: this.reconcile.actions.filter((a) => !acked.has(a.id)),
+      takenSince: { snapshot: this.snapshot.syncedAt, actions: [...this.#takenSinceSnapshot(), ...takenByMac] },
+    };
     writePrivateFileAtomic(this.reconcilePath, JSON.stringify(this.reconcile), 0o600);
   }
 
   pendingReconcileActions() {
     return [...this.reconcile.actions];
+  }
+
+  #takenSinceSnapshot() {
+    const taken = this.reconcile.takenSince;
+    return taken && taken.snapshot === this.snapshot.syncedAt ? arrayOfObjects(taken.actions) : [];
+  }
+
+  handled() {
+    const actions = [...this.#takenSinceSnapshot(), ...this.reconcile.actions];
+    return {
+      values: new Map(actions.map((action) => [action.id, action.value])),
+      ids: new Set(actions.map((action) => action.id)),
+      requests: new Set([...(this.snapshot.waiting?.settled || []), ...actions.map((action) => action.request).filter(Boolean)]),
+      kinds: new Set(actions.filter((action) => action.kind === 'clearInbox').map((action) => action.inboxKind)),
+    };
   }
 
   verifyBridgeBearer(authHeader) {
@@ -512,16 +531,11 @@ export class HubState {
     this.localRoutes = [];
     this.localReadThreads.clear();
     this.localUnreadFrom.clear();
-    this.localDismissedReports.clear();
-    this.localClearedKinds.clear();
-    this.localDismissedIdeas.clear();
     this.localDismissedStoppedChildren.clear();
     this.localUserStopped.clear();
     this.localCarriedOnRuns.clear();
     this.localStartedTopics.clear();
     this.localStartingThreads.clear();
-    this.localIgnoredApprovals.clear();
     this.localLockdownThread = null;
-    this.localAnsweredCards.clear();
   }
 }

@@ -155,6 +155,7 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
     });
     hub.state.syncAuth({ pairedHashes: [sha256Hex(phoneToken)] });
     hub.state.syncSnapshot({
+      waiting: { settled: [] },
       claudeFallback: { resetAt: Date.now() + 3600_000 },
       kittens: [
         {
@@ -338,6 +339,7 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
     });
     hub.state.syncAuth({ pairedHashes: [sha256Hex(phoneToken)] });
     const baseSnapshot = {
+      waiting: { settled: [] },
       followUpBehavior: 'steer',
       kittens: [
         {

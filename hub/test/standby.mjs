@@ -180,8 +180,8 @@ export async function startStandby(hubOptions = {}) {
     }],
     threads: {},
     listed: {},
-    waiting: { approvals: [], questions: [], reports: [], ideas: [] },
     ...changes,
+    waiting: { approvals: [], questions: [], reports: [], ideas: [], settled: [], ...changes.waiting },
   });
 
   return {

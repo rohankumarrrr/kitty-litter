@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it, mock } from 'node:test';
+import { answerIdOf } from '../src/answers.mjs';
+import { requestsOf } from '../src/cards.mjs';
 import { SteadyLines } from '../src/steady-lines.mjs';
 import { parseTranscript, T3Client } from '../src/t3.mjs';
 import { Transcripts } from '../src/transcripts.mjs';
@@ -953,6 +955,49 @@ describe('When the hub reads a thread', () => {
     asked[0].resolve({ turnItems: [words('halfway', 0)] });
     await older;
     assert.deepEqual(t3.projections.get('open').turnItems.map((item) => item.id), ['what it ended on']);
+  });
+
+  it('puts a whole read that lands late under the newer words already here', async () => {
+    t3.threads.set('open', shell('open'));
+    const whole = t3.getWholeThread('open');
+    const latest = t3.getThreadProjection('open');
+    asked[1].resolve({ turnItems: [words('second', 1, { text: 'finished' }), words('third', 2)] });
+    await latest;
+    asked[0].resolve({ turnItems: [words('first', 0), words('second', 1, { text: 'halfway' })] });
+    await whole;
+    const read = t3.projections.get('open');
+    assert.deepEqual(read.turnItems.map((item) => [item.id, item.text]), [['first', 'first'], ['second', 'finished'], ['third', 'third']]);
+    assert.equal(t3.startOfRead(read).isWhole, true);
+  });
+
+  it('never takes a whole read that lands late for the whole of what came in two parts since', async () => {
+    t3.threads.set('open', shell('open'));
+    const whole = t3.getWholeThread('open');
+    for (const turnItems of [[words('first', 0), words('second', 1)], [words('fourth', 3)]]) {
+      const latest = t3.getThreadProjection('open');
+      asked.at(-1).resolve({ turnItems });
+      await latest;
+    }
+    asked[0].resolve({ turnItems: [words('first', 0)] });
+    await whole;
+    assert.equal(t3.startOfRead(t3.projections.get('open')).isWhole, false);
+  });
+
+  it('keeps knowing an answer T3 has taken but not yet put among its rows', async () => {
+    const answer = answerIdOf('run-1', 'some-mark');
+    t3.threads.set('open', shell('open'));
+    for (const messages of [[{ id: answer, role: 'user', text: 'They pressed Allow.' }], []]) {
+      const read = t3.getThreadProjection('open');
+      asked.at(-1).resolve({ messages, turnItems: [words('latest', 0)] });
+      await read;
+      assert.equal(requestsOf('open', t3.projections.get('open')).answerTo('run-1', 'some-mark')?.text, 'They pressed Allow.');
+    }
+  });
+
+  it('says at once that it cannot read a whole thread while T3 is away', async () => {
+    t3.connected = false;
+    await assert.rejects(t3.readWholeThread('open'));
+    assert.deepEqual(asked, []);
   });
 
   it('never takes a read from before a run ended for one from after it', () => {

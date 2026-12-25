@@ -12,7 +12,7 @@ final class AskRequestTests: XCTestCase {
     }
 
     private func attach(_ ask: AskRequest, to id: String, in inbox: inout Inbox) -> Bool {
-        inbox.entries.first { $0.id == id }.map { inbox.attach(ask, to: $0) } ?? false
+        inbox.entries.first { $0.id == id }.map { inbox.attach(ask, to: $0, askedIn: $0.askedIn) } ?? false
     }
 
     private func block(_ object: [String: String]) -> String {
@@ -172,7 +172,7 @@ final class AskRequestTests: XCTestCase {
         turn.lastRunID = "run-2"
         turn.lastRunEndedAt = start.addingTimeInterval(60)
         inbox.flag("Merge it?", from: turn, startedBy: .you, at: start.addingTimeInterval(60), id: "e")
-        XCTAssertFalse(inbox.attach(AskRequest(ask: "Merge it.", readFromWords: true), to: asked), "its next report may have said an Allow isn't enough, in the same decision line")
+        XCTAssertFalse(inbox.attach(AskRequest(ask: "Merge it.", readFromWords: true), to: asked, askedIn: nil), "its next report may have said an Allow isn't enough, in the same decision line")
     }
 
     func testAnAllowMadeBeforeWordsWereCheckedIsGoneWhenTheInboxLoads() throws {

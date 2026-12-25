@@ -329,6 +329,7 @@ function wordsAndSteps(read) {
   return {
     thread: read.thread,
     runs,
+    messages: (read.messages || []).filter((message) => message?.role !== 'assistant').map(({ id, runId, text }) => ({ id, runId, text })),
     isEmpty: rows.length === 0,
     start: latest.reduce((least, ordinal) => Math.min(least, ordinal), Infinity),
     end: latest.reduce((most, ordinal) => Math.max(most, ordinal), -Infinity),
@@ -348,9 +349,11 @@ function withOlderRows(kept, read) {
     .filter((item) => item.ordinal < read.start && !inBoth.has(item.id))
     .map((item) => (item.status === 'running' ? asOver(item) : item));
   const olderRuns = kept.runs.filter((run) => older.some((item) => item.runId === run.id) && !read.runs.some(({ id }) => id === run.id));
+  const olderMessages = kept.messages.filter((message) => !read.messages.some(({ id }) => id === message.id));
   return {
     ...read,
     runs: [...olderRuns.map(asOver), ...read.runs],
+    messages: [...olderMessages, ...read.messages],
     start: Math.min(kept.start, read.start),
     turnItems: [...older, ...read.turnItems],
   };
@@ -834,6 +837,7 @@ export class T3Client extends EventEmitter {
     this.startsOfReads = new WeakMap();
     this.readsUnderWay = new Map();
     this.workingLines = new SteadyLines();
+    this.refusedAnswers = new Map();
     this.pendingRequestDetails = new Map();
     this.scratchProjectId = null;
     this.usageLimits = null;
@@ -1000,7 +1004,7 @@ export class T3Client extends EventEmitter {
             const msg = cause.map((c) => c?.error?.detail || c?.error?.message || c?.error?._tag || c?.defect).find(Boolean)
               || 'T3 Code turned that down.';
             const err = new Error(msg);
-            err.rejected = true;
+            err.rejected = !(cause.length && cause.every((c) => c?._tag === 'Interrupt'));
             call.reject(err);
           }
           continue;
@@ -1276,8 +1280,9 @@ export class T3Client extends EventEmitter {
     return this.call('orchestration.dispatchCommand', payload);
   }
 
-  async dispatchFollowUp({ threadId, text, attachments = [], followUpBehavior = 'steer', createdBy = 'user' }) {
+  async dispatchFollowUp({ threadId, text, attachments = [], followUpBehavior = 'steer', createdBy = 'user', answerId = null }) {
     const deliveryIntent = followUpBehavior === 'queue' ? null : 'steer';
+    if (answerId) return this.#dispatchAnswer({ threadId, text, attachments, deliveryIntent, createdBy }, answerId);
     try {
       return await this.dispatchMessage({ threadId, text, attachments, deliveryIntent, createdBy });
     } catch (error) {
@@ -1286,6 +1291,24 @@ export class T3Client extends EventEmitter {
       }
       throw error;
     }
+  }
+
+  // Outside the repo: T3 runs a command ID once, forgets some refusals and keeps the rest for good, so an ID is only given up once it's refused without a steer too.
+  async #dispatchAnswer(message, answerId) {
+    const first = (this.refusedAnswers.get(answerId) || 0) + 1;
+    const tries = [[first, message.deliveryIntent], [first, null], [first + 1, null]];
+    let refusal;
+    for (const [number, deliveryIntent] of tries) {
+      const commandId = number === 1 ? answerId : `${answerId}:${number}`;
+      try {
+        return await this.dispatchMessage({ ...message, deliveryIntent, messageId: answerId, commandId });
+      } catch (error) {
+        if (!error?.rejected) throw error;
+        refusal = error;
+        if (!deliveryIntent) this.refusedAnswers.set(answerId, number);
+      }
+    }
+    throw refusal;
   }
 
   async interruptRun({ threadId, runId }) {
@@ -1355,6 +1378,7 @@ export class T3Client extends EventEmitter {
 
   // Outside the repo: T3's getThreadProjection answers with only a thread's latest 75 or so rows.
   readWholeThread(threadId) {
+    if (!this.connected) return Promise.reject(new Error('T3 Code is not connected'));
     const start = this.#startRead(threadId, { isWhole: true });
     let subId;
     let timer;
@@ -1395,15 +1419,19 @@ export class T3Client extends EventEmitter {
   }
 
   keepThreadProjection(threadId, projection) {
-    const start = this.startOfRead(projection);
-    const last = this.projections.get(threadId);
-    if (last && this.startOfRead(last).order > start.order) return;
     const read = wordsAndSteps(projection);
-    const kept = start.isWhole ? null : last;
-    const hasGap = !start.isWhole && !(kept && kept.end >= read.start);
-    const joined = markingRunsAskedInAGap(kept ? withOlderRows(kept, read) : read, kept, hasGap);
-    const isWhole = start.isWhole || !hasGap && this.startOfRead(kept).isWhole && !leavesAReplyHalfWritten(kept, read);
-    this.startsOfReads.set(joined, { ...start, isWhole });
+    this.startsOfReads.set(read, this.startOfRead(projection));
+    const last = this.projections.get(threadId);
+    const isLate = last && this.startOfRead(last).order > this.startOfRead(read).order;
+    const [older, newer] = isLate ? [read, last] : [last, read];
+    const start = this.startOfRead(newer);
+    if (isLate && (start.isWhole || start.hasAGapInside || !this.startOfRead(older).isWhole)) return;
+    const kept = start.isWhole ? null : older;
+    const hasGap = !start.isWhole && !(kept && kept.end >= newer.start);
+    const joined = markingRunsAskedInAGap(kept ? withOlderRows(kept, newer) : newer, kept, hasGap);
+    const isWhole = start.isWhole || !hasGap && this.startOfRead(kept).isWhole && !leavesAReplyHalfWritten(kept, newer);
+    const hasAGapInside = Boolean(kept) && (hasGap || Boolean(this.startOfRead(kept).hasAGapInside));
+    this.startsOfReads.set(joined, { ...start, isWhole, hasAGapInside });
     this.projections.set(threadId, joined);
     this.emit('projection', { threadId, projection: joined });
   }
@@ -1412,6 +1440,10 @@ export class T3Client extends EventEmitter {
     const projection = await this.readThreadProjection(threadId);
     if (projection) this.keepThreadProjection(threadId, projection);
     return projection;
+  }
+
+  async getWholeThread(threadId) {
+    this.keepThreadProjection(threadId, await this.readWholeThread(threadId));
   }
 
   forgetThread(threadId) {

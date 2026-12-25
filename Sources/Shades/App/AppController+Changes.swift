@@ -44,14 +44,19 @@ extension AppController {
                 looks[thread.id] = nil
                 return
             }
+            let answered = ended.flatMap(\.answers).filter { inbox.settle($0, in: thread.id, at: now()) }
+            if !answered.isEmpty {
+                keepInbox()
+                inboxChanged()
+            }
             let runs = inbox.missingRequests(in: ended, at: now())
             guard !runs.isEmpty else { return }
             _ = await launcher(of: thread)
             var asked: [Asked] = []
             var proposed: [[IdeaEntry]] = []
             for run in runs {
-                asked.append(await changeRequests(in: run.report, of: thread, by: kitten))
-                proposed.append(await ideaRequests(in: run.report, of: thread, by: kitten))
+                asked.append(await changeRequests(in: run, of: thread, by: kitten))
+                proposed.append(await ideaRequests(in: run, of: thread, by: kitten))
             }
             let coming: ComingHere?
             do {
@@ -133,14 +138,14 @@ extension AppController {
         inboxChanged()
     }
 
-    private func changeRequests(in report: String?, of thread: AgentThread, by kitten: Kitten) async -> Asked {
-        let blocks = ChangeRequests.cards(in: report ?? "")
+    private func changeRequests(in run: EndedRun, of thread: AgentThread, by kitten: Kitten) async -> Asked {
+        let blocks = ChangeRequests.cards(in: run.report ?? "")
         guard !blocks.isEmpty else { return Asked() }
         let files = settingsFiles
         var asked = Asked()
         for found in blocks {
             let entry = { (idPrefix: String, text: String, change: ChangeRequest?, ask: AskRequest?, choice: ChoiceRequest?) in
-                InboxEntry(id: "\(idPrefix)-\(UUID().uuidString)", kind: .decision, text: text, threadID: thread.id, threadTitle: thread.title, at: self.now(), change: change, ask: ask, choice: choice)
+                InboxEntry(id: "\(idPrefix)-\(UUID().uuidString)", kind: .decision, text: text, threadID: thread.id, threadTitle: thread.title, at: self.now(), change: change, ask: ask, choice: choice, askedIn: run.id)
             }
             switch found {
             case .success(.change(var request)) where thread.machine == .server:
@@ -168,8 +173,8 @@ extension AppController {
         return asked
     }
 
-    private func ideaRequests(in report: String?, of thread: AgentThread, by kitten: Kitten) async -> [IdeaEntry] {
-        let proposed = ChangeRequests.ideas(in: report ?? "")
+    private func ideaRequests(in run: EndedRun, of thread: AgentThread, by kitten: Kitten) async -> [IdeaEntry] {
+        let proposed = ChangeRequests.ideas(in: run.report ?? "")
         guard !proposed.isEmpty else { return [] }
         var entries: [IdeaEntry] = []
         var seen = Set(inbox.ideas.filter { $0.ownerKey == kitten.id }.map { IdeaRequest.fingerprint(of: $0.idea.idea) })
@@ -185,7 +190,8 @@ extension AppController {
                 threadID: thread.id,
                 threadTitle: thread.title,
                 kittenID: kitten.id,
-                at: now()
+                at: now(),
+                askedIn: run.id
             ))
         }
         return entries
@@ -235,6 +241,9 @@ extension AppController {
         inbox.remove(entry.id, because: outcome == .denied ? .denied : .allowed, at: now())
         keepInbox()
         inboxChanged()
-        forwardTask = Task { await tellOrKeep(Prompts.changeAnswered(change, outcome), for: [entry.threadID] + change.alsoAskedIn) }
+        let requests = ([entry.threadID] + change.alsoAskedIn).compactMap { thread in
+            entry.request(sharedBy: thread).map { (id: $0, thread: thread) }
+        }
+        forwardTask = Task { await tellOrKeep(Prompts.changeAnswered(change, outcome), answering: requests) }
     }
 }

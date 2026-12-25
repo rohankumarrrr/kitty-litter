@@ -429,22 +429,20 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
     }
 
     var losesAnswersToWhatWasSent = false
-    var sendOnceErrors: [String: Error] = [:]
-    private var _commandIDs: [String] = []
-    private var takenCommandIDs: Set<String> = []
-    var commandIDs: [String] { lock.withLock { _commandIDs } }
+    var answerErrors: [String: Error] = [:]
+    var taken: [String: String] = [:]
+    private var _answersTried: [String] = []
+    var answersTried: [String] { lock.withLock { _answersTried } }
 
-    @MainActor func sendOnce(_ id: String, threadID: String, text: String, behavior: FollowUpBehavior) async throws {
-        let isTaken = lock.withLock { () -> Bool in
-            _commandIDs.append(id)
-            return takenCommandIDs.contains(id)
-        }
-        if let refused = sendOnceErrors[threadID] { throw refused }
-        if !isTaken {
+    @MainActor func answer(request id: String, in threadID: String, text: String, behavior: FollowUpBehavior) async throws -> Bool {
+        lock.withLock { _answersTried.append(id) }
+        if let trouble = answerErrors[threadID] ?? forwardError { throw trouble }
+        if taken[id] == nil {
             for try await _ in forward(threadID: threadID, text: text, attachments: [], behavior: behavior) { break }
-            lock.withLock { _ = takenCommandIDs.insert(id) }
+            taken[id] = text
         }
         if losesAnswersToWhatWasSent { throw T3Error.connectionLost }
+        return taken[id] == text
     }
 
     @MainActor func deliver(threadID: String, text: String) async throws {

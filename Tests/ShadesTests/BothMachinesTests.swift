@@ -86,6 +86,16 @@ final class BothMachinesTests: XCTestCase {
         XCTAssertEqual(sent(to: mac), ["here"])
     }
 
+    func testAnAnswerToACardKeepsItsIDOnTheMachineItsThreadLivesOn() async throws {
+        _ = await listed()
+        server.taken = ["shades-answer:run-1:a": "Allow"]
+        let onServer = try await both.answer(request: "shades-answer:run-1:a", in: "there", text: "Deny", behavior: .steer)
+        let onMac = try await both.answer(request: "shades-answer:run-1:b", in: "here", text: "Deny", behavior: .steer)
+        XCTAssertEqual([onServer, onMac], [false, true], "your phone answered the server's first")
+        XCTAssertEqual(mac.taken, ["shades-answer:run-1:b": "Deny"])
+        XCTAssertEqual(sent(to: server), [])
+    }
+
     func testNothingFromYourScreenFollowsAThreadToTheServer() async {
         _ = await listed()
         let picture = AgentAttachment(name: "screen.jpg", mimeType: "image/jpeg", data: Data("Picture-5ad1".utf8))
@@ -97,6 +107,12 @@ final class BothMachinesTests: XCTestCase {
         do {
             try await both.deliver(threadID: "there", text: screen)
             XCTFail("it was delivered")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, CatWords.screenStaysOnThisMac)
+        }
+        do {
+            _ = try await both.answer(request: "shades-answer:run-1:a", in: "there", text: screen, behavior: .steer)
+            XCTFail("it was sent as an answer")
         } catch {
             XCTAssertEqual(error.localizedDescription, CatWords.screenStaysOnThisMac)
         }
@@ -399,16 +415,16 @@ final class BothMachinesTests: XCTestCase {
 
     func testAnAnswerSentOnceGoesToItsThreadsMachineUnderItsOwnIDAndSaysWhenTheServerIsOutOfReach() async throws {
         _ = await listed()
-        try await both.sendOnce("a1", threadID: "here", text: "---\nYes.", behavior: .steer)
-        try await both.sendOnce("a2", threadID: "there", text: "---\nNo.", behavior: .queue)
-        XCTAssertEqual(mac.commandIDs, ["a1"])
-        XCTAssertEqual(server.commandIDs, ["a2"])
+        _ = try await both.answer(request: "a1", in: "here", text: "---\nYes.", behavior: .steer)
+        _ = try await both.answer(request: "a2", in: "there", text: "---\nNo.", behavior: .queue)
+        XCTAssertEqual(mac.answersTried, ["a1"])
+        XCTAssertEqual(server.answersTried, ["a2"])
         XCTAssertEqual(server.sent.last?.behavior, .queue)
 
         for (problem, mayHaveArrived) in [(URLError(.cannotConnectToHost) as Error, false), (T3Error.notRunning, false), (T3Error.connectionLost, true), (T3Error.timedOut, true)] {
             server.forwardError = problem
             do {
-                try await both.sendOnce("a3", threadID: "there", text: "---\nYes.", behavior: .steer)
+                _ = try await both.answer(request: "a3", in: "there", text: "---\nYes.", behavior: .steer)
                 XCTFail("unreachable server did not throw")
             } catch {
                 XCTAssertEqual(error.localizedDescription, CatWords.serverOutOfReach)
@@ -416,12 +432,12 @@ final class BothMachinesTests: XCTestCase {
             }
         }
         do {
-            try await both.sendOnce("a4", threadID: "there", text: "<screen>\nwords\n</screen>", behavior: .steer)
+            _ = try await both.answer(request: "a4", in: "there", text: "<screen>\nwords\n</screen>", behavior: .steer)
             XCTFail("a screen went to the server")
         } catch {
             XCTAssertTrue(error is ScreenStaysOnThisMac)
         }
-        XCTAssertEqual(mac.commandIDs, ["a1"], "never to this Mac instead")
+        XCTAssertEqual(mac.answersTried, ["a1"], "never to this Mac instead")
     }
 
     func testStopRunAndContinueRunRouteToTheThreadsOwnMachineAndKeepScreenOffTheServer() async throws {

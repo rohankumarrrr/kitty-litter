@@ -11,7 +11,7 @@ extension AppController {
             guard await allowable(thread.id) == .yes,
                   let reply = await lookInto(Prompts.readDecision(decision, by: kitten.name, task: thread.title), about: thread),
                   let ask = AskRequest(reading: reply, of: words),
-                  await allowable(thread.id) == .yes, inbox.attach(ask, to: asked)
+                  await allowable(thread.id) == .yes, inbox.attach(ask, to: asked, askedIn: thread.lastRunID)
             else { return }
             keepInbox()
             inboxChanged()
@@ -59,7 +59,7 @@ extension AppController {
         whileAnswering(entry) { [self] in
             switch await allowable(entry.threadID) {
             case .cantTell:
-                inbox.answerDidntGo(entry.id, wasRefused: false, at: now())
+                inbox.answerDidntGo(entry.id, at: now())
                 keepInbox()
                 return CatWords.cantAllowYet
             case .no:
@@ -97,25 +97,29 @@ extension AppController {
     }
 
     private func tell(_ entry: InboxEntry, _ text: String, because exit: WaitingVisit.Exit) async -> String? {
-        let problem = await send(text, to: entry.threadID, as: inbox.answerID(to: entry.id, saying: text))
+        guard let request = entry.request else { return nil }
+        let problem = await send(text, to: entry.threadID, as: request)
         guard inbox.stillAsks(entry) else { return problem.map { CatWords.problem($0, while: .agents) } }
-        if let problem {
-            inbox.answerDidntGo(entry.id, wasRefused: Self.isRefusal(problem), at: now())
-        } else {
+        if problem == nil {
             inbox.remove(entry.id, because: exit, at: now())
+        } else {
+            inbox.answerDidntGo(entry.id, at: now())
         }
         keepInbox()
         return problem.map { CatWords.problem($0, while: .agents) }
     }
 
-    private func send(_ text: String, to threadID: String, as id: String) async -> Error? {
+    private func send(_ text: String, to threadID: String, as id: String, unasked: Bool = false) async -> Error? {
         let lastTry = answerWrites[id].flatMap { inbox.isExpectingAppWrite(to: threadID, at: $0) ? $0 : nil }
         let writeAt = lastTry ?? now()
         inbox.appWillWrite(to: threadID, at: writeAt)
         answerWrites[id] = writeAt
         do {
-            try await backend.sendOnce(id, threadID: threadID, text: text, behavior: settings.followUpBehavior)
+            let isTheOneItTook = try await backend.answer(request: id, in: threadID, text: text, behavior: settings.followUpBehavior)
             answerWrites[id] = nil
+            guard !isTheOneItTook else { return nil }
+            if lastTry == nil { inbox.appDidntWrite(to: threadID, at: writeAt) }
+            say(CatWords.answeredAlready, threadID: unasked ? threadID : nil, unasked: unasked)
             return nil
         } catch {
             if Self.isRefusal(error) || (lastTry == nil && !Self.mayHaveArrived(error)) {
@@ -126,10 +130,10 @@ extension AppController {
         }
     }
 
-    func tellOrKeep(_ text: String, for threads: [String]) async {
-        let answers = threads.map { thread in
+    func tellOrKeep(_ text: String, answering requests: [(id: String, thread: String)]) async {
+        let answers = requests.map { id, thread in
             UnsentAnswer(
-                id: UUID().uuidString.lowercased(), threadID: thread, text: text, at: now(),
+                id: id, threadID: thread, text: text, at: now(),
                 isOnServer: latestThreads.first { $0.id == thread }.map { $0.machine == .server } ?? inbox.threadsOnServer.contains(thread)
             )
         }
@@ -155,7 +159,7 @@ extension AppController {
                 if wait > 0 { do { try await Task.sleep(for: .seconds(wait)) } catch { return } }
                 guard let self, !Task.isCancelled else { return }
                 for answer in self.inbox.unsentAnswers {
-                    guard let problem = await self.sendKept(answer), Self.isRefusal(problem) else { continue }
+                    guard let problem = await self.sendKept(answer, unasked: true), Self.isRefusal(problem) else { continue }
                     self.say(CatWords.answerTurnedDown, threadID: answer.threadID, unasked: true)
                 }
                 guard !self.inbox.unsentAnswers.isEmpty else {
@@ -167,10 +171,10 @@ extension AppController {
         }
     }
 
-    private func sendKept(_ answer: UnsentAnswer) async -> Error? {
+    private func sendKept(_ answer: UnsentAnswer, unasked: Bool = false) async -> Error? {
         guard inFlightKeptAnswers.insert(answer.id).inserted else { return nil }
         defer { inFlightKeptAnswers.remove(answer.id) }
-        let problem = await send(answer.text, to: answer.threadID, as: answer.id)
+        let problem = await send(answer.text, to: answer.threadID, as: answer.id, unasked: unasked)
         if problem.map(Self.isRefusal) ?? true {
             inbox.sentAtLast(answer)
             keepInbox()
@@ -196,7 +200,7 @@ extension AppController {
             inbox.removeIdea(entry.id, suppressForDays: true, at: now())
             keepInbox()
             inboxChanged()
-            forwardTask = Task { await tellOrKeep(Prompts.ideaAnswered(entry.idea, .no), for: [entry.threadID]) }
+            forwardTask = Task { await tellOrKeep(Prompts.ideaAnswered(entry.idea, .no), answering: [(entry.request, entry.threadID)]) }
             return
         }
         inFlightIdeas.insert(entry.id)
@@ -206,13 +210,9 @@ extension AppController {
 
     private func tellIdea(_ entry: IdeaEntry, _ outcome: Prompts.IdeaOutcome) async {
         let text = Prompts.ideaAnswered(entry.idea, outcome)
-        let problem = await send(text, to: entry.threadID, as: inbox.answerID(to: entry.id, saying: text))
+        let problem = await send(text, to: entry.threadID, as: entry.request)
         inFlightIdeas.remove(entry.id)
-        if let problem {
-            inbox.answerDidntGo(entry.id, wasRefused: Self.isRefusal(problem), at: now())
-        } else {
-            inbox.removeIdea(entry.id, suppressForDays: false, at: now())
-        }
+        if problem == nil { inbox.removeIdea(entry.id, suppressForDays: false, at: now()) }
         keepInbox()
         inboxChanged()
         if let problem { say(CatWords.problem(problem, while: .agents)) }

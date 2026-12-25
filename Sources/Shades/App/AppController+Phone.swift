@@ -399,6 +399,7 @@ extension AppController {
                     inbox.remove(id, because: .ignored, at: now())
                     changedInbox = true
                 }
+                if settle(action) { changedInbox = true }
             case "ignoreApproval":
                 let hadApprovals = !approvals.isEmpty
                 dropPhonePush(alertID: id)
@@ -409,6 +410,7 @@ extension AppController {
                 if inbox.removeIdea(id, suppressForDays: value == "no", at: now()) != nil {
                     changedInbox = true
                 }
+                if settle(action, saidNo: value == "no") { changedInbox = true }
             case "shadesRoute":
                 if let routeDict = action["route"] as? [String: Any], let route = decodeReconcileRoute(routeDict) {
                     if !inbox.shadesRoutes.contains(where: { $0.id == route.id }) {
@@ -441,6 +443,11 @@ extension AppController {
             phoneHub?.syncAuthNow()
         }
         return applied
+    }
+
+    private func settle(_ action: [String: Any], saidNo: Bool = false) -> Bool {
+        guard let request = action["request"] as? String, let threadID = action["threadId"] as? String else { return false }
+        return inbox.settle(request, in: threadID, saidNo: saidNo, at: now())
     }
 
     private func recordPendingPhoneHubRead(threadID: String, readAt: Date) {

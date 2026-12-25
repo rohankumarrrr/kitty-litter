@@ -592,7 +592,7 @@ final class ChoiceFlowTests: XCTestCase {
 
         localController.inboxAction(.choose(id: confirmEntry.id, option: 1))
         await localController.forwardTask?.value
-        XCTAssertEqual(dispatches.count, 3)
+        XCTAssertEqual(dispatches.count, 4)
         XCTAssertNotNil(localController.inbox.entries.first { $0.id == confirmEntry.id })
         XCTAssertEqual(localController.inbox.record.visits.first { $0.row == confirmEntry.id }?.isOpen, true)
     }

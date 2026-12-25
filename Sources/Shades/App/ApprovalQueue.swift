@@ -12,6 +12,8 @@ struct ApprovalQueue {
     var position: Int { answered + 1 }
     var total: Int { answered + pending.count }
 
+    func hasAnswer(to id: String) -> Bool { answeredIDs.contains(id) }
+
     @discardableResult
     mutating func add(_ request: ApprovalRequest) -> Bool {
         guard !answeredIDs.contains(request.id), !pending.contains(where: { $0.id == request.id }) else { return false }

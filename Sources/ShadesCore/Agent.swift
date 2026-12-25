@@ -441,12 +441,14 @@ public struct EndedRun: Sendable, Equatable, Identifiable {
     public var report: String?
     public var startedAt: Date?
     public var endedAt: Date?
+    public var answers: [String]
 
-    public init(id: String, report: String?, startedAt: Date? = nil, endedAt: Date?) {
+    public init(id: String, report: String?, startedAt: Date? = nil, endedAt: Date?, answers: [String] = []) {
         self.id = id
         self.report = report
         self.startedAt = startedAt
         self.endedAt = endedAt
+        self.answers = answers
     }
 }
 
@@ -488,6 +490,7 @@ public protocol AgentBackend: AnyObject, Sendable {
     func start(_ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error>
     func followUp(threadID: String, _ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error>
     func forward(threadID: String, text: String, attachments: [AgentAttachment], behavior: FollowUpBehavior) -> AsyncThrowingStream<AgentReplyEvent, Error>
+    func answer(request id: String, in threadID: String, text: String, behavior: FollowUpBehavior) async throws -> Bool
     func watchThreads() -> AsyncStream<[AgentThread]>
     func respond(to request: ApprovalRequest, with decision: ApprovalDecision) async throws
     func answer(_ question: AgentQuestion, with answers: [[String]]) async throws
@@ -509,7 +512,6 @@ public protocol AgentBackend: AnyObject, Sendable {
     func latestTranscript(threadID: String) async -> ThreadTranscript?
     func origin(of threadID: String) async -> ThreadOrigin?
     func deliver(threadID: String, text: String) async throws
-    func sendOnce(_ id: String, threadID: String, text: String, behavior: FollowUpBehavior) async throws
     func stopRun(threadID: String, runID: String) async throws -> Bool
     func continueRun(threadID: String, after run: String?, text: String) async throws -> Bool
     func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice?) async throws -> Bool
@@ -599,6 +601,10 @@ public extension AgentBackend {
     func forward(threadID: String, text: String, attachments: [AgentAttachment], behavior: FollowUpBehavior) -> AsyncThrowingStream<AgentReplyEvent, Error> {
         AsyncThrowingStream { $0.finish() }
     }
+    func answer(request id: String, in threadID: String, text: String, behavior: FollowUpBehavior) async throws -> Bool {
+        for try await _ in forward(threadID: threadID, text: text, attachments: [], behavior: behavior) { break }
+        return true
+    }
     func projectID(atPath path: String) async -> String? { nil }
     func repository(atPath path: String) async -> String? { nil }
     func projectPath(forRepository repository: String) async -> String? { nil }
@@ -620,9 +626,6 @@ public extension AgentBackend {
     func finalReport(threadID: String) async -> String? { (try? await report(threadID: threadID, run: nil)) ?? nil }
     func origin(of threadID: String) async -> ThreadOrigin? { nil }
     func deliver(threadID: String, text: String) async throws { throw CocoaError(.featureUnsupported) }
-    func sendOnce(_ id: String, threadID: String, text: String, behavior: FollowUpBehavior) async throws {
-        for try await _ in forward(threadID: threadID, text: text, attachments: [], behavior: behavior) { return }
-    }
     func stopRun(threadID: String, runID: String) async throws -> Bool { false }
     func continueRun(threadID: String, after run: String?, text: String) async throws -> Bool { false }
     func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice?) async throws -> Bool { false }

@@ -20,6 +20,7 @@ export class MacBridge extends EventEmitter {
     this.heartbeatTimer = null;
     this.pendingHttp = new Map();
     this.sseStreams = new Map();
+    state.onRecorded = (action) => this.pushPendingReconcile([action]);
   }
 
   attach(ws) {
@@ -55,9 +56,8 @@ export class MacBridge extends EventEmitter {
     this.#transitionToAsleep();
   }
 
-  pushPendingReconcile() {
+  pushPendingReconcile(actions = this.state.pendingReconcileActions()) {
     if (!this.macAwake || !this.ws || !this.ws.isOpen) return;
-    const actions = this.state.pendingReconcileActions();
     if (actions.length === 0) return;
     this.ws.sendJson({ type: 'reconcile', actions });
   }

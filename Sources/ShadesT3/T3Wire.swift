@@ -1087,6 +1087,7 @@ enum T3Wire {
         let thread: Thread
         let runs: [Lossy<Run>]
         let turnItems: [Lossy<TurnItem>]
+        let messages: [Lossy<Message>]?
         let plans: [Lossy<Plan>]?
 
         var isFromPerson: Bool { thread.createdBy == "user" }
@@ -1112,6 +1113,12 @@ enum T3Wire {
             guard let firstMessage, firstMessage.isUserMessage, firstMessage.inputIntent == "turn_start" else { return .unknown }
             return firstMessage.senderThreadId.map(ThreadOrigin.Starter.thread) ?? .unknown
         }
+    }
+
+    struct Message: Decodable, Equatable {
+        let id: String
+        let runId: String?
+        let text: String?
     }
 
     struct Run: Decodable, Equatable {
@@ -1279,10 +1286,15 @@ enum T3Wire {
     static func endedRuns(in projection: Projection) -> [EndedRun] {
         let spoken = ownItems(projection.turnItems.compactMap(\.value)).filter(\.isSpoken)
         let lastWords = Dictionary(spoken.compactMap { item in item.runId.map { ($0, item.text) } }, uniquingKeysWith: { $1 })
+        let answers = Dictionary(grouping: sentMessages(in: projection).filter { AnswerID.parts(of: $0.id) != nil }, by: \.run)
         return projection.runs.compactMap(\.value)
             .filter { $0.outcome != nil }
             .sorted { ($0.ordinal ?? 0) < ($1.ordinal ?? 0) }
-            .map { EndedRun(id: $0.id, report: $0.outcome == .completed ? lastWords[$0.id] ?? nil : nil, startedAt: $0.startedAt, endedAt: $0.completedAt) }
+            .map { run in
+                let report = run.outcome == .completed ? lastWords[run.id] ?? nil : nil
+                let answered = Set((answers[run.id] ?? []).map(\.id)).sorted()
+                return EndedRun(id: run.id, report: report, startedAt: run.startedAt, endedAt: run.completedAt, answers: answered)
+            }
     }
 
     // Outside the repo: T3 files one answer under each question ID, so questions sharing an ID take one answer.

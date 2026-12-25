@@ -6,6 +6,7 @@ import { generateVapidKeyPair, toBase64Url } from '../src/push.mjs';
 import { OFF_CLAUDE_FRONT_DOOR_REMINDER } from '../src/router.mjs';
 import { createHubServer } from '../src/server.mjs';
 import { sha256Hex } from '../src/state.mjs';
+import { buildStandbyPhoneView } from '../src/view.mjs';
 import { connectFakeMacBridge, createFakeT3Server, makeSignedToken, makeTempDir } from './helpers.mjs';
 
 async function openSseReader(url, token) {
@@ -397,9 +398,11 @@ describe('Always-On Mobile Hub end-to-end lifecycle', () => {
       await new Promise((r) => setTimeout(r, 40));
 
       await hub.t3.getThreadProjection('th-srv-1');
-      const allowChange = await actPost({ act: 'ask', id: 'server:th-srv-1:run-srv-1:1', value: 'accept' });
+      const activity = buildStandbyPhoneView({ key: 'activity', state: hub.state, t3: hub.t3 });
+      const change = activity.rows.find((row) => row.kind === 'change' && row.thread?.includes('th-srv-1'));
+      const allowChange = await actPost({ act: 'ask', id: change.id, value: 'accept' });
       assert.equal(allowChange.status, 409);
-      const ignoreChange = await actPost({ act: 'ask', id: 'server:th-srv-1:run-srv-1:1', value: 'ignore' });
+      const ignoreChange = await actPost({ act: 'ask', id: change.id, value: 'ignore' });
       assert.equal(ignoreChange.status, 200);
 
       const markDone = await actPost({ act: 'done', id: 'rep-mac-1' });

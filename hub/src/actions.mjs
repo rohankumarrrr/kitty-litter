@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import { readAnswerId } from './answers.mjs';
+import { requestsOf } from './cards.mjs';
 import {
   formatAskAnswerNote,
   formatChoiceAnswerNote,
@@ -88,6 +90,8 @@ export class StandbyActions {
     this.localKittens = localKittens;
     this.onChange = onChange;
     this.now = now;
+    this.answering = new Map();
+    this.unsure = new Map();
   }
 
   async perform(ask) {
@@ -99,12 +103,7 @@ export class StandbyActions {
       return { status: 204 };
     }
 
-    const model = buildMergedModel({
-      state: this.state,
-      t3: this.t3,
-      localKittens: this.localKittens,
-      nowMs: this.now(),
-    });
+    const model = this.#model();
 
     switch (ask.act) {
       case 'send':
@@ -116,9 +115,9 @@ export class StandbyActions {
       case 'ask':
         return this.#handleAskCard(ask, model);
       case 'choose':
-        return this.#handleChooseCard(ask, model);
+        return this.#handleChooseCard(ask);
       case 'idea':
-        return this.#handleIdeaCard(ask, model);
+        return this.#handleIdeaCard(ask);
       case 'done':
         return this.#handleDone(ask, model);
       case 'clear':
@@ -255,7 +254,6 @@ export class StandbyActions {
         return { status: 409 };
       }
       if (parsed.kind === 'reply') {
-        this.state.localDismissedReports.add(parsed.reportId);
         this.state.recordReconcileAction({ kind: 'repliedReport', id: parsed.reportId, threadId });
       }
       this.t3.getThreadProjection(threadId).catch(() => {});
@@ -266,24 +264,105 @@ export class StandbyActions {
     return { status: 409 };
   }
 
+  #model() {
+    return buildMergedModel({ state: this.state, t3: this.t3, localKittens: this.localKittens, nowMs: this.now() });
+  }
+
+  #settle(action) {
+    this.state.recordReconcileAction(action);
+    this.onChange();
+    return { status: 200, json: {} };
+  }
+
+  #settleCard(kind, card, value) {
+    return this.#settle({ kind, id: card.macID || card.id, request: card.request, threadId: card.threadID, value });
+  }
+
+  async #reachT3(send) {
+    try {
+      await send();
+      return null;
+    } catch (error) {
+      return { status: error?.rejected ? 409 : 503 };
+    }
+  }
+
+  async #inTurn(threadId, answer) {
+    const before = this.answering.get(threadId);
+    const turn = (async () => {
+      await before?.catch(() => {});
+      return answer();
+    })();
+    this.answering.set(threadId, turn);
+    try {
+      return await turn;
+    } finally {
+      if (this.answering.get(threadId) === turn) this.answering.delete(threadId);
+    }
+  }
+
+  #alreadyTold({ ask, kind, card, text }) {
+    const projection = this.t3.projections.get(card.threadID);
+    const { run, mark } = readAnswerId(card.request);
+    const answer = projection && requestsOf(card.threadID, projection).answerTo(run, mark);
+    if (!answer) return null;
+    const isThisAnswer = answer.text === text;
+    const settled = this.#settleCard(kind, card, isThisAnswer ? ask.value : 'ignore');
+    return isThisAnswer ? settled : { status: 409 };
+  }
+
+  #pressedBefore(ask) {
+    const { values } = this.state.handled();
+    return { status: values.has(ask.id) && values.get(ask.id) === ask.value ? 200 : 409 };
+  }
+
+  async #answerCard({ ask, kind, find, note }) {
+    const shown = find(this.#model()) || this.unsure.get(ask.id);
+    if (!shown) return this.#pressedBefore(ask);
+    if (ask.value === 'ignore') return this.#settleCard(kind, shown, 'ignore');
+    if (!shown.canAnswer) return { status: 409 };
+    const threadId = shown.threadID;
+    return this.#inTurn(threadId, async () => {
+      const unread = await this.#reachT3(() => this.t3.getWholeThread(threadId));
+      if (unread) return unread;
+      this.unsure.delete(ask.id);
+      const told = this.#alreadyTold({ ask, kind, card: shown, text: note(shown) });
+      if (told) return told;
+      const model = this.#model();
+      const card = find(model);
+      const text = card?.canAnswer && note(card);
+      if (!text) {
+        this.onChange();
+        return this.#pressedBefore(ask);
+      }
+      const refused = await this.#reachT3(() => this.t3.dispatchFollowUp({
+        threadId,
+        text,
+        followUpBehavior: model.snap.followUpBehavior,
+        createdBy: 'agent',
+        answerId: card.request,
+      }));
+      const cantTell = await this.#reachT3(() => this.t3.getThreadProjection(threadId));
+      const kept = this.#alreadyTold({ ask, kind, card, text });
+      if (kept) return kept;
+      if (!refused) return this.#settleCard(kind, card, ask.value);
+      if (cantTell) this.unsure.set(ask.id, card);
+      return cantTell || refused;
+    });
+  }
+
   async #handleApproval(ask, model) {
     const req = model.approvals.find((a) => a.id === ask.id);
-    if (!req) return { status: 409 };
-    if (ask.value === 'ignore') {
-      this.state.localIgnoredApprovals.add(req.id);
-      this.state.recordReconcileAction({ kind: 'ignoreApproval', id: req.id, threadId: req.threadID });
-      this.onChange();
-      return { status: 200, json: {} };
-    }
+    if (!req) return this.#pressedBefore(ask);
+    const settle = () => this.#settle({ kind: 'ignoreApproval', id: req.id, threadId: req.threadID, value: ask.value });
+    if (ask.value === 'ignore') return settle();
     if (req.machine !== 'server') return { status: 409 };
     if (!VALID_APPROVAL_DECISIONS.has(ask.value)) return { status: 409 };
     if (ask.value === 'acceptForSession' && (req.kind === 'permission' || req.kind === 'mcp-elicitation')) {
       return { status: 409 };
     }
-    await this.t3.respondToRequest({ threadId: req.threadID, requestId: req.id, decision: ask.value });
-    this.state.localIgnoredApprovals.add(req.id);
-    this.onChange();
-    return { status: 200, json: {} };
+    const refused = await this.#reachT3(() => this.t3.respondToRequest({ threadId: model.askedIn.get(req.id) || req.threadID, requestId: req.id, decision: ask.value }));
+    return refused || settle();
   }
 
   async #handleAnswer(ask, model) {
@@ -291,105 +370,51 @@ export class StandbyActions {
     if (!q || q.machine !== 'server') return { status: 409 };
     const mapped = validateAnswerParts(q.form, ask.answers);
     if (!mapped) return { status: 409 };
-    await this.t3.respondToRequest({ threadId: q.threadID, requestId: q.id, answers: mapped });
-    this.onChange();
-    return { status: 200, json: {} };
+    const refused = await this.#reachT3(() => this.t3.respondToRequest({ threadId: model.askedIn.get(q.id) || q.threadID, requestId: q.id, answers: mapped }));
+    return refused || this.#settle({ kind: 'ignoreApproval', id: q.id, threadId: q.threadID });
   }
 
   async #handleAskCard(ask, model) {
-    const entry = model.reports.find((r) => r.id === ask.id && (r.change || r.ask));
-    if (!entry) return { status: 409 };
-
-    if (entry.change) {
-      if (ask.value !== 'ignore' && ask.value !== 'decline') {
-        return { status: 409 };
-      }
-      this.state.localAnsweredCards.add(entry.id);
-      this.state.recordReconcileAction({ kind: 'dismissChange', id: entry.id, value: ask.value });
-      this.onChange();
-      return { status: 200, json: {} };
-    }
-
-    if (ask.value === 'ignore') {
-      this.state.localAnsweredCards.add(entry.id);
-      this.state.recordReconcileAction({ kind: 'ignoreAsk', id: entry.id });
-      this.onChange();
-      return { status: 200, json: {} };
-    }
-
-    if (entry.machine !== 'server') return { status: 409 };
-    if (ask.value !== 'accept' && ask.value !== 'decline') return { status: 409 };
-
-    const note = formatAskAnswerNote(entry.ask, ask.value === 'accept');
-    await this.t3.dispatchFollowUp({
-      threadId: entry.threadID,
-      text: note,
-      followUpBehavior: model.snap.followUpBehavior,
-      createdBy: 'agent',
+    if (!['accept', 'decline', 'ignore'].includes(ask.value)) return { status: 409 };
+    const change = model.reports.find((r) => r.id === ask.id && r.change);
+    if (change) return ask.value === 'ignore' ? this.#settleCard('dismissChange', change, 'ignore') : { status: 409 };
+    return this.#answerCard({
+      ask,
+      kind: 'ignoreAsk',
+      find: (from) => from.reports.find((r) => r.id === ask.id && r.ask),
+      note: (card) => formatAskAnswerNote(card.ask, ask.value === 'accept'),
     });
-    this.state.localAnsweredCards.add(entry.id);
-    this.onChange();
-    return { status: 200, json: {} };
   }
 
-  async #handleChooseCard(ask, model) {
-    const entry = model.reports.find((r) => r.id === ask.id && r.choice);
-    if (!entry) return { status: 409 };
-    if (ask.value === 'ignore') {
-      this.state.localAnsweredCards.add(entry.id);
-      this.state.recordReconcileAction({ kind: 'ignoreChoose', id: entry.id });
-      this.onChange();
-      return { status: 200, json: {} };
-    }
-    if (entry.machine !== 'server') return { status: 409 };
-    const idx = Number.parseInt(String(ask.value), 10);
-    if (!Number.isInteger(idx) || idx < 0 || idx >= entry.choice.options.length) return { status: 409 };
-    const note = formatChoiceAnswerNote(entry.choice, idx);
-    await this.t3.dispatchFollowUp({
-      threadId: entry.threadID,
-      text: note,
-      followUpBehavior: model.snap.followUpBehavior,
-      createdBy: 'agent',
+  async #handleChooseCard(ask) {
+    const index = Number.parseInt(String(ask.value), 10);
+    return this.#answerCard({
+      ask,
+      kind: 'ignoreChoose',
+      find: (from) => from.reports.find((r) => r.id === ask.id && r.choice),
+      note: (card) => card.choice.options[index] && formatChoiceAnswerNote(card.choice, index),
     });
-    this.state.localAnsweredCards.add(entry.id);
-    this.onChange();
-    return { status: 200, json: {} };
   }
 
-  async #handleIdeaCard(ask, model) {
-    const entry = model.ideas.find((i) => i.id === ask.id);
-    if (!entry) return { status: 409 };
+  async #handleIdeaCard(ask) {
     if (!['do', 'later', 'no'].includes(ask.value)) return { status: 409 };
-    if (entry.machine !== 'server') return { status: 409 };
-
-    const note = formatIdeaAnswerNote(entry.idea, ask.value);
-    await this.t3.dispatchFollowUp({
-      threadId: entry.threadID,
-      text: note,
-      followUpBehavior: model.snap.followUpBehavior,
-      createdBy: 'agent',
+    return this.#answerCard({
+      ask,
+      kind: 'ideaAction',
+      find: (from) => from.ideas.find((i) => i.id === ask.id),
+      note: (card) => formatIdeaAnswerNote(card.idea, ask.value),
     });
-    this.state.localDismissedIdeas.add(entry.id);
-    this.state.recordReconcileAction({ kind: 'ideaAction', id: entry.id, value: ask.value, threadId: entry.threadID });
-    this.onChange();
-    return { status: 200, json: {} };
   }
 
   async #handleDone(ask, model) {
     const entry = model.reports.find((r) => r.id === ask.id && r.kind === 'decision' && !r.change && !r.ask && !r.choice);
     if (!entry) return { status: 409 };
-    this.state.localDismissedReports.add(entry.id);
-    this.state.recordReconcileAction({ kind: 'doneReport', id: entry.id });
-    this.onChange();
-    return { status: 200, json: {} };
+    return this.#settle({ kind: 'doneReport', id: entry.id });
   }
 
   async #handleClear(ask) {
     if (!VALID_CLEAR_KINDS.has(ask.kind)) return { status: 409 };
-    this.state.localClearedKinds.add(ask.kind);
-    this.state.recordReconcileAction({ kind: 'clearInbox', inboxKind: ask.kind });
-    this.onChange();
-    return { status: 200, json: {} };
+    return this.#settle({ kind: 'clearInbox', inboxKind: ask.kind });
   }
 
   async #handleSeen(ask) {
@@ -584,12 +609,7 @@ export class StandbyActions {
     const query = String(wordsRaw || '').trim();
     if (query.length < 2) return { found: [], more: false };
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
-    const model = buildMergedModel({
-      state: this.state,
-      t3: this.t3,
-      localKittens: this.localKittens,
-      nowMs: this.now(),
-    });
+    const model = this.#model();
 
     let serverHitIds = [];
     if (this.t3.connected) {
@@ -676,12 +696,7 @@ export class StandbyActions {
     const ref = validateWorkspaceFile(rawPath);
     if (!ref) return { status: 400 };
 
-    const model = buildMergedModel({
-      state: this.state,
-      t3: this.t3,
-      localKittens: this.localKittens,
-      nowMs: this.now(),
-    });
+    const model = this.#model();
     const thread = model.threads.get(threadId);
     if (!thread || !thread.ownerId || !model.kittenById.has(thread.ownerId)) {
       return { status: 403 };

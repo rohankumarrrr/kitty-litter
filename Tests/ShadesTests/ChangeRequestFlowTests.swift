@@ -160,7 +160,7 @@ final class ChangeRequestFlowTests: XCTestCase {
             try Data(original.utf8).write(to: URL(fileURLWithPath: settingsFile))
             let entry = try await finishClawde(reply(asking: commaFix), threadID: isAllowed ? "yes" : "no")
             let heard = { [unowned self] in backend.sent.filter { $0.mode == .forward && $0.threadID == entry.threadID } }
-            let triedBefore = backend.commandIDs.count
+            let triedBefore = backend.answersTried.count
             backend.forwardError = URLError(.cannotConnectToHost)
             controller.inboxAction(isAllowed ? .allow(id: entry.id) : .deny(id: entry.id))
             await settle()
@@ -168,14 +168,14 @@ final class ChangeRequestFlowTests: XCTestCase {
             XCTAssertEqual(stage.bubble, .line(CatWords.willTellItLater, threadID: nil))
             XCTAssertEqual(savedInbox?.unsentAnswers.map(\.threadID), [entry.threadID], "a restart keeps it")
 
-            await until { self.backend.commandIDs.count >= triedBefore + 3 }
+            await until { self.backend.answersTried.count >= triedBefore + 3 }
             XCTAssertEqual(controller.inbox.unsentAnswers.count, 1, "T3 is still away, so it keeps trying with nothing else happening")
             backend.forwardError = nil
             await until { self.controller.unsentTask == nil }
             XCTAssertEqual(heard().count, 1)
             XCTAssertEqual(heard().first?.prompt.text.contains(isAllowed ? "pressed Allow" : "pressed Deny"), true)
             XCTAssertEqual(savedInbox?.unsentAnswers, [])
-            XCTAssertEqual(Set(backend.commandIDs.dropFirst(triedBefore)).count, 1, "each try is the same command, which T3 takes once")
+            XCTAssertEqual(Set(backend.answersTried.dropFirst(triedBefore)).count, 1, "each try is the same answer, which T3 takes once")
         }
     }
 
@@ -196,7 +196,7 @@ final class ChangeRequestFlowTests: XCTestCase {
         let (going, letGo) = AsyncStream<Void>.makeStream()
         backend.heldBeforeStarted = Task { for await _ in going {} }
         controller.inboxAction(.deny(id: entry.id))
-        await until { !self.backend.commandIDs.isEmpty }
+        await until { !self.backend.answersTried.isEmpty }
         XCTAssertEqual(savedInbox?.unsentAnswers.map(\.threadID), ["w"])
         letGo.finish()
         await settle()
@@ -234,8 +234,8 @@ final class ChangeRequestFlowTests: XCTestCase {
         restarted.inboxAction(.deny(id: entry.id))
         await restarted.forwardTask?.value
         XCTAssertEqual(restarted.inbox.unsentAnswers.map(\.isOnServer), [true])
-        XCTAssertEqual(server.commandIDs.count, 1)
-        XCTAssertEqual(mac.commandIDs, [], "this Mac's T3 would only turn it down, and it would be lost")
+        XCTAssertEqual(server.answersTried.count, 1)
+        XCTAssertEqual(mac.answersTried, [], "this Mac's T3 would only turn it down, and it would be lost")
         restarted.unsentTask?.cancel()
     }
 
@@ -246,7 +246,7 @@ final class ChangeRequestFlowTests: XCTestCase {
         controller.inboxAction(.deny(id: entry.id))
         await settle()
         let retries = try XCTUnwrap(controller.unsentTask)
-        await until { self.backend.commandIDs.count >= 3 }
+        await until { self.backend.answersTried.count >= 3 }
         retries.cancel()
         await retries.value
         XCTAssertEqual(controller.inbox.unsentAnswers.count, 1)
@@ -473,7 +473,7 @@ final class ChangeRequestFlowTests: XCTestCase {
     func testYouHearBothThatOneThreadRefusedYourAnswerAndThatTheOtherWillGetItLater() async throws {
         controller.unsentAnswersWait = 3600
         let card = try await sharedCard()
-        backend.sendOnceErrors = ["s": T3Error.rejected("The thread is gone."), "w": T3Error.notRunning]
+        backend.answerErrors = ["s": T3Error.rejected("The thread is gone."), "w": T3Error.notRunning]
         controller.inboxAction(.deny(id: card.id))
         await settle()
         guard case let .line(said, _) = stage.bubble else { return XCTFail("nothing was said") }

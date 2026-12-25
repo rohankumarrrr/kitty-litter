@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { requestsOf, standingCards } from './cards.mjs';
 import { extractRequestsFromReply, extractWorkspaceFiles } from './requests.mjs';
 import { kittenMayReceiveFilesOnServer, lockdownTakesFiles, slugOf, threadMayReceiveFiles } from './router.mjs';
 import { approvalSummary, deriveAgentStatus, firstOfItsLatestRows, lastSaidAt, parseAnswerForm, parseTimestamp, transcriptOf } from './t3.mjs';
@@ -429,8 +430,37 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
 
   const liveServerApprovals = [];
   const liveServerQuestions = [];
-  const liveServerReports = [];
-  const liveServerIdeas = [];
+  const askedIn = new Map();
+  const askingThreads = new Map();
+  const handled = state.handled();
+
+  for (const shell of t3.threads.values()) {
+    const pending = shell?.pendingRuntimeRequest;
+    if (!pending) continue;
+    askedIn.set(pending.id, shell.id);
+    const shown = shownThreadOf(shell, t3);
+    if (!shown || [shell, shown].some((one) => one.archivedAt || one.deletedAt || isRouterThread(one, t3))) continue;
+    if (pending.blocking === false || handled.ids.has(pending.id) || handled.requests.has(pending.id)) continue;
+    const detailItem = t3.pendingRequestDetails.get(pending.id) || null;
+    const request = { id: pending.id, threadID: shown.id, kittenID: ownerOfShell(shown, { t3, kittens })?.id || null, machine: 'server' };
+    if (pending.kind === 'user_input') {
+      const form = parseAnswerForm(detailItem?.questions);
+      liveServerQuestions.push({
+        ...request,
+        threadTitle: shown.title || 'Question',
+        text: detailItem?.prompt || detailItem?.title || (form?.parts?.[0]?.text || 'They asked a question.'),
+        form,
+      });
+    } else if (detailItem && ['command', 'file-read', 'file-change', 'mcp-elicitation', 'permission'].includes(pending.kind)) {
+      liveServerApprovals.push({
+        ...request,
+        threadTitle: shown.title || 'Approval',
+        kind: pending.kind,
+        summary: approvalSummary(pending.kind, detailItem, shell.providerInstanceId || shell.modelSelection?.instanceId || ''),
+        createdAt: parseMs(pending.createdAt) || nowMs,
+      });
+    }
+  }
 
   for (const shell of t3.threads.values()) {
     if (!shell || shell.archivedAt || shell.deletedAt) continue;
@@ -482,35 +512,17 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
     };
     listed.set(shell.id, listedEntry);
 
-    const pending = shell.pendingRuntimeRequest;
-    if (pending && pending.blocking !== false && !state.localIgnoredApprovals.has(pending.id)) {
-      const detailItem = t3.pendingRequestDetails.get(pending.id) || null;
-      if (pending.kind === 'user_input') {
-        const form = parseAnswerForm(detailItem?.questions);
-        liveServerQuestions.push({
-          id: pending.id,
-          threadID: shell.id,
-          threadTitle: shell.title || 'Question',
-          kittenID: owner?.id || null,
-          text: detailItem?.prompt || detailItem?.title || (form?.parts?.[0]?.text || 'They asked a question.'),
-          form,
-          machine: 'server',
-        });
-      } else if (detailItem && ['command', 'file-read', 'file-change', 'mcp-elicitation', 'permission'].includes(pending.kind)) {
-        liveServerApprovals.push({
-          id: pending.id,
-          threadID: shell.id,
-          threadTitle: shell.title || 'Approval',
-          kittenID: owner?.id || null,
-          kind: pending.kind,
-          summary: approvalSummary(pending.kind, detailItem, listedEntry.provider),
-          createdAt: parseMs(pending.createdAt) || nowMs,
-          machine: 'server',
-        });
-      }
-    }
-
     const projection = t3.projections.get(shell.id);
+    askingThreads.set(shell.id, {
+      id: shell.id,
+      title: shell.title,
+      ownerId: owner?.id || null,
+      isWorking,
+      lastRunID: listedEntry.lastRunID,
+      updatedAt,
+      asking: projection ? requestsOf(shell.id, projection) : null,
+      isWhole: Boolean(projection) && t3.startOfRead(projection).isWhole,
+    });
     if (projection) {
       const parsed = transcriptOf(projection);
       const msgs = [];
@@ -552,68 +564,8 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
         }
       }
 
-      const lastReplyMsg = [...msgs].reverse().find((m) => m.kind === 'reply' && m.text);
-      const macs = snap.listed?.[shell.id];
-      const isFiledByTheMac = Boolean(macs) && !macs.isWorking && macs.lastRunID === shell.latestRunId;
-      if (lastReplyMsg && !isWorking && !isFiledByTheMac) {
-        const requests = extractRequestsFromReply(lastReplyMsg.text);
-        let reqIdx = 0;
-        for (const req of requests) {
-          reqIdx += 1;
-          const cardId = `server:${shell.id}:${shell.latestRunId || 'latest'}:${reqIdx}`;
-          if (state.localAnsweredCards.has(cardId) || state.localDismissedReports.has(cardId)) continue;
-          if (req.type === 'ask') {
-            liveServerReports.push({
-              id: cardId,
-              threadID: shell.id,
-              threadTitle: shell.title || 'Request',
-              kittenID: owner?.id || null,
-              kind: 'decision',
-              text: req.ask.ask,
-              ask: req.ask,
-              at: lastReplyMsg.at,
-              machine: 'server',
-            });
-          } else if (req.type === 'choose') {
-            liveServerReports.push({
-              id: cardId,
-              threadID: shell.id,
-              threadTitle: shell.title || 'Choice',
-              kittenID: owner?.id || null,
-              kind: 'decision',
-              text: req.choice.why,
-              choice: req.choice,
-              at: lastReplyMsg.at,
-              machine: 'server',
-            });
-          } else if (req.type === 'change') {
-            liveServerReports.push({
-              id: cardId,
-              threadID: shell.id,
-              threadTitle: shell.title || 'Settings request',
-              kittenID: owner?.id || null,
-              kind: 'decision',
-              text: `Requested change to ${req.change.file}${req.change.why ? `: ${req.change.why}` : ''}`,
-              change: req.change,
-              at: lastReplyMsg.at,
-              machine: 'server',
-            });
-          } else if (req.type === 'idea' && !state.localDismissedIdeas.has(cardId)) {
-            liveServerIdeas.push({
-              id: cardId,
-              threadID: shell.id,
-              threadTitle: shell.title || 'Idea',
-              kittenID: owner?.id || null,
-              idea: req.idea,
-              at: lastReplyMsg.at,
-              machine: 'server',
-            });
-          }
-        }
-      }
-
       const working = isWorking && msgs.length === 0 ? workingLine(shell.id, parsed.runs.find((run) => !run.endedAt), projection, { t3, nowMs }) : null;
-      const macsMessages = { macs: snap.threads?.[shell.id]?.messages, macsLastRunID: macs?.lastRunID };
+      const macsMessages = { macs: snap.threads?.[shell.id]?.messages, macsLastRunID: snap.listed?.[shell.id]?.lastRunID };
       const messages = [...whatTheMacHasFromBefore(projection, { messages: msgs, runs: parsed.runs }, macsMessages, working), ...msgs];
       threads.set(shell.id, {
         id: shell.id,
@@ -675,34 +627,23 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
 
   const schedules = [...serverSchedules, ...macSchedules];
 
+  const stillPending = (request) => (request.machine === 'server' && t3.threads.size > 0
+    ? askedIn.has(request.id)
+    : true) && !handled.ids.has(request.id);
+
   const seenApprovalIds = new Set(liveServerApprovals.map((a) => a.id));
   const approvals = [
     ...liveServerApprovals,
-    ...(snap.waiting?.approvals || []).filter((a) => a && !seenApprovalIds.has(a.id) && !state.localIgnoredApprovals.has(a.id)),
+    ...(snap.waiting?.approvals || []).filter((a) => a && !seenApprovalIds.has(a.id) && stillPending(a)),
   ];
 
   const seenQuestionIds = new Set(liveServerQuestions.map((q) => q.id));
   const questions = [
     ...liveServerQuestions,
-    ...(snap.waiting?.questions || []).filter((q) => q && !seenQuestionIds.has(q.id)),
+    ...(snap.waiting?.questions || []).filter((q) => q && !seenQuestionIds.has(q.id) && stillPending(q)),
   ];
 
-  const seenReportIds = new Set(liveServerReports.map((r) => r.id));
-  const reports = [
-    ...liveServerReports,
-    ...(snap.waiting?.reports || []).filter((r) => {
-      if (!r || seenReportIds.has(r.id)) return false;
-      if (state.localDismissedReports.has(r.id) || state.localAnsweredCards.has(r.id)) return false;
-      if (r.kind !== 'decision' && state.localClearedKinds.has(r.kind)) return false;
-      return true;
-    }),
-  ];
-
-  const seenIdeaIds = new Set(liveServerIdeas.map((i) => i.id));
-  const ideas = [
-    ...liveServerIdeas,
-    ...(snap.waiting?.ideas || []).filter((i) => i && !seenIdeaIds.has(i.id) && !state.localDismissedIdeas.has(i.id)),
-  ];
+  const { reports, ideas } = standingCards({ snapshot: snap, handled, threads: askingThreads });
 
   const mergedRoutes = [...(snap.shadesRoutes || []), ...state.localRoutes];
 
@@ -714,6 +655,7 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
     schedules,
     approvals,
     questions,
+    askedIn,
     reports,
     ideas,
     shadesRoutes: mergedRoutes,
@@ -953,7 +895,26 @@ function buildCardRow(kind, item, model, extra = {}) {
   }
   const link = item.threadID ? t3LinkForThread(item.threadID, model) : null;
   if (link) row.t3 = link;
-  return row;
+  return waitsForMac(item) ? waitingForMac(row) : row;
+}
+
+function waitsForMac(item) {
+  return item.machine !== 'server' || item.canAnswer === false;
+}
+
+function waitingForMac(row) {
+  const footer = "Your Mac's asleep. You can answer this once it's awake.";
+  switch (row.kind) {
+    case 'approval':
+    case 'ask':
+      return { ...row, choices: row.choices.filter((choice) => choice.value === 'ignore'), footer };
+    case 'question':
+      return { ...row, parts: [], footer };
+    case 'choose':
+      return { ...row, kind: 'report', choices: [], open: undefined, footer };
+    default:
+      return row;
+  }
 }
 
 function buildActivityRows(model) {
@@ -1104,7 +1065,8 @@ function buildActivityRows(model) {
     for (const entry of model.ideas) {
       const kitten = entry.kittenID ? model.kittenById.get(entry.kittenID) : null;
       const cleanTitle = stripOwnerPrefix(entry.threadTitle || '', kitten);
-      const detail = [kitten?.name, entry.idea.size, cleanTitle].filter(Boolean).join(' · ');
+      const isOnMac = waitsForMac(entry);
+      const detail = [kitten?.name, entry.idea.size, cleanTitle, isOnMac && 'Paused · Mac asleep'].filter(Boolean).join(' · ');
       const row = {
         kind: 'idea',
         id: entry.id,
@@ -1115,6 +1077,7 @@ function buildActivityRows(model) {
         cat: catKeyFor('sit', kitten?.color),
         at: Math.round(entry.at || model.nowMs),
         group: kitten?.id || 'shades',
+        ...(isOnMac ? { sending: true } : {}),
       };
       if (entry.idea.review) row.answer = entry.idea.review;
       if (entry.threadID && model.threads.has(entry.threadID)) {

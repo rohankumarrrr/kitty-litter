@@ -133,7 +133,6 @@ final class T3Wave4SendTests: XCTestCase {
             private var _subID: String?
             var rejectEffortOnce = false
             var rejectSteer = false
-            var isStopping = false
 
             var items: [CapturedDispatch] { lock.withLock { _items } }
             var subID: String? {
@@ -201,10 +200,6 @@ final class T3Wave4SendTests: XCTestCase {
                         effortOptionID: options?.first?["id"] as? String,
                         createdBy: payload?["createdBy"] as? String
                     )
-                    if dispatches.isStopping {
-                        _ = dispatches.record(item)
-                        return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Failure","cause":[{"_tag":"Interrupt","fiberId":1}]}}"#
-                    }
                     if let rejection = dispatches.record(item) {
                         let escaped = String(decoding: (try? JSONEncoder().encode(rejection)) ?? Data("\"\"".utf8), as: UTF8.self)
                         return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Failure","cause":[{"_tag":"Fail","error":{"message":\#(escaped)}}]}}"#
@@ -260,33 +255,6 @@ final class T3Wave4SendTests: XCTestCase {
             XCTAssertEqual(dispatches.items[0].messageID, dispatches.items[1].messageID)
             XCTAssertNotEqual(dispatches.items[0].commandID, dispatches.items[1].commandID)
         }
-
-        dispatches.reset(rejectSteer: false)
-        for _ in 1...2 { try await backend.sendOnce("answer-1", threadID: "t-1", text: "Yes.", behavior: .steer) }
-        XCTAssertEqual(dispatches.items.map(\.commandID), ["answer-1", "answer-1"], "sent again, it's the same command")
-        XCTAssertEqual(Set(dispatches.items.map(\.messageID)).count, 1)
-        XCTAssertEqual(dispatches.items.map(\.deliveryIntent), ["steer", "steer"])
-        XCTAssertEqual(dispatches.items.map(\.createdBy), ["user", "user"])
-
-        dispatches.reset(rejectSteer: true)
-        for _ in 1...2 { try await backend.sendOnce("answer-2", threadID: "t-1", text: "Yes.", behavior: .steer) }
-        XCTAssertEqual(dispatches.items.map(\.commandID), ["answer-2", "answer-2:queued", "answer-2", "answer-2:queued"], "each has one ID of its own")
-        XCTAssertEqual(dispatches.items.map(\.deliveryIntent), ["steer", nil, "steer", nil])
-
-        dispatches.reset(rejectSteer: false)
-        dispatches.isStopping = true
-        do {
-            try await backend.sendOnce("answer-4", threadID: "t-1", text: "Yes.", behavior: .steer)
-            XCTFail("T3 stopped partway through")
-        } catch {
-            XCTAssertEqual(error as? T3Error, .connectionLost, "stopping partway isn't a no")
-        }
-        XCTAssertEqual(dispatches.items.map(\.commandID), ["answer-4"], "T3 may have it, so it never goes again as another command")
-        dispatches.isStopping = false
-
-        dispatches.reset(rejectSteer: false)
-        try await backend.sendOnce("answer-3", threadID: "t-1", text: "Yes.", behavior: .queue)
-        XCTAssertEqual(dispatches.items.map(\.deliveryIntent), [nil])
 
         dispatches.reset(rejectEffortOnce: true, rejectSteer: true)
         let agPrompt = AgentPrompt(

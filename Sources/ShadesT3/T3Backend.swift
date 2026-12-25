@@ -54,9 +54,10 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
     }
 
     private let auth: T3Auth
-    private let socket: T3Socket
+    let socket: T3Socket
+    let refusedAnswers = RefusedAnswers()
     private let hub: T3ThreadHub
-    private let reader: T3ThreadReader
+    let reader: T3ThreadReader
     private let uploads: URLSession
     private let openLink: @Sendable (URL) async throws -> Void
     private let scratchRoot: String?
@@ -269,27 +270,6 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         } catch T3Error.rejected {
             // Outside the repo: T3 won't steer a run that's still starting or already stopping.
             message.commandId = Self.newID()
-            message.deliveryIntent = nil
-            let _: T3Wire.DispatchResult = try await socket.call(T3Wire.Method.dispatchCommand, message)
-        }
-    }
-
-    // Outside the repo: T3 takes a command ID once, and gives the same answer, yes or no, each time it's sent again.
-    public func sendOnce(_ id: String, threadID: String, text: String, behavior: FollowUpBehavior) async throws {
-        try await connect()
-        var message = T3Wire.DispatchMessage(
-            commandId: id,
-            threadId: threadID,
-            messageId: id,
-            text: text,
-            attachments: [],
-            modelSelection: nil,
-            deliveryIntent: behavior == .steer ? "steer" : nil
-        )
-        do {
-            let _: T3Wire.DispatchResult = try await socket.call(T3Wire.Method.dispatchCommand, message)
-        } catch T3Error.rejected {
-            message.commandId = "\(id):queued"
             message.deliveryIntent = nil
             let _: T3Wire.DispatchResult = try await socket.call(T3Wire.Method.dispatchCommand, message)
         }

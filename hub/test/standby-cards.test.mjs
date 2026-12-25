@@ -1,0 +1,414 @@
+import assert from 'node:assert/strict';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import { answerIdOf, markOf } from '../src/answers.mjs';
+import { startStandby, until } from './standby.mjs';
+
+const block = (request) => `It's ready.\n\n\`\`\`shades-request\n${JSON.stringify(request)}\n\`\`\``;
+const ASK = { ask: 'Merge the tidy-up', why: 'Its tests pass.' };
+const CHOICE = { choose: 'When should it go out?', options: [{ label: 'Tonight', does: 'Ship it tonight.' }, { label: 'Monday', does: 'Wait for Monday.' }], why: 'Both work.' };
+const CHANGE = { file: '~/kittens/alpha/.claude/settings.json', replace: '{"a": 1}', with: '{"a": 2}', why: 'It needs it.' };
+const IDEA = { idea: 'Sort by date', why: 'Faster to find.', size: 'small' };
+const requestOf = (run, kind, ...words) => answerIdOf(run, markOf({ threadId: 'th-1', kind, words }));
+const ASKED = requestOf('run-1', 'ask', ASK.ask);
+
+describe('Cards you answer on your phone while the Mac sleeps', () => {
+  let night;
+  let thread;
+  let phone;
+
+  beforeEach(async () => {
+    night = await startStandby();
+    thread = night.thread('th-1', 'Alpha: Tidy up');
+    night.t3.messageTakers.set('th-1', (message) => {
+      thread.start(`run-${thread.runs.length + 1}`, message.text);
+      thread.runs.at(-1).userMessageId = message.messageId;
+      thread.items.at(-1).messageId = message.messageId;
+      thread.save();
+    });
+  });
+
+  afterEach(async () => { await night.stop(); });
+
+  const asks = (request) => {
+    thread.start(`run-${thread.runs.length + 1}`, 'Go on');
+    thread.say(block(request));
+    thread.end();
+  };
+  const cards = (kinds = ['ask', 'choose', 'change', 'idea']) => phone.rows.filter((row) => kinds.includes(row.kind));
+  const told = () => night.t3.rpcLog.filter((call) => call.payload?.type === 'message.dispatch').map((call) => call.payload);
+  const taken = () => thread.items.filter((item) => item.messageId?.startsWith('shades-answer:')).map((item) => item.text);
+  const readThread = () => night.hub.t3.getThreadProjection('th-1');
+
+  const sleepWith = async (last) => {
+    await night.startHub();
+    await night.sleep(await night.wake(), last);
+    await readThread();
+    phone = night.look('activity');
+    await phone.until('Activity', () => phone.rows.length > 0);
+  };
+
+  const lookAgain = async () => {
+    phone.close();
+    await readThread();
+    phone = night.look('activity');
+    await phone.until('Activity', () => phone.rows.length > 0);
+  };
+
+  it('takes one Allow through a second press, a Deny, a hub restart, a lost ack and the Mac waking twice', async () => {
+    asks(ASK);
+    await sleepWith();
+    const [card] = cards();
+    assert.equal(await night.act({ act: 'ask', id: card.id, value: 'accept' }), 200);
+    assert.equal(await night.act({ act: 'ask', id: card.id, value: 'decline' }), 409, 'a Deny after your Allow was taken');
+    thread.end('interrupted');
+    await lookAgain();
+    assert.deepEqual(cards(), [], 'the card you allowed came back');
+
+    phone.close();
+    await night.hub.stop();
+    await night.startHub();
+    phone = night.look('activity');
+    await phone.until('Activity', () => phone.rows.length > 0);
+    await lookAgain();
+    assert.deepEqual(cards(), [], 'the card you allowed came back when the hub restarted');
+
+    const heard = [];
+    const deaf = await night.wake({ onReconcile: (message) => { heard.push(message.actions); } });
+    await until('the Mac hears it', () => heard.length === 1);
+    deaf.ws.close();
+    await until('the hub sees the Mac go', () => !night.hub.bridge.macAwake);
+    const mac = await night.wake({
+      onReconcile: (message, ws) => {
+        heard.push(message.actions);
+        ws.sendJson({ type: 'reconcile_ack', ids: message.actions.map((action) => action.id) });
+      },
+    });
+    await until('the Mac hears it again', () => heard.length === 2);
+    assert.deepEqual(heard[1], heard[0], 'the same press, so the Mac can tell');
+    assert.deepEqual(heard[0].map(({ kind, request, threadId, value }) => ({ kind, request, threadId, value })), [{ kind: 'ignoreAsk', request: ASKED, threadId: 'th-1', value: 'accept' }]);
+    await until('the hub has its ack', () => night.hub.state.pendingReconcileActions().length === 0);
+    await night.sleep(mac, night.snapshot({ waiting: { reports: [], settled: [ASKED] } }));
+    await lookAgain();
+    assert.deepEqual(cards(), [], 'the card you allowed came back once the Mac slept again');
+    assert.equal(taken().length, 1);
+    assert.match(taken()[0], /pressed Allow/);
+  });
+
+  for (const mishap of ['message lost', 'reply lost', 'reply says it failed', 'stopped partway']) {
+    it(`sends one Allow when you press again after this: ${mishap}`, async () => {
+      asks(ASK);
+      await sleepWith();
+      const [card] = cards();
+      night.t3.mishaps.push(mishap);
+      const first = await night.act({ act: 'ask', id: card.id, value: 'accept' });
+      const isStillConnected = ['reply says it failed', 'stopped partway'].includes(mishap);
+      assert.equal(first, isStillConnected ? 200 : 503);
+      if (mishap === 'stopped partway') assert.equal(told().length, 1, 'T3 may have it, so the thread is read before anything else is sent');
+      await until('the hub is back with T3', () => night.hub.t3.connected);
+      assert.equal(await night.act({ act: 'ask', id: card.id, value: 'accept' }), 200);
+      assert.equal(taken().length, 1);
+      assert.ok(told().every((message) => message.messageId === ASKED), 'every try carries the one ID');
+    });
+  }
+
+  it('takes a card away once the thread shows your answer, though T3 never told the hub it had it', async () => {
+    asks(ASK);
+    await sleepWith();
+    const [card] = cards();
+    night.t3.mishaps.push('reply lost');
+    assert.equal(await night.act({ act: 'ask', id: card.id, value: 'accept' }), 503);
+    await until('the hub is back with T3', () => night.hub.t3.connected);
+    thread.end('interrupted');
+    await lookAgain();
+    assert.deepEqual(cards(), []);
+    assert.deepEqual(night.hub.state.pendingReconcileActions(), []);
+  });
+
+  it('finds an answer from long before in the whole thread, and sends no other', async () => {
+    asks(ASK);
+    thread.start('run-2', 'They pressed Allow.');
+    thread.runs.at(-1).userMessageId = ASKED;
+    thread.items.at(-1).messageId = ASKED;
+    thread.say('Merging.');
+    thread.end();
+    thread.start('run-3', 'And tidy the rest');
+    thread.work(100);
+    thread.say('Merged.');
+    thread.end();
+    await sleepWith(night.snapshot({
+      waiting: { approvals: [], questions: [], ideas: [], reports: [{ id: 'on-the-mac', request: ASKED, threadID: 'th-1', threadTitle: 'Alpha: Tidy up', kind: 'decision', text: ASK.ask, ask: ASK, at: 1, machine: 'server' }] },
+    }));
+    const [card] = cards();
+    assert.equal(await night.act({ act: 'ask', id: card.id, value: 'decline' }), 409);
+    assert.deepEqual(told(), [], 'a second answer went to a request that had one');
+    await phone.until('the card gone', () => cards().length === 0);
+  });
+
+  it('sends nothing for a thread it cannot read whole, and keeps the card', async () => {
+    asks(ASK);
+    await sleepWith();
+    const [card] = cards();
+    night.t3.tooLongToReadWhole.add('th-1');
+    assert.equal(await night.act({ act: 'ask', id: card.id, value: 'accept' }), 503);
+    assert.deepEqual(told(), []);
+    night.t3.tooLongToReadWhole.clear();
+    assert.equal(await night.act({ act: 'ask', id: card.id, value: 'accept' }), 200);
+  });
+
+  it('sends one Allow for a double tap, and lets a Deny pressed with it lose', async () => {
+    asks(ASK);
+    await sleepWith();
+    const [card] = cards();
+    const press = (value) => night.act({ act: 'ask', id: card.id, value });
+    assert.deepEqual(await Promise.all([press('accept'), press('accept'), press('decline')]), [200, 200, 409]);
+    assert.equal(taken().length, 1);
+  });
+
+  it('never applies a press to a card that was asked again, changed or taken back since you saw it', async () => {
+    const choice = (first, second) => ({ choose: 'Which one first?', why: 'I can only do one.', options: [{ label: first, does: `${first} goes first.` }, { label: second, does: `${second} goes first.` }] });
+    asks(choice('Drawers', 'Shelves'));
+    await sleepWith();
+    const [card] = cards();
+    asks(choice('Shelves', 'Drawers'));
+    assert.equal(await night.act({ act: 'choose', id: card.id, value: '0' }), 409);
+    await lookAgain();
+    const [changed] = cards();
+    assert.equal(changed.choices[0].label, 'Shelves');
+    assert.equal(await night.act({ act: 'choose', id: changed.id, value: '0' }), 200);
+    assert.match(taken()[0], /"Shelves"/);
+    thread.end();
+
+    asks(ASK);
+    await lookAgain();
+    const [asked] = cards();
+    asks({ withdraw: ASK.ask });
+    assert.equal(await night.act({ act: 'ask', id: asked.id, value: 'accept' }), 409);
+    assert.equal(taken().length, 1);
+  });
+
+  it('knows a card from the Mac is the one in the thread, and shows it once', async () => {
+    asks(ASK);
+    const report = (changes) => ({ id: 'change-1', threadID: 'th-1', threadTitle: 'Tidy up', kind: 'decision', text: ASK.ask, ask: { ...ASK, readFromWords: false }, at: Date.now(), machine: 'server', ...changes });
+    await sleepWith(night.snapshot({ waiting: { reports: [report({ request: ASKED })] } }));
+    assert.deepEqual(cards().map((card) => card.id), ['change-1']);
+    assert.equal(await night.act({ act: 'ask', id: 'change-1', value: 'accept' }), 200);
+    assert.deepEqual(night.hub.state.pendingReconcileActions().map(({ id, request }) => ({ id, request })), [{ id: 'change-1', request: ASKED }]);
+    await lookAgain();
+    assert.deepEqual(cards(), []);
+  });
+
+  for (const [what, request, words, act, kind] of [
+    ['a request', ASK, ['ask', ASK.ask], { act: 'ask', value: 'ignore' }, 'ignoreAsk'],
+    ['a choice', CHOICE, ['choose', CHOICE.choose], { act: 'choose', value: 'ignore' }, 'ignoreChoose'],
+    ['a settings request', CHANGE, ['change', CHANGE.file, CHANGE.replace, CHANGE.with], { act: 'ask', value: 'ignore' }, 'dismissChange'],
+    ['an idea', IDEA, ['idea', IDEA.idea], { act: 'idea', value: 'no' }, 'ideaAction'],
+  ]) {
+    it(`tells your Mac which one you dismissed, by a name your Mac has for it too: ${what}`, async () => {
+      asks(request);
+      await sleepWith();
+      const [card] = cards();
+      assert.equal(await night.act({ ...act, id: card.id }), 200);
+      const [action] = night.hub.state.pendingReconcileActions();
+      assert.deepEqual([action.kind, action.request, action.threadId, action.value], [kind, requestOf('run-1', ...words), 'th-1', act.value]);
+    });
+
+    it(`never brings back one you dismissed on your Mac, whatever the thread does next: ${what}`, async () => {
+      asks(request);
+      thread.start('run-2', 'Go on');
+      thread.end('interrupted');
+      const listed = { 'th-1': { machine: 'server', title: 'Alpha: Tidy up', isWorking: false, lastRunID: 'run-1' } };
+      await sleepWith(night.snapshot({ listed, waiting: { settled: [requestOf('run-1', ...words)] } }));
+      assert.deepEqual(cards(), []);
+      await lookAgain();
+      assert.deepEqual(cards(), []);
+    });
+  }
+
+  it('shows one card for a request both have, and takes one answer for it', async () => {
+    asks(CHOICE);
+    thread.start('run-2', 'Go on');
+    thread.end('interrupted');
+    const listed = { 'th-1': { machine: 'server', title: 'Alpha: Tidy up', isWorking: false, lastRunID: 'run-1' } };
+    const onMac = { id: 'choice-1', request: requestOf('run-1', 'choose', CHOICE.choose), threadID: 'th-1', threadTitle: 'Tidy up', kind: 'decision', text: CHOICE.why, choice: CHOICE, at: 1, machine: 'server' };
+    await sleepWith(night.snapshot({ listed, waiting: { reports: [onMac], settled: [] } }));
+    assert.deepEqual(cards().map((card) => card.id), ['choice-1']);
+    assert.equal(await night.act({ act: 'choose', id: 'choice-1', value: '1' }), 200);
+    assert.notEqual(await night.act({ act: 'choose', id: 'choice-1', value: '0' }), 200);
+    assert.equal(taken().length, 1);
+  });
+
+  describe('with a Mac too old to say which requests it has dealt with', () => {
+    const fromAnOldMac = (waiting = {}, heard = {}) => night.snapshot({
+      listed: { 'th-1': { machine: 'server', title: 'Alpha: Tidy up', isWorking: false, lastRunID: 'run-1', ...heard } },
+      waiting: { ...waiting, settled: undefined },
+    });
+    const canOnlyBeRead = (card) => {
+      assert.deepEqual((card.choices || []).map((choice) => choice.value).filter((value) => value !== 'ignore'), []);
+      assert.ok(card.kind !== 'idea' || card.sending);
+    };
+
+    for (const [what, request, act, values] of [
+      ['a request', ASK, 'ask', ['accept', 'decline']],
+      ['a choice', CHOICE, 'choose', ['0', '1']],
+      ['an idea', IDEA, 'idea', ['do', 'later', 'no']],
+    ]) {
+      it(`shows what came since and never answers it: ${what}`, async () => {
+        asks({ ask: 'Something else' });
+        asks(request);
+        await sleepWith(fromAnOldMac());
+        const shown = phone.rows.filter((row) => row.id?.startsWith('server:th-1:run-2:'));
+        assert.equal(shown.length, 1);
+        canOnlyBeRead(shown[0]);
+        for (const value of values) assert.equal(await night.act({ act, id: shown[0].id, value }), 409);
+        assert.deepEqual(told(), []);
+      });
+
+      it(`shows its own card and never answers it: ${what}`, async () => {
+        asks(request);
+        const card = { id: 'on-the-mac', threadID: 'th-1', threadTitle: 'Tidy up', kind: 'decision', text: 'row', at: 1, machine: 'server' };
+        await sleepWith(fromAnOldMac(act === 'idea' ? { ideas: [{ ...card, idea: IDEA }] } : { reports: [{ ...card, [act === 'ask' ? 'ask' : 'choice']: request }] }));
+        const shown = phone.rows.filter((row) => row.id === 'on-the-mac');
+        assert.equal(shown.length, 1);
+        canOnlyBeRead(shown[0]);
+        for (const value of values) assert.equal(await night.act({ act, id: 'on-the-mac', value }), 409);
+        assert.deepEqual(told(), []);
+      });
+
+      it(`leaves what it had already heard to it, whatever the thread does next: ${what}`, async () => {
+        asks(request);
+        for (const run of ['run-2', 'run-3']) {
+          thread.start(run, 'Go on');
+          thread.end('interrupted');
+        }
+        await sleepWith(fromAnOldMac());
+        assert.deepEqual(cards(), []);
+        await night.sleep(await night.wake(), fromAnOldMac({}, { isWorking: true, lastRunID: 'run-2' }));
+        await lookAgain();
+        assert.deepEqual(cards(), []);
+      });
+    }
+
+    it('still takes an Ignore', async () => {
+      asks({ ask: 'Something else' });
+      asks(ASK);
+      await sleepWith(fromAnOldMac());
+      const [card] = cards();
+      assert.equal(await night.act({ act: 'ask', id: card.id, value: 'ignore' }), 200);
+      await phone.until('it goes', () => cards().length === 0);
+      assert.deepEqual(told(), []);
+    });
+  });
+
+  it('shows a card from your Mac that it cannot find in the thread, and never answers it', async () => {
+    asks({ ask: 'Something else' });
+    const lost = { id: 'change-9', request: requestOf('run-0', 'ask', ASK.ask), threadID: 'th-1', threadTitle: 'Tidy up', kind: 'decision', text: ASK.ask, ask: { ...ASK, readFromWords: false }, at: 1, machine: 'server' };
+    await sleepWith(night.snapshot({ waiting: { reports: [lost] } }));
+    const shown = () => cards().filter((card) => card.id === 'change-9');
+    assert.equal(shown().length, 1);
+    assert.equal(await night.act({ act: 'ask', id: 'change-9', value: 'accept' }), 409);
+    assert.deepEqual(told(), []);
+    await phone.until('only Ignore', () => shown()[0]?.choices.every((choice) => choice.value === 'ignore'));
+  });
+
+  it('leaves a card you answered on your Mac alone', async () => {
+    asks(ASK);
+    await sleepWith(night.snapshot({ waiting: { settled: [ASKED] } }));
+    assert.deepEqual(cards(), []);
+  });
+
+  it('offers only Ignore on a settings request, sends nothing for it, and keeps it away', async () => {
+    asks({ file: '~/kittens/alpha/.claude/settings.json', replace: '{"a": 1}', with: '{"a": 2}', why: 'It needs it.' });
+    await sleepWith();
+    const [card] = cards();
+    assert.deepEqual(card.choices.map((choice) => choice.value), ['ignore']);
+    assert.equal(await night.act({ act: 'ask', id: card.id, value: 'accept' }), 409);
+    assert.equal(await night.act({ act: 'ask', id: card.id, value: 'decline' }), 409, 'a Deny the thread never heard was taken as said');
+    assert.deepEqual(cards().map((shown) => shown.id), [card.id]);
+    assert.equal(await night.act({ act: 'ask', id: card.id, value: 'ignore' }), 200);
+    thread.start('run-2', 'Go on');
+    thread.end('interrupted');
+    await lookAgain();
+    assert.deepEqual(cards(), []);
+    assert.deepEqual(told(), []);
+  });
+
+  it('tells the thread once what you said to its idea', async () => {
+    asks({ idea: 'Sort by date', why: 'Faster to find.', size: 'small' });
+    await sleepWith();
+    const [card] = cards();
+    assert.equal(await night.act({ act: 'idea', id: card.id, value: 'no' }), 200);
+    thread.end('interrupted');
+    await lookAgain();
+    assert.deepEqual(cards(), []);
+    assert.equal(taken().length, 1);
+    const [action] = night.hub.state.pendingReconcileActions();
+    assert.deepEqual([action.kind, action.request, action.value], ['ideaAction', requestOf('run-1', 'idea', 'Sort by date'), 'no']);
+  });
+
+  it('offers only Ignore on what only your Mac can answer', async () => {
+    asks(ASK);
+    const onMac = { threadID: 'mac-1', threadTitle: 'Tidy the Mac', machine: 'mac' };
+    await sleepWith(night.snapshot({
+      listed: { 'mac-1': { machine: 'mac', title: 'Alpha: Tidy the Mac', ownerId: '/kittens/alpha' } },
+      waiting: {
+        approvals: [{ ...onMac, id: 'ap-1', kind: 'command', summary: 'Run the tests', createdAt: Date.now() }],
+        reports: [{ ...onMac, id: 'change-9', kind: 'decision', text: 'Send it', ask: { ask: 'Send it', readFromWords: false }, at: Date.now() }],
+      },
+    }));
+    const rows = phone.rows.filter((row) => ['ap-1', 'change-9'].includes(row.id));
+    assert.equal(rows.length, 2);
+    for (const row of rows) {
+      assert.deepEqual(row.choices.map((choice) => choice.value), ['ignore'], row.id);
+      assert.match(row.footer, /Your Mac's asleep/);
+    }
+    assert.equal(await night.act({ act: 'ask', id: 'change-9', value: 'accept' }), 409);
+    assert.equal(await night.act({ act: 'ask', id: 'change-9', value: 'ignore' }), 200);
+    await phone.until('it goes', () => !phone.rows.some((row) => row.id === 'change-9'));
+    assert.deepEqual(told(), []);
+  });
+
+  it('answers an approval once, and an old snapshot never brings it back', async () => {
+    thread.start('run-1', 'Go on');
+    thread.needs('ap-1');
+    const approval = { id: 'ap-1', threadID: 'th-1', threadTitle: 'Tidy up', kind: 'command', summary: 'Run the tests', createdAt: Date.now(), machine: 'server' };
+    await sleepWith(night.snapshot({ waiting: { approvals: [approval] } }));
+    const waiting = () => phone.rows.filter((row) => row.kind === 'approval').map((row) => row.id);
+    assert.deepEqual(waiting(), ['ap-1']);
+    const press = (value) => night.act({ act: 'approval', id: 'ap-1', value });
+    assert.deepEqual(await Promise.all([press('accept'), press('decline')]), [200, 409]);
+    await lookAgain();
+    assert.deepEqual(waiting(), [], 'the approval you answered came back');
+    const answers = night.t3.rpcLog.filter((call) => call.payload?.type === 'runtime-request.respond');
+    assert.equal(answers[0].payload.decision, 'accept');
+    assert.deepEqual(night.hub.state.pendingReconcileActions().map((action) => [action.kind, action.id]), [['ignoreApproval', 'ap-1']]);
+  });
+
+  it("shows what a subagent asks for under the thread it's part of, and answers the subagent", async () => {
+    thread.start('run-1', 'Go on');
+    const helpers = [['th-2', 'th-1', 'Check the labels'], ['th-3', 'th-2', 'Check one label'], ['th-4', 'gone', 'Lost']].map(([id, parentThreadId, title]) => {
+      const helper = night.thread(id, title);
+      helper.shell.lineage = { parentThreadId, relationshipToParent: 'subagent' };
+      helper.start(`${id}-run`, 'Go on');
+      return helper;
+    });
+    helpers[0].needs('ap-2');
+    helpers[1].needs('q-3', 'user_input');
+    helpers[2].needs('ap-4');
+    const question = { id: 'question', prompt: 'Which label?', questions: [{ id: 'label', question: 'Which label?', options: [{ label: 'Red', value: 'red' }, { label: 'Blue', value: 'blue' }] }] };
+    night.t3.turnItems.set('th-3:turn-item:runtime-request:q-3', question);
+    const fromTheMac = { id: 'ap-2', threadID: 'th-1', threadTitle: 'Tidy up', kind: 'command', summary: 'Run the tests', createdAt: Date.now(), machine: 'server' };
+    await sleepWith(night.snapshot({ waiting: { approvals: [fromTheMac] } }));
+
+    const waiting = () => phone.rows.filter((row) => ['approval', 'question'].includes(row.kind));
+    await phone.until('both requests', () => waiting().length === 2);
+    for (const row of waiting()) assert.deepEqual([row.title, row.thread], ['Alpha · Tidy up', 't:th-1@activity'], row.id);
+    const open = night.look('t:th-1@threads');
+    await open.until('both in the thread, too', () => ['ap-2', 'q-3'].every((id) => open.rows.some((row) => row.id === id)));
+
+    assert.equal(await night.act({ act: 'approval', id: 'ap-2', value: 'accept' }), 200);
+    assert.equal(await night.act({ act: 'answer', id: 'q-3', answers: [['blue']] }), 200);
+    const answers = night.t3.rpcLog.filter((call) => call.payload?.type === 'runtime-request.respond').map((call) => call.payload);
+    assert.deepEqual(answers.map((answer) => [answer.requestId, answer.threadId]), [['ap-2', 'th-2'], ['q-3', 'th-3']]);
+    await phone.until('they go', () => waiting().length === 0);
+  });
+});

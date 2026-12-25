@@ -62,6 +62,9 @@ export function createFakeT3Server({ environmentId = 'env-server-1', serverVersi
   let nextRouterReply = 'Here is a quick answer.';
   let rejectSteerReason = null;
   let troubleWith = () => null;
+  const receipts = new Map();
+  const messageTakers = new Map();
+  const mishaps = [];
   const held = new Map();
   const tooLongToReadWhole = new Set();
   let rowsInARead = ROWS_IN_A_READ;
@@ -380,30 +383,43 @@ export function createFakeT3Server({ environmentId = 'env-server-1', serverVersi
       }
 
       if (tag === 'orchestration.dispatchCommand') {
+        const receipt = receipts.get(payload.commandId);
+        if (receipt?.refused) return replyFailure(receipt.refused);
+        if (receipt) return replySuccess({ sequence: receipt.sequence, replayed: true });
+        const refuse = (reason) => {
+          receipts.set(payload.commandId, { refused: reason });
+          replyFailure(reason);
+        };
+        const t = threads.get(payload.threadId);
+        const mishap = payload.type === 'message.dispatch' ? mishaps.shift() : null;
+        if (mishap === 'message lost') return ws.terminate();
         if (payload.type === 'message.dispatch' && rejectSteerReason && payload.deliveryIntent === 'steer') {
-          replyFailure(rejectSteerReason);
-          return;
+          return refuse(rejectSteerReason);
         }
-        if (payload.type === 'run.interrupt') {
-          const t = threads.get(payload.threadId);
+        if (payload.type === 'runtime-request.respond' && t?.pendingRuntimeRequest?.id !== payload.requestId) {
+          return refuse('That request is no longer waiting.');
+        }
+        receipts.set(payload.commandId, { sequence: receipts.size + 2 });
+        if (payload.type === 'message.dispatch') {
+          messageTakers.get(payload.threadId)?.(payload);
+        } else if (payload.type === 'run.interrupt') {
           if (t) {
             t.status = 'interrupted';
             t.activeRunId = null;
             broadcastShell({ kind: 'thread.updated', location: 'active', thread: t });
           }
         } else if (payload.type === 'runtime-request.respond') {
-          const t = threads.get(payload.threadId);
-          if (t) {
-            t.pendingRuntimeRequest = null;
-            t.status = 'running';
-            broadcastShell({ kind: 'thread.updated', location: 'active', thread: t });
-          }
+          t.pendingRuntimeRequest = null;
+          t.status = 'running';
+          broadcastShell({ kind: 'thread.updated', location: 'active', thread: t });
         } else if (payload.type === 'thread.archive') {
           threads.delete(payload.threadId);
           broadcastShell({ kind: 'thread.removed', threadId: payload.threadId });
         }
-        replySuccess({ sequence: 2 });
-        return;
+        if (mishap === 'reply lost') return ws.terminate();
+        if (mishap === 'reply says it failed') return replyFailure('Something went wrong.');
+        if (mishap === 'stopped partway') return ws.sendJson({ _tag: 'Exit', requestId: id, exit: { _tag: 'Failure', cause: [{ _tag: 'Interrupt', fiberId: 1 }] } });
+        return replySuccess({ sequence: receipts.get(payload.commandId).sequence });
       }
 
       if (tag === 'scheduledTasks.setEnabled') {
@@ -467,6 +483,9 @@ export function createFakeT3Server({ environmentId = 'env-server-1', serverVersi
       rowsInARead = count;
     },
     revokedSessions,
+    receipts,
+    messageTakers,
+    mishaps,
     registerToken,
     broadcastShell,
     broadcastSchedules,

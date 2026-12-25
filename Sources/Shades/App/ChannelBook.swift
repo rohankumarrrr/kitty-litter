@@ -116,6 +116,7 @@ struct Waiting: Equatable {
     var ideas: [IdeaEntry] = []
     var sendingIdeas: Set<String> = []
     var sendingAnswers: Set<String> = []
+    var settled: [String: String] = [:]
     var shadesWork: [AgentThread] = []
     var away: [Missed] = []
     var doNotDisturb = false
