@@ -197,6 +197,16 @@ enum PageFilePreview {
           $('filebody').replaceChildren(state);
         }
 
+        function previewFailed(appendPages, silent) {
+          const more = appendPages ? $('filebody').querySelector('.file-more-pages') : null;
+          if (more) {
+            more.disabled = false;
+            setPreviewNotice(words.couldntLoadPages);
+          } else if (!silent) {
+            showPreviewError();
+          }
+        }
+
         async function loadFilePreview(page, appendPages, silent) {
           if (!activeFilePreview || activeFilePreview.source === 'inline') return;
           const seq = ++previewSeq;
@@ -209,20 +219,16 @@ enum PageFilePreview {
           const response = await request('/file-preview', payload);
           if (seq !== previewSeq || !pass || pass !== holding) return;
           if (response && response.status === 401) { refused(holding); return; }
-          if (!response || !response.ok) {
-            if (!silent) showPreviewError();
-            return;
-          }
+          if (!response || !response.ok) return previewFailed(appendPages, silent);
           let data;
-          try { data = await response.json(); } catch (error) {
-            if (!silent) showPreviewError();
-            return;
-          }
+          try { data = await response.json(); } catch (error) { return previewFailed(appendPages, silent); }
           if (seq !== previewSeq || !pass || pass !== holding) return;
           if (appendPages && activePreviewData && activePreviewData.pages && data.pages) {
+            const shown = activePreviewData.pages.length;
             activePreviewData.pages = activePreviewData.pages.concat(data.pages);
             activePreviewData.pageCount = data.pageCount;
-            renderFilePreview(activePreviewData);
+            setPreviewNotice('');
+            addPDFPages($('filebody').querySelector('.file-pdf-list'), activePreviewData, shown);
             return;
           }
           activePreviewData = data;
@@ -341,6 +347,30 @@ enum PageFilePreview {
           }));
         }
 
+        function addPDFPages(list, data, shown) {
+          const total = data.pageCount || data.pages.length;
+          const more = list.querySelector('.file-more-pages');
+          data.pages.slice(shown).forEach((src, index) => {
+            const label = words.pageOf(shown + index + 1, total);
+            const item = el('div', 'file-pdf-item');
+            const img = el('img', 'file-pdf-page');
+            img.src = src;
+            img.alt = label;
+            item.append(img, el('div', 'file-pdf-label', label));
+            list.insertBefore(item, more);
+          });
+          if (data.pages.length >= total) {
+            if (more) more.remove();
+          } else if (more) {
+            more.disabled = false;
+          } else {
+            list.append(button(words.loadMorePages, (event) => {
+              event.currentTarget.disabled = true;
+              loadFilePreview(data.pages.length, true);
+            }, 'file-act file-more-pages'));
+          }
+        }
+
         function renderFilePreview(data) {
           const body = $('filebody');
           body.scrollTop = 0;
@@ -431,22 +461,7 @@ enum PageFilePreview {
           if (data.kind === 'pdf' && data.pages && data.pages.length) {
             setModePills([]);
             const list = el('div', 'file-pdf-list');
-            const total = data.pageCount || data.pages.length;
-            data.pages.forEach((src, index) => {
-              const item = el('div', 'file-pdf-item');
-              const img = el('img', 'file-pdf-page');
-              img.src = src;
-              img.alt = words.pageOf(index + 1, total);
-              item.append(img, el('div', 'file-pdf-label', words.pageOf(index + 1, total)));
-              list.append(item);
-            });
-            if (data.pages.length < total) {
-              const moreBtn = button(words.loadMorePages, (event) => {
-                event.currentTarget.disabled = true;
-                loadFilePreview(data.pages.length, true);
-              }, 'file-act file-more-pages');
-              list.append(moreBtn);
-            }
+            addPDFPages(list, data, 0);
             body.replaceChildren(list);
             return;
           }

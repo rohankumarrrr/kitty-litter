@@ -1579,4 +1579,40 @@ final class PhonePageTests: XCTestCase {
         XCTAssertEqual(phone.errors, [])
     }
 
+    private func openPDF(_ phone: PhoneScript) {
+        phone.run("previewWorkspaceFile({ thread: 'a', path: 'plan.pdf', name: 'plan.pdf', kind: 'PDF' })")
+        phone.settle()
+    }
+
+    private func pages(_ request: PhoneScript.Request) -> PhoneScript.Reply {
+        let from = request.json["page"] as? Int ?? 0
+        return .json(["kind": "pdf", "name": "plan.pdf", "pages": (from..<min(from + 2, 5)).map { "data:\($0)" }, "pageCount": 5])
+    }
+
+    func testMorePagesOfAPDFComeUnderTheOnesYoureReading() {
+        let phone = open(steveKey, Mac(book()))
+        let served = phone.mac
+        var isReadable = true
+        phone.mac = { [unowned self] in $0.path == "/file-preview" ? (isReadable ? pages($0) : .status(500)) : served($0) }
+        openPDF(phone)
+        let shown = { phone.read("[...document.querySelectorAll('.file-pdf-label')].map((label) => label.textContent)") as? [String] ?? [] }
+        let isWhereYouWere = { phone.read("document.querySelector('.file-pdf-page') === firstPage && $('filebody').scrollTop === 900") as? Bool }
+        XCTAssertEqual(shown(), ["Page 1 of 5", "Page 2 of 5"])
+        phone.run("window.firstPage = document.querySelector('.file-pdf-page'); $('filebody').scrollTop = 900")
+        phone.tap(".file-more-pages")
+        XCTAssertEqual(shown(), (1...4).map { "Page \($0) of 5" })
+        XCTAssertEqual(isWhereYouWere(), true, "the pages you were reading stay as they were")
+        isReadable = false
+        phone.tap(".file-more-pages")
+        XCTAssertEqual(shown().count, 4, "and stay when the next ones can't be read")
+        XCTAssertEqual(isWhereYouWere(), true)
+        XCTAssertEqual(phone.text("filenotice"), "Couldn't load more pages.")
+        isReadable = true
+        phone.tap(".file-more-pages")
+        XCTAssertEqual(shown(), (1...5).map { "Page \($0) of 5" }, "so you can try again")
+        XCTAssertTrue(phone.isHidden("filenotice"))
+        XCTAssertEqual(phone.read("document.querySelectorAll('.file-more-pages').length") as? Int, 0)
+        XCTAssertEqual(phone.errors, [])
+    }
+
 }
