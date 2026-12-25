@@ -186,7 +186,7 @@ function stepKindForItem(item) {
   }
 }
 
-function parseTimestamp(value) {
+export function parseTimestamp(value) {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   if (typeof value === 'string') {
     const parsed = Date.parse(value);
@@ -734,6 +734,9 @@ export class T3Client extends EventEmitter {
     this.notListedYet = new Set();
     this.scheduledTasks = new Map();
     this.projections = new Map();
+    this.readsStarted = 0;
+    this.startsOfReads = new WeakMap();
+    this.readsUnderWay = new Map();
     this.pendingRequestDetails = new Map();
     this.scratchProjectId = null;
     this.usageLimits = null;
@@ -1137,6 +1140,7 @@ export class T3Client extends EventEmitter {
   async launchThread({ projectId, title = '', generateTitle = true, modelChoice, runtimeMode = 'full-access', text, attachments = [] }) {
     const threadId = crypto.randomUUID();
     const messageId = crypto.randomUUID();
+    const start = this.#startRead(threadId);
     const result = await this.call('orchestration.launchThread', {
       commandId: crypto.randomUUID(),
       threadId,
@@ -1150,6 +1154,7 @@ export class T3Client extends EventEmitter {
       initialMessage: { messageId, text, attachments },
     });
     if (result?.projection) {
+      this.startsOfReads.set(result.projection, start);
       this.projections.set(result.threadId || threadId, result.projection);
     }
     if (result?.threadId && !this.threads.has(result.threadId)) this.notListedYet.add(result.threadId);
@@ -1242,11 +1247,32 @@ export class T3Client extends EventEmitter {
     });
   }
 
+  #startRead(threadId) {
+    this.readsStarted += 1;
+    return { order: this.readsStarted, shell: this.threads.get(threadId) || null };
+  }
+
+  startOfRead(projection) {
+    return this.startsOfReads.get(projection) || { order: 0, shell: null };
+  }
+
   readThreadProjection(threadId) {
-    return this.call('orchestration.getThreadProjection', { threadId });
+    const underWay = this.readsUnderWay.get(threadId);
+    if (underWay && underWay.shell === (this.threads.get(threadId) || null)) return underWay.projection;
+    const start = this.#startRead(threadId);
+    const projection = this.call('orchestration.getThreadProjection', { threadId }).then((read) => {
+      if (read) this.startsOfReads.set(read, start);
+      return read;
+    }).finally(() => {
+      if (this.readsUnderWay.get(threadId)?.projection === projection) this.readsUnderWay.delete(threadId);
+    });
+    this.readsUnderWay.set(threadId, { shell: start.shell, projection });
+    return projection;
   }
 
   keepThreadProjection(threadId, projection) {
+    const kept = this.projections.get(threadId);
+    if (kept && this.startOfRead(kept).order > this.startOfRead(projection).order) return;
     this.projections.set(threadId, projection);
     this.emit('projection', { threadId, projection });
   }
