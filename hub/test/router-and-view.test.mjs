@@ -139,6 +139,11 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
       ],
       plans: [],
     }));
+    fakeT3.messageTakers.set('th-card', (message) => {
+      const projection = fakeT3.projections.get('th-card');
+      projection.messages.push({ id: message.messageId, runId: 'run-card-1', role: 'user', text: message.text });
+      projection.turnItems.push({ id: `u-${projection.turnItems.length}`, type: 'user_message', runId: 'run-card-1', messageId: message.messageId, parentItemId: null, createdBy: 'user', text: message.text, startedAt: new Date().toISOString() });
+    });
 
     const phoneToken = 'phone-tok-2';
     const bridgeToken = 'bridge-tok-2';
@@ -327,6 +332,11 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
       ],
       plans: [],
     }));
+    fakeT3.messageTakers.set('th-ask', (message) => {
+      const projection = fakeT3.projections.get('th-ask');
+      projection.messages.push({ id: message.messageId, runId: 'run-ask-1', role: 'user', text: message.text });
+      projection.turnItems.push({ id: `u-${projection.turnItems.length}`, type: 'user_message', runId: 'run-ask-1', messageId: message.messageId, parentItemId: null, createdBy: 'user', text: message.text, startedAt: new Date().toISOString() });
+    });
 
     const phoneToken = 'phone-tok-steer';
     const hub = createHubServer({

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { describe, it } from 'node:test';
 import { hides, showingWhatHides } from '../src/hidden.mjs';
-import { extractRequestsFromReply, fingerprintOf } from '../src/requests.mjs';
+import { extractRequestsFromReply, fingerprintOf, isTheSameIdea } from '../src/requests.mjs';
 
 const read = (name) => JSON.parse(fs.readFileSync(new URL(name, import.meta.url), 'utf8'));
 
@@ -23,7 +23,15 @@ describe('A request as the phone hub reads it', () => {
   });
 
   it('takes two ideas for one when your Mac does', () => {
-    for (const { idea, fingerprint } of read('idea-fingerprints.json')) assert.equal(fingerprintOf(idea), fingerprint, `hub/src/requests.mjs and IdeaRequest.swift must tell ideas apart the same way, or one taken back on your Mac could still be answered here: ${idea}`);
+    for (const { idea, fingerprint, sameAs } of read('idea-fingerprints.json')) {
+      assert.equal(fingerprintOf(idea), fingerprint, `hub/src/requests.mjs and IdeaRequest.swift must tell ideas apart the same way, or one taken back on your Mac could still be answered here: ${idea}`);
+      if (sameAs) {
+        assert.equal(isTheSameIdea(idea, sameAs), true, `clipped boundary should match: ${idea}`);
+        assert.equal(isTheSameIdea(sameAs, idea), true, `clipped boundary should match in reverse: ${sameAs}`);
+      }
+    }
+    assert.equal(isTheSameIdea('Sort by date', 'Sort by size'), false);
+    assert.equal(isTheSameIdea('w'.repeat(199), 'w'.repeat(301)), false);
   });
 
   it('knows the same hidden letters as your Mac, over all of Unicode', () => {

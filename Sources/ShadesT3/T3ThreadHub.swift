@@ -80,6 +80,10 @@ actor T3ThreadHub {
         list.workspaceRoot(of: threadID)
     }
 
+    func namesARun(missingFrom read: T3Wire.Projection, of threadID: String) -> Bool {
+        list.namesARun(missingFrom: read, of: threadID)
+    }
+
     func effortOptionID(for provider: String) -> String? {
         list.effortOptionID(for: provider)
     }
@@ -208,7 +212,8 @@ actor T3ThreadHub {
         if let ref = item?.nativeItemRef {
             related = try await turnItem(id: T3Wire.providerItemID(ref), threadID: pending.threadID)
         }
-        return (T3Wire.approvalSummary(kind: pending.kind, item: item, related: related, provider: pending.provider), item != nil)
+        let isFound = item != nil && (item?.nativeItemRef == nil || related != nil)
+        return (T3Wire.approvalSummary(kind: pending.kind, item: item, related: related, provider: pending.provider), isFound)
     }
 
     func readAgain(_ request: ApprovalRequest) async throws -> ApprovalRequest {
@@ -216,9 +221,9 @@ actor T3ThreadHub {
         let pending = listed ?? T3ThreadList.PendingApproval(requestID: request.id, threadID: request.threadID, kind: request.kind, provider: "")
         var now = request
         let read = try await readApproval(pending)
+        guard read.isFound else { throw T3Error.connectionLost }
         now.summary = read.summary
         guard now != request else { return request }
-        guard read.isFound else { throw T3Error.connectionLost }
         if listed != nil { didLoad(read.summary, for: request.id) }
         return now
     }
@@ -226,9 +231,9 @@ actor T3ThreadHub {
     func readAgain(_ question: AgentQuestion) async throws -> AgentQuestion {
         var now = question
         let read = try await readQuestion(requestID: question.id, threadID: question.threadID)
+        guard read.isFound else { throw T3Error.connectionLost }
         (now.text, now.options, now.moreCount, now.form) = (read.words.text, read.words.options, read.words.moreCount, read.words.form)
         guard now != question else { return question }
-        guard read.isFound else { throw T3Error.connectionLost }
         if list.pendingQuestions.contains(where: { $0.requestID == question.id }) { didLoad(read.words, for: question.id) }
         return now
     }

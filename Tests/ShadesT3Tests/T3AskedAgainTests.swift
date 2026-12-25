@@ -87,15 +87,26 @@ final class T3AskedAgainTests: XCTestCase {
 
     func testAnApprovalWhoseWordsCantBeReadAgainIsntAnswered() async throws {
         let (backend, script) = try await standIn([:])
-        do {
-            try await backend.respond(to: approval("Run: npm test"), with: .accept)
-            XCTFail("nothing says what it asks for")
-        } catch {
-            XCTAssertEqual(error as? T3Error, .connectionLost)
+        for summary in ["Run: npm test", "Run a command"] {
+            do {
+                try await backend.respond(to: approval(summary), with: .accept)
+                XCTFail("nothing says what it asks for: \(summary)")
+            } catch {
+                XCTAssertEqual(error as? T3Error, .connectionLost)
+            }
         }
         XCTAssertEqual(script.taken, [])
         try await backend.turnDown(approval("Run: npm test"))
         XCTAssertEqual(script.taken, ["decline"], "one the app turns down by itself needs no words")
+
+        let (missingRelated, missingScript) = try await standIn([asked: request])
+        do {
+            try await missingRelated.respond(to: approval("Run: Run it"), with: .accept)
+            XCTFail("the related command item could not be read")
+        } catch {
+            XCTAssertEqual(error as? T3Error, .connectionLost)
+        }
+        XCTAssertEqual(missingScript.taken, [])
     }
 
     func testAQuestionIsAnsweredOnlyWhileItAsksWhatItsCardShowed() async throws {
@@ -116,5 +127,14 @@ final class T3AskedAgainTests: XCTestCase {
             XCTAssertTrue(error is QuestionChanged)
         }
         XCTAssertEqual(script.taken, ["answers"])
+
+        let (missingQuestion, missingScript) = try await standIn([:])
+        do {
+            try await missingQuestion.answer(question, with: [["Blue"]])
+            XCTFail("the question item could not be read")
+        } catch {
+            XCTAssertEqual(error as? T3Error, .connectionLost)
+        }
+        XCTAssertEqual(missingScript.taken, [])
     }
 }

@@ -565,7 +565,7 @@ public struct Inbox: Codable, Equatable, Sendable {
         for index in entries.indices.reversed() where entries[index].isAsked(by: thread) {
             let entry = entries[index]
             let named = entry.change.map { !$0.file.isEmpty && ($0.file == asked || $0.file == file) }
-                ?? (entry.isStanding && (entry.ask?.ask == asked || entry.choice?.choose == asked))
+                ?? (entry.isStanding && (entry.ask.map { AnswerID.sameText($0.ask, asked) } == true || entry.choice.map { AnswerID.sameText($0.choose, asked) } == true))
             if named { leave(index, by: thread, title: title) }
         }
         log(since: before, at: date, leaving: .withdrawn)
@@ -587,7 +587,7 @@ public struct Inbox: Codable, Equatable, Sendable {
         if settledRequests[entry.request]?.saidNo == true { suppress(.init(entry), at: date) }
         guard !isSettled(entry.request), !isIdeaSuppressed(entry.idea.idea, by: owner, at: date) else { return false }
         var list = ideas
-        if let same = list.firstIndex(where: { $0.ownerKey == owner && IdeaRequest.fingerprint(of: $0.idea.idea) == fp }) {
+        if let same = list.firstIndex(where: { $0.ownerKey == owner && IdeaRequest.isSame($0.idea.idea, entry.idea.idea) }) {
             guard entry.asksAgain(for: list[same]) else { return false }
             list.remove(at: same)
         }
@@ -631,9 +631,8 @@ public struct Inbox: Codable, Equatable, Sendable {
         var list = ideas
         guard !list.isEmpty else { return }
         let asked = ChangeRequests.clipped(written, to: ChangeRequests.ideaLimit)
-        let fp = IdeaRequest.fingerprint(of: asked)
         list.removeAll { entry in
-            entry.threadID == thread && (entry.idea.idea == asked || (!fp.isEmpty && IdeaRequest.fingerprint(of: entry.idea.idea) == fp))
+            entry.threadID == thread && (entry.idea.idea == asked || IdeaRequest.isSame(entry.idea.idea, written))
         }
         storedIdeas = list.isEmpty ? nil : list
     }

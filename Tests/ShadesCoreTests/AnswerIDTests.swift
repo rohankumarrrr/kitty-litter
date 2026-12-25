@@ -71,6 +71,7 @@ final class AnswerIDTests: XCTestCase {
     private struct Fingerprinted: Decodable {
         var idea: String
         var fingerprint: String
+        var sameAs: String?
     }
 
     func testYourMacAndThePhoneHubTellIdeasApartTheSameWay() throws {
@@ -79,17 +80,35 @@ final class AnswerIDTests: XCTestCase {
         for one in ideas {
             let filed = ChangeRequests.clipped(one.idea, to: ChangeRequests.ideaLimit)
             XCTAssertEqual(IdeaRequest.fingerprint(of: filed), one.fingerprint, "IdeaRequest.swift and hub/src/requests.mjs must tell ideas apart the same way, or one taken back could still be answered: \(one.idea)")
+            if let sameAs = one.sameAs {
+                XCTAssertTrue(IdeaRequest.isSame(one.idea, sameAs), "clipped boundary should match: \(one.idea)")
+                XCTAssertTrue(IdeaRequest.isSame(sameAs, one.idea), "clipped boundary should match in reverse: \(sameAs)")
+            }
         }
+        XCTAssertFalse(IdeaRequest.isSame("Sort by date", "Sort by size"))
+        XCTAssertFalse(IdeaRequest.isSame(String(repeating: "w", count: 199), String(repeating: "w", count: 301)))
     }
 
     func testAnIdeaTakenBackOrRaisedAgainLaterIsNoLongerTheOneOnItsCard() throws {
         let long = String(repeating: "Sort the list by date and then by name. ", count: 9)
         let filed = ChangeRequests.clipped(long, to: ChangeRequests.ideaLimit)
         XCTAssertNotEqual(filed, long)
+        let phrase = "Sort the letters by date then group them by sender and mark unread items first for quick review every morning".split(separator: " ").map(String.init)
+        let repeated = phrase + phrase + Array(phrase.prefix(12))
+        let dashed = repeated.joined(separator: " \u{2014} ")
+        let undashed = repeated.joined(separator: " ")
+        let dashedFiled = ChangeRequests.clipped(dashed, to: ChangeRequests.ideaLimit)
+        let singleWord = String(repeating: "w", count: 305)
+        let singleWordFiled = ChangeRequests.clipped(singleWord, to: ChangeRequests.ideaLimit)
         func block(_ fields: [String: String]) throws -> String {
             "```shades-request\n\(String(decoding: try JSONEncoder().encode(fields), as: UTF8.self))\n```"
         }
-        for (written, shown) in [("Sort by date", "Sort by date"), (long, filed)] {
+        for (written, shown, extras) in [
+            ("Sort by date", "Sort by date", [String]()),
+            (long, filed, [String]()),
+            (dashed, dashedFiled, [undashed]),
+            (singleWord, singleWordFiled, ["\"\(singleWord)\""]),
+        ] {
             let entry = IdeaEntry(id: "idea-1", idea: IdeaRequest(idea: shown, why: "Faster", size: "small"), threadID: "th-1", threadTitle: "Tidy", at: noon, askedIn: "run-1")
             let answer = try XCTUnwrap(CardAnswer("Do it", pressed: entry.shown, on: entry))
             let asked = try block(["idea": written, "why": "Faster", "size": "small"])
@@ -98,12 +117,78 @@ final class AnswerIDTests: XCTestCase {
             }
             XCTAssertEqual(standing(nil), .asks)
             XCTAssertEqual(standing(try block(["withdraw": "Sort by size"])), .asks, "that's another idea")
-            for later in [written, shown, written.uppercased() + "!"] {
+            for later in [written, shown, written.uppercased() + "!"] + extras {
                 XCTAssertEqual(standing(try block(["withdraw": later])), .changed, later)
             }
             XCTAssertEqual(standing(asked), .changed)
             XCTAssertEqual(standing(try block(["idea": written.uppercased(), "why": "Tidier", "size": "large"])), .changed)
         }
+    }
+
+    func testWithdrawingMatchesAcrossCanonicallyEquivalentFormsAndSpaces() throws {
+        let nfc = "Caf\u{00e9} menu"
+        let nfd = "Cafe\u{0301}  menu"
+        let askEntry = ask("a-1", nfc, in: "run-1")
+        let askAnswer = try XCTUnwrap(CardAnswer("Allow", pressed: askEntry.shown, on: askEntry))
+        let asked = "```shades-request\n{\"ask\":\"\(nfc)\"}\n```"
+        let withdrawn = "```shades-request\n{\"withdraw\":\"\(nfd)\"}\n```"
+        XCTAssertEqual(
+            ThreadRequests([ThreadTurn(run: "run-1", report: asked, answers: []), ThreadTurn(run: "run-2", report: withdrawn, answers: [])]).standing(of: askAnswer),
+            .changed
+        )
+
+        let options = [ChoiceRequest.Option(label: "A", does: "First"), ChoiceRequest.Option(label: "B", does: "Second")]
+        let chooseEntry = InboxEntry(id: "c-1", kind: .decision, text: "Choose", threadID: "th-1", threadTitle: "Tidy", at: noon, choice: ChoiceRequest(choose: nfc, options: options, why: "Both work."), askedIn: "run-1")
+        var inbox = Inbox(since: .distantPast)
+        inbox.ask(askEntry, startedBy: .you, held: false)
+        inbox.ask(chooseEntry, startedBy: .you, held: false)
+        inbox.withdraw(nfd, file: nil, by: "th-1", at: noon)
+        XCTAssertEqual(inbox.entries, [])
+    }
+
+    func testALaterActiveRunOrStoppedRunThatSpokeOfTheCardStopsAnswering() throws {
+        let entry = ask("a-1", "Merge the tidy-up", in: "run-1")
+        let answer = try XCTUnwrap(CardAnswer("Allow", pressed: entry.shown, on: entry))
+        let asked = "```shades-request\n{\"ask\":\"Merge the tidy-up\"}\n```"
+        let withdrawn = "```shades-request\n{\"withdraw\":\"Merge the tidy-up\"}\n```"
+        XCTAssertEqual(
+            ThreadRequests([
+                ThreadTurn(run: "run-1", report: asked, answers: []),
+                ThreadTurn(run: "run-2", report: nil, answers: [], spoken: [], isActive: true, isCompleted: false),
+            ]).standing(of: answer),
+            .changed
+        )
+        XCTAssertEqual(
+            ThreadRequests([
+                ThreadTurn(run: "run-1", report: asked, answers: []),
+                ThreadTurn(run: "run-2", report: nil, answers: [], spoken: [withdrawn, "All done."], isActive: false, isCompleted: false),
+            ]).standing(of: answer),
+            .changed
+        )
+        XCTAssertEqual(
+            ThreadRequests([
+                ThreadTurn(run: "run-1", report: asked, answers: []),
+                ThreadTurn(run: "run-2", report: "All done.", answers: [], spoken: [withdrawn, "All done."], isActive: false, isCompleted: true),
+            ]).standing(of: answer),
+            .changed
+        )
+        XCTAssertEqual(
+            ThreadRequests([
+                ThreadTurn(run: "run-1", report: asked, answers: []),
+                ThreadTurn(run: "run-2", report: nil, answers: [], spoken: ["Looking."], isActive: false, isCompleted: false),
+            ]).standing(of: answer),
+            .asks
+        )
+
+        let plain = ask("a-2", "Merge the tidy-up", in: "run-1", readFromWords: true)
+        let plainAnswer = try XCTUnwrap(CardAnswer("Allow", pressed: plain.shown, on: plain))
+        XCTAssertEqual(
+            ThreadRequests([
+                ThreadTurn(run: "run-1", report: "Can I merge?", answers: []),
+                ThreadTurn(run: "run-2", report: nil, answers: [], spoken: ["Stopped partway."], isActive: false, isCompleted: false),
+            ]).standing(of: plainAnswer),
+            .changed
+        )
     }
 
     private struct Written: Decodable {

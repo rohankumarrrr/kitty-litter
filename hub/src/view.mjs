@@ -540,9 +540,11 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
     const isWhole = Boolean(wholeRead) || Boolean(start?.isWhole);
     const lacks = (run) => Boolean(run) && !asking.knows(run);
     const isAtWork = Boolean(shell.activeRunId);
-    const macsLastRun = snap.listed?.[shell.id]?.lastRunID;
+    const macsListed = snap.listed?.[shell.id];
+    const macsLastRun = macsListed?.lastRunID;
+    const macsActiveRun = macsListed?.activeRunID;
     const isStillAsListed = ['latestRunId', 'activeRunId'].every((run) => start?.shell?.[run] === shell[run]);
-    const isBehind = !wholeRead && Boolean(asking) && (lacks(listedEntry.lastRunID) || isWhole && lacks(macsLastRun));
+    const isBehind = !wholeRead && Boolean(asking) && (lacks(listedEntry.lastRunID) || lacks(listedEntry.activeRunID) || isWhole && (lacks(macsLastRun) || lacks(macsActiveRun)));
     askingThreads.set(shell.id, {
       id: shell.id,
       title: shell.title,
@@ -553,7 +555,7 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
       asking,
       isWhole,
       isBehind,
-      isUpToDate: Boolean(asking?.isUpToDateWith(shell, macsLastRun)),
+      isUpToDate: Boolean(asking?.isUpToDateWith(shell, macsListed)),
       isWholeNow: Boolean(wholeRead) || Boolean(start?.isInOneRead) && isStillAsListed,
     });
     if (projection) {
@@ -665,9 +667,12 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
     : true) && !handled.hidesApproval(request);
 
   const seenApprovalIds = new Set(liveServerApprovals.map((a) => a.id));
+  const fallbackApprovals = (snap.waiting?.approvals || [])
+    .filter((a) => a && !seenApprovalIds.has(a.id) && stillPending(a))
+    .map((a) => (a.machine === 'server' && t3.threads.size > 0 ? { ...a, canAnswer: false } : a));
   const approvals = [
     ...liveServerApprovals.filter((a) => !a.isHandled),
-    ...(snap.waiting?.approvals || []).filter((a) => a && !seenApprovalIds.has(a.id) && stillPending(a)),
+    ...fallbackApprovals,
   ];
 
   const seenQuestionIds = new Set(liveServerQuestions.map((q) => q.id));

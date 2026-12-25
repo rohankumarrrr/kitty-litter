@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import { isDeepStrictEqual } from 'node:util';
-import { answerIdOf, markOf } from '../src/answers.mjs';
+import { answerIdOf, markOf, ThreadRequests, wholenessOf } from '../src/answers.mjs';
 import { extractRequestsFromReply } from '../src/requests.mjs';
 import { T3Client } from '../src/t3.mjs';
 import { startStandby } from './standby.mjs';
@@ -34,6 +34,12 @@ async function aNightWith(kind, isFromTheMac) {
   const { request, says, onMac } = kind;
   const night = await startStandby();
   const thread = night.thread(THREAD, 'Alpha: Tidy up');
+  night.t3.messageTakers.set(THREAD, (message) => {
+    thread.start(`run-${thread.runs.length + 1}`, message.text);
+    thread.runs.at(-1).userMessageId = message.messageId;
+    thread.items.at(-1).messageId = message.messageId;
+    thread.save();
+  });
   const turn = (asked, ...said) => {
     thread.start(`run-${thread.runs.length + 1}`, asked);
     for (const one of said) thread.say(one);
@@ -65,15 +71,16 @@ function spoiltPartByPart(good) {
 
 const FROM_THE_LIST = ['latestRunId', 'activeRunId'].flatMap((key) => [...NOTHING, ['a run it lacks', 'run-9']].map(([how, value]) => [`listed ${key} ${how}`, ({ listed }) => put(listed, key, value)]));
 
-function add(read, { run, text, type = 'assistant_message', messageId = `m-added-${read.turnItems.length}` }) {
-  read.turnItems.push({ id: `added-${read.turnItems.length}`, type, messageId, runId: run, parentItemId: null, streaming: false, startedAt: LATER, updatedAt: LATER, text });
+function add(read, { run, text, type = 'assistant_message', messageId = `m-added-${read.turnItems.length}`, ...extra }) {
+  const nextOrdinal = read.turnItems.reduce((max, item) => (Number.isInteger(item.ordinal) ? Math.max(max, item.ordinal) : max), -1) + 1;
+  read.turnItems.push({ id: `added-${read.turnItems.length}`, ordinal: nextOrdinal, type, messageId, runId: run, parentItemId: null, streaming: false, startedAt: LATER, updatedAt: LATER, text, ...extra });
   read.messages.push({ id: messageId, runId: run, role: type === 'user_message' ? 'user' : 'assistant', text });
 }
 
-function withALaterRun({ status = 'completed', asked = 'Go on', ...changes }, ...said) {
+function withALaterRun({ status = 'completed', asked = 'Go on', idleCompaction = false, ...changes }, ...said) {
   return ({ read, listed }) => {
     read.runs.push({ id: 'later', ordinal: read.runs.length + 1, status, userMessageId: 'm-later', completedAt: LATER, ...changes });
-    add(read, { run: 'later', type: 'user_message', messageId: 'm-later', text: asked });
+    add(read, { run: 'later', type: 'user_message', messageId: 'm-later', text: asked, ...(idleCompaction ? { idleCompaction: true } : {}) });
     for (const text of said) add(read, { run: 'later', text });
     listed.latestRunId = 'later';
   };
@@ -109,6 +116,47 @@ function spoiltByWhatCameLater({ request }) {
     ['the read is from before the last run', ({ read }) => withoutRun(read, read.runs.at(-1).id)],
     ['the read is from before it was asked', ({ read }) => ['run-2', 'run-3'].forEach((run) => withoutRun(read, run))],
     ['the same run says more', inTheSameRun({ text: 'All done.' })],
+    ['duplicate message IDs', ({ read }) => { read.messages.push({ ...read.messages[0] }); }],
+    ['duplicate turnItem IDs', ({ read }) => { read.turnItems.push({ ...read.turnItems[0], ordinal: 999 }); }],
+    ['reordered turnItems', ({ read }) => { const [first, second] = [read.turnItems[0], read.turnItems[1]]; read.turnItems[0] = second; read.turnItems[1] = first; }],
+    ['equal-startedAt tie with earlier updatedAt last', ({ read }) => {
+      const reply = read.turnItems.findLast((item) => item.runId === 'run-2' && item.type === 'assistant_message');
+      const earlier = read.turnItems.find((item) => item.runId === 'run-2' && item.type === 'assistant_message' && item !== reply);
+      earlier.startedAt = reply.startedAt;
+      earlier.updatedAt = LATER;
+    }],
+    ['earlier assistant item still streaming in asking run', ({ read }) => {
+      const reply = read.turnItems.find((item) => item.runId === 'run-2' && item.type === 'assistant_message');
+      reply.streaming = true;
+    }],
+    ['whitespace-only assistant item still streaming in asking run', ({ read }) => {
+      const nextOrdinal = read.turnItems.at(-1).ordinal + 1;
+      read.turnItems.push({ id: 'ws-stream', ordinal: nextOrdinal, type: 'assistant_message', messageId: 'm-ws', runId: 'run-2', parentItemId: null, streaming: true, startedAt: LATER, updatedAt: LATER, text: '   ' });
+    }],
+    ['later completed run has an earlier streaming item', ({ read, listed }) => {
+      withALaterRun({}, 'First.', 'Second.')({ read, listed });
+      read.turnItems[read.turnItems.length - 2].streaming = true;
+    }],
+    ['wrong threadId on a run', ({ read }) => { read.runs[0].threadId = 'th-other'; }],
+    ['wrong threadId on a message', ({ read }) => { read.messages[0].threadId = 'th-other'; }],
+    ['wrong threadId on a turnItem', ({ read }) => { read.turnItems[0].threadId = 'th-other'; }],
+    ['assistant withdrawal paired with thinking turnItem', ({ read, listed }) => {
+      withALaterRun({}, 'All done.')({ read, listed });
+      const nextOrdinal = read.turnItems.at(-1).ordinal + 1;
+      read.turnItems.push({ id: 'thinking-withdraw', ordinal: nextOrdinal, type: 'assistant_message', messageId: 'm-think-w', runId: 'later', parentItemId: null, streaming: false, startedAt: LATER, updatedAt: LATER, text: back });
+      read.messages.push({ id: 'm-think-w', runId: 'later', role: 'assistant', text: back });
+    }],
+    ['assistant withdrawal paired with child turnItem', ({ read, listed }) => {
+      withALaterRun({}, 'All done.')({ read, listed });
+      const nextOrdinal = read.turnItems.at(-1).ordinal + 1;
+      read.turnItems.push({ id: 'child-withdraw', ordinal: nextOrdinal, type: 'assistant_message', messageId: 'm-child-w', runId: 'later', parentItemId: 'parent-1', streaming: false, startedAt: LATER, updatedAt: LATER, text: back });
+      read.messages.push({ id: 'm-child-w', runId: 'later', role: 'assistant', text: back });
+    }],
+    ['invalid message role', ({ read }) => { read.messages[0].role = 'tool'; }],
+    ['rolled_back later run in doubt', ({ read, listed }) => {
+      withALaterRun({ status: 'rolled_back' }, 'All done.')({ read, listed });
+      read.messages = read.messages.filter(({ id }) => id !== 'm-later');
+    }],
   ];
 }
 
@@ -117,13 +165,13 @@ const LEAVES_IT_BE = [
   ['a later run was taken back', withALaterRun({ status: 'rolled_back' }, 'All done.')],
   ['a later run was stopped', withALaterRun({ status: 'interrupted' }, 'Looking.')],
   ['a later run made room', withALaterRun({ asked: '/compact' })],
+  ['a later run ran idle compaction', withALaterRun({ asked: 'Compacting conversation', idleCompaction: true })],
 ];
 const RESTS_ON_NONE_OF_IT = [
   /\brun-1\b/,
-  /^turnItems \S+ ordinal /,
   / (startedAt|updatedAt|completedAt) /,
   /^turnItems without u-/,
-  /^(turnItems u|messages m)-run-\d (text|createdBy|role|runId|parentItemId) /,
+  /^(turnItems u|messages m)-run-\d (text|createdBy|runId|parentItemId) /,
   /^the same run asks again$/,
 ];
 
@@ -199,6 +247,89 @@ describe('An answer from your phone while the Mac sleeps', () => {
         for (const act of ['ask', 'choose', 'idea', 'approval']) assert.deepEqual(await night.press({ act, id, shown, value }), { status: 409, stood: undefined });
       }
       assert.deepEqual([sent(), night.hub.t3.readsStarted], [[], reads]);
+    });
+  }
+
+  for (const provider of ['codex', 'antigravity']) {
+    it(`accepts real-T3 ${provider} projection shapes through ask, follow-up, active, interrupted, woken, and answered runs`, () => {
+      const threadId = `th-${provider}`;
+      const bell = { ask: 'Ring the small bell', why: 'To check the chime.', readFromWords: false };
+      const card = { ask: bell };
+      const mark = markOf({ threadId, kind: 'ask', words: [bell.ask] });
+      const answerId = answerIdOf('run-1', mark);
+      let ord = 0;
+      let sec = 0;
+      const at = () => {
+        sec += 1;
+        return new Date(Date.UTC(2026, 11, 1, 0, 0, sec)).toISOString();
+      };
+      const runs = [];
+      const messages = [];
+      const turnItems = [];
+      const pushUser = (runId, messageId, text, extra = {}) => {
+        const ts = at();
+        turnItems.push({ id: `u-${ord}`, threadId, ordinal: ord, type: 'user_message', runId, messageId, parentItemId: null, createdBy: 'user', text, startedAt: ts, updatedAt: ts, ...extra });
+        ord += 1;
+        messages.push({ id: messageId, threadId, runId, role: 'user', text });
+      };
+      const pushAssistant = (runId, text) => {
+        const ts = at();
+        const messageId = `m-a-${ord}`;
+        turnItems.push({ id: `a-${ord}`, threadId, ordinal: ord, type: 'assistant_message', runId, messageId, parentItemId: null, streaming: false, text, startedAt: ts, updatedAt: ts });
+        ord += 1;
+        messages.push({ id: messageId, threadId, runId, role: 'assistant', text });
+      };
+      const pushWork = (runId, type, extra = {}) => {
+        const ts = at();
+        turnItems.push({ id: `w-${ord}`, threadId, ordinal: ord, type, runId, parentItemId: null, status: 'completed', startedAt: ts, updatedAt: ts, ...extra });
+        ord += 1;
+      };
+      const check = (listed, expectStillAsks) => {
+        const projection = { thread: { id: threadId, title: 'Bell check', projectId: 'p-1' }, runs, messages, turnItems };
+        const whole = wholenessOf(threadId, projection);
+        assert.deepEqual([whole.isInFull, whole.runsInDoubt.size, whole.strays.length], [true, 0, 0]);
+        const tr = new ThreadRequests(threadId, projection);
+        assert.equal(tr.isUpToDateWith(listed, null), true);
+        assert.equal(tr.stillAsks('run-1', card), expectStillAsks);
+        return tr;
+      };
+
+      runs.push({ id: 'run-1', threadId, ordinal: 1, status: 'completed', userMessageId: 'm-u-1', completedAt: at() });
+      pushUser('run-1', 'm-u-1', 'Check the bell.');
+      pushWork('run-1', 'reasoning', { text: 'Thinking about the bell.' });
+      pushAssistant('run-1', 'Checking the bell.');
+      pushWork('run-1', provider === 'codex' ? 'command_execution' : 'dynamic_tool', { input: 'echo chime' });
+      pushAssistant('run-1', 'Still checking.');
+      pushAssistant('run-1', 'Almost ready.');
+      pushAssistant('run-1', `Ready.\n\n${block({ ask: bell.ask, why: bell.why })}`);
+      check({ latestRunId: 'run-1', activeRunId: null }, true);
+
+      runs.push({ id: 'run-2', threadId, ordinal: 2, status: 'completed', userMessageId: 'm-u-2', completedAt: at() });
+      pushUser('run-2', 'm-u-2', 'How is the weather?');
+      pushAssistant('run-2', 'Clear and mild.');
+      check({ latestRunId: 'run-2', activeRunId: null }, true);
+
+      runs.push({ id: 'run-3', threadId, ordinal: 3, status: 'running', userMessageId: 'm-u-3' });
+      pushUser('run-3', 'm-u-3', 'Draft a long list.');
+      check({ latestRunId: 'run-3', activeRunId: 'run-3' }, false);
+
+      runs[2].status = 'interrupted';
+      runs[2].completedAt = at();
+      pushWork('run-3', 'run_interrupt_request');
+      pushAssistant('run-3', 'Stopped halfway.');
+      check({ latestRunId: 'run-3', activeRunId: null }, true);
+
+      runs.push({ id: 'run-4', threadId, ordinal: 4, status: 'completed', userMessageId: 'm-u-4', completedAt: at() });
+      pushUser('run-4', 'm-u-4', 'Background finished.');
+      pushWork('run-4', 'notification');
+      pushAssistant('run-4', 'Noted.');
+      check({ latestRunId: 'run-4', activeRunId: null }, true);
+
+      runs.push({ id: 'run-5', threadId, ordinal: 5, status: 'completed', userMessageId: answerId, completedAt: at() });
+      pushUser('run-5', answerId, 'They pressed Deny.');
+      pushAssistant('run-5', 'Leaving the bell alone.');
+      const done = check({ latestRunId: 'run-5', activeRunId: null }, false);
+      assert.equal(done.answerTo('run-1', mark)?.text, 'They pressed Deny.');
     });
   }
 });

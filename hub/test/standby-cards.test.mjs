@@ -1137,6 +1137,144 @@ describe('Cards you answer on your phone while the Mac sleeps', () => {
     assert.deepEqual(answers.map((answer) => [answer.requestId, answer.threadId]), [['ap-2', 'th-2'], ['q-3', 'th-3']]);
     await phone.until('they go', () => waiting().length === 0);
   });
+
+  it('never settles a card when the post-send read is stale or incomplete', async () => {
+    asks(ASK);
+    await sleepWith();
+    const [{ id }] = cards();
+    const { t3 } = night.hub;
+    const readWhole = t3.readWholeThread.bind(t3);
+    const before = structuredClone(await t3.getWholeThread('th-1'));
+    let calls = 0;
+    t3.readWholeThread = async (threadId) => {
+      calls += 1;
+      if (calls === 2) {
+        const read = await readWhole(threadId);
+        for (const key of Object.keys(read)) delete read[key];
+        return Object.assign(read, structuredClone(before));
+      }
+      return readWhole(threadId);
+    };
+    night.t3.messageTakers.set('th-1', (message) => {
+      thread.start(`run-${thread.runs.length + 1}`, formatAskAnswerNote(ASK, true));
+      thread.runs.at(-1).userMessageId = message.messageId;
+      thread.items.at(-1).messageId = message.messageId;
+      thread.end();
+    });
+    assert.deepEqual(await night.press({ act: 'ask', id, value: 'decline' }), { status: 503, stood: undefined });
+    assert.deepEqual(settledAs(), []);
+    assert.deepEqual(await night.press({ act: 'ask', id, value: 'decline' }), { status: 409, stood: 'accept' });
+    assert.deepEqual(settledAs(), ['accept']);
+  });
+
+  it('blocks a read that lacks the activeRunID named in the Mac snapshot', async () => {
+    asks(ASK);
+    const listed = { 'th-1': { machine: 'server', title: 'Alpha: Tidy up', isWorking: false, lastRunID: 'run-1', activeRunID: 'run-2' } };
+    await sleepWith(night.snapshot({ listed, waiting: { reports: [fromTheMac({ ask: ASK })] } }));
+    const [{ id }] = cards();
+    assert.deepEqual(await night.press({ act: 'ask', id, value: 'accept' }), { status: 409, stood: undefined });
+    assert.deepEqual(told(), []);
+  });
+
+  it('offers only Ignore on a fallback snapshot approval while getTurnItem is still loading', async () => {
+    thread.start('run-1', 'Go on');
+    thread.needs('ap-load');
+    night.t3.turnItems.set('th-1:turn-item:runtime-request:ap-load', { id: 'ap-load', prompt: 'npm test', nativeItemRef: { driver: 'claudeAgent', nativeId: 'n-load' } });
+    night.t3.turnItems.set('th-1:turn-item:provider:claudeAgent:native-item:n-load', { id: 'n-load', type: 'command_execution', input: 'npm test' });
+    const release = night.t3.hold('orchestration.getTurnItem');
+    const fallback = { id: 'ap-load', threadID: 'th-1', threadTitle: 'Tidy up', kind: 'command', summary: 'Run: Terminal', createdAt: Date.now(), machine: 'server' };
+    await night.startHub();
+    await night.sleep(await night.wake(), night.snapshot({ waiting: { approvals: [fallback] } }));
+    phone = night.look('activity');
+    const shown = await phone.until('fallback approval', () => phone.rows.find((row) => row.kind === 'approval' && row.id === 'ap-load'));
+    assert.deepEqual(shown.choices.map(({ value }) => value), ['ignore']);
+    const forged = night.act({ act: 'approval', id: 'ap-load', shown: shown.shown, value: 'accept' });
+    release();
+    assert.equal(await forged, 409);
+    const ready = await phone.until('loaded approval', () => phone.rows.find((row) => row.kind === 'approval' && row.id === 'ap-load' && row.choices.some(({ value }) => value === 'accept')));
+    assert.equal(ready.text, 'Run: npm test');
+  });
+
+  it('serializes Ignore with an in-flight Allow on a request card and an approval', async () => {
+    asks(ASK);
+    await sleepWith();
+    const [{ id }] = cards();
+    const { t3 } = night.hub;
+    const readWhole = t3.readWholeThread.bind(t3);
+    let releaseCard;
+    const cardGate = new Promise((resolve) => { releaseCard = resolve; });
+    let heldCard = false;
+    t3.readWholeThread = async (threadId) => {
+      if (!heldCard) {
+        heldCard = true;
+        await cardGate;
+      }
+      return readWhole(threadId);
+    };
+    const allow = night.press({ act: 'ask', id, value: 'accept' });
+    await until('Allow started reading', () => heldCard);
+    const ignore = night.press({ act: 'ask', id, value: 'ignore' });
+    releaseCard();
+    assert.deepEqual(await Promise.all([allow, ignore]), [{ status: 200, stood: undefined }, { status: 409, stood: 'accept' }]);
+    assert.deepEqual(settledAs(), ['accept']);
+
+    thread.start('run-3', 'Next');
+    thread.needs('ap-race');
+    const apCard = await phone.until('approval card', () => phone.rows.find((row) => row.kind === 'approval' && row.id === 'ap-race'));
+    let releaseAp;
+    const apGate = new Promise((resolve) => { releaseAp = resolve; });
+    let heldAp = false;
+    const origRespond = t3.answerRequest.bind(t3);
+    t3.answerRequest = async (requestId, makeAnswer) => {
+      if (!heldAp) {
+        heldAp = true;
+        await apGate;
+      }
+      return origRespond(requestId, makeAnswer);
+    };
+    const allowAp = night.press({ act: 'approval', id: apCard.id, shown: apCard.shown, value: 'accept' });
+    await until('approval Allow started', () => heldAp);
+    const ignoreAp = night.press({ act: 'approval', id: apCard.id, shown: apCard.shown, value: 'ignore' });
+    releaseAp();
+    assert.deepEqual(await Promise.all([allowAp, ignoreAp]), [{ status: 200, stood: undefined }, { status: 409, stood: 'accept' }]);
+    const apReconcile = night.hub.state.pendingReconcileActions().filter((a) => a.id === 'ap-race').map((a) => a.value);
+    assert.deepEqual(apReconcile, ['accept']);
+  });
+
+  it('reports the standing answer without dispatching when another side answered and its run is still active', async () => {
+    asks(ASK);
+    await sleepWith(night.snapshot({ waiting: { reports: [fromTheMac({ ask: ASK })] } }));
+    const [{ id }] = cards();
+    thread.start('run-2', formatAskAnswerNote(ASK, true));
+    thread.runs.at(-1).userMessageId = ASKED;
+    thread.items.at(-1).messageId = ASKED;
+    thread.save();
+    await until('hub sees active run-2', () => night.hub.t3.threads.get('th-1')?.activeRunId === 'run-2');
+    assert.deepEqual(await night.press({ act: 'ask', id, value: 'decline' }), { status: 409, stood: 'accept' });
+    assert.deepEqual([told(), settledAs()], [[], ['accept']]);
+  });
+
+  it('blocks Do it when a long idea crossing the 300-char boundary or with leading punctuation is withdrawn', async () => {
+    const words = 'Sort the letters by date then group them by sender and mark unread items first for quick review every morning'.split(' ');
+    const dashed = [...words, ...words, ...words.slice(0, 12)].join(' \u2014 ');
+    const plain = [...words, ...words, ...words.slice(0, 12)].join(' ');
+    asks({ idea: dashed, why: 'Faster to scan.', size: 'small' });
+    await sleepWith();
+    const [dashedCard] = cards(['idea']);
+    asks({ withdraw: plain });
+    await readThread();
+    assert.deepEqual(await night.press({ act: 'idea', id: dashedCard.id, shown: dashedCard.shown, value: 'do' }), { status: 409, stood: undefined });
+    assert.deepEqual(told(), []);
+
+    const oneWord = 'w'.repeat(305);
+    asks({ idea: oneWord, why: 'Long token.', size: 'small' });
+    await lookAgain();
+    const [wordCard] = cards(['idea']);
+    asks({ withdraw: `"${oneWord}"` });
+    await readThread();
+    assert.deepEqual(await night.press({ act: 'idea', id: wordCard.id, shown: wordCard.shown, value: 'do' }), { status: 409, stood: undefined });
+    assert.deepEqual(told(), []);
+  });
 });
 
 describe('What the phone hub keeps about your answers', () => {

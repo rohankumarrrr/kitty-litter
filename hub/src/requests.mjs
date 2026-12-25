@@ -136,18 +136,46 @@ function clipped(text, limit) {
   return letters.length > limit ? `${letters.slice(0, limit - 1).join('')}…` : text;
 }
 
+const wasClipped = (text, limit) => text.endsWith('…') && lettersOf(text).length === limit;
+
 const inSmallLetters = (text) => Array.from(text, (letter) => letter.toLowerCase()).join('');
+
+const wordsOf = (text) => inSmallLetters(text.normalize('NFKC')).split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
 
 export function fingerprintOf(written) {
   const idea = clipped(written, IDEA_LIMIT);
-  const words = inSmallLetters(idea.normalize('NFKC')).split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
-  if (!idea.endsWith('…') || lettersOf(idea).length !== IDEA_LIMIT) return words.join(' ');
+  const words = wordsOf(idea);
+  if (!wasClipped(idea, IDEA_LIMIT)) return words.join(' ');
   const opening = [];
   for (const word of words.slice(0, -1)) {
     if (lettersOf([...opening, word].join(' ')).length > CLIPPED_FINGERPRINT_LENGTH) break;
     opening.push(word);
   }
-  return (opening.length > 0 ? opening : words).join(' ');
+  if (opening.length > 0) return opening.join(' ');
+  return words[0] ? lettersOf(words[0]).slice(0, CLIPPED_FINGERPRINT_LENGTH).join('') : '';
+}
+
+function clippedPrefixMatches(clippedWords, otherWords) {
+  if (clippedWords.length === 0 || otherWords.length === 0) return false;
+  const prefix = clippedWords.slice(0, -1);
+  if (prefix.length > 0) {
+    return otherWords.length >= prefix.length && prefix.every((word, index) => otherWords[index] === word);
+  }
+  const first = lettersOf(clippedWords[0]);
+  const other = lettersOf(otherWords[0]);
+  return first.length >= CLIPPED_FINGERPRINT_LENGTH
+    && other.length >= CLIPPED_FINGERPRINT_LENGTH
+    && first.slice(0, CLIPPED_FINGERPRINT_LENGTH).join('') === other.slice(0, CLIPPED_FINGERPRINT_LENGTH).join('');
+}
+
+export function isTheSameIdea(one, other) {
+  const [first, second] = [clipped(one, IDEA_LIMIT), clipped(other, IDEA_LIMIT)];
+  const [firstPrint, secondPrint] = [fingerprintOf(first), fingerprintOf(second)];
+  if (!firstPrint || !secondPrint) return false;
+  if (firstPrint === secondPrint) return true;
+  const [firstWords, secondWords] = [wordsOf(first), wordsOf(second)];
+  return (wasClipped(first, IDEA_LIMIT) && clippedPrefixMatches(firstWords, secondWords))
+    || (wasClipped(second, IDEA_LIMIT) && clippedPrefixMatches(secondWords, firstWords));
 }
 
 const EDGES = /^[\t\p{Zs}]+|[\t\p{Zs}]+$/gu;
@@ -761,7 +789,7 @@ function optionsIn(written) {
   if (!written || written.length < 2 || written.length > 4) return null;
   const options = written.map(({ label, does }) => ({ label: oneLine(label), does: oneLine(does) }));
   const fits = ({ label, does }) => label && does && isShort(label, 120) && isShort(does, 300);
-  const labels = new Set(options.map(({ label }) => label.toLowerCase().normalize('NFC')));
+  const labels = new Set(options.map(({ label }) => inSmallLetters(label).normalize('NFC')));
   return options.every(fits) && labels.size === options.length ? options : null;
 }
 

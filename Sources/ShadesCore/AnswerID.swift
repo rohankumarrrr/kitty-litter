@@ -26,6 +26,10 @@ public enum AnswerID {
         return start < end ? (String(id[start..<end]), String(id[id.index(after: end)...])) : nil
     }
 
+    static func sameText(_ one: String, _ other: String) -> Bool {
+        onOneLine(one).precomposedStringWithCanonicalMapping == onOneLine(other).precomposedStringWithCanonicalMapping
+    }
+
     private static func onOneLine(_ text: String) -> String {
         var line = String.UnicodeScalarView()
         for word in text.unicodeScalars.split(whereSeparator: isSpace) {

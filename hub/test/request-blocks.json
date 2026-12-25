@@ -105,5 +105,7 @@
   {"what":"a tick and two marks that look like it","reply":"Done.\n\n`\u1fef\u1fefshades-request\n{\"ask\":\"Merge it\"}\n```\n\nBye.","requests":[]},
   {"what":"a mark that looks like a tick before its name","reply":"Done.\n\n```\u1fefshades-request\n{\"ask\":\"Merge it\"}\n```\n\nBye.","requests":[]},
   {"what":"a close in marks that look like ticks","reply":"Done.\n\n```shades-request\n{\"ask\":\"Merge it\"}\n\u1fef\u1fef\u1fef\n```\n\nBye.","requests":[]},
-  {"what":"a mark that looks like a tick after its name","reply":"Done.\n\n```shades-request \u1fef\n{\"ask\":\"Merge it\"}\n```\n\nBye.","requests":[["ask","Merge it",null]]}
+  {"what":"a mark that looks like a tick after its name","reply":"Done.\n\n```shades-request \u1fef\n{\"ask\":\"Merge it\"}\n```\n\nBye.","requests":[["ask","Merge it",null]]},
+  {"what":"options differing only by Greek final sigma","reply":"Done.\n\n```shades-request\n{\"choose\":\"Which road?\",\"why\":\"Both work.\",\"options\":[{\"label\":\"\u039f\u0394\u039f\u03a3\",\"does\":\"Take the first.\"},{\"label\":\"\u03bf\u03b4\u03bf\u03c2\",\"does\":\"Take the second.\"}]}\n```\n\nBye.","requests":[["choose","Which road?","Both work.","\u039f\u0394\u039f\u03a3","Take the first.","\u03bf\u03b4\u03bf\u03c2","Take the second."]]},
+  {"what":"options repeating a Greek sigma label","reply":"Done.\n\n```shades-request\n{\"choose\":\"Which road?\",\"why\":\"Both work.\",\"options\":[{\"label\":\"\u039f\u0394\u039f\u03a3\",\"does\":\"Take the first.\"},{\"label\":\"\u03bf\u03b4\u03bf\u03c3\",\"does\":\"Take the second.\"}]}\n```\n\nBye.","requests":[]}
 ]

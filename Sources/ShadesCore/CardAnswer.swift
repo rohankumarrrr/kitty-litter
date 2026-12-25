@@ -42,11 +42,24 @@ public struct HeldAnswer: Sendable, Equatable {
 public struct ThreadTurn: Sendable, Equatable {
     public let run: String?
     public let report: String?
+    public let spoken: [String]
+    public let isActive: Bool
+    public let isCompleted: Bool
     public let answers: [HeldAnswer]
 
-    public init(run: String?, report: String?, answers: [HeldAnswer]) {
+    public init(
+        run: String?,
+        report: String?,
+        answers: [HeldAnswer],
+        spoken: [String]? = nil,
+        isActive: Bool = false,
+        isCompleted: Bool = true
+    ) {
         self.run = run
         self.report = report
+        self.spoken = spoken ?? (report.map { [$0] } ?? [])
+        self.isActive = isActive
+        self.isCompleted = isCompleted
         self.answers = answers
     }
 }
@@ -81,10 +94,16 @@ public struct ThreadRequests: Sendable {
     }
 
     private func stillAsks(_ words: [String?], marked mark: String, in turn: Int, of thread: String) -> Bool {
+        guard turns[turn].isCompleted else { return false }
         let since = turns[(turn + 1)...]
-        if words.first == "read" { return since.allSatisfy { $0.report == nil } }
-        let idea = words.first == "idea" ? words[1].map(IdeaRequest.fingerprint) : nil
-        return request(mark, in: turn, of: thread)?.words == words && !since.contains { speaks(of: mark, idea, in: $0, of: thread) }
+        if since.contains(where: \.isActive) { return false }
+        let kind = words.first.flatMap { $0 }
+        if kind == "read" { return since.allSatisfy { $0.spoken.isEmpty } }
+        let named = words.count > 1 ? words[1] : nil
+        let idea = kind == "idea" ? named : nil
+        let asked = kind == "ask" || kind == "choose" ? named : nil
+        return request(mark, in: turn, of: thread)?.words == words
+            && !since.contains { speaks(of: mark, idea, asked, in: $0, of: thread) }
     }
 
     private func request(_ mark: String, in turn: Int, of thread: String) -> ChangeRequests.Request? {
@@ -93,13 +112,17 @@ public struct ThreadRequests: Sendable {
         }
     }
 
-    private func speaks(of mark: String, _ idea: String?, in turn: ThreadTurn, of thread: String) -> Bool {
-        ChangeRequests.all(in: turn.report ?? "").compactMap { try? $0.get() }.contains { request in
-            if let idea, let named = request.idea?.idea ?? request.withdrawn {
-                return IdeaRequest.fingerprint(of: ChangeRequests.clipped(named, to: ChangeRequests.ideaLimit)) == idea
+    private func speaks(of mark: String, _ idea: String?, _ asked: String?, in turn: ThreadTurn, of thread: String) -> Bool {
+        turn.spoken.contains { said in
+            ChangeRequests.all(in: said).compactMap { try? $0.get() }.contains { request in
+                if let idea, let named = request.idea?.idea ?? request.withdrawn {
+                    return IdeaRequest.isSame(named, idea)
+                }
+                if let withdrawn = request.withdrawn {
+                    return asked.map { AnswerID.sameText(withdrawn, $0) } == true
+                }
+                return request.mark(in: thread) == mark
             }
-            guard let asked = request.withdrawn else { return request.mark(in: thread) == mark }
-            return ["ask", "choose"].contains { AnswerID.mark(in: thread, $0, [asked]) == mark }
         }
     }
 }

@@ -8,3 +8,7 @@ export function hides(text) {
 export function showingWhatHides(text) {
   return text.replace(EVERY_ONE, (hidden) => `\\u{${hidden.codePointAt(0).toString(16)}}`);
 }
+
+export function withoutWhatHides(text) {
+  return text.replace(EVERY_ONE, '');
+}

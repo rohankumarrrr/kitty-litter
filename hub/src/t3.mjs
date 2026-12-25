@@ -6,7 +6,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { IN_PART, readAnswerId, wholenessOf } from './answers.mjs';
 import { writePrivateFileAtomic } from './config.mjs';
-import { showingWhatHides } from './hidden.mjs';
+import { showingWhatHides, withoutWhatHides } from './hidden.mjs';
 import { SteadyLines } from './steady-lines.mjs';
 import { connectWebSocket } from './ws.mjs';
 
@@ -580,15 +580,48 @@ export function approvalSummary(kind, item, provider = '') {
 
 const HAS_TO_SAY_WHAT = new Set(['command', 'file-change', 'file-read']);
 const ONE_WORD = /^[\p{L}\p{N}_-]*$/u;
-const NO_FILE_YET = /^(?:file|\S+ result)?$/;
+const NO_FILE_YET = /(?:^$|^file$|\bresult$)/i;
+const GENERIC_PROMPT = /^(?:run(?:\s+a)?\s+command|(?:edit|change|read)\s+(?:a\s+file|some\s+files))$/i;
+const LABELED_ACT = /^(?:run|change|edit|read|write)\s*:\s*([\s\S]*)$/i;
+const plainShown = (text) => (typeof text === 'string' ? withoutWhatHides(text).trim() : '');
+
+function plainWhatItWouldDo(kind, item, provider) {
+  const { input, fileName } = item?.related || {};
+  const isCodex = (item?.nativeItemRef?.driver || provider).startsWith('codex');
+  const isEitherOne = isCodex && !item?.reason;
+  const said = plainShown(item?.prompt || item?.title);
+  const prompt = isEitherOne ? '' : said;
+  const own = plainShown(kind === 'command' ? input : fileName);
+  const act = isCodex
+    ? (kind === 'command' ? unwrappedAround(own, prompt) : prompt || own)
+    : own || prompt;
+  return { act, own, prompt: isEitherOne ? '' : plainShown(item?.prompt) };
+}
+
+function isPlainGeneric(kind, text, toolName) {
+  const compact = text.replace(/\s+/g, ' ').trim();
+  if (!compact || ONE_WORD.test(compact) || GENERIC_PROMPT.test(compact)) return true;
+  if (kind !== 'command' && NO_FILE_YET.test(compact)) return true;
+  if (toolName && compact.toLowerCase() === toolName.toLowerCase()) return true;
+  const labeled = LABELED_ACT.exec(compact)?.[1]?.trim();
+  if (labeled !== undefined) {
+    return !labeled
+      || ONE_WORD.test(labeled)
+      || GENERIC_PROMPT.test(labeled)
+      || (kind !== 'command' && NO_FILE_YET.test(labeled))
+      || (Boolean(toolName) && labeled.toLowerCase() === toolName.toLowerCase());
+  }
+  return false;
+}
 
 // Outside the repo: where T3 has no file to name it says "file", or "Edit result" for a tool such as Edit, and some providers' prompts are only a tool's name.
 export function saysWhatItWouldDo(kind, item, provider = '') {
   if (!HAS_TO_SAY_WHAT.has(kind)) return true;
-  const { act, own } = whatItWouldDo(kind, item, provider);
+  const { act, own, prompt } = plainWhatItWouldDo(kind, item, provider);
   if (own && kind === 'command') return true;
-  if (act === own) return !NO_FILE_YET.test(own);
-  return Boolean(shownWhole(item?.prompt)) && !ONE_WORD.test(act) && act !== shownWhole(item?.related?.toolName);
+  if (kind !== 'command' && act === own) return !NO_FILE_YET.test(own);
+  const tool = plainShown(item?.related?.toolName);
+  return Boolean(prompt) && !isPlainGeneric(kind, act, tool);
 }
 
 export function parseAnswerForm(questions) {

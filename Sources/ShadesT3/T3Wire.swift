@@ -1092,6 +1092,11 @@ enum T3Wire {
 
         var isFromPerson: Bool { thread.createdBy == "user" }
         var isWorking: Bool { runs.compactMap(\.value).contains { $0.outcome == nil && $0.status != "queued" } }
+        var hasDroppedItems: Bool {
+            runs.contains { $0.value == nil }
+                || turnItems.contains { $0.value == nil }
+                || (messages ?? []).contains { $0.value == nil }
+        }
         var latestRunID: String? {
             if let id = thread.latestRunId { return id }
             let valid = runs.compactMap(\.value)

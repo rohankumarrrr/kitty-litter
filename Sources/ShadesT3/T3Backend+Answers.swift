@@ -9,7 +9,7 @@ extension T3Backend {
             let unread = refusal == nil ? T3Error.notRunning : T3Error.connectionLost
             guard let read = await reader.readWhole(answer.threadID) else { throw unread }
             if let taken = Self.standing(of: answer, in: read).taken(for: answer.text) { return taken }
-            if listsARun(missingFrom: read, of: answer.threadID) {
+            if await listsARun(missingFrom: read, of: answer.threadID) {
                 guard answer.isCarriedOut else { return .cantTell }
                 throw unread
             }
@@ -26,11 +26,12 @@ extension T3Backend {
         guard let after = await reader.readWhole(answer.threadID) else { throw T3Error.connectionLost }
         if case .answered(let text) = Self.standing(of: answer, in: after) { return text == answer.text ? .yours : .another(text) }
         if let refusal { throw refusal }
-        return .yours
+        throw T3Error.connectionLost
     }
 
     private static func standing(of answer: CardAnswer, in read: T3Wire.Projection) -> ThreadRequests.Standing {
-        ThreadRequests(T3Wire.turns(in: read)).standing(of: answer)
+        guard !read.hasDroppedItems else { return .cantTell }
+        return ThreadRequests(T3Wire.turns(in: read)).standing(of: answer)
     }
 
     // Outside the repo: T3 runs a command ID once, forgets some refusals and keeps the rest for good, so an ID is only given up once it's refused without a steer too.
@@ -83,10 +84,20 @@ extension T3Wire {
     static func turns(in projection: Projection) -> [ThreadTurn] {
         let runs = projection.runs.compactMap(\.value).sorted { ($0.ordinal ?? 0) < ($1.ordinal ?? 0) }
         let spoken = ownItems(projection.turnItems.compactMap(\.value)).filter(\.isSpoken)
-        let lastWords = Dictionary(spoken.compactMap { item in item.runId.map { ($0, item.text) } }, uniquingKeysWith: { $1 })
+        let spokenByRun = Dictionary(grouping: spoken.compactMap { item in
+            item.runId.flatMap { run in item.text.map { (run, $0) } }
+        }, by: \.0).mapValues { $0.map(\.1) }
         let answers = heldAnswers(in: projection, among: Set(runs.map(\.id)))
         let asked = runs.map { run in
-            ThreadTurn(run: run.id, report: run.outcome == .completed ? lastWords[run.id] ?? nil : nil, answers: answers[run.id] ?? [])
+            let words = run.status == "rolled_back" ? [] : (spokenByRun[run.id] ?? [])
+            return ThreadTurn(
+                run: run.id,
+                report: run.outcome == .completed ? words.last : nil,
+                answers: answers[run.id] ?? [],
+                spoken: words,
+                isActive: run.outcome == nil,
+                isCompleted: run.outcome == .completed
+            )
         }
         return asked + (answers[nil].map { [ThreadTurn(run: nil, report: nil, answers: $0)] } ?? [])
     }

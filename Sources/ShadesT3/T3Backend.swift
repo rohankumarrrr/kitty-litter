@@ -216,7 +216,10 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         }
     }
 
-    func listsARun(missingFrom read: T3Wire.Projection, of threadID: String) -> Bool { catalog.namesARun(missingFrom: read, of: threadID) }
+    func listsARun(missingFrom read: T3Wire.Projection, of threadID: String) async -> Bool {
+        if await hub.namesARun(missingFrom: read, of: threadID) { return true }
+        return catalog.namesARun(missingFrom: read, of: threadID)
+    }
 
     public func followUp(threadID: String, _ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> {
         stream { [self] continuation in

@@ -105,7 +105,7 @@ export class StandbyActions {
       case 'send':
         return this.#handleSend(ask, model);
       case 'approval':
-        return this.#handleApproval(ask, model);
+        return this.#handleApproval(ask);
       case 'answer':
         return this.#handleAnswer(ask);
       case 'ask':
@@ -321,7 +321,7 @@ export class StandbyActions {
     const asking = requestsOf(card.threadID, whole);
     const answer = asking.answerTo(run, mark);
     if (answer) return { answer };
-    const isUpToDate = asking.isUpToDateWith(this.t3.threads.get(card.threadID), this.state.snapshot.listed?.[card.threadID]?.lastRunID);
+    const isUpToDate = asking.isUpToDateWith(this.t3.threads.get(card.threadID), this.state.snapshot.listed?.[card.threadID]);
     const isStillAsked = isUpToDate && asking.stillAsks(run, card);
     const now = isStillAsked && this.#asShown(ask, find(this.#model(new Map([[card.threadID, whole]]))));
     return { card: now?.canAnswer ? now : null };
@@ -334,11 +334,38 @@ export class StandbyActions {
   }
 
   async #answerCard({ ask, kind, find, notesOf }) {
-    const card = this.#asShown(ask, find(this.#model())) || this.unsure.get(ask.shown);
+    const unsure = this.unsure.get(ask.shown);
+    const card = this.#asShown(ask, find(this.#model())) || unsure;
     if (!card) return this.#pressedBefore(ask);
-    if (ask.value === 'ignore') return this.#ignoreCard(kind, card);
-    if (!card.canAnswer || !notesOf(card).has(ask.value)) return { status: 409 };
+    if (ask.value === 'ignore') {
+      return this.#inTurn(card.threadID, () => {
+        const current = this.#asShown(ask, find(this.#model())) || this.unsure.get(ask.shown);
+        if (!current) return this.#pressedBefore(ask);
+        this.unsure.delete(ask.shown);
+        return this.#ignoreCard(kind, current);
+      });
+    }
+    if (!notesOf(card).has(ask.value)) return { status: 409 };
+    if (!card.canAnswer && !unsure) {
+      const canCheckWorking = card.machine === 'server'
+        && !card.ask?.readFromWords
+        && !card.change
+        && Array.isArray(this.state.snapshot.waiting?.settled)
+        && Boolean(this.t3.threads.get(card.threadID)?.activeRunId);
+      if (!canCheckWorking) return { status: 409 };
+      return this.#inTurn(card.threadID, () => this.#checkAlreadyAnswered({ ask, kind, card, find, notesOf }));
+    }
     return this.#inTurn(card.threadID, () => this.#sendAnswer({ ask, kind, card, find, notesOf }));
+  }
+
+  async #checkAlreadyAnswered({ ask, kind, card, find, notesOf }) {
+    let standing = null;
+    const trouble = await this.#reachT3(async () => {
+      standing = this.#standing({ ask, card, find, whole: await this.t3.getWholeThread(card.threadID) });
+    });
+    if (trouble) return { status: 409 };
+    if (standing.answer) return this.#alreadyTold({ ask, kind, card, notes: notesOf(card), answer: standing.answer });
+    return { status: 409 };
   }
 
   async #sendAnswer({ ask, kind, card, find, notesOf }) {
@@ -366,10 +393,17 @@ export class StandbyActions {
       this.unsure.set(ask.shown, card);
       return { status: 503 };
     }
+    if (standing.answer) {
+      this.unsure.delete(ask.shown);
+      return this.#alreadyTold({ ask, kind, card, notes: notesOf(card), answer: standing.answer });
+    }
+    if (isTaken) {
+      this.unsure.set(ask.shown, card);
+      return { status: 503 };
+    }
     this.unsure.delete(ask.shown);
-    if (standing.answer) return this.#alreadyTold({ ask, kind, card, notes: notesOf(card), answer: standing.answer });
     if (trouble) return trouble;
-    return isTaken ? this.#settleCard(kind, card, ask.value) : this.#pressedBefore(ask);
+    return this.#pressedBefore(ask);
   }
 
   #settleRequest(ask, { threadID }) {
@@ -390,10 +424,12 @@ export class StandbyActions {
     });
   }
 
-  async #handleApproval(ask, { approvals }) {
+  async #handleApproval(ask) {
     if (ask.value === 'ignore') {
-      const card = this.#asShown(ask, approvals.find((request) => request.id === ask.id));
-      return card ? this.#settleRequest(ask, card) : this.#pressedBefore(ask);
+      return this.#inTurn(ask.id, () => {
+        const card = this.#asShown(ask, this.#model().approvals.find((request) => request.id === ask.id));
+        return card ? this.#settleRequest(ask, card) : this.#pressedBefore(ask);
+      });
     }
     return this.#respond({
       ask,
@@ -418,7 +454,11 @@ export class StandbyActions {
     if (!['accept', 'decline', 'ignore'].includes(ask.value)) return { status: 409 };
     if (model.reports.some((r) => r.id === ask.id && r.change)) {
       const change = this.#asShown(ask, model.reports.find((r) => r.id === ask.id));
-      return change && ask.value === 'ignore' ? this.#ignoreCard('dismissChange', change) : { status: 409 };
+      if (!change || ask.value !== 'ignore') return { status: 409 };
+      return this.#inTurn(change.threadID, () => {
+        const current = this.#asShown(ask, this.#model().reports.find((r) => r.id === ask.id && r.change));
+        return current ? this.#ignoreCard('dismissChange', current) : this.#pressedBefore(ask);
+      });
     }
     return this.#answerCard({
       ask,

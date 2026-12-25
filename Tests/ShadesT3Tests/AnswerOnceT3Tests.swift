@@ -14,6 +14,10 @@ final class AnswerOnceT3Tests: XCTestCase {
         private var beforeTaking: [(id: String, run: String, text: String)]
         private var reports: [String: String]
         private var runs = 4
+        private var runStatuses: [String: String] = [:]
+        private var extraSpoken: [String: [String]] = [:]
+        private var staleAfterSend = false
+        private var corruptPart: String?
 
         init(holding messages: [(String, String, String)], saying reports: [String: String], refusing refusals: [Refusal], arrivingFirst: [(String, String, String)]) {
             self.reports = reports
@@ -27,6 +31,10 @@ final class AnswerOnceT3Tests: XCTestCase {
 
         func says(_ report: String, in run: String) { lock.withLock { reports[run] = report } }
         func holds(runs count: Int) { lock.withLock { runs = count } }
+        func setStatus(_ status: String, for run: String) { lock.withLock { runStatuses[run] = status } }
+        func speak(_ words: [String], in run: String) { lock.withLock { extraSpoken[run] = words } }
+        func setStaleAfterSend(_ isStale: Bool) { lock.withLock { staleAfterSend = isStale } }
+        func setCorruptPart(_ part: String?) { lock.withLock { corruptPart = part } }
 
         var stopsReadingOnceTold = false
         var isReadable: Bool { !stopsReadingOnceTold || lock.withLock { commands.isEmpty } }
@@ -60,11 +68,24 @@ final class AnswerOnceT3Tests: XCTestCase {
 
         var projection: String {
             lock.withLock {
-                let runs = (1...self.runs).map { #"{"id":"run-\#($0)","userMessageId":"m-\#($0)","status":"completed","ordinal":\#($0)}"# }
-                let said = messages.map { #"{"id":"\#($0.id)","runId":"\#($0.run)","text":"\#($0.text)"}"# }
-                let spoken = reports.sorted { $0.key < $1.key }.map { run, report in
+                var runs = (1...self.runs).map { number in
+                    let id = "run-\(number)"
+                    let status = runStatuses[id] ?? "completed"
+                    return #"{"id":"\#(id)","userMessageId":"m-\#(number)","status":"\#(status)","ordinal":\#(number)}"#
+                }
+                let shownMessages = staleAfterSend && !commands.isEmpty ? [] : messages
+                var said = shownMessages.map { #"{"id":"\#($0.id)","runId":"\#($0.run)","text":"\#($0.text)"}"# }
+                var spoken = reports.sorted { $0.key < $1.key }.map { run, report in
                     #"{"id":"said-\#(run)","type":"assistant_message","status":"completed","runId":"\#(run)","text":\#(Self.quoted(report)),"startedAt":"2026-11-05T04:00:00.000Z"}"#
                 }
+                for (run, lines) in extraSpoken.sorted(by: { $0.key < $1.key }) {
+                    for (index, line) in lines.enumerated() {
+                        spoken.append(#"{"id":"extra-\#(run)-\#(index)","type":"assistant_message","status":"completed","runId":"\#(run)","text":\#(Self.quoted(line)),"startedAt":"2026-11-05T04:00:0\#(index + 1).000Z"}"#)
+                    }
+                }
+                if corruptPart == "runs" { runs.append("{}") }
+                if corruptPart == "turnItems" { spoken.append("{}") }
+                if corruptPart == "messages" { said.append("{}") }
                 return #"{"thread":{"title":"Work"},"runs":[\#(runs.joined(separator: ","))],"turnItems":[\#(spoken.joined(separator: ","))],"messages":[\#(said.joined(separator: ","))]}"#
             }
         }
@@ -484,5 +505,62 @@ final class AnswerOnceT3Tests: XCTestCase {
         let sent = try await press("Allow", on: first, for: "shades-answer:card-change-t:\(mark)")
         XCTAssertEqual(sent, .yours, "the thread has never heard an answer to it")
         XCTAssertEqual(told.held, ["Allow"])
+    }
+
+    func testAStalePostSendReadNeverClaimsYourAnswerWasTaken() async throws {
+        let (backend, thread) = try await standIn(arrivingFirst: [(request, "run-2", "Allow")])
+        thread.setStaleAfterSend(true)
+        do {
+            _ = try await press("Deny", on: backend)
+            XCTFail("a stale read without the answer must never settle as yours")
+        } catch {
+            XCTAssertEqual(error as? T3Error, .connectionLost)
+        }
+        thread.setStaleAfterSend(false)
+        let taken = try await press("Deny", on: backend)
+        XCTAssertEqual(taken, .another("Allow"))
+    }
+
+    func testStaleReadsAreBlockedViaHubEvenWithoutCallingAllThreads() async throws {
+        let shown = card("Send the note", in: "run-1")
+        let (backend, thread) = try await standIn(saying: ["run-1": asks("Send the note")], listing: (latest: "run-5", active: nil))
+        let loaded = try await backend.projects()
+        XCTAssertEqual(loaded.map(\.id), ["p"])
+
+        let early = try await press("Allow", on: shown, backend)
+        XCTAssertEqual(early, .cantTell)
+        XCTAssertEqual(thread.tried, [])
+
+        thread.holds(runs: 5)
+        let taken = try await press("Allow", on: shown, backend)
+        XCTAssertEqual(taken, .yours)
+    }
+
+    func testAReadWithDroppedLossyItemsOrActiveOrWithdrawingStoppedRunsNeverSends() async throws {
+        let shown = card("Send the note", in: "run-1")
+        for part in ["runs", "turnItems", "messages"] {
+            let (backend, thread) = try await standIn(saying: ["run-1": asks("Send the note")])
+            thread.setCorruptPart(part)
+            let taken = try await press("Allow", on: shown, backend)
+            XCTAssertEqual(taken, .cantTell, part)
+            XCTAssertEqual(thread.tried, [], part)
+        }
+
+        for status in ["preparing", "queued", "starting", "running", "waiting"] {
+            let (backend, thread) = try await standIn(saying: ["run-1": asks("Send the note")])
+            thread.setStatus(status, for: "run-2")
+            let taken = try await press("Allow", on: shown, backend)
+            XCTAssertEqual(taken, .changed, status)
+            XCTAssertEqual(thread.tried, [], status)
+        }
+
+        for status in ["interrupted", "failed", "cancelled"] {
+            let (backend, thread) = try await standIn(saying: ["run-1": asks("Send the note")])
+            thread.setStatus(status, for: "run-2")
+            thread.speak(["```shades-request\n{\"withdraw\":\"Send the note\"}\n```", "Stopping."], in: "run-2")
+            let taken = try await press("Allow", on: shown, backend)
+            XCTAssertEqual(taken, .changed, status)
+            XCTAssertEqual(thread.tried, [], status)
+        }
     }
 }
