@@ -26,10 +26,10 @@ final class StreamingReveal {
         return Self.closeMarkdown(prefix)
     }
 
-    init(initialText: String, isHistory: Bool, now: Date = Date()) {
+    init(initialText: String, isHistory: Bool, alreadyShown: Int = 0, now: Date = Date()) {
         fullText = initialText
-        isFinished = isHistory
-        shownCount = (isHistory || Motion.isReduced) ? initialText.count : 0
+        isFinished = false
+        shownCount = (isHistory || Motion.isReduced) ? initialText.count : min(alreadyShown, initialText.count)
         lastGrowthAt = now
         lastTickAt = now
     }

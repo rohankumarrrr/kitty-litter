@@ -591,6 +591,7 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
         let shouldFollow = followsLatest && isFollowing && (isNearBottom || sentAnchorMessageID != nil)
         let wasReadingPlaceholder = items.isEmpty || (items.count == 1 && items[0] == .channel(.note(CatWords.readingMessages)))
         let had = isNewSelection ? nil : Set(items.compactMap(\.messageID))
+        let before = isNewSelection ? [] : items
         let anchors = isNewSelection ? [] : inSight
         let start = followsLatest ? (isNewSelection || shouldFollow ? max(nextItems.count - firstPage, 0) : refreshedStart(in: nextItems)) : 0
         var old: [(row: PaneRow, view: ChannelRowView?)] = isNewSelection ? [] : zip(items[first...], views).map { ($0, $1) }
@@ -624,7 +625,7 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
         rebuildUserTurns()
         updateConversationRows(in: book)
         updateIntro(in: book)
-        syncStreamingReveals(isNewSelection: isNewSelection)
+        syncStreamingReveals(isNewSelection: isNewSelection, before: before)
         if words.count > Self.wordsKept {
             let showing = Set(nextItems.compactMap(\.messageID))
             words = words.filter { showing.contains($0.key) }
@@ -718,34 +719,41 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
         skeletonView = view
     }
 
-    private func syncStreamingReveals(isNewSelection: Bool) {
+    private func syncStreamingReveals(isNewSelection: Bool, before: [PaneRow]) {
         let currentNow = now()
-        var activeIDs: Set<String> = []
+        var active: [String: StreamingReveal] = [:]
         for row in shownMessageRows where !row.isYours {
             guard let fullText = row.message.text else { continue }
             let id = row.message.id
-            if row.message.isStillGoing {
-                activeIDs.insert(id)
-                if let reveal = reveals[id] {
-                    reveal.append(fullText: fullText, finished: false, now: currentNow)
-                } else {
-                    reveals[id] = StreamingReveal(initialText: fullText, isHistory: isNewSelection, now: currentNow)
-                }
-                if let reveal = reveals[id], !reveal.isCaughtUp {
-                    row.updateStreamedText(reveal.shownText, pulls: pulls)
-                }
-            } else if let reveal = reveals[id] {
-                reveal.append(fullText: fullText, finished: true, now: currentNow)
-                if reveal.isCaughtUp {
-                    reveals.removeValue(forKey: id)
-                } else {
-                    activeIDs.insert(id)
-                    row.updateStreamedText(reveal.shownText, pulls: pulls)
-                }
-            }
+            let isGoing = row.message.isStillGoing
+            let known = reveals[id]
+            guard isGoing || known != nil else { continue }
+            let reveal = known ?? StreamingReveal(
+                initialText: fullText,
+                isHistory: isNewSelection,
+                alreadyShown: Self.alreadyShown(of: fullText, in: id, before: before),
+                now: currentNow
+            )
+            reveal.append(fullText: fullText, finished: !isGoing, now: currentNow)
+            showRevealed(reveal, in: row)
+            if isGoing || !reveal.isCaughtUp { active[id] = reveal }
         }
-        reveals = reveals.filter { activeIDs.contains($0.key) }
+        reveals = active
         updateRevealTimer()
+    }
+
+    private static func alreadyShown(of text: String, in messageID: String, before: [PaneRow]) -> Int {
+        for case .channel(.message(let message)) in before where message.id == messageID {
+            return zip(message.text ?? "", text).prefix { $0 == $1 }.count
+        }
+        return 0
+    }
+
+    private func showRevealed(_ reveal: StreamingReveal, in row: MessageRowView) {
+        let laidOut = words[row.message.id]
+        guard !reveal.isCaughtUp || laidOut?.isPartShown == true else { return }
+        laidOut?.isPartShown = !reveal.isCaughtUp
+        row.updateStreamedText(reveal.shownText, pulls: pulls)
     }
 
     func tickStreamingReveals() {
@@ -754,9 +762,7 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
         for (id, reveal) in reveals {
             guard reveal.tick(now: currentNow) else { continue }
             changed = true
-            if let row = shownMessageRows.first(where: { $0.message.id == id }) {
-                row.updateStreamedText(reveal.shownText, pulls: pulls)
-            }
+            if let row = shownMessageRows.first(where: { $0.message.id == id }) { showRevealed(reveal, in: row) }
         }
         reveals = reveals.filter { !$0.value.isFinished || !$0.value.isCaughtUp }
         if changed {
@@ -878,6 +884,9 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
         views = items[first...].map { view(for: $0, in: book, isLoneChannelRow: isLoneChannelRow, primarySpeaker: primary, lookCache: &lookCache) }
         updateConversationRows(in: book)
         updateIntro(in: book)
+        for row in shownMessageRows {
+            if let reveal = reveals[row.message.id] { showRevealed(reveal, in: row) }
+        }
         stack()
         scrollOffset = offset
         attach()
