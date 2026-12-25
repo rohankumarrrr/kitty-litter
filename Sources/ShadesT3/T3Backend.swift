@@ -758,11 +758,17 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         ) else { return nil }
         let path = await hub.projects().first { $0.id == projection.thread.projectId }?.path
         var firstMessage: T3Wire.TurnItem?
+        var couldntRead = false
         for id in projection.isFromPerson ? [] : projection.firstMessageItemIDs(threadID: threadID) where firstMessage == nil {
-            let found: T3Wire.TurnItemResult? = try? await socket.call(T3Wire.Method.getTurnItem, T3Wire.GetTurnItem(threadId: threadID, itemId: id))
-            firstMessage = found?.item
+            do {
+                let found: T3Wire.TurnItemResult = try await socket.call(T3Wire.Method.getTurnItem, T3Wire.GetTurnItem(threadId: threadID, itemId: id))
+                firstMessage = found.item
+            } catch {
+                couldntRead = true
+            }
         }
-        return ThreadOrigin(title: projection.thread.title, projectPath: path, startedBy: projection.startedBy(firstMessage: firstMessage))
+        let starter = projection.startedBy(firstMessage: firstMessage)
+        return ThreadOrigin(title: projection.thread.title, projectPath: path, startedBy: starter == .unknown && couldntRead ? .unread : starter)
     }
 
     public func open(threadID: String) async throws {

@@ -515,6 +515,28 @@ final class ScreenBoundaryTests: XCTestCase {
         XCTAssertGreaterThan(reachedFullAccess, 0, "the screen never reached an existing full-access thread")
     }
 
+    func testWhatTheWorkRecordRemembersNeverAnswersWhetherAThreadMaySeeYourScreen() async {
+        let clawde = Kitten(name: "Clawde", role: "The system", covers: "Shades itself", folder: "/k/clawde", seesScreen: false)
+        var reachedAllowed = 0
+        for starter in Destination.Starter.allCases {
+            for route in Pass.allCases {
+                let world = World(kittens: [clawde])
+                world.add(Destination(mode: .fullAccess, folder: .elsewhere, namedForClawde: false, startedBy: .unknown), clawde: clawde)
+                await world.recordWork()
+                let destination = Destination(mode: .fullAccess, folder: .elsewhere, namedForClawde: false, startedBy: starter)
+                world.add(destination, clawde: clawde)
+                let asked = world.backend.originsAsked.count
+                await world.run(route)
+                let scene = "\(route) to \(destination), after the work record heard T3 couldn't say who launched it"
+                reachedAllowed += world.check(scene, threads: ["w": destination.mightBeScreenless], modes: ["w": destination.mode])
+                if route == .askThread {
+                    XCTAssertGreaterThan(world.backend.originsAsked.count, asked, "\(scene): your screen's check has to ask T3 itself")
+                }
+            }
+        }
+        XCTAssertGreaterThan(reachedAllowed, 0, "a thread T3 can now clear never got your screen, so what the work record remembered decided it")
+    }
+
     func testStoppedWorkThatIsOrMightBeAScreenlessKittensNeverLeavesClaude() async {
         var carriedOn = 0
         let codex = ModelChoice(provider: "codex", model: "gpt-6.1-sol", effort: "high")
@@ -939,6 +961,13 @@ private final class World {
     func add(_ thread: AgentThread) {
         added = thread
         controller.threadsChanged([thread])
+    }
+
+    func recordWork() async {
+        guard var thread = added else { return }
+        thread.startedByAgent = true
+        thread.status = .running
+        _ = await controller.workRecord(of: [thread])
     }
 
     func hitClaudesLimit() async {

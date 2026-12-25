@@ -453,6 +453,7 @@ public struct ThreadOrigin: Sendable, Equatable {
         case person
         case thread(String)
         case unknown
+        case unread
     }
 
     public var title: String

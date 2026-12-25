@@ -616,7 +616,7 @@ extension AppController {
             switch origin.startedBy {
             case .person: return Array(origins.values)
             case .thread(let starter): next = starter
-            case .unknown: return nil
+            case .unknown, .unread: return nil
             }
         }
         return nil

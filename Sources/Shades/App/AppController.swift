@@ -107,6 +107,7 @@ final class AppController {
     var hiddenThreads: Set<String> = []
     var dispatchers: Set<String> = []
     var launchers: [String: String] = [:]
+    var launcherAsks = LauncherAsks()
     var relayLimit = RelayLimit()
     var correctionSends = CorrectionSends()
     var inbox: Inbox
