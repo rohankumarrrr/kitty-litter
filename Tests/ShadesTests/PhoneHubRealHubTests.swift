@@ -83,6 +83,27 @@ final class PhoneHubRealHubTests: XCTestCase {
         try await assertHoldsWhatAFreshHubWould(hub, mac.load)
     }
 
+    func testARealHubForgetsEveryWordWhenThePhonePageIsTurnedOffAndHoldsThemAllOnceItsOnAgain() async throws {
+        let (hub, mac) = try await connected()
+        XCTAssertEqual(try hub.saved().threadsWithWords.count, 200)
+        XCTAssertTrue(try hub.everythingSaved().contains("Made-up thread 0"))
+        mac.client.stop()
+        var isForgotten = false
+        mac.client.startForgettingPhones { isForgotten = true }
+        await until(seconds: 20) { isForgotten }
+        XCTAssertTrue(isForgotten)
+        for when in ["once it said so", "after a restart"] {
+            XCTAssertFalse(try hub.everythingSaved().contains("Made-up"), when)
+            hub.crash()
+            try await hub.start()
+        }
+        let sent = mac.traffic.snapshots.count
+        mac.client.start()
+        await until(seconds: 20) { mac.traffic.snapshots.count > sent && mac.traffic.isAnswered }
+        XCTAssertEqual(mac.traffic.snapshots.last?.type, "snapshot_sync")
+        try await assertHoldsWhatAFreshHubWould(hub, mac.load)
+    }
+
     private func assertHoldsWhatAFreshHubWould(_ hub: RealHub, _ load: PhoneHubLoad) async throws {
         let (fresh, _) = try await connected(load)
         let held = try hub.saved().snapshot
@@ -177,6 +198,13 @@ final class RealHub {
     func saved() throws -> Saved {
         let snapshot = try JSONSerialization.jsonObject(with: Data(contentsOf: file))
         return Saved(snapshot: try XCTUnwrap(snapshot as? [String: Any]))
+    }
+
+    func everythingSaved() throws -> String {
+        let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey])?.compactMap { $0 as? URL } ?? []
+        return try files.filter { try $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true }
+            .map { String(decoding: try Data(contentsOf: $0), as: UTF8.self) }
+            .joined(separator: "\n")
     }
 
     func lastWrite() throws -> String {

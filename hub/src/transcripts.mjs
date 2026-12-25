@@ -41,6 +41,7 @@ export class Transcripts {
 
   macSpoke() {
     this.readsWhenTheMacSpoke = this.t3.readsStarted;
+    this.forgetWhatIsntShown();
   }
 
   macSlept() {
@@ -50,11 +51,12 @@ export class Transcripts {
 
   landed(threadId) {
     if (this.isAsleep()) this.#keepTheNewer(threadId);
+    this.forgetWhatIsntShown();
   }
 
   look() {
     if (this.isStopped || !this.t3.connected || !this.isAsleep()) return;
-    this.#forgetTheGone();
+    this.forgetWhatIsntShown();
     const open = this.openThreads();
     for (const threadId of new Set([...open, ...this.t3.projections.keys(), ...this.tries.keys()])) {
       this.#keepFresh(threadId, open.has(threadId));
@@ -67,12 +69,17 @@ export class Transcripts {
     this.timer = null;
   }
 
-  #forgetTheGone() {
-    for (const threadId of new Set([...this.t3.projections.keys(), ...this.tries.keys()])) {
-      if (this.t3.threads.has(threadId) || this.t3.notListedYet.has(threadId)) continue;
+  forgetWhatIsntShown() {
+    for (const threadId of new Set([...this.t3.projections.keys(), ...(this.t3.cardProjections?.keys() || []), ...this.tries.keys()])) {
+      if (this.#isShown(threadId)) continue;
       this.t3.forgetThread(threadId);
       this.tries.delete(threadId);
     }
+  }
+
+  #isShown(threadId) {
+    const isHeldBack = !this.isAsleep() && this.state.snapshot.listed?.[threadId]?.mayBeRead === false;
+    return this.state.hasPhones && !isHeldBack && (this.t3.threads.has(threadId) || this.t3.notListedYet.has(threadId));
   }
 
   #keepTheNewer(threadId) {

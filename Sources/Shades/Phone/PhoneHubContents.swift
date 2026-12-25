@@ -26,6 +26,20 @@ struct PhoneHubContents {
     var listed: [String: Listed] = [:]
     var threads: [String: Thread] = [:]
 
+    private static let settingsTheHubKeeps: Set<String> = [
+        "timeZone", "serverSendsScreen", "macEnvironmentId", "kittens",
+        "quickModel", "frontierModel", "fallbackModel", "frontierMode", "claudeFallback",
+        "channelNotifications", "notifyFinished", "doNotDisturb", "followUpBehavior",
+        "privateFolders", "readableServerFolders",
+    ]
+
+    var withoutWords: PhoneHubContents {
+        var settings = rest.filter { Self.settingsTheHubKeeps.contains($0.key) }
+        let waiting = rest["waiting"] as? [String: Any] ?? [:]
+        settings["waiting"] = waiting.filter { ["lockdown", "settled"].contains($0.key) }
+        return PhoneHubContents(syncedAt: syncedAt, rest: settings)
+    }
+
     var object: [String: Any] {
         var object = rest
         object["syncedAt"] = syncedAt

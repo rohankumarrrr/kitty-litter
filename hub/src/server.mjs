@@ -223,12 +223,18 @@ export function createHubServer(options = {}) {
     watcher.bridgeSseId = sseId;
   }
 
+  const forgetWhatIsGone = () => {
+    bridge.forgetThreadsGoneWhileTheMacIsAway(t3.gone);
+    transcripts.forgetWhatIsntShown();
+  };
+
   bridge.on('macState', (awake) => {
     if (awake) {
       for (const watcher of watchers) {
         attachWatcherToMac(watcher);
       }
     } else {
+      forgetWhatIsGone();
       transcripts.macSlept();
       for (const watcher of watchers) {
         watcher.bridgeSseId = null;
@@ -245,6 +251,7 @@ export function createHubServer(options = {}) {
   });
 
   bridge.on('authSync', () => {
+    transcripts.forgetWhatIsntShown();
     for (const watcher of [...watchers]) {
       if (watcher.tokenHash && !state.hasPairedHash(watcher.tokenHash)) {
         closeWatcher(watcher);
@@ -252,7 +259,10 @@ export function createHubServer(options = {}) {
     }
   });
 
-  t3.on('shell', pushStandbyViews);
+  t3.on('shell', () => {
+    forgetWhatIsGone();
+    pushStandbyViews();
+  });
   t3.on('schedules', pushStandbyViews);
   t3.on('projection', ({ threadId }) => {
     transcripts.landed(threadId);
@@ -261,7 +271,7 @@ export function createHubServer(options = {}) {
   t3.on('connection', pushStandbyViews);
 
   async function pushNews({ thread, news }) {
-    if (bridge.macAwake) return;
+    if (bridge.macAwake || !state.hasPhones) return;
     const about = await pushAbout(thread, news, { state, t3, localKittens });
     if (!about || bridge.macAwake) return;
     await push.notify({ alertId: `hub:${thread.id}:${news.id}`, ...about });

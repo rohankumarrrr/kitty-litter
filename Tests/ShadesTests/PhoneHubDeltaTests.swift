@@ -89,6 +89,21 @@ final class PhoneHubDeltaTests: XCTestCase {
         }
     }
 
+    func testTheLastPhoneGoingTakesEveryWordOffTheHubAndTheNextOneBringsThemAllBack() throws {
+        for scene in PhoneHubScenes.all {
+            let settings = scene.contents.withoutWords
+            let left = try XCTUnwrap(try taken(from: scene.contents, to: settings))
+            XCTAssertEqual(left, try PhoneHubScript().tidied(settings.object), scene.name)
+            XCTAssertEqual(PhoneHubScenes.words.filter { left.contains($0) }, [], scene.name)
+            for title in scene.contents.listed.values.map(\.thread.title) { XCTAssertFalse(left.contains(title), "\(scene.name): \(title)") }
+            let kept = try waiting(in: left)
+            let before = try XCTUnwrap(scene.contents.rest["waiting"] as? [String: Any])
+            XCTAssertEqual(kept["lockdown"] as? NSObject, before["lockdown"] as? NSObject, scene.name)
+            XCTAssertEqual(kept["settled"] as? [String], before["settled"] as? [String], scene.name)
+            XCTAssertEqual(try taken(from: settings, to: scene.contents), try PhoneHubScript().tidied(scene.contents.object), scene.name)
+        }
+    }
+
     private func taken(from before: PhoneHubContents, to after: PhoneHubContents) throws -> String? {
         let hub = try PhoneHubScript()
         var frames = PhoneHubFrames(makeEpoch: { "one" })

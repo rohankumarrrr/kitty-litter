@@ -121,8 +121,14 @@ const RUN = 'ferry-run-3';
 function ferryAsking(t3) {
   t3.projects.set('proj-alpha', { id: 'proj-alpha', title: 'Ferry', workspaceRoot: '/made-up/server/ferry', repositoryIdentity: { canonicalKey: 'example.com/ferry' } });
   const ferry = new StandInThread(t3, 'ferry', 'Mochi: Ferry');
+  t3.messageTakers.set('ferry', (message) => {
+    ferry.start(`run-${ferry.runs.length + 1}`, message.text);
+    ferry.runs.at(-1).userMessageId = message.messageId;
+    ferry.items.at(-1).messageId = message.messageId;
+    ferry.save();
+  });
   ferry.start(RUN, 'Write the timetable');
-  ferry.say('It\'s ready. Shall I send it?');
+  ferry.say(`It's ready.\n\n\`\`\`shades-request\n${JSON.stringify({ ask: ASK, why: 'Ready to go.' })}\n\`\`\``);
   ferry.end();
 }
 
@@ -178,7 +184,7 @@ describe('A real hub process, killed and started again', { timeout: 60_000 }, ()
   it('takes an Allow while the Mac offers one, and never one the Mac took back or you dealt with there just before a crash', () => withHub(async (hub, t3) => {
     const pairs = { type: 'auth_sync', pairedHashes: [sha256Hex(PHONE_KEY)] };
     const sent = () => t3.rpcLog.filter((call) => call.payload?.type === 'message.dispatch').length;
-    const ask = { ask: ASK, readFromWords: true };
+    const ask = { ask: ASK, why: 'Ready to go.', readFromWords: false };
     const request = answerIdOf(RUN, markOfCard('ferry', { ask }));
     const report = { id: 'r-ferry', request, threadID: 'ferry', threadTitle: 'Ferry', kind: 'decision', text: 'It\'s ready', at: 1, machine: 'server' };
     const card = { ...report, ask, shown: 'the card with an Allow' };

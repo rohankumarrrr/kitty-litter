@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { after, before, describe, it } from 'node:test';
 import { decryptPayload, generateVapidKeyPair, toBase64Url } from '../src/push.mjs';
 import { createHubServer } from '../src/server.mjs';
+import { sha256Hex } from '../src/state.mjs';
 import { buildStandbyPhoneView } from '../src/view.mjs';
 import { createFakeT3Server, makeSignedToken, makeTempDir } from './helpers.mjs';
 
@@ -76,6 +77,7 @@ describe('What a push says on the lock screen while the Mac sleeps', { timeout: 
     });
     const vapid = generateVapidKeyPair();
     hub.state.syncAuth({
+      pairedHashes: [sha256Hex('made-up phone')],
       vapidPrivateKey: vapid.privateKey,
       vapidPublicKey: vapid.publicKey,
       pushSubscriptions: [{ endpoint: 'https://web.push.apple.com/names', p256dh: toBase64Url(phone.getPublicKey()), auth }],

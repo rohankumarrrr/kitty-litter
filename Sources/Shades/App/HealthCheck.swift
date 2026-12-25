@@ -456,8 +456,8 @@ enum HealthCheck {
             return HealthFinding(
                 check: phoneHub,
                 ok: false,
-                problem: "Your phone hub hasn't heard that you turned the phone page off, so a phone you'd paired may still open it there.",
-                fix: "I'll keep telling it while I'm running.",
+                problem: "You turned the phone page off, and your phone hub hasn't said it's forgotten your phones and what your threads say.",
+                fix: "I'll keep asking while I'm running. If this stays, your hub needs updating.",
                 advice: true
             )
         case .missingToken:

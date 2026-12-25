@@ -2,6 +2,7 @@ const MAY_BE_OLDER = [
   'status', 'isWorking', 'turnEnded', 'stoppedByUsageLimit', 'updatedAt', 'hasYou', 'hasYourWords',
   'lastRunID', 'activeRunID', 'lastRunEndedAt', 'pullRequest',
 ];
+const A_REPLYS_WORDING = ['text', 'workspaceFiles', 'earlierNotes', 'at', 'isStillGoing'];
 
 function text(value) {
   if (Array.isArray(value)) return `[${value.map(text).join()}]`;
@@ -13,7 +14,16 @@ function without(row, keys) {
   return Object.fromEntries(Object.entries(row).filter(([key]) => !keys.includes(key)));
 }
 
-function everythingIn(snapshot) {
+function messagesIn(snapshot) {
+  return Object.values(snapshot.threads).flatMap((thread) => thread.messages);
+}
+
+function beingWritten(disk, held) {
+  const now = new Map(messagesIn(held).map((message) => [message.id, message]));
+  return new Set(messagesIn(disk).filter(({ id, isStillGoing }) => isStillGoing && typeof now.get(id)?.text === 'string').map(({ id }) => id));
+}
+
+function everythingIn(snapshot, mayHaveEarlierWording) {
   const found = new Map();
   const keep = (place, value) => {
     if (value !== null && value !== undefined) found.set(place, text(value));
@@ -26,8 +36,7 @@ function everythingIn(snapshot) {
   for (const [id, thread] of Object.entries(threads)) {
     keep(`thread ${id}`, without(thread, [...MAY_BE_OLDER, 'messages']));
     for (const message of thread.messages) {
-      keep(`message ${message.id}`, message);
-      if (message.isStillGoing) found.set(`message ${message.id}`, 'being written');
+      keep(`message ${message.id}`, mayHaveEarlierWording.has(message.id) ? without(message, A_REPLYS_WORDING) : message);
     }
   }
   for (const [key, value] of Object.entries({ ...waiting, schedules, shadesRoutes })) {
@@ -38,8 +47,9 @@ function everythingIn(snapshot) {
 }
 
 export function leftBehind(disk, held) {
-  const now = everythingIn(held);
-  return [...everythingIn(disk)]
-    .filter(([place, words]) => !now.has(place) || (words !== 'being written' && words !== now.get(place)))
+  const mayHaveEarlierWording = beingWritten(disk, held);
+  const now = everythingIn(held, mayHaveEarlierWording);
+  return [...everythingIn(disk, mayHaveEarlierWording)]
+    .filter(([place, words]) => words !== now.get(place))
     .map(([place]) => place);
 }

@@ -175,6 +175,7 @@ final class PhoneHubClient {
     private var httpTasks: [String: Task<Void, Never>] = [:]
     private var onForgotten: (() -> Void)?
     private var forgettingID: String?
+    private var asksAgain = false
 
     init(
         settings: PhoneHubSettings,
@@ -247,11 +248,27 @@ final class PhoneHubClient {
     private func askToForgetPhones(on socket: PhoneHubSocket) {
         let id = UUID().uuidString
         forgettingID = id
-        sendJSON(Self.noPhones, on: socket)
+        asksAgain = false
+        for frame in Self.forgetEverything { sendJSON(frame, on: socket) }
         sendJSON(["type": "ping", "ts": id], on: socket)
     }
 
-    private static let noPhones: [String: Any] = ["type": "auth_sync", "pairedHashes": [], "pushSubscriptions": []]
+    private func hubAnswered(_ pong: [String: Any], then onForgotten: () -> Void) {
+        guard let forgettingID, pong["ts"] as? String == forgettingID else { return }
+        guard pong["forgotten"] as? Bool == true else {
+            asksAgain = pong["forgotten"] != nil
+            return
+        }
+        self.forgettingID = nil
+        self.onForgotten = nil
+        stop()
+        onForgotten()
+    }
+
+    private static let forgetEverything: [[String: Any]] = [
+        ["type": "snapshot_sync", "snapshot": [String: Any]()],
+        ["type": "auth_sync", "pairedHashes": [String](), "pushSubscriptions": [String](), "forgetEverything": true],
+    ]
 
     func stop(sendingSleep: Bool = false, forgettingPhones: Bool = false) {
         if sendingSleep, sync.hubTakesDeltas { sendLastSnapshot() }
@@ -269,21 +286,21 @@ final class PhoneHubClient {
         earlyFrames.removeAll()
         snapshotDeadline = nil
 
-        let lastWords: [String: Any]? = if forgettingPhones {
-            Self.noPhones
+        let lastFrames: [[String: Any]] = if forgettingPhones {
+            Self.forgetEverything
         } else if sendingSleep {
-            ["type": "mac_sleeping"]
+            [["type": "mac_sleeping"]]
         } else {
-            nil
+            []
         }
-        if let socket = activeForFinal, let lastWords {
-            let text = encodeJSON(lastWords)
+        if let socket = activeForFinal, let last = lastFrames.last {
+            for frame in lastFrames.dropLast() { sendJSON(frame, on: socket) }
             let timeout = Task {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 guard !Task.isCancelled else { return }
                 socket.close(code: .normalClosure)
             }
-            socket.send(text) { _ in
+            socket.send(encodeJSON(last)) { _ in
                 timeout.cancel()
                 socket.close(code: .normalClosure)
             }
@@ -307,6 +324,11 @@ final class PhoneHubClient {
 
     func networkPathChanged(_ path: PhoneHubNetworkPath) {
         apply(lifecycle.networkPathChanged(path))
+    }
+
+    func phonesChanged() {
+        syncAuthNow()
+        scheduleSnapshotSync()
     }
 
     func syncAuthNow() {
@@ -581,7 +603,11 @@ final class PhoneHubClient {
                     self.apply(self.lifecycle.attemptFailed(generation: gen, reason: "Heartbeat timed out."))
                     return
                 }
-                self.sendJSON(["type": "ping", "ts": self.millis(self.now())], on: socket)
+                if self.asksAgain {
+                    self.askToForgetPhones(on: socket)
+                } else {
+                    self.sendJSON(["type": "ping", "ts": self.millis(self.now())], on: socket)
+                }
             }
         }
     }
@@ -593,12 +619,7 @@ final class PhoneHubClient {
             let ts = msg["ts"] ?? millis(now())
             sendJSON(["type": "pong", "ts": ts], on: socket)
         case "pong":
-            if let forgettingID, msg["ts"] as? String == forgettingID, let onForgotten {
-                self.forgettingID = nil
-                self.onForgotten = nil
-                stop()
-                return onForgotten()
-            }
+            if let onForgotten { return hubAnswered(msg, then: onForgotten) }
             if sync.pongArrived(msg) { syncSnapshot(.whenClear) }
         case "snapshot_wanted":
             if sync.isWanted(msg) { syncSnapshot(.startingOver) }

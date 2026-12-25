@@ -5,7 +5,8 @@ const HOW_A_THREAD_IS_DOING = [
   'status', 'isWorking', 'turnEnded', 'stoppedByUsageLimit', 'updatedAt', 'hasYou', 'hasYourWords',
   'lastRunID', 'activeRunID', 'lastRunEndedAt', 'pullRequest',
 ];
-const WHICH_RUN_THE_MAC_HAS_HEARD_OF = ['lastRunID', 'isWorking'];
+const WHICH_RUN_THE_MAC_HAS_HEARD_OF = ['lastRunID', 'activeRunID', 'isWorking'];
+const A_REPLYS_WORDING = ['text', 'workspaceFiles', 'earlierNotes', 'at', 'isStillGoing'];
 const HOW_A_SERVER_THREAD_IS_DOING = HOW_A_THREAD_IS_DOING.filter((key) => !WHICH_RUN_THE_MAC_HAS_HEARD_OF.includes(key));
 
 function isObject(value) {
@@ -36,8 +37,8 @@ function losesOrChangesAField(before, after, mayWait) {
   return Object.keys({ ...before, ...after }).some((key) => !mayWait.includes(key) && !isSame(before[key], after[key]));
 }
 
-function isReplyStillBeingWritten(before, after) {
-  return before?.isStillGoing === true && typeof after.text === 'string';
+function isNewWordingOfAReplyBeingWritten(before, after) {
+  return before?.isStillGoing === true && typeof after.text === 'string' && !losesOrChangesAField(before, after, A_REPLYS_WORDING);
 }
 
 function mustBeSavedNow(key, before, after) {
@@ -75,7 +76,7 @@ function threadAfter(held, change) {
   const messages = messagesAfter(rowsOf(before), change.messages);
   return messages && {
     row: { ...change.row, messages },
-    savesNow: changesItsRow || losesOrChangesARow(before, messages, isReplyStillBeingWritten),
+    savesNow: changesItsRow || losesOrChangesARow(before, messages, isNewWordingOfAReplyBeingWritten),
   };
 }
 

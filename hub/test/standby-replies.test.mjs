@@ -543,7 +543,7 @@ describe('When the hub reads a thread', () => {
     mock.timers.enable({ apis: ['setTimeout', 'Date'], now: START });
     asked = [];
     open = [];
-    state = { snapshot: {} };
+    state = { snapshot: {}, hasPhones: true };
     t3 = new T3Client({ origin: 'http://127.0.0.1:1', stateDir: '/nowhere' });
     t3.connected = true;
     t3.call = (_, { threadId }) => new Promise((resolve, reject) => {

@@ -4,7 +4,7 @@ import http from 'node:http';
 import https from 'node:https';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-const DEFAULT_MAX_FRAME_BYTES = 80 * 1024 * 1024;
+export const DEFAULT_MAX_FRAME_BYTES = 80 * 1024 * 1024;
 const MAX_HEADER_BYTES = 14;
 const SMALL_PIECE_BYTES = 16 * 1024;
 

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { ensurePrivateDir } from './config.mjs';
 import { formatOffClaudeLimits } from './requests.mjs';
+import { STRICTEST_MODE } from './state.mjs';
 
 export const ROUTER_ALLOWED_TOOLS = ['WebSearch', 'ToolSearch'];
 export const ROUTER_DENIED_TOOLS = [
@@ -467,7 +468,7 @@ export class ServerRouter {
       const mode = fallback.provider.startsWith('antigravity') ? 'full-access' : 'approval-required';
       return { waits: false, model: fallback, runtimeMode: mode, offClaude: true };
     }
-    const mode = usual.provider.startsWith('antigravity') ? 'full-access' : (snap.frontierMode || 'full-access');
+    const mode = usual.provider.startsWith('antigravity') ? 'full-access' : (snap.frontierMode || STRICTEST_MODE);
     return { waits: false, model: usual, runtimeMode: mode, offClaude: usual.provider !== 'claudeAgent' };
   }
 

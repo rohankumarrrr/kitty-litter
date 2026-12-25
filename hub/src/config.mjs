@@ -39,6 +39,24 @@ export function writePrivateFileAtomic(filePath, content, mode = 0o600) {
   }
 }
 
+export function isWritten(filePath, value) {
+  try {
+    writePrivateFileAtomic(filePath, JSON.stringify(value), 0o600);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function isRemoved(filePath) {
+  try {
+    fs.rmSync(filePath, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function loadOrCreateBridgeToken(tokenFilePath) {
   const resolved = path.resolve(expandHome(tokenFilePath));
   if (fs.existsSync(resolved)) {

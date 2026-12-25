@@ -1,13 +1,11 @@
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { MacBridge } from '../src/bridge.mjs';
 import { takeSnapshotDelta } from '../src/delta.mjs';
 import { mayReadThread } from '../src/router.mjs';
-import { HubState, SNAPSHOT_SAVE_EVERY_MS, sanitizeSnapshot } from '../src/state.mjs';
-import { makeTempDir } from './helpers.mjs';
+import { SNAPSHOT_SAVE_EVERY_MS, sanitizeSnapshot } from '../src/state.mjs';
+import { Hub, contents, markersIn, withHub } from './hub-on-disk.mjs';
 import { leftBehind } from './left-behind.mjs';
 import { MacFrames } from './mac-frames.mjs';
 import { LESS, TOLD, deltaFrame, recorded, scenes, wholeFrame } from './recorded-frames.mjs';
@@ -15,28 +13,8 @@ import { LESS, TOLD, deltaFrame, recorded, scenes, wholeFrame } from './recorded
 const NEVER_SENT = ['SCREEN-WORDS', 'shot-1'];
 const NEVER_CUT_OFF = { heartbeatTimeoutMs: Number.MAX_SAFE_INTEGER };
 
-function ordered(value) {
-  if (Array.isArray(value)) return value.map(ordered);
-  if (value === null || typeof value !== 'object') return value;
-  return Object.fromEntries(Object.keys(value).sort().map((key) => [key, ordered(value[key])]));
-}
-
-function contents(snapshot) {
-  return JSON.stringify({
-    orderOfThreads: Object.keys(snapshot.threads),
-    orderOfListed: Object.keys(snapshot.listed),
-    ...ordered(JSON.parse(JSON.stringify(snapshot))),
-  });
-}
-
 function whatAWholeOneGives(scene) {
   return contents(sanitizeSnapshot(wholeFrame(scene).snapshot));
-}
-
-const markers = [...new Set(JSON.stringify(recorded).match(/\b[A-Z]+(?:-[A-Z]+)*-(?:\d+|[A-Z]+)\b/g))];
-
-function markersIn(text) {
-  return markers.filter((words) => text.includes(words));
 }
 
 const FERRY = {
@@ -62,92 +40,14 @@ function hasDealtWith(hub, requests) {
   return requests.every((request) => handled.has(request));
 }
 
+function holdsNoWords(hub, when) {
+  const { threads, listed, waiting: { reports, questions, approvals, ideas } } = hub.state.snapshot;
+  assert.deepEqual([threads, listed, reports, questions, approvals, ideas], [{}, {}, [], [], [], []], when);
+  assert.deepEqual([markersIn(hub.memory), markersIn(hub.disk)], [[], []], when);
+  assert.equal(hub.disk, hub.memory, when);
+}
+
 const NOTHING = { type: 'snapshot_delta', epoch: 'recorded', base: 0, revision: 1, syncedAt: 1, set: {}, unset: [], listed: { set: {}, gone: [] }, threads: { set: {}, gone: [] } };
-
-class MacSocket extends EventEmitter {
-  constructor() {
-    super();
-    this.isOpen = true;
-    this.heard = [];
-  }
-
-  says(frame) {
-    this.saysText(JSON.stringify(frame));
-  }
-
-  saysText(text) {
-    this.emit('received');
-    this.emit('message', text);
-  }
-
-  sendJson(message) {
-    this.heard.push(message);
-  }
-
-  close() {
-    this.isOpen = false;
-  }
-
-  terminate() {
-    this.drops();
-  }
-
-  drops() {
-    if (!this.isOpen) return;
-    this.isOpen = false;
-    this.emit('close');
-  }
-}
-
-class Hub {
-  constructor(options = {}) {
-    this.dir = makeTempDir();
-    this.options = options;
-    this.start();
-  }
-
-  start() {
-    this.state = new HubState({ stateDir: this.dir, bridgeToken: 'made-up', ...this.options });
-    this.bridge = new MacBridge({ state: this.state, ...this.options });
-  }
-
-  connect() {
-    const mac = new MacSocket();
-    this.bridge.attach(mac);
-    return mac;
-  }
-
-  get memory() {
-    return contents(this.state.snapshot);
-  }
-
-  get saved() {
-    const file = this.state.snapshotPath;
-    return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
-  }
-
-  get disk() {
-    return this.saved ? contents(this.saved) : '';
-  }
-
-  get leftOnDisk() {
-    return this.saved ? leftBehind(this.saved, this.state.snapshot) : [];
-  }
-
-  end() {
-    this.bridge.stop();
-    fs.rmSync(this.dir, { recursive: true, force: true });
-  }
-}
-
-function withHub(work, options) {
-  const hub = new Hub(options);
-  try {
-    return work(hub);
-  } finally {
-    hub.end();
-  }
-}
 
 describe('What the Mac sends once the hub holds a whole snapshot', () => {
   it('says on every pong that it takes deltas', () => withHub((hub) => {
@@ -188,11 +88,11 @@ describe('What the Mac sends once the hub holds a whole snapshot', () => {
       assert.equal(hub.disk, hub.memory);
     }
     mac.says(deltaFrame('quiet', 'working'));
-    assert.equal(hub.memory, whatAWholeOneGives(scenes.at(-1)));
+    holdsNoWords(hub, 'a delta on top of a whole one with no epoch');
     assert.deepEqual(mac.heard, [{ type: 'snapshot_wanted', epoch: 'recorded' }]);
   }));
 
-  it('leaves what it holds alone and asks for a whole one when a delta doesn\'t fit', () => withHub((hub) => {
+  it('uses no part of a delta that doesn\'t fit, forgets every word and asks for a whole one', () => withHub((hub) => {
     const good = deltaFrame('quiet', 'answered');
     const threadID = 'chores';
     const thread = good.threads.set[threadID];
@@ -242,7 +142,8 @@ describe('What the Mac sends once the hub holds a whole snapshot', () => {
       const at = { epoch: 'recorded', revision: 0, snapshot: hub.state.snapshot };
       assert.equal(takeSnapshotDelta(at, frame), null, `${name} is refused without throwing`);
       mac.says(frame);
-      assert.equal(hub.memory, whatAWholeOneGives('quiet'), name);
+      holdsNoWords(hub, name);
+      assert.deepEqual(hub.state.snapshot.kittens, sanitizeSnapshot(wholeFrame('quiet').snapshot).kittens, name);
       assert.deepEqual(mac.heard, [{ type: 'snapshot_wanted', epoch: frame.epoch }], name);
       mac.says(deltaFrame('quiet', 'answered'));
       assert.equal(mac.heard.length, 2, `${name}: nothing is taken until a whole one lands`);
@@ -259,10 +160,34 @@ describe('What the Mac sends once the hub holds a whole snapshot', () => {
     const depth = 50_000;
     mac.saysText(JSON.stringify(frame).replace('"DEEP"', `${'['.repeat(depth)}1${']'.repeat(depth)}`));
     assert.deepEqual(mac.heard, [{ type: 'snapshot_wanted', epoch: 'recorded' }]);
-    assert.equal(hub.memory, whatAWholeOneGives(TOLD));
+    holdsNoWords(hub, 'once it was refused');
     mac.says(wholeFrame(LESS));
     assert.equal(hub.memory, whatAWholeOneGives(LESS));
   }));
+
+  it('asks for a whole one once the deltas since the last add up to more than one frame may hold', () => {
+    const next = ['working', 'answered', 'quiet'];
+    const sizes = next.map((to, index) => JSON.stringify(deltaFrame(index ? next[index - 1] : 'quiet', to, 'recorded', index)).length);
+    const isTaken = (mostDeltaBytes) => withHub((hub) => {
+      const mac = hub.connect();
+      const goesThrough = () => next.map((to, index) => {
+        mac.heard = [];
+        mac.says(deltaFrame(index ? next[index - 1] : 'quiet', to, 'recorded', index));
+        return mac.heard.length === 0;
+      });
+      mac.says(wholeFrame('quiet'));
+      const first = goesThrough();
+      if (first.includes(false)) holdsNoWords(hub, `past ${mostDeltaBytes}`);
+      mac.says(wholeFrame('quiet'));
+      assert.deepEqual(goesThrough(), first, 'a whole one starts the count again');
+      return first;
+    }, { mostDeltaBytes });
+    const [one, two, three] = sizes;
+    assert.deepEqual(isTaken(one + two + three), [true, true, true]);
+    assert.deepEqual(isTaken(one + two + three - 1), [true, true, false]);
+    assert.deepEqual(isTaken(one + two - 1), [true, false, false]);
+    assert.deepEqual(isTaken(one - 1), [false, false, false]);
+  });
 
   it('takes a thread at the most the Mac sends as its oldest messages slide off', () => withHub((hub) => {
     const mac = hub.connect();
@@ -348,7 +273,9 @@ describe('When the hub writes what it holds to its disk', () => {
     whole.snapshot.waiting.approvals = [{ id: 'a1', threadID: 'notes', summary: 'Run the made-up check' }];
     whole.snapshot.waiting.ideas = [{ id: 'i1', threadID: 'notes', idea: { idea: 'Label the shelves', why: 'Easier', size: 'An hour' } }];
     whole.snapshot.waiting.sendingIdeas = ['i1'];
-    whole.snapshot.threads.notes.messages.push({ id: 'n3:reply', kind: 'reply', isStillGoing: true, text: 'Looking for the ladder' });
+    whole.snapshot.threads.notes.messages.push({
+      id: 'n3:reply', kind: 'reply', isStillGoing: true, at: 3, text: 'Looking for the ladder', failure: 'The shed was locked', files: [{ name: 'shed.png' }], workspaceFiles: [{ path: 'shed.md' }],
+    });
     return whole;
   }
 
@@ -387,6 +314,7 @@ describe('When the hub writes what it holds to its disk', () => {
     'a private folder more': ({ snapshot }) => ({ ...NOTHING, set: { privateFolders: [...snapshot.privateFolders, '/made-up/mochi'] } }),
     'a list of private folders that can\'t be read': () => ({ ...NOTHING, unset: ['privateFolders', 'readableServerFolders'] }),
     'the run the Mac has heard of on the server': ({ listed }) => listed('ferry', { lastRunID: 'ferry-run-4' }),
+    'the active run the Mac has heard of on the server': ({ listed }) => listed('ferry', { activeRunID: 'ferry-run-5' }),
     'a run on the server that\'s under way': ({ listed }) => listed('ferry', { isWorking: true }),
     'a thread on the server the Mac has just heard of': ({ snapshot }) => ({ ...NOTHING, listed: { set: { boat: { ...snapshot.listed.ferry, id: 'boat' } }, gone: [] } }),
     'everything waiting unset': () => ({ ...NOTHING, unset: ['waiting'] }),
@@ -414,6 +342,11 @@ describe('When the hub writes what it holds to its disk', () => {
     'a file\'s name': ({ message }) => message('chores', 0, { files: [{ name: 'less.txt' }] }),
     'what you wrote': ({ message }) => message('chores', 0, { text: 'Less' }),
     'a reply being written that lost its words': ({ message }) => message('notes', 4, { text: undefined }),
+    'what went wrong, cleared from a reply being written': ({ message }) => message('notes', 4, { text: 'Found the key', failure: undefined }),
+    'what went wrong in a reply being written': ({ message }) => message('notes', 4, { failure: 'The key broke' }),
+    'a picture\'s name on a reply being written': ({ message }) => message('notes', 4, { files: [{ name: 'less.png' }] }),
+    'a picture gone from a reply as it finished': ({ message }) => message('notes', 4, { text: 'All done', isStillGoing: false, files: undefined }),
+    'something no hub knows yet about a reply being written': ({ message }) => message('notes', 4, { mood: 'curious' }),
     'a message gone': ({ snapshot, thread }) => thread('chores', {}, { messages: { of: snapshot.threads.chores.messages.length, parts: [[1, 1]] } }),
     'a thread gone': () => ({ ...NOTHING, threads: { set: {}, gone: ['chores'] } }),
     'a row gone from the list': () => ({ ...NOTHING, listed: { set: {}, gone: ['chores'] } }),
@@ -424,13 +357,13 @@ describe('When the hub writes what it holds to its disk', () => {
       status: 'running', isWorking: true, turnEnded: true, stoppedByUsageLimit: true, updatedAt: 9, hasYourWords: true, lastRunID: 'x', activeRunID: 'x', lastRunEndedAt: 9, pullRequest: { number: 1, state: 'open', watched: true },
     }),
     'when a thread moved': ({ thread }) => thread('notes', { updatedAt: 9, hasYou: false }),
-    'a reply still being written': ({ message }) => message('notes', 4, { text: 'Found the ladder', earlierNotes: 2 }),
+    'a reply still being written': ({ message }) => message('notes', 4, { text: 'Found the ladder', earlierNotes: 2, at: 4 }),
     'that reply finished': ({ message }) => message('notes', 4, { text: 'All done', isStillGoing: false, workspaceFiles: [{ path: 'shelf.md' }] }),
     'usage moving': () => ({ ...NOTHING, set: { usage: { meter: '44% left' }, usageLine: '46% used' } }),
     'which threads are unread': () => ({ ...NOTHING, set: { unreadThreads: ['notes'] } }),
     'a new message': ({ added }) => added('chores', { id: 'c9:ask', text: 'Another' }),
     'a new thread': ({ snapshot }) => ({ ...NOTHING, listed: { set: { fresh: { ...snapshot.listed.notes, id: 'fresh' } }, gone: [] }, threads: { set: { fresh: { row: { id: 'fresh', title: 'Fresh' }, messages: { of: 0, parts: [{ id: 'f1', text: 'Hello' }] } } }, gone: [] } }),
-    'how a thread on the server is doing, in a run the Mac had heard of': ({ listed }) => listed('ferry', { status: 'failed', turnEnded: true, updatedAt: 9, activeRunID: 'x', lastRunEndedAt: 9 }),
+    'how a thread on the server is doing, in a run the Mac had heard of': ({ listed }) => listed('ferry', { status: 'failed', turnEnded: true, updatedAt: 9, lastRunEndedAt: 9 }),
     'a new routine and a new route': ({ snapshot }) => ({ ...NOTHING, set: { schedules: [...snapshot.schedules, { id: 'w2' }], shadesRoutes: [...snapshot.shadesRoutes, { id: 's2' }] } }),
   };
 
@@ -538,17 +471,21 @@ describe('When the hub writes what it holds to its disk', () => {
     assert.equal(fs.existsSync(left), false);
   }));
 
-  it('forgets every word when the Mac goes before answering for a delta that didn\'t fit', () => {
-    for (const leave of [(mac) => mac.says({ type: 'mac_sleeping' }), (mac) => mac.drops()]) {
+  it('holds no word from a delta that didn\'t fit until the Mac answers, whether the Mac goes first or the hub crashes', () => {
+    const ways = {
+      'the Mac sleeps': (_hub, mac) => mac.says({ type: 'mac_sleeping' }),
+      'the Mac drops': (_hub, mac) => mac.drops(),
+      'the hub crashes': (hub) => hub.start(),
+    };
+    for (const [name, way] of Object.entries(ways)) {
       withHub((hub) => {
         const mac = hub.connect();
         mac.says(wholeFrame('answered'));
+        assert.ok(hub.memory.includes('PLANS-REPLY-1'));
         mac.says(deltaFrame('answered', 'plans turn private', 'another'));
-        assert.ok(hub.memory.includes('PLANS-REPLY-1'), 'the Mac is awake and about to answer');
-        leave(mac);
-        assert.deepEqual(markersIn(hub.memory), []);
-        assert.deepEqual(markersIn(hub.disk), []);
-        assert.equal(hub.state.snapshot.kittens.length, 2);
+        way(hub, mac);
+        holdsNoWords(hub, name);
+        assert.equal(hub.state.snapshot.kittens.length, 2, name);
       });
     }
   });
@@ -561,7 +498,7 @@ describe('When the hub writes what it holds to its disk', () => {
     const mac = hub.connect();
     mac.says(wholeFrame(TOLD));
     assert.deepEqual([mayRead(hub), mayRead(hub, SOMEWHERE_NEW)], [true, true]);
-    leaves(mac, deltaFrame(TOLD, LESS, 'another'));
+    mac.says(deltaFrame(TOLD, LESS, 'another'));
     const { lockdown } = wholeFrame(TOLD).snapshot.waiting;
     assert.deepEqual(settledIn(TOLD), ['ferry-1', 'ferry-3']);
     const holds = (when) => {
@@ -572,6 +509,8 @@ describe('When the hub writes what it holds to its disk', () => {
       assert.deepEqual([mayRead(hub), mayRead(hub, SOMEWHERE_NEW)], [false, false], when);
     };
     holds('once it has forgotten');
+    mac.drops();
+    holds('once the Mac has gone');
     hub.start();
     holds('after a restart');
     leaves(hub.connect(), deltaFrame(TOLD, LESS));
@@ -780,13 +719,13 @@ describe('Every order of changes, lost frames, drops, restarts and sleep', () =>
       if (this.missedOne) {
         assert.deepEqual(this.mac.heard, [{ type: 'snapshot_wanted', epoch: `epoch ${this.epochs}` }]);
         this.isAsked = true;
+        this.isForgotten = true;
         return;
       }
       this.hubHas = to;
     }
 
     leave() {
-      if (this.isLinked && this.isAsked) this.isForgotten = true;
       this.missedOne = false;
       this.isAsked = false;
     }
@@ -813,10 +752,10 @@ describe('Every order of changes, lost frames, drops, restarts and sleep', () =>
     get state() {
       const { scene, sent, hubHas, losesNext, missedOne, isAsked, isForgotten, mayBeOlder, isAsleep, isLinked, hub } = this;
       const { isSnapshotUnsaved, oldSnapshotMustGo } = hub.state;
-      const { macAwake, wantsSnapshot } = hub.bridge;
+      const { macAwake } = hub.bridge;
       return JSON.stringify([
         scene, sent, hubHas, losesNext, missedOne, isAsked, isForgotten, mayBeOlder, isAsleep, isLinked,
-        isSnapshotUnsaved, oldSnapshotMustGo, macAwake, wantsSnapshot, hub.memory, hub.disk,
+        isSnapshotUnsaved, oldSnapshotMustGo, macAwake, hub.memory, hub.disk,
       ]);
     }
 

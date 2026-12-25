@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { ensurePrivateDir, screenAndMachine, writePrivateFileAtomic } from './config.mjs';
+import { ensurePrivateDir, isRemoved, isWritten, screenAndMachine, writePrivateFileAtomic } from './config.mjs';
 import { takeSnapshotDelta } from './delta.mjs';
 
 export const MAX_UPLOAD_FILES = 10;
@@ -10,6 +10,8 @@ export const MAX_FILE_BYTES = 50 * 1024 * 1024;
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 export const UPLOAD_TTL_MS = 10 * 60 * 1000;
 export const SNAPSHOT_SAVE_EVERY_MS = 5 * 60 * 1000;
+export const STRICTEST_MODE = 'approval-required';
+const MODES = [STRICTEST_MODE, 'auto-accept-edits', 'auto', 'full-access'];
 
 export function sha256Hex(value) {
   return crypto.createHash('sha256').update(value).digest('hex');
@@ -225,7 +227,7 @@ export function sanitizeSnapshot(raw, fallbackSyncedAt = null) {
     quickModel: isPlainObject(raw.quickModel) ? raw.quickModel : undefined,
     frontierModel: isPlainObject(raw.frontierModel) ? raw.frontierModel : undefined,
     fallbackModel: isPlainObject(raw.fallbackModel) ? raw.fallbackModel : undefined,
-    frontierMode: typeof raw.frontierMode === 'string' ? raw.frontierMode : undefined,
+    frontierMode: MODES.includes(raw.frontierMode) ? raw.frontierMode : undefined,
     channelNotifications: isPlainObject(raw.channelNotifications) ? raw.channelNotifications : {},
     notifyFinished: typeof raw.notifyFinished === 'string' ? raw.notifyFinished : 'off',
     doNotDisturb: raw.doNotDisturb === true,
@@ -240,6 +242,25 @@ export function sanitizeSnapshot(raw, fallbackSyncedAt = null) {
     started: isPlainObject(raw.started) ? raw.started : {},
     stoppedChildren: isPlainObject(raw.stoppedChildren) ? raw.stoppedChildren : {},
     userStopped: isPlainObject(raw.userStopped) ? raw.userStopped : {},
+  };
+}
+
+function withoutWords({ threads, listed, schedules, waiting, shadesRoutes, priorities, ...rest }) {
+  const settledBefore = [...(waiting.settledBefore || []), ...(waiting.settled || [])];
+  return sanitizeSnapshot({ ...rest, waiting: { lockdown: waiting.lockdown, settledBefore } });
+}
+
+function withoutThreads(snapshot, isGone) {
+  const stays = (rows) => rows.filter((row) => !isGone(row.threadID));
+  const others = (byThread) => Object.fromEntries(Object.entries(byThread).filter(([id]) => !isGone(id)));
+  const { threads, listed, unreadThreads, waiting } = snapshot;
+  const { approvals, questions, reports, ideas } = waiting;
+  return {
+    ...snapshot,
+    threads: others(threads),
+    listed: others(listed),
+    unreadThreads: unreadThreads.filter((id) => !isGone(id)),
+    waiting: { ...waiting, approvals: stays(approvals), questions: stays(questions), reports: stays(reports), ideas: stays(ideas) },
   };
 }
 
@@ -265,6 +286,12 @@ function sanitizeReconcile(raw) {
   };
 }
 
+function takesAKeyOrAnAddressAway(before, after) {
+  const addresses = new Set(after.pushSubscriptions.map(({ endpoint }) => endpoint));
+  return before.pairedHashes.some((hash) => !after.pairedHashes.includes(hash))
+    || before.pushSubscriptions.some(({ endpoint }) => !addresses.has(endpoint));
+}
+
 const nameOf = ({ id, shown }) => JSON.stringify([id, shown]);
 
 function madeAt(row) {
@@ -284,13 +311,14 @@ export class HubState {
     this.snapshotSaveTimer = null;
     this.isSnapshotUnsaved = false;
     this.oldSnapshotMustGo = false;
+    this.oldAuthMustGo = false;
 
     ensurePrivateDir(this.stateDir, 0o700);
     ensurePrivateDir(this.assetsDir, 0o700);
     this.#removeUnfinishedSnapshots();
 
     this.assets = new Map();
-    this.auth = this.#readJson(this.authPath, defaultAuth());
+    this.auth = { ...defaultAuth(), ...this.#readJson(this.authPath, {}) };
     this.snapshot = sanitizeSnapshot(this.#readJson(this.snapshotPath, defaultSnapshot()));
     this.reconcile = sanitizeReconcile(this.#readJson(this.reconcilePath, {}));
     this.onRecorded = () => {};
@@ -346,7 +374,7 @@ export class HubState {
     for (const [urlPath, asset] of this.assets.entries()) {
       index[urlPath] = { type: asset.type, file: `${assetDiskKey(urlPath)}.bin` };
     }
-    writePrivateFileAtomic(path.join(this.assetsDir, 'index.json'), JSON.stringify(index), 0o600);
+    isWritten(path.join(this.assetsDir, 'index.json'), index);
   }
 
   syncAssets(entries) {
@@ -370,8 +398,11 @@ export class HubState {
       const prev = this.assets.get(entry.path);
       if (prev && prev.etag === asset.etag && prev.type === asset.type) continue;
       this.assets.set(entry.path, asset);
-      writePrivateFileAtomic(path.join(this.assetsDir, `${assetDiskKey(entry.path)}.bin`), body, 0o600);
-      changed = true;
+      try {
+        writePrivateFileAtomic(path.join(this.assetsDir, `${assetDiskKey(entry.path)}.bin`), body, 0o600);
+        changed = true;
+      } catch {
+      }
     }
     if (changed) this.#saveAssetsManifest();
   }
@@ -392,16 +423,34 @@ export class HubState {
         ? payload.pushSubscriptions.filter((s) => s && typeof s.endpoint === 'string')
         : this.auth.pushSubscriptions,
     };
+    this.oldAuthMustGo ||= takesAKeyOrAnAddressAway(this.auth, next);
     this.auth = next;
-    writePrivateFileAtomic(this.authPath, JSON.stringify(next), 0o600);
-    if (next.pairedHashes.length === 0) this.#forgetNewPushAddresses();
+    this.#saveAuth();
+    if (!this.hasPhones) this.#forgetNewPushAddresses();
+  }
+
+  #saveAuth() {
+    const isSaved = isWritten(this.authPath, this.auth);
+    if (!isSaved && !(this.oldAuthMustGo && isRemoved(this.authPath))) return;
+    if (!isSaved) isWritten(this.authPath, this.auth);
+    this.oldAuthMustGo = false;
   }
 
   #forgetNewPushAddresses() {
     const kept = this.reconcile.actions.filter((action) => action.kind !== 'pushSubscribe');
     if (kept.length === this.reconcile.actions.length) return;
     this.reconcile.actions = kept;
-    writePrivateFileAtomic(this.reconcilePath, JSON.stringify(this.reconcile), 0o600);
+    isWritten(this.reconcilePath, this.reconcile);
+  }
+
+  forgetEverything() {
+    this.auth = defaultAuth();
+    this.reconcile = sanitizeReconcile({});
+    this.uploadedFiles.clear();
+    this.clearStandbyOverlay();
+    this.#replaceSnapshot({}, { savesNow: true });
+    this.oldAuthMustGo = !isRemoved(this.authPath);
+    return isRemoved(this.reconcilePath) && !this.oldAuthMustGo && !this.oldSnapshotMustGo;
   }
 
   addPushSubscription(subscription) {
@@ -423,6 +472,10 @@ export class HubState {
     if (this.auth.pairedHashes.includes(hash)) return;
     this.auth = { ...this.auth, pairedHashes: [...this.auth.pairedHashes, hash] };
     writePrivateFileAtomic(this.authPath, JSON.stringify(this.auth), 0o600);
+  }
+
+  get hasPhones() {
+    return this.auth.pairedHashes.length > 0;
   }
 
   hasPairedHash(candidateHash) {
@@ -458,9 +511,15 @@ export class HubState {
   }
 
   forgetWords() {
-    const { threads, listed, schedules, waiting, shadesRoutes, priorities, ...rest } = this.snapshot;
-    const settledBefore = [...(waiting.settledBefore || []), ...(waiting.settled || [])];
-    this.#replaceSnapshot({ ...rest, waiting: { lockdown: waiting.lockdown, settledBefore } }, { savesNow: true });
+    this.#replaceSnapshot(withoutWords(this.snapshot), { savesNow: true });
+  }
+
+  forgetThreads(threadIds) {
+    const { threads, listed } = this.snapshot;
+    const held = new Set([...threadIds].filter((id) => Object.hasOwn(threads, id) || Object.hasOwn(listed, id)));
+    if (held.size === 0) return false;
+    this.#replaceSnapshot(withoutThreads(this.snapshot, (id) => held.has(id)), { savesNow: true });
+    return true;
   }
 
   #takeFromTheMac(raw, { savesNow }) {
@@ -469,11 +528,7 @@ export class HubState {
     this.saveSnapshot();
     if (this.isSnapshotUnsaved) return;
     const reconcile = { ...this.reconcile, takenSince: [] };
-    try {
-      writePrivateFileAtomic(this.reconcilePath, JSON.stringify(reconcile), 0o600);
-      this.reconcile = reconcile;
-    } catch {
-    }
+    if (isWritten(this.reconcilePath, reconcile)) this.reconcile = reconcile;
   }
 
   #replaceSnapshot(raw, { savesNow }) {
@@ -497,22 +552,22 @@ export class HubState {
     clearTimeout(this.snapshotSaveTimer);
     this.snapshotSaveTimer = null;
     if (!this.isSnapshotUnsaved) return;
-    try {
-      writePrivateFileAtomic(this.snapshotPath, JSON.stringify(this.snapshot), 0o600);
+    if (isWritten(this.snapshotPath, this.snapshot) || (this.oldSnapshotMustGo && this.#isSavedOverTheOldOne())) {
       this.isSnapshotUnsaved = false;
       this.oldSnapshotMustGo = false;
-    } catch {
-      if (this.oldSnapshotMustGo) this.#removeSavedSnapshot();
+    } else {
       this.#saveSnapshotLater();
     }
   }
 
-  #removeSavedSnapshot() {
-    try {
-      fs.rmSync(this.snapshotPath, { force: true });
-      this.oldSnapshotMustGo = false;
-    } catch {
+  #isSavedOverTheOldOne() {
+    const bare = withoutWords(this.snapshot);
+    if (!isWritten(this.snapshotPath, bare)) {
+      if (!isRemoved(this.snapshotPath)) return false;
+      isWritten(this.snapshotPath, bare);
     }
+    this.oldSnapshotMustGo = false;
+    return isWritten(this.snapshotPath, this.snapshot);
   }
 
   recordReconcileAction(action) {
@@ -543,7 +598,7 @@ export class HubState {
       actions: this.reconcile.actions.filter((action) => !isAcked(action)),
       takenSince: [...this.reconcile.takenSince, ...takenByMac],
     };
-    writePrivateFileAtomic(this.reconcilePath, JSON.stringify(this.reconcile), 0o600);
+    isWritten(this.reconcilePath, this.reconcile);
   }
 
   refusedTries(request) {

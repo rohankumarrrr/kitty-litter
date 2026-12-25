@@ -47,9 +47,6 @@ extension AppController {
             self?.stage.showPairing(nil)
             self?.say(CatWords.phonePaired, fades: true)
         }
-        link.onAuthChanged = { [weak self] in
-            self?.phoneHub?.syncAuthNow()
-        }
         link.onWatching = { [weak self] selections in
             self?.channels.phoneLookingAt(selections)
         }
@@ -166,7 +163,7 @@ extension AppController {
             buildAssets: { [] },
             buildAuth: { PhoneHubClient.AuthPayload(pairedHashes: [], vapidPrivateKey: "", vapidPublicKey: "", pushSubscriptions: []) },
             buildSnapshot: { nil },
-            applyReconcile: { _ in [] },
+            applyReconcile: { [weak self] in self?.applyPhoneHubReconcile($0) ?? [] },
             now: now,
             makeSocket: openPhoneHubSocket
         )
@@ -210,8 +207,9 @@ extension AppController {
                     pushSubscriptions: link.pushes.savedSubscriptions
                 )
             },
-            buildSnapshot: { [weak self] in
-                self?.buildPhoneHubSnapshot()
+            buildSnapshot: { [weak self, weak link] in
+                let contents = self?.buildPhoneHubSnapshot()
+                return link?.door.hasPhones == true ? contents : contents?.withoutWords
             },
             applyReconcile: { [weak self] actions in
                 self?.applyPhoneHubReconcile(actions) ?? []
@@ -222,6 +220,7 @@ extension AppController {
         client.onStatusChange = { [weak self] next in
             self?.phoneHubStatusChanged(next)
         }
+        link.onAuthChanged = { [weak client] in client?.phonesChanged() }
         phoneHub = client
         phoneHubStatus = client.status
         refreshPhoneHubRepositories()

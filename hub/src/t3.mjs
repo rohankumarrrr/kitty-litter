@@ -1251,6 +1251,7 @@ export class T3Client extends EventEmitter {
     this.hasListedThreads = false;
     this.shellFresh = false;
     this.notListedYet = new Set();
+    this.gone = new Set();
     this.scheduledTasks = new Map();
     this.projections = new Map();
     this.cardProjections = new Map();
@@ -1523,6 +1524,7 @@ export class T3Client extends EventEmitter {
               if (!item.resolvedRepositoryIdentityRoots && Array.isArray(item.snapshot.threads)) {
                 const before = this.threads;
                 this.threads = new Map();
+                this.gone.clear();
                 for (const t of item.snapshot.threads) {
                   if (t && t.id) this.#upsertThreadShell(t, before.get(t.id));
                 }
@@ -1532,13 +1534,13 @@ export class T3Client extends EventEmitter {
               changed = true;
             } else if (item.kind === 'thread.updated' && item.thread) {
               if (item.location === 'archive') {
-                this.threads.delete(item.thread.id);
+                this.#removeThread(item.thread.id);
               } else {
                 this.#upsertThreadShell(item.thread);
               }
               changed = true;
             } else if (item.kind === 'thread.removed' && item.threadId) {
-              this.threads.delete(item.threadId);
+              this.#removeThread(item.threadId);
               changed = true;
             } else if (item.kind === 'project.updated' && item.project) {
               this.projects.set(item.project.id, item.project);
@@ -1554,9 +1556,16 @@ export class T3Client extends EventEmitter {
     );
   }
 
+  #removeThread(threadId) {
+    this.threads.delete(threadId);
+    this.notListedYet.delete(threadId);
+    this.gone.add(threadId);
+  }
+
   #upsertThreadShell(shell, prev = this.threads.get(shell.id)) {
     this.threads.set(shell.id, shell);
     this.notListedYet.delete(shell.id);
+    this.gone.delete(shell.id);
     if (shell.lastErrorClass === 'usage_limit' && shell.providerInstanceId === 'claudeAgent') {
       const resetMs = shell.usageLimitResetAt ? parseTimestamp(shell.usageLimitResetAt) : this.now() + 15 * 60 * 1000;
       if (resetMs > this.now() && resetMs - this.now() <= 8 * 24 * 60 * 60 * 1000) {
