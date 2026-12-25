@@ -869,7 +869,7 @@ final class PhoneHubTests: XCTestCase {
 
         var revokedReq = URLRequest(url: try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/events?key=routines")))
         revokedReq.setValue("Bearer \(phoneToken)", forHTTPHeaderField: "Authorization")
-        let (_, revokedResp) = try await session.data(for: revokedReq)
+        let (_, revokedResp) = try await session.bytes(for: revokedReq)
         XCTAssertEqual((revokedResp as? HTTPURLResponse)?.statusCode, 401)
     }
 
