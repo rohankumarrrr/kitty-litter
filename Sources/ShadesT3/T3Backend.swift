@@ -210,7 +210,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
             continuation.yield(.started(threadID: threadID))
 
             let runID = result.projection.runs.lazy.compactMap(\.value).first { $0.userMessageId == messageID }?.id
-            let tracker = TurnProgress(T3TurnTracker(threadID: threadID, messageID: messageID, threadTitle: title, runID: runID))
+            let tracker = TurnProgress(T3TurnTracker(threadID: threadID, messageID: messageID, threadTitle: title, runID: runID, provider: chosen.instanceId))
             await follow(threadID: threadID, afterSequence: result.sequence, tracker: tracker, continuation: continuation)
         }
     }
@@ -448,7 +448,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
             modelSelection: model,
             deliveryIntent: steers ? "steer" : nil
         )
-        let tracker = TurnProgress(T3TurnTracker(threadID: threadID, messageID: messageID, threadTitle: title))
+        let tracker = TurnProgress(T3TurnTracker(threadID: threadID, messageID: messageID, threadTitle: title, provider: model?.instanceId ?? choice?.provider ?? ""))
 
         await follow(threadID: threadID, afterSequence: nil, tracker: tracker, continuation: continuation) { [self, socket] in
             var current = message

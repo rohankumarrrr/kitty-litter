@@ -567,6 +567,31 @@ final class T3WireTests: XCTestCase {
         XCTAssertEqual(T3Wire.approvalSummary(kind: .mcpElicitation, item: nil), "A tool has a question")
     }
 
+    func testAReasonIsNeverShownAsWhatAnApprovalWouldDo() throws {
+        let item = { (driver: String) in
+            try self.turnItem(#"{"id":"i","type":"approval_request","status":"running","prompt":"Let me tidy up?","nativeItemRef":{"driver":"\#(driver)","nativeId":"n"}}"#)
+        }
+        let kinds: [(ApprovalKind, String, String)] = [
+            (.command, "Run a command", "Run: Let me tidy up?"),
+            (.fileChange, "Change some files", "Change: Let me tidy up?"),
+            (.fileRead, "Read a file", "Read: Let me tidy up?"),
+        ]
+        for (kind, unnamed, named) in kinds {
+            XCTAssertEqual(T3Wire.approvalSummary(kind: kind, item: try item("codex")), unnamed, "Codex's prompt is its reason")
+            XCTAssertEqual(T3Wire.approvalSummary(kind: kind, item: try item("claudeAgent")), named, "Claude's is what it would do")
+        }
+        XCTAssertEqual(T3Wire.approvalSummary(kind: .permission, item: try item("codex")), "Let me tidy up?", "a permission has nothing else to say")
+
+        let nameless = try turnItem(#"{"id":"i","type":"approval_request","status":"running","prompt":"Let me tidy up?"}"#)
+        XCTAssertEqual(T3Wire.approvalSummary(kind: .command, item: nameless, provider: "codex"), "Run a command", "the thread's own provider says whose it is")
+        XCTAssertEqual(T3Wire.approvalSummary(kind: .command, item: nameless, provider: "claudeAgent"), "Run: Let me tidy up?")
+
+        let command = try turnItem(#"{"id":"n","type":"command_execution","status":"running","input":"rm -rf build"}"#)
+        XCTAssertEqual(T3Wire.approvalSummary(kind: .command, item: try item("codex"), related: command), "Run: rm -rf build")
+        let file = try turnItem(#"{"id":"n","type":"file_change","status":"running","fileName":"notes.txt"}"#)
+        XCTAssertEqual(T3Wire.approvalSummary(kind: .fileRead, item: try item("codex"), related: file), "Read: notes.txt")
+    }
+
     func testLongSummariesAreMarkedAsCutShort() throws {
         let json = #"{"id":"i","type":"approval_request","status":"running","prompt":"\#(String(repeating: "x", count: 1000))"}"#
         let item = try T3Wire.decoder().decode(T3Wire.TurnItem.self, from: Data(json.utf8))

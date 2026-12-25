@@ -7438,7 +7438,7 @@ extension FlowTests {
             controller.channelsPressed(selecting: selection)
             stage.visibleChannelsWindowID = 777
             stage.isViewingChannelsWindow = true
-            stage.isChannelsOnSettingsOrCustomSection = false
+            stage.isChannelsOnCustomPage = false
             context.snapshotValue = ScreenSnapshot(appName: "Safari", screenshotJPEG: Data("safari-shot".utf8), isViewingAppWindow: true, appWindowJPEG: Data("sensitive-window".utf8))
             backend.routerSays["why is this card clipped?"] = "KITTEN: 1"
             let before = backend.sent.count
@@ -7458,7 +7458,7 @@ extension FlowTests {
             controller.channelsPressed(selecting: selection)
             stage.visibleChannelsWindowID = 777
             stage.isViewingChannelsWindow = true
-            stage.isChannelsOnSettingsOrCustomSection = custom
+            stage.isChannelsOnCustomPage = custom
             context.snapshotValue = ScreenSnapshot(appName: "Safari", screenshotJPEG: Data("safari-shot".utf8), isViewingAppWindow: true, appWindowJPEG: Data("safe-window".utf8))
             backend.routerSays["why is this card clipped?"] = "KITTEN: 1"
             let before = backend.sent.count

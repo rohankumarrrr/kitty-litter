@@ -454,6 +454,27 @@ extension PressChromeTests {
         }
     }
 
+    func testWhatAnApprovalWouldRunIsDrawnExactlyAsItIs() throws {
+        for summary in [
+            "Run: echo `date` **now** [here](https://example.com)",
+            "Run: echo 'one\n# two\n- three' > notes.txt",
+            "Run: echo \"```\" && echo ````done````",
+        ] {
+            var asked = approval
+            asked.summary = summary
+            let (_, view, _) = messages(ChannelBook.build(
+                kittens: [steve],
+                threads: [thread("s1", of: steve, title: "Resume")],
+                transcripts: [:],
+                isReading: false,
+                unreadable: 0,
+                cantReachT3: false,
+                waiting: Waiting(approvals: [asked])
+            ))
+            XCTAssertNoThrow(try boardRow(summary, in: view), summary)
+        }
+    }
+
     func testAnApprovalsButtonsAnswerItOrOpenItsThread() throws {
         for (title, decision) in [("Deny", ApprovalDecision.decline), ("Allow", .accept), ("Allow for this session", .acceptForSession)] {
             try pressEveryWay(title, on: "Run: ls") { _, calls, name in

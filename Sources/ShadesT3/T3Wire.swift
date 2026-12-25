@@ -1319,22 +1319,23 @@ enum T3Wire {
         return Dictionary(filed) { first, _ in first }
     }
 
-    // Outside the repo: Claude puts the command in prompt, but Codex puts its reason there, so the command comes from related.
-    static func approvalSummary(kind: ApprovalKind, item: TurnItem?, related: TurnItem? = nil) -> String {
-        let said = item?.prompt ?? item?.title ?? item?.reason
+    // Outside the repo: Claude puts what it would do in prompt, but Codex puts its reason there and what it would do in the item it names.
+    static func approvalSummary(kind: ApprovalKind, item: TurnItem?, related: TurnItem? = nil, provider: String = "") -> String {
+        let said = item?.prompt ?? item?.title
+        let wouldDo = (item?.nativeItemRef?.driver ?? provider).hasPrefix("codex") ? nil : said
         switch kind {
         case .command:
-            let command = related?.input?.value.map(unwrappedCommand) ?? said
+            let command = related?.input?.value.map(unwrappedCommand) ?? wouldDo
             return shortened(command).map { "Run: \($0)" } ?? "Run a command"
         case .fileChange:
-            return shortened(related?.fileName ?? said).map { "Change: \($0)" } ?? "Change some files"
+            return shortened(related?.fileName ?? wouldDo).map { "Change: \($0)" } ?? "Change some files"
         case .fileRead:
-            return shortened(said).map { "Read: \($0)" } ?? "Read a file"
+            return shortened(related?.fileName ?? wouldDo).map { "Read: \($0)" } ?? "Read a file"
         case .mcpElicitation:
             let asker = item?.appName ?? "A tool"
             return shortened(said).map { "\(asker) asks: \($0)" } ?? "\(asker) has a question"
         case .permission:
-            return shortened(said) ?? "Get more permissions"
+            return shortened(said ?? item?.reason) ?? "Get more permissions"
         }
     }
 

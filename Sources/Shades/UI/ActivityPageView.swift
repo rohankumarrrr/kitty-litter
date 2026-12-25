@@ -1210,7 +1210,7 @@ final class ActivityPageView: QuietView {
         let age = CatWords.age(of: request.createdAt, now: currentNow)
         let meta = [cleanTitle.isEmpty ? nil : cleanTitle, age, CatWords.ignoreLeavesItWaiting].compactMap { $0 }.joined(separator: " · ")
         let title = ApprovalCardCopy.title(for: request)
-        let detail = "`\(request.summary)`"
+        let detail = CatWords.codeBlock(request.summary)
         let openTitle = book.knows(thread: threadID) ? CatWords.viewThread : CatWords.openInT3
         var overflowTitles: [String] = []
         if ApprovalPolicy.offersSessionAllow(request.kind) { overflowTitles.append("Allow for this session") }

@@ -341,7 +341,7 @@ final class T3ThreadListTests: XCTestCase {
     func testPendingApprovalShowsOnceItsWordsAreKnown() throws {
         var list = T3ThreadList()
         list.apply(try snapshot(threads: [thread(id: "t", status: "waiting", pending: pendingCommand)]))
-        XCTAssertEqual(list.pendingApprovals, [.init(requestID: "request-1", threadID: "t", kind: .command)])
+        XCTAssertEqual(list.pendingApprovals, [.init(requestID: "request-1", threadID: "t", kind: .command, provider: "claudeAgent")])
 
         var thread = try XCTUnwrap(list.agentThreads(summaries: [:]).first)
         XCTAssertEqual(thread.status, .waitingForApproval)

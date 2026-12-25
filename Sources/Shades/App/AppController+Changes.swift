@@ -148,8 +148,8 @@ extension AppController {
                 asked.cards.append(entry("change", CatWords.changeRow(request), request, nil, nil))
             case .success(.change(let request)):
                 var change = files.check(request)
-                if change.problem == nil {
-                    change.review = await lookInto(Prompts.reviewChange(change, by: kitten.name, now: files.current(change)), about: thread, named: change.file)
+                if change.problem == nil, let prompt = Prompts.reviewChange(change, by: kitten.name, now: files.current(change)) {
+                    change.review = await lookInto(prompt, about: thread, named: change.file)
                 }
                 asked.cards.append(entry("change", CatWords.changeRow(change), change, nil, nil))
             case .success(.ask(var ask)):

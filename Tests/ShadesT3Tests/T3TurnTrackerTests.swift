@@ -108,6 +108,17 @@ final class T3TurnTrackerTests: XCTestCase {
         T3TurnTracker(threadID: "thread-1", messageID: "message-1", threadTitle: "Thread")
     }
 
+    func testAnApprovalWithNoCommandToShowNeverShowsTheReasonInstead() throws {
+        let asked = #"{"id":"a","type":"approval_request","status":"running","runId":"run-1","requestId":"r","requestKind":"command","prompt":"Let me tidy up?"}"#
+        for (provider, summary) in [("codex", "Run a command"), ("claudeAgent", "Run: Let me tidy up?")] {
+            var tracker = T3TurnTracker(threadID: "thread-1", messageID: "message-1", threadTitle: "Thread", provider: provider)
+            var events = tracker.apply(try runUpdate("running"))
+            events += tracker.apply(try event("turn-item.updated", asked))
+            guard case .needsApproval(let request)? = events.last else { return XCTFail("\(provider): no approval") }
+            XCTAssertEqual(request.summary, summary, provider)
+        }
+    }
+
     func testFailedRunReportsTheLastError() throws {
         var tracker = newTracker()
         var events = tracker.apply(try runUpdate("running"))
