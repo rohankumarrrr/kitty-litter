@@ -516,22 +516,34 @@ final class AskFlowTests: XCTestCase {
 
     func testAQuestionThatSaysToWriteBackHasReplyAndNoAllowWhateverTheReadingSays() async throws {
         let decision = "Should I switch to Nova too? I recommend staying on Claude because the safeguards keeping your screen away from me only work there, but my work pauses when Claude runs out. Do nothing to keep that setup, or write back to request the switch."
+        let plainAct = reading
         for kitten in [quinn, steve, clawde] {
-            try await setUp()
-            let entry = try await decide(decision, report: decision, reading: switching, by: kitten)
-            XCTAssertNil(entry.ask, kitten.name)
-            controller.inboxAction(.allow(id: entry.id))
-            await settle()
-            XCTAssertTrue(told.isEmpty, "Allow says nothing to \(kitten.name)")
+            for reading in [switching, plainAct] {
+                try await setUp()
+                let entry = try await decide(decision, report: decision, reading: reading, by: kitten)
+                XCTAssertNil(entry.ask, kitten.name)
+                controller.inboxAction(.allow(id: entry.id))
+                await settle()
+                XCTAssertTrue(told.isEmpty, "Allow says nothing to \(kitten.name)")
+            }
         }
     }
 
     func testAReportThatSaysAnAllowIsntEnoughHasNoneThoughItsDecisionLineDoesntSaySo() async throws {
-        let report = "Moving to Nova when Claude runs out takes your say-so. An Allow also isn't enough for this one, so reply here in your own words."
-        for kitten in [quinn, steve] {
-            try await setUp()
-            let entry = try await decide("Move to Nova when Claude runs out?", report: report, reading: switching, by: kitten)
-            XCTAssertNil(entry.ask, kitten.name)
+        let plainAct = reading
+        for kitten in [steve, clawde] {
+            for (report, isAllowEnough) in [
+                ("The fix is ready. Should I merge it?", true),
+                ("The fix is ready. An Allow isn't enough for this one.", false),
+                ("The fix is ready. Reply here in your own words and I'll merge it.", false),
+            ] {
+                try await setUp()
+                let entry = try await decide(merge.0, report: report, reading: plainAct, by: kitten)
+                XCTAssertEqual(entry.ask != nil, isAllowEnough, "\(kitten.name): \(report)")
+                controller.inboxAction(.allow(id: entry.id))
+                await settle()
+                XCTAssertEqual(told.count, isAllowEnough ? 1 : 0, "\(kitten.name): \(report)")
+            }
         }
     }
 
