@@ -261,7 +261,7 @@ The Kitty Litter's ⌘F sends `{"query": "...", "limit": 50}`, the only keys eve
 
 ### Approvals
 
-The shell only gives `pendingRuntimeRequest {id, kind, createdAt, blocking}`. The words are on a turn item with `type: "approval_request"`, whose ID is `turn-item:runtime-request:<encodeURIComponent(requestId)>`.
+The shell only gives `pendingRuntimeRequest {id, kind, createdAt, blocking}`. The words are on a turn item with `type: "approval_request"`, whose ID is `turn-item:runtime-request:<encodeURIComponent(requestId)>`. If the connection drops or T3 doesn't answer while The Kitty Litter is reading them, it shows no approval or question with its words missing. The thread still says it's waiting, and it asks again once it's connected, or after a second, then twice as long each time, up to 30 seconds. When T3 answers that it can't give them, it shows a general line instead, such as "Run a command".
 
 `prompt` says what would be done: the command or the path for Claude, and for Codex everything it covers, one thing a line, such as a command with the folder and the network it wants, or every file in a change. Codex's reason comes apart from it, in `reason`.
 
