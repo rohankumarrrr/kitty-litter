@@ -9,9 +9,9 @@ import {
   validateWorkspaceFile,
 } from './requests.mjs';
 import {
-  isPrivateThread,
   isUserFacingThread,
   kittenMayReceiveFilesOnServer,
+  mayReadThread,
   threadMayReceiveFiles,
 } from './router.mjs';
 import {
@@ -59,12 +59,7 @@ function makeSessionBriefs(model) {
   return active.map((t, idx) => {
     const owner = t.ownerId ? model.kittenById.get(t.ownerId) : null;
     const thread = model.threads.get(t.id);
-    const hidden = isPrivateThread({
-      projectPath: t.projectPath || null,
-      hasKittenOwner: Boolean(owner),
-      privateFolders: model.snap.privateFolders,
-    });
-    const lastReply = !hidden && thread
+    const lastReply = thread && mayReadThread(t, { kitten: owner, snapshot: model.snap })
       ? [...(thread.messages || [])].reverse().find((m) => m.kind === 'reply' && m.text)
       : null;
     return {
