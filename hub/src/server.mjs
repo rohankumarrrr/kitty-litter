@@ -1,8 +1,8 @@
 import http from 'node:http';
-import zlib from 'node:zlib';
 import { StandbyActions } from './actions.mjs';
 import { MacBridge } from './bridge.mjs';
 import { HUB_VERSION, loadLocalKittens, loadOrCreateBridgeToken } from './config.mjs';
+import { PhoneStream } from './phone-stream.mjs';
 import { isValidSubscription, PushDispatcher } from './push.mjs';
 import { ServerRouter } from './router.mjs';
 import { HubState, MAX_FILE_BYTES, sha256Hex } from './state.mjs';
@@ -138,6 +138,7 @@ export function createHubServer(options = {}) {
   const stateDir = options.stateDir;
   const bridgeToken = options.bridgeToken || loadOrCreateBridgeToken(options.bridgeTokenFile);
   const now = options.now || (() => Date.now());
+  const ssePingMs = options.ssePingMs ?? SSE_PING_MS;
   const localKittens = options.localKittens || loadLocalKittens(options.kittensDir);
 
   const state = new HubState({ stateDir, bridgeToken, now });
@@ -171,16 +172,6 @@ export function createHubServer(options = {}) {
   const router = new ServerRouter({ state, t3, stateDir, onUpdate: pushStandbyViews, now });
   const actions = new StandbyActions({ state, t3, router, localKittens, onChange: pushStandbyViews, now });
 
-  function writeSseChunk(watcher, text) {
-    if (watcher.closed || watcher.res.writableEnded) return;
-    if (watcher.gzipStream) {
-      watcher.gzipStream.write(text);
-      watcher.gzipStream.flush(zlib.constants.Z_SYNC_FLUSH);
-    } else {
-      watcher.res.write(text);
-    }
-  }
-
   function sendStandbySnapshotToWatcher(watcher) {
     if (watcher.closed || bridge.macAwake) return;
     const view = buildStandbyPhoneView({
@@ -199,7 +190,7 @@ export function createHubServer(options = {}) {
     const diffed = diffPhoneView(view, watcher.lastShownView);
     watcher.lastStandbyJson = viewJson;
     watcher.lastShownView = view;
-    writeSseChunk(watcher, `data: ${JSON.stringify(diffed)}\n\n`);
+    watcher.stream.sendView(diffed);
   }
 
   function attachWatcherToMac(watcher) {
@@ -214,7 +205,7 @@ export function createHubServer(options = {}) {
       key: watcher.key,
       page: watcher.page,
       onEvent: (data) => {
-        if (!watcher.closed) writeSseChunk(watcher, `data: ${data}\n\n`);
+        if (!watcher.closed) watcher.stream.sendViewJson(data);
       },
       onEnd: () => {
         watcher.bridgeSseId = null;
@@ -472,12 +463,9 @@ export function createHubServer(options = {}) {
         };
         if (useGzip) headers['Content-Encoding'] = 'gzip';
         res.writeHead(200, headers);
-        const gzipStream = useGzip ? zlib.createGzip() : null;
-        if (gzipStream) gzipStream.pipe(res);
 
         const watcher = {
-          res,
-          gzipStream,
+          stream: new PhoneStream(res, { gzip: useGzip }),
           key,
           page,
           tokenHash,
@@ -487,9 +475,7 @@ export function createHubServer(options = {}) {
           closed: false,
           pingTimer: null,
         };
-        watcher.pingTimer = setInterval(() => {
-          writeSseChunk(watcher, ': ping\n\n');
-        }, SSE_PING_MS);
+        watcher.pingTimer = setInterval(() => watcher.stream.ping(), ssePingMs);
 
         watchers.add(watcher);
         req.on('close', () => closeWatcher(watcher));
@@ -699,17 +685,7 @@ export function createHubServer(options = {}) {
       bridge.closeSse(watcher.bridgeSseId);
       watcher.bridgeSseId = null;
     }
-    if (watcher.gzipStream) {
-      try {
-        watcher.gzipStream.end();
-      } catch {
-      }
-    } else if (!watcher.res.writableEnded) {
-      try {
-        watcher.res.end();
-      } catch {
-      }
-    }
+    watcher.stream.end();
   }
 
   const httpServer = http.createServer((req, res) => {
