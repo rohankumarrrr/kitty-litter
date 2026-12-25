@@ -411,8 +411,10 @@ extension AppController {
                 }
             case "ignoreApproval":
                 let isIgnore = (action["value"] as? String ?? "ignore") == "ignore"
-                if isIgnore, let asked = approvals.pending.first(where: { $0.id == id }), !Self.isAbout(asked.shown, raisedAt: asked.createdAt, action, at: actionAt) {
-                    break
+                if isIgnore, action["shown"] as? String != nil {
+                    guard let asked = approvals.pending.first(where: { $0.id == id }),
+                          Self.isAbout(asked.shown, raisedAt: asked.createdAt, action, at: actionAt)
+                    else { break }
                 }
                 let hadApprovals = !approvals.isEmpty
                 dropPhonePush(alertID: id)

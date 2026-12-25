@@ -220,7 +220,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         var hubState = await hub.currency(of: read, for: threadID)
         let catalogState = catalog.currency(of: read, for: threadID)
         if hubState == .missingRun || catalogState == .missingRun { return true }
-        if hubState == .unloaded && catalogState == .unloaded && read.thread.latestRunId == nil {
+        if hubState == .unloaded && catalogState == .unloaded {
             await hub.waitForList()
             hubState = await hub.currency(of: read, for: threadID)
             if hubState == .missingRun { return true }

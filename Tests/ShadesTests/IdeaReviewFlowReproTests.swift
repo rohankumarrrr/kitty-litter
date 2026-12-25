@@ -364,6 +364,12 @@ final class IdeaReviewFlowReproTests: XCTestCase {
             guard let request = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any],
                   let id = request["id"] else { return nil }
             let tag = request["tag"] as? String
+            if tag == "orchestration.subscribeShell" {
+                let threads = ["t-reject", "t-poison"].map { threadID in
+                    #"{"id":"\#(threadID)","projectId":"p","title":"Check","status":"completed","updatedAt":"2026-01-01T00:00:00.000Z","modelSelection":{"instanceId":"claudeAgent","model":"m"},"lineage":{},"latestRunId":"run-1","activeRunId":null}"#
+                }.joined(separator: ",")
+                return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshot":{"projects":[{"id":"p","title":"P","workspaceRoot":"/p"}],"threads":[\#(threads)]}}]}"#
+            }
             if tag == "orchestration.subscribeThread" {
                 return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshotSequence":1,"projection":{"thread":{"title":"Check","runtimeMode":"full-access","modelSelection":{"instanceId":"claudeAgent","model":"m"}},\#(run)}}]}"#
             }

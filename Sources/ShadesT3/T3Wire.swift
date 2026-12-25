@@ -1094,8 +1094,8 @@ enum T3Wire {
         var isWorking: Bool { runs.compactMap(\.value).contains { $0.outcome == nil && $0.status != "queued" } }
         var hasDroppedItems: Bool {
             runs.contains { $0.value == nil }
-                || turnItems.contains { $0.value == nil }
-                || (messages ?? []).contains { $0.value == nil }
+                || turnItems.contains { $0.value == nil || $0.value?.textOmitted == true }
+                || (messages ?? []).contains { $0.value == nil || $0.value?.textOmitted == true }
         }
         var latestRunID: String? {
             if let id = thread.latestRunId { return id }
@@ -1124,6 +1124,7 @@ enum T3Wire {
         let id: String
         let runId: String?
         let text: String?
+        let textOmitted: Bool?
     }
 
     struct Run: Decodable, Equatable {
@@ -1199,6 +1200,7 @@ enum T3Wire {
         let toolName: String?
         let messageId: String?
         let text: String?
+        let textOmitted: Bool?
         let requestId: String?
         let requestKind: String?
         let prompt: String?

@@ -23,8 +23,12 @@ extension T3Backend {
                 if intent == nil { await refused.note(number) }
             }
         }
-        guard let after = await reader.readWhole(answer.threadID) else { throw T3Error.connectionLost }
-        if case .answered(let text?) = Self.standing(of: answer, in: after) { return text == answer.text ? .yours : .another(text) }
+        guard let after = await reader.readWhole(answer.threadID), !after.hasDroppedItems else { throw T3Error.connectionLost }
+        switch Self.standing(of: answer, in: after) {
+        case .answered(let text?): return text == answer.text ? .yours : .another(text)
+        case .answered(nil): throw T3Error.connectionLost
+        case .asks, .changed, .cantTell: break
+        }
         if let refusal { throw refusal }
         throw T3Error.connectionLost
     }
@@ -73,10 +77,15 @@ extension T3Wire {
         let text: String?
     }
 
+    private static func answerText(_ text: String?, omitted: Bool?) -> String? {
+        guard omitted != true, let text, !text.isEmpty else { return nil }
+        return text
+    }
+
     static func sentMessages(in projection: Projection) -> [SentMessage] {
-        let kept = (projection.messages ?? []).compactMap(\.value).map { SentMessage(id: $0.id, run: $0.runId, text: $0.text) }
+        let kept = (projection.messages ?? []).compactMap(\.value).map { SentMessage(id: $0.id, run: $0.runId, text: answerText($0.text, omitted: $0.textOmitted)) }
         let shown = projection.turnItems.compactMap(\.value).filter(\.isUserMessage).compactMap { item in
-            item.messageId.map { SentMessage(id: $0, run: item.runId, text: item.text) }
+            item.messageId.map { SentMessage(id: $0, run: item.runId, text: answerText(item.text, omitted: item.textOmitted)) }
         }
         let started = projection.runs.compactMap(\.value).map { SentMessage(id: $0.userMessageId, run: $0.id, text: nil) }
         return kept + shown + started

@@ -18,7 +18,8 @@ final class AnswerOnceT3Tests: XCTestCase {
         private var extraSpoken: [String: [String]] = [:]
         private var staleAfterSend = false
         private var omitAnswerText = false
-        private var runUserMessageIDs: [String: String] = [:]
+        private var markAnswerTextOmitted = false
+        private var runUserMessageIDs: [String: (id: String, afterCommands: Int)] = [:]
         private var corruptPart: String?
 
         init(holding messages: [(String, String, String)], saying reports: [String: String], refusing refusals: [Refusal], arrivingFirst: [(String, String, String)]) {
@@ -38,7 +39,10 @@ final class AnswerOnceT3Tests: XCTestCase {
         func speak(_ words: [String], in run: String) { lock.withLock { extraSpoken[run] = words } }
         func setStaleAfterSend(_ isStale: Bool) { lock.withLock { staleAfterSend = isStale } }
         func setOmitAnswerText(_ omit: Bool) { lock.withLock { omitAnswerText = omit } }
-        func setUserMessageID(_ messageID: String, for run: String) { lock.withLock { runUserMessageIDs[run] = messageID } }
+        func setMarkAnswerTextOmitted(_ omit: Bool) { lock.withLock { markAnswerTextOmitted = omit } }
+        func setUserMessageID(_ messageID: String, for run: String, afterCommands: Int = 0) {
+            lock.withLock { runUserMessageIDs[run] = (messageID, afterCommands) }
+        }
         func setCorruptPart(_ part: String?) { lock.withLock { corruptPart = part } }
 
         var stopsReadingOnceTold = false
@@ -76,13 +80,19 @@ final class AnswerOnceT3Tests: XCTestCase {
                 var runs = (1...self.runs).map { number in
                     let id = "run-\(number)"
                     let status = runStatuses[id] ?? "completed"
-                    let userMessage = runUserMessageIDs[id]
+                    let override = runUserMessageIDs[id].flatMap { commands.count >= $0.afterCommands ? $0.id : nil }
+                    let userMessage = override
                         ?? (omitAnswerText && !commands.isEmpty ? messages.first { $0.run == id }?.id : nil)
                         ?? "m-\(number)"
                     return #"{"id":"\#(id)","userMessageId":"\#(userMessage)","status":"\#(status)","ordinal":\#(number)}"#
                 }
                 let shownMessages = (staleAfterSend || omitAnswerText) && !commands.isEmpty ? [] : messages
-                var said = shownMessages.map { #"{"id":"\#($0.id)","runId":"\#($0.run)","text":"\#($0.text)"}"# }
+                var said = shownMessages.map { message in
+                    if markAnswerTextOmitted {
+                        return #"{"id":"\#(message.id)","runId":"\#(message.run)","text":"","textOmitted":true}"#
+                    }
+                    return #"{"id":"\#(message.id)","runId":"\#(message.run)","text":"\#(message.text)"}"#
+                }
                 var spoken = reports.sorted { $0.key < $1.key }.map { run, report in
                     #"{"id":"said-\#(run)","type":"assistant_message","status":"completed","runId":"\#(run)","text":\#(Self.quoted(report)),"startedAt":"2026-11-05T04:00:00.000Z"}"#
                 }
@@ -598,6 +608,21 @@ final class AnswerOnceT3Tests: XCTestCase {
         postThread.setOmitAnswerText(false)
         let recovered = try await press("Deny", on: postBackend)
         XCTAssertEqual(recovered, .another("Allow"))
+
+        let (omittedPreBackend, omittedPreThread) = try await standIn(holding: [(mine, "run-2", "Allow")], saying: ["run-1": asks("Send the note")])
+        omittedPreThread.setMarkAnswerTextOmitted(true)
+        let omittedPre = try await press("Deny", on: shown, omittedPreBackend)
+        XCTAssertEqual(omittedPre, .cantTell)
+        XCTAssertEqual(omittedPreThread.tried, [])
+
+        let (refusedPartialBackend, refusedPartialThread) = try await standIn(refusing: [.anyTry, .anyTry, .anyTry])
+        refusedPartialThread.setUserMessageID(request, for: "run-2", afterCommands: 3)
+        do {
+            _ = try await press("Deny", on: refusedPartialBackend)
+            XCTFail("an incomplete post-send read with answered(nil) must throw connectionLost before refusal")
+        } catch {
+            XCTAssertEqual(error as? T3Error, .connectionLost)
+        }
     }
 
     func testAnAnswerFailsClosedWhenTheShellHasNotLoadedOrOmitsTheThread() async throws {

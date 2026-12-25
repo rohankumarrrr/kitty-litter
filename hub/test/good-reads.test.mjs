@@ -158,6 +158,9 @@ function spoiltByWhatCameLater({ request }) {
     ['message with non-string text', ({ read }) => { read.messages[0].text = null; }],
     ['empty assistant message without turnItem in known run', ({ read }) => { read.messages.push({ id: 'm-empty-known', runId: 'run-2', role: 'assistant', text: '   ' }); }],
     ['empty assistant message without turnItem in unknown run', ({ read }) => { read.messages.push({ id: 'm-empty-unknown', runId: null, role: 'assistant', text: '' }); }],
+    ['spoken assistant message with unknown runId and no turnItem', ({ read }) => { read.messages.push({ id: 'm-spoken-unknown', runId: 'run-99', role: 'assistant', text: 'No longer needed.' }); }],
+    ['run with zero ordinal', ({ read }) => { read.runs[0].ordinal = 0; }],
+    ['run with negative ordinal', ({ read }) => { read.runs[0].ordinal = -1; }],
     ['ordinal-less equal-timestamp replies in asking run', ({ read }) => {
       for (const item of read.turnItems) delete item.ordinal;
       for (const item of read.turnItems.filter((row) => row.runId === 'run-2' && row.type === 'assistant_message')) {

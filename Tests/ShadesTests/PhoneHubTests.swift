@@ -540,6 +540,18 @@ final class PhoneHubTests: XCTestCase {
         XCTAssertEqual(fresh.inbox.entries.map(\.id), [])
         fresh.inbox.ask(newAsk, startedBy: .you, held: false)
         XCTAssertEqual(fresh.inbox.entries.map(\.id), ["ask-1"])
+
+        let unseenApproval: [String: Any] = [
+            "id": "ap-unseen", "kind": "ignoreApproval", "value": "ignore",
+            "threadId": "srv", "shown": "hub-proof",
+        ]
+        _ = fresh.applyPhoneHubReconcile([unseenApproval])
+        var approvalThread = AgentThread(id: "srv", title: "Check", projectTitle: "Steve", status: .waitingForApproval, model: "m", updatedAt: noon)
+        approvalThread.pendingApprovals = [
+            ApprovalRequest(id: "ap-unseen", threadID: "srv", threadTitle: "Check", kind: .command, summary: "npm test", createdAt: noon),
+        ]
+        fresh.threadsChanged([approvalThread])
+        XCTAssertEqual(fresh.approvals.pending.map(\.id), ["ap-unseen"])
     }
 
     func testPhoneHubHealthIsAlwaysAdviceAndNeverBreaksOverallHealth() {

@@ -408,17 +408,21 @@ export class StandbyActions {
       this.unsure.set(ask.shown, card);
       return { status: 503 };
     }
-    if (standing.incompleteAnswer) {
-      if (isTaken || hasTried) this.unsure.set(ask.shown, card);
-      return { status: 503 };
-    }
     if (standing.answer) {
       this.unsure.delete(ask.shown);
       return this.#alreadyTold({ ask, kind, card, notes: notesOf(card), answer: standing.answer });
     }
-    if (isTaken) {
+    if (standing.incompleteAnswer) {
+      if (isTaken || hasTried) this.unsure.set(ask.shown, card);
+      return { status: 503 };
+    }
+    if (hasTried && ((trouble && trouble.status !== 409) || isTaken || !standing.isComplete)) {
       this.unsure.set(ask.shown, card);
       return { status: 503 };
+    }
+    if (!hasTried && !standing.isComplete) {
+      if (this.unsure.has(ask.shown)) return { status: 503 };
+      return trouble || this.#pressedBefore(ask);
     }
     this.unsure.delete(ask.shown);
     if (trouble) return trouble;

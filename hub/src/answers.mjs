@@ -79,7 +79,7 @@ const areAllDifferent = (values) => new Set(values).size === values.length;
 const fitsThread = (threadId) => (part) => part.threadId === undefined || part.threadId === threadId;
 
 function isRunInFull({ id, ordinal, status, userMessageId }) {
-  return isName(id) && Number.isInteger(ordinal) && RUN_STATUSES.has(status) && isName(userMessageId);
+  return isName(id) && Number.isInteger(ordinal) && ordinal >= 1 && RUN_STATUSES.has(status) && isName(userMessageId);
 }
 
 function isMessageInFull({ id, role, text, textOmitted }) {
@@ -175,9 +175,9 @@ export function wholenessOf(threadId, projection) {
   const messageIds = new Set(messages.map(({ id }) => id));
   const missingSilent = silentAssistant.filter((message) => !allAssistantRows.has(entry(message.id, message)));
   const missing = [...spoken.filter((message) => !amongRows.has(entry(message.id, message))), ...replies.filter((item) => !amongMessages.has(entry(item.messageId, item)))];
-  const hasUnknownSilent = missingSilent.some(({ runId }) => !known.has(runId));
+  const hasUnknownMissing = [...missing, ...missingSilent].some(({ runId }) => !runId || !known.has(runId));
   return {
-    isInFull: isInFull(threadId, projection) && !hasUnknownSilent,
+    isInFull: isInFull(threadId, projection) && !hasUnknownMissing,
     runsInDoubt: new Set([...missing.map(({ runId }) => runId), ...missingSilent.map(({ runId }) => runId), ...runs.filter(({ userMessageId }) => !messageIds.has(userMessageId)).map(({ id }) => id)]),
     strays: [...replies, ...missing].filter(({ runId }) => !known.has(runId)).map((said) => requestsIn(threadId, said)),
   };
@@ -203,10 +203,11 @@ export class ThreadRequests {
     this.runsToMakeRoom = new Set(items.filter(isToMakeRoom).map(({ messageId }) => messageId));
 
     this.answers = new Map();
+    const answerTextOf = ({ text, textOmitted }) => (textOmitted || typeof text !== 'string' || text === '' ? null : text);
     const sent = [
-      ...messages.map((message) => [message.id, message.runId, message.text]),
-      ...runs.map((run) => [run.userMessageId, run.id]),
-      ...items.filter((item) => item.type === 'user_message').map((item) => [item.messageId, item.runId, item.text]),
+      ...messages.map((message) => [message.id, message.runId, answerTextOf(message)]),
+      ...runs.map((run) => [run.userMessageId, run.id, null]),
+      ...items.filter((item) => item.type === 'user_message').map((item) => [item.messageId, item.runId, answerTextOf(item)]),
     ];
     for (const [id, run, text] of sent) {
       const answer = readAnswerId(id);
@@ -215,7 +216,7 @@ export class ThreadRequests {
       this.answers.set(id, {
         mark: answer.mark,
         turns: [...(known?.turns ?? []), ...(this.turns.has(run) ? [this.turns.get(run)] : [])],
-        text: known?.text ?? (typeof text === 'string' ? text : null),
+        text: known?.text ?? text,
       });
     }
   }
@@ -227,7 +228,7 @@ export class ThreadRequests {
   answerTo(run, mark) {
     const exact = this.answers.get(answerIdOf(run, mark));
     if (exact || !this.knows(run)) return exact || null;
-    return this.#alike(mark).find(({ turns }) => Math.max(0, ...turns) > this.turns.get(run)) || null;
+    return this.#alike(mark).find(({ turns }) => turns.length > 0 && Math.max(...turns) > this.turns.get(run)) || null;
   }
 
   mayHaveAnAnswer(run, mark) {

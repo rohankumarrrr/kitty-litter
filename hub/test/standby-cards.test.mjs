@@ -1378,6 +1378,89 @@ describe('Cards you answer on your phone while the Mac sleeps', () => {
     assert.deepEqual(await night.press({ act: 'ask', id: secondCard.id, shown: secondCard.shown, value: 'ignore' }), { status: 200, stood: undefined });
     assert.deepEqual(settledAs(), ['accept', 'ignore']);
   });
+
+  it('keeps unsure when dispatch fails without a socket drop and post-send or retry reads are stale', async () => {
+    asks(ASK);
+    await sleepWith();
+    const [{ id }] = cards();
+    const { t3 } = night.hub;
+    const readWhole = t3.readWholeThread.bind(t3);
+    const callRpc = t3.call.bind(t3);
+    const staleBefore = structuredClone(await t3.getWholeThread('th-1'));
+
+    let returnStale = false;
+    t3.readWholeThread = async (threadId) => {
+      if (returnStale) return structuredClone(staleBefore);
+      return readWhole(threadId);
+    };
+    let failOnce = true;
+    t3.call = async (tag, payload) => {
+      if (tag === 'orchestration.dispatchCommand' && failOnce) {
+        failOnce = false;
+        await callRpc(tag, payload);
+        returnStale = true;
+        throw new Error('RPC timed out');
+      }
+      return callRpc(tag, payload);
+    };
+
+    assert.deepEqual(await night.press({ act: 'ask', id, value: 'accept' }), { status: 503, stood: undefined });
+    assert.deepEqual(settledAs(), []);
+
+    assert.deepEqual(await night.press({ act: 'ask', id, value: 'decline' }), { status: 503, stood: undefined });
+    assert.deepEqual(settledAs(), []);
+
+    assert.deepEqual(await night.press({ act: 'ask', id, value: 'ignore' }), { status: 503, stood: undefined });
+    assert.deepEqual(settledAs(), []);
+
+    returnStale = false;
+    assert.deepEqual(await night.press({ act: 'ask', id, value: 'ignore' }), { status: 409, stood: 'accept' });
+    assert.deepEqual(settledAs(), ['accept']);
+  });
+
+  it('returns 503 and never settles when answer text is empty with textOmitted true', async () => {
+    asks(ASK);
+    await sleepWith();
+    const [{ id }] = cards();
+    const { t3 } = night.hub;
+    const readWhole = t3.readWholeThread.bind(t3);
+    const omitAnswer = (read) => {
+      const copy = structuredClone(read);
+      let hadMsg = false;
+      for (const m of copy.messages) {
+        if (m.id === ASKED) { m.text = ''; m.textOmitted = true; hadMsg = true; }
+      }
+      if (!hadMsg) copy.messages.push({ id: ASKED, runId: 'run-2', role: 'user', text: '', textOmitted: true });
+      for (const item of copy.turnItems) {
+        if (item.messageId === ASKED) { item.text = ''; item.textOmitted = true; }
+      }
+      if (!copy.runs.some((r) => r.userMessageId === ASKED)) {
+        copy.runs.push({ id: 'run-2', ordinal: 2, status: 'completed', userMessageId: ASKED, completedAt: '2026-11-05T04:01:00.000Z' });
+      }
+      return copy;
+    };
+
+    t3.readWholeThread = async (threadId) => omitAnswer(await readWhole(threadId));
+    assert.deepEqual(await night.press({ act: 'ask', id, value: 'decline' }), { status: 503, stood: undefined });
+    assert.deepEqual([told(), settledAs()], [[], []]);
+
+    let calls = 0;
+    t3.readWholeThread = async (threadId) => {
+      calls += 1;
+      const read = await readWhole(threadId);
+      return calls === 2 ? omitAnswer(read) : read;
+    };
+    night.t3.messageTakers.set('th-1', (message) => {
+      thread.start(`run-${thread.runs.length + 1}`, formatAskAnswerNote(ASK, true));
+      thread.runs.at(-1).userMessageId = message.messageId;
+      thread.items.at(-1).messageId = message.messageId;
+      thread.end();
+    });
+    assert.deepEqual(await night.press({ act: 'ask', id, value: 'decline' }), { status: 503, stood: undefined });
+    assert.deepEqual(settledAs(), []);
+    assert.deepEqual(await night.press({ act: 'ask', id, value: 'decline' }), { status: 409, stood: 'accept' });
+    assert.deepEqual(settledAs(), ['accept']);
+  });
 });
 
 describe('What the phone hub keeps about your answers', () => {

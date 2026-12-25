@@ -103,7 +103,7 @@ final class AnswerIDTests: XCTestCase {
         let singleWordFiled = ChangeRequests.clipped(singleWord, to: ChangeRequests.ideaLimit)
         let punctWord = String(repeating: "\u{2014}", count: 101) + String(repeating: "w", count: 250)
         let punctWordFiled = ChangeRequests.clipped(punctWord, to: ChangeRequests.ideaLimit)
-        let padded = "Sort" + String(repeating: "\u{2014}", count: 296) + "date"
+        let padded = "Tidy" + String(repeating: "\u{2014}", count: 296) + "files"
         let paddedFiled = ChangeRequests.clipped(padded, to: ChangeRequests.ideaLimit)
         func block(_ fields: [String: String]) throws -> String {
             "```shades-request\n\(String(decoding: try JSONEncoder().encode(fields), as: UTF8.self))\n```"
@@ -114,7 +114,7 @@ final class AnswerIDTests: XCTestCase {
             (dashed, dashedFiled, [undashed]),
             (singleWord, singleWordFiled, ["\"\(singleWord)\""]),
             (punctWord, punctWordFiled, [String(repeating: "w", count: 250)]),
-            (padded, paddedFiled, ["Sort date"]),
+            (padded, paddedFiled, ["Tidy files"]),
         ] {
             let entry = IdeaEntry(id: "idea-1", idea: IdeaRequest(idea: shown, why: "Faster", size: "small"), threadID: "th-1", threadTitle: "Tidy", at: noon, askedIn: "run-1")
             let answer = try XCTUnwrap(CardAnswer("Do it", pressed: entry.shown, on: entry))

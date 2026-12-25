@@ -86,6 +86,10 @@ describe('An approval on your phone while the Mac sleeps', () => {
     ["a labeled two-word tool's name", 'command', claude({ prompt: 'Run: Add note' }, { type: 'dynamic_tool', toolName: 'Add note' })],
     ['a generic run command prompt', 'command', claude({ prompt: 'Run command' }, { type: 'command_execution' })],
     ['a generic run a command prompt', 'command', claude({ prompt: 'Run a command' }, { type: 'command_execution' })],
+    ['a generic run a shell command prompt', 'command', claude({ prompt: 'Run a shell command' }, { type: 'command_execution' })],
+    ['a generic run a bash command prompt', 'command', claude({ prompt: 'Run a bash command' }, { type: 'command_execution' })],
+    ['a generic execute shell command prompt', 'command', claude({ prompt: 'Execute shell command' }, { type: 'command_execution' })],
+    ['a generic run a terminal command prompt', 'command', claude({ prompt: 'Run a terminal command' }, { type: 'command_execution' })],
     ['a generic execute a command prompt', 'command', claude({ prompt: 'Execute a command' }, { type: 'command_execution' })],
     ['a labeled placeholder command prompt', 'command', claude({ prompt: 'Run: a command' }, { type: 'command_execution' })],
     ['a command with only hidden chars', 'command', claude({}, { type: 'command_execution', input: '\u200b' })],
@@ -97,7 +101,10 @@ describe('An approval on your phone while the Mac sleeps', () => {
     ['a generic edit a file prompt', 'file-change', claude({ prompt: 'Edit a file' }, { type: 'file_change' })],
     ['a generic edit file prompt', 'file-change', claude({ prompt: 'Edit file' }, { type: 'file_change' })],
     ['a generic write a file prompt', 'file-change', claude({ prompt: 'Write a file' }, { type: 'file_change' })],
+    ['a generic write to a file prompt', 'file-change', claude({ prompt: 'Write to a file' }, { type: 'file_change' })],
     ['a generic write some files prompt', 'file-change', claude({ prompt: 'Write some files' }, { type: 'file_change' })],
+    ['a generic modify multiple files prompt', 'file-change', claude({ prompt: 'Modify multiple files' }, { type: 'file_change' })],
+    ['a generic apply file changes prompt', 'file-change', claude({ prompt: 'Apply file changes' }, { type: 'file_change' })],
     ['a generic change a file prompt', 'file-change', claude({ prompt: 'Change a file' }, { type: 'file_change' })],
     ['a generic change file prompt', 'file-change', claude({ prompt: 'Change file' }, { type: 'file_change' })],
     ['a generic change some files prompt', 'file-change', claude({ prompt: 'Change some files' }, { type: 'file_change' })],
@@ -111,6 +118,7 @@ describe('An approval on your phone while the Mac sleeps', () => {
     ['a generic Codex file-change prompt over placeholder file', 'file-change', codex({ prompt: 'Edit a file', reason: 'Update config' }, { type: 'file_change', fileName: 'file' })],
     ["a read's name", 'file-read', claude({ prompt: 'Read' }, { type: 'dynamic_tool', toolName: 'Read' })],
     ['a generic read a file prompt', 'file-read', claude({ prompt: 'Read a file' }, { type: 'dynamic_tool', toolName: 'Read' })],
+    ['a generic read from a file prompt', 'file-read', claude({ prompt: 'Read from a file' }, { type: 'dynamic_tool', toolName: 'Read' })],
     ['a generic read file prompt', 'file-read', claude({ prompt: 'Read file' }, { type: 'dynamic_tool', toolName: 'Read' })],
     ["what may be only Codex's reason", 'command', codex({ prompt: 'It needs the network.' }, { type: 'command_execution' })],
     ["what may be only Codex's reason for files", 'file-change', codex({ prompt: 'It tidies both.' }, { type: 'file_change' })],
@@ -139,6 +147,53 @@ describe('An answer the phone hub finds in a thread', () => {
       assert.deepEqual(standing(['run-2', run]), [true, false], 'it has the ID of this very asking');
       assert.deepEqual(standing(['run-1', run], ['run-2', 'run-3']), [true, false]);
     }
+  });
+
+  it('rejects non-positive run ordinals and unknown-run spoken assistant messages, and reads real text over textOmitted empty text', () => {
+    const base = {
+      thread: { id: 'th-1' },
+      runs: [{ id: 'run-1', ordinal: 1, status: 'completed', userMessageId: 'm-u-1' }],
+      messages: [
+        { id: 'm-u-1', runId: 'run-1', role: 'user', text: 'Go' },
+        { id: 'm-a-1', runId: 'run-1', role: 'assistant', text: reply },
+      ],
+      turnItems: [
+        { id: 'u-1', ordinal: 0, type: 'user_message', runId: 'run-1', messageId: 'm-u-1', text: 'Go' },
+        { id: 'a-1', ordinal: 1, type: 'assistant_message', runId: 'run-1', messageId: 'm-a-1', parentItemId: null, streaming: false, startedAt: '2026-11-05T04:00:00.000Z', updatedAt: '2026-11-05T04:00:00.000Z', text: reply },
+      ],
+    };
+    for (const ordinal of [0, -1]) {
+      const bad = structuredClone(base);
+      bad.runs[0].ordinal = ordinal;
+      assert.equal(new ThreadRequests('th-1', bad).isInFull, false, `ordinal ${ordinal}`);
+    }
+    const negTurns = new ThreadRequests('th-1', {
+      runs: [{ id: 'run-a', ordinal: -2, status: 'completed' }, { id: 'run-b', ordinal: -1, status: 'completed' }],
+      turnItems: [
+        { id: 'said', type: 'assistant_message', runId: 'run-a', text: reply },
+        { id: 'ans', type: 'user_message', runId: 'run-unknown', messageId: answerIdOf('run-b', mark), text: 'They pressed Allow.' },
+      ],
+    });
+    assert.equal(negTurns.answerTo('run-a', mark), null);
+    assert.equal(negTurns.mayHaveAnAnswer('run-a', mark), true);
+
+    const unknownRun = structuredClone(base);
+    unknownRun.messages.push({ id: 'm-stray', runId: 'run-99', role: 'assistant', text: 'Withdrawn.' });
+    assert.equal(new ThreadRequests('th-1', unknownRun).isInFull, false);
+
+    const omittedMsg = new ThreadRequests('th-1', {
+      runs: [
+        { id: 'run-1', ordinal: 1, status: 'completed', userMessageId: 'm-u-1' },
+        { id: 'run-2', ordinal: 2, status: 'completed', userMessageId: answerIdOf('run-1', mark) },
+      ],
+      messages: [
+        { id: answerIdOf('run-1', mark), runId: 'run-2', role: 'user', text: '', textOmitted: true },
+      ],
+      turnItems: [
+        { id: 'u-2', type: 'user_message', runId: 'run-2', messageId: answerIdOf('run-1', mark), text: 'They pressed Allow.' },
+      ],
+    });
+    assert.equal(omittedMsg.answerTo('run-1', mark)?.text, 'They pressed Allow.');
   });
 });
 
