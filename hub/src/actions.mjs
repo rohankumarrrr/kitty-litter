@@ -230,7 +230,6 @@ export class StandbyActions {
         title: thread?.title || listed?.title || '',
         projectPath: listed?.projectPath || null,
         repositoryKey: listed?.repositoryKey || null,
-        machine: 'server',
         kittens: model.kittens,
         t3: this.t3,
         listed: model.listed,

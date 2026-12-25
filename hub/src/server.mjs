@@ -258,21 +258,15 @@ export function createHubServer(options = {}) {
   t3.on('projection', pushStandbyViews);
   t3.on('connection', pushStandbyViews);
 
-  t3.on('threadTransition', ({ thread, nextStatus }) => {
+  async function pushNews({ thread, news }) {
     if (bridge.macAwake) return;
-    const isNeedsYou = nextStatus === 'waitingForApproval' || nextStatus === 'waitingForAnswer';
-    const isDone = nextStatus === 'completed' || nextStatus === 'failed';
-    if (!isNeedsYou && !isDone) return;
-    const about = pushAbout(thread, { finished: isDone, state, t3, localKittens });
-    if (!about) return;
-    const kind = nextStatus === 'waitingForApproval'
-      ? 'approval'
-      : nextStatus === 'waitingForAnswer'
-        ? 'question'
-        : 'finished';
-    const alertId = `hub:${thread.id}:${thread.latestRunId || thread.pendingRuntimeRequest?.id || nextStatus}`;
-    const openKey = isNeedsYou ? 'activity' : placeKeyOfThread(thread.id, 'threads');
-    push.notify({ alertId, kind, openKey, ...about }).catch(() => {});
+    const about = await pushAbout(thread, news, { state, t3, localKittens });
+    if (!about || bridge.macAwake) return;
+    await push.notify({ alertId: `hub:${thread.id}:${news.id}`, ...about });
+  }
+
+  t3.on('news', (item) => {
+    pushNews(item).catch(() => {});
   });
 
   const standbyClock = setInterval(() => {

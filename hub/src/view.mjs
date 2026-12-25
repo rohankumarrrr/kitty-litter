@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { extractRequestsFromReply, extractWorkspaceFiles } from './requests.mjs';
-import { isUserFacingThread, kittenMayReceiveFilesOnServer, slugOf, threadMayReceiveFiles } from './router.mjs';
+import { kittenMayReceiveFilesOnServer, lockdownTakesFiles, slugOf, threadMayReceiveFiles } from './router.mjs';
 import { approvalSummary, deriveAgentStatus, parseAnswerForm, parseTranscript } from './t3.mjs';
 
 export const REACTION_MARKS = [
@@ -292,15 +292,44 @@ function shownThreadOf(shell, t3) {
   return current && !isPartOfAnotherThread(current) ? current : null;
 }
 
-export function pushAbout(shell, { finished, state, t3, localKittens = [] }) {
-  if (isRouterThread(shell, t3)) return null;
-  if (finished && (isPartOfAnotherThread(shell) || !isUserFacingThread({ id: shell.id, ...whoAskedForIt(shell) }))) return null;
+function whoseThread(shown, { state, t3, localKittens }) {
+  const kittens = kittensOf({ state, localKittens });
+  const { localLockdownThread } = state;
+  const lockedTo = shown.id === localLockdownThread?.threadID && kittens.find((k) => k.id === localLockdownThread.kittenID);
+  return lockedTo || ownerOfShell(shown, { t3, kittens });
+}
+
+function isPassedByLockdown(shown, kitten, { waiting }) {
+  const lockdown = waiting?.lockdown;
+  return !lockdown || Boolean(shown) && (kitten?.id === lockdown.kitten || shown.id === lockdown.thread);
+}
+
+function reportsToYou(shell) {
+  const { createdBy, hasYourWords } = whoAskedForIt(shell);
+  return hasYourWords || createdBy !== 'agent' && !shell.id.startsWith('thread:delegated-task:');
+}
+
+async function endsWithACard(shell, t3) {
+  const projection = await t3.readThreadProjection(shell.id).catch(() => null);
+  if (!projection) return false;
+  const reply = parseTranscript(projection).exchanges.at(-1)?.reply || '';
+  const hasCard = extractRequestsFromReply(reply).some((request) => request.type !== 'idea');
+  if (hasCard || t3.projections.has(shell.id)) t3.keepThreadProjection(shell.id, projection);
+  return hasCard;
+}
+
+export async function pushAbout(shell, news, { state, t3, localKittens = [] }) {
+  const isOver = news.kind === 'finished' || news.kind === 'failed';
+  if (isRouterThread(shell, t3) || isOver && isPartOfAnotherThread(shell)) return null;
   const shown = shownThreadOf(shell, t3);
-  const kitten = shown && ownerOfShell(shown, { t3, kittens: kittensOf({ state, localKittens }) });
-  const lockdown = state.snapshot.waiting?.lockdown;
-  if (lockdown && !(shown && (kitten?.id === lockdown.kitten || shown.id === lockdown.thread))) return null;
+  const kitten = shown && whoseThread(shown, { state, t3, localKittens });
+  if (!isPassedByLockdown(shown, kitten, state.snapshot)) return null;
   const isWithShades = shown && state.snapshot.listed?.[shown.id]?.home === 'shades';
-  return { kitten, channelKey: isWithShades ? 'shades' : kitten ? `kitten:${kitten.id}` : null };
+  const push = { kitten, channelKey: isWithShades ? 'shades' : kitten ? `kitten:${kitten.id}` : null };
+  if (!isOver) return { ...push, kind: news.kind, openKey: 'activity' };
+  if (news.kind === 'finished' && await endsWithACard(shell, t3)) return { ...push, kind: 'decision', openKey: 'activity' };
+  if (!reportsToYou(shell)) return null;
+  return { ...push, kind: news.kind === 'failed' && kitten ? 'decision' : 'finished', openKey: placeKeyOfThread(shell.id, 'threads') };
 }
 
 export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.now() }) {
@@ -404,14 +433,14 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
           form,
           machine: 'server',
         });
-      } else if (['command', 'file-read', 'file-change', 'mcp-elicitation', 'permission'].includes(pending.kind)) {
+      } else if (detailItem && ['command', 'file-read', 'file-change', 'mcp-elicitation', 'permission'].includes(pending.kind)) {
         liveServerApprovals.push({
           id: pending.id,
           threadID: shell.id,
           threadTitle: shell.title || 'Approval',
           kittenID: owner?.id || null,
           kind: pending.kind,
-          summary: approvalSummary(pending.kind, detailItem),
+          summary: approvalSummary(pending.kind, detailItem, listedEntry.provider),
           createdAt: parseMs(pending.createdAt) || nowMs,
           machine: 'server',
         });
@@ -1503,7 +1532,8 @@ export function buildStandbyPhoneView({ key, state, t3, localKittens = [], nowMs
   }
 
   if (parsed.kind === 'shades') {
-    const chips = model.kittens
+    const { lockdown } = model.snap.waiting;
+    const chips = (lockdown ? [] : model.kittens)
       .filter((k) => !k.planned)
       .map((k) => ({
         slug: slugOf(k.name),
@@ -1523,7 +1553,7 @@ export function buildStandbyPhoneView({ key, state, t3, localKittens = [], nowMs
         label: 'To me, without looking at your screen',
         placeholder: 'Message Shades',
         ready: true,
-        files: true,
+        files: !lockdown || lockdownTakesFiles(model),
       },
       rows: buildShadesRows(model),
     };
@@ -1598,7 +1628,6 @@ export function buildStandbyPhoneView({ key, state, t3, localKittens = [], nowMs
               title: thread.title || entry?.title || '',
               projectPath: entry?.projectPath || null,
               repositoryKey: entry?.repositoryKey || null,
-              machine: 'server',
               kittens: model.kittens,
               t3: model.t3,
               listed: model.listed,

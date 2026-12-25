@@ -237,7 +237,7 @@ describe('Interrogate guardrail regression tests', () => {
       fakeT3.setNextRouterReply('SEND TO: 3');
       const fid6 = await uploadFile(base, phoneToken, 'bank.png', Buffer.from('bank-secret'));
       assert.equal((await actPost({ act: 'send', key: 'shades', text: 'forward this', files: [fid6] })).status, 200);
-      await new Promise((r) => setTimeout(r, 120));
+      while (hub.state.localRoutes.at(-1).kind === 'routing') await new Promise(setImmediate);
 
       const routerCall = fakeT3.rpcLog.find((r) => r.tag === 'orchestration.launchThread' && r.payload.title === 'Shades router');
       assert.ok(routerCall);

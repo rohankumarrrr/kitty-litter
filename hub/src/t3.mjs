@@ -420,6 +420,15 @@ export function deriveAgentStatus(shell) {
   }
 }
 
+export function newsOf(shell) {
+  const status = deriveAgentStatus(shell);
+  if (status === 'waitingForApproval') return { kind: 'approval', id: shell.pendingRuntimeRequest.id };
+  if (status === 'waitingForAnswer') return { kind: 'question', id: shell.pendingRuntimeRequest.id };
+  if (status === 'completed') return { kind: 'finished', id: shell.latestRunId || status };
+  if (status === 'failed') return { kind: 'failed', id: shell.latestRunId || status };
+  return null;
+}
+
 const SUMMARY_LIMIT = 400;
 
 function unwrappedCommand(input) {
@@ -428,11 +437,12 @@ function unwrappedCommand(input) {
   return inner === undefined || inner.includes("'") ? wrapped : inner.replaceAll('\0', "'");
 }
 
-export function approvalSummary(kind, item) {
+export function approvalSummary(kind, item, provider = '') {
   const { related } = item || {};
-  const said = item?.prompt || item?.title || item?.reason || '';
+  const said = item?.prompt || item?.title || '';
+  const askedBy = item?.nativeItemRef?.driver || provider;
   // Outside the repo: Claude puts what it would do in prompt, but Codex puts its reason there and what it would do in the item it names.
-  const wouldDo = item?.nativeItemRef && item.nativeItemRef.driver !== 'claudeAgent' ? '' : said;
+  const wouldDo = askedBy.startsWith('codex') ? '' : said;
   const shorten = (text) => {
     const trimmed = String(text || '').trim();
     return trimmed.length > SUMMARY_LIMIT ? `${trimmed.slice(0, SUMMARY_LIMIT)}…` : trimmed;
@@ -446,16 +456,18 @@ export function approvalSummary(kind, item) {
       const file = shorten(related?.fileName || wouldDo);
       return file ? `Change: ${file}` : 'Change some files';
     }
-    case 'file-read':
-      return shorten(said) ? `Read: ${shorten(said)}` : 'Read a file';
+    case 'file-read': {
+      const file = shorten(related?.fileName || wouldDo);
+      return file ? `Read: ${file}` : 'Read a file';
+    }
     case 'mcp-elicitation': {
       const asker = item?.appName || 'A tool';
       return shorten(said) ? `${asker} asks: ${shorten(said)}` : `${asker} has a question`;
     }
     case 'permission':
-      return shorten(said) || 'Get more permissions';
+      return shorten(said || item?.reason) || 'Get more permissions';
     default:
-      return shorten(said) || 'Needs approval';
+      return 'Needs approval';
   }
 }
 
@@ -708,6 +720,8 @@ export class T3Client extends EventEmitter {
 
     this.projects = new Map();
     this.threads = new Map();
+    this.hasListedThreads = false;
+    this.notListedYet = new Set();
     this.scheduledTasks = new Map();
     this.projections = new Map();
     this.pendingRequestDetails = new Map();
@@ -969,10 +983,12 @@ export class T3Client extends EventEmitter {
                 }
               }
               if (!item.resolvedRepositoryIdentityRoots && Array.isArray(item.snapshot.threads)) {
-                this.threads.clear();
+                const before = this.threads;
+                this.threads = new Map();
                 for (const t of item.snapshot.threads) {
-                  if (t && t.id) this.#upsertThreadShell(t);
+                  if (t && t.id) this.#upsertThreadShell(t, before.get(t.id));
                 }
+                this.hasListedThreads = true;
               }
               changed = true;
             } else if (item.kind === 'thread.updated' && item.thread) {
@@ -999,9 +1015,9 @@ export class T3Client extends EventEmitter {
     );
   }
 
-  #upsertThreadShell(shell) {
-    const prev = this.threads.get(shell.id);
+  #upsertThreadShell(shell, prev = this.threads.get(shell.id)) {
     this.threads.set(shell.id, shell);
+    this.notListedYet.delete(shell.id);
     if (shell.lastErrorClass === 'usage_limit' && shell.providerInstanceId === 'claudeAgent') {
       const resetMs = shell.usageLimitResetAt ? parseTimestamp(shell.usageLimitResetAt) : this.now() + 15 * 60 * 1000;
       if (resetMs > this.now() && resetMs - this.now() <= 8 * 24 * 60 * 60 * 1000) {
@@ -1011,27 +1027,21 @@ export class T3Client extends EventEmitter {
       }
     }
     const pending = shell.pendingRuntimeRequest;
-    if (pending && pending.id && !this.pendingRequestDetails.has(pending.id)) {
-      this.#fetchPendingRequestDetail(shell.id, pending).catch(() => {});
-    }
-    const prevStatus = prev ? deriveAgentStatus(prev) : null;
-    const nextStatus = deriveAgentStatus(shell);
-    if (prev && prevStatus !== nextStatus) {
-      this.emit('threadTransition', { thread: shell, prevStatus, nextStatus });
-    }
+    if (pending?.id && !this.pendingRequestDetails.get(pending.id)?.isWhole) this.#fetchPendingRequestDetail(shell.id, pending);
+    const news = newsOf(shell);
+    const isOver = news?.kind === 'finished' || news?.kind === 'failed';
+    const mayBeOld = !prev && (isOver || !this.hasListedThreads);
+    if (news && news.id !== newsOf(prev)?.id && !mayBeOld) this.emit('news', { thread: shell, news });
   }
 
   async #fetchPendingRequestDetail(threadId, pending) {
-    const read = async (itemId) => (await this.call('orchestration.getTurnItem', { threadId, itemId }))?.item || null;
-    try {
-      const item = await read(`turn-item:runtime-request:${encodeURIComponent(pending.id)}`);
-      if (!item) return;
-      const ref = item.nativeItemRef;
-      const related = ref ? await read(`turn-item:provider:${encodeURIComponent(ref.driver)}:native-item:${encodeURIComponent(ref.nativeId)}`) : null;
-      this.pendingRequestDetails.set(pending.id, { ...item, related });
-      this.emit('shell');
-    } catch {
-    }
+    const read = (itemId) => this.call('orchestration.getTurnItem', { threadId, itemId }).then((answer) => answer?.item || null, () => null);
+    const item = await read(`turn-item:runtime-request:${encodeURIComponent(pending.id)}`);
+    const ref = item?.nativeItemRef;
+    const related = ref ? await read(`turn-item:provider:${encodeURIComponent(ref.driver)}:native-item:${encodeURIComponent(ref.nativeId)}`) : null;
+    if (!item && this.pendingRequestDetails.has(pending.id)) return;
+    this.pendingRequestDetails.set(pending.id, { ...item, related, isWhole: Boolean(item && (related || !ref)) });
+    this.emit('shell');
   }
 
   #ensureSchedulesSubscription() {
@@ -1132,6 +1142,7 @@ export class T3Client extends EventEmitter {
     if (result?.projection) {
       this.projections.set(result.threadId || threadId, result.projection);
     }
+    if (result?.threadId && !this.threads.has(result.threadId)) this.notListedYet.add(result.threadId);
     return result;
   }
 
@@ -1221,12 +1232,18 @@ export class T3Client extends EventEmitter {
     });
   }
 
+  readThreadProjection(threadId) {
+    return this.call('orchestration.getThreadProjection', { threadId });
+  }
+
+  keepThreadProjection(threadId, projection) {
+    this.projections.set(threadId, projection);
+    this.emit('projection', { threadId, projection });
+  }
+
   async getThreadProjection(threadId) {
-    const projection = await this.call('orchestration.getThreadProjection', { threadId });
-    if (projection) {
-      this.projections.set(threadId, projection);
-      this.emit('projection', { threadId, projection });
-    }
+    const projection = await this.readThreadProjection(threadId);
+    if (projection) this.keepThreadProjection(threadId, projection);
     return projection;
   }
 

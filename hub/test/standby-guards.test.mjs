@@ -20,8 +20,9 @@ const KITTENS = [kitten('Alpha'), kitten('Kettle', { seesScreen: false }), kitte
 describe('Files and the thread a thread came from', () => {
   const threads = new Map();
   const projects = new Map(['alpha', 'kettle', 'garden'].map((id) => [id, { id, workspaceRoot: `/srv/${id}`, repositoryIdentity: { canonicalKey: `example.com/${id}` } }]));
-  const thread = (id, projectId, lineage = {}, createdBy = 'user') => threads.set(id, { id, projectId, title: 'Water plan', lineage, createdBy });
-  const takesFiles = (threadId, listed = new Map()) => threadMayReceiveFiles({ threadId, kittens: KITTENS, t3: { threads, projects }, listed, serverSendsScreen: true });
+  projects.set('no-repository', { id: 'no-repository', workspaceRoot: '/srv/loose' });
+  const thread = (id, projectId, lineage = {}, createdBy = 'user', changes = {}) => threads.set(id, { id, projectId, title: 'Water plan', lineage, createdBy, runtimeMode: 'full-access', providerInstanceId: 'claudeAgent', ...changes });
+  const takesFiles = (threadId, listed = new Map(), kittens = KITTENS) => threadMayReceiveFiles({ threadId, kittens, t3: { threads, projects }, listed, serverSendsScreen: true });
   const partOf = (parentThreadId) => ({ parentThreadId, relationshipToParent: 'subagent' });
 
   beforeEach(() => threads.clear());
@@ -48,7 +49,34 @@ describe('Files and the thread a thread came from', () => {
     thread('started-by-an-agent', 'garden', {}, 'agent');
     thread('round-one', 'garden', partOf('round-two'), 'agent');
     thread('round-two', 'garden', partOf('round-one'), 'agent');
+    thread('started-by-t3', 'garden', {}, 'system');
+    thread('started-by-who-knows', 'garden', {}, null);
     for (const id of [...threads.keys(), 'never-heard-of']) assert.equal(takesFiles(id), false, id);
+  });
+
+  it("stay out of a folder that could be a kitten's that doesn't take them, while there is one", () => {
+    thread('loose', 'no-repository');
+    thread('from-loose', 'garden', partOf('loose'), 'agent');
+    thread('yours', 'garden');
+    const takesAny = (kittens) => [...threads.keys()].filter((id) => takesFiles(id, new Map(), kittens));
+    assert.deepEqual(takesAny(KITTENS), ['yours']);
+    assert.deepEqual(takesAny([kitten('Alpha')]), ['loose', 'from-loose', 'yours']);
+    const nowhere = { folderRepositoryKey: null, projectRepositoryKey: null };
+    assert.deepEqual(takesAny([kitten('Kettle', { seesScreen: false, ...nowhere })]), []);
+    assert.deepEqual(takesAny([kitten('Kettle', { seesScreen: false, project: '/mac/pots', projectRepositoryKey: null })]), []);
+    assert.deepEqual(takesAny([kitten('Kettle', { seesScreen: false, planned: true, ...nowhere })]), ['loose', 'from-loose', 'yours']);
+  });
+
+  it('go only to a thread whose mode takes them, as on the Mac', () => {
+    const takesIn = (providerInstanceId, runtimeMode) => {
+      thread('yours', 'garden', {}, 'user', { providerInstanceId, runtimeMode });
+      return takesFiles('yours');
+    };
+    const MODES = ['full-access', 'auto', 'auto-accept-edits', 'approval-required', undefined];
+    assert.deepEqual(MODES.map((mode) => takesIn('claudeAgent', mode)), [true, true, true, true, false]);
+    assert.deepEqual(MODES.map((mode) => takesIn('codex', mode)), [true, true, true, true, false]);
+    assert.deepEqual(MODES.map((mode) => takesIn('antigravity', mode)), [true, false, false, false, false]);
+    assert.deepEqual(MODES.map((mode) => takesIn('cursor', mode)), [true, false, true, true, false]);
   });
 
   it('follow a parent only the Mac has listed', () => {
@@ -83,7 +111,8 @@ describe('What your phone shows and sends while the Mac sleeps', { timeout: 20_0
     dir = makeTempDir();
     t3 = createFakeT3Server({ environmentId: 'env-guards' });
     for (const id of ['alpha', 'kettle']) t3.projects.set(id, { id, title: id, workspaceRoot: `/srv/${id}`, repositoryIdentity: { canonicalKey: `example.com/${id}` } });
-    t3.threads.set('pinned', { id: 'pinned', projectId: 'alpha', title: 'Alpha: Pinned', status: 'completed', latestRunId: 'run-1', lineage: {}, createdBy: 'user', updatedAt: AT, modelSelection: { instanceId: 'claudeAgent', model: 'm' } });
+    t3.threads.set('pinned', { id: 'pinned', projectId: 'alpha', title: 'Alpha: Pinned', status: 'completed', latestRunId: 'run-1', lineage: {}, createdBy: 'user', updatedAt: AT, runtimeMode: 'full-access', modelSelection: { instanceId: 'claudeAgent', model: 'm' } });
+    t3.threads.set('from-the-macs', { ...t3.threads.get('pinned'), id: 'from-the-macs', createdBy: 'agent', latestUserAuthoredMessageAt: AT, lineage: { parentThreadId: 'on-the-mac' } });
     const { origin } = await t3.start();
     const token = makeSignedToken('sess-guards');
     t3.registerToken('sess-guards', token);
@@ -112,22 +141,22 @@ describe('What your phone shows and sends while the Mac sleeps', { timeout: 20_0
   describe('An approval', () => {
     let asked = 0;
 
-    async function shown({ kind = 'command', prompt, related, driver = 'codex', isListed = true }) {
+    async function shown({ kind = 'command', prompt, reason, related, driver = 'codex', isListed = true }) {
       const id = `req-${asked += 1}`;
       const itemId = `turn-item:runtime-request:${id}`;
       const nativeItemRef = related === undefined ? undefined : { driver, nativeId: `call/${asked}` };
       const thread = { id: `asks-${asked}`, projectId: 'alpha', title: 'Alpha: Tidy', status: 'running', activeRunId: 'run-1', latestRunId: 'run-1', lineage: {}, createdBy: 'user', updatedAt: AT, modelSelection: { instanceId: driver, model: 'm' }, pendingRuntimeRequest: { id, kind, createdAt: AT, blocking: true } };
-      if (isListed) t3.turnItems.set(`${thread.id}:${itemId}`, { id: itemId, prompt, nativeItemRef });
+      if (isListed) t3.turnItems.set(`${thread.id}:${itemId}`, { id: itemId, prompt, reason, nativeItemRef });
       if (related) t3.turnItems.set(`${thread.id}:turn-item:provider:${driver}:native-item:call%2F${asked}`, related);
       t3.threads.set(thread.id, thread);
-      const calls = t3.rpcLog.length;
+      const release = t3.hold('orchestration.getTurnItem');
+      const card = () => buildStandbyPhoneView({ key: 'activity', state: hub.state, t3: hub.t3 }).rows.find((row) => row.kind === 'approval' && row.id.includes(id));
       t3.broadcastShell({ kind: 'thread.updated', location: 'active', thread });
-      const asks = () => t3.rpcLog.slice(calls).filter((call) => call.tag === 'orchestration.getTurnItem').length;
-      await until(() => hub.t3.threads.has(thread.id) && asks() > 0);
-      await fetch(`${base}/healthz`);
-      await fetch(`${base}/healthz`);
-      const view = buildStandbyPhoneView({ key: 'activity', state: hub.state, t3: hub.t3 });
-      return view.rows.find((row) => row.kind === 'approval' && row.id.includes(id)).text;
+      await until(() => hub.t3.threads.has(thread.id));
+      assert.equal(card(), undefined, 'a card shows before its command has been read');
+      release();
+      await until(card);
+      return card().text;
     }
 
     const says = async (request, text) => assert.equal(await shown(request), text);
@@ -137,11 +166,12 @@ describe('What your phone shows and sends while the Mac sleeps', { timeout: 20_0
       await says({ prompt: 'I need to tidy up.', related: { input: "/bin/zsh -lc 'rm -r build'" } }, 'Run: rm -r build');
       await says({ prompt: 'I need to tidy up.', related: { input: `/bin/bash -c 'echo '\\''done'\\'''` } }, "Run: echo 'done'");
       await says({ kind: 'file-change', prompt: 'I need to tidy up.', related: { fileName: 'notes.md' } }, 'Change: notes.md');
-      await says({ prompt: 'npm test' }, 'Run: npm test');
+      await says({ prompt: 'npm test', driver: 'claudeAgent' }, 'Run: npm test');
+      await says({ prompt: 'npm test', related: { title: 'Terminal' }, driver: 'antigravity' }, 'Run: npm test');
     });
 
     it('shows every line of a command', async () => {
-      await says({ prompt: 'cd build\nrm -r old' }, 'Run: cd build\nrm -r old');
+      await says({ prompt: 'cd build\nrm -r old', driver: 'claudeAgent' }, 'Run: cd build\nrm -r old');
       await says({ prompt: 'why', related: { input: `echo ${'a'.repeat(500)}` } }, `Run: echo ${'a'.repeat(395)}…`);
     });
 
@@ -149,16 +179,23 @@ describe('What your phone shows and sends while the Mac sleeps', { timeout: 20_0
       await says({ prompt: 'I need to tidy up.', related: null }, 'Run a command');
       await says({ kind: 'file-change', prompt: 'I need to tidy up.', related: null }, 'Change some files');
       await says({ prompt: 'npm test', related: null, driver: 'claudeAgent' }, 'Run: npm test');
+      await says({ prompt: 'I need to tidy up.' }, 'Run a command');
+      await says({ kind: 'file-read', prompt: 'I need to look around.' }, 'Read a file');
+      for (const driver of ['claudeAgent', 'codex', 'antigravity']) await says({ reason: 'I need to tidy up.', driver }, 'Run a command');
       await says({ isListed: false }, 'Run a command');
     });
   });
 
   describe('What you send Shades in Lockdown', () => {
-    async function send(words, lockdown, kittens = KITTENS) {
-      hub.state.syncSnapshot({ kittens, privateFolders: [], waiting: { lockdown } });
+    const lockTo = (lockdown, changes = {}) => hub.state.syncSnapshot({ kittens: KITTENS, privateFolders: [], waiting: { lockdown }, ...changes });
+    const post = (path, headers, body) => fetch(`${base}${path}`, { method: 'POST', headers: { authorization: `Bearer ${PHONE}`, 'x-shades': '1', ...headers }, body });
+
+    async function send(words, lockdown, { file, ...changes } = {}) {
+      lockTo(lockdown, changes);
       const calls = t3.rpcLog.length;
       const routes = hub.state.localRoutes.length;
-      const response = await fetch(`${base}/act`, { method: 'POST', headers: { authorization: `Bearer ${PHONE}`, 'content-type': 'application/json', 'x-shades': '1' }, body: JSON.stringify({ act: 'send', key: 'shades', text: words }) });
+      const files = file ? [(await (await post(`/file?name=${file}`, { 'content-type': 'image/png' }, 'pixels')).json()).id] : [];
+      const response = await post('/act', { 'content-type': 'application/json' }, JSON.stringify({ act: 'send', key: 'shades', text: words, files }));
       assert.equal(response.status, 200);
       await until(() => hub.state.localRoutes.length > routes && hub.state.localRoutes.at(-1).kind !== 'routing');
       const made = t3.rpcLog.slice(calls);
@@ -195,6 +232,84 @@ describe('What your phone shows and sends while the Mac sleeps', { timeout: 20_0
       assert.equal(new Set(both.flatMap(({ started }) => started.map((thread) => thread.threadId))).size, 1);
     });
 
+    it('goes to one new thread once the pinned one is gone, and to another once that one is archived', async () => {
+      hub.state.clearStandbyOverlay();
+      const gone = { kitten: '/mac/alpha', thread: 'archived-long-ago' };
+      const first = await send('Add up the bills', gone);
+      const second = await send('And the rent', gone);
+      const { threadId } = first.started[0];
+      assert.deepEqual([second.started, second.sent.map((message) => message.threadId)], [[], [threadId]]);
+      t3.threads.delete(threadId);
+      t3.broadcastShell({ kind: 'thread.removed', threadId });
+      await until(() => !hub.t3.threads.has(threadId));
+      const third = await send('And the heating', gone);
+      assert.equal(third.started.length, 1);
+      assert.deepEqual(third.sent, []);
+    });
+
+    it("stays in the thread it started while T3 hasn't listed it yet", async () => {
+      hub.state.clearStandbyOverlay();
+      const release = t3.hold('thread.updated');
+      const first = await send('Add up the bills', { kitten: '/mac/alpha' });
+      const second = await send('And the rent', { kitten: '/mac/alpha' });
+      release();
+      assert.deepEqual([second.started, second.sent.map((message) => message.threadId)], [[], [first.started[0].threadId]]);
+      assert.equal(second.route.threadTitle, first.route.threadTitle);
+      const { threadId } = first.started[0];
+      await until(() => hub.t3.threads.has(threadId));
+      t3.threads.delete(threadId);
+      t3.broadcastShell({ kind: 'thread.removed', threadId });
+      await until(() => !hub.t3.threads.has(threadId));
+      const third = await send('And the heating', { kitten: '/mac/alpha' });
+      assert.deepEqual([third.started.length, third.sent], [1, []]);
+    });
+
+    it("never carries on in another kitten's thread", async () => {
+      hub.state.clearStandbyOverlay();
+      await send('Add up the bills', { kitten: '/mac/alpha' });
+      const { started, sent } = await send('And the rent', { kitten: '/mac/kettle' });
+      assert.deepEqual([started.map((thread) => thread.projectId), sent], [['kettle'], []]);
+    });
+
+    it('is held, in plain words, when Lockdown goes off while it waits its turn', async () => {
+      hub.state.clearStandbyOverlay();
+      const sent = Promise.all([send('Add up the bills', { kitten: '/mac/alpha' }), send('And the rent', { kitten: '/mac/alpha' })]);
+      await until(() => hub.state.localRoutes.length === 2);
+      lockTo(null);
+      await sent;
+      await until(() => hub.state.localRoutes.every((route) => route.kind !== 'routing'));
+      assert.deepEqual(hub.state.localRoutes.map((route) => route.kind), ['lockdown', 'answered']);
+      assert.match(hub.state.localRoutes[1].answer, /^You turned Lockdown off/);
+    });
+
+    it("isn't sent without its file when that kitten can't have it", async () => {
+      const nothing = { started: [], sent: [] };
+      for (const [lockdown, serverSendsScreen] of [[{ kitten: '/mac/alpha', thread: 'pinned' }, false], [{ kitten: '/mac/alpha' }, false], [{ kitten: '/mac/kettle' }, true]]) {
+        hub.state.clearStandbyOverlay();
+        const { route, started, sent } = await send('Add this up', lockdown, { file: 'bill.png', serverSendsScreen });
+        assert.deepEqual({ started, sent }, nothing);
+        assert.equal(route.kind, 'failed');
+        assert.match(route.note, /can't take files on this server/);
+      }
+      const { sent } = await send('Add this up', { kitten: '/mac/alpha', thread: 'pinned' }, { file: 'bill.png', serverSendsScreen: true });
+      assert.deepEqual(sent.map((message) => message.attachments.length), [1]);
+    });
+
+    it('shows on the page: no one else to @, and files only where they can go', () => {
+      const page = (lockdown, changes) => {
+        lockTo(lockdown, changes);
+        const { kittens = [], box } = buildStandbyPhoneView({ key: 'shades', state: hub.state, t3: hub.t3 });
+        return [kittens.length, box.files];
+      };
+      hub.state.clearStandbyOverlay();
+      assert.deepEqual(page(null), [3, true]);
+      const sends = { serverSendsScreen: true };
+      assert.deepEqual(page({ kitten: '/mac/alpha' }), [0, false]);
+      assert.deepEqual(page({ kitten: '/mac/alpha' }, sends), [0, true]);
+      assert.deepEqual(page({ kitten: '/mac/alpha', thread: 'pinned' }, sends), [0, true]);
+      for (const id of ['kettle', 'spout', 'gone']) assert.deepEqual(page({ kitten: `/mac/${id}` }, sends), [0, false], id);
+    });
+
     it("doesn't let an @ pick someone else", async () => {
       const { started, sent } = await send('@Kettle add up the bills', { kitten: '/mac/alpha', thread: 'pinned' });
       assert.deepEqual(started, []);
@@ -212,6 +327,14 @@ describe('What your phone shows and sends while the Mac sleeps', { timeout: 20_0
     it('goes to the router again once Lockdown is off', async () => {
       const { started } = await send('Add up the bills', null);
       assert.deepEqual(started.map((thread) => thread.title), ['Shades router']);
+    });
+
+    it("keeps its file out of a thread that came from one only the Mac has listed, in a kitten's folder that doesn't take them", async () => {
+      const onTheMac = (projectPath) => ({ listed: { 'on-the-mac': { id: 'on-the-mac', title: 'Sums', projectPath, machine: 'mac', createdBy: 'user' } } });
+      for (const [projectPath, attachments] of [['/mac/garden', 1], ['/mac/kettle', 0]]) {
+        const { sent } = await send('Add this up', { kitten: '/mac/alpha', thread: 'from-the-macs' }, { file: 'bill.png', serverSendsScreen: true, ...onTheMac(projectPath) });
+        assert.equal(sent.reduce((count, message) => count + message.attachments.length, 0), attachments, projectPath);
+      }
     });
   });
 });
