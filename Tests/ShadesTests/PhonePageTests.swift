@@ -1646,4 +1646,32 @@ final class PhonePageTests: XCTestCase {
         XCTAssertEqual(phone.errors, [])
     }
 
+    private func inOneColour() -> (steve: Kitten, juno: Kitten) {
+        var steve = steve
+        var juno = Kitten(name: "Juno", role: "Travel", covers: "", folder: "/k/juno")
+        steve.color = 0x7C5CFF
+        juno.color = 0x7C5CFF
+        return (steve, juno)
+    }
+
+    func testAThreadSaysWhichKittenItsWithHoweverYouOpenItAndWhateverTheKittenIsDoing() {
+        let (steve, juno) = inOneColour()
+        let threads = [("a", steve), ("j", juno), ("p", pepper)]
+        let mac = Mac(ChannelBook.build(
+            kittens: [steve, juno, pepper], threads: [thread("a", of: steve), thread("j", of: juno), thread("p", of: pepper, .running)],
+            transcripts: threads.reduce(into: [:]) { $0[$1.0] = [Exchange(id: "e-\($1.0)", asker: .you, askedAt: noon, ask: "How's it going?")] },
+            isReading: false, unreadable: 0, cantReachT3: false,
+            waiting: Waiting(questions: ["a", "j"].map { AgentQuestion(id: "q-\($0)", threadID: $0, threadTitle: "Work", text: "Which one?") })
+        ))
+        for (id, kitten) in threads {
+            for place in [ChannelPlace.activity, .threads, .channel(.of(kitten))] {
+                let phone = open(PhonePlace.key(.thread(id, in: place)), mac)
+                XCTAssertEqual(phone.text("pillname"), kitten.name, "\(id) in \(place)")
+                phone.tap("#pill")
+                XCTAssertEqual(phone.key, PhonePlace.key(.channel(.of(kitten))), "\(id) in \(place)")
+                XCTAssertEqual(phone.errors, [])
+            }
+        }
+    }
+
 }
