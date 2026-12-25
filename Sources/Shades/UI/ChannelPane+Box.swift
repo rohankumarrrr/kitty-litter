@@ -501,7 +501,7 @@ extension ChannelPane {
             return
         }
         guard let spot, spot.selection == selection, let book, spot.target.isReady, spot.target.isStill(in: book), samePart,
-              spot.answering?.isInDrawer != true
+              spot.answering?.isInDrawer != true, !words.isEmpty || !composer.attachments.isEmpty
         else {
             composer.textView.string = words
             updateComposer(keepingDraft: true)

@@ -256,7 +256,9 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
         spokenChannel = nil
         if let spot, finishedElsewhere(text, for: spot) { return }
         let words = composer.takeDictation(adding: text)
-        guard let spot, spot.id == channelID, let book, spot.target.isReady, spot.target.isStill(in: book) else {
+        guard let spot, spot.id == channelID, let book, spot.target.isReady, spot.target.isStill(in: book),
+              !words.isEmpty || !composer.attachments.isEmpty
+        else {
             composer.textView.string = words
             if let target = composer.target {
                 persistDraft(text: words, target: target, for: channelID, flush: true)

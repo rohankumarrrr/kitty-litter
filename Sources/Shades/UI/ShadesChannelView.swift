@@ -205,7 +205,9 @@ final class ShadesChannelView: QuietView, SpeechComposerTarget {
         let target = spokenTarget
         spokenTarget = nil
         let words = composer.takeDictation(adding: text)
-        guard let target, let book, target.isReady, target.isStill(in: book) else {
+        guard let target, let book, target.isReady, target.isStill(in: book),
+              !words.isEmpty || !composer.attachments.isEmpty
+        else {
             composer.textView.string = words
             if let current = composer.target {
                 persistDraft(text: words, target: current, flush: true)

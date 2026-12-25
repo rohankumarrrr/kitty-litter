@@ -173,6 +173,20 @@ final class KeyHoldMonitorEventTests: XCTestCase {
         XCTAssertTrue(released.isEmpty)
     }
 
+    func testAPressStillOnItsWayWhenTheKeysChangeNeverOpensTheMic() {
+        let monitor = KeyHoldMonitor()
+        var pressed: [HoldKey] = []
+        monitor.onPress = { pressed.append($0) }
+        monitor.setKeysForTesting([.rightOption])
+        monitor.handle(type: .flagsChanged, event: flagsEvent(code: 61, flags: CGEventFlags.maskAlternate.rawValue | 0x40))
+        monitor.stop()
+        monitor.setKeysForTesting([.rightOption])
+        let caughtUp = expectation(description: "the main queue has caught up")
+        DispatchQueue.main.async { caughtUp.fulfill() }
+        wait(for: [caughtUp], timeout: 5)
+        XCTAssertEqual(pressed, [], "its release was never going to be seen")
+    }
+
     func testChordCancels() throws {
         let monitor = KeyHoldMonitor()
         var cancelled: [HoldKey] = []

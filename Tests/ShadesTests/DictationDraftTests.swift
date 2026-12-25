@@ -36,7 +36,7 @@ final class DictationDraftTests: XCTestCase {
             return next
         }
 
-        func fixing(_ index: Int, _ change: (String) -> String) -> Take? {
+        func fixing(_ index: Int, byLetter: Bool = false, _ change: (String) -> String) -> Take? {
             guard left.fixed > 0, index < readings.count, fixes[index] == nil, let place = places[index] else { return nil }
             let text = draft.text
             let word = change(String(text[place]))
@@ -45,7 +45,9 @@ final class DictationDraftTests: XCTestCase {
             var next = self
             next.left.fixed -= 1
             next.fixes[index] = word
-            next.draft.edited(to: "\(text[..<place.lowerBound])\(word)\(rest)")
+            for shown in byLetter ? word.indices.map({ String(word[...$0]) }) : [word] {
+                next.draft.edited(to: "\(text[..<place.lowerBound])\(shown)\(rest)")
+            }
             return next
         }
 
@@ -120,6 +122,10 @@ final class DictationDraftTests: XCTestCase {
             Step("fix word \(index + 1) to what it says another time") { take in
                 take.fixing(index) { shown in take.script[index].first { $0 != shown } ?? shown }
             },
+            Step("fix word \(index + 1) to something it never says, a letter at a time") { $0.fixing(index, byLetter: true) { _ in "mended" } },
+            Step("fix word \(index + 1) to what it says another time, a letter at a time") { take in
+                take.fixing(index, byLetter: true) { shown in take.script[index].first { $0 != shown } ?? shown }
+            },
             Step("take word \(index + 1) out") { $0.fixing(index) { _ in "" } },
         ]
     }
@@ -177,6 +183,80 @@ final class DictationDraftTests: XCTestCase {
             if let box = step.box { draft.edited(to: box) }
         }
         XCTAssertEqual(draft.text, expected, file: file, line: line)
+    }
+
+    private func typeOver(_ old: String, with new: String, in draft: inout DictationDraft) throws {
+        let place = try XCTUnwrap(draft.text.range(of: old))
+        let start = draft.text[..<place.lowerBound], rest = draft.text[place.upperBound...]
+        for end in new.indices { draft.edited(to: "\(start)\(new[...end])\(rest)") }
+    }
+
+    func testAFixYouTypeALetterAtATimeIsThereOnceWhenTheRecognizerAgreesWithIt() throws {
+        for (heard, wrong, right, final) in [
+            ("tell clod", "clod", "Claude", "Tell Claude."),
+            ("use sequel", "sequel", "SQL", "Use SQL."),
+            ("meet at to", "to", "two", "Meet at two."),
+            ("open clod code", "clod code", "Claude Code", "Open Claude Code."),
+            ("tell clod to ship", "clod", "Claude", "Tell Claude to ship"),
+        ] {
+            var draft = DictationDraft(typed: "")
+            draft.hear(heard)
+            try typeOver(wrong, with: right, in: &draft)
+            let fixed = heard.replacingOccurrences(of: wrong, with: right)
+            XCTAssertEqual(draft.text, fixed)
+            draft.hear(final)
+            XCTAssertEqual(draft.text, fixed)
+            draft.hear("\(final.trimmingCharacters(in: .punctuationCharacters)) today")
+            XCTAssertEqual(draft.text, "\(fixed) today")
+        }
+    }
+
+    func testAWordYouTakeBackALetterAtATimeAndTypeAgainIsThereOnce() {
+        var draft = DictationDraft(typed: "Hi, ")
+        draft.hear("tell clod")
+        for shown in ["Hi, tell clo", "Hi, tell cl", "Hi, tell c", "Hi, tell ", "Hi, tell C", "Hi, tell Cl", "Hi, tell Claude"] {
+            draft.edited(to: shown)
+        }
+        draft.hear("Tell Claude to ship it.")
+        XCTAssertEqual(draft.text, "Hi, tell Claude to ship it.")
+    }
+
+    func testGoingBackToAnEarlierFixStillCountsAsThatWord() throws {
+        var draft = DictationDraft(typed: "")
+        draft.hear("tell clod about sequel")
+        try typeOver("clod", with: "Cloud", in: &draft)
+        try typeOver("sequel", with: "SQL", in: &draft)
+        try typeOver("Cloud", with: "Claude", in: &draft)
+        draft.hear("Tell Claude about SQL.")
+        XCTAssertEqual(draft.text, "tell Claude about SQL")
+    }
+
+    func testWhatYouTypeAfterAFixNeverSwallowsWhatYouSayNext() throws {
+        var draft = DictationDraft(typed: "")
+        draft.hear("tell clod")
+        try typeOver("clod", with: "Claude", in: &draft)
+        for shown in ["tell Claude,", "tell Claude, on", "tell Claude, on the", "tell Claude, on the list,"] { draft.edited(to: shown) }
+        draft.hear("Tell Claude fix the bug.")
+        XCTAssertEqual(draft.text, "tell Claude, on the list, fix the bug.")
+    }
+
+    func testALongTakeTakesNoMoreTimeForEachWordThanAShortOne() {
+        let letters = Array("bcdfghjklm")
+        func quickest(_ count: Int) -> Duration {
+            let words = (0..<count).map { number in String(String(number).compactMap(\.wholeNumberValue).map { letters[$0] }) + "ord" }
+            var draft = DictationDraft(typed: "")
+            draft.hear(words.joined(separator: " "))
+            draft.edited(to: "\(words.dropLast().joined(separator: " ")) mended")
+            let again = (["um"] + words + ["then"]).joined(separator: " ")
+            return (0..<3).map { _ in
+                var take = draft
+                let time = ContinuousClock().measure { take.hear(again) }
+                XCTAssertEqual(take.text, "\(draft.text) then")
+                return time
+            }.min() ?? .zero
+        }
+        let short = quickest(150), long = quickest(750)
+        XCTAssertLessThan(long / short, 12, "five times the words took \(long) against \(short)")
     }
 
     func testAFixTheRecognizerThenAgreesWithIsThereOnceAndLosesNothingAfterIt() {

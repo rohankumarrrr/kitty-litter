@@ -324,6 +324,67 @@ final class MessagesVoiceTests: XCTestCase {
         XCTAssertEqual(sent.map(\.alternate), [true])
     }
 
+    func testSendingBeforeTheFinalWordsArriveSendsThemOnce() throws {
+        for (stopped, words, alternate) in [("released", "Check the build.", false), ("released", "Check the build.", true), ("done", "Check the build.", false)] {
+            let view = ChannelsView(frame: NSRect(x: 0, y: 0, width: 820, height: 560))
+            var sent: [(words: String, alternate: Bool)] = []
+            view.onAction = { if case .send(let text, _, _, _, _, let alternate) = $0 { sent.append((text, alternate)) } }
+            view.show(book())
+            view.select(.thread("t", in: .channel(.of(steve))))
+            let pane = view.threadPane
+            startListening(in: pane)
+            pane.streamDictation("check the build")
+            pane.composer.mic.showListening(false)
+            if alternate {
+                pane.composer.textView.onCommandReturn?()
+            } else {
+                XCTAssertTrue(pane.composer.textView(pane.composer.textView, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+                XCTAssertTrue(pane.composer.actionButton.accessibilityPerformPress())
+            }
+            XCTAssertTrue(sent.isEmpty, "it waits for the final words")
+            if stopped == "released" { pane.spoke(words) } else { pane.finishDictation(words) }
+            XCTAssertEqual(sent.map(\.words), [words], stopped)
+            XCTAssertEqual(sent.map(\.alternate), [alternate], stopped)
+            XCTAssertEqual(pane.composer.textView.string, "", stopped)
+            pane.composer.send("And the next one")
+            XCTAssertEqual(sent.count, 2, "the box is free again")
+        }
+    }
+
+    func testWordsWaitingToBeSentStayInTheBoxWhenTheFinalOnesNeverCome() throws {
+        let view = ChannelsView(frame: NSRect(x: 0, y: 0, width: 820, height: 560))
+        var sent = 0
+        view.onAction = { if case .send = $0 { sent += 1 } }
+        view.show(book())
+        view.select(.thread("t", in: .channel(.of(steve))))
+        let pane = view.threadPane
+        startListening(in: pane)
+        pane.streamDictation("check the build")
+        pane.composer.mic.showListening(false)
+        XCTAssertTrue(pane.composer.actionButton.accessibilityPerformPress())
+        pane.stopSpeaking()
+        XCTAssertEqual(sent, 0)
+        XCTAssertEqual(pane.composer.textView.string, "check the build")
+        XCTAssertTrue(pane.composer.actionButton.accessibilityPerformPress())
+        XCTAssertEqual(sent, 1)
+    }
+
+    func testATakeThatLeavesTheBoxEmptySendsNothing() throws {
+        let view = ChannelsView(frame: NSRect(x: 0, y: 0, width: 820, height: 560))
+        var sent = 0
+        view.onAction = { if case .send = $0 { sent += 1 } }
+        view.show(book())
+        view.select(.thread("t", in: .channel(.of(steve))))
+        let pane = view.threadPane
+        startListening(in: pane)
+        pane.streamDictation("never mind that")
+        replace("never mind that", with: "", in: pane.composer)
+        pane.composer.mic.showListening(false)
+        pane.spoke("Never mind that.")
+        XCTAssertEqual(sent, 0)
+        XCTAssertEqual(pane.composer.textView.string, "")
+    }
+
     func testTalkingWhileAQuestionTakesOnlyItsOptionsStillSendsToTheThread() throws {
         let form = AnswerForm(parts: [
             .init(key: "branch", text: "Which branch?", options: ["Main", "Staging"], values: ["main", "staging"], takesOwnWords: false),

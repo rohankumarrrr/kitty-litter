@@ -2,7 +2,7 @@ import Foundation
 
 struct SettledWord: Hashable {
     let heard: PlainWord
-    let typed: PlainWord
+    var typed: PlainWord
 
     var isEmpty: Bool { heard.isEmpty && typed.isEmpty }
 
@@ -13,6 +13,7 @@ struct SettledWord: Hashable {
 
 struct HeardAgain {
     private static let longestRun = 3
+    private static let farthestOutOfStep = 24
 
     static func whatFollows(_ settled: [SettledWord], then following: [PlainWord], in stream: String) -> String {
         guard !settled.isEmpty else { return stream }
@@ -38,6 +39,8 @@ struct HeardAgain {
     }
 
     private struct Place: Comparable {
+        static let outOfReach = Place(cost: .max / 2)
+
         var cost = 0
         var next = 0
 
@@ -72,9 +75,10 @@ struct HeardAgain {
     private func firstNewWord() -> Int {
         var rows = [said.reduce(into: [Place()]) { $0.append($0[$0.count - 1].costing(cost(ofHearing: $1))) }]
         for row in 1...words.count {
-            var places: [Place] = []
-            for column in 0...said.count {
-                places.append(best(row, column, rows: rows, places: places))
+            let likeliest = rows[row - 1].indices.min { rows[row - 1][$0].cost < rows[row - 1][$1].cost } ?? 0
+            var places = Array(repeating: Place.outOfReach, count: said.count + 1)
+            for column in max(0, likeliest - Self.farthestOutOfStep)...min(said.count, likeliest + Self.farthestOutOfStep) {
+                places[column] = best(row, column, rows: rows, places: places)
             }
             if row == lastSettled {
                 for column in places.indices {

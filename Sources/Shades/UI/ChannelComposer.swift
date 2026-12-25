@@ -264,10 +264,11 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
     }
 
     func cancelDictation() {
+        let isWaitingToSend = afterDictation != .keepWords
         afterDictation = .keepWords
         guard let typed = dictation?.typed else { return }
         dictation = nil
-        guard textView.string != typed else { return }
+        guard !isWaitingToSend, textView.string != typed else { return }
         textView.string = typed
         changedByDictation()
     }
@@ -863,6 +864,10 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
 
     private func send(alternate: Bool = false) {
         guard afterDictation == .keepWords else { return }
+        guard dictation == nil else {
+            afterDictation = alternate ? .sendTheOtherWay : .send
+            return
+        }
         let words = textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let target, !words.isEmpty || !attachments.isEmpty, target.isReady, !isHeld else {
             NSSound.beep()

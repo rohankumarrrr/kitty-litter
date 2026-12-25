@@ -5,10 +5,12 @@ struct DictationDraft: Hashable {
     private(set) var heard = ""
     private(set) var after = ""
     private var settled: [SettledWord] = []
+    private var settledPlaces: [Int?]
     private var following: [PlainWord] = []
 
     init(typed: String) {
         before = typed
+        settledPlaces = Self.words(typed).map { _ in nil }
     }
 
     var text: String { heard.isEmpty ? typed : throughHeard + after }
@@ -45,11 +47,11 @@ struct DictationDraft: Hashable {
             after = String(new.dropFirst(before.count))
         } else if heard.isEmpty {
             after = new.hasSuffix(after) ? after : ""
-            before = String(new.dropLast(after.count))
+            retype(String(new.dropLast(after.count)))
         } else if new.hasPrefix(throughHeard) {
             after = String(new.dropFirst(throughHeard.count))
         } else if new.hasSuffix(heard + after) {
-            before = String(new.dropLast((heard + after).count))
+            retype(String(new.dropLast((heard + after).count)))
         } else {
             settle(text, as: new)
         }
@@ -61,7 +63,7 @@ struct DictationDraft: Hashable {
         let rest = untouched < after.count ? "" : after
         let was = PlainWord.all(in: old.dropLast(live.count + after.count))
         let now = new.dropLast(live.count + rest.count)
-        settled += Self.settled(was, as: PlainWord.all(in: now), from: PlainWord.all(in: before).count)
+        settle(was, as: PlainWord.all(in: now))
         following = Array(PlainWord.all(in: live).filter { !$0.isEmpty }.prefix(8))
         before = String(now)
         heard = live
@@ -74,15 +76,45 @@ struct DictationDraft: Hashable {
         return String(tail.drop(while: \.isWhitespace))
     }
 
-    private static func settled(_ was: [PlainWord], as now: [PlainWord], from start: Int) -> [SettledWord] {
-        let kept = zip(was, now).prefix { $0 == $1 }.count
-        let same = was.prefix(kept).dropFirst(start).map { SettledWord(heard: $0, typed: $0) }
-        let changed = (max(start, kept)..<max(start, was.count, now.count)).map { index in
-            SettledWord(
+    private mutating func settle(_ was: [PlainWord], as now: [PlainWord]) {
+        for (index, place) in settledPlaces.enumerated() {
+            guard let place else { continue }
+            settled[place].typed = index < now.count ? now[index] : .none
+        }
+        let start = settledPlaces.count
+        settledPlaces = Array(settledPlaces.prefix(now.count))
+        for index in start..<max(start, was.count, now.count) {
+            let word = SettledWord(
                 heard: index < was.count ? was[index] : .none,
                 typed: index < now.count ? now[index] : .none
             )
+            if index < now.count { settledPlaces.append(word.isEmpty ? nil : settled.count) }
+            if !word.isEmpty { settled.append(word) }
         }
-        return (same + changed).filter { !$0.isEmpty }
+    }
+
+    private mutating func retype(_ new: String) {
+        let was = Self.words(before), now = Self.words(new)
+        before = new
+        let start = zip(was, now).prefix { $0 == $1 }.count
+        let end = zip(was.dropFirst(start).reversed(), now.dropFirst(start).reversed()).prefix { $0 == $1 }.count
+        let gone = start..<(was.count - end)
+        let typed = now[start..<(now.count - end)]
+        let fixed = gone.isEmpty ? takenOut(at: start) : settledPlaces[gone].compactMap { $0 }
+        for place in fixed { settled[place].typed = .none }
+        for (word, place) in zip(typed, fixed) { settled[place].typed = PlainWord(word) }
+        settledPlaces.replaceSubrange(gone, with: typed.indices.map { index in
+            fixed.indices.contains(index - start) ? fixed[index - start] : nil
+        })
+    }
+
+    private func takenOut(at place: Int) -> [Int] {
+        let first = settledPlaces[..<place].compactMap { $0 }.last.map { $0 + 1 } ?? 0
+        let next = settledPlaces[place...].compactMap { $0 }.first ?? settled.count
+        return Array(first..<next)
+    }
+
+    private static func words(_ text: String) -> [Substring] {
+        text.split(whereSeparator: \.isWhitespace)
     }
 }
