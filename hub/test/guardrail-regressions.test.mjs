@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import { describe, it } from 'node:test';
 import { generateVapidKeyPair, PushDispatcher, toBase64Url } from '../src/push.mjs';
 import { createHubServer } from '../src/server.mjs';
@@ -248,6 +249,67 @@ describe('Interrogate guardrail regression tests', () => {
 
       hub.state.snapshot.claudeFallback = { resetAt: Date.now() + 3600_000 };
       assert.equal((await actPost({ act: 'send', key: 'c:/srv/kittens/shared', text: 'launch on fallback' })).status, 409);
+    } finally {
+      await hub.stop();
+      await fakeT3.stop();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('takes nothing more from phones once the Mac says there are none, one partway through sending included', async () => {
+    const dir = makeTempDir();
+    const fakeT3 = createFakeT3Server({ environmentId: 'env-unpair' });
+    const { origin: t3Origin } = await fakeT3.start();
+    const phoneToken = 'phone-unpair-tok';
+    const hub = createHubServer({
+      host: '127.0.0.1',
+      port: 0,
+      stateDir: dir,
+      t3Origin,
+      bridgeToken: 'bridge-unpair-tok',
+      execFileImpl: async () => ({ stdout: JSON.stringify({ sessionId: 's', token: makeSignedToken('s'), expiresAt: new Date(Date.now() + 86_400_000).toISOString() }) }),
+    });
+    const { port } = await hub.start();
+    const phone = crypto.createECDH('prime256v1');
+    phone.generateKeys();
+    const address = (name) => JSON.stringify({ endpoint: `https://web.push.apple.com/${name}`, p256dh: toBase64Url(phone.getPublicKey()), auth: toBase64Url(crypto.randomBytes(16)) });
+    const pushSubscribe = async (body, partway = async () => {}) => {
+      const isPaired = hub.state.hasPairedHash.bind(hub.state);
+      const admitted = new Promise((resolve) => {
+        hub.state.hasPairedHash = (hash) => {
+          resolve();
+          return isPaired(hash);
+        };
+      });
+      const answer = new Promise((resolve, reject) => {
+        const req = http.request({
+          host: '127.0.0.1', port, path: '/push', method: 'POST',
+          headers: { Authorization: `Bearer ${phoneToken}`, 'X-Shades': '1', 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
+        }, (res) => { res.resume(); resolve(res.statusCode); });
+        req.on('error', reject);
+        req.write(body.slice(0, 5));
+        admitted.then(partway).then(() => req.end(body.slice(5)));
+      });
+      const status = await answer;
+      hub.state.hasPairedHash = isPaired;
+      return status;
+    };
+    const waiting = () => hub.state.pendingReconcileActions().map((action) => action.kind);
+    try {
+      hub.state.syncAuth({ pairedHashes: [sha256Hex(phoneToken)] });
+      hub.state.recordReconcileAction({ kind: 'seen', threadId: 'th-1' });
+      assert.equal(await pushSubscribe(address('first')), 204);
+      assert.deepEqual(waiting(), ['seen', 'pushSubscribe']);
+
+      hub.state.syncAuth({ pairedHashes: [], pushSubscriptions: [] });
+      assert.deepEqual(waiting(), ['seen'], 'a push address left for the Mac goes with the phone it came from, and nothing else does');
+      assert.deepEqual(new HubState({ stateDir: dir, bridgeToken: 'bridge-unpair-tok' }).pendingReconcileActions().map((action) => action.kind), ['seen'], 'after a restart too');
+
+      hub.state.syncAuth({ pairedHashes: [sha256Hex(phoneToken)] });
+      const status = await pushSubscribe(address('second'), async () => hub.state.syncAuth({ pairedHashes: [], pushSubscriptions: [] }));
+      assert.equal(status, 401);
+      assert.deepEqual(waiting(), ['seen']);
+      assert.deepEqual(hub.state.auth.pushSubscriptions, []);
     } finally {
       await hub.stop();
       await fakeT3.stop();

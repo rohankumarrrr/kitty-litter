@@ -370,6 +370,14 @@ export class HubState {
     };
     this.auth = next;
     writePrivateFileAtomic(this.authPath, JSON.stringify(next), 0o600);
+    if (next.pairedHashes.length === 0) this.#forgetNewPushAddresses();
+  }
+
+  #forgetNewPushAddresses() {
+    const kept = this.reconcile.actions.filter((action) => action.kind !== 'pushSubscribe');
+    if (kept.length === this.reconcile.actions.length) return;
+    this.reconcile.actions = kept;
+    writePrivateFileAtomic(this.reconcilePath, JSON.stringify(this.reconcile), 0o600);
   }
 
   addPushSubscription(subscription) {

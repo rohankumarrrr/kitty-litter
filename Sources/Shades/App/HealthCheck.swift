@@ -93,6 +93,7 @@ enum PhoneHubHealth: Equatable, Sendable {
     case disconnected(String?)
     case tokenUnreadable
     case missingToken
+    case mayKnowPhones
 }
 
 struct KittenRoutines: Equatable {
@@ -449,6 +450,14 @@ enum HealthCheck {
                 ok: false,
                 problem: "This build of me can't read your phone hub bridge token from the Keychain.",
                 fix: "Run shades --phone-hub with your hub address and bridge token file.",
+                advice: true
+            )
+        case .mayKnowPhones:
+            return HealthFinding(
+                check: phoneHub,
+                ok: false,
+                problem: "Your phone hub hasn't heard that you turned the phone page off, so a phone you'd paired may still open it there.",
+                fix: "I'll keep telling it while I'm running.",
                 advice: true
             )
         case .missingToken:

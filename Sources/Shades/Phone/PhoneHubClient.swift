@@ -174,6 +174,8 @@ final class PhoneHubClient {
     private var lastFrameAt = Date()
     private var bridgeStreams: [String: PhoneStream] = [:]
     private var httpTasks: [String: Task<Void, Never>] = [:]
+    private var onForgotten: (() -> Void)?
+    private var forgettingID: String?
 
     init(
         settings: PhoneHubSettings,
@@ -234,7 +236,22 @@ final class PhoneHubClient {
         apply(lifecycle.start())
     }
 
-    func stop(revokingAuth: Bool = false, sendingSleep: Bool = false) {
+    func startForgettingPhones(then onForgotten: @escaping () -> Void) {
+        self.onForgotten = onForgotten
+        start()
+    }
+
+    // Outside the repo: URLSession can say a frame was sent and then drop it when its session is cancelled, so only the hub's answer to a ping sent after it says the hub has it.
+    private func askToForgetPhones(on socket: PhoneHubSocket) {
+        let id = UUID().uuidString
+        forgettingID = id
+        sendJSON(Self.noPhones, on: socket)
+        sendJSON(["type": "ping", "ts": id], on: socket)
+    }
+
+    private static let noPhones: [String: Any] = ["type": "auth_sync", "pairedHashes": [], "pushSubscriptions": []]
+
+    func stop(sendingSleep: Bool = false, forgettingPhones: Bool = false) {
         let activeForFinal: PhoneHubSocket? = if let gen = lifecycle.activeGeneration {
             sockets.removeValue(forKey: gen)
         } else {
@@ -250,20 +267,15 @@ final class PhoneHubClient {
         snapshotDeadline = nil
         lastSnapshotDigest = nil
 
-        let finalFrame: [String: Any]? = if revokingAuth {
-            [
-                "type": "auth_sync",
-                "pairedHashes": [],
-                "pushSubscriptions": [],
-            ]
+        let lastWords: [String: Any]? = if forgettingPhones {
+            Self.noPhones
         } else if sendingSleep {
             ["type": "mac_sleeping"]
         } else {
             nil
         }
-
-        if let socket = activeForFinal, let finalFrame {
-            let text = encodeJSON(finalFrame)
+        if let socket = activeForFinal, let lastWords {
+            let text = encodeJSON(lastWords)
             let timeout = Task {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 guard !Task.isCancelled else { return }
@@ -432,6 +444,7 @@ final class PhoneHubClient {
             guard lifecycle.activeGeneration == gen, let socket = sockets[gen] else { return }
             lastFrameAt = now()
             lastSnapshotDigest = nil
+            if onForgotten != nil { return askToForgetPhones(on: socket) }
             sendJSON(["type": "mac_awake"], on: socket)
             syncAssetsNow()
             syncAuthNow()
@@ -604,7 +617,11 @@ final class PhoneHubClient {
             let ts = msg["ts"] ?? millis(now())
             sendJSON(["type": "pong", "ts": ts], on: socket)
         case "pong":
-            break
+            guard let forgettingID, msg["ts"] as? String == forgettingID, let onForgotten else { return }
+            self.forgettingID = nil
+            self.onForgotten = nil
+            stop()
+            onForgotten()
         case "http_req":
             handleHTTPRequest(msg, on: socket, generation: gen)
         case "sse_open":

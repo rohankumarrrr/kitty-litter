@@ -437,6 +437,12 @@ export function createHubServer(options = {}) {
         }
       }
 
+      const readPairedBody = async (limit) => {
+        const body = await readBody(req, limit);
+        if (state.hasPairedHash(tokenHash)) return body;
+        throw Object.assign(new Error('This phone was unpaired while it was sending.'), { statusCode: 401 });
+      };
+
       if (urlPath === '/events') {
         const key = query.key || 'home';
         const page = query.page || null;
@@ -498,7 +504,7 @@ export function createHubServer(options = {}) {
         }
         let body;
         try {
-          body = await readBody(req, MAX_REQUEST_BYTES);
+          body = await readPairedBody(MAX_REQUEST_BYTES);
         } catch (err) {
           sendStatus(res, err.statusCode || 400);
           return;
@@ -532,7 +538,7 @@ export function createHubServer(options = {}) {
         }
         let body;
         try {
-          body = await readBody(req, MAX_VOICE_BYTES);
+          body = await readPairedBody(MAX_VOICE_BYTES);
         } catch (err) {
           sendStatus(res, err.statusCode || 400);
           return;
@@ -557,7 +563,7 @@ export function createHubServer(options = {}) {
         }
         let body;
         try {
-          body = await readBody(req, MAX_FILE_BYTES);
+          body = await readPairedBody(MAX_FILE_BYTES);
         } catch (err) {
           sendStatus(res, err.statusCode || 400);
           return;
@@ -589,7 +595,7 @@ export function createHubServer(options = {}) {
       }
       let body;
       try {
-        body = await readBody(req, MAX_REQUEST_BYTES);
+        body = await readPairedBody(MAX_REQUEST_BYTES);
       } catch (err) {
         sendStatus(res, err.statusCode || 400);
         return;

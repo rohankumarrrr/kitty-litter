@@ -45,6 +45,7 @@ final class AppController {
     let phoneKeys: PhoneKeyStoring
     let phoneHubTokens: PhoneHubTokenStoring
     let phoneHubAllowsLoopbackHTTP: Bool
+    let openPhoneHubSocket: ((URLRequest) -> PhoneHubSocket)?
     let servePhone: (UInt16) async throws -> String
     let stopServingPhone: () async -> Void
     let sendPush: (URLRequest) async -> Int?
@@ -214,6 +215,8 @@ final class AppController {
 
     var phone: PhoneLink?
     var phoneHub: PhoneHubClient?
+    var phoneHubForgetting: PhoneHubClient?
+    var hubMayKnowPhones = false
     var phoneHubStatus: PhoneHubClient.Status?
     var phoneHubHealthTask: Task<Void, Never>?
     var phoneHubHealthDebounce: TimeInterval = 1
@@ -334,6 +337,7 @@ final class AppController {
         phoneKeys = dependencies.phoneKeys
         phoneHubTokens = dependencies.phoneHubTokens
         phoneHubAllowsLoopbackHTTP = dependencies.phoneHubAllowsLoopbackHTTP
+        openPhoneHubSocket = dependencies.openPhoneHubSocket
         servePhone = dependencies.servePhone
         stopServingPhone = dependencies.stopServingPhone
         sendPush = dependencies.sendPush
@@ -420,7 +424,11 @@ final class AppController {
         startInbox()
         if !clearExpiredClaudeLimit() { scheduleClaudeLimitReset() }
         clearNotifications()
-        if settings.phone { startPhone() }
+        if settings.phone {
+            startPhone()
+        } else if settings.knowsWhetherPhoneIsOn {
+            forgetPhonesOnHub()
+        }
     }
 
     func startKeys() {
