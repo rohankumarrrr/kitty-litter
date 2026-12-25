@@ -656,7 +656,7 @@ final class PhoneLink {
     private nonisolated static let pdfMaxHeight: CGFloat = 1600
     private nonisolated static let pdfBatchMaxBytes = 4 * 1024 * 1024
 
-    private nonisolated static func renderPDFPages(data: Data, start: Int, maxPages: Int) -> (pages: [String], pageStart: Int, pageCount: Int)? {
+    nonisolated static func renderPDFPages(data: Data, start: Int, maxPages: Int) -> (pages: [String], pageStart: Int, pageCount: Int)? {
         guard let document = PDFDocument(data: data), document.pageCount > 0 else { return nil }
         let total = document.pageCount
         let from = min(max(start, 0), total)
@@ -671,15 +671,15 @@ final class PhoneLink {
                 guard let page = document.page(at: index) else { return nil }
                 let box = page.bounds(for: .mediaBox)
                 guard box.width.isFinite, box.height.isFinite, box.width > 0, box.height > 0 else { return nil }
-                let scale = min(pdfMaxWidth / box.width, pdfMaxHeight / box.height, 2.0)
+                let size = page.rotation % 180 == 0 ? box.size : CGSize(width: box.height, height: box.width)
+                let scale = min(pdfMaxWidth / size.width, pdfMaxHeight / size.height, 2.0)
                 guard scale.isFinite, scale > 0 else { return nil }
-                let width = min(max(1, Int((box.width * scale).rounded())), Int(pdfMaxWidth))
-                let height = min(max(1, Int((box.height * scale).rounded())), Int(pdfMaxHeight))
+                let width = min(max(1, Int((size.width * scale).rounded())), Int(pdfMaxWidth))
+                let height = min(max(1, Int((size.height * scale).rounded())), Int(pdfMaxHeight))
                 guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: colorSpace, bitmapInfo: bitmapInfo) else { return nil }
                 context.setFillColor(gray: 1, alpha: 1)
                 context.fill(CGRect(x: 0, y: 0, width: width, height: height))
                 context.scaleBy(x: scale, y: scale)
-                context.translateBy(x: -box.origin.x, y: -box.origin.y)
                 page.draw(with: .mediaBox, to: context)
                 guard let image = context.makeImage(),
                       let jpeg = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.82])
