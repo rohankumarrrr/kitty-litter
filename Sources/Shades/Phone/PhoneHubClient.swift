@@ -145,7 +145,7 @@ final class PhoneHubClient {
     var onStatusChange: ((Status) -> Void)?
     var readToken: () -> String?
     var respondHTTP: (PhoneServer.Request) -> PhoneServer.Response
-    var openSSE: (String, String?) -> PhoneStream
+    var openSSE: (String, String?, Bool) -> PhoneStream
     var buildAssets: () -> [AssetEntry]
     var buildAuth: () -> AuthPayload
     var buildSnapshot: () -> [String: Any]?
@@ -182,7 +182,7 @@ final class PhoneHubClient {
         allowsLoopbackHTTP: Bool = false,
         readToken: @escaping () -> String?,
         respondHTTP: @escaping (PhoneServer.Request) -> PhoneServer.Response,
-        openSSE: @escaping (String, String?) -> PhoneStream,
+        openSSE: @escaping (String, String?, Bool) -> PhoneStream,
         buildAssets: @escaping () -> [AssetEntry],
         buildAuth: @escaping () -> AuthPayload,
         buildSnapshot: @escaping () -> [String: Any]?,
@@ -714,7 +714,7 @@ final class PhoneHubClient {
         if let existing = bridgeStreams.removeValue(forKey: id) {
             existing.close()
         }
-        let stream = openSSE(key, page)
+        let stream = openSSE(key, page, msg["proof"] as? Bool ?? true)
         bridgeStreams[id] = stream
         stream.attach(
             sink: { [weak self] data in

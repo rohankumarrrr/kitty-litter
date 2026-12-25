@@ -264,6 +264,42 @@ final class PhoneTests: XCTestCase {
         }
     }
 
+    func testAPageThatDoesntSayWhatItShowedGetsItsCardsWithoutButtonsAndOneLineInTheirPlace() throws {
+        let book = book(waiting: cards(changed: false))
+        let link = PhoneLink(keys: MemoryPhoneKeys(), grace: 20, hold: { book }, release: {}, act: { _ in }, sendPush: { _ in nil }, now: { self.noon })
+        link.refreshEvery = 0
+        func shown(at key: String, sendsProof: Bool) throws -> [String: [String: Any]] {
+            var sent: [String] = []
+            let stream = link.openBridgeStream(key: key, page: nil, sendsProof: sendsProof)
+            defer { stream.close() }
+            stream.attach(sink: { sent.append($0) }, onEnd: {})
+            let view = try JSONSerialization.jsonObject(with: Data(XCTUnwrap(sent.first).utf8)) as? [String: Any]
+            let rows = (view?["rows"] as? [[String: Any]] ?? []).filter { $0["id"] is String }
+            return Dictionary(rows.map { ($0["id"] as! String, $0) }, uniquingKeysWith: { first, _ in first })
+        }
+        func presses(_ row: [String: Any]) -> [String] {
+            let kind = row["kind"] as? String
+            let choices = (row["choices"] as? [[String: Any]] ?? []).compactMap { $0["value"] as? String }.filter { $0 != "reply" }
+            let own = kind == "idea" ? ["do", "later", "no"] : kind == "choose" ? ["ignore"] : row["done"] as? Bool == true ? ["done"] : []
+            return choices + own + (row["parts"] as? [Any] ?? []).map { _ in "answer" }
+        }
+        let thread = PhonePlace.key(.thread("a", in: .activity))
+        for (key, ids) in [("activity", ["approval", "question", "report", "ask", "read", "choose", "change", "idea"]), (thread, ["approval", "question", "ask", "choose", "change"])] {
+            let (now, before) = (try shown(at: key, sendsProof: true), try shown(at: key, sendsProof: false))
+            for id in ids {
+                let (row, old) = (try XCTUnwrap(now[id], id), try XCTUnwrap(before[id], id))
+                XCTAssertFalse(presses(row).isEmpty, "\(id) at \(key)")
+                XCTAssertNotEqual(row["footer"] as? String, "Close this page and open it again to answer.", id)
+                XCTAssertEqual(presses(old), [], "\(id) at \(key)")
+                XCTAssertEqual(old["footer"] as? String, "Close this page and open it again to answer.", "\(id) at \(key)")
+                XCTAssertEqual(old["title"] as? String, row["title"] as? String, id)
+                XCTAssertEqual(old["text"] as? String, row["text"] as? String, id)
+                XCTAssertEqual(old["thread"] as? String, row["thread"] as? String, "\(id) still opens its thread")
+            }
+            XCTAssertEqual(before["read"]?["choices"] as? [[String: String]], now["read"].map { _ in [["label": "Reply", "value": "reply"]] }, "you can still write to it")
+        }
+    }
+
     func testAnAnswerHasToFitEveryPartOfTheQuestion() throws {
         let form = AnswerForm(parts: [
             AnswerForm.Part(key: "month", text: "Which month?", options: ["June", "July"], values: ["6", "7"], takesOwnWords: false),

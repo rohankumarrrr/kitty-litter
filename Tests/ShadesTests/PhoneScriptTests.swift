@@ -52,6 +52,7 @@ final class PhoneScriptTests: XCTestCase {
         XCTAssertEqual(phone.key, threadKey)
         XCTAssertEqual(phone.read("[...document.querySelectorAll('.msg .bubble')].map((node) => node.textContent)") as? [String], ["How's it going?", "Fine."])
         XCTAssertEqual(phone.requests.map(\.path), ["/hello", "/events", "/act"], "it says hello, looks, and marks the thread seen")
+        XCTAssertEqual(phone.requests[1].query["proof"], "1", "and says its presses carry what they were for")
         XCTAssertEqual(phone.requests.last?.act, "seen")
     }
 

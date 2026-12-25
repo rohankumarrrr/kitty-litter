@@ -122,8 +122,8 @@ final class PhoneServerTests: XCTestCase {
         return try XCTUnwrap((try JSONSerialization.jsonObject(with: body) as? [String: Any])?["key"] as? String)
     }
 
-    private func watch(_ place: String, key: String, page: String? = nil) async throws -> (view: [String: Any], stream: Task<Void, Never>) {
-        var request = URLRequest(url: URL(string: "/events?key=\(place.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)\(page.map { "&page=\($0)" } ?? "")", relativeTo: base)!)
+    private func watch(_ place: String, key: String, page: String? = nil, sendsProof: Bool = true) async throws -> (view: [String: Any], stream: Task<Void, Never>) {
+        var request = URLRequest(url: URL(string: "/events?key=\(place.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)\(page.map { "&page=\($0)" } ?? "")\(sendsProof ? "&proof=1" : "")", relativeTo: base)!)
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         let (bytes, response) = try await session.bytes(for: request)
         XCTAssertEqual((response as! HTTPURLResponse).value(forHTTPHeaderField: "Content-Type"), "text/event-stream")
@@ -982,6 +982,18 @@ final class PhoneServerTests: XCTestCase {
         )
         backend.listed = [asking]
         controller.threadsChanged([asking])
+    }
+
+    func testOnlyAPageThatSaysWhatItShowedIsOfferedAnAnswer() async throws {
+        let key = try await pair()
+        approvalNow()
+        for (sendsProof, values) in [(true, ["decline", "accept", "acceptForSession", "ignore"]), (false, [])] {
+            let (view, stream) = try await watch("activity", key: key, sendsProof: sendsProof)
+            defer { stream.cancel() }
+            let row = try XCTUnwrap((view["rows"] as? [[String: Any]])?.first { $0["id"] as? String == "r1" })
+            XCTAssertEqual((row["choices"] as? [[String: Any]])?.compactMap { $0["value"] as? String }, values)
+            XCTAssertEqual(row["footer"] as? String, sendsProof ? CatWords.ignoreLeavesItWaiting : CatWords.openThePageAgain)
+        }
     }
 
     func testANotificationSaysOnlyWhoAndWhatKind() async throws {

@@ -214,10 +214,10 @@ export async function startStandby(hubOptions = {}) {
       mac.ws.close();
     },
 
-    look(key, page = key) {
+    look(key, page = key, { sendsProof = true } = {}) {
       const views = [];
       const request = http.request({
-        hostname: '127.0.0.1', port, path: `/events?key=${encodeURIComponent(key)}&page=${encodeURIComponent(page)}`, headers: { Authorization: `Bearer ${PHONE}` },
+        hostname: '127.0.0.1', port, path: `/events?key=${encodeURIComponent(key)}&page=${encodeURIComponent(page)}${sendsProof ? '&proof=1' : ''}`, headers: { Authorization: `Bearer ${PHONE}` },
       }, (response) => {
         let text = '';
         response.setEncoding('utf8');

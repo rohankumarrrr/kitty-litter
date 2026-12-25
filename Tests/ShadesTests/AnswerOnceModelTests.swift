@@ -22,9 +22,15 @@ final class AnswerOnceModelTests: XCTestCase {
         case restarts = "the app restarts"
     }
 
+    private enum Clock: String, CaseIterable {
+        case stands = "no time passes"
+        case moves = "every look at the clock is later than the last"
+    }
+
     @MainActor
     private final class World {
-        static let clock = Date(timeIntervalSince1970: 1_795_723_200)
+        let clock: Clock
+        var time = Date(timeIntervalSince1970: 1_795_723_200)
         let kitten = Kitten(name: "Clawde", role: "The system", covers: "", folder: "/k/clawde", usesInbox: true)
         let backend = FakeBackend()
         let isIdea: Bool
@@ -39,11 +45,17 @@ final class AnswerOnceModelTests: XCTestCase {
         var firstSeen: ShownCard?
         var trouble: String?
 
-        init(_ asked: ChangeRequests.Request) {
+        init(_ asked: ChangeRequests.Request, _ clock: Clock) {
+            self.clock = clock
             isIdea = asked.idea != nil
             words = asked.idea?.idea ?? asked.ask!.ask
             end("It's ready.\n\n\(block)")
             start(with: Inbox(since: .distantPast))
+        }
+
+        private func now() -> Date {
+            if clock == .moves { time.addTimeInterval(0.001) }
+            return time
         }
 
         private var reason: String { asking == 1 ? "Faster" : "Tidier" }
@@ -55,15 +67,15 @@ final class AnswerOnceModelTests: XCTestCase {
         private func end(_ report: String, answers: [HeldAnswer] = []) {
             let runs = backend.runs["w"] ?? []
             runOfAsking[asking] = runOfAsking[asking] ?? "run-\(runs.count + 1)"
-            backend.runs["w"] = runs + [EndedRun(id: "run-\(runs.count + 1)", report: report, endedAt: Self.clock, answers: answers)]
+            backend.runs["w"] = runs + [EndedRun(id: "run-\(runs.count + 1)", report: report, endedAt: now(), answers: answers)]
         }
 
         private var runOfAsking: [Int: String] = [:]
 
         func request(_ asking: Int) -> String {
             let run = runOfAsking[asking]
-            if isIdea { return IdeaEntry(id: "", idea: IdeaRequest(idea: words, why: "", size: ""), threadID: "w", threadTitle: "", at: Self.clock, askedIn: run).request }
-            return InboxEntry(id: "", kind: .decision, text: "", threadID: "w", threadTitle: "", at: Self.clock, ask: AskRequest(ask: words, readFromWords: false), askedIn: run).request!
+            if isIdea { return IdeaEntry(id: "", idea: IdeaRequest(idea: words, why: "", size: ""), threadID: "w", threadTitle: "", at: now(), askedIn: run).request }
+            return InboxEntry(id: "", kind: .decision, text: "", threadID: "w", threadTitle: "", at: now(), ask: AskRequest(ask: words, readFromWords: false), askedIn: run).request!
         }
 
         func start(with inbox: Inbox) {
@@ -74,7 +86,7 @@ final class AnswerOnceModelTests: XCTestCase {
                     routerFolder: { "/shades/router" }, inbox: inbox
                 ),
                 stage: FakeStage(log: Log()),
-                now: { Self.clock }
+                now: { [weak self] in self?.now() ?? .distantPast }
             )
             controller.threadListWait = 0
             controller.reportDelay = 0
@@ -139,9 +151,9 @@ final class AnswerOnceModelTests: XCTestCase {
         }
 
         private func readT3() async {
-            let thread = AgentThread(id: "w", title: "Clawde: Tidy", projectTitle: nil, status: .completed, model: "m", updatedAt: Self.clock, projectPath: kitten.folder, lastRunID: backend.runs["w"]!.last!.id, lastRunEndedAt: Self.clock)
+            let thread = AgentThread(id: "w", title: "Clawde: Tidy", projectTitle: nil, status: .completed, model: "m", updatedAt: now(), projectPath: kitten.folder, lastRunID: backend.runs["w"]!.last!.id, lastRunEndedAt: now())
             controller.threadsChanged([thread])
-            await until { self.controller.inbox.missingRequests(in: self.backend.runs["w"]!, at: Self.clock).isEmpty }
+            await until { self.controller.inbox.missingRequests(in: self.backend.runs["w"]!, at: self.time).isEmpty }
             await controller.changeFiling["w"]?.value
             read = asking
             answered.formUnion(answeredInRuns)
@@ -203,16 +215,16 @@ final class AnswerOnceModelTests: XCTestCase {
         }
     }
 
-    private func everyOrder(of asked: ChangeRequests.Request) async throws -> Int {
+    private func everyOrder(of asked: ChangeRequests.Request, while clock: Clock) async throws -> Int {
         var seen: Set<String> = []
         var orders: [[Event]] = [[]]
         while !orders.isEmpty {
             var next: [[Event]] = []
             for order in orders {
-                let world = World(asked)
+                let world = World(asked, clock)
                 for event in order { try await world.run(event) }
                 if let problem = world.problem {
-                    XCTFail("\(problem), after: \(order.map(\.rawValue).joined(separator: ", "))")
+                    XCTFail("\(problem) while \(clock.rawValue), after: \(order.map(\.rawValue).joined(separator: ", "))")
                     return seen.count
                 }
                 guard seen.insert(world.key).inserted else { continue }
@@ -224,12 +236,16 @@ final class AnswerOnceModelTests: XCTestCase {
     }
 
     func testAnAskIsAnsweredOnceAndItsCardNeverComesBackWhicheverOfYourPhoneAndYourMacGetsThereFirst() async throws {
-        let states = try await everyOrder(of: .ask(AskRequest(ask: "Merge the tidy-up", readFromWords: false)))
-        XCTAssertGreaterThan(states, 20)
+        for clock in Clock.allCases {
+            let states = try await everyOrder(of: .ask(AskRequest(ask: "Merge the tidy-up", readFromWords: false)), while: clock)
+            XCTAssertGreaterThan(states, 20)
+        }
     }
 
     func testAnIdeaIsAnsweredOnceAndNeverComesBackWhicheverOfYourPhoneAndYourMacGetsThereFirst() async throws {
-        let states = try await everyOrder(of: .idea(IdeaRequest(idea: "Sort by date", why: "Faster", size: "small")))
-        XCTAssertGreaterThan(states, 20)
+        for clock in Clock.allCases {
+            let states = try await everyOrder(of: .idea(IdeaRequest(idea: "Sort by date", why: "Faster", size: "small")), while: clock)
+            XCTAssertGreaterThan(states, 20)
+        }
     }
 }

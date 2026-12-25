@@ -1288,7 +1288,7 @@ struct PhoneView: Encodable, Equatable {
                 $0.failedAt = entry.answerFailedAt.map(millis)
                 $0.open = ask.readFromWords ? PhonePlace.reply(to: entry) : nil
                 $0.choices = [Choice(label: "Deny", value: ApprovalDecision.decline.rawValue), Choice(label: "Allow", value: ApprovalDecision.accept.rawValue)]
-                    + (ask.readFromWords ? [Choice(label: "Reply", value: "reply")] : []) + [Self.ignore]
+                    + (ask.readFromWords ? [Choice(label: "Reply", value: Self.replyChoice)] : []) + [Self.ignore]
             }
         case .report(let entry) where entry.change != nil:
             let kitten = book.kitten(of: entry.id)
@@ -1312,7 +1312,7 @@ struct PhoneView: Encodable, Equatable {
                 $0.footer = entry.repliedAt == nil ? nil : CatWords.inboxSent
                 $0.done = entry.kind == .decision
                 $0.open = PhonePlace.reply(to: entry)
-                $0.choices = [Choice(label: entry.kind == .decision ? "Reply" : "Ask", value: "reply")]
+                $0.choices = [Choice(label: entry.kind == .decision ? "Reply" : "Ask", value: Self.replyChoice)]
             }
         case .routed(let route):
             let kitten = route.kittenID.flatMap { book.kitten($0) }
@@ -1358,6 +1358,7 @@ struct PhoneView: Encodable, Equatable {
     }
 
     static let ignore = Choice(label: CatWords.ignore, value: "ignore")
+    static let replyChoice = "reply"
 
     private static func card(_ kind: String, _ shown: ShownCard, kitten: Kitten?, title: String, text: String, at: Date?, in book: ChannelBook, _ fill: (inout Row) -> Void) -> Row {
         let look = ChannelSpeakerLook(kitten.map { .kitten($0.id) } ?? .someoneElse, in: book)

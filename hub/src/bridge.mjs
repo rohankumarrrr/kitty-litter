@@ -91,11 +91,11 @@ export class MacBridge extends EventEmitter {
     });
   }
 
-  openSse({ key, page, onEvent, onEnd }) {
+  openSse({ key, page, sendsProof = true, onEvent, onEnd }) {
     if (!this.macAwake || !this.ws || !this.ws.isOpen) return null;
     const id = crypto.randomUUID();
     this.sseStreams.set(id, { onEvent, onEnd });
-    this.ws.sendJson({ type: 'sse_open', id, key, page: page || null });
+    this.ws.sendJson({ type: 'sse_open', id, key, page: page || null, proof: sendsProof });
     return id;
   }
 

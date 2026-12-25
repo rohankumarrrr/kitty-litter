@@ -451,6 +451,7 @@ enum CatWords {
 
     static let inboxCaption = appName
     static let inboxSent = "Sent. Waiting to hear back."
+    static let openThePageAgain = "Close this page and open it again to answer."
     static let answerDidntGo = "Your answer may not have got there. Press the same one again."
 
     static func whereYourAnswerIs(_ entry: InboxEntry) -> String? {

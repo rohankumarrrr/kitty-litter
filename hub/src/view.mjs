@@ -909,6 +909,30 @@ function waitsForMac(item) {
   return item.machine !== 'server' || item.canAnswer === false;
 }
 
+const OPEN_THE_PAGE_AGAIN = 'Close this page and open it again to answer.';
+const UPDATE_THE_MAC = 'Update The Kitty Litter on your Mac to answer here.';
+
+function withoutAnswers(row, footer) {
+  switch (row.kind) {
+    case 'approval':
+    case 'ask':
+    case 'change': {
+      const couldAnswer = row.choices.some(({ value }) => value !== 'reply' && value !== 'ignore');
+      return { ...row, choices: row.choices.filter(({ value }) => value === 'reply'), footer: couldAnswer ? footer : row.footer };
+    }
+    case 'choose':
+      return { ...row, kind: 'report', choices: [], footer };
+    case 'idea':
+      return row.sending ? row : { ...row, kind: 'report', footer };
+    case 'question':
+      return row.parts?.length ? { ...row, parts: [], footer } : row;
+    case 'report':
+      return row.done ? { ...row, done: undefined, footer } : row;
+    default:
+      return row;
+  }
+}
+
 function waitingForMac(row) {
   const footer = "Your Mac's asleep. You can answer this once it's awake.";
   switch (row.kind) {
@@ -1451,7 +1475,14 @@ function buildPlaces(model, routineGroups) {
   return places;
 }
 
-export function buildStandbyPhoneView({ key, state, t3, localKittens = [], nowMs = Date.now() }) {
+export function buildStandbyPhoneView({ sendsProof = true, ...asked }) {
+  const view = viewOf(asked);
+  if (sendsProof) return view;
+  const macServesAPageThatDoes = Array.isArray(asked.state.snapshot.waiting?.settled);
+  return { ...view, rows: view.rows.map((row) => withoutAnswers(row, macServesAPageThatDoes ? OPEN_THE_PAGE_AGAIN : UPDATE_THE_MAC)) };
+}
+
+function viewOf({ key, state, t3, localKittens = [], nowMs = Date.now() }) {
   const model = buildMergedModel({ state, t3, localKittens, nowMs });
   const parsed = parsePlaceKey(key);
   const routineGroups = buildRoutineGroups(model);

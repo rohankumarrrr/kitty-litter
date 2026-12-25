@@ -1019,8 +1019,16 @@ public struct Inbox: Codable, Equatable, Sendable {
     }
 
     public mutating func clear(_ kind: InboxEntry.Kind, thereAt pressed: Date = .distantFuture, at date: Date) {
+        clear(at: date) { $0.kind == kind && $0.newsAt <= pressed }
+    }
+
+    public mutating func clear(_ kind: InboxEntry.Kind, showing proofs: Set<String>, at date: Date) {
+        clear(at: date) { $0.kind == kind && proofs.contains($0.shown.proof) }
+    }
+
+    private mutating func clear(at date: Date, where isCleared: (InboxEntry) -> Bool) {
         let before = waiting
-        entries.removeAll { $0.kind == kind && $0.newsAt <= pressed }
+        entries.removeAll(where: isCleared)
         log(since: before, at: date, leaving: .done)
     }
 

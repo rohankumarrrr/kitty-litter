@@ -521,6 +521,79 @@ describe('Cards you answer on your phone while the Mac sleeps', () => {
     assert.equal(await night.act({ act: 'ask', id: 'change-1', value: 'ignore' }), 200);
   });
 
+  describe('on a page that does not say what it showed', () => {
+    const REOPEN = 'Close this page and open it again to answer.';
+    const waiting = () => ({
+      reports: [
+        { ...fromTheMac({ ask: { ...ASK, readFromWords: false } }) },
+        { ...fromTheMac({ choice: CHOICE }), id: 'choose-1', request: requestOf('run-1', 'choose', CHOICE.choose) },
+        { ...fromTheMac({ change: CHANGE }), id: 'settings-1', request: requestOf('run-1', 'change', CHANGE.file, CHANGE.replace, CHANGE.with) },
+        { ...fromTheMac({ text: 'Which colour?' }), id: 'report-1', request: undefined },
+        { ...fromTheMac({ text: 'The header is in.' }), id: 'news-1', kind: 'shipped', request: undefined },
+      ],
+      ideas: [{ id: 'idea-1', request: requestOf('run-1', 'idea', IDEA.idea), threadID: 'th-1', threadTitle: 'Tidy up', at: 1, machine: 'server', idea: IDEA }],
+    });
+    const IDS = ['ap-1', 'q-1', 'change-1', 'choose-1', 'settings-1', 'report-1', 'idea-1'];
+    const pressable = (row) => [
+      ...(row.choices || []).map(({ value }) => value).filter((value) => value !== 'reply'),
+      ...(row.parts || []).map(() => 'answer'),
+      ...(row.done ? ['done'] : []),
+      ...(row.kind === 'choose' ? ['ignore'] : []),
+      ...(row.kind === 'idea' && !row.sending ? ['do', 'later', 'no'] : []),
+    ];
+    const asksEverything = async (changes = {}) => {
+      for (const [id, request, kind] of [['th-2', 'ap-1', 'command'], ['th-3', 'q-1', 'user_input']]) {
+        const helper = night.thread(id, 'Alpha: Look around');
+        helper.start(`${id}-run`, 'Go on');
+        helper.needs(request, kind);
+      }
+      const size = { id: 'size', question: 'Which size?', options: [{ label: 'Small', value: 's' }] };
+      night.t3.turnItems.set('th-3:turn-item:runtime-request:q-1', { id: 'question', prompt: 'Which size?', questions: [size] });
+      thread.start('run-1', 'Go on');
+      thread.say([ASK, CHOICE, CHANGE, IDEA].map(block).join('\n\n'));
+      thread.end();
+      await sleepWith(night.snapshot({ waiting: { ...waiting(), ...changes } }));
+      await phone.until('the question', () => pressable(phone.rows.find((row) => row.id === 'q-1') || {}).length > 0);
+      const old = night.look('activity', 'left-open', { sendsProof: false });
+      await old.until('Activity', () => old.rows.length > 0);
+      return new Map(old.rows.map((row) => [row.id, row]));
+    };
+    const rowOf = (id) => phone.rows.find((row) => row.id === id);
+
+    it('shows each card without its buttons, and one line in their place', async () => {
+      const old = await asksEverything();
+      for (const id of IDS) {
+        assert.ok(pressable(rowOf(id)).length > 0, id);
+        assert.deepEqual(pressable(old.get(id)), [], id);
+        assert.deepEqual(['title', 'text', 'thread'].map((part) => old.get(id)[part]), ['title', 'text', 'thread'].map((part) => rowOf(id)[part]), id);
+      }
+      assert.deepEqual(IDS.filter((id) => old.get(id).footer !== REOPEN), ['settings-1']);
+      assert.equal(old.get('settings-1').footer, 'Settings changes can only be allowed on your Mac.');
+      assert.deepEqual(old.get('news-1'), rowOf('news-1'));
+    });
+
+    it('says to wait for your Mac when opening it again would not help', async () => {
+      const onMac = { threadID: 'th-9', threadTitle: 'Look around', machine: 'mac', text: 'Which size?', summary: 'Run the tests', createdAt: 1 };
+      const form = { parts: [{ key: 'size', text: 'Which size?', options: ['Small'], values: ['s'] }] };
+      const old = await asksEverything({ approvals: [{ ...onMac, id: 'ap-2', kind: 'command' }], questions: [{ ...onMac, id: 'q-2', form }] });
+      for (const id of ['ap-2', 'q-2']) assert.deepEqual([pressable(old.get(id)), old.get(id).footer], [[], "Your Mac's asleep. You can answer this once it's awake."]);
+    });
+
+    it('says to update your Mac when your Mac still gives out that page', async () => {
+      const old = await asksEverything({ settled: undefined });
+      for (const id of ['ap-1', 'q-1', 'report-1']) assert.deepEqual([pressable(old.get(id)), old.get(id).footer], [[], 'Update The Kitty Litter on your Mac to answer here.'], id);
+      for (const [id, row] of old) assert.deepEqual(pressable(row), [], id);
+    });
+
+    it('tells your Mac which pages say it', async () => {
+      await asksEverything();
+      const asked = [];
+      await night.wake({ onSseOpen: ({ page, proof }) => { asked.push(`${page} ${proof}`); } });
+      await until('your Mac hears of both', () => asked.length >= 2);
+      assert.deepEqual(asked.sort(), ['activity true', 'left-open false']);
+    });
+  });
+
   it('keeps news that came after you pressed Clear, and hides what was there', async () => {
     const at = Date.now();
     const row = (id, news = 1) => ({ id, kind: 'note', text: `News ${news} of ${id}`, shown: `${id}:${news}`, threadID: 'th-1', threadTitle: 'Tidy up', at, newsAt: at, machine: 'server' });
@@ -828,7 +901,7 @@ describe('What the phone hub keeps about your answers', () => {
     for (const saved of [
       { actions: [null, 5, 'x', {}, ['a'], good], refused: 'abc' },
       { actions: [good], refused: { [ASKED]: 'two' }, takenSince: 5 },
-      { actions: [good, { ...good, id: 'cleared', rows: [null, 5] }], refused: [], takenSince: { a: 1 } },
+      { actions: [{ ...good, rows: [null, 5] }], refused: [], takenSince: { a: 1 } },
       { actions: [good, { id: 3, kind: 'ignoreAsk' }], takenSince: [null, { ...good, id: 'cleared', rows: 'x' }] },
     ]) {
       const dir = makeTempDir();

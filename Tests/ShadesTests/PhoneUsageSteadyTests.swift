@@ -194,7 +194,7 @@ final class PhoneUsageSteadyTests: XCTestCase {
         link.refreshEvery = 0
         link.usageBoard = { PhoneUsage(board, now: self.clock) }
         var sent: [String] = []
-        let stream = link.openBridgeStream(key: PhonePlace.usage, page: nil)
+        let stream = link.openBridgeStream(key: PhonePlace.usage, page: nil, sendsProof: true)
         stream.attach(sink: { sent.append($0) }, onEnd: {})
         link.publish(book)
         let first = sent.count

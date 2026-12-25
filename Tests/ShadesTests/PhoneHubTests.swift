@@ -631,6 +631,18 @@ final class PhoneHubTests: XCTestCase {
         XCTAssertEqual(controller.inbox.entries.map(\.id), ["row-asks"], "Clear on the Mac still takes them all")
     }
 
+    func testClearingOnYourPhoneTakesTheRowsItShowedWhateverTheClocksSay() {
+        let noon = Date(timeIntervalSince1970: 1_750_000_000)
+        for hours in [-1.0, 1] {
+            let controller = controllerWithNewsWhileAsleep(at: noon, stage: FakeStage(log: Log()))
+            let shown = ["row-before", "row-asks"].map { ["id": $0, "shown": controller.card($0).proof] }
+            let rows = shown + [["id": "row-after", "shown": "what it said before"], ["id": "row-gone"]]
+            let pressed = noon.addingTimeInterval(hours * 3600).timeIntervalSince1970 * 1000
+            _ = controller.applyPhoneHubReconcile([["id": "act-clear", "kind": "clearInbox", "inboxKind": "shipped", "rows": rows, "at": pressed]])
+            XCTAssertEqual(controller.inbox.entries.map(\.id), ["row-after", "row-asks"], "one says something newer, and one was never news")
+        }
+    }
+
     func testWhatYouHandledOnYourPhoneTakesARowOnlyIfItSaysWhatItSaidThen() throws {
         let noon = Date(timeIntervalSince1970: 1_750_000_000)
         let millis = { (seconds: Double) in noon.addingTimeInterval(seconds).timeIntervalSince1970 * 1000 }
@@ -748,7 +760,7 @@ final class PhoneHubTests: XCTestCase {
             allowsLoopbackHTTP: true,
             readToken: { bridgeToken },
             respondHTTP: { link.respond(to: $0) },
-            openSSE: { link.openBridgeStream(key: $0, page: $1) },
+            openSSE: { link.openBridgeStream(key: $0, page: $1, sendsProof: $2) },
             buildAssets: {
                 link.staticAssets(for: [macKitten, serverKitten]).map {
                     PhoneHubClient.AssetEntry(path: $0.path, type: $0.type, body: $0.body)
@@ -969,7 +981,7 @@ final class PhoneHubTests: XCTestCase {
             allowsLoopbackHTTP: true,
             readToken: { bridgeToken },
             respondHTTP: { link.respond(to: $0) },
-            openSSE: { link.openBridgeStream(key: $0, page: $1) },
+            openSSE: { link.openBridgeStream(key: $0, page: $1, sendsProof: $2) },
             buildAssets: {
                 link.staticAssets(for: [macKitten, serverKitten]).map {
                     PhoneHubClient.AssetEntry(path: $0.path, type: $0.type, body: $0.body)
@@ -1012,7 +1024,7 @@ final class PhoneHubTests: XCTestCase {
             allowsLoopbackHTTP: true,
             readToken: { bridgeToken },
             respondHTTP: { _ in .status(503) },
-            openSSE: { _, _ in PhoneStream() },
+            openSSE: { _, _, _ in PhoneStream() },
             buildAssets: { [] },
             buildAuth: { PhoneHubClient.AuthPayload(pairedHashes: [], vapidPrivateKey: "", vapidPublicKey: "", pushSubscriptions: []) },
             buildSnapshot: { nil },
@@ -1206,7 +1218,7 @@ final class PhoneHubTests: XCTestCase {
             settings: PhoneHubSettings(address: try XCTUnwrap(URL(string: "https://hub.example.ts.net:4798"))),
             readToken: { "test-bridge-token" },
             respondHTTP: { _ in .status(200) },
-            openSSE: { _, _ in PhoneStream() },
+            openSSE: { _, _, _ in PhoneStream() },
             buildAssets: { [] },
             buildAuth: { PhoneHubClient.AuthPayload(pairedHashes: [], vapidPrivateKey: "", vapidPublicKey: "", pushSubscriptions: []) },
             buildSnapshot: { ["version": 1] },
@@ -1226,6 +1238,27 @@ final class PhoneHubTests: XCTestCase {
         client.heartbeatTimeout = 0.08
         client.snapshotDebounce = 0.02
         return (client, { opened })
+    }
+
+    func testTheHubSaysWhetherAPhonesPageSendsWhatItShowed() async throws {
+        let socket = FakePhoneHubSocket(behavior: .healthy)
+        let (client, _) = try makeScriptedClient(sockets: [socket])
+        client.heartbeatTimeout = 30
+        defer { client.stop() }
+        var asked: [String] = []
+        client.openSSE = { key, _, sendsProof in
+            asked.append("\(key) \(sendsProof)")
+            return PhoneStream()
+        }
+        client.start()
+        let isConnected = await until(seconds: 2) { client.isConnected }
+        XCTAssertTrue(isConnected)
+        for (key, proof) in [("new", ",\"proof\":true"), ("old", ",\"proof\":false"), ("unsaid", "")] {
+            socket.answer("{\"type\":\"sse_open\",\"id\":\"\(key)\",\"key\":\"\(key)\"\(proof)}")
+        }
+        let opened = await until(seconds: 2) { asked.count == 3 }
+        XCTAssertTrue(opened)
+        XCTAssertEqual(asked, ["new true", "old false", "unsaid true"], "a hub that doesn't say is asked for nothing more")
     }
 
     func testWedgedSendContinuationDoesNotBlockVerifyTimeoutOrDidWakeRecovery() async throws {
@@ -1593,7 +1626,7 @@ final class PhoneHubTests: XCTestCase {
             settings: try XCTUnwrap(settings.phoneHub),
             readToken: { "tok" },
             respondHTTP: { _ in .status(200) },
-            openSSE: { _, _ in PhoneStream() },
+            openSSE: { _, _, _ in PhoneStream() },
             buildAssets: { [] },
             buildAuth: { PhoneHubClient.AuthPayload(pairedHashes: [], vapidPrivateKey: "", vapidPublicKey: "", pushSubscriptions: []) },
             buildSnapshot: { ["version": 1] },
@@ -1699,7 +1732,7 @@ final class PhoneHubTests: XCTestCase {
             settings: PhoneHubSettings(address: try XCTUnwrap(URL(string: "https://hub.example.ts.net:4798"))),
             readToken: { "test-bridge-token" },
             respondHTTP: { _ in .status(200) },
-            openSSE: { _, _ in PhoneStream() },
+            openSSE: { _, _, _ in PhoneStream() },
             buildAssets: { [] },
             buildAuth: { PhoneHubClient.AuthPayload(pairedHashes: [], vapidPrivateKey: "", vapidPublicKey: "", pushSubscriptions: []) },
             buildSnapshot: {
@@ -1770,7 +1803,7 @@ final class PhoneHubTests: XCTestCase {
             settings: PhoneHubSettings(address: try XCTUnwrap(URL(string: "https://hub.example.ts.net:4798"))),
             readToken: { "test-bridge-token" },
             respondHTTP: { _ in .status(200) },
-            openSSE: { _, _ in PhoneStream() },
+            openSSE: { _, _, _ in PhoneStream() },
             buildAssets: { [] },
             buildAuth: { PhoneHubClient.AuthPayload(pairedHashes: [], vapidPrivateKey: "", vapidPublicKey: "", pushSubscriptions: []) },
             buildSnapshot: {

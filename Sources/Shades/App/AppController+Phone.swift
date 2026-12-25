@@ -162,7 +162,7 @@ extension AppController {
             allowsLoopbackHTTP: phoneHubAllowsLoopbackHTTP,
             readToken: { [weak self] in self?.phoneHubTokens.load() },
             respondHTTP: { _ in .status(503) },
-            openSSE: { _, _ in PhoneStream() },
+            openSSE: { _, _, _ in PhoneStream() },
             buildAssets: { [] },
             buildAuth: { PhoneHubClient.AuthPayload(pairedHashes: [], vapidPrivateKey: "", vapidPublicKey: "", pushSubscriptions: []) },
             buildSnapshot: { nil },
@@ -190,8 +190,8 @@ extension AppController {
             respondHTTP: { [weak link] request in
                 link?.respond(to: request) ?? .status(503)
             },
-            openSSE: { [weak link] key, page in
-                link?.openBridgeStream(key: key, page: page) ?? PhoneStream()
+            openSSE: { [weak link] key, page, sendsProof in
+                link?.openBridgeStream(key: key, page: page, sendsProof: sendsProof) ?? PhoneStream()
             },
             buildAssets: { [weak self, weak link] in
                 guard let self, let link else { return [] }
@@ -376,7 +376,11 @@ extension AppController {
                 }
             case "clearInbox":
                 if let rawKind = action["inboxKind"] as? String, let inboxKind = InboxEntry.Kind(rawValue: rawKind) {
-                    inbox.clear(inboxKind, thereAt: actionAt, at: now())
+                    if let rows = action["rows"] as? [[String: Any]] {
+                        inbox.clear(inboxKind, showing: Set(rows.compactMap { $0["shown"] as? String }), at: now())
+                    } else {
+                        inbox.clear(inboxKind, thereAt: actionAt, at: now())
+                    }
                     changedInbox = true
                 }
             case "doneReport":

@@ -19,14 +19,16 @@ final class PhoneLink {
     private final class Watcher {
         let stream: PhoneStream
         let page: String?
+        let sendsProof: Bool
         var key: String
         var shown: PhoneView?
         var opening: Bool
         var newFrom: [String: String] = [:]
 
-        init(stream: PhoneStream, page: String?, key: String) {
+        init(stream: PhoneStream, page: String?, sendsProof: Bool, key: String) {
             self.stream = stream
             self.page = page
+            self.sendsProof = sendsProof
             self.key = key
             opening = PhonePlace.thread(in: key) != nil
         }
@@ -127,7 +129,8 @@ final class PhoneLink {
     private func show(_ book: ChannelBook, to watcher: Watcher) {
         let place = PhonePlace(watcher.key, in: book)
         watcher.newFrom.merge(book.newFrom) { _, now in now }
-        let view = PhoneView(place, in: book, now: now(), newFrom: watcher.newFrom, t3: t3, priorities: priorities(for: book), takesFiles: takesFiles, usage: usageLine(), dashboard: usageBoard())
+        let whole = PhoneView(place, in: book, now: now(), newFrom: watcher.newFrom, t3: t3, priorities: priorities(for: book), takesFiles: takesFiles, usage: usageLine(), dashboard: usageBoard())
+        let view = watcher.sendsProof ? whole : whole.withoutAnswers()
         if place.selection?.thread != nil { watcher.opening = false }
         if !watcher.opening { watcher.key = view.key }
         guard view != watcher.shown else { return }
@@ -190,7 +193,7 @@ final class PhoneLink {
         case ("POST", "/pair"):
             return pair(request)
         case ("GET", "/events"):
-            return door.admits(request) ? watch(request.query["key"] ?? PhonePlace.home, page: request.query["page"]) : .status(401)
+            return door.admits(request) ? watch(request.query["key"] ?? PhonePlace.home, page: request.query["page"], sendsProof: request.query["proof"] == "1") : .status(401)
         case ("POST", "/act"):
             return door.admits(request) ? perform(request) : .status(401)
         case ("POST", "/file"):
@@ -237,8 +240,8 @@ final class PhoneLink {
         return .json(Paired(key: key))
     }
 
-    func openBridgeStream(key: String, page: String?) -> PhoneStream {
-        guard case .stream(let stream) = watch(key, page: page) else {
+    func openBridgeStream(key: String, page: String?, sendsProof: Bool) -> PhoneStream {
+        guard case .stream(let stream) = watch(key, page: page, sendsProof: sendsProof) else {
             return PhoneStream()
         }
         return stream
@@ -275,10 +278,10 @@ final class PhoneLink {
         return list
     }
 
-    private func watch(_ key: String, page: String?) -> PhoneServer.Response {
+    private func watch(_ key: String, page: String?, sendsProof: Bool) -> PhoneServer.Response {
         if let page { watchers.filter { $0.page == page }.forEach { $0.stream.close() } }
         let stream = PhoneStream()
-        let watcher = Watcher(stream: stream, page: page, key: key)
+        let watcher = Watcher(stream: stream, page: page, sendsProof: sendsProof, key: key)
         letting?.cancel()
         letting = nil
         book = hold()
