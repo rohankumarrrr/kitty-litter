@@ -318,6 +318,18 @@ final class AnswerIDTests: XCTestCase {
         XCTAssertEqual(standing([("run-1", nil), ("run-2", "run-3")]), .answered("They pressed it."))
     }
 
+    func testAStaleReadMissingAReaskRunNeverMatchesAnEarlierAskingsAnswer() throws {
+        let first = ask("change-1", in: "run-1")
+        let reask = ask("change-2", in: "run-3")
+        let answer = try XCTUnwrap(CardAnswer("They pressed it.", pressed: reask.shown, on: reask))
+        let report = "```shades-request\n{\"ask\": \"Merge the tidy-up\"}\n```"
+        let staleTurns = [
+            ThreadTurn(run: "run-1", report: report, answers: []),
+            ThreadTurn(run: "run-2", report: nil, answers: [HeldAnswer(id: try XCTUnwrap(first.request), text: "They pressed it.")]),
+        ]
+        XCTAssertEqual(ThreadRequests(staleTurns).standing(of: answer), .cantTell)
+    }
+
     func testHowManyTriesT3RefusedIsKeptOnlyWhileTheRequestIsOpen() throws {
         var inbox = Inbox(since: .distantPast)
         let first = ask("change-1", in: "run-1")

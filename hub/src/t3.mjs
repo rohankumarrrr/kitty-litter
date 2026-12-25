@@ -921,6 +921,7 @@ export class T3Client extends EventEmitter {
     this.projects = new Map();
     this.threads = new Map();
     this.hasListedThreads = false;
+    this.shellFresh = false;
     this.notListedYet = new Set();
     this.scheduledTasks = new Map();
     this.projections = new Map();
@@ -1019,6 +1020,7 @@ export class T3Client extends EventEmitter {
     this.ws = null;
     const wasConnected = this.connected;
     this.connected = false;
+    this.shellFresh = false;
     for (const [reqId, call] of this.pendingCalls) {
       clearTimeout(call.timer);
       call.reject(unanswered('T3 connection lost'));
@@ -1105,6 +1107,7 @@ export class T3Client extends EventEmitter {
           const sub = this.subscriptions.get(subId);
           if (sub) {
             sub.requestId = null;
+            if (subId === this.shellSubId) this.shellFresh = false;
             if (sub.retriesOnFailure && !this.stopped) {
               setTimeout(() => {
                 if (this.ws && this.ws.isOpen && this.subscriptions.has(subId) && !sub.requestId) {
@@ -1161,6 +1164,7 @@ export class T3Client extends EventEmitter {
   #openSubscription(subId) {
     const sub = this.subscriptions.get(subId);
     if (!sub || sub.requestId || !this.ws || !this.ws.isOpen) return;
+    if (subId === this.shellSubId) this.shellFresh = false;
     const reqId = this.#nextId();
     sub.requestId = reqId;
     this.subByRequestId.set(reqId, subId);
@@ -1193,6 +1197,7 @@ export class T3Client extends EventEmitter {
                   if (t && t.id) this.#upsertThreadShell(t, before.get(t.id));
                 }
                 this.hasListedThreads = true;
+                this.shellFresh = true;
               }
               changed = true;
             } else if (item.kind === 'thread.updated' && item.thread) {
@@ -1258,7 +1263,7 @@ export class T3Client extends EventEmitter {
   }
 
   #threadAsking(requestId) {
-    if (!this.hasListedThreads) throw new Error('T3 Code has not listed its threads yet');
+    if (!this.hasListedThreads || !this.shellFresh) throw new Error('T3 Code has not listed its threads yet');
     return [...this.threads.values()].find((shell) => shell.pendingRuntimeRequest?.id === requestId) || null;
   }
 
@@ -1428,7 +1433,7 @@ export class T3Client extends EventEmitter {
   // Outside the repo: T3 runs a command ID once, forgets some refusals and keeps the rest for good, so an ID is only given up once it's refused without a steer too.
   async answerCard({ threadId, request, answerTo, followUpBehavior, lastRefused, noteRefused }) {
     const first = lastRefused + 1;
-    const tries = [[first, followUpBehavior === 'queue' ? null : 'steer'], [first, null], [first + 1, null]];
+    const tries = [...(followUpBehavior === 'queue' ? [] : [[first, 'steer']]), [first, null], [first + 1, null]];
     let refusal = null;
     for (const [number, deliveryIntent] of tries) {
       const text = answerTo(await this.getWholeThread(threadId));

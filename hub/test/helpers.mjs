@@ -244,7 +244,7 @@ export function createFakeT3Server({ environmentId = 'env-server-1', serverVersi
 
       if (tag === 'orchestration.subscribeShell') {
         shellSubs.set(id, { ws, requestId: id });
-        ws.sendJson({
+        unlessHeld(tag, () => ws.sendJson({
           _tag: 'Chunk',
           requestId: id,
           values: [
@@ -256,7 +256,7 @@ export function createFakeT3Server({ environmentId = 'env-server-1', serverVersi
               },
             },
           ],
-        });
+        }));
         return;
       }
 

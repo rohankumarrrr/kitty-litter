@@ -85,8 +85,9 @@ public struct ThreadRequests: Sendable {
         guard let asked = AnswerID.parts(of: answer.request) else { return .cantTell }
         let alike = held.filter { AnswerID.parts(of: $0.id)?.mark == asked.mark }
         let asking = turns.firstIndex { $0.run == asked.run }
-        guard let turn = asking ?? turns.indices.last(where: { request(asked.mark, in: $0, of: answer.threadID) != nil }) else {
-            return answer.words == nil && alike.isEmpty ? .asks : .cantTell
+        let isLegacyCard = asked.run.hasPrefix("card-")
+        guard let turn = asking ?? (isLegacyCard ? turns.indices.last(where: { request(asked.mark, in: $0, of: answer.threadID) != nil }) : nil) else {
+            return isLegacyCard && answer.words == nil && alike.isEmpty ? .asks : .cantTell
         }
         if let later = alike.first(where: { $0.turn > turn && turns[$0.turn].run != nil }) { return .answered(later.text) }
         if alike.contains(where: { turns[$0.turn].run == nil }) { return .cantTell }

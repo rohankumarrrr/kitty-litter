@@ -277,7 +277,10 @@ class World {
       try {
         return this.t3.dispatch(payload);
       } catch (error) {
-        if (!error.rejected) client.connected = false;
+        if (!error.rejected) {
+          client.connected = false;
+          client.shellFresh = false;
+        }
         throw error;
       }
     };
@@ -293,7 +296,12 @@ class World {
     this.hearShell();
   }
 
-  hearShell() { if (this.hub.client.connected) this.hub.client.threads.set(THREAD, this.t3.shell()); }
+  hearShell() {
+    if (this.hub.client.connected) {
+      this.hub.client.threads.set(THREAD, this.t3.shell());
+      this.hub.client.shellFresh = true;
+    }
+  }
 
   cards() {
     const { state, client } = this.hub;

@@ -144,8 +144,8 @@ final class AnswerOnceT3Tests: XCTestCase {
             switch asked["tag"] as? String {
             case "orchestration.subscribeShell":
                 guard shellLoaded else { return nil }
-                let includeArchived = (asked["payload"] as? [String: Any])?["includeArchived"] as? Bool == true
-                if omitsThread || (omitsLiveThread && !includeArchived) {
+                let isEverything = (asked["payload"] as? [String: Any])?["omitOlderSettled"] as? Bool == false
+                if omitsThread || (omitsLiveThread && !isEverything) {
                     return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshot":{"projects":[{"id":"p","title":"P","workspaceRoot":"/p"}],"threads":[]}}]}"#
                 }
                 let listedRun = listing ?? (latest: "run-\(thread.runCount)", active: nil)
@@ -673,5 +673,24 @@ final class AnswerOnceT3Tests: XCTestCase {
         let taken = try await press("Deny", on: answeredBackend)
         XCTAssertEqual(taken, .another("Allow"))
         XCTAssertEqual(answeredThread.tried, [])
+
+        let (missingTextBackend, missingTextThread) = try await standIn()
+        missingTextThread.setUserMessageID(request, for: "run-2")
+        do {
+            _ = try await press("Allow", on: missingTextBackend)
+            XCTFail("a carried-out answer with answered(nil) must throw so it retries")
+        } catch {
+            XCTAssertEqual(error as? T3Error, .notRunning)
+        }
+        XCTAssertEqual(missingTextThread.tried, [])
+
+        let (unknownRunBackend, unknownRunThread) = try await standIn(holding: [("shades-answer:run-1:0123", "run-99", "Allow")])
+        do {
+            _ = try await press("Deny", on: unknownRunBackend, for: "shades-answer:run-3:0123")
+            XCTFail("a carried-out answer with non-legacy cantTell must throw so it retries")
+        } catch {
+            XCTAssertEqual(error as? T3Error, .notRunning)
+        }
+        XCTAssertEqual(unknownRunThread.tried, [])
     }
 }

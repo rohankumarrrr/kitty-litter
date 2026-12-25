@@ -200,7 +200,7 @@ actor T3ThreadHub {
         if gotSnapshot {
             freshEpoch = max(freshEpoch, epoch)
         }
-        if list.isLoaded {
+        if isCurrencyFresh {
             resumeWaiters()
         }
         fetchMissingWords()

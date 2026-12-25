@@ -321,10 +321,14 @@ export class StandbyActions {
     const asking = requestsOf(card.threadID, whole);
     const answer = asking.answerTo(run, mark);
     if (answer) return answer.text === null ? { incompleteAnswer: true } : { answer };
-    const isUpToDate = asking.isUpToDateWith(this.t3.threads.get(card.threadID), this.state.snapshot.listed?.[card.threadID]);
+    const isUpToDate = this.t3.shellFresh && asking.isUpToDateWith(this.t3.threads.get(card.threadID), this.state.snapshot.listed?.[card.threadID]);
     const isStillAsked = isUpToDate && asking.stillAsks(run, card);
     const now = isStillAsked && this.#asShown(ask, find(this.#model(new Map([[card.threadID, whole]]))));
-    return { card: now?.canAnswer ? now : null, isComplete: isUpToDate && !asking.mayHaveAnAnswer(run, mark) };
+    return {
+      card: now?.canAnswer ? now : null,
+      isComplete: isUpToDate && !asking.mayHaveAnAnswer(run, mark),
+      isStaleShell: !this.t3.shellFresh,
+    };
   }
 
   #alreadyTold({ ask, kind, card, notes, answer }) {
@@ -421,7 +425,7 @@ export class StandbyActions {
       return { status: 503 };
     }
     if (!hasTried && !standing.isComplete) {
-      if (this.unsure.has(ask.shown)) return { status: 503 };
+      if (this.unsure.has(ask.shown) || standing.isStaleShell) return { status: 503 };
       return trouble || this.#pressedBefore(ask);
     }
     this.unsure.delete(ask.shown);

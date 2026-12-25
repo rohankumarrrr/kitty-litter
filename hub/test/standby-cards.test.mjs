@@ -109,14 +109,14 @@ describe('Cards you answer on your phone while the Mac sleeps', () => {
       const isStillConnected = ['reply says it failed', 'stopped partway'].includes(mishap);
       assert.equal(first, isStillConnected ? 200 : 503);
       if (mishap === 'stopped partway') assert.equal(told().length, 1, 'T3 may have it, so the thread is read before anything else is sent');
-      await until('the hub is back with T3', () => night.hub.t3.connected);
+      await isBackWithT3();
       assert.equal(await night.act({ act: 'ask', id: card.id, value: 'accept' }), 200);
       assert.equal(taken().length, 1);
       assert.ok(told().every((message) => message.messageId === ASKED), 'every try carries the one ID');
     });
   }
 
-  const isBackWithT3 = () => until('the hub is back with T3', () => night.hub.t3.connected);
+  const isBackWithT3 = () => until('the hub is back with T3', () => night.hub.t3.connected && night.hub.t3.shellFresh);
   const settledAs = () => night.hub.state.pendingReconcileActions().map((action) => action.value);
 
   for (const [what, request, first, second, words] of [
@@ -1470,6 +1470,32 @@ describe('Cards you answer on your phone while the Mac sleeps', () => {
     assert.deepEqual(settledAs(), []);
     assert.deepEqual(await night.press({ act: 'ask', id, value: 'decline' }), { status: 409, stood: 'accept' });
     assert.deepEqual(settledAs(), ['accept']);
+  });
+
+  it('refuses request cards and approvals after T3 reconnect until the fresh shell snapshot lands', async () => {
+    asks(ASK);
+    const other = night.thread('th-2', 'Alpha: Approve');
+    other.start('run-1', 'Go on');
+    other.needs('ap-reconn');
+    await sleepWith();
+    const [askCard] = cards();
+    const apCard = await phone.until('approval card', () => phone.rows.find((row) => row.kind === 'approval' && row.id === 'ap-reconn'));
+
+    const releaseShell = night.t3.hold('orchestration.subscribeShell');
+    night.t3.hangUp();
+    await until('hub disconnects from T3', () => !night.hub.t3.connected);
+    await until('hub reconnects to T3', () => night.hub.t3.connected);
+    assert.equal(night.hub.t3.shellFresh, false);
+
+    assert.deepEqual(await night.press({ act: 'ask', id: askCard.id, shown: askCard.shown, value: 'accept' }), { status: 503, stood: undefined });
+    assert.deepEqual(await night.press({ act: 'approval', id: apCard.id, shown: apCard.shown, value: 'accept' }), { status: 503, stood: undefined });
+    assert.deepEqual([told(), responses()], [[], []]);
+
+    releaseShell();
+    await until('fresh post-reconnect shell snapshot arrives', () => night.hub.t3.shellFresh);
+    assert.deepEqual(await night.press({ act: 'ask', id: askCard.id, shown: askCard.shown, value: 'accept' }), { status: 200, stood: undefined });
+    assert.deepEqual(await night.press({ act: 'approval', id: apCard.id, shown: apCard.shown, value: 'accept' }), { status: 200, stood: undefined });
+    assert.deepEqual([told().length, responses().length], [1, 1]);
   });
 });
 

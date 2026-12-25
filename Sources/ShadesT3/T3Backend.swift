@@ -11,8 +11,10 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         private var list = T3ThreadList()
         private var fetchedAt: Date?
         private var hubIsLive = false
+        private var connectionEpoch = 0
 
         var isLoaded: Bool { lock.withLock { list.isLoaded } }
+        var currentEpoch: Int { lock.withLock { connectionEpoch } }
 
         func cachedThreads(maxAge: TimeInterval) -> [AgentThread]? {
             lock.withLock {
@@ -24,10 +26,13 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
             }
         }
 
-        func replace(with list: T3ThreadList) {
+        func replace(with list: T3ThreadList, epoch: Int) {
             lock.withLock {
-                self.list = list
-                fetchedAt = Date()
+                var next = list
+                let isSameConnection = epoch == connectionEpoch
+                if !isSameConnection || !hubIsLive { next.markCurrencyStale() }
+                self.list = next
+                fetchedAt = isSameConnection ? Date() : nil
             }
         }
 
@@ -44,6 +49,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
             lock.withLock {
                 hubIsLive = isOpen
                 if !isOpen {
+                    connectionEpoch += 1
                     fetchedAt = nil
                     list.markCurrencyStale()
                 }
@@ -623,6 +629,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         if let cached = catalog.cachedThreads(maxAge: Self.catalogRefreshInterval) {
             return cached
         }
+        let epoch = catalog.currentEpoch
         let scratchRoot = scratchRoot
         let list = await firstSnapshot(
             T3Wire.Method.subscribeShell,
@@ -634,7 +641,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
             return list.isLoaded ? list : nil
         }
         guard let list else { return nil }
-        catalog.replace(with: list)
+        catalog.replace(with: list, epoch: epoch)
         return list.threadsWithoutWords
     }
 

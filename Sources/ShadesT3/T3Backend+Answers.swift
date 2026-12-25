@@ -15,7 +15,18 @@ extension T3Backend {
                 guard answer.isCarriedOut else { return .cantTell }
                 throw unread
             }
-            if let taken = Self.standing(of: answer, in: read).taken(for: answer.text) { return taken }
+            switch Self.standing(of: answer, in: read) {
+            case .asks: break
+            case .answered(let held?): return held == answer.text ? .yours : .another(held)
+            case .answered(nil):
+                guard answer.isCarriedOut else { return .cantTell }
+                throw unread
+            case .changed: return .changed
+            case .cantTell:
+                let isLegacyCard = AnswerID.parts(of: answer.request)?.run.hasPrefix("card-") == true
+                guard answer.isCarriedOut, !isLegacyCard else { return .cantTell }
+                throw unread
+            }
             if await listsARun(missingFrom: read, of: answer.threadID) {
                 guard answer.isCarriedOut else { return .cantTell }
                 throw unread
@@ -62,18 +73,6 @@ extension T3Backend {
             deliveryIntent: intent
         )
         let _: T3Wire.DispatchResult = try await socket.call(T3Wire.Method.dispatchCommand, message)
-    }
-}
-
-extension ThreadRequests.Standing {
-    func taken(for text: String) -> AnswerTaken? {
-        switch self {
-        case .asks: nil
-        case .answered(let held?): held == text ? .yours : .another(held)
-        case .answered(nil): .cantTell
-        case .changed: .changed
-        case .cantTell: .cantTell
-        }
     }
 }
 

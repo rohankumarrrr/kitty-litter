@@ -110,6 +110,7 @@ actor T3Socket {
                 if Task.isCancelled { break }
                 switch item {
                 case let .chunk(data, requestID, socket):
+                    guard await self?.isCurrentSocket(socket) == true else { continue }
                     await onChunk(data)
                     await self?.acknowledge(requestID, on: socket)
                 case let .exit(data, requestID, socket):
@@ -338,6 +339,10 @@ actor T3Socket {
         subscriptions[id]?.requestID = requestID
         subscriptionByRequest[requestID] = id
         send(T3Wire.request(id: requestID, method: subscription.method, payload: subscription.payload(connection)), on: socket)
+    }
+
+    private func isCurrentSocket(_ candidate: URLSessionWebSocketTask) -> Bool {
+        socket === candidate
     }
 
     private func acknowledge(_ requestID: String, on socket: URLSessionWebSocketTask) {
