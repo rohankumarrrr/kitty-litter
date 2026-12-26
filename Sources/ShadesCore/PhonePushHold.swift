@@ -185,16 +185,8 @@ public struct PhonePushHold: Codable, Sendable, Hashable {
 
     @discardableResult
     public mutating func drop(where shouldDrop: (Waiting) -> Bool) -> [Waiting] {
-        var dropped: [Waiting] = []
-        var kept: [Waiting] = []
-        for item in waiting {
-            if shouldDrop(item) {
-                dropped.append(item)
-            } else {
-                kept.append(item)
-            }
-        }
-        waiting = kept
+        let dropped = waiting.filter(shouldDrop)
+        waiting.removeAll { dropped.contains($0) }
         return dropped
     }
 

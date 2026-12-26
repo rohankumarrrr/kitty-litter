@@ -479,7 +479,7 @@ extension AppController {
             var reached = true
             var noted: String?
             do {
-                for try await event in backend.forward(threadID: thread.id, text: text, attachments: attachments(for: shared), behavior: behavior) {
+                for try await event in backend.forward(threadID: thread.id, text: text, attachments: shared?.attachments ?? [], behavior: behavior) {
                     if case .started = event {
                         noted = noteSentToServer(words, in: thread.id, withScreen: snapshot != nil, correction: correction)
                         channels.confirmSent(in: thread.id)

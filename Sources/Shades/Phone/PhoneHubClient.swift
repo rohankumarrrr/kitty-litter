@@ -66,19 +66,8 @@ final class PhoneHubClient {
             task.send(.string(text), completionHandler: completion)
         }
 
-        func receive(completion: @escaping @Sendable (Result<PhoneHubSocketMessage, Error>) -> Void) {
-            task.receive { result in
-                switch result {
-                case .success(.string(let text)):
-                    completion(.success(.string(text)))
-                case .success(.data(let data)):
-                    completion(.success(.data(data)))
-                case .success:
-                    completion(.success(.string("")))
-                case .failure(let error):
-                    completion(.failure(error))
-                }
-            }
+        func receive(completion: @escaping @Sendable (Result<URLSessionWebSocketTask.Message, Error>) -> Void) {
+            task.receive(completionHandler: completion)
         }
 
         func close(code: URLSessionWebSocketTask.CloseCode) {
@@ -278,7 +267,7 @@ final class PhoneHubClient {
             nil
         }
         pathMonitor.stop()
-        apply(lifecycle.stop(deferClosingActive: activeForFinal != nil))
+        apply(lifecycle.stop())
         for (_, socket) in sockets {
             socket.close(code: .normalClosure)
         }
@@ -460,11 +449,9 @@ final class PhoneHubClient {
 
     // Outside the repo: URLSession only reports WebSocket handshake success or HTTP rejection once the first frame exchange runs, and its async send/receive continuations can hang forever across sleep or cancel.
     private func openSocket(generation gen: Int) {
-        guard case .handshaking(gen) = lifecycle.phase else { return }
-        guard let bridgeURL = settings.bridgeURL(allowsLoopbackHTTP: allowsLoopbackHTTP) else {
-            apply(lifecycle.invalidAddress(generation: gen, reason: "Hub address must use https."))
-            return
-        }
+        guard case .handshaking(gen) = lifecycle.phase,
+              let bridgeURL = settings.bridgeURL(allowsLoopbackHTTP: allowsLoopbackHTTP)
+        else { return }
         guard let token = readToken(), !token.isEmpty else {
             apply(lifecycle.attemptFailed(generation: gen, reason: "Missing bridge token."))
             return
@@ -510,7 +497,7 @@ final class PhoneHubClient {
         }
     }
 
-    private func handleReceive(generation gen: Int, socket: PhoneHubSocket, result: Result<PhoneHubSocketMessage, Error>) {
+    private func handleReceive(generation gen: Int, socket: PhoneHubSocket, result: Result<URLSessionWebSocketTask.Message, Error>) {
         guard sockets[gen] === socket, isReceiving(generation: gen) else { return }
         switch result {
         case .failure(let error):
@@ -522,6 +509,7 @@ final class PhoneHubClient {
             switch message {
             case .string(let s): text = s
             case .data(let d): text = String(decoding: d, as: UTF8.self)
+            @unknown default: text = ""
             }
             let parsed = parseJSON(text)
             switch lifecycle.phase {

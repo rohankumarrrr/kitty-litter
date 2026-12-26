@@ -59,7 +59,6 @@ enum VoiceBox {
 @MainActor
 protocol CatStage: AnyObject {
     func catWake()
-    func catSay(_ word: String)
     func catHold(_ word: String?)
     func catStatus(_ status: CatStatus)
     func catLevel(_ level: Float)
@@ -121,14 +120,6 @@ protocol CatStage: AnyObject {
 }
 
 extension CatStage {
-    var visibleChannelsWindowID: CGWindowID? { nil }
-    var isViewingChannelsWindow: Bool { false }
-    var channelsSelection: ChannelSelection? { nil }
-    var isSearchingChannels: Bool { false }
-    var isChannelsOnCustomPage: Bool { false }
-    func flushDrafts() {}
-    func showUsageLine(_ line: String?) {}
-    func showUsage(_ board: UsageBoard) {}
     func showUsageMeter(_ meter: String?) {}
     var isUsagePageOpen: Bool { false }
 }

@@ -32,7 +32,6 @@ public final class ParakeetVoiceEngine: VoiceEngine {
         public var firstPartial: TimeInterval?
         public var partialCount = 0
         public var cleanupSource: CleanupPipeline.Source = .raw
-        public var cleanupRejection: String?
     }
 
     public let partials: AsyncStream<String>
@@ -207,7 +206,6 @@ public final class ParakeetVoiceEngine: VoiceEngine {
         let outcome = await cleanup.clean(raw)
         timings.cleanup = Date().timeIntervalSince(cleanupStart)
         timings.cleanupSource = outcome.source
-        timings.cleanupRejection = outcome.rejection
         lastTimings = timings
 
         return Transcript(

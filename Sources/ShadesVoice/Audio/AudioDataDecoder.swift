@@ -76,16 +76,14 @@ public enum AudioDataDecoder {
             guard sampleCount > 0 else { continue }
             let remaining = maximumSamples - samples.count
             let takeCount = min(sampleCount, remaining)
-            if takeCount > 0 {
-                let takeBytes = takeCount * MemoryLayout<Float>.size
-                var chunk = [Float](repeating: 0, count: takeCount)
-                let status = chunk.withUnsafeMutableBytes { dest -> OSStatus in
-                    guard let pointer = dest.baseAddress else { return -1 }
-                    return CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: takeBytes, destination: pointer)
-                }
-                if status == kCMBlockBufferNoErr {
-                    samples.append(contentsOf: chunk)
-                }
+            let takeBytes = takeCount * MemoryLayout<Float>.size
+            var chunk = [Float](repeating: 0, count: takeCount)
+            let status = chunk.withUnsafeMutableBytes { dest -> OSStatus in
+                guard let pointer = dest.baseAddress else { return -1 }
+                return CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: takeBytes, destination: pointer)
+            }
+            if status == kCMBlockBufferNoErr {
+                samples.append(contentsOf: chunk)
             }
             if samples.count >= maximumSamples {
                 reader.cancelReading()

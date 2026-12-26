@@ -53,13 +53,6 @@ public enum FilePreviewKind: String, Codable, Sendable, Hashable, CaseIterable {
         }
     }
 
-    public var isTextBased: Bool {
-        switch self {
-        case .markdown, .json, .csv, .tsv, .code, .text: return true
-        case .pdf, .image, .binary: return false
-        }
-    }
-
     public var maxPreviewBytes: Int {
         switch self {
         case .pdf: return 25 * 1024 * 1024
@@ -300,10 +293,6 @@ public enum FilePreviewFormat {
 
     public static func isSafeExternalExtension(_ ext: String) -> Bool {
         safeExternalExtensions.contains(ext.lowercased())
-    }
-
-    public static func isUnsafeExternalExtension(_ ext: String) -> Bool {
-        !isSafeExternalExtension(ext)
     }
 
     public static func safeDownloadContentType(for name: String, mimeType: String?, kind: FilePreviewKind) -> String {

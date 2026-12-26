@@ -194,10 +194,6 @@ extension AppController {
             keepInbox()
             inboxChanged()
         case .clear(let kind):
-            if kind == .decision {
-                let ids = Set(inbox.entries.filter { $0.kind == .decision }.map(\.id))
-                if !phonePushHold.drop(where: { ids.contains($0.alert.id) }).isEmpty { schedulePhonePushFlush() }
-            }
             inbox.clear(kind, at: now())
             keepInbox()
             inboxChanged()

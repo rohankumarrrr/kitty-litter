@@ -79,13 +79,4 @@ public struct ShadesRoute: Codable, Equatable, Sendable, Identifiable {
     public var displayAnswer: String? {
         answer.map { Prompts.withoutBlocks(named: "screen|sessions|kittens", in: $0) }
     }
-
-    public var isRouted: Bool {
-        switch kind {
-        case .kitten, .session, .busySession, .correction, .handoff, .directMention, .lockdown:
-            return true
-        case .routing, .answered, .failed:
-            return false
-        }
-    }
 }

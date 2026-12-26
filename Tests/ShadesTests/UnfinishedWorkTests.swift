@@ -27,7 +27,7 @@ final class UnfinishedWorkTests: XCTestCase {
     }
 
     private func check(on thread: String, at next: Date? = nil, enabled: Bool = true) -> ScheduledTask {
-        ScheduledTask(title: "Check", projectID: "p", enabled: enabled, runsAtSetTime: false, threadID: thread, nextRunAt: next ?? nextCheck)
+        ScheduledTask(title: "Check", projectID: "p", enabled: enabled, schedule: .other("interval"), threadID: thread, nextRunAt: next ?? nextCheck)
     }
 
     private func book(_ threads: [AgentThread], doing: [String] = [], launchers: [String: String] = [:], schedules: [ScheduledTask]? = [], waiting: Waiting = Waiting(), catsWork: Set<String> = []) -> ChannelBook {

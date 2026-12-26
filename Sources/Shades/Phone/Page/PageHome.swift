@@ -57,10 +57,7 @@ enum PageHome {
           const items = list.filter((place) => !isTab(place.key));
           const glyphs = items.filter((place) => place.icon);
           const nodes = [];
-          let group;
           for (const place of items) {
-            if (place.group && place.group !== group && place.group !== words.tabTitles.home) nodes.push(el('h2', 'group', place.group));
-            group = place.group;
             let node = drawn.get(place);
             if (!node) {
               const button = el('button', 'row place' + (place.featured ? ' featured lit' : '') + (place.unread || place.count ? ' unread' : '') + (place.dot === 'offline' ? ' offline' : ''));

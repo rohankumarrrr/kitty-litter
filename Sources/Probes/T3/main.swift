@@ -124,11 +124,7 @@ func probeConnect() async throws {
     let projects = try await backend.projects()
     say("\(projects.count) projects after \(milliseconds(clock.now - listed)): \(projects.map(\.title).joined(separator: ", "))")
 
-    var threads: [AgentThread] = []
-    for await list in backend.watchThreads() {
-        threads = list
-        break
-    }
+    let threads = await backend.watchThreads().first(where: { _ in true }) ?? []
     say("\(threads.count) threads listed, by status: \(statusCounts(threads))")
     await backend.signOut()
     await backend.disconnect()
@@ -697,9 +693,7 @@ func probeSteer() async throws {
             started.continuation.finish()
             return turn
         }
-        var threadID: String?
-        for await id in started.stream { threadID = id; break }
-        guard let threadID else {
+        guard let threadID = await started.stream.first(where: { _ in true }) else {
             show("first turn never started", await first.value)
             continue
         }
@@ -724,9 +718,7 @@ func probeSteer() async throws {
         started.continuation.finish()
         return turn
     }
-    var early: String?
-    for await id in started.stream { early = id; break }
-    if let early {
+    if let early = await started.stream.first(where: { _ in true }) {
         threads.append(early)
         let steer = await follow(backend.forward(threadID: early, text: "Reply with only the word two.", attachments: [], behavior: .steer), from: began)
         show("first turn", await first.value)
@@ -769,9 +761,7 @@ func probeCarryOn() async throws {
     )
     let started = AsyncStream<String>.makeStream()
     let first = Task { for try await event in backend.start(counting) { if case let .started(id) = event { started.continuation.yield(id) } } }
-    var threadID: String?
-    for await id in started.stream { threadID = id; break }
-    guard let threadID else { return }
+    guard let threadID = await started.stream.first(where: { _ in true }) else { return }
     say("stop this thread's turn in T3 while it counts: \(threadID)")
     guard let stopped = try await wait(for: threadID, until: { $0.status == .interrupted }), let run = stopped.lastRunID else { return say("nobody stopped it") }
     _ = try? await first.value
@@ -883,9 +873,7 @@ func probeRuns() async throws {
             if case let .started(id) = event { started.continuation.yield(id) }
         }
     }
-    var threadID: String?
-    for await id in started.stream { threadID = id; break }
-    guard let threadID else { throw NSError(domain: "the thread never started", code: 1) }
+    guard let threadID = await started.stream.first(where: { _ in true }) else { throw NSError(domain: "the thread never started", code: 1) }
     while await backend.allThreads()?.first(where: { $0.id == threadID })?.status != .running { try await Task.sleep(for: .milliseconds(100)) }
     let queued = [1, 2].map { number in
         Task { for try await _ in backend.forward(threadID: threadID, text: "Reply with exactly: nothing new \(number)", attachments: [], behavior: .queue) {} }

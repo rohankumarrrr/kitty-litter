@@ -60,44 +60,8 @@ public struct ScheduledTask: Sendable, Equatable {
         self.machine = machine
     }
 
-    public init(
-        id: String = "",
-        title: String,
-        projectID: String,
-        projectPath: String? = nil,
-        enabled: Bool = true,
-        runsAtSetTime: Bool,
-        threadID: String?,
-        nextRunAt: Date? = nil,
-        lastRunAt: Date? = nil,
-        lastRunStatus: RunStatus = .never,
-        lastRunError: String? = nil,
-        blockedByPolicy: String? = nil,
-        machine: Machine = .mac
-    ) {
-        self.init(
-            id: id,
-            title: title,
-            projectID: projectID,
-            projectPath: projectPath,
-            enabled: enabled,
-            schedule: runsAtSetTime ? .fixedTime(timeOfDay: "", weekdays: nil) : .other("interval"),
-            threadID: threadID,
-            nextRunAt: nextRunAt,
-            lastRunAt: lastRunAt,
-            lastRunStatus: lastRunStatus,
-            lastRunError: lastRunError,
-            blockedByPolicy: blockedByPolicy,
-            machine: machine
-        )
-    }
-
     public var runsAtSetTime: Bool {
         if case .fixedTime = schedule { true } else { false }
-    }
-
-    public var isInterval: Bool {
-        if case .interval = schedule { true } else { false }
     }
 
     public var canBeLost: Bool { enabled && (runsAtSetTime || threadID == nil) }

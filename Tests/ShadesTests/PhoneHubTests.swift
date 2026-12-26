@@ -866,7 +866,7 @@ final class PhoneHubTests: XCTestCase {
             allowsLoopbackHTTP: true,
             readToken: { bridgeToken },
             respondHTTP: { link.respond(to: $0) },
-            openSSE: { link.openBridgeStream(key: $0, page: $1, sendsProof: $2) },
+            openSSE: { link.watch($0, page: $1, sendsProof: $2) },
             buildAssets: {
                 link.staticAssets(for: [macKitten, serverKitten]).map {
                     PhoneHubClient.AssetEntry(path: $0.path, type: $0.type, body: $0.body)
@@ -1100,7 +1100,7 @@ final class PhoneHubTests: XCTestCase {
             allowsLoopbackHTTP: true,
             readToken: { bridgeToken },
             respondHTTP: { link.respond(to: $0) },
-            openSSE: { link.openBridgeStream(key: $0, page: $1, sendsProof: $2) },
+            openSSE: { link.watch($0, page: $1, sendsProof: $2) },
             buildAssets: {
                 link.staticAssets(for: [macKitten, serverKitten]).map {
                     PhoneHubClient.AssetEntry(path: $0.path, type: $0.type, body: $0.body)
@@ -1196,8 +1196,8 @@ final class PhoneHubTests: XCTestCase {
         private(set) var resumed = false
         private(set) var closedCodes: [URLSessionWebSocketTask.CloseCode] = []
         private(set) var sentFrames: [[String: Any]] = []
-        private var queuedReceives: [Result<PhoneHubSocketMessage, Error>] = []
-        private var pendingReceive: (@Sendable (Result<PhoneHubSocketMessage, Error>) -> Void)?
+        private var queuedReceives: [Result<URLSessionWebSocketTask.Message, Error>] = []
+        private var pendingReceive: (@Sendable (Result<URLSessionWebSocketTask.Message, Error>) -> Void)?
         private var deliveredInitialPong = false
 
         init(behavior: Behavior) {
@@ -1240,8 +1240,8 @@ final class PhoneHubTests: XCTestCase {
             }
         }
 
-        func receive(completion: @escaping @Sendable (Result<PhoneHubSocketMessage, Error>) -> Void) {
-            let immediate: Result<PhoneHubSocketMessage, Error>? = lock.withLock {
+        func receive(completion: @escaping @Sendable (Result<URLSessionWebSocketTask.Message, Error>) -> Void) {
+            let immediate: Result<URLSessionWebSocketTask.Message, Error>? = lock.withLock {
                 if !queuedReceives.isEmpty {
                     return queuedReceives.removeFirst()
                 }
@@ -1269,7 +1269,7 @@ final class PhoneHubTests: XCTestCase {
         }
 
         func answer(_ text: String) {
-            let waiter: (@Sendable (Result<PhoneHubSocketMessage, Error>) -> Void)? = lock.withLock {
+            let waiter: (@Sendable (Result<URLSessionWebSocketTask.Message, Error>) -> Void)? = lock.withLock {
                 let current = pendingReceive
                 pendingReceive = nil
                 if current == nil {
@@ -1284,8 +1284,8 @@ final class PhoneHubTests: XCTestCase {
             deliver(.failure(error))
         }
 
-        private func deliver(_ result: Result<PhoneHubSocketMessage, Error>) {
-            let waiter: (@Sendable (Result<PhoneHubSocketMessage, Error>) -> Void)? = lock.withLock {
+        private func deliver(_ result: Result<URLSessionWebSocketTask.Message, Error>) {
+            let waiter: (@Sendable (Result<URLSessionWebSocketTask.Message, Error>) -> Void)? = lock.withLock {
                 let current = pendingReceive
                 pendingReceive = nil
                 if current == nil {
@@ -1297,7 +1297,7 @@ final class PhoneHubTests: XCTestCase {
         }
 
         func close(code: URLSessionWebSocketTask.CloseCode) {
-            let waiter: (@Sendable (Result<PhoneHubSocketMessage, Error>) -> Void)? = lock.withLock {
+            let waiter: (@Sendable (Result<URLSessionWebSocketTask.Message, Error>) -> Void)? = lock.withLock {
                 closedCodes.append(code)
                 switch behavior {
                 case .wedgedSend, .wedgedReceive, .connectThenWedgeReceive:

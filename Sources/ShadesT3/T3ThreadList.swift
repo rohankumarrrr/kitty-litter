@@ -327,10 +327,6 @@ struct T3ThreadList {
     }
 
     private mutating func rebuildScratchProjectIDs() {
-        guard scratchRoot != nil else {
-            scratchProjectIDs = []
-            return
-        }
         scratchProjectIDs = Set(projectsByID.values.compactMap { isScratch($0) ? $0.id : nil })
     }
 

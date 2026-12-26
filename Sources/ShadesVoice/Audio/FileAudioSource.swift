@@ -4,7 +4,6 @@ import Foundation
 public final class FileAudioSource: AudioSource {
     public var samples: [Float]
     public var speed: Double
-    public var startDelay: TimeInterval
     public var onFinished: (() -> Void)?
 
     private let chunkSeconds = 0.02
@@ -12,14 +11,13 @@ public final class FileAudioSource: AudioSource {
     private let lock = NSLock()
     private var generation = 0
 
-    public init(samples: [Float] = [], speed: Double = 1, startDelay: TimeInterval = 0) {
+    public init(samples: [Float] = [], speed: Double = 1) {
         self.samples = samples
         self.speed = speed
-        self.startDelay = startDelay
     }
 
-    public convenience init(url: URL, speed: Double = 1, startDelay: TimeInterval = 0) throws {
-        self.init(samples: try Self.load(url), speed: speed, startDelay: startDelay)
+    public convenience init(url: URL, speed: Double = 1) throws {
+        self.init(samples: try Self.load(url), speed: speed)
     }
 
     public func prepare() throws {}
@@ -31,15 +29,13 @@ public final class FileAudioSource: AudioSource {
         lock.unlock()
 
         let chunk = Int(AudioFormat.sampleRate * chunkSeconds)
-        let skip = Int(startDelay * AudioFormat.sampleRate)
         let samples = self.samples
         let speed = self.speed
         let interval = speed > 0 ? chunkSeconds / speed : 0
-        let startDelay = speed > 0 ? self.startDelay / speed : 0
 
         queue.async { [weak self] in
-            var position = min(skip, samples.count)
-            var next = DispatchTime.now() + startDelay
+            var position = 0
+            var next = DispatchTime.now()
             while position < samples.count {
                 guard let self, self.isCurrent(current) else { return }
                 if interval > 0 { Self.sleep(until: next) }

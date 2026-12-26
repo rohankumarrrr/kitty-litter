@@ -26,7 +26,6 @@ public enum ScreenCapture {
 
     public struct Result: Sendable {
         public var jpeg: Data
-        public var pixelSize: CGSize
         public var focusRegion: CGRect?
         public var area: CGRect
         public var listSeconds: Double
@@ -89,7 +88,6 @@ public enum ScreenCapture {
 
         return Result(
             jpeg: jpeg,
-            pixelSize: CGSize(width: image.width, height: image.height),
             focusRegion: region,
             area: ScreenGeometry.flipped(display.frame, primaryHeight: primaryHeight),
             listSeconds: seconds(listed - started),
@@ -158,7 +156,6 @@ public enum ScreenCapture {
 
         return Result(
             jpeg: jpeg,
-            pixelSize: CGSize(width: image.width, height: image.height),
             focusRegion: region,
             area: ScreenGeometry.flipped(window.frame, primaryHeight: primaryHeight),
             listSeconds: seconds(listed - started),

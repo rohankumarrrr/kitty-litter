@@ -103,15 +103,8 @@ public enum Kittens {
 
         func store(_ entry: CachedFolder, for path: String) {
             lock.withLock {
-                if folders.count >= 16, folders[path] == nil {
-                    folders.removeAll(keepingCapacity: true)
-                }
                 folders[path] = entry
             }
-        }
-
-        func remove(for path: String) {
-            lock.withLock { _ = folders.removeValue(forKey: path) }
         }
     }
 
@@ -167,7 +160,6 @@ public enum Kittens {
         let folderPath = folder.standardizedFileURL.path
         let rootStamp = FileStamp.of(path: folderPath)
         guard rootStamp.exists else {
-            cache.remove(for: folderPath)
             return []
         }
         if let cached = cache.entry(for: folderPath),

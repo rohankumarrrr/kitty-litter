@@ -29,11 +29,6 @@ public final class TextInserter: TextInserting {
 
     public static var hasPermission: Bool { AXIsProcessTrusted() }
 
-    public static func requestPermission() {
-        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-        AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
-    }
-
     public func insert(_ text: String) async throws {
         guard !text.isEmpty else { return }
         guard AXIsProcessTrusted() else { throw VoiceError.accessibilityNeeded }

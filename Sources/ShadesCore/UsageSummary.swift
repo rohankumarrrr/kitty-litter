@@ -14,15 +14,6 @@ public struct UsageTokens: Codable, Sendable, Hashable {
     }
 
     public var total: Int { uncachedInput + cachedInput + cacheCreation + output }
-
-    public static func + (left: UsageTokens, right: UsageTokens) -> UsageTokens {
-        UsageTokens(
-            uncachedInput: left.uncachedInput + right.uncachedInput,
-            cachedInput: left.cachedInput + right.cachedInput,
-            cacheCreation: left.cacheCreation + right.cacheCreation,
-            output: left.output + right.output
-        )
-    }
 }
 
 public struct UsageBucket: Codable, Sendable, Hashable {

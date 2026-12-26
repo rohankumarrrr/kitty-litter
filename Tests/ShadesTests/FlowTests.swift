@@ -3127,12 +3127,12 @@ final class FlowTests: XCTestCase {
         kittens = [steve, pepper]
         backend.projects = ["/k/steve": "project-steve", "/k/pepper": "project-pepper", "/code/app": "project-app"]
         backend.scheduled = [
-            ScheduledTask(title: "Check the site", projectID: "project-steve", runsAtSetTime: true, threadID: nil),
-            ScheduledTask(title: "Post the weekly note", projectID: "project-steve", runsAtSetTime: true, threadID: nil),
-            ScheduledTask(title: "Tidy the inbox", projectID: "project-steve", runsAtSetTime: false, threadID: "thread-steve"),
-            ScheduledTask(title: "Old reminder", projectID: "project-steve", enabled: false, runsAtSetTime: true, threadID: nil),
-            ScheduledTask(title: "Nightly build", projectID: "project-app", runsAtSetTime: false, threadID: nil),
-            ScheduledTask(title: "Someone else's", projectID: "project-other", runsAtSetTime: true, threadID: nil),
+            ScheduledTask(title: "Check the site", projectID: "project-steve", schedule: .fixedTime(timeOfDay: "", weekdays: nil), threadID: nil),
+            ScheduledTask(title: "Post the weekly note", projectID: "project-steve", schedule: .fixedTime(timeOfDay: "", weekdays: nil), threadID: nil),
+            ScheduledTask(title: "Tidy the inbox", projectID: "project-steve", schedule: .other("interval"), threadID: "thread-steve"),
+            ScheduledTask(title: "Old reminder", projectID: "project-steve", enabled: false, schedule: .fixedTime(timeOfDay: "", weekdays: nil), threadID: nil),
+            ScheduledTask(title: "Nightly build", projectID: "project-app", schedule: .other("interval"), threadID: nil),
+            ScheduledTask(title: "Someone else's", projectID: "project-other", schedule: .fixedTime(timeOfDay: "", weekdays: nil), threadID: nil),
         ]
         controller.threadListArrived = true
 
@@ -3159,7 +3159,7 @@ final class FlowTests: XCTestCase {
         controller.readPriorities = { kittens in
             Priorities(backlogs: Dictionary(uniqueKeysWithValues: kittens.filter { $0.name == "Steve Pawsniak" }.map { ($0.id, Backlog(reading: "## Doing\n- Build it · thread worker\n## Next\n- Not yet · thread later\n")) }))
         }
-        let check = ScheduledTask(title: "Check", projectID: "p", runsAtSetTime: false, threadID: "top", nextRunAt: clock)
+        let check = ScheduledTask(title: "Check", projectID: "p", schedule: .other("interval"), threadID: "top", nextRunAt: clock)
         backend.scheduled = [check]
         backend.origins = [
             "worker": ThreadOrigin(title: "Worker", projectPath: nil, startedBy: .thread("middle")),
@@ -3176,7 +3176,7 @@ final class FlowTests: XCTestCase {
     func testTheSelfCheckIsQuietAboutAnIntervalBoundToAThread() async {
         kittens = [steve]
         backend.projects = ["/k/steve": "project-steve"]
-        backend.scheduled = [ScheduledTask(title: "Check the site", projectID: "project-steve", runsAtSetTime: false, threadID: "thread-steve")]
+        backend.scheduled = [ScheduledTask(title: "Check the site", projectID: "project-steve", schedule: .other("interval"), threadID: "thread-steve")]
         controller.threadListArrived = true
 
         let findings = await controller.runHealthCheck()

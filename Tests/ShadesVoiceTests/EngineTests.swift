@@ -342,16 +342,17 @@ final class AudioTests: XCTestCase {
         XCTAssertNil(Resampler(from: 0))
     }
 
-    func testFileSourceSkipsWhatTheMicWouldHaveMissed() throws {
+    func testFileSourceDeliversEverySampleAndCallsOnFinished() throws {
         let samples = (0..<16_000).map { Float($0) }
-        let source = FileAudioSource(samples: samples, speed: 0, startDelay: 0.5)
+        let source = FileAudioSource(samples: samples, speed: 0)
         let done = expectation(description: "finished")
         var received: [Float] = []
         source.onFinished = { done.fulfill() }
         try source.start { received += $0 }
         wait(for: [done], timeout: 5)
-        XCTAssertEqual(received.count, 8_000)
-        XCTAssertEqual(received.first, 8_000)
+        XCTAssertEqual(received.count, 16_000)
+        XCTAssertEqual(received.first, 0)
+        XCTAssertEqual(received.last, 15_999)
     }
 
     func testFileSourceStops() throws {

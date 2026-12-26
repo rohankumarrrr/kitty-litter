@@ -2,7 +2,7 @@ enum PageFilePreview {
     static let style = """
         .picture-btn { display: block; padding: 0; border-radius: var(--corner-tight); overflow: hidden; min-width: 0; min-height: 0; }
         .pictures.several .picture-btn { width: 31%; max-width: 120px; height: 96px; }
-        .pictures.several .picture-btn .picture { width: 100%; max-width: none; height: 100%; }
+        .pictures.several .picture-btn .picture { width: 100%; max-width: none; height: 100%; object-fit: cover; }
         .file-btn { text-align: left; min-height: 44px; cursor: pointer; }
         .file-btn:active { background: var(--control); }
         .file-btn-meta { color: var(--secondary); font-size: calc(12em / 17); margin-left: auto; flex: none; }

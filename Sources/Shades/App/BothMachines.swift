@@ -334,7 +334,7 @@ final class BothMachines: AgentBackend, ServerBackend, @unchecked Sendable {
         Task { [weak self, server] in
             let asked = await server.allThreads()
             guard let self else { return }
-            let here = await asked.asyncMap { await self.asOnThisMac($0) }
+            let here: [AgentThread]? = if let asked { await self.asOnThisMac(asked) } else { nil }
             let changed = self.lock.withLock { () -> Bool in
                 defer { self.isAskingTheServer = false }
                 guard let here else { return false }
@@ -565,12 +565,5 @@ private final class Lists: @unchecked Sendable {
             if let server, let number, number >= self.number { (self.server, self.number) = (server, number) }
             return self.mac + self.server
         }
-    }
-}
-
-private extension Optional {
-    func asyncMap<Mapped>(_ transform: (Wrapped) async -> Mapped) async -> Mapped? {
-        guard let self else { return nil }
-        return await transform(self)
     }
 }

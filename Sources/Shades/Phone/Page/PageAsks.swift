@@ -101,26 +101,5 @@ enum PageAsks {
           setTimeout(() => URL.revokeObjectURL(url), 60000);
           banner('');
         }
-
-        async function openWorkspaceFile(file, btn) {
-          if (btn.disabled) return;
-          const holding = pass;
-          const previous = btn.textContent;
-          btn.disabled = true;
-          btn.textContent = words.openingFile;
-          try {
-            const response = await request('/workspace-file', { thread: file.thread, path: file.path });
-            if (response && response.status === 401) { refused(holding); return; }
-            if (!response || !response.ok) { banner(words.couldntOpenFile); return; }
-            const blob = await response.blob();
-            const type = file.mime || blob.type || 'application/octet-stream';
-            await shareBlob(blob, file.name, type);
-          } catch (error) {
-            banner(words.couldntOpenFile);
-          } finally {
-            btn.disabled = false;
-            btn.textContent = previous;
-          }
-        }
         """#
 }

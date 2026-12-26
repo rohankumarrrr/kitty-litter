@@ -48,7 +48,6 @@ enum PageShades {
 
         function renderShadesChips(next) {
           const strip = $('shadeschips');
-          if (!strip) return;
           const list = next.key === 'shades' && Array.isArray(next.kittens) ? next.kittens : [];
           if (!list.length) {
             strip.hidden = true;

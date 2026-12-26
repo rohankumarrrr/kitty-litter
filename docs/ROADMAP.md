@@ -16,7 +16,7 @@ Kittens themselves now exist, as described in [kittens.md](kittens.md). Review, 
 
 Your own data in context exists too, through kittens, the router and a kitten's `project`, and so does dropping a file onto the cat.
 
-A kitten for the system itself, a self-check, rollback, a window for reading what kittens say and a defined way of taking corrections now exist. Work lists and proposals from kittens are next.
+A kitten for the system itself, a self-check, rollback, a window for reading what kittens say and a defined way of taking corrections now exist.
 
 ## Next ideas
 
@@ -24,8 +24,6 @@ A kitten for the system itself, a self-check, rollback, a window for reading wha
 - **Kittens out on the desktop.** Shift-clicking Shades already shows every kitten and how it's doing. Next, each working kitten could walk around the screen as its own small cat. Click one to open its thread.
 - **Local screen memory.** An opt-in, on-device history for "where did I see that article?", plus a summary at the end of the day. It's the riskiest for privacy, so it comes last and never leaves your Mac.
 - **An inbox for everyone.** The inbox started with the kitten that looks after the system, and it works for any kitten that sets `inbox: true`. Next, make it the default for every kitten, and show a kitten's proposals as decision rows, so everything waiting on you is in one place. A digest of several finishes would do the same job, so it should become part of Activity in The Kitty Litter rather than sit beside it.
-- **Threads that wake themselves.** A kitten's thread picks up again by itself when its own pull request fails CI or gets a review comment, so a fix doesn't wait on you to notice.
-- **Kittens on a schedule.** A kitten that runs at a set time, such as a weekly check on something it looks after, and reports to The Kitty Litter.
 - **A way to fix every error.** A permission error in the bubble now has **Open System Settings**. "I can't reach T3 Code" could open T3 the same way, and the Ask box's line about Screen Recording could take you to its page too.
 - **The cat's eyes as a tool.** Expose "see screen" and "cat say" as an MCP server, so any T3 agent can look at your screen or speak through the cat, and you can ask about your screen from inside T3.
 
@@ -40,7 +38,6 @@ A kitten for the system itself, a self-check, rollback, a window for reading wha
 - Show each private app in Settings by its name and icon rather than as a bundle ID you type. Today the box shows the whole list, but as bundle IDs.
 - Hide Attach on the Mac where a file can't go, as the phone hides 📎 and 📷, such as in a screenless kitten's channel or thread.
 - Answer an agent's question from the bubble. It shows the question and options now, and you answer in The Kitty Litter or T3.
-- Fold a busy conversation in The Kitty Litter down to one row per thread, with how many replies it has and the latest, the way a Slack channel shows a thread. Today every thread's messages are shown in order, and its title and project mark where each one starts.
 - Tell T3 when you read a thread in The Kitty Litter, with its `thread.visit`, so T3 Code's own sidebar agrees. Today a thread read in T3 counts as read here, but not the other way round.
 - Set a channel's notifications from the phone, and see which channels are muted in The Kitty Litter's sidebar. Both are set from the channel's header on the Mac now, and only its header says it's muted.
 - Read a thread's whole history in The Kitty Litter when it opens on its own, even past each kitten's newest 30, instead of saying the rest is in T3.

@@ -1,15 +1,8 @@
 import Foundation
 
 public final class ModelCleaner: TextCleaning {
-    public struct Timing: Sendable {
-        public var seconds: Double
-        public var outputTokens: Int
-        public var draftedTokens: Int
-    }
-
     public var timeLimit: TimeInterval = 1
     public var timeLimitPerWord: TimeInterval = 0.012
-    public private(set) var lastTiming: Timing?
 
     private let queue = DispatchQueue(label: "shades.voice.cleanup", qos: .userInteractive)
     private var model: LlamaModel?
@@ -49,13 +42,6 @@ public final class ModelCleaner: TextCleaning {
         }
     }
 
-    public func unload() {
-        queue.async {
-            self.model?.release()
-            self.model = nil
-        }
-    }
-
     public func clean(_ raw: String) async -> String? {
         await withCheckedContinuation { continuation in
             queue.async {
@@ -70,8 +56,6 @@ public final class ModelCleaner: TextCleaning {
         lastUsed = start
         let deadline = start.addingTimeInterval(timeLimit + timeLimitPerWord * Double(raw.split(separator: " ").count))
         var pieces: [String] = []
-        var outputTokens = 0
-        var drafted = 0
         do {
             for chunk in Self.chunks(of: raw) {
                 let words = chunk.split(whereSeparator: \.isWhitespace).count
@@ -81,14 +65,11 @@ public final class ModelCleaner: TextCleaning {
                     maxTokens: S1Mini.maxTokens(forInputWords: words),
                     deadline: deadline
                 )
-                pieces.append(Self.tidy(completion.text))
-                outputTokens += completion.outputTokens
-                drafted += completion.draftedTokens
+                pieces.append(Self.tidy(completion))
             }
         } catch {
             return nil
         }
-        lastTiming = Timing(seconds: Date().timeIntervalSince(start), outputTokens: outputTokens, draftedTokens: drafted)
         return pieces.filter { !$0.isEmpty }.joined(separator: " ")
     }
 

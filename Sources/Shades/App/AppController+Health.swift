@@ -31,7 +31,7 @@ extension AppController {
                 say(CatWords.finding(HealthCheck.badSignature), unasked: true)
             }
         }
-        sweeps = Task { [weak self] in
+        Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(Self.sweepEvery))
                 await self?.sweepForMissedAsks()

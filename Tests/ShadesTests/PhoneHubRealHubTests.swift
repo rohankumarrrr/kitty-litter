@@ -304,7 +304,7 @@ private final class CountedSocket: PhoneHubSocket, @unchecked Sendable {
         socket.send(text, completion: completion)
     }
 
-    func receive(completion: @escaping @Sendable (Result<PhoneHubSocketMessage, Error>) -> Void) {
+    func receive(completion: @escaping @Sendable (Result<URLSessionWebSocketTask.Message, Error>) -> Void) {
         socket.receive { [traffic] result in
             if case .success(.string(let text)) = result { traffic.heard(text) }
             completion(result)

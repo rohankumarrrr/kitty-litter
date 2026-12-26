@@ -54,16 +54,13 @@ enum CatWords {
     static let cantReadThat = "I couldn't read that file."
     static let answersTakeNoFiles = "An answer to a question can only be words."
     static func remove(_ name: String) -> String { "Remove \(name)" }
-    static let attach = "Attach"
     static let attachRecent = "Attach files, photos, or videos"
     static let chooseFiles = "Choose Files\u{2026}"
     static let chooseMedia = "Photos & Videos\u{2026}"
     static let recentSection = "Recent"
     static let noRecentFiles = "No recent files"
-    static let dropAFile = "Or drop a file onto the box"
     static let aFile = "a file"
     static let openFile = "Open"
-    static let openingFile = "Opening\u{2026}"
     static let couldntOpenFile = "Couldn't open that file."
     static let previewLoading = "Loading preview\u{2026}"
     static let couldntPreviewFile = "Couldn't load that file."
@@ -190,7 +187,6 @@ enum CatWords {
     static let routing = "Routing…"
     static let routeQueuedNote = "Queued behind current work."
     static let routeFileLeftOutNote = "Your file was left out."
-    static let routeOpenThread = "Open thread"
     static let routeOnMacNote = "Saved on your Mac."
     static func routeAction(_ route: ShadesRoute, kittenName: String?) -> String {
         switch route.kind {
@@ -285,12 +281,7 @@ enum CatWords {
     static let allFonts = "All Fonts"
     static let shortcutsTitle = "Keyboard shortcuts"
     static let jumpTitle = "Jump to"
-    static let jumpPlaceholder = "Jump to a place or thread"
     static let jumpNothing = "Nothing by that name."
-    static let searchTitle = "Search"
-    static let searchPlaceholder = "Search messages"
-    static let searchHint = "Type a word or two from the message."
-    static let searchNothing = "No messages with those words."
     static let searchingT3 = "Looking through older threads in T3…"
     static func searchMore(_ count: Int) -> String { "The newest \(count). Add a word to narrow it down." }
     static let shortcutGroups: [(title: String, rows: [(keys: String, does: String)])] = [

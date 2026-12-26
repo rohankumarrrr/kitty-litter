@@ -17,7 +17,6 @@ final class CatController {
     private var shown: CatPose?
     private var shownTheme: CatTheme?
     private var mouseMonitors: [Any] = []
-    private var monitorsAttached = false
     var heldPose: CatPose?
 
     private var dragStart: (mouse: NSPoint, origin: CGPoint)?
@@ -61,8 +60,6 @@ final class CatController {
     }
 
     func attachMonitors() {
-        guard !monitorsAttached else { return }
-        monitorsAttached = true
         let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
         if let global = NSEvent.addGlobalMonitorForEvents(matching: events, handler: { [weak self] _ in
             MainActor.assumeIsolated { self?.mouseMoved() }
@@ -88,9 +85,6 @@ final class CatController {
         apply()
         panel.orderFrontRegardless()
         schedule()
-        DispatchQueue.main.async { [weak self] in
-            self?.attachMonitors()
-        }
     }
 
     var frame: NSRect { NSRect(origin: brain.position, size: Self.size) }

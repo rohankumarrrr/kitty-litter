@@ -86,10 +86,6 @@ public struct WaitingRecord: Codable, Equatable, Sendable {
         visits[index].leftAt = nil
     }
 
-    func lastVisit(of row: String) -> WaitingVisit? {
-        visits.last { $0.row == row }
-    }
-
     public func leftSince(_ date: Date) -> (all: Int, withoutYou: Int) {
         let verdicts = visits.filter { ($0.leftAt ?? .distantPast) >= date }.compactMap { $0.exit?.verdict }
         let judged = verdicts.filter { $0 != .neither }

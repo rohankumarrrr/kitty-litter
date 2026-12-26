@@ -10,7 +10,6 @@ public struct Priorities: Equatable, Sendable {
     }
 
     private final class FileCache: @unchecked Sendable {
-        private static let limit = 128
         private let lock = NSLock()
         private var backlogs: [String: (stamp: FileStamp, value: Backlog?)] = [:]
         private var focuses: [String: (stamp: FileStamp, value: String?)] = [:]
@@ -36,9 +35,6 @@ public struct Priorities: Equatable, Sendable {
                 parsed = nil
             }
             lock.withLock {
-                if backlogs.count >= Self.limit, backlogs[path] == nil {
-                    backlogs.removeAll(keepingCapacity: true)
-                }
                 backlogs[path] = (stamp, parsed)
             }
             return parsed
@@ -58,9 +54,6 @@ public struct Priorities: Equatable, Sendable {
                 parsed = nil
             }
             lock.withLock {
-                if focuses.count >= Self.limit, focuses[path] == nil {
-                    focuses.removeAll(keepingCapacity: true)
-                }
                 focuses[path] = (stamp, parsed)
             }
             return parsed

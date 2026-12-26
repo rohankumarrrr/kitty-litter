@@ -1030,7 +1030,7 @@ extension ChannelsView {
         case .threads:
             return book.yours.map(\.id)
         case .activity:
-            return ChannelRows.activityThreads(in: book, answered: sharedPartAnswerCounts)
+            return ChannelRows.activityThreads(in: book)
         }
     }
 

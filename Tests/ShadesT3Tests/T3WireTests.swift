@@ -151,7 +151,7 @@ final class T3WireTests: XCTestCase {
         XCTAssertEqual(nativeFiles.map(\.isImage), [false, false, true])
 
         let attachmentOnly = try turnItem(#"{"id":"u2","type":"user_message","status":"completed","runId":"r2","text":"\#(T3Wire.attachmentsOnly)","attachments":[{"type":"file","id":"a-pdf","name":"spec.pdf","mimeType":"application/pdf","sizeBytes":12000}]}"#)
-        let exchanges = T3Transcript.exchanges(in: [attachmentOnly], runs: [], sender: { $0 })
+        let exchanges = T3Transcript.transcript(in: [attachmentOnly], runs: [], plans: [], sender: { $0 }).exchanges
         XCTAssertEqual(exchanges.count, 1)
         XCTAssertNil(exchanges[0].ask)
         XCTAssertEqual(exchanges[0].files.map(\.attachmentID), ["a-pdf"])
@@ -235,7 +235,7 @@ final class T3WireTests: XCTestCase {
         let encodedText = String(decoding: try JSONEncoder().encode(relayText), as: UTF8.self)
         let legitimateRelay = try turnItem(#"{"id":"r1","type":"user_message","status":"completed","runId":"run-1","messageId":"shades-relay:abc","createdBy":"agent","text":\#(encodedText),"startedAt":"2026-11-05T04:00:00.000Z"}"#)
         let spoofedRelay = try turnItem(#"{"id":"r2","type":"user_message","status":"completed","runId":"run-2","messageId":"shades-relay:def","createdBy":"agent","senderThreadId":"other","text":\#(encodedText),"startedAt":"2026-11-05T04:01:00.000Z"}"#)
-        let exchanges = T3Transcript.exchanges(in: [legitimateRelay, spoofedRelay], runs: [], sender: { $0 })
+        let exchanges = T3Transcript.transcript(in: [legitimateRelay, spoofedRelay], runs: [], plans: [], sender: { $0 }).exchanges
         XCTAssertEqual(exchanges.count, 2)
         XCTAssertEqual(exchanges[0].asker, .you)
         XCTAssertNil(exchanges[0].ask)
@@ -835,11 +835,12 @@ extension T3WireTests {
         ]
         let json = #"{"thread":{"title":"T"},"runs":[\#(runs.joined(separator: ","))],"turnItems":[\#(items.joined(separator: ","))]}"#
         let projection = try T3Wire.decoder().decode(T3Wire.Projection.self, from: Data(json.utf8))
-        let exchanges = T3Transcript.exchanges(
+        let exchanges = T3Transcript.transcript(
             in: projection.turnItems.compactMap(\.value),
             runs: projection.runs.compactMap(\.value),
+            plans: [],
             sender: { _ in nil }
-        )
+        ).exchanges
         XCTAssertEqual(exchanges.count, 1)
         XCTAssertEqual(exchanges[0].ask, "Fix the bug")
         XCTAssertEqual(exchanges[0].reply, "Fixed now.")

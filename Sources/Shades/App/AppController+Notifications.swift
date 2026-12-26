@@ -133,7 +133,7 @@ extension AppController {
         let home = messagesHome(ofThread: alert.threadID).flatMap { $0 == .shades && onPhone[alert.threadID] == nil ? nil : $0 }
         let opens = home.map { ChannelSelection.thread(alert.threadID, in: .channel($0)) } ?? .activity
         let push = alert.phonePush(key: key, opening: PhonePlace.key(opens))
-        if let immediate = phonePushHold.enqueue(push, atMac: isAtMac(), onlyWhenAway: onlyWhenAway, delay: phonePushDelay, at: now()) {
+        if let immediate = phonePushHold.enqueue(push, atMac: isAtMac(), onlyWhenAway: onlyWhenAway, at: now()) {
             dispatchPhonePush(immediate)
         }
         schedulePhonePushFlush()
@@ -215,7 +215,7 @@ extension AppController {
         for item in dropped {
             let missed = NeedsYouAlert(item.alert).missed
             if settings.doNotDisturb || lockdownHolds(missed), channelAllows(missed, on: .phone) {
-                keepMissedForLater(missed)
+                keepForLater(missed)
             }
         }
         schedulePhonePushFlush()

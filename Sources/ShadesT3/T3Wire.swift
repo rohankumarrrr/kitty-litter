@@ -41,12 +41,8 @@ enum T3Wire {
         URL(string: "t3code://threads/\(encodeComponent(environmentID))/\(encodeComponent(threadID))")
     }
 
-    static let maxImageBytes = AgentAttachment.maxImageBytes
-    static let maxFileBytes = AgentAttachment.maxFileBytes
-    static let imageTypes = AgentAttachment.imageTypes
-
     static func attachmentKind(for mimeType: String) -> String {
-        imageTypes.contains(mimeType.lowercased()) ? "image" : "file"
+        AgentAttachment.imageTypes.contains(mimeType.lowercased()) ? "image" : "file"
     }
 
     // Outside the repo: T3 builds its IDs with JavaScript's encodeURIComponent.
@@ -286,15 +282,12 @@ enum T3Wire {
     }
 
     struct ChunkFrame<Item: Decodable>: Decodable {
-        let _tag: String
-        let requestId: String?
         let values: [Lossy<Item>]?
 
         var items: [Item] { (values ?? []).compactMap(\.value) }
     }
 
     struct ExitFrame<Value: Decodable>: Decodable {
-        let _tag: String
         let requestId: String?
         let exit: Exit<Value>?
     }
@@ -441,7 +434,6 @@ enum T3Wire {
     }
 
     struct ReadFileResult: Decodable {
-        let relativePath: String
         let contents: String
         let byteLength: Int
         let truncated: Bool
@@ -1313,26 +1305,20 @@ enum T3Wire {
         let names = Prompts.droppedNames(in: text)
         var kept = item.attachments?.compactMap(\.value) ?? []
         let hasScreen = Prompts.containsScreenBlock(text)
-        if !names.isEmpty {
-            if names.count == 1, kept.count == 1 {
-                kept[0] = TurnItem.Attachment(id: kept[0].id, name: names[0], mimeType: kept[0].mimeType, sizeBytes: kept[0].sizeBytes)
-            }
-            var result = names.map { name -> ExchangeFile in
-                guard let index = kept.firstIndex(where: { $0.name == name }) else { return ExchangeFile(name: name) }
-                let matched = kept.remove(at: index)
-                return ExchangeFile(name: name, attachmentID: matched.id, mimeType: matched.mimeType, byteCount: matched.sizeBytes)
-            }
-            if !hasScreen {
-                result.append(contentsOf: kept.map {
-                    ExchangeFile(name: $0.name, attachmentID: $0.id, mimeType: $0.mimeType, byteCount: $0.sizeBytes)
-                })
-            }
-            return result
+        if names.count == 1, kept.count == 1 {
+            kept[0] = TurnItem.Attachment(id: kept[0].id, name: names[0], mimeType: kept[0].mimeType, sizeBytes: kept[0].sizeBytes)
         }
-        guard !hasScreen else { return [] }
-        return kept.map {
-            ExchangeFile(name: $0.name, attachmentID: $0.id, mimeType: $0.mimeType, byteCount: $0.sizeBytes)
+        var result = names.map { name -> ExchangeFile in
+            guard let index = kept.firstIndex(where: { $0.name == name }) else { return ExchangeFile(name: name) }
+            let matched = kept.remove(at: index)
+            return ExchangeFile(name: name, attachmentID: matched.id, mimeType: matched.mimeType, byteCount: matched.sizeBytes)
         }
+        if !hasScreen {
+            result.append(contentsOf: kept.map {
+                ExchangeFile(name: $0.name, attachmentID: $0.id, mimeType: $0.mimeType, byteCount: $0.sizeBytes)
+            })
+        }
+        return result
     }
 
     static let ultrathinkPrefix = "Ultrathink:"

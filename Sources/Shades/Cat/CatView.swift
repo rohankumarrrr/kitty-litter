@@ -44,9 +44,7 @@ final class CatView: NSView {
         isVisiblePixel(at: convert(point, from: superview)) ? self : nil
     }
 
-    override var acceptsFirstResponder: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override var needsPanelToBecomeKey: Bool { false }
     override func viewDidChangeEffectiveAppearance() { onAppearanceChange?() }
 
     override func mouseDown(with event: NSEvent) { onMouseDown?(event) }

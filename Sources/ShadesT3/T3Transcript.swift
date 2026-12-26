@@ -5,10 +5,6 @@ enum T3Transcript {
     private static let limit = 8_000
     private static let cutEnding = "\n\nThe rest is in T3."
 
-    static func exchanges(in items: [T3Wire.TurnItem], runs: [T3Wire.Run], sender: (String) -> String?) -> [Exchange] {
-        transcript(in: items, runs: runs, plans: [], sender: sender).exchanges
-    }
-
     static func transcript(in items: [T3Wire.TurnItem], runs: [T3Wire.Run], plans: [T3Wire.Plan], sender: (String) -> String?) -> ThreadTranscript {
         let askedInRun = Dictionary(runs.map { ($0.id, $0.userMessageId) }, uniquingKeysWith: { $1 })
         var exchanges: [Exchange] = []

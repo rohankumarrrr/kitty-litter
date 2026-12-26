@@ -13,7 +13,6 @@ public struct CaptureReport: Sendable, Equatable {
     public var screenRecording = false
     public var accessibility = false
     public var browser = BrowserStatus.notABrowser
-    public var wasPrivate = false
     public var timings = Timings()
 
     public struct Timings: Sendable, Equatable {
@@ -25,7 +24,6 @@ public struct CaptureReport: Sendable, Equatable {
         public var screenshotList: Double?
         public var screenshotGrab: Double?
         public var screenshotEncode: Double?
-        public var elements: Double?
     }
 
     public init() {}

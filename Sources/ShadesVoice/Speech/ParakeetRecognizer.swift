@@ -3,18 +3,6 @@ import FluidAudio
 import Foundation
 
 public final class ParakeetRecognizer: SpeechRecognizing {
-    public enum Model: String, CaseIterable, Sendable {
-        case ultra, v3, v2
-
-        var version: AsrModelVersion {
-            switch self {
-            case .ultra: return .ultra
-            case .v3: return .v3
-            case .v2: return .v2
-            }
-        }
-    }
-
     public struct VocabularySettings: Sendable {
         public var boost: Float
         public var minimumSimilarity: Float
@@ -28,7 +16,6 @@ public final class ParakeetRecognizer: SpeechRecognizing {
     public var vocabularySettings = VocabularySettings()
     public private(set) var lastVocabularyChanges: [String] = []
 
-    private let model: Model
     private var manager: AsrManager?
     private var decoderLayers = 2
     private var ctcModels: CtcModels?
@@ -37,13 +24,11 @@ public final class ParakeetRecognizer: SpeechRecognizing {
 
     private let minimumSamples = 16_000
 
-    public init(model: Model = .ultra) {
-        self.model = model
-    }
+    public init() {}
 
     public func load(progress: @escaping @Sendable (Double) -> Void) async throws {
         guard manager == nil else { return }
-        let models = try await AsrModels.downloadAndLoad(version: model.version) { update in
+        let models = try await AsrModels.downloadAndLoad(version: .ultra) { update in
             progress(update.fractionCompleted)
         }
         let manager = AsrManager(config: .default)

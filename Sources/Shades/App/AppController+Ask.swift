@@ -164,7 +164,7 @@ extension AppController {
             AgentPrompt(
                 title: String(question.prefix { !$0.isNewline }.prefix(60)),
                 text: Prompts.quick(question: question, snapshot: snapshot, sessions: briefs, kittens: kittens, notSetUp: all.filter(\.planned), offClaude: !model.isClaude),
-                attachments: attachments(for: snapshot),
+                attachments: snapshot?.attachments ?? [],
                 model: model,
                 runtimeMode: frontDoorMode(for: model),
                 projectID: projectID
@@ -443,10 +443,6 @@ extension AppController {
         return (try? context.saveScreenshot(of: snapshot)) ?? nil
     }
 
-    func attachments(for snapshot: ScreenSnapshot?) -> [AgentAttachment] {
-        snapshot?.attachments ?? []
-    }
-
     enum Errand {
         case work
         case correction
@@ -483,7 +479,7 @@ extension AppController {
         let prompt = AgentPrompt(
             title: title.map { String($0.prefix(80)) },
             text: model.isClaude ? text : Prompts.offClaude(text, for: kittens.map(\.folder)),
-            attachments: attachments(for: snapshot),
+            attachments: snapshot?.attachments ?? [],
             model: model,
             runtimeMode: mode.held(on: model.provider),
             projectID: projectID

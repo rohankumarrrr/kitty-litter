@@ -16,7 +16,6 @@ final class FakeSources: ContextSources, @unchecked Sendable {
     var found = [ScreenElement(role: "button", label: "Send", frame: CGRect(x: 5, y: 6, width: 70, height: 20))]
     var shot: ScreenCapture.Result? = ScreenCapture.Result(
         jpeg: Data([1, 2, 3]),
-        pixelSize: CGSize(width: 10, height: 10),
         focusRegion: CGRect(x: 1, y: 2, width: 3, height: 4),
         area: CGRect(x: 0, y: 0, width: 1440, height: 900),
         listSeconds: 0,
@@ -27,7 +26,6 @@ final class FakeSources: ContextSources, @unchecked Sendable {
     private(set) var requests: [ScreenCapture.Request] = []
     var appWindowShot: ScreenCapture.Result? = ScreenCapture.Result(
         jpeg: Data([9, 8, 7]),
-        pixelSize: CGSize(width: 20, height: 20),
         focusRegion: nil,
         area: CGRect(x: 0, y: 0, width: 1120, height: 860),
         listSeconds: 0,

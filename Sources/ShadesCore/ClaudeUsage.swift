@@ -60,11 +60,9 @@ public struct ClaudeUsage: Codable, Sendable, Hashable {
 
     public static func notificationBody(
         for window: UsageWindow,
-        now: Date,
-        timeZone: TimeZone = .current,
-        locale: Locale = Locale(identifier: "en_US_POSIX")
+        now: Date
     ) -> String {
-        let resets = window.resetsAt.map { ", resets \(formatReset($0, relativeTo: now, timeZone: timeZone, locale: locale))" } ?? ""
+        let resets = window.resetsAt.map { ", resets \(formatReset($0, relativeTo: now))" } ?? ""
         return "\(window.roundedPercent)% of this week used\(resets)"
     }
 

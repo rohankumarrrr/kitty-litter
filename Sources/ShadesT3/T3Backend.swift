@@ -98,7 +98,6 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
     private var recentLaunchTranscripts: [String: (transcript: ThreadTranscript, at: Date)] = [:]
     private static let launchTranscriptTTL: TimeInterval = 15
 
-    public static var defaultHome: URL { T3Auth.defaultHome }
     public static let openInT3: @Sendable (URL) async throws -> Void = { _ = try await NSWorkspace.shared.open($0, configuration: NSWorkspace.OpenConfiguration()) }
 
     public convenience init(
@@ -172,7 +171,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         )
         let transferConfig = URLSessionConfiguration.ephemeral
         transferConfig.timeoutIntervalForRequest = 15
-        transferConfig.timeoutIntervalForResource = max(120, machine.serverWaits?.sending(bytes: T3Wire.maxFileBytes) ?? 0)
+        transferConfig.timeoutIntervalForResource = max(120, machine.serverWaits?.sending(bytes: AgentAttachment.maxFileBytes) ?? 0)
         uploads = URLSession(configuration: transferConfig, delegate: StaysAtTheOrigin(), delegateQueue: nil)
         self.openLink = openLink
     }
@@ -388,7 +387,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         let sent = await reader.readWhole(threadID)?.turnItems.compactMap(\.value).filter { $0.isUserMessage && $0.runId == run } ?? []
         var pictures: [AgentAttachment] = []
         for file in sent.flatMap({ $0.attachments?.compactMap(\.value) ?? [] }) {
-            guard let type = file.mimeType, T3Wire.imageTypes.contains(type.lowercased()), let data = await picture(attachmentID: file.id) else { continue }
+            guard let type = file.mimeType, AgentAttachment.imageTypes.contains(type.lowercased()), let data = await picture(attachmentID: file.id) else { continue }
             pictures.append(AgentAttachment(name: file.name, mimeType: type, data: data))
         }
         return pictures
@@ -855,7 +854,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
     public func attachment(threadID: String, id: String, maxBytes: Int) async -> DownloadedAttachment? {
         guard !id.isEmpty, maxBytes > 0 else { return nil }
         guard (try? await connect()) != nil else { return nil }
-        let limit = min(maxBytes, T3Wire.maxFileBytes)
+        let limit = min(maxBytes, AgentAttachment.maxFileBytes)
         guard let link: T3Wire.AssetURL = try? await socket.call(
                 T3Wire.Method.createAssetURL,
                 T3Wire.CreateAssetURL(resource: .attachment(id: id))
@@ -940,7 +939,7 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
               let (data, response) = try? await uploads.data(from: url),
               let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
               http.mimeType?.lowercased().hasPrefix("image/") == true,
-              data.count <= T3Wire.maxImageBytes
+              data.count <= AgentAttachment.maxImageBytes
         else { return nil }
         return data
     }
@@ -1075,8 +1074,8 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
             guard !mime.isEmpty, mime.count <= AgentAttachment.maxMimeTypeLength else {
                 throw T3Error.attachmentNotSupported(name: attachment.name, reason: "the file type isn't supported.")
             }
-            let isImage = T3Wire.imageTypes.contains(mime)
-            let limit = isImage ? T3Wire.maxImageBytes : T3Wire.maxFileBytes
+            let isImage = AgentAttachment.imageTypes.contains(mime)
+            let limit = isImage ? AgentAttachment.maxImageBytes : AgentAttachment.maxFileBytes
             guard attachment.data.count <= limit else {
                 throw T3Error.attachmentNotSupported(name: attachment.name, reason: isImage ? "images can be up to 10 MB." : "files can be up to 50 MB.")
             }
@@ -1265,10 +1264,6 @@ private final class BoundedDownload: NSObject, URLSessionDataDelegate, @unchecke
     private init(expectedMediaType: String?, maxBytes: Int) {
         self.expectedMediaType = expectedMediaType?.lowercased()
         self.maxBytes = maxBytes
-    }
-
-    static func fetch(url: URL, expectedMediaType: String, maxBytes: Int) async -> Data? {
-        await fetchResponse(url: url, expectedMediaType: expectedMediaType, maxBytes: maxBytes)?.data
     }
 
     static func fetchResponse(url: URL, expectedMediaType: String?, maxBytes: Int) async -> Outcome? {

@@ -1,15 +1,10 @@
 import Foundation
 
-enum PhoneHubSocketMessage: Sendable {
-    case string(String)
-    case data(Data)
-}
-
 protocol PhoneHubSocket: AnyObject, Sendable {
     var httpStatusCode: Int? { get }
     func resume()
     func send(_ text: String, completion: @escaping @Sendable (Error?) -> Void)
-    func receive(completion: @escaping @Sendable (Result<PhoneHubSocketMessage, Error>) -> Void)
+    func receive(completion: @escaping @Sendable (Result<URLSessionWebSocketTask.Message, Error>) -> Void)
     func close(code: URLSessionWebSocketTask.CloseCode)
 }
 
@@ -82,11 +77,6 @@ struct PhoneHubLifecycle: Equatable, Hashable, Sendable {
         return nil
     }
 
-    var isSleeping: Bool {
-        if case .sleeping = phase { return true }
-        return false
-    }
-
     var isStopped: Bool {
         phase == .stopped
     }
@@ -98,12 +88,11 @@ struct PhoneHubLifecycle: Equatable, Hashable, Sendable {
         return beginAttempt()
     }
 
-    mutating func stop(deferClosingActive: Bool = false) -> [Effect] {
-        guard phase != .stopped else { return [] }
+    mutating func stop() -> [Effect] {
         var effects: [Effect] = []
         switch phase {
         case .stopped:
-            break
+            return []
         case .sleeping(let held):
             if let held {
                 effects.append(.closeSocket(generation: held, code: .normal))
@@ -117,9 +106,7 @@ struct PhoneHubLifecycle: Equatable, Hashable, Sendable {
             effects.append(.clearLiveSessions)
         case .connected(let gen):
             effects.append(.cancelHeartbeat)
-            if !deferClosingActive {
-                effects.append(.closeSocket(generation: gen, code: .normal))
-            }
+            effects.append(.closeSocket(generation: gen, code: .normal))
             effects.append(.clearLiveSessions)
         }
         phase = .stopped
@@ -127,19 +114,6 @@ struct PhoneHubLifecycle: Equatable, Hashable, Sendable {
         lastNetworkPath = nil
         effects.append(.setStatus(.disconnected(nil)))
         return effects
-    }
-
-    mutating func invalidAddress(generation gen: Int, reason: String) -> [Effect] {
-        guard case .handshaking(gen) = phase else { return [] }
-        phase = .stopped
-        wakeFastRetriesRemaining = 0
-        lastNetworkPath = nil
-        return [
-            .cancelVerifyTimer,
-            .closeSocket(generation: gen, code: .goingAway),
-            .clearLiveSessions,
-            .setStatus(.disconnected(reason)),
-        ]
     }
 
     mutating func verifySendSucceeded(generation gen: Int) -> [Effect] {
@@ -226,7 +200,6 @@ struct PhoneHubLifecycle: Equatable, Hashable, Sendable {
     }
 
     mutating func didWake() -> [Effect] {
-        guard phase != .stopped else { return [] }
         var effects: [Effect] = []
         switch phase {
         case .stopped:

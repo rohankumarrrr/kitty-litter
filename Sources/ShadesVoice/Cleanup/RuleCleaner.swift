@@ -1,9 +1,7 @@
 import Foundation
 
-public final class RuleCleaner: TextCleaning {
+public final class RuleCleaner {
     public init() {}
-
-    public func clean(_ raw: String) async -> String? { tidy(raw) }
 
     public func tidy(_ raw: String) -> String {
         format(correct(raw))

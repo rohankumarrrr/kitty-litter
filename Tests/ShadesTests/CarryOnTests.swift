@@ -899,7 +899,7 @@ final class CarryOnTests: XCTestCase {
     }
 
     func testASettledScheduledThreadCarriesOnWhileASettledNonScheduledThreadStaysPut() async {
-        backend.scheduled = [ScheduledTask(title: "Daily picks", projectID: "p", runsAtSetTime: false, threadID: "routine")]
+        backend.scheduled = [ScheduledTask(title: "Daily picks", projectID: "p", schedule: .other("interval"), threadID: "routine")]
         var routine = thread("routine", run: 1, .failed, stopped: true, in: "/k/builder", machine: .server)
         routine.settledAt = clock
         var ordinary = thread("ordinary", run: 1, .failed, stopped: true, in: "/code/mine")
@@ -913,10 +913,10 @@ final class CarryOnTests: XCTestCase {
         let opus = ModelChoice(provider: "claudeAgent", model: "claude-opus-5-5", effort: "xhigh")
         let sonnet = ModelChoice(provider: "claudeAgent", model: "claude-sonnet-5-5", effort: "")
         backend.scheduled = [
-            ScheduledTask(title: "Mac routine", projectID: "p1", runsAtSetTime: false, threadID: "mac-sched"),
-            ScheduledTask(title: "Server routine", projectID: "p2", runsAtSetTime: false, threadID: "srv-sched"),
-            ScheduledTask(title: "Disabled", projectID: "p2", enabled: false, runsAtSetTime: false, threadID: "disabled"),
-            ScheduledTask(title: "Rules routine", projectID: "p3", runsAtSetTime: false, threadID: "rules-sched"),
+            ScheduledTask(title: "Mac routine", projectID: "p1", schedule: .other("interval"), threadID: "mac-sched"),
+            ScheduledTask(title: "Server routine", projectID: "p2", schedule: .other("interval"), threadID: "srv-sched"),
+            ScheduledTask(title: "Disabled", projectID: "p2", enabled: false, schedule: .other("interval"), threadID: "disabled"),
+            ScheduledTask(title: "Rules routine", projectID: "p3", schedule: .other("interval"), threadID: "rules-sched"),
         ]
         backend.modes["mac-sched"] = .auto
         backend.modes["srv-sched"] = .auto
@@ -958,8 +958,8 @@ final class CarryOnTests: XCTestCase {
 
     func testARoutineNoKittenOwnsWaitsForClaudeOnTheServerWhileAKittensRoutineSwitches() async {
         backend.scheduled = [
-            ScheduledTask(title: "Routine", projectID: "p1", runsAtSetTime: false, threadID: "routine"),
-            ScheduledTask(title: "Builder routine", projectID: "p2", runsAtSetTime: false, threadID: "builder-routine"),
+            ScheduledTask(title: "Routine", projectID: "p1", schedule: .other("interval"), threadID: "routine"),
+            ScheduledTask(title: "Builder routine", projectID: "p2", schedule: .other("interval"), threadID: "builder-routine"),
         ]
         let trigger = thread("trigger", run: 1, .failed, stopped: true, in: "/k/builder")
         let routine = thread("routine", run: 1, .completed, on: .frontier, in: "/home/someone/routines", mode: .auto, machine: .server)
@@ -988,11 +988,11 @@ final class CarryOnTests: XCTestCase {
     }
 
     func testARoutineNoKittenOwnsWaitsWhateverTheAppLastHeardOfItsSchedule() async {
-        let routineTask = ScheduledTask(title: "Routine", projectID: "p", runsAtSetTime: false, threadID: "routine")
+        let routineTask = ScheduledTask(title: "Routine", projectID: "p", schedule: .other("interval"), threadID: "routine")
         let cases: [(name: String, scheduled: [ScheduledTask]?, serverListIn: Bool, machine: Machine)] = [
             ("T3 hasn't given the schedule list", nil, true, .mac),
             ("resumed since the app last looked", [routineTask], true, .mac),
-            ("paused", [ScheduledTask(title: "Routine", projectID: "p", enabled: false, runsAtSetTime: false, threadID: "routine")], true, .mac),
+            ("paused", [ScheduledTask(title: "Routine", projectID: "p", enabled: false, schedule: .other("interval"), threadID: "routine")], true, .mac),
             ("the server's list hasn't arrived", [], false, .server),
         ]
         for (name, scheduled, serverListIn, machine) in cases {
@@ -1011,7 +1011,7 @@ final class CarryOnTests: XCTestCase {
     }
 
     func testWorkNoKittenOwnsAndNoScheduleNamesStillCarriesOn() async {
-        backend.scheduled = [ScheduledTask(title: "Other", projectID: "p", runsAtSetTime: false, threadID: "other")]
+        backend.scheduled = [ScheduledTask(title: "Other", projectID: "p", schedule: .other("interval"), threadID: "other")]
         let carriedOn = await stop("yours", in: "/home/someone/routines")
         XCTAssertTrue(carriedOn)
         XCTAssertEqual(backend.carriedOn.map(\.model), [.fallback])
@@ -1019,7 +1019,7 @@ final class CarryOnTests: XCTestCase {
 
     func testARoutineThatCantBeTracedToAKittenWaitsForClaudeEvenWithNoScreenlessKitten() async {
         kittens = [builder]
-        backend.scheduled = [ScheduledTask(title: "Routine", projectID: "p", runsAtSetTime: false, threadID: "lost-routine")]
+        backend.scheduled = [ScheduledTask(title: "Routine", projectID: "p", schedule: .other("interval"), threadID: "lost-routine")]
         backend.untraceable = ["lost-routine"]
         let trigger = thread("trigger", run: 1, .failed, stopped: true, in: "/k/builder")
         let lost = thread("lost-routine", run: 1, .completed, on: .frontier, in: "/home/someone/routines", mode: .auto, machine: .server)
@@ -1033,7 +1033,7 @@ final class CarryOnTests: XCTestCase {
         settings.fallbackModel = heldFallback
         controller = launch()
         backend.modes["sched"] = .auto
-        backend.scheduled = [ScheduledTask(title: "Routine", projectID: "p", runsAtSetTime: false, threadID: "sched")]
+        backend.scheduled = [ScheduledTask(title: "Routine", projectID: "p", schedule: .other("interval"), threadID: "sched")]
         let trigger = thread("trigger", run: 1, .failed, stopped: true, in: "/k/builder")
         let sched = thread("sched", run: 1, .completed, on: .frontier, in: "/k/builder", mode: .auto)
 
@@ -1056,7 +1056,7 @@ final class CarryOnTests: XCTestCase {
     }
 
     func testAManualSwitchBackDuringAnOutageIsRespectedForScheduledThreads() async {
-        backend.scheduled = [ScheduledTask(title: "Routine", projectID: "p", runsAtSetTime: false, threadID: "sched")]
+        backend.scheduled = [ScheduledTask(title: "Routine", projectID: "p", schedule: .other("interval"), threadID: "sched")]
         let trigger = thread("trigger", run: 1, .failed, stopped: true, in: "/k/builder")
         let sched = thread("sched", run: 1, .completed, on: .frontier, in: "/k/builder", mode: .auto)
         controller.threadsChanged([trigger, sched])
@@ -1097,7 +1097,7 @@ final class CarryOnTests: XCTestCase {
         backend.modes["mac-edits"] = .autoAcceptEdits
         backend.modes["router"] = .approvalRequired
         backend.modes["rules-stuck"] = .auto
-        backend.scheduled = [ScheduledTask(title: "Daily check", projectID: "p", runsAtSetTime: false, threadID: "mac-edits")]
+        backend.scheduled = [ScheduledTask(title: "Daily check", projectID: "p", schedule: .other("interval"), threadID: "mac-edits")]
         controller = launch()
 
         let srvRoutine = thread("srv-routine", run: 1, .completed, on: .fallback, in: "/home/someone/brain", mode: .auto, machine: .server)
@@ -1176,7 +1176,7 @@ final class CarryOnTests: XCTestCase {
         savedLimit = Self.onDisk(schedHeld)
         backend = FakeBackend()
         backend.modes["sched"] = .fullAccess
-        let task = ScheduledTask(title: "Routine", projectID: "p", runsAtSetTime: false, threadID: "sched")
+        let task = ScheduledTask(title: "Routine", projectID: "p", schedule: .other("interval"), threadID: "sched")
         backend.scheduled = [task]
         controller = launch()
         controller.noteScheduledTasks([task])
@@ -1208,7 +1208,7 @@ final class CarryOnTests: XCTestCase {
 
     func testIdleScheduledAntigravityRoutineRefreshesTasksAndUpgradesOutsideOutage() async {
         backend.modes["mac-sched"] = .auto
-        backend.scheduled = [ScheduledTask(title: "Routine", projectID: "p", runsAtSetTime: false, threadID: "mac-sched")]
+        backend.scheduled = [ScheduledTask(title: "Routine", projectID: "p", schedule: .other("interval"), threadID: "mac-sched")]
         controller = launch()
 
         let sched = thread("mac-sched", run: 1, .completed, on: .fallback, mode: .auto)
@@ -1266,7 +1266,7 @@ final class CarryOnTests: XCTestCase {
         XCTAssertEqual(backend.modes["w"], .fullAccess)
         backend.refusesSwitches = false
 
-        let task = ScheduledTask(title: "Routine", projectID: "p", runsAtSetTime: false, threadID: "sched")
+        let task = ScheduledTask(title: "Routine", projectID: "p", schedule: .other("interval"), threadID: "sched")
         backend.scheduled = [task]
         backend.modes["sched"] = .auto
         controller.noteScheduledTasks([task])
@@ -1354,7 +1354,7 @@ final class CarryOnTests: XCTestCase {
     }
 
     func testScheduledSwitchRetriesAfterTransientError() async {
-        backend.scheduled = [ScheduledTask(title: "Routine", projectID: "p", runsAtSetTime: false, threadID: "sched")]
+        backend.scheduled = [ScheduledTask(title: "Routine", projectID: "p", schedule: .other("interval"), threadID: "sched")]
         backend.switchErrorsToThrow = 1
         let trigger = thread("trigger", run: 1, .failed, stopped: true, in: "/k/builder")
         let sched = thread("sched", run: 1, .completed, on: .frontier, in: "/k/builder", mode: .auto)
@@ -1395,7 +1395,7 @@ final class CarryOnTests: XCTestCase {
     }
 
     func testDidBringBackPreservesFallbackRunLimitWhenWatchThreadsLagged() async {
-        backend.scheduled = [ScheduledTask(title: "Routine", projectID: "p", runsAtSetTime: false, threadID: "sched")]
+        backend.scheduled = [ScheduledTask(title: "Routine", projectID: "p", schedule: .other("interval"), threadID: "sched")]
         let trigger = thread("trigger", run: 1, .failed, stopped: true, in: "/k/builder")
         let sched = thread("sched", run: 1, .completed, on: .frontier, in: "/k/builder", mode: .auto)
         controller.threadsChanged([trigger, sched])

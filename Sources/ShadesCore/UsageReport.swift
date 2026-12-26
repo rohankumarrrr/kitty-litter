@@ -95,8 +95,6 @@ public struct UsageReport: Sendable {
 
         public init() {}
 
-        public var isEmpty: Bool { tokens == 0 }
-
         public func value(_ measure: Measure) -> Double {
             switch measure {
             case .cost: pricedUSD

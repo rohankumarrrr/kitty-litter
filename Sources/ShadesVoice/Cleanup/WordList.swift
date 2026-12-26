@@ -20,11 +20,6 @@ struct SpokenWord: Equatable {
         guard let first = text.first, first.isLowercase else { return }
         text = first.uppercased() + text.dropFirst()
     }
-
-    mutating func lowercaseFirst() {
-        guard let first = text.first, first.isUppercase, text.dropFirst().allSatisfy({ !$0.isUppercase }) else { return }
-        text = first.lowercased() + text.dropFirst()
-    }
 }
 
 enum WordList {
