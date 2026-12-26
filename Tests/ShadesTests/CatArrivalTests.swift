@@ -34,4 +34,20 @@ final class CatArrivalTests: XCTestCase {
         XCTAssertTrue(runMainLoop { cat.frame == cat.destinationFrame && !done.isEmpty })
         XCTAssertEqual(done, ["approval", "fix"], "once each, where it ends up")
     }
+    func testUnpluggingTheDisplayTheCatIsRunningToBringsItToOneThatsStillThere() {
+        Motion.forced = true
+        defer { Motion.forced = nil }
+        let cat = CatController()
+        let aside: CGFloat = cat.frame.minX > 400 ? -300 : 300
+        let kept = cat.frame.insetBy(dx: -50, dy: -50)
+        var arrivals = 0
+        cat.run(to: CGPoint(x: cat.frame.minX + aside, y: cat.frame.minY)) { arrivals += 1 }
+        XCTAssertFalse(kept.contains(cat.destinationFrame), "it's on its way to the other one")
+
+        cat.screensChanged(to: [kept])
+        XCTAssertTrue(kept.contains(cat.destinationFrame), "it was still going to \(cat.destinationFrame), where there's nothing to show it")
+        XCTAssertTrue(runMainLoop { arrivals > 0 })
+        XCTAssertEqual(arrivals, 1, "what it was bringing you still comes")
+        XCTAssertTrue(kept.contains(cat.frame))
+    }
 }

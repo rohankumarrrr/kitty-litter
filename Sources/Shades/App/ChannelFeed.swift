@@ -467,7 +467,12 @@ final class ChannelFeed {
             self?.viewingThreads.contains(thread.id) == true
         }) { thread, transcript, isFull in
             unreadNew.remove(thread.id)
-            if let transcript { keep(transcript, of: thread, isFull: isFull) }
+            if let transcript {
+                keep(transcript, of: thread, isFull: isFull)
+                if !isFull, isOpen, viewingThreads.contains(thread.id) {
+                    startActivityReads([thread], priority: true, full: true)
+                }
+            }
             if viewingThreads.contains(thread.id) || Date().timeIntervalSince(lastShown) >= Self.showEvery {
                 lastShown = Date()
                 publish()

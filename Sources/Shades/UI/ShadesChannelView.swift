@@ -83,6 +83,7 @@ final class ShadesChannelView: QuietView, SpeechComposerTarget {
     private var isShowing = false
     private var isLayingOut = false
     private var snapshot: Snapshot?
+    private var snapshotAt = Date.distantPast
     private var sectionViews: [NSView] = []
     private var sectionFrames: [NSRect] = []
     private var lastComposerHeight: CGFloat = -1
@@ -107,6 +108,13 @@ final class ShadesChannelView: QuietView, SpeechComposerTarget {
         var routes: [ShadesRouteCardView.Content]
         var recent: [PageFlatRow.Content]
         var isCut: Bool
+
+        var withoutAges: Snapshot {
+            var copy = self
+            for index in copy.routes.indices { copy.routes[index].age = "" }
+            for index in copy.recent.indices { copy.recent[index].age = nil }
+            return copy
+        }
     }
 
     override init(frame: NSRect) {
@@ -187,8 +195,14 @@ final class ShadesChannelView: QuietView, SpeechComposerTarget {
     }
 
     func refreshTimes() {
-        guard let book else { return }
+        guard let book, !isHiddenOrHasHiddenAncestor else { return }
+        snapshotAt = .distantPast
         show(in: book, isNewSelection: false)
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        refreshTimes()
     }
 
     func restyle() {
@@ -263,7 +277,8 @@ final class ShadesChannelView: QuietView, SpeechComposerTarget {
 
     func show(in book: ChannelBook, isNewSelection: Bool) {
         let fresh = self.book == nil
-        if !fresh, self.book == book, snapshot != nil {
+        let currentNow = now()
+        if !fresh, self.book == book, snapshot != nil, currentNow.timeIntervalSince(snapshotAt) < KittenPageView.agesKeep {
             if isNewSelection {
                 shell.scroll.contentView.scroll(to: .zero)
                 shell.scroll.reflectScrolledClipView(shell.scroll.contentView)
@@ -290,11 +305,14 @@ final class ShadesChannelView: QuietView, SpeechComposerTarget {
         composer.show(target, label: nil, alsoSendTo: nil, mentionable: book.mentionable, replyToName: CatWords.shades)
         isShowing = false
 
-        let next = makeSnapshot(in: book)
-        let rebuilt = next != snapshot
+        let next = makeSnapshot(in: book, currentNow: currentNow)
+        snapshotAt = currentNow
+        let rebuilt = next.withoutAges != snapshot?.withoutAges
+        snapshot = next
         if rebuilt {
-            snapshot = next
             rebuild(from: next, in: book)
+        } else {
+            showAges(in: next)
         }
         if isNewSelection || fresh {
             shell.scroll.contentView.scroll(to: .zero)
@@ -368,7 +386,7 @@ final class ShadesChannelView: QuietView, SpeechComposerTarget {
         }
     }
 
-    private func makeSnapshot(in book: ChannelBook) -> Snapshot {
+    private func makeSnapshot(in book: ChannelBook, currentNow: Date) -> Snapshot {
         let notifications = book.waiting.notifications[ChannelID.shades.settingsKey] ?? ChannelNotifications()
         let chips = book.waiting.lockdown == nil ? book.statuses.filter { !$0.kitten.planned }.map { status in
             ChipEntry(
@@ -380,7 +398,6 @@ final class ShadesChannelView: QuietView, SpeechComposerTarget {
                 jacket: ChannelSpeakerLook.color(of: status.kitten)
             )
         } : []
-        let currentNow = now()
         let routes = book.shadesRoutes.reversed().map { route -> ShadesRouteCardView.Content in
             let kitten = route.kittenID.flatMap { book.kitten($0) }
             let kittenName = kitten?.name ?? route.kittenName
@@ -439,6 +456,11 @@ final class ShadesChannelView: QuietView, SpeechComposerTarget {
         if !recent.isEmpty { recent[recent.count - 1].showsDivider = false }
         let isCut = book.channel(.shades)?.isCut ?? false
         return Snapshot(muted: notifications.muted, chips: chips, routes: routes, recent: recent, isCut: isCut)
+    }
+
+    private func showAges(in snap: Snapshot) {
+        for (card, content) in zip(routeCards, snap.routes) { card.show(age: content.age) }
+        for (row, content) in zip(recentRows, snap.recent) { row.update(content: content) }
     }
 
     private func rebuild(from snap: Snapshot, in book: ChannelBook) {
@@ -893,7 +915,7 @@ final class ShadesRouteCardView: QuietView {
         var canRetry: Bool
     }
 
-    let content: Content
+    private(set) var content: Content
     var onOpen: ((String, ChannelID) -> Void)?
     var onRetry: ((String) -> Void)?
 
@@ -925,6 +947,12 @@ final class ShadesRouteCardView: QuietView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    func show(age: String) {
+        guard age != content.age else { return }
+        content.age = age
+        needsDisplay = true
+    }
 
     func naturalHeight(width: CGFloat) -> CGFloat {
         let inner = max(width - Opal.Space.large * 2, Opal.Space.section)

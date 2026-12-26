@@ -8,6 +8,7 @@ private final class HeldT3: AgentBackend, @unchecked Sendable {
     private let lock = NSLock()
     private var _threads: [AgentThread]?
     private var _asked: [String] = []
+    private var _askedWhole: [String] = []
     private var _held: [(id: String, answer: CheckedContinuation<Bool, Never>)] = []
     private var _mostAtOnce = 0
     private var _readTwiceAtOnce: Set<String> = []
@@ -21,6 +22,7 @@ private final class HeldT3: AgentBackend, @unchecked Sendable {
         set { lock.withLock { _threads = newValue } }
     }
     var asked: [String] { lock.withLock { _asked } }
+    var askedWhole: [String] { lock.withLock { _askedWhole } }
     var held: [String] { lock.withLock { _held.map(\.id) } }
     var mostAtOnce: Int { lock.withLock { _mostAtOnce } }
     var readTwiceAtOnce: Set<String> { lock.withLock { _readTwiceAtOnce } }
@@ -38,6 +40,15 @@ private final class HeldT3: AgentBackend, @unchecked Sendable {
     }
 
     func allThreads() async -> [AgentThread]? { threads }
+
+    func transcript(threadID: String) async -> ThreadTranscript? {
+        lock.withLock { _askedWhole.append(threadID) }
+        return await latestTranscript(threadID: threadID)
+    }
+
+    func latestTranscript(threadID: String) async -> ThreadTranscript? {
+        await exchanges(threadID: threadID).map { ThreadTranscript(exchanges: $0) }
+    }
 
     func exchanges(threadID: String) async -> [Exchange]? {
         let isAnswered = await withCheckedContinuation { answer in
@@ -309,6 +320,26 @@ final class ReadAheadTests: XCTestCase {
         await letEverythingFinish()
         XCTAssertEqual(t3.readTwiceAtOnce, [])
         XCTAssertEqual(t3.asked.filter { $0 == opened }.count, 1)
+    }
+
+    func testAThreadYouOpenDuringItsShortReadGetsTheRestAsSoonAsThatLands() async throws {
+        feed.lookingAt = .channel(.of(ash))
+        openWindow()
+        let started = await until { t3.held.count == ChannelFeed.readsAtOnce }
+        XCTAssertTrue(started)
+        let opened = try XCTUnwrap(t3.held.first)
+        XCTAssertFalse(t3.askedWhole.contains(opened), "its newest messages are enough for a kitten's page")
+
+        feed.lookingAt = .thread(opened, in: .channel(.of(ash)))
+        XCTAssertEqual(t3.asked.filter { $0 == opened }.count, 1, "never twice at once")
+        t3.answer(opened)
+        let gotTheRest = await until { t3.askedWhole.contains(opened) }
+        XCTAssertTrue(gotTheRest, "its older messages waited for every other thread to be read")
+        XCTAssertEqual(feed.passes, 0, "with everything else still to come")
+
+        await letEverythingFinish()
+        XCTAssertEqual(t3.asked.filter { $0 == opened }.count, 2)
+        XCTAssertEqual(t3.readTwiceAtOnce, [])
     }
 
     func testHoweverYouMoveAroundEveryThreadIsReadAndNeverTwiceAtOnce() async throws {

@@ -339,12 +339,7 @@ extension ChannelPane {
         let wasStarting: Bool = if case .starting = composer.target { true } else { false }
         if composer.onAnswerQuestion == nil {
             composer.onAnswerQuestion = { [weak self] question, answers in
-                guard let self else { return }
-                self.parts.picked[question.shown] = nil
-                self.parts.answers[question.shown] = nil
-                self.onAction?(.answer(question, answers))
-                self.updateComposer()
-                self.arrange(force: true)
+                self?.send(answers, to: question)
             }
         }
         var target: MessageTarget?

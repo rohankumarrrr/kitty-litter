@@ -639,6 +639,7 @@ final class ActivityProgressRow: SettingsControl {
     let waitingOn: WaitingOn?
     let kittenName: String?
     let isUserStopped: Bool
+    let statusText: String?
     let actions: [QuietButton]
     var showsDivider = true { didSet { if showsDivider != oldValue { needsDisplay = true } } }
     var onPress: (() -> Void)?
@@ -693,7 +694,7 @@ final class ActivityProgressRow: SettingsControl {
         }
         dotView = dotColor.map { PulsingStatusDot(color: $0, isPulsing: isActivelyWorking) }
 
-        let statusText = isUserStopped ? CatWords.stopped : Self.statusLine(thread: thread, waitingOn: waitingOn, now: now())
+        statusText = Self.statusText(thread: thread, waitingOn: waitingOn, isUserStopped: isUserStopped, now: now())
         if let statusText {
             let color = (!isUserStopped && waitingOn == .nothing) ? MessagesInk.warning : MessagesInk.soft
             let words = TypeRole.body.words(statusText, color, cut: .byTruncatingTail)
@@ -713,7 +714,8 @@ final class ActivityProgressRow: SettingsControl {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    private static func statusLine(thread: AgentThread, waitingOn: WaitingOn?, now: Date) -> String? {
+    static func statusText(thread: AgentThread, waitingOn: WaitingOn?, isUserStopped: Bool, now: Date) -> String? {
+        if isUserStopped { return CatWords.stopped }
         if let waitingOn {
             return CatWords.waitingOn(waitingOn, sayingItsWords: true, now: now)
         }
@@ -952,6 +954,7 @@ final class ActivityPageView: QuietView {
     private(set) var clearButtons: [InboxEntry.Kind: QuietButton] = [:]
     private(set) var inProgressHeaderButton: QuietButton?
     private(set) var ideasCount = 0
+    var titleSummary: String? { lastSnapshot?.titleSummary }
 
     private var book: ChannelBook?
     private var entries: [Entry] = []
@@ -996,6 +999,7 @@ final class ActivityPageView: QuietView {
         var title: String
         var updatedAt: Date
         var ageText: String
+        var statusText: String?
         var waitingOn: WaitingOn?
         var kittenName: String?
         var isUserStopped: Bool
@@ -1034,6 +1038,8 @@ final class ActivityPageView: QuietView {
         var at: Date?
         var spec: RowSpec
         var build: () -> ActivityBoardRow
+
+        var waitsOnYou: Bool { spec.isStopped }
     }
 
     private struct BoardDraft {
@@ -1075,8 +1081,13 @@ final class ActivityPageView: QuietView {
     }
 
     func refreshTimes() {
-        guard let book else { return }
+        guard let book, !isHiddenOrHasHiddenAncestor else { return }
         show(book)
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        refreshTimes()
     }
 
     func restyle() {
@@ -1134,20 +1145,14 @@ final class ActivityPageView: QuietView {
         return ("shades", CatWords.shades, nil)
     }
 
-    private func groupDrafts(_ items: [ItemDraft], in book: ChannelBook, isWaiting: Bool = true, currentNow: Date) -> [BoardDraft] {
+    private func groupDrafts(_ items: [ItemDraft], in book: ChannelBook, currentNow: Date) -> [BoardDraft] {
         let kittenOrder = Dictionary(uniqueKeysWithValues: book.statuses.enumerated().map { ($0.element.kitten.id, $0.offset) })
         var order: [String] = []
-        var grouped: [String: (name: String, jacket: UInt32?, earliest: Date?, items: [ItemDraft])] = [:]
+        var grouped: [String: (name: String, jacket: UInt32?, items: [ItemDraft])] = [:]
         for item in items {
             if grouped[item.groupKey] == nil {
                 order.append(item.groupKey)
-                grouped[item.groupKey] = (item.groupName, item.jacket, item.at, [])
-            }
-            if let at = item.at {
-                let current = grouped[item.groupKey]?.earliest
-                if current == nil || at < current! {
-                    grouped[item.groupKey]?.earliest = at
-                }
+                grouped[item.groupKey] = (item.groupName, item.jacket, [])
             }
             grouped[item.groupKey]?.items.append(item)
         }
@@ -1159,9 +1164,11 @@ final class ActivityPageView: QuietView {
         }
         return order.compactMap { key in
             guard let group = grouped[key] else { return nil }
-            let age = group.earliest.map { at in
+            let waiting = group.items.filter(\.waitsOnYou)
+            let earliest = (waiting.isEmpty ? group.items : waiting).compactMap(\.at).min()
+            let age = earliest.map { at in
                 let elapsed = CatWords.age(of: at, now: currentNow)
-                return isWaiting ? "waiting \(elapsed)" : elapsed
+                return waiting.isEmpty ? elapsed : "waiting \(elapsed)"
             }
             let spec = BoardSpec(
                 key: key,
@@ -1662,15 +1669,15 @@ final class ActivityPageView: QuietView {
             waitingItems.append(item(for: entry, in: book, currentNow: currentNow))
         }
 
-        let awayDrafts = awayResult.items.isEmpty ? [] : groupDrafts(awayResult.items, in: book, isWaiting: true, currentNow: currentNow)
-        let waitingDrafts = waitingItems.isEmpty ? [] : groupDrafts(waitingItems, in: book, isWaiting: true, currentNow: currentNow)
+        let awayDrafts = awayResult.items.isEmpty ? [] : groupDrafts(awayResult.items, in: book, currentNow: currentNow)
+        let waitingDrafts = waitingItems.isEmpty ? [] : groupDrafts(waitingItems, in: book, currentNow: currentNow)
 
         let shippedItems = remainingReports.filter { $0.kind == .shipped }.map { item(for: $0, in: book, currentNow: currentNow) }
-        let shippedDrafts = shippedItems.isEmpty ? [] : groupDrafts(shippedItems, in: book, isWaiting: false, currentNow: currentNow)
+        let shippedDrafts = shippedItems.isEmpty ? [] : groupDrafts(shippedItems, in: book, currentNow: currentNow)
         let noteItems = remainingReports.filter { $0.kind == .note }.map { item(for: $0, in: book, currentNow: currentNow) }
-        let noteDrafts = noteItems.isEmpty ? [] : groupDrafts(noteItems, in: book, isWaiting: false, currentNow: currentNow)
+        let noteDrafts = noteItems.isEmpty ? [] : groupDrafts(noteItems, in: book, currentNow: currentNow)
 
-        let totalWaitingCount = waitingItems.count + awayResult.items.count
+        let totalWaitingCount = waitingItems.count + awayResult.items.filter(\.waitsOnYou).count
         let titleSummary: String? = if nextIdeasCount > 0, totalWaitingCount > 0 {
             "\(totalWaitingCount) waiting · \(nextIdeasCount) found"
         } else if totalWaitingCount > 0 {
@@ -1699,6 +1706,7 @@ final class ActivityPageView: QuietView {
                     title: thread.title,
                     updatedAt: thread.updatedAt,
                     ageText: CatWords.age(of: thread.updatedAt, now: currentNow),
+                    statusText: ActivityProgressRow.statusText(thread: thread, waitingOn: waitingOn, isUserStopped: isStopped, now: currentNow),
                     waitingOn: waitingOn,
                     kittenName: group.name,
                     isUserStopped: isStopped,

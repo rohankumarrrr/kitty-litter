@@ -6,6 +6,7 @@ final class MessageWords {
     let pulls: [String: String]
     let words: ChannelTextBlock?
     let failure: ChannelTextBlock?
+    var isPartShown = false
     private let markup: Markup?
     private var paint: (bubble: UInt32?, size: TextSize, font: String?)
 
@@ -31,8 +32,9 @@ final class MessageWords {
 
     func paint(for look: ChannelSpeakerLook) {
         let now = (look.bubble, MessagesInk.textSize, MessagesInk.fontFamily)
-        guard paint != now, let markup else { return }
+        guard paint != now || isPartShown, let markup else { return }
         paint = now
+        isPartShown = false
         words?.restyle(ChannelMarkdown.attributed(markup, as: Self.role(of: look), color: Self.color(of: message, look: look)))
         failure?.restyle(ChannelMarkdown.attributed(message.failure ?? "", as: .body, color: MessagesInk.text))
     }

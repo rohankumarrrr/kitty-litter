@@ -1926,6 +1926,7 @@ final class ChannelsWindow: NSObject, NSWindowDelegate {
     private let isRemembered: Bool
     private var isPlaced = false
     private var clock: Timer?
+    private var timesStoodStill = false
 
     init(defaults: UserDefaults? = .standard) {
         isRemembered = defaults != nil
@@ -2038,8 +2039,7 @@ final class ChannelsWindow: NSObject, NSWindowDelegate {
         view.keepWhatWasHeard()
         view.flushDrafts()
         isOpen = false
-        clock?.invalidate()
-        clock = nil
+        keepTimes(whileSeen: false)
         Opal.forgetKept()
         onClose?()
     }
@@ -2058,24 +2058,34 @@ final class ChannelsWindow: NSObject, NSWindowDelegate {
     }
 
     private func updateTimer() {
-        let wanted = window.isVisible && window.occlusionState.contains(.visible)
-        if !wanted {
-            clock?.invalidate()
-            clock = nil
-        } else if clock == nil {
-            let clock = Timer(timeInterval: Self.timeRefreshSeconds, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.refreshTimes() }
-            }
-            clock.tolerance = Self.timeRefreshSeconds / 10
-            RunLoop.main.add(clock, forMode: .common)
-            self.clock = clock
-        }
+        keepTimes(whileSeen: window.isVisible && window.occlusionState.contains(.visible))
     }
 
-    private func refreshTimes() {
+    func keepTimes(whileSeen isSeen: Bool) {
+        guard isSeen else {
+            if clock != nil { timesStoodStill = true }
+            clock?.invalidate()
+            clock = nil
+            return
+        }
+        guard clock == nil else { return }
+        if timesStoodStill {
+            timesStoodStill = false
+            refreshTimes()
+        }
+        let clock = Timer(timeInterval: Self.timeRefreshSeconds, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshTimes() }
+        }
+        clock.tolerance = Self.timeRefreshSeconds / 10
+        RunLoop.main.add(clock, forMode: .common)
+        self.clock = clock
+    }
+
+    func refreshTimes() {
         view.loadedActivityPage?.refreshTimes()
         view.loadedPane?.refreshTimes()
         view.loadedKittenPage?.refreshTimes()
+        view.loadedShadesPage?.refreshTimes()
         view.loadedRoutinesPage?.refreshTimes()
         view.loadedThreadPane?.refreshTimes()
         view.refreshPriorities()

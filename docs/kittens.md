@@ -118,7 +118,7 @@ Links used to come out as plain words, so that nothing in a message could act, a
 | ⌘B | Hides the sidebar, or brings it back as wide as you left it, as ⌘B does in T3 Code. Dragging its edge most of the way to the window's hides it too, as a Mac's sidebars do |
 | ⌘⇧[ ⌘⇧] | The thread above or below in the place you're on, opening it beside it. In a channel that's its threads top to bottom, in Threads that list, and in Activity the listed threads a click there opens in The Kitty Litter. With none open, the newest |
 | ⌘↩ | In a thread's box, sends your reply the other way from **Replies while it works**: queued if that's Steer, steering if it's Queue |
-| Esc | Closes the jump box, the shortcuts, or the thread's pane, in that order |
+| Esc | Closes the jump box, the shortcuts, or the thread's pane, in that order. In a thread, while you aren't typing, it takes away a **Stopped** notice you can see first, one at a time, as its × does |
 | ⌘N | Puts the keyboard in the place's box, or the thread's where the place has none |
 | ⌘W | Closes The Kitty Litter |
 | ⌘/ | Lists these |
@@ -324,7 +324,7 @@ When T3 won't say what's scheduled, it has no line rather than calling work stal
 
 ### What a working thread is on
 
-While a thread works, the line under its title in In progress — on your Mac and on your phone — says what it's on and for how long, so you know whether to wait, steer it or stop it. The same words are on its reply bar in its channel, where it used to say "Working on it".
+While a thread works, the line under its title in In progress — on your Mac and on your phone — says what it's on and for how long, so you know whether to wait, steer it or stop it. The same words are on its reply bar in its channel, where it used to say "Working on it". In Activity on your Mac the time keeps up once a minute while you can see it.
 
 | Line | When |
 |---|---|

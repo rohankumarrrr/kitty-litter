@@ -445,4 +445,84 @@ final class KittenPageTests: XCTestCase {
         page.stopSpeaking()
         XCTAssertEqual(page.composer.textView.string, "Keep")
     }
+    func testAgesOnAKittensPageKeepUpWhileItsShowingAndStopWhileItIsnt() throws {
+        let view = makeView()
+        var clock = at.addingTimeInterval(400)
+        view.kittenPage.now = { clock }
+        view.show(makeBook())
+        view.select(.channel(.of(steve)))
+        view.layoutSubtreeIfNeeded()
+        let page = view.kittenPage
+        let ages = { (page.inProgressRows + page.recentRows).map(\.content.age) }
+        XCTAssertEqual(ages(), ["1m", "4m"])
+
+        clock += 300
+        page.refreshTimes()
+        XCTAssertEqual(ages(), ["6m", "9m"], "five minutes later")
+
+        page.isHidden = true
+        clock += 300
+        page.refreshTimes()
+        XCTAssertEqual(ages(), ["6m", "9m"], "nobody can see it")
+
+        page.isHidden = false
+        page.show(.of(steve), in: makeBook(), isNewSelection: true)
+        XCTAssertEqual(ages(), ["11m", "14m"], "right as soon as you're back")
+    }
+
+    func testAgesOnAKittensPageAreRightAsSoonAsSettingsCloses() {
+        let view = makeView()
+        var clock = at.addingTimeInterval(400)
+        view.kittenPage.now = { clock }
+        view.show(makeBook())
+        view.select(.channel(.of(steve)))
+        view.layoutSubtreeIfNeeded()
+        let page = view.kittenPage
+        let ages = { (page.inProgressRows + page.recentRows).map(\.content.age) }
+
+        view.setCustomPage(NSView())
+        view.layoutSubtreeIfNeeded()
+        XCTAssertTrue(page.isHidden)
+        clock += 300
+        view.setCustomPage(nil)
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(ages(), ["6m", "9m"])
+    }
+
+    func testAgesOnAKittensPageUpdateWhenUnhiddenWithinAMinuteAcrossAMinuteBoundary() {
+        let view = makeView()
+        var clock = at.addingTimeInterval(350)
+        view.kittenPage.now = { clock }
+        view.show(makeBook())
+        view.select(.channel(.of(steve)))
+        view.layoutSubtreeIfNeeded()
+        let page = view.kittenPage
+        let ages = { (page.inProgressRows + page.recentRows).map(\.content.age) }
+        XCTAssertEqual(ages(), ["now", "3m"])
+
+        view.setCustomPage(NSView())
+        view.layoutSubtreeIfNeeded()
+        XCTAssertTrue(page.isHidden)
+        clock += 25
+        view.setCustomPage(nil)
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(ages(), ["1m", "4m"])
+    }
+
+    func testAKittensPageShowsANewestAnswerInPlainWords() throws {
+        let cases: [(String, String)] = [
+            ("**Done.** The *header* is live in `Header.swift`.", "Done. The header is live in Header.swift."),
+            ("## What changed\n\n- **Header:** smaller\n- **Footer:** gone\n- A third thing", "What changed Header: smaller Footer: gone"),
+            ("---\n\n> See [the page](https://example.com/page) first.", "See the page first."),
+            ("```swift\nlet width = height * 2\n```\nThat's all.", "let width = height * 2 That's all."),
+            ("The header is live.", "The header is live."),
+        ]
+        for (index, (reply, preview)) in cases.enumerated() {
+            let id = "plain-\(index)"
+            let thread = AgentThread(id: id, title: "Header", projectTitle: nil, status: .completed, model: "m", updatedAt: at, projectPath: steve.folder)
+            let said = Exchange(id: "e-\(id)", asker: .you, askedAt: at, ask: "Check the header.", reply: reply, repliedAt: at)
+            let book = ChannelBook.build(kittens: [steve], threads: [thread], transcripts: [id: [said]], isReading: false, unreadable: 0, cantReachT3: false)
+            XCTAssertEqual(KittenPageView.newestPreview(for: id, in: book), preview)
+        }
+    }
 }
