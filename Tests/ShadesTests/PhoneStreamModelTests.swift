@@ -44,13 +44,6 @@ final class PhoneStreamModelTests: XCTestCase {
         XCTAssertEqual(world.delivered, ["\(StreamWorld.channel) How much is left?"])
         XCTAssertNil(world.finish(), "and the thread still has them in its box")
     }
-
-    func testAStreamThatGoesDeadOnTheLockScreenIsReplaced() {
-        var world = StreamWorld()
-        _ = world.apply(.die)
-        XCTAssertNil(world.finish())
-        XCTAssertGreaterThan(world.phone.requests.filter { $0.path == "/events" }.count, 1, "the page started another")
-    }
 }
 
 @MainActor

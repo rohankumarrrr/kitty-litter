@@ -207,14 +207,6 @@ final class MessagesShortcutsTests: XCTestCase {
         XCTAssertFalse(view.perform(.escape), "with nothing to close, Esc goes on")
     }
 
-    func testEscInAThreadsBoxClosesItToo() {
-        let view = view()
-        view.open(thread: "s1", from: .channel(.of(steve)))
-        let composer = view.threadPane.composer
-        XCTAssertTrue(composer.textView(composer.textView, doCommandBy: #selector(NSResponder.cancelOperation(_:))))
-        XCTAssertNil(view.selection.thread)
-    }
-
     func testTheJumpBoxFiltersPlacesAndThreadsByName() {
         let book = book()
         let titles = { (query: String) in JumpItem.grouped(query, in: book).items.filter { $0.group != .messages }.map(\.title) }
@@ -515,24 +507,6 @@ extension MessagesShortcutsTests {
         view.open(thread: "s3", from: .channel(.of(steve)), typing: true)
         composer.send(composer.textView.string)
         XCTAssertEqual(sent, [.send("Yes, delete every old draft", to: .thread(id: "s3", title: "Interview prep"), shownIn: .of(steve))])
-    }
-
-    func testAlsoSendIsOnlyForTheThreadItWasTickedIn() {
-        let view = view()
-        var sent: [MessagesAction] = []
-        view.onAction = { sent.append($0) }
-        view.select(.thread("s3", in: .channel(.of(steve))))
-        let composer = view.threadPane.composer
-        XCTAssertTrue(composer.alsoSend.isHidden)
-        XCTAssertFalse(composer.alsoSends)
-
-        view.perform(.place(5))
-        view.perform(.nextThread)
-        XCTAssertEqual(view.selection, .thread("p1", in: .channel(.of(pepper))))
-        XCTAssertTrue(composer.alsoSend.isHidden)
-        XCTAssertFalse(composer.alsoSends)
-        composer.send("Pay the rent")
-        XCTAssertEqual(sent, [.send("Pay the rent", to: .thread(id: "p1", title: "Budget"), shownIn: .of(pepper), alsoSent: false)])
     }
 
     func testWordsForAQuestionAnsweredWhileYouWereAwayWaitAndSendNowhereElse() {

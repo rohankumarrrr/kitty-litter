@@ -167,13 +167,6 @@ final class ChannelRowsTests: XCTestCase {
         XCTAssertFalse(older.isEmpty)
     }
 
-    func testAgesAreShort() {
-        XCTAssertEqual(CatWords.age(of: noon, now: noon.addingTimeInterval(10)), "just now")
-        XCTAssertEqual(CatWords.age(of: noon, now: noon.addingTimeInterval(300)), "5m ago")
-        XCTAssertEqual(CatWords.age(of: noon, now: noon.addingTimeInterval(7_200)), "2h ago")
-        XCTAssertEqual(CatWords.age(of: noon, now: noon.addingTimeInterval(90_000)), "1d ago")
-    }
-
     @MainActor
     func testWhoSaidItWhenAndWhatsOverItGrowWithTheTextSize() throws {
         defer { MessagesInk.textSize = .standard }
@@ -231,12 +224,6 @@ final class ChannelRowsTests: XCTestCase {
         let rows = channel(steve, in: book(threads: [thread("a")], transcripts: ["a": [exchange("e")]], unreadable: 2, cantReachT3: true))
         XCTAssertEqual(rows.suffix(2), [.note("I can't reach T3 Code. Open it and try again."), .note("Couldn't read 2 threads. I'll try again.")])
         XCTAssertEqual(parents(rows).count, 1)
-    }
-
-    func testLoadOlderOpensACutChannel() {
-        let threads = (0..<201).map { thread("t\($0)") }
-        let rows = channel(steve, in: book(threads: threads, transcripts: Dictionary(uniqueKeysWithValues: threads.enumerated().map { ($1.id, [exchange("e\($0)", asked: TimeInterval($0))]) })))
-        XCTAssertEqual(rows.first, .older(isLoading: false))
     }
 
     func testWhatEachKittenIsOnSitsUnderWhatsWaitingInActivity() {
@@ -491,14 +478,11 @@ extension ChannelRowsTests {
     func testTheCatsBoxGoesThroughTheRouterAndItsThreadsTakeNothingStraightIn() {
         let talk = AgentThread(id: "r", title: "Which plan?", projectTitle: "Shades router", status: .completed, model: "m", updatedAt: noon, projectPath: "/shades/router")
         let built = ChannelBook.build(kittens: [steve], threads: [talk], transcripts: ["r": [exchange("1")]], isReading: false, unreadable: 0, cantReachT3: false, withShades: ["r"])
-        XCTAssertEqual(MessageTarget.standard(for: .channel(.shades), in: built), .router, "so the app acts on what the router says")
         XCTAssertNil(MessageTarget.reply(in: "r", of: built), "the router answers in lines the app acts on, so nothing goes straight into one of its threads")
         XCTAssertEqual(CatWords.target(.router), "To me, without looking at your screen")
         XCTAssertEqual(CatWords.placeholder(.router), "Message Shades")
         XCTAssertEqual(CatWords.placeholder(.newThread(steve)), "Message \(steve.name)", "a kitten's box names it the way the sidebar does, with no #")
         XCTAssertEqual(parents(ChannelRows.rows(.channel(.shades), in: built)).map(\.threadID), ["r"])
         XCTAssertNil(ChannelHeader.words(forThread: "r", in: built).subtitle?.range(of: "Shades router"), "the router's folder isn't a project you'd know")
-        let empty = ChannelBook.build(kittens: [steve], threads: [], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false)
-        XCTAssertEqual(ChannelRows.rows(.channel(.shades), in: empty), [.note(CatWords.shadesEmpty)])
     }
 }

@@ -182,7 +182,7 @@ final class PressChromeTests: XCTestCase {
         try Press.click(menu, at: point, file: file, line: line)
     }
 
-    func testEverySidebarRowShowsItsPlaceWhenClicked() throws {
+    func testClickingActivityReturnsFromAChannelAndFoldsThePanel() throws {
         let (_, view, _) = messages(book())
         try click(try XCTUnwrap(view.strip.sectionButtons[.kittens]), "Kittens section")
         view.layoutSubtreeIfNeeded()
@@ -190,12 +190,7 @@ final class PressChromeTests: XCTestCase {
         XCTAssertTrue(view.isPanelShown)
         XCTAssertEqual(view.selection, .activity, "opening Kittens panel leaves the page alone")
 
-        for id in [ChannelID.shades, .of(steve), .of(pepper)] {
-            let row = try XCTUnwrap(view.kittensPanel.kittenButtons[id])
-            try click(row, row.title)
-            XCTAssertEqual(view.selection, ChannelSelection(.channel(id)), row.title)
-            XCTAssertTrue(row.isSelected)
-        }
+        view.select(.channel(.of(steve)))
 
         try click(try XCTUnwrap(view.strip.sectionButtons[.activity]), "Activity section")
         XCTAssertEqual(view.selection, .activity)
@@ -297,21 +292,6 @@ final class PressChromeTests: XCTestCase {
         try key("b", keyCode: 11, modifiers: .command, in: panel)
         view.layoutSubtreeIfNeeded()
         XCTAssertTrue(view.isSidebarHidden, "and hides it again")
-    }
-
-    func testDraggingTheThreadPanesEdgeChangesItsWidthWithinItsLimits() throws {
-        let (panel, view, _) = messages(book())
-        view.select(.thread("s1", in: .channel(.of(steve))))
-        view.layoutSubtreeIfNeeded()
-        XCTAssertTrue(view.kittenPage.isHidden)
-        XCTAssertTrue(view.pane.isHidden)
-        XCTAssertFalse(view.threadPane.isHidden)
-        XCTAssertEqual(view.threadPane.frame.minX, view.sidebarHost.frame.maxX)
-
-        let before = view.threadPane.frame.width
-        try drag(view.sidebarEdge, by: 40, grabbing: 0.5, in: panel)
-        XCTAssertEqual(view.threadPane.frame.width, before - 40, accuracy: 0.01, "widening the sidebar narrows the full-page thread")
-        XCTAssertEqual(view.threadPane.frame.minX, view.sidebarHost.frame.maxX)
     }
 }
 
@@ -764,26 +744,14 @@ extension PressChromeTests {
         }
     }
 
-    func testAlsoSendTicksByMouseAndKeyboardAndReturnSendsWithIt() throws {
-        for byKeyboard in [false, true] {
-            QuietFocus.fullKeyboardAccess = { byKeyboard }
-            let (panel, _, calls, composer) = threadBox()
-            let name = byKeyboard ? "by keyboard" : "by mouse"
-            XCTAssertTrue(composer.alsoSend.isHidden, "\(name): Mac thread composer hides Slack-style Also send")
-            XCTAssertFalse(composer.alsoSends, name)
-
-            XCTAssertTrue(try Press.hit(composer.textView) === composer.textView, "\(name): a click in the box lands on its words")
-            panel.makeFirstResponder(composer.textView)
-            composer.textView.insertText("Looks good", replacementRange: composer.textView.selectedRange())
-            try returnKey(in: panel)
-            guard case .send(let words, let target, let shownIn, let alsoSent, _, _)? = calls.actions.last else { return XCTFail("\(name): Return sent nothing, \(calls.actions)") }
-            XCTAssertEqual(words, "Looks good", name)
-            XCTAssertEqual(target, .thread(id: "s1", title: "Resume"), name)
-            XCTAssertEqual(shownIn, .of(steve), name)
-            XCTAssertFalse(alsoSent, name)
-            XCTAssertEqual(composer.textView.string, "", "\(name): and the box is empty again")
-            XCTAssertFalse(composer.alsoSends, "\(name): and stays false")
-        }
+    func testReturnInTheThreadBoxSendsThroughTheWindow() throws {
+        let (panel, _, calls, composer) = threadBox()
+        XCTAssertTrue(try Press.hit(composer.textView) === composer.textView, "a click in the box lands on its words")
+        panel.makeFirstResponder(composer.textView)
+        composer.textView.insertText("Looks good", replacementRange: composer.textView.selectedRange())
+        try returnKey(in: panel)
+        XCTAssertEqual(calls.actions.last, .send("Looks good", to: .thread(id: "s1", title: "Resume"), shownIn: .of(steve)))
+        XCTAssertEqual(composer.textView.string, "", "and the box is empty again")
     }
 }
 

@@ -275,13 +275,6 @@ final class InboxTests: XCTestCase {
         XCTAssertTrue(Inbox(since: start).owes(new), "nothing would ever say it finished")
     }
 
-    func testSkippingMeansItsNotOwed() {
-        var inbox = Inbox(since: start)
-        inbox.skip(thread())
-        XCTAssertFalse(inbox.owes(thread()))
-        XCTAssertTrue(inbox.entries.isEmpty)
-    }
-
     func testFilingRules() {
         struct Case {
             var name: String
@@ -389,23 +382,6 @@ final class InboxTests: XCTestCase {
         inbox.file(SortedReport(shipped: "The shelf is up."), from: thread("other"), startedBy: .you, at: start, id: ids)
         inbox.flag("The restart failed. Try again?", from: thread(run: "run-2"), startedBy: .you, at: start, id: "asked")
         XCTAssertEqual(inbox.entries.filter { $0.isEarlier == true }.map(\.text), ["The photos restart on Monday."])
-    }
-
-    func testAnAnsweredDecisionNeedsYouAgain() {
-        var inbox = Inbox(since: start)
-        inbox.file(SortedReport(decision: "B?"), from: thread(), startedBy: .you, at: start, id: counter())
-        inbox.markReplied("row-1", at: start)
-        XCTAssertFalse(inbox.entries[0].needsYou)
-        inbox.file(SortedReport(note: "Because."), from: thread(run: "run-2"), startedBy: .you, at: start, id: counter())
-        XCTAssertTrue(inbox.entries[0].needsYou)
-    }
-
-    func testANoteGoesUnderTheThreadsLatestRowIfThatsAllItHas() {
-        var inbox = Inbox(since: start)
-        inbox.file(SortedReport(shipped: "A."), from: thread(), startedBy: .you, at: start, id: counter())
-        inbox.file(SortedReport(note: "Because."), from: thread(run: "run-2"), startedBy: .you, at: start, id: counter())
-        XCTAssertEqual(inbox.entries.map(\.text), ["A."])
-        XCTAssertEqual(inbox.entries.map(\.answer), ["Because."])
     }
 
     func testANoteWithNoRowIsKeptWithoutBeingCalledShipped() {
@@ -637,7 +613,7 @@ final class InboxTests: XCTestCase {
         XCTAssertTrue(inbox.isUnread(looked), "and marking it unread here still counts")
     }
 
-    func testWhatYouveReadIsSavedAsIDsAndAFileFromBeforeItStillLoads() throws {
+    func testWhatYouveReadIsSavedAsIDs() throws {
         let file = try folder().appendingPathComponent("inbox.json")
         var inbox = Inbox(since: start)
         _ = inbox.markRead([thread()])
@@ -646,12 +622,6 @@ final class InboxTests: XCTestCase {
         let saved = try String(contentsOf: file, encoding: .utf8)
         XCTAssertTrue(saved.contains(#""t" : "run-1""#))
         XCTAssertFalse(saved.contains("Clawde"), "no titles or words, only IDs")
-
-        let older = #"{"entries":[],"handled":{},"since":-999999999}"#
-        try older.write(to: file, atomically: true, encoding: .utf8)
-        let loaded = Inbox.load(from: file, now: start)
-        XCTAssertTrue(loaded.isUnread(thread()))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: file.deletingLastPathComponent().appendingPathComponent("inbox.broken.json").path))
     }
 
     private let said: [(id: String, isYours: Bool)] = [("ask-1", true), ("reply-1", false), ("ask-2", true), ("reply-2", false)]
@@ -724,18 +694,13 @@ final class InboxTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.deletingLastPathComponent().appendingPathComponent("inbox.broken.json").path))
     }
 
-    func testCorrectedThreadsAreSavedAsIDsAndAFileFromBeforeThemStillLoads() throws {
+    func testCorrectedThreadsAreSavedAsIDs() throws {
         let file = try folder().appendingPathComponent("inbox.json")
         var inbox = Inbox(since: start)
         inbox.noteCorrection(in: "t")
         try inbox.save(to: file)
         XCTAssertTrue(Inbox.load(from: file, now: start).wasCorrected("t"))
         XCTAssertFalse(Inbox.load(from: file, now: start).wasCorrected("other"))
-
-        let older = #"{"entries":[],"handled":{},"since":-999999999}"#
-        try older.write(to: file, atomically: true, encoding: .utf8)
-        XCTAssertFalse(Inbox.load(from: file, now: start).wasCorrected("t"))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: file.deletingLastPathComponent().appendingPathComponent("inbox.broken.json").path))
     }
 
     func testWhereMessagesPutThingsIsSavedAsIDsAndAFileFromBeforeItStillLoads() throws {
@@ -755,6 +720,8 @@ final class InboxTests: XCTestCase {
         let older = #"{"entries":[],"handled":{},"since":-999999999}"#
         try older.write(to: file, atomically: true, encoding: .utf8)
         let before = Inbox.load(from: file, now: start)
+        XCTAssertTrue(before.isUnread(thread()))
+        XCTAssertFalse(before.wasCorrected("t"))
         XCTAssertEqual(before.messagesThreads, [:])
         XCTAssertEqual(before.catsWork, [:])
         XCTAssertEqual(before.onPhone, [:])

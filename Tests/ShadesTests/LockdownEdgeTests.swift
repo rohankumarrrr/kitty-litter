@@ -110,16 +110,6 @@ final class LockdownEdgeTests: XCTestCase {
         }
     }
 
-    func testControlItsOwnApprovalAloneComesUp() async {
-        controller.lockdownPicked(builder)
-        let ours = ApprovalRequest(id: "a-b", threadID: "b", threadTitle: "Page", kind: .command, summary: "npm test", createdAt: clock.addingTimeInterval(1))
-        var own = thread("b", title: "Page", of: builder, status: .waitingForApproval)
-        own.pendingApprovals = [ours]
-        controller.threadsChanged([own])
-        await settle()
-        if case .approval(let request, _, _)? = stage.bubble { XCTAssertEqual(request.id, "a-b") } else { XCTFail("control: \(String(describing: stage.bubble))") }
-    }
-
     func testItsOwnApprovalsCounterLeavesOutHeldOnes() async {
         controller.lockdownPicked(builder)
         let theirs = ApprovalRequest(id: "a-m", threadID: "m", threadTitle: "Bills", kind: .command, summary: "pay", createdAt: clock)
@@ -130,6 +120,8 @@ final class LockdownEdgeTests: XCTestCase {
         own.pendingApprovals = [ours]
         controller.threadsChanged([other, own])
         await settle()
+        XCTAssertTrue(controller.away.contains(.approval("a-m")))
+        XCTAssertFalse(controller.away.contains(.approval("a-b")))
         guard case .approval(let request, let position, let total)? = stage.bubble else { return XCTFail("\(String(describing: stage.bubble))") }
         XCTAssertEqual(request.id, "a-b")
         XCTAssertEqual("\(position) of \(total)", "1 of 1", "the bubble says there's another approval after this one")

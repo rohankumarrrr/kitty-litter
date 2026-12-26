@@ -15,7 +15,7 @@ description: Check that a row stays in The Kitty Litter's Waiting on you only wh
 swift test --filter WaitingOnYouModelTests
 ```
 
-Run `swift` on its own, with no pipe and no `cd`. It takes about a second and passes with `Executed 6 tests, with 0 failures`.
+Run `swift` on its own, with no pipe and no `cd`. It takes about a second and passes with `Executed 5 tests, with 0 failures`.
 
 ## How it works
 

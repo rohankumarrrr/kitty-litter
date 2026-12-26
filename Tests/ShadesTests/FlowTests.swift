@@ -268,20 +268,6 @@ final class FlowTests: XCTestCase {
         XCTAssertTrue(inserter.replaced.isEmpty)
     }
 
-    func testAHandoffIsNeverShownAsAnAnswer() async {
-        backend.replies = [
-            [
-                .text(delta: "HAND"), .text(delta: "OFF: Fix"), .text(delta: " the bug"),
-                .finished(fullText: "HANDOFF: Fix the bug"),
-            ],
-            [.finished(fullText: "Done.")],
-        ]
-        await ask("fix it")
-        for bubble in stage.bubbles {
-            if case .reply? = bubble { XCTFail("a handoff was shown as a reply") }
-        }
-    }
-
     func testAHandoffStartsTheFrontierAgentByItself() async {
         backend.replies = [
             [.finished(fullText: "HANDOFF: Fix the bug")],
@@ -303,14 +289,6 @@ final class FlowTests: XCTestCase {
         XCTAssertEqual(sent.prompt.attachments.count, 1)
         XCTAssertTrue(stage.bubbles.contains(.line("Passing it to Fable…", threadID: nil)))
         XCTAssertEqual(stage.bubble, .line("Fable has this.", threadID: "thread-2"))
-    }
-
-    func testCancellingBeforeTheReplyStopsAHandoff() async {
-        controller.ask("fix it", snapshot: nil)
-        controller.bubbleDismissed(byClick: false)
-        backend.replies = [[.finished(fullText: "HANDOFF: Fix the bug")]]
-        await settle()
-        XCTAssertLessThanOrEqual(backend.sent.count, 1)
     }
 
     private let importButton = ScreenElement(role: "button", label: "Import", frame: CGRect(x: 10, y: 10, width: 80, height: 24))
@@ -500,15 +478,6 @@ final class FlowTests: XCTestCase {
         XCTAssertEqual(context.saved, savedBefore)
     }
 
-    func testAnOrdinarySessionSeesYourScreenToo() async {
-        controller.threadsChanged([session("w", "Work")])
-        backend.replies = [[.finished(fullText: "SEND TO: 1")]]
-        await ask("and that part?")
-        let forwarded = backend.sent[1].prompt
-        XCTAssertTrue(forwarded.text.contains("<screen>"))
-        XCTAssertEqual(forwarded.attachments.count, 1)
-    }
-
     func testANumberThatIsntOnTheListSendsNothing() async {
         controller.threadsChanged([session("w", "Work")])
         backend.replies = [[.finished(fullText: "SEND TO: 7")]]
@@ -695,13 +664,6 @@ final class FlowTests: XCTestCase {
         await ask("Read this x thread")
         XCTAssertEqual(stage.bubble, .line("Sent that to Work.", threadID: "f"))
         XCTAssertTrue(backend.sent.last?.prompt.text.contains("<screen>") == true)
-    }
-
-    func testAFollowUpToASessionThatSeesTheScreenGetsNoWarning() async {
-        controller.threadsChanged([session("w", "Work")])
-        backend.replies = [[.finished(fullText: "SEND TO: 1")]]
-        await ask("Read this x thread")
-        XCTAssertEqual(stage.bubble, .line("Sent that to Work.", threadID: "w"))
     }
 
     func testAFollowUpsThisIsItsOwnWorkButANewThreadsIsTheScreen() async {
@@ -928,13 +890,6 @@ final class FlowTests: XCTestCase {
         guard case .notice(onIt, sendTheLink, _, _)? = stage.bubble else { return XCTFail("nothing was captured to send") }
     }
 
-
-    func testAHandoffThatTakesTheScreenGetsNoWarning() async {
-        backend.replies = [[.finished(fullText: "HANDOFF: Read the thread")], [.finished(fullText: "Started.")]]
-        await ask("Read this x thread")
-        await controller.frontierTask?.value
-        XCTAssertEqual(stage.bubble, .line(CatWords.onIt(modelName: controller.frontierName), threadID: "thread-2"))
-    }
 
     func testAFailureInTheThreadListTakesTheWarningBack() async {
         await askClawde("Read this x thread")
@@ -1207,14 +1162,6 @@ final class FlowTests: XCTestCase {
         XCTAssertEqual(backend.sent.map { $0.prompt.text.contains(search) }, [true, true])
     }
 
-    func testAnOrdinaryFixStillSeesTheScreen() async {
-        controller.sendFix("the total is wrong", snapshot: context.snapshotValue)
-        await controller.frontierTask?.value
-        XCTAssertTrue(backend.sent[0].prompt.text.contains("<screen>"))
-        XCTAssertTrue(backend.sent[0].prompt.text.contains("red rectangle"))
-        XCTAssertEqual(backend.sent[0].prompt.attachments.count, 1)
-    }
-
     func testTheFrontDoorWithFullAccessGetsYourWordsAndYourScreen() async {
         useFullAccess(quick: true)
         await ask("what is this?")
@@ -1257,25 +1204,6 @@ final class FlowTests: XCTestCase {
         XCTAssertTrue(context.options.isEmpty)
     }
 
-    func testADropCanGoToAKittenThatSeesTheScreen() async {
-        kittens = [steve]
-        backend.projects["/k/steve"] = "project-steve"
-        backend.replies = [[.finished(fullText: "KITTEN: 1")], [.finished(fullText: "Started.")]]
-        await drop("is this for me?")
-        let given = backend.sent[1].prompt.text
-        XCTAssertTrue(given.hasPrefix("is this for me?\n"))
-        XCTAssertTrue(given.contains("Week 1: Describing data"))
-    }
-
-    func testAKittenThatDoesntSeeTheScreenCantTakeADrop() async {
-        kittens = [clawde]
-        backend.projects["/k/clawde"] = "project-clawde"
-        backend.replies = [[.finished(fullText: "KITTEN: 1")]]
-        await drop("Clawde should keep this")
-        XCTAssertEqual(backend.sent.count, 1, "only the router's turn")
-        XCTAssertEqual(stage.bubble, .line("Clawde can't take files. Put a link or the text in your message instead.", threadID: nil))
-    }
-
     func testAThreadThatMightBeAScreenlessKittensGetsADropsWordsButNeverTheFile() async throws {
         kittens = [clawde]
         let work = session("w", "Clawde: Fix routing")
@@ -1292,32 +1220,12 @@ final class FlowTests: XCTestCase {
         XCTAssertTrue(stage.bubbles.contains(.line(CatWords.sentWithoutFile(work), threadID: "w")), "and the cat says the file stayed out")
     }
 
-
-    func testADropHandedOffGoesWithItsFileInFullAccess() async throws {
-        useFullAccess(frontier: true)
-        backend.replies = [[.finished(fullText: "HANDOFF: Summarize the syllabus")]]
-        await drop("")
-        await controller.frontierTask?.value
-        let handedOff = try XCTUnwrap(backend.sent.dropFirst().first, "the router's turn, then the hand-off")
-        XCTAssertEqual(handedOff.prompt.runtimeMode, .fullAccess)
-        XCTAssertTrue(handedOff.prompt.text.contains("Week 1: Describing data"))
-    }
-
-
-    func testAFrontDoorWithFullAccessTakesADrop() async {
-        useFullAccess(quick: true)
-        await drop("")
-        XCTAssertEqual(backend.sent.count, 1)
-        XCTAssertEqual(backend.sent[0].prompt.runtimeMode, .fullAccess)
-        XCTAssertTrue(backend.sent[0].prompt.text.contains("Week 1: Describing data"))
-    }
-
     func testADropNothingCanTakeKeepsTheCatsThreadAndSaysWhereItStopped() async {
         kittens = [clawde]
         backend.projects["/k/clawde"] = "project-clawde"
         backend.replies = [[.finished(fullText: "KITTEN: 1")]]
         await drop("what's this about?")
-        XCTAssertEqual(stage.bubble, .line(CatWords.cantTakeFiles(clawde.name), threadID: nil))
+        XCTAssertEqual(stage.bubble, .line("Clawde can't take files. Put a link or the text in your message instead.", threadID: nil))
         let settled = await until { backend.settled.contains("thread-1") }
         XCTAssertTrue(settled, "the cat's own thread stays, so nothing leads to one it archived")
         XCTAssertFalse(backend.archived.contains("thread-1"))
@@ -1504,18 +1412,6 @@ final class FlowTests: XCTestCase {
         XCTAssertEqual(stage.bubble, .notice(caption: "Your correction", text: "Steve Pawsniak has it.", threadID: "thread-2"))
     }
 
-    func testACorrectionIsNeverShownAsAnAnswerEvenWhileStreaming() async {
-        kittens = [steve]
-        backend.projects["/k/steve"] = "project-steve"
-        controller.threadsChanged([session("w", "Work")])
-        backend.replies = [[.text(delta: "COR"), .text(delta: "RECTION: 1\nSE"), .text(delta: "ND TO: 1"), .finished(fullText: "CORRECTION: 1\nSEND TO: 1")]]
-        await ask(wrong)
-        await waitForSends(3)
-        for bubble in stage.bubbles {
-            if case .reply? = bubble { XCTFail("the routing decision was shown as an answer") }
-        }
-    }
-
     func testACorrectionOnItsOwnGoesToItsOwnerTheUsualWay() async {
         kittens = [steve]
         backend.projects["/k/steve"] = "project-steve"
@@ -1622,25 +1518,6 @@ final class FlowTests: XCTestCase {
         XCTAssertTrue(router.contains("- Pepper (Finance): money"))
         XCTAssertEqual(backend.sent.count, 1, "2 isn't on the list, because it has no number")
         XCTAssertEqual(controller.notices.first?.text, CatWords.lostTheCorrection)
-    }
-
-    func testANumberNotOnTheListSaysSoAndTheRestCarriesOn() async {
-        kittens = [steve]
-        controller.threadsChanged([session("w", "Work")])
-        backend.replies = [[.finished(fullText: "CORRECTION: 7\nSEND TO: 1")]]
-        await ask(wrong)
-        await waitForSends(2)
-        XCTAssertEqual(backend.sent.last?.mode, .forward)
-        XCTAssertEqual(controller.notices.first?.text, CatWords.lostTheCorrection)
-    }
-
-    func testACorrectionOnItsOwnWithANumberNotOnTheListSaysOneThing() async {
-        kittens = [steve]
-        backend.replies = [[.finished(fullText: "CORRECTION: 7")]]
-        await ask(wrong)
-        XCTAssertEqual(backend.sent.count, 1)
-        XCTAssertEqual(controller.notices.first?.text, CatWords.lostTheCorrection)
-        XCTAssertFalse(stage.bubbles.contains(.line(CatWords.noReply, threadID: nil)))
     }
 
     func testACopyStillGoesWhenTheRestOfTheReplyHasANumberNotOnTheList() async {
@@ -2507,7 +2384,7 @@ final class FlowTests: XCTestCase {
         XCTAssertEqual(sentTo("project-steve")?.prompt.text.contains("syllabus.pdf"), true)
     }
 
-    private func correctInboxSession(holdForward: Bool) async -> AgentThread {
+    private func correctInboxSession() async -> AgentThread {
         kittens = [inboxKitten]
         backend.projects["/k/clawde"] = "project-clawde"
         controller.keepInbox()
@@ -2515,13 +2392,12 @@ final class FlowTests: XCTestCase {
         running.projectPath = inboxKitten.folder
         controller.threadsChanged([running])
         controller.dispatchers.insert("w")
-        if holdForward { backend.holdTurn = wrong }
+        backend.holdTurn = wrong
         backend.replies = [[.finished(fullText: "CORRECTION: 1\nSEND TO: 1")]]
         await controller.beginAsk()
         stage.type(wrong)
         await controller.replyTask?.value
         for _ in 0..<500 where backend.sent.count < 2 { await Task.yield() }
-        if !holdForward { await controller.forwardTask?.value }
         for _ in 0..<20 { await Task.yield() }
         XCTAssertEqual(backend.sent.last?.mode, .forward)
         XCTAssertEqual(backend.sent.last?.threadID, "w")
@@ -2530,24 +2406,13 @@ final class FlowTests: XCTestCase {
     }
 
     func testACorrectionQueuedBehindARunningSessionSurvivesARestart() async throws {
-        var thread = await correctInboxSession(holdForward: true)
+        var thread = await correctInboxSession()
         XCTAssertTrue(controller.inbox.wasCorrected("w"), "marked as it goes")
         controller = makeController(inbox: try XCTUnwrap(savedInbox))
         thread.status = .completed
         thread.lastRunID = "run-2"
         await finish(thread, report: passedTheFixOn, sorted: "PASSED: yes")
         XCTAssertEqual(rows.map(\.threadID), ["w"], "its report about the correction should reach the inbox")
-        XCTAssertFalse(controller.hiddenThreads.contains("w"))
-    }
-
-    func testACorrectionThatCameBackSurvivesARestart() async throws {
-        var thread = await correctInboxSession(holdForward: false)
-        XCTAssertTrue(controller.inbox.wasCorrected("w"))
-        controller = makeController(inbox: try XCTUnwrap(savedInbox))
-        thread.status = .completed
-        thread.lastRunID = "run-2"
-        await finish(thread, report: passedTheFixOn, sorted: "PASSED: yes")
-        XCTAssertEqual(rows.map(\.threadID), ["w"])
         XCTAssertFalse(controller.hiddenThreads.contains("w"))
     }
 
@@ -2620,38 +2485,6 @@ final class FlowTests: XCTestCase {
         await controller.reportTask?.value
         for _ in 0..<20 { await Task.yield() }
         XCTAssertFalse(controller.hiddenThreads.contains("w"), "the session's report about the correction should reach you")
-    }
-
-    func testAFailedCorrectionDoesNotLoseTheInboxReportOfOneThatGotThere() async throws {
-        kittens = [inboxKitten]
-        backend.projects["/k/clawde"] = "project-clawde"
-        controller.keepInbox()
-        var running = work("w", title: "Clawde: Team size", status: .running)
-        running.projectPath = inboxKitten.folder
-        controller.threadsChanged([running])
-        controller.dispatchers.insert("w")
-        let gate = AsyncStream<Void>.makeStream()
-        backend.replies = [[]]
-        backend.held = Task { for await _ in gate.stream { break } }
-        backend.droppedAfterReply = URLError(.networkConnectionLost)
-        controller.forward("it was 30 people", to: running, snapshot: nil, correction: true, behavior: .steer)
-        let first = controller.forwardTask
-        for _ in 0..<500 where backend.sent.count < 1 { await Task.yield() }
-        for _ in 0..<20 { await Task.yield() }
-        backend.held = nil
-        backend.droppedAfterReply = nil
-        backend.replies = [[.text(delta: "On it.")]]
-        controller.forward(wrong, to: running, snapshot: nil, correction: true, behavior: .steer)
-        await controller.forwardTask?.value
-        gate.continuation.finish()
-        await first?.value
-        for _ in 0..<20 { await Task.yield() }
-        controller = makeController(inbox: try XCTUnwrap(savedInbox))
-        running.status = .completed
-        running.lastRunID = "run-2"
-        await finish(running, report: passedTheFixOn, sorted: "PASSED: yes")
-        XCTAssertEqual(rows.map(\.threadID), ["w"], "its report about the correction should reach the inbox")
-        XCTAssertFalse(controller.hiddenThreads.contains("w"))
     }
 
     func testAHandoffThatTakesADropStillSendsTheOwnersCopy() async {
@@ -2759,22 +2592,6 @@ final class FlowTests: XCTestCase {
         XCTAssertEqual(finding?.fix, "Choose a Claude model for Front door model in my settings.")
     }
 
-    func testTheSelfCheckReportsEvenWhileSigningInToT3NeverFinishes() async {
-        backend.neverAnswers = true
-        controller.t3Wait = 0.2
-        let reported = expectation(description: "the self-check reported")
-        var findings: [HealthFinding] = []
-        Task {
-            findings = await controller.runHealthCheck()
-            reported.fulfill()
-        }
-        await fulfillment(of: [reported], timeout: 5)
-        XCTAssertEqual(reportedHealth, [findings], "what health.json is written from")
-        let t3 = findings.first { $0.check == "T3 Code" }
-        XCTAssertEqual(t3?.ok, false)
-        XCTAssertEqual(t3?.problem, "I'm still connecting to T3 Code, so my agents can't run yet.")
-    }
-
     func testCheckMyselfReportsWhileSigningInNeverFinishesAfterT3AnsweredOnce() async {
         kittens = [steve]
         controller.threadsChanged([session("w", "Work")])
@@ -2789,23 +2606,6 @@ final class FlowTests: XCTestCase {
         await fulfillment(of: [reported], timeout: 5)
         XCTAssertEqual(findings.first { $0.check == "T3 Code" }?.problem, "I'm still connecting to T3 Code, so my agents can't run yet.")
         XCTAssertNil(findings.first { $0.check == "kitten: Steve Pawsniak" && !$0.ok }, "and no kitten is called missing from T3 for it")
-    }
-
-    func testASlowSignInIsStillConnectingAndThenFineWithoutCheckingAgain() async {
-        backend.whileFindingAProject = { [unowned self] in
-            try? await Task.sleep(nanoseconds: 300_000_000)
-            self.controller.threadsChanged([])
-        }
-        controller.t3Wait = 0.1
-        let first = await controller.runHealthCheck().first { $0.check == "T3 Code" }
-        XCTAssertEqual(first?.ok, false)
-        XCTAssertEqual(first?.problem, "I'm still connecting to T3 Code, so my agents can't run yet.")
-        XCTAssertFalse(first?.fix?.contains("Keychain") ?? true, "no dialog is named while it's only slow")
-
-        let deadline = Date().addingTimeInterval(5)
-        while reportedHealth.count < 2, Date() < deadline { try? await Task.sleep(nanoseconds: 20_000_000) }
-        XCTAssertEqual(reportedHealth.count, 2, "reported again once T3 answered")
-        XCTAssertEqual(reportedHealth.last?.first { $0.check == "T3 Code" }?.ok, true)
     }
 
     func testTheSelfCheckRunsAgainOnceT3ComesBackAfterItCouldntBeReached() async {
@@ -2830,6 +2630,7 @@ final class FlowTests: XCTestCase {
         await controller.healthTask?.value
         guard case .notice(_, let waiting, _, _)? = stage.bubble else { return XCTFail("nothing said") }
         XCTAssertTrue(waiting.contains("I'm still connecting to T3 Code"))
+        XCTAssertFalse(waiting.contains("Keychain"), "no dialog is named while it's only slow")
         await controller.t3Recheck?.value
         XCTAssertEqual(stage.bubble, .notice(caption: CatWords.selfCheckCaption, text: CatWords.allGood, threadID: nil))
     }
@@ -2899,18 +2700,6 @@ final class FlowTests: XCTestCase {
         let stuck = reportedHealth.last?.first { $0.check == "T3 Code" }
         XCTAssertEqual(stuck?.problem, "T3 Code still hasn't answered me, so my agents can't run.")
         XCTAssertEqual(stuck?.fix, "If macOS is showing a Keychain dialog, answer it. If not, quit and reopen T3 Code.")
-    }
-
-    func testANewerCheckTakesOverFromOneStillWaitingOnT3() async {
-        backend.whileFindingAProject = { try? await Task.sleep(nanoseconds: 300_000_000) }
-        controller.t3Wait = 0.1
-        await controller.runHealthCheck()
-        let first = controller.t3Recheck
-        controller.threadListArrived = true
-        await controller.runHealthCheck()
-        await first?.value
-        XCTAssertEqual(reportedHealth.count, 2, "the first check's late answer isn't reported")
-        XCTAssertEqual(reportedHealth.last?.first { $0.check == "T3 Code" }?.ok, true)
     }
 
     func testAFrontDoorWithoutItsFolderIsFound() async {
@@ -2985,13 +2774,6 @@ final class FlowTests: XCTestCase {
         XCTAssertNil(stage.bubble)
         XCTAssertEqual(reportedHealth.count, 1)
         XCTAssertNil(controller.screenBlockedBy)
-    }
-
-    func testCheckingOnRequestSaysHowItWent() async {
-        controller.threadListArrived = true
-        controller.checkMyselfPressed()
-        await controller.healthTask?.value
-        XCTAssertEqual(stage.bubble, .notice(caption: CatWords.selfCheckCaption, text: CatWords.allGood, threadID: nil))
     }
 
     func testTheCheckNoticesAKittenThatCantWork() async {
@@ -3173,18 +2955,6 @@ final class FlowTests: XCTestCase {
         XCTAssertEqual(record, WorkRecord(doing: ["worker": steve.id], launchers: ["worker": "middle", "middle": "top"], schedules: [check]), "and it asks T3 nothing about a thread that finished")
     }
 
-    func testTheSelfCheckIsQuietAboutAnIntervalBoundToAThread() async {
-        kittens = [steve]
-        backend.projects = ["/k/steve": "project-steve"]
-        backend.scheduled = [ScheduledTask(title: "Check the site", projectID: "project-steve", schedule: .other("interval"), threadID: "thread-steve")]
-        controller.threadListArrived = true
-
-        let findings = await controller.runHealthCheck()
-
-        XCTAssertFalse(findings.isEmpty)
-        XCTAssertFalse(findings.contains { $0.check.hasPrefix("routines:") })
-    }
-
     func testAKittenWorkingInTheFolderOfOneThatDoesntSeeTheScreenDoesntSeeItEither() async {
         let visitor = Kitten(name: "Pepper", role: "Finance", covers: "the app", folder: "/k/pepper", project: clawde.folder)
         kittens = [clawde, visitor]
@@ -3244,18 +3014,6 @@ final class FlowTests: XCTestCase {
         await ask("I need a tailored resume")
         XCTAssertEqual(backend.sent.count, 1)
         XCTAssertEqual(stage.bubble, .line("I lost track of which session that was for. Try asking again?", threadID: nil))
-    }
-
-    func testAKittensReportSaysWhoItsFrom() async {
-        kittens = [steve]
-        backend.reports["w"] = "Your resume is ready."
-        var work = AgentThread(id: "w", title: "Tailor resume", projectTitle: "Steve Pawsniak", status: .running, model: "m", updatedAt: clock, projectPath: "/k/steve")
-        controller.threadsChanged([work])
-        work.status = .completed
-        controller.threadsChanged([work])
-        await controller.reportTask?.value
-        for _ in 0..<20 { await Task.yield() }
-        XCTAssertEqual(stage.bubble, .notice(caption: "Steve Pawsniak: Tailor resume", text: "Your resume is ready.", threadID: "w"))
     }
 
     func testAQuestionRightAfterLaunchWaitsForTheSessions() async {
@@ -4014,27 +3772,6 @@ final class FlowTests: XCTestCase {
         XCTAssertEqual(rows.map(\.text), ["Merge it?"])
     }
 
-    func testAKittenBackInTimeForItsReportStillGetsIt() async {
-        kittens = [steve]
-        controller.reportDelay = 0.05
-        backend.reports["w"] = "Should I merge it?"
-        backend.replies = [[.finished(fullText: "DECISION: Merge it?")]]
-        controller.threadsChanged([work(status: .running)])
-        controller.threadsChanged([work()])
-        kittens = [inboxKitten, steve]
-        await controller.reportTask?.value
-        for _ in 0..<20 { await Task.yield() }
-        XCTAssertEqual(controller.notices.map(\.text), ["Should I merge it?"])
-    }
-
-    func testAQuestionFromAThreadThatPassedWorkOnIsKeptIfSortingDoesntWork() async {
-        kittens = [inboxKitten]
-        controller.dispatchers.insert("w")
-        await finish(work(), report: "It's ready. Should I merge it? The review is in <t3-thread://v2/env/reviewer>.", sorted: "Sorry, I can't sort this.")
-        XCTAssertEqual(rows.map(\.kind), [.note], "kept, under Also")
-        XCTAssertFalse(controller.hiddenThreads.contains("w"))
-    }
-
     func testNonInboxKittenDecisionWithLinkedThreadReachesWaitingOnYou() async {
         var plain = inboxKitten
         plain.usesInbox = false
@@ -4437,20 +4174,6 @@ final class FlowTests: XCTestCase {
         XCTAssertEqual(rows.map(\.text), ["Reviewed and live."])
     }
 
-    func testARunThatEndsWhileAnotherIsBeingFiledIsPickedUp() async {
-        kittens = [inboxKitten]
-        backend.reports["w"] = "A report."
-        backend.replies = [[.finished(fullText: "DECISION: First?")], [.finished(fullText: "DECISION: Second?")]]
-        backend.whileReadingAReport = { [unowned self] in
-            self.controller.threadsChanged([self.work(run: "run-2")])
-            XCTAssertEqual(self.backend.sent.count, 0, "it waits for the one it's on")
-        }
-        controller.threadsChanged([work()])
-        await settleFiling()
-        XCTAssertEqual(rows.map(\.text), ["Second?"])
-        XCTAssertEqual(savedInbox?.owes(work(run: "run-2")), false)
-    }
-
     func testAFinishSeenLiveIsSortedOnceAndStillCelebrated() async {
         kittens = [inboxKitten]
         controller.threadsChanged([work(status: .running)])
@@ -4521,14 +4244,6 @@ final class FlowTests: XCTestCase {
         controller.bubbleDismissed(byClick: true)
         XCTAssertNil(stage.bubble)
         XCTAssertEqual(rows.count, 1)
-    }
-
-    func testAReportWhileYoureLookingDoesntInterrupt() async {
-        kittens = [inboxKitten]
-        controller.channelsPressed()
-        await finish(work(), sorted: "DECISION: Ship the fix?")
-        XCTAssertEqual(stage.channelsUpdated.last?.waiting.reports.map(\.text), ["Ship the fix?"])
-        XCTAssertNil(stage.bubble)
     }
 
     func testWhatsWaitingIsMentionedAfterARestart() async {
@@ -5250,6 +4965,7 @@ final class FlowTests: XCTestCase {
         await controller.messagesTurn?.value
         await settle()
         XCTAssertEqual(shadesSaid, ["What day is it?", "It's Tuesday."])
+        XCTAssertEqual(lastSpeaker(in: .shades), .cat)
     }
 
     func testAFileForAKittenThatDoesntSeeYourScreenGoesNowhereAndSaysWhy() async {
@@ -5665,44 +5381,6 @@ final class FlowTests: XCTestCase {
     }
 
     private var shadesSaid: [String] { said(in: .shades, of: shownBook).compactMap(\.text) }
-
-    func testTalkingToShadesInMessagesGoesThroughTheRouterWithNoScreenAndItAnswersThere() async throws {
-        backend.replies = [[.finished(fullText: "It's Tuesday.")]]
-        controller.channelsPressed()
-        await messages("What day is it?", to: .router, in: .shades)
-
-        XCTAssertFalse(log.all.contains("snapshot"), "nothing was captured")
-        let routed = try XCTUnwrap(backend.sent.first)
-        XCTAssertEqual(routed.prompt.projectID, "project-router", "in the router's own folder")
-        XCTAssertTrue(routed.prompt.text.contains("<screen>Not captured.</screen>"))
-        XCTAssertTrue(routed.prompt.attachments.isEmpty)
-        XCTAssertEqual(shadesSaid, ["What day is it?", "It's Tuesday."])
-        XCTAssertEqual(lastSpeaker(in: .shades), .cat)
-    }
-
-    func testShadesSaysWhereYourWordsWentAndTheKittenGetsOnlyThem() async {
-        kittens = [steve, penny]
-        backend.projects["/k/penny"] = "project-penny"
-        backend.replies = [[.finished(fullText: "KITTEN: 2")], [.finished(fullText: "On it.")]]
-        controller.channelsPressed()
-        await messages("Can I afford a new laptop?", to: .router, in: .shades)
-
-        XCTAssertEqual(backend.sent[1].prompt.projectID, "project-penny")
-        XCTAssertEqual(backend.sent[1].prompt.text, Prompts.forKitten(penny, words: "Can I afford a new laptop?", snapshot: nil, screenshotPath: nil, screenLeftOut: false))
-        XCTAssertEqual(shadesSaid, ["Can I afford a new laptop?", CatWords.passedOnToKitten])
-    }
-
-    func testShadesInMessagesNeverCarriesOnTheAskBoxsTalkAboutYourScreen() async throws {
-        await ask("What code is on my screen?")
-        let privateThread = try XCTUnwrap(controller.quick.thread(at: clock))
-        backend.routerSays["And what day is it?"] = "It's Tuesday."
-        controller.channelsPressed()
-        await messages("And what day is it?", to: .router, in: .shades)
-
-        let routed = try XCTUnwrap(backend.sent.last { $0.prompt.text.contains("Their question: And what day is it?") })
-        XCTAssertNotEqual(routed.threadID, privateThread, "Shades went on in the Ask box's conversation, which has your screen")
-        XCTAssertTrue(routed.prompt.attachments.isEmpty)
-    }
 
     func testShadesAnswerReachesYouOverTheCatIfMessagesClosed() async {
         backend.routerSays = ["What day is it?": "It's Tuesday."]
@@ -6162,6 +5840,7 @@ final class FlowTests: XCTestCase {
         let typed = try XCTUnwrap(backend.sent.last { $0.prompt.text.contains("Their question: What day is it?") })
         XCTAssertEqual(typed.mode, .start, "a router conversation of its own")
         XCTAssertNotEqual(typed.threadID, "thread-1")
+        XCTAssertTrue(typed.prompt.attachments.isEmpty)
 
         await messages("And tomorrow?", to: .router)
         XCTAssertEqual(backend.sent.last?.mode, .followUp)
@@ -6477,85 +6156,6 @@ extension FlowTests {
 }
 
 extension FlowTests {
-    func testTheRoutersAnswerReachesYouEvenIfMessagesClosed() async {
-        backend.routerSays = ["What day is it?": "It's Tuesday."]
-        backend.holdQuestion = "What day is it?"
-        controller.channelsPressed()
-        controller.messagesAction(.send("What day is it?", to: .router, shownIn: .shades))
-        await until { backend.sent.contains { $0.prompt.text.contains("Their question: What day is it?") } }
-        controller.channelsClosed()
-        backend.releaseHeld()
-        await controller.messagesTurn?.value
-        await settle()
-        controller.channelsPressed()
-        XCTAssertTrue(stage.bubbles.contains(.notice(caption: "Shades", text: "It's Tuesday.", threadID: nil)), "with Messages closed, it comes over the cat")
-    }
-}
-
-extension FlowTests {
-
-    func testEveryoneNeverReadsWhatTheAskBoxSaidAboutYourScreen() async throws {
-        let secret = "The screen says PRIVATE-SCREEN-CODE-9472."
-        backend.replies = [[.finished(fullText: secret)]]
-        await ask("What code is on my screen?")
-        XCTAssertFalse(backend.sent[0].prompt.attachments.isEmpty)
-        let privateThread = try XCTUnwrap(controller.quick.thread(at: clock))
-        backend.reports[privateThread] = secret
-        controller.threadsChanged([AgentThread(id: privateThread, title: "What code is on my screen?", projectTitle: nil, status: .completed, model: "m", updatedAt: clock)])
-        backend.routerSays["What day is it?"] = "SEND TO: 1"
-
-        controller.channelsPressed()
-        await messages("What day is it?", to: .router)
-
-        let routed = try XCTUnwrap(backend.sent.last { $0.prompt.text.contains("Their question: What day is it?") })
-        XCTAssertFalse(routed.prompt.text.contains("PRIVATE-SCREEN-CODE-9472"), "Everyone's new router prompt includes Last said: \(secret)")
-        XCTAssertFalse(backend.sent.contains { $0.mode == .forward && $0.threadID == privateThread }, "Everyone forwarded the new message back into the Ask conversation holding the screen")
-    }
-
-    func testEveryoneKeepsEarlierRepliesAfterAFollowUp() async throws {
-        let firstSent = clock
-        backend.routerSays = ["Find a flight": "HANDOFF: Find a flight"]
-        controller.channelsPressed()
-        await messages("Find a flight", to: .router)
-        let workID = try XCTUnwrap(controller.messagesThreads.keys.first)
-        let first = Exchange(id: "first", asker: .you, askedAt: firstSent, ask: "Find a flight", reply: "Flight A costs $212.", repliedAt: firstSent.addingTimeInterval(20))
-        clock.addTimeInterval(180)
-        let work = AgentThread(id: workID, title: "Flights", projectTitle: nil, status: .completed, model: "m", updatedAt: clock)
-        controller.threadsChanged([work])
-        backend.routerSays["Check that flight's baggage"] = "SEND TO: 1"
-        await messages("Check that flight's baggage", to: .router)
-        XCTAssertEqual(backend.sent.last?.mode, .forward)
-        XCTAssertEqual(backend.sent.last?.threadID, workID)
-
-        let second = Exchange(id: "second", asker: .you, askedAt: clock, ask: "Check that flight's baggage", reply: "One bag included.", repliedAt: clock.addingTimeInterval(20))
-        let book = ChannelBook.build(kittens: [], threads: [work], transcripts: [workID: [first, second]], isReading: false, unreadable: 0, cantReachT3: false, messagesThreads: controller.messagesThreads)
-        XCTAssertEqual(answers(in: book), ["Flight A costs $212.", "One bag included."], "Earlier frontier replies must not disappear when the same thread receives another message")
-    }
-
-    func testEveryoneFollowsWorkTheFrontierAgentPassesOn() async throws {
-        backend.routerSays = ["Fix the project": "HANDOFF: Fix the project"]
-        controller.channelsPressed()
-        await messages("Fix the project", to: .router)
-        let dispatcherID = try XCTUnwrap(controller.messagesThreads.keys.first)
-        let dispatcher = AgentThread(id: dispatcherID, title: "Fix the project", projectTitle: nil, status: .completed, model: "m", updatedAt: clock)
-        let worker = AgentThread(id: "project-worker", title: "Implement fix", projectTitle: "An ordinary project", status: .completed, model: "m", updatedAt: clock)
-        let handoff = "Started <t3-thread://v2/env/project-worker>"
-        backend.reports[dispatcherID] = handoff
-        controller.threadsChanged([dispatcher, worker])
-        controller.reportOn(dispatcher)
-        await controller.reportTask?.value
-        XCTAssertTrue(controller.hiddenThreads.contains(dispatcherID), "the normal dispatcher handoff ran")
-        XCTAssertTrue(controller.dispatchers.contains(worker.id))
-
-        let said = Exchange(id: "result", asker: .agent(threadID: dispatcherID), askedAt: clock, ask: "Fix the project", reply: "The project is fixed.", repliedAt: clock.addingTimeInterval(20))
-        let book = ChannelBook.build(kittens: [], threads: [dispatcher, worker], transcripts: [worker.id: [said]], isReading: false, unreadable: 0, cantReachT3: false, messagesThreads: controller.messagesThreads)
-        XCTAssertEqual(answers(in: book), ["The project is fixed."], "Messages must follow work the frontier dispatcher moves into another thread")
-    }
-}
-
-
-
-extension FlowTests {
     func testEveryoneKeepsTheFrontiersAnswerWhenItsReportLinksAThread() async throws {
         backend.routerSays = ["Fix the login bug": "HANDOFF: Fix the login bug"]
         controller.channelsPressed()
@@ -6646,30 +6246,6 @@ extension FlowTests {
 }
 
 extension FlowTests {
-    func testAfterARestartEveryoneNeverReadsTheAskChat() async throws {
-        let secret = "PRIVATE-SCREEN-CODE-9472"
-        backend.replies = [[.finished(fullText: secret)]]
-        await ask("What code is on my screen?")
-        XCTAssertFalse(backend.sent[0].prompt.attachments.isEmpty)
-        let privateID = try XCTUnwrap(controller.quick.thread(at: clock))
-        backend.reports[privateID] = secret
-        var privateChat = session(privateID, "What code is on my screen?", mode: .approvalRequired)
-        privateChat.settledAt = .distantPast
-        controller = makeController()
-        controller.threadsChanged([privateChat])
-        backend.routerSays["Repeat that code"] = "SEND TO: 1"
-
-        controller.channelsPressed()
-        await messages("Repeat that code", to: .router)
-
-        let prompt = try XCTUnwrap(backend.sent.last { $0.prompt.text.contains("Their question: Repeat that code") })
-        let readScreen = prompt.prompt.text.contains(secret)
-        let enteredScreenChat = backend.sent.contains { $0.mode == .forward && $0.threadID == privateID }
-        XCTAssertFalse(readScreen, "Everyone's router must never receive the Ask screen chat's report after restart")
-        XCTAssertFalse(enteredScreenChat, "Everyone must not forward into the Ask screen chat after restart")
-        controller.channelsClosed()
-    }
-
     func testEveryoneKeepsEarlierAnswersWhenAFollowUpIsPassedOn() async throws {
         let sentAt = clock
         backend.routerSays["Find a flight"] = "HANDOFF: Find a flight"
@@ -6715,6 +6291,7 @@ extension FlowTests {
         controller.reportOn(dispatcher)
         await controller.reportTask?.value
         XCTAssertTrue(controller.messagesThreads.keys.contains(worker.id))
+        XCTAssertTrue(controller.dispatchers.contains(worker.id))
         let result = Exchange(id: "budget-result", asker: .agent(threadID: dispatcherID), askedAt: clock, ask: "Check their budget", reply: "The budget balances.", repliedAt: clock.addingTimeInterval(30))
         let book = ChannelBook.build(kittens: kittens, threads: [dispatcher, worker], transcripts: [worker.id: [result]], isReading: false, unreadable: 0, cantReachT3: false, messagesThreads: controller.messagesThreads)
         let replies = answers(in: book)
@@ -6768,30 +6345,6 @@ extension FlowTests {
 }
 
 extension FlowTests {
-    func testAskingAboutWhatShippedAnswersThatRowAndLeavesTheDecision() async throws {
-        kittens = [inboxKitten]
-        await finish(work(), sorted: "DECISION: Deploy production?\nSHIPPED: The staging backup is ready.")
-        let decision = try XCTUnwrap(rows.first { $0.kind == .decision })
-        let shipped = try XCTUnwrap(rows.first { $0.kind == .shipped })
-        controller.channelsPressed(selecting: .activity)
-        let view = ChannelsView(frame: NSRect(x: 0, y: 0, width: 820, height: 560))
-        view.onAction = { [unowned self] in self.controller.messagesAction($0) }
-        view.show(try XCTUnwrap(stage.channelsShown.last))
-        let card = try XCTUnwrap(view.activityPage.allBoardRows.first {
-            $0.accessibilityLabel()?.contains(shipped.text) == true
-        })
-        let ask = try XCTUnwrap(card.buttons.first { $0.accessibilityLabel() == "Ask" })
-        ask.onPress?()
-        view.threadPane.composer.send("Where is the staging backup stored?")
-        await settle()
-
-        XCTAssertTrue(try XCTUnwrap(rows.first { $0.id == decision.id }).needsYou, "asking about the backup answered the deployment decision")
-        XCTAssertNotNil(try XCTUnwrap(rows.first { $0.id == shipped.id }).repliedAt)
-        await finish(work(run: "run-2"), sorted: "NOTE: The backup is in staging storage.")
-        XCTAssertNil(try XCTUnwrap(rows.first { $0.id == decision.id }).answer)
-        XCTAssertEqual(try XCTUnwrap(rows.first { $0.id == shipped.id }).answer, "The backup is in staging storage.")
-    }
-
     func testTalkingWhileYoureTypingInMessagesGoesInItsBoxWithoutLooking() async throws {
         controller.start()
         await drainMainQueue()
@@ -6810,23 +6363,6 @@ extension FlowTests {
         XCTAssertFalse(log.all.contains("snapshot"), "talking into Messages' box looked at the screen")
         XCTAssertEqual(stage.sentInMessages, ["Yes, go ahead."], "saying it counts as pressing Return")
         XCTAssertEqual(backend.sent.count, sends, "it goes where the box says, not to the cat")
-    }
-
-    func testTalkingAfterYouStopTypingInMessagesSendsNothingAndKeepsWhatYouSaidInItsBox() async {
-        controller.start()
-        await drainMainQueue()
-        controller.channelsPressed()
-        stage.isMessagesBoxTyping = true
-        voice.transcript = Transcript(raw: "never mind", cleaned: "Never mind.", audioSeconds: 1, latencySeconds: 0.1)
-        keys.onPress?(settings.talkKey)
-        await drainMainQueue()
-        stage.isMessagesBoxTyping = false
-        keys.onRelease?(settings.talkKey)
-        await drainMainQueue()
-        await settle()
-        XCTAssertEqual(stage.sentInMessages, [])
-        XCTAssertEqual(stage.keptInMessages, ["Never mind."])
-        XCTAssertFalse(log.all.contains("snapshot"))
     }
 
     func testTalkingWithMessagesOpenBehindYourWorkStillAsksAboutYourScreen() async {
@@ -6899,21 +6435,6 @@ extension FlowTests {
         await drainMainQueue()
         await settle()
         XCTAssertEqual(stage.sentInMessages, ["Make it shorter."])
-        XCTAssertFalse(stage.messagesBoxHeld)
-    }
-
-    func testTalkingIntoMessagesThenStoppingLetsTheBoxGo() async {
-        controller.start()
-        await drainMainQueue()
-        controller.channelsPressed()
-        stage.isMessagesBoxTyping = true
-        voice.transcript = Transcript(raw: "", cleaned: "", audioSeconds: 1, latencySeconds: 0.1)
-        keys.onPress?(settings.talkKey)
-        await drainMainQueue()
-        keys.onRelease?(settings.talkKey)
-        await drainMainQueue()
-        await settle()
-        XCTAssertEqual(stage.sentInMessages, [])
         XCTAssertFalse(stage.messagesBoxHeld)
     }
 

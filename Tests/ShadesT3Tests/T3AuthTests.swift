@@ -54,31 +54,27 @@ final class T3AuthTests: XCTestCase {
 
     final class Keychain: T3CredentialStoring, @unchecked Sendable {
         private let lock = NSLock()
-        private let build: String
-        private var items: [(credential: T3Credential, build: String)]
+        private var items: [T3Credential]
         private(set) var saved: [String] = []
         private(set) var deleted: [String] = []
-        private(set) var prompts: [String] = []
 
-        init(build: String, items: [(T3Credential, String)]) {
-            self.build = build
-            self.items = items.map { ($0.0, $0.1) }
+        init(items: [T3Credential]) {
+            self.items = items
         }
 
-        func load() -> T3Credential? { lock.withLock { items.last?.credential } }
+        func load() -> T3Credential? { lock.withLock { items.last } }
         func newestUnreadableSessionID() -> String? { nil }
 
         func save(_ credential: T3Credential) {
             lock.withLock {
-                items.append((credential, build))
+                items.append(credential)
                 saved.append(credential.sessionID)
             }
         }
 
         func delete(sessionID: String) {
             lock.withLock {
-                if items.contains(where: { $0.credential.sessionID == sessionID && $0.build != build }) { prompts.append(sessionID) }
-                items.removeAll { $0.credential.sessionID == sessionID }
+                items.removeAll { $0.sessionID == sessionID }
                 deleted.append(sessionID)
             }
         }
@@ -166,61 +162,45 @@ final class T3AuthTests: XCTestCase {
 
     func testOverAnOlderBuildsSignInWithTheOldScopesItSignsInAgainAndDeletesNothing() async throws {
         FakeServer.sessions = ["t-old": Self.oldScopes]
-        let keychain = Keychain(build: "fixed", items: [(fromOldBuild, "32d9263")])
+        let keychain = Keychain(items: [fromOldBuild])
         let used = try await signedIn(keychain)
         XCTAssertEqual(used, "Bearer t-1")
         XCTAssertEqual(keychain.saved, ["new-1"])
         XCTAssertEqual(keychain.deleted, [], "the older build's item stays behind")
-        XCTAssertEqual(keychain.prompts, [])
     }
 
     func testOverAnOlderBuildsSignInWithTheNewScopesItUsesIt() async throws {
         FakeServer.sessions = ["t-fba": Self.newScopes]
-        let keychain = Keychain(build: "fixed", items: [(fromBadBuild, "fba7276")])
+        let keychain = Keychain(items: [fromBadBuild])
         let used = try await signedIn(keychain)
         XCTAssertEqual(used, "Bearer t-fba")
         XCTAssertEqual(keychain.saved, [])
         XCTAssertEqual(keychain.deleted, [])
     }
 
-    func testOverBothItemsItUsesTheNewestAndDeletesNothing() async throws {
-        FakeServer.sessions = ["t-old": Self.oldScopes, "t-fba": Self.newScopes]
-        let keychain = Keychain(build: "fixed", items: [(fromOldBuild, "32d9263"), (fromBadBuild, "fba7276")])
-        let used = try await signedIn(keychain)
-        XCTAssertEqual(used, "Bearer t-fba")
-        XCTAssertEqual(keychain.deleted, [])
-
-        FakeServer.sessions = ["t-old": Self.oldScopes]
-        let revoked = Keychain(build: "fixed", items: [(fromOldBuild, "32d9263"), (fromBadBuild, "fba7276")])
-        let usedAgain = try await signedIn(revoked)
-        XCTAssertEqual(usedAgain, "Bearer t-1")
-        XCTAssertEqual(revoked.deleted, [])
-        XCTAssertEqual(revoked.prompts, [])
-    }
-
     func testSigningInAgainInTheSameRunDeletesOnlyWhatThatRunSaved() async throws {
         FakeServer.sessions = ["t-old": Self.oldScopes]
-        let keychain = Keychain(build: "fixed", items: [(fromOldBuild, "32d9263")])
+        let keychain = Keychain(items: [fromOldBuild])
         let auth = auth(keychain)
         _ = try await auth.socketRequest(forceNewSession: false)
         _ = try await auth.socketRequest(forceNewSession: true)
         XCTAssertEqual(keychain.saved, ["new-1", "new-2"])
         XCTAssertEqual(keychain.deleted, ["new-1"], "its own goes")
-        XCTAssertEqual(keychain.prompts, [])
     }
 
     func testASignInT3RevokedMeansSigningInAgain() async throws {
-        let keychain = Keychain(build: "fixed", items: [(fromOldBuild, "32d9263")])
+        let keychain = Keychain(items: [fromOldBuild])
         let used = try await signedIn(keychain)
         XCTAssertEqual(used, "Bearer t-1")
         XCTAssertEqual(keychain.saved, ["new-1"])
+        XCTAssertEqual(keychain.deleted, [])
     }
 
     func testOnThisMacASignInThatsDueAndCantBeRenewedStillFailsAsItAlwaysDid() async throws {
         let soon = ISO8601DateFormatter().string(from: Date().addingTimeInterval(3 * 24 * 60 * 60))
         FakeServer.sessions = ["t-old": Self.newScopes.replacingOccurrences(of: "}", with: #","expiresAt":"\#(soon)"}"#)]
         try Data("#!/bin/sh\nexit 1\n".utf8).write(to: home.appendingPathComponent("bin/t3"))
-        let keychain = Keychain(build: "fixed", items: [(fromOldBuild, "32d9263")])
+        let keychain = Keychain(items: [fromOldBuild])
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [FakeServer.self]
         let auth = T3Auth(machine: .thisMac(home: home), store: keychain, label: "Shades test", ttl: "30d", renewBefore: 7 * 24 * 60 * 60, http: URLSession(configuration: configuration))

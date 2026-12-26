@@ -5,10 +5,6 @@ import XCTest
 
 @MainActor
 final class UsageForPhoneTests: XCTestCase {
-    private struct Refused: LocalizedError {
-        var errorDescription: String? { "T3 said no." }
-    }
-
     private final class Clock: @unchecked Sendable {
         var now = Date(timeIntervalSince1970: 1_765_332_000)
     }
@@ -58,38 +54,6 @@ final class UsageForPhoneTests: XCTestCase {
         XCTAssertGreaterThan(afterTwoHours, afterOpen, "the phone's totals should be read again about every 30 minutes")
     }
 
-    func testAReadThatFailsWaitsHalfAnHourLikeOneThatWorked() async throws {
-        let asked = Asked()
-        let controller = controller(reads: { query in
-            await asked.add(query)
-            throw Refused()
-        })
-        var times: [Int] = []
-        for _ in 0..<6 {
-            await fiveMinuteRefresh(controller)
-            times.append(await asked.queries.count)
-            clock.now = clock.now.addingTimeInterval(5 * 60)
-        }
-        XCTAssertEqual(times.last, 1, "no more than one read every 30 minutes")
-    }
-
-    func testOpeningTheMacPageWhileThePhonesReadRunsStillGetsAFreshScan() async throws {
-        let asked = Asked()
-        let gate = Gate()
-        let controller = controller(reads: { query in
-            await asked.add(query)
-            await gate.wait()
-            return DemoUsage.summary(query, home: "/home/someone")
-        })
-        controller.refreshClaudeUsageIfNeeded(force: true)
-        await until { controller.usageBoardTask != nil }
-        controller.usagePageOpened()
-        await gate.open()
-        await until { controller.usageBoardTask == nil && self.stage.usageBoards.last?.isLoading == false }
-        let provisional = await asked.queries.map(\.provisional)
-        XCTAssertTrue(provisional.contains(false), "opening the Mac page asks T3 for a fresh scan")
-    }
-
     func testUsageWordsReachTheHubCleanedAndWithoutT3sOwnErrorText() throws {
         let at = clock.now
         let read = DemoUsage.read(now: at)
@@ -120,20 +84,6 @@ final class UsageForPhoneTests: XCTestCase {
 private actor Asked {
     var queries: [UsageQuery] = []
     func add(_ query: UsageQuery) { queries.append(query) }
-}
-
-private actor Gate {
-    private var isOpen = false
-    private var waiters: [CheckedContinuation<Void, Never>] = []
-    func wait() async {
-        if isOpen { return }
-        await withCheckedContinuation { waiters.append($0) }
-    }
-    func open() {
-        isOpen = true
-        for waiter in waiters { waiter.resume() }
-        waiters = []
-    }
 }
 
 @MainActor

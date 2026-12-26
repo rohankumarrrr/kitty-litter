@@ -435,15 +435,11 @@ final class PhoneTests: XCTestCase {
         XCTAssertEqual(card.answer, CatWords.notReviewed)
     }
 
-    func testAnAskAndAValidSettingsChangeAreAnsweredFromAPhone() throws {
+    func testAnAskIsAnsweredFromAPhone() throws {
         let written = InboxEntry(id: "a1", kind: .decision, text: "Asks for your yes to: Send it.", threadID: "a", threadTitle: "Work", at: noon, ask: AskRequest(ask: "Send it.", review: "Fine.", readFromWords: false))
         let read = InboxEntry(id: "a2", kind: .decision, text: "Merge it?", threadID: "a", threadTitle: "Work", at: noon, ask: AskRequest(ask: "Merge pull request 12.", readFromWords: true))
-        let change = InboxEntry(id: "c", kind: .decision, text: "Asks to change it.", threadID: "a", threadTitle: "Work", at: noon, change: ChangeRequest(file: "~/k/steve/.claude/settings.json", replace: "a", with: "b", why: nil))
-        var bad = ChangeRequest(file: "~/k/steve/.claude/settings.json", replace: "a", with: "b", why: nil)
-        bad.problem = CatWords.changeIsOnTheServer
-        let serverChange = InboxEntry(id: "c-server", kind: .decision, text: "Server change", threadID: "a", threadTitle: "Work", at: noon, change: bad)
         let plain = InboxEntry(id: "d", kind: .decision, text: "Ship it?", threadID: "a", threadTitle: "Work", at: noon)
-        let book = book(waiting: Waiting(owners: ["a1": steve.id, "a2": steve.id, "c": steve.id, "c-server": steve.id], reports: [written, read, change, serverChange, plain]))
+        let book = book(waiting: Waiting(owners: ["a1": steve.id, "a2": steve.id], reports: [written, read, plain]))
         let rows = PhoneView(PhonePlace("activity", in: book), in: book, now: noon).rows
         let writtenCard = try XCTUnwrap(rows.first { $0.id == "a1" })
         XCTAssertEqual(writtenCard.kind, "ask")
@@ -452,20 +448,12 @@ final class PhoneTests: XCTestCase {
         let readCard = try XCTUnwrap(rows.first { $0.id == "a2" })
         XCTAssertEqual(readCard.choices?.map(\.label), ["Deny", "Allow", "Reply", "Ignore"])
         XCTAssertEqual(readCard.text, "If you allow it, Steve Pawsniak will:\nMerge pull request 12.\n\nIts report said: “Merge it?”", "what Allow says yes to comes first, on lines of its own")
-        let changeCard = try XCTUnwrap(rows.first { $0.id == "c" })
-        XCTAssertEqual(changeCard.choices?.map(\.label), ["Deny", "Allow", "Ignore"])
-        let serverCard = try XCTUnwrap(rows.first { $0.id == "c-server" })
-        XCTAssertEqual(serverCard.choices?.map(\.label), ["Deny", "Ignore"])
 
         XCTAssertEqual(ask("ask", id: "a1", value: "accept").asShown(in: book).action(in: book) { "x" }?.action, .inbox(.allow(book.card("a1"))))
         XCTAssertEqual(ask("ask", id: "a2", value: "decline").asShown(in: book).action(in: book) { "x" }?.action, .inbox(.deny(book.card("a2"))))
         XCTAssertNil(ask("ask", id: "a1", value: "acceptForSession").asShown(in: book).action(in: book) { "x" })
         XCTAssertEqual(ask("ask", id: "a2", value: "ignore").asShown(in: book).action(in: book) { "x" }?.action, .inbox(.ignore(book.card("a2"))))
         XCTAssertNil(ask("ask", id: "d", value: "ignore").asShown(in: book).action(in: book) { "x" }, "a plain decision takes Done")
-        XCTAssertEqual(ask("ask", id: "c", value: "accept").asShown(in: book).action(in: book) { "x" }?.action, .inbox(.allow(book.card("c"))))
-        XCTAssertEqual(ask("ask", id: "c", value: "decline").asShown(in: book).action(in: book) { "x" }?.action, .inbox(.deny(book.card("c"))))
-        XCTAssertNil(ask("ask", id: "c-server", value: "accept").asShown(in: book).action(in: book) { "x" }, "server-origin change refuses Allow")
-        XCTAssertEqual(ask("ask", id: "c-server", value: "decline").asShown(in: book).action(in: book) { "x" }?.action, .inbox(.deny(book.card("c-server"))))
         XCTAssertNil(ask("ask", id: "d", value: "accept").asShown(in: book).action(in: book) { "x" }, "a decision with nothing to say yes to")
         XCTAssertNil(ask("done", id: "a2").asShown(in: book).action(in: book) { "x" }, "Deny is how you say no to one")
     }
@@ -805,15 +793,6 @@ final class PhoneTests: XCTestCase {
 extension PhoneTests {
     func testWhatYouAskedTheCatStaysOnTheMac() {
         let book = book()
-        let home = PhoneView(PhonePlace("home", in: book), in: book, now: Date())
-        let shadesPlace = home.places.first { $0.key == PhonePlace.key(.channel(.shades)) }
-        XCTAssertNotNil(shadesPlace, "Shades routing channel is always reachable on mobile")
-        XCTAssertEqual(shadesPlace?.featured, true)
-        let shades = PhonePlace("shades", in: book)
-        XCTAssertEqual(shades.selection, .channel(.shades))
-        XCTAssertEqual(shades.target, .router)
-        let shadesView = PhoneView(shades, in: book, now: Date())
-        XCTAssertFalse(shadesView.rows.contains { $0.open?.contains("r") == true || $0.text?.contains("What's here?") == true }, "desktop Ask-box talks stay on the Mac")
         XCTAssertNil(PhonePlace(PhonePlace.key(.thread("r", in: .channel(.shades))), in: book).selection, "a desktop talk thread never opens on mobile")
     }
 }

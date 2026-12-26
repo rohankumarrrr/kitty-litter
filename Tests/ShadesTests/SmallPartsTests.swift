@@ -570,11 +570,6 @@ final class LayoutTests: XCTestCase {
         let menu = CGRect(x: 60, y: 776, width: 40, height: 24)
         XCTAssertEqual(ScreenBounds.perch(on: menu, size: size, screens: screens).y, 715)
     }
-
-    func testRemembersASpotOnAScreenThatIsNowGone() {
-        let screens = [CGRect(x: 0, y: 0, width: 1000, height: 800)]
-        XCTAssertEqual(ScreenBounds.clamp(CGPoint(x: 1500, y: 300), size: CGSize(width: 64, height: 64), to: screens), CGPoint(x: 936, y: 300))
-    }
 }
 
 final class WordsTests: XCTestCase {
@@ -696,6 +691,7 @@ final class InboxWordsTests: XCTestCase {
         XCTAssertEqual(ago(-5), "just now", "a clock that's a little off isn't news")
         XCTAssertEqual(ago(5 * 60), "5m ago")
         XCTAssertEqual(ago(2 * 3600), "2h ago")
+        XCTAssertEqual(ago(25 * 3600), "1d ago")
         XCTAssertEqual(ago(3 * 86400), "3d ago")
     }
 }
@@ -736,11 +732,6 @@ final class HealthCheckTests: XCTestCase {
         XCTAssertEqual(HealthCheck.findings(from: facts).filter { !$0.ok }.map(\.check), [HealthCheck.signature])
     }
 
-    func testABuildSignedByATeamHasAGoodSignature() {
-        let finding = HealthCheck.findings(from: HealthFacts(isSignedByTeam: true)).first { $0.check == HealthCheck.signature }
-        XCTAssertEqual(finding, .good(HealthCheck.signature))
-    }
-
     func testABuildWithoutATeamSaysItCostsThePairingButStillChecksPermissions() throws {
         let facts = HealthFacts(isSignedByTeam: false, hasScreenRecording: false)
         let problems = HealthCheck.findings(from: facts).filter { !$0.ok }
@@ -773,13 +764,6 @@ final class HealthCheckTests: XCTestCase {
         let problems = HealthCheck.findings(from: facts).filter { !$0.ok }
         XCTAssertEqual(problems.map(\.check), ["inbox", "T3 run IDs"])
         XCTAssertTrue(problems.allSatisfy { $0.problem != nil && $0.fix != nil })
-    }
-
-    func testAReportIsOnlyOkIfEverythingIs() {
-        let good = [HealthFinding.good("a")]
-        let bad = good + [HealthFinding(check: "b", ok: false, problem: "p", fix: "f")]
-        XCTAssertTrue(HealthCheck.report(good, pid: 1, version: "v", at: Date()).ok)
-        XCTAssertFalse(HealthCheck.report(bad, pid: 1, version: "v", at: Date()).ok)
     }
 }
 

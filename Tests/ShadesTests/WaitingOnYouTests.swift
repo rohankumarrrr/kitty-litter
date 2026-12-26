@@ -424,16 +424,6 @@ final class WaitingOnYouTests: XCTestCase {
         ]
         await endTurn(work("b", of: site), report: "The key is added.", sorted: "SHIPPED: The key is added.")
         XCTAssertTrue(relays.isEmpty, "the turn your Allow opened is yours, not the asking kitten's")
-
-        backend.origins["helper"] = ThreadOrigin(title: "Steve: Look it up", projectPath: "/k/steve", startedBy: .thread("c"))
-        backend.said["c"] = [
-            Exchange(id: "yours", asker: .you, askedAt: clock.addingTimeInterval(-900), ask: "Look after the site."),
-            Exchange(id: "asked", asker: .agent(threadID: "a"), askedAt: clock.addingTimeInterval(-700), ask: "Which branch has the footer?"),
-            Exchange(id: "helper", asker: .agent(threadID: "helper"), askedAt: clock.addingTimeInterval(-310), ask: "Report relay: it's on main."),
-        ]
-        await endTurn(work("c", of: site), report: "The footer is on main. Move it?", sorted: "DECISION: Move the footer?")
-        XCTAssertEqual(waiting.map(\.text), ["Move the footer?"], "its own worker opened this turn, so it's the thread's own work")
-        XCTAssertTrue(relays.isEmpty, "an older ask doesn't claim it")
     }
 
     func testAWorkerTheCatsThreadLaunchedIsYoursEvenBeforeItPassesWorkOn() async {

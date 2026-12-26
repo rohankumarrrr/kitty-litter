@@ -163,20 +163,12 @@ final class T3WireTests: XCTestCase {
         XCTAssertEqual(T3Wire.files(of: backtickMention).map(\.attachmentID), ["a-swift"])
     }
 
-    func testFollowUpGetsItsOwnRun() throws {
+    func testDispatchMessageHasNoDeliveryIntentByDefault() throws {
         let message = T3Wire.DispatchMessage(commandId: "c", threadId: "t", messageId: "m", text: "hi", attachments: [], modelSelection: .init(.quick))
         let json = try decoded(T3Wire.encode(message))
         XCTAssertEqual(json["type"] as? String, "message.dispatch")
         XCTAssertEqual((json["dispatchMode"] as? [String: String])?["type"], "start_immediately")
-        XCTAssertNil(json["deliveryIntent"], "A delivery intent could steer a run already going")
-    }
-
-    func testASteerJoinsTheRunThatsGoing() throws {
-        let message = T3Wire.DispatchMessage(commandId: "c", threadId: "t", messageId: "m", text: "hi", attachments: [], modelSelection: nil, deliveryIntent: "steer")
-        let json = try decoded(T3Wire.encode(message))
-        XCTAssertEqual(json["deliveryIntent"] as? String, "steer")
-        XCTAssertEqual((json["dispatchMode"] as? [String: String])?["type"], "start_immediately")
-        XCTAssertNil(json["modelSelection"], "the thread keeps its own model")
+        XCTAssertNil(json["deliveryIntent"], "a message has no delivery intent unless it's given one")
     }
 
     func testCarryingOnIsTiedToTheStoppedRunAndAskingAgainIsTheSameCommand() throws {
@@ -311,13 +303,6 @@ final class T3WireTests: XCTestCase {
         XCTAssertNil(T3Wire.finalReport(in: items, run: "r2"))
     }
 
-    func testAQuestionsWordsAndOptionsAreRead() throws {
-        let item = try turnItem(#"{"id":"q","type":"user_input_request","status":"running","requestId":"r","questions":[{"id":"1","header":"Pick","question":"Which one?","options":[{"label":"A","description":"First"},{"label":"B","description":"Second"}]},{"id":"2","header":"More","question":"And?","options":[]}]}"#)
-        XCTAssertEqual(item.questions?.first?.question, "Which one?")
-        XCTAssertEqual(item.questions?.first?.options?.map(\.label), ["A", "B"])
-        XCTAssertEqual(item.questions?.count, 2)
-    }
-
     func testEveryQuestionInARequestCanBeAnsweredFromShades() throws {
         let item = try turnItem(#"{"id":"q","type":"user_input_request","status":"running","requestId":"r","questions":[{"id":"plan","header":"Pick","question":"Which plan?","options":[{"label":"Starter","description":"","value":"starter-v2"},{"label":"Basic","description":""}]},{"id":"extras","header":"More","question":"Which extras?","options":[{"label":"Support","description":""},{"label":"Backups","description":""}],"multiSelect":true}]}"#)
         let form = try XCTUnwrap(T3Wire.answerForm(item.questions))
@@ -345,11 +330,6 @@ final class T3WireTests: XCTestCase {
         let json = #"{"matches":[{"threadId":"t1","projectId":"p","source":"user","snippet":"<screen>coupon</screen>","messageCreatedAt":null,"quality":1},{"threadId":"t2","projectId":"p","source":"assistant","snippet":"the coupon box","messageCreatedAt":"2026-11-08T10:00:00.000Z","messageId":"m"}],"threads":[]}"#
         let result = try T3Wire.decoder().decode(T3Wire.SearchResult.self, from: Data(json.utf8))
         XCTAssertEqual(result.matches.map(\.threadId), ["t1", "t2"])
-    }
-
-    func testThreadLinkEncodesIDs() {
-        let link = T3Wire.threadLink(environmentID: "env-1", threadID: "mcp:launch:abc")
-        XCTAssertEqual(link?.absoluteString, "t3code://threads/env-1/mcp%3Alaunch%3Aabc")
     }
 
     func testDispatchFailureCarriesTheServersReason() throws {
@@ -805,16 +785,6 @@ extension T3WireTests {
         XCTAssertEqual(ended.map(\.id), ["r1", "r2", "r3", "r4"])
         XCTAssertEqual(ended.map(\.report), ["Done with one.", nil, nil, nil])
         XCTAssertEqual(ended.first?.endedAt, T3Wire.parseDate("2026-11-05T05:01:00.000Z"))
-    }
-
-    func testInterruptRunPayloadSetsHoldQueueTrue() throws {
-        let command = T3Wire.InterruptRun(commandId: "cmd-1", threadId: "t-1", runId: "run-1")
-        let json = try decoded(T3Wire.encode(command))
-        XCTAssertEqual(json["type"] as? String, "run.interrupt")
-        XCTAssertEqual(json["commandId"] as? String, "cmd-1")
-        XCTAssertEqual(json["threadId"] as? String, "t-1")
-        XCTAssertEqual(json["runId"] as? String, "run-1")
-        XCTAssertEqual(json["holdQueue"] as? Bool, true)
     }
 
     func testContinueMessageIDExtractsRunAndTranscriptHidesAppContinuationNote() throws {

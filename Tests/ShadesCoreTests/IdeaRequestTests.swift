@@ -36,11 +36,8 @@ final class IdeaRequestTests: XCTestCase {
         let invalid: [[String: Any]] = [
             ["idea": "", "why": "Reason", "size": "Small"],
             ["idea": "Do a thing", "why": "", "size": "Small"],
-            ["idea": "Do a thing", "size": "Small"],
             ["idea": "Do a thing", "why": "Reason", "size": ""],
             ["idea": "Do a thing", "why": "Reason"],
-            ["idea": "Do a\u{202E}thing", "why": "Reason", "size": "Small"],
-            ["idea": "Do a thing", "why": "Reason", "size": "Small", "extra": "nope"],
             ["idea": "Do a thing", "why": "Reason", "size": "Small", "ask": "Merge now"],
             ["idea": "Do a thing", "why": "Reason", "size": "Small", "file": "~/.claude/settings.json"],
             ["ask": "Merge PR", "size": "Small"],

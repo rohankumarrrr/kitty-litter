@@ -32,5 +32,5 @@ Journey: `journeys/check-myself.txt`.
 
 ## Gotchas
 
-- Demo mode writes no `health.json`, and prints a `[demo] health.json would say` line for each report instead. `testTheSelfCheckReportsEvenWhileSigningInToT3NeverFinishes` in `FlowTests` covers the report going out while T3 never answers.
+- Demo mode writes no `health.json`, and prints a `[demo] health.json would say` line for each report instead. `testT3ThatNeverAnswersIsCalledStuckAfterAWhile` in `FlowTests` covers the report going out while T3 never answers.
 - `t3 stuck` lasts until `t3 on`. Anything that asks T3 for a project waits on it till then, and then gets its answer.
