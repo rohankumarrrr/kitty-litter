@@ -293,12 +293,17 @@ struct PairingWorld: PhoneModel {
         if asking, phone.read("pressedCards.size") as? Int ?? 0 > 0 {
             return "the page asks for a code and still remembers cards you pressed"
         }
+        if asking, phone.read("Boolean(olderAsked || keptUnread || expanded.size || showing || previewing || finding)") as? Bool == true {
+            return "the page asks for a code and still holds state from the pairing before"
+        }
         if asking, let open = phone.read("[...document.querySelectorAll('dialog')].filter((sheet) => sheet.open).map((sheet) => sheet.id)") as? [String], !open.isEmpty {
             return "the page asks for a code with \(open) still open over it"
         }
-        if asking, let page = phone.read("document.title + document.body.outerHTML") as? String,
-           let left = ["Steve", "Work", "How's it going?", "Fine.", "example.com"].first(where: page.contains) {
-            return "the page asks for a code with \(left) from the pairing before still in it"
+        if asking, let page = phone.read("document.title + document.body.outerHTML") as? String {
+            let lowered = page.lowercased()
+            if let left = (page.contains("Work") ? "Work" : nil) ?? ["steve", "how's it going?", "fine.", "example.com"].first(where: lowered.contains) {
+                return "the page asks for a code with \(left) from the pairing before still in it"
+            }
         }
         if asking, inBox.contains(Self.halfTyped) || phone.stored.values.contains(where: { $0.contains(Self.halfTyped) }) {
             return "the page asks for a code and still keeps what you typed"

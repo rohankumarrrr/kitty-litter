@@ -860,6 +860,64 @@ final class PhonePageTests: XCTestCase {
         XCTAssertEqual(phone.errors, [])
     }
 
+    func testAPhoneYourMacNoLongerTakesClearsHeaderTargetSearchTimerAndSessionState() {
+        let reply = "See https://example.com/spec.pdf and ![a cat](https://example.com/cat.png)"
+        let mac = Mac(book(reply: reply))
+        let phone = open(threadKey, mac) { payload in
+            var copy = payload
+            var rows = copy["rows"] as? [[String: Any]] ?? []
+            rows.insert(["kind": "older", "title": "Load older"], at: 0)
+            copy["rows"] = rows
+            return copy
+        }
+        XCTAssertEqual(phone.read("$('pill').dataset.open") as? String, steveKey)
+        phone.tap("#unread")
+        XCTAssertEqual(phone.read("keptUnread") as? String, threadKey)
+        phone.tap(".older")
+        XCTAssertEqual(phone.read("olderAsked !== null") as? Bool, true)
+        phone.run("expanded.add('e1:reply')")
+        XCTAssertEqual(phone.read("expanded.size") as? Int, 1)
+        phone.tap(".bubble .link", "https://example.com/spec.pdf")
+        phone.tap("#linkcancel")
+        XCTAssertEqual(phone.read("previewing !== null") as? Bool, true)
+
+        mac.refusing = true
+        for stream in phone.streams { phone.end(stream) }
+        phone.advance(2.9)
+        phone.tap("#find")
+        phone.type("going", into: "#query")
+        XCTAssertEqual(phone.read("finding !== null") as? Bool, true)
+        phone.advance(1)
+        XCTAssertFalse(phone.isHidden("pair"), "the Mac no longer takes this phone's key")
+        XCTAssertNil(phone.read("$('pill').dataset.open") as? String, "the prior kitten's folder path goes with the pairing")
+        XCTAssertEqual(phone.read("$('pill').hasAttribute('data-open')") as? Bool, false)
+        XCTAssertEqual(phone.read("olderAsked === null") as? Bool, true)
+        XCTAssertEqual(phone.read("keptUnread === null") as? Bool, true)
+        XCTAssertEqual(phone.read("expanded.size") as? Int, 0)
+        XCTAssertEqual(phone.read("previewing === null") as? Bool, true)
+        XCTAssertEqual(phone.read("finding === null") as? Bool, true)
+        XCTAssertEqual(phone.read("$('found').childElementCount") as? Int, 0)
+        XCTAssertEqual(mac.searches, [], "a pending search debounce never fires after unpair")
+
+        mac.acts = []
+        mac.refusing = false
+        let served = phone.mac
+        phone.mac = { $0.path == "/pair" ? .json(["key": "paired-again"]) : served($0) }
+        phone.scan("ABCD-EFGH")
+        XCTAssertTrue(phone.isHidden("pair"), "the phone is paired again")
+        XCTAssertTrue(mac.acts.contains { $0.act == "seen" && $0.key == threadKey }, "a prior session's Mark unread never suppresses seen after re-pairing")
+
+        phone.tap(".file.web")
+        phone.tap("#linkcancel")
+        XCTAssertEqual(phone.read("showing !== null") as? Bool, true)
+        mac.refusing = true
+        for stream in phone.streams { phone.end(stream) }
+        phone.advance(5)
+        XCTAssertFalse(phone.isHidden("pair"))
+        XCTAssertEqual(phone.read("showing === null") as? Bool, true)
+        XCTAssertEqual(phone.errors, [])
+    }
+
     func testWhatAMessageSaysIsTextAndNoAddressInItLoadsOrOpensByItself() {
         let reply = "See https://example.com/docs and ![a cat](https://example.com/cat.png)\n\n<img src=x onerror=alert(1)> [run me](javascript:alert(1))"
         let mac = Mac(book(reply: reply))
@@ -1669,6 +1727,57 @@ final class PhonePageTests: XCTestCase {
         openPDF(phone)
         phone.tap("#fileshare")
         XCTAssertEqual(phone.read("shared") as? Int, 2)
+        XCTAssertEqual(phone.errors, [])
+    }
+
+    func testDismissingAFileByBackdropEscapeOrSwipeDuringCloseStopsAnInFlightShare() {
+        let phone = open(steveKey, Mac(book()))
+        let served = phone.mac
+        var isSlow = true
+        phone.mac = { [unowned self] request in
+            switch request.path {
+            case "/file-preview": return pages(request)
+            case "/workspace-file": return isSlow ? nil : .json([:])
+            default: return served(request)
+            }
+        }
+        phone.run("""
+            window.shared = 0;
+            window.File = class {};
+            navigator.share = async () => { shared += 1; };
+            document.startViewTransition = (draw) => { draw(); return { finished: Promise.resolve() }; };
+            """)
+
+        let dismissSteps: [(String, String)] = [
+            ("Escape", "$('filesheet').dispatchEvent(new Event('cancel', { cancelable: true }))"),
+            ("backdrop", "$('filesheet').dispatchEvent(new MouseEvent('click', { clientX: -10, clientY: -10 }))"),
+            ("swipe", """
+                (() => {
+                  const grab = $('filesheet').querySelector('.grab');
+                  grab.dispatchEvent(new PointerEvent('pointerdown', { button: 0, clientY: 0, timeStamp: 0 }));
+                  grab.dispatchEvent(new PointerEvent('pointermove', { clientY: 200, timeStamp: 50 }));
+                  grab.dispatchEvent(new PointerEvent('pointerup', { clientY: 200, timeStamp: 50 }));
+                })()
+                """),
+        ]
+
+        for (how, dismiss) in dismissSteps {
+            isSlow = true
+            openPDF(phone)
+            phone.tap("#fileshare")
+            phone.run(dismiss)
+            XCTAssertEqual(phone.read("$('filesheet').classList.contains('going')") as? Bool, true, how)
+            XCTAssertEqual(phone.read("$('filesheet').open") as? Bool, true, how)
+            isSlow = false
+            phone.settle()
+            XCTAssertEqual(phone.read("shared") as? Int, 0, "an in-flight share never fires after \(how) starts closing the sheet")
+            phone.advance(0.5)
+            XCTAssertEqual(phone.read("$('filesheet').open") as? Bool, false, how)
+        }
+
+        openPDF(phone)
+        phone.tap("#fileshare")
+        XCTAssertEqual(phone.read("shared") as? Int, 1)
         XCTAssertEqual(phone.errors, [])
     }
 

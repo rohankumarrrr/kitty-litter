@@ -175,6 +175,8 @@ enum PageFilePreview {
           previewSeq += 1;
           activeFilePreview = null;
           activePreviewData = null;
+          previewMode = 'formatted';
+          previewWrap = false;
           setPreviewHeader('', '');
           setPreviewNotice('');
           $('filemodes').hidden = true;
@@ -502,7 +504,7 @@ enum PageFilePreview {
           if (btn.disabled) return;
           const holding = pass;
           const target = activeFilePreview;
-          const isShown = () => target === activeFilePreview && $('filesheet').open && pass && pass === holding;
+          const isShown = () => target === activeFilePreview && $('filesheet').open && !$('filesheet').classList.contains('going') && pass && pass === holding;
           const name = (activePreviewData && activePreviewData.name) || target.name;
           const serverMime = activePreviewData && activePreviewData.mime;
           const previous = btn.textContent;
@@ -531,11 +533,11 @@ enum PageFilePreview {
           }
         }
 
-        $('fileclose').onclick = () => {
+        $('filesheet')._onClose = () => {
           previewSeq += 1;
           activeFilePreview = null;
-          closeSheet($('filesheet'));
         };
+        $('fileclose').onclick = () => closeSheet($('filesheet'));
         $('filecopy').onclick = () => copyPreviewText();
         $('fileshare').onclick = () => sharePreviewFile();
         """#

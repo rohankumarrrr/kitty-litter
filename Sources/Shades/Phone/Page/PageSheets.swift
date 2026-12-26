@@ -115,6 +115,7 @@ enum PageSheets {
 
         function closeSheet(sheet) {
           if (!sheet.open || sheet.classList.contains('going')) return;
+          if (sheet._onClose) sheet._onClose();
           let late = 0;
           const cleanup = () => {
             clearTimeout(late);

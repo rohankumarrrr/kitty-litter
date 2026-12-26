@@ -130,29 +130,47 @@ enum PagePairing {
         function pairing() {
           if (stream) stream.abort();
           stream = null;
+          clearTimeout(retry);
+          retry = null;
           held = null;
           view = null;
           cancelVoice();
           cancelTurn();
+          clearTimeout(finding);
+          finding = null;
+          clearTimeout(pressTimer);
+          pressTimer = null;
+          pressStart = null;
           kept.clear();
           seenIds.clear();
           openSteps.clear();
+          expanded.clear();
           answers.clear();
           pressedCards.clear();
           received = null;
           landing = null;
+          olderAsked = null;
+          keptUnread = null;
+          showing = null;
+          previewing = null;
+          pushKey = null;
+          usageBar = null;
+          jumped = false;
+          atFoot = false;
+          footY = 0;
+          searchY = 0;
           lastPlaces = [];
           const stored = localStorage.getItem('shades.key');
           if (!stored || stored === pass) for (const item of ['shades.key', 'shades.drafts']) localStorage.removeItem(item);
           pass = null;
           blank('home');
           $('words').value = '';
+          boxesLeft += 1;
+          attached.forEach((file) => { if (file.cancel) file.cancel(); });
           attached = [];
           chips();
           for (const sheet of document.querySelectorAll('dialog')) {
-            sheet.classList.remove('going');
-            sheet.style.translate = '';
-            sheet.style.transition = '';
+            cancelSheetClose(sheet);
             if (sheet.open) sheet.close();
           }
           $('found').replaceChildren();
@@ -161,6 +179,7 @@ enum PagePairing {
           banner('');
           for (const id of ['pillname', 'pillcat', 'label', 'alsotext', 'jumpnew', 'linktitle', 'linkaddress', 'marks']) $(id).replaceChildren();
           delete $('pillcat').dataset.cat;
+          delete $('pill').dataset.open;
           $('pill').removeAttribute('aria-label');
           $('linkopen').removeAttribute('href');
           $('query').value = '';

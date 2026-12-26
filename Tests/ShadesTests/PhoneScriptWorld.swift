@@ -138,8 +138,18 @@ enum PhoneScriptWorld {
               this.localName = tag.toLowerCase();
               this.tagName = tag.toUpperCase();
               this.nodeType = 1;
+              const dataAttr = (name) => 'data-' + name.replace(/[A-Z]/g, (letter) => '-' + letter.toLowerCase());
               this.attrs = new Map();
-              this.dataset = {};
+              this.dataset = new Proxy({}, {
+                get: (_, prop) => (typeof prop === 'string' ? this.attrs.get(dataAttr(prop)) : undefined),
+                set: (_, prop, value) => { if (typeof prop === 'string') this.attrs.set(dataAttr(prop), String(value)); return true; },
+                deleteProperty: (_, prop) => { if (typeof prop === 'string') this.attrs.delete(dataAttr(prop)); return true; },
+                has: (_, prop) => typeof prop === 'string' && this.attrs.has(dataAttr(prop)),
+                ownKeys: () => [...this.attrs.keys()].filter((name) => name.startsWith('data-')).map((name) => name.slice(5).replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())),
+                getOwnPropertyDescriptor: (_, prop) => (typeof prop === 'string' && this.attrs.has(dataAttr(prop))
+                  ? { enumerable: true, configurable: true, value: this.attrs.get(dataAttr(prop)) }
+                  : undefined),
+              });
               this.style = { setProperty(name, value) { this[name] = String(value); }, removeProperty(name) { delete this[name]; }, getPropertyValue(name) { return this[name] || ''; } };
               this.classList = new ClassList(this);
               this.disabled = false;
@@ -162,7 +172,6 @@ enum PhoneScriptWorld {
             setAttribute(name, value) {
               if (name === 'id') named.set(String(value), this);
               this.attrs.set(name, String(value));
-              if (name.startsWith('data-')) this.dataset[name.slice(5).replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())] = String(value);
               if (name === 'disabled') this.disabled = true;
               if (name === 'checked') this.checked = true;
               if (name === 'value') this.ownValue = String(value);

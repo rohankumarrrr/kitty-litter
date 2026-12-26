@@ -1027,6 +1027,7 @@ extension PhoneTests {
         let pairing = try XCTUnwrap(started.components(separatedBy: "\n}").first)
         XCTAssertTrue(pairing.contains("kept.clear();"), "cached pages go with the pairing")
         XCTAssertTrue(pairing.contains("pressedCards.clear();"), "cards you pressed go with the pairing")
+        XCTAssertTrue(pairing.contains("delete $('pill').dataset.open;"), "a kitten's folder path goes with the pairing")
         XCTAssertTrue(pairing.contains("$('found').replaceChildren();"), "what kittens said goes with the pairing")
         XCTAssertTrue(pairing.contains("'search', 'found']) $(id).hidden = true;"))
     }
