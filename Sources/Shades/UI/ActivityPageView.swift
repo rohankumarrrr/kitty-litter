@@ -1085,6 +1085,11 @@ final class ActivityPageView: QuietView {
         show(book)
     }
 
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        refreshTimes()
+    }
+
     func restyle() {
         lastSnapshot = nil
         boardRowCache = [:]

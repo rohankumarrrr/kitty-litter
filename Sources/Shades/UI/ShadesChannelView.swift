@@ -202,7 +202,7 @@ final class ShadesChannelView: QuietView, SpeechComposerTarget {
 
     override func viewDidUnhide() {
         super.viewDidUnhide()
-        if let book { show(in: book, isNewSelection: false) }
+        refreshTimes()
     }
 
     func restyle() {

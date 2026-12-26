@@ -44,7 +44,7 @@ extension ChannelPane {
     func send(_ answers: [[String]], to question: AgentQuestion) {
         parts.picked[question.shown] = nil
         let beganOnTheCard = parts.answers.removeValue(forKey: question.shown) != nil
-        if beganOnTheCard { recordEveryPart(answers, of: question) }
+        if beganOnTheCard || (question.form?.parts.count ?? 1) > 1 { recordEveryPart(answers, of: question) }
         onAction?(.answer(question, answers))
         updateComposer()
         arrange(force: true)

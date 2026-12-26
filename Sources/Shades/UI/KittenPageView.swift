@@ -234,7 +234,7 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
 
     override func viewDidUnhide() {
         super.viewDidUnhide()
-        if let book { show(channelID, in: book, isNewSelection: false) }
+        refreshTimes()
     }
 
     func restyle() {

@@ -286,6 +286,25 @@ final class ShadesRoutingChannelTests: XCTestCase {
         XCTAssertEqual(ages(on: page), ["16m", "17m", "17m"], "and when Settings or Routines closes over it")
     }
 
+    func testAgesOnShadesPageUpdateWhenUnhiddenWithinAMinuteAcrossAMinuteBoundary() {
+        let window = ChannelsWindow(defaults: nil)
+        let page = window.view.shadesPage
+        var clock = at.addingTimeInterval(110)
+        page.now = { clock }
+        window.view.show(agedBook())
+        window.view.select(.channel(.shades))
+        window.view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(ages(on: page), ["now", "1m", "1m"])
+
+        window.view.setCustomPage(NSView())
+        window.view.layoutSubtreeIfNeeded()
+        XCTAssertTrue(page.isHidden)
+        clock += 25
+        window.view.setCustomPage(nil)
+        window.view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(ages(on: page), ["1m", "2m", "2m"])
+    }
+
     func testAgesAreRightAsSoonAsYouSeeTheWindowAgain() {
         let window = ChannelsWindow(defaults: nil)
         defer { window.keepTimes(whileSeen: false) }

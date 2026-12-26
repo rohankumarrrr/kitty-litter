@@ -489,6 +489,26 @@ final class KittenPageTests: XCTestCase {
         XCTAssertEqual(ages(), ["6m", "9m"])
     }
 
+    func testAgesOnAKittensPageUpdateWhenUnhiddenWithinAMinuteAcrossAMinuteBoundary() {
+        let view = makeView()
+        var clock = at.addingTimeInterval(350)
+        view.kittenPage.now = { clock }
+        view.show(makeBook())
+        view.select(.channel(.of(steve)))
+        view.layoutSubtreeIfNeeded()
+        let page = view.kittenPage
+        let ages = { (page.inProgressRows + page.recentRows).map(\.content.age) }
+        XCTAssertEqual(ages(), ["now", "3m"])
+
+        view.setCustomPage(NSView())
+        view.layoutSubtreeIfNeeded()
+        XCTAssertTrue(page.isHidden)
+        clock += 25
+        view.setCustomPage(nil)
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(ages(), ["1m", "4m"])
+    }
+
     func testAKittensPageShowsANewestAnswerInPlainWords() throws {
         let cases: [(String, String)] = [
             ("**Done.** The *header* is live in `Header.swift`.", "Done. The header is live in Header.swift."),
