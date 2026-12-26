@@ -30,18 +30,12 @@ final class LockdownTests: XCTestCase {
         var settings = settings
         settings.quickMode = .approvalRequired
         let controller = AppController(
-            dependencies: AppDependencies(
-                backend: backend,
-                context: FakeContext(log: Log()),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: settings,
-                saveSettings: { [unowned self] in self.savedSettings = $0 },
-                kittens: { [unowned self] in self.kittens },
-                routerFolder: { "/shades/router" },
-                reportHealth: { [unowned self] _, lockdown in self.reported.append(lockdown) }
-            ),
+            dependencies: .fakes(backend: backend, settings: settings) {
+                $0.saveSettings = { [unowned self] in self.savedSettings = $0 }
+                $0.kittens = { [unowned self] in self.kittens }
+                $0.routerFolder = { "/shades/router" }
+                $0.reportHealth = { [unowned self] _, lockdown in self.reported.append(lockdown) }
+            },
             stage: stage,
             now: { [unowned self] in self.clock }
         )
@@ -63,8 +57,8 @@ final class LockdownTests: XCTestCase {
         }
     }
 
-    private func thread(_ id: String, of kitten: Kitten, status: AgentStatus = .running) -> AgentThread {
-        AgentThread(id: id, title: "Work", projectTitle: kitten.name, status: status, model: "m", updatedAt: clock, runtimeMode: .auto, projectPath: kitten.folder, lastRunID: "run-1", lastRunEndedAt: clock)
+    private func thread(_ id: String, title: String = "Work", of kitten: Kitten, status: AgentStatus = .running) -> AgentThread {
+        AgentThread(id: id, title: title, projectTitle: kitten.name, status: status, model: "m", updatedAt: clock, runtimeMode: .auto, projectPath: kitten.folder, lastRunID: "run-1", lastRunEndedAt: clock)
     }
 
     private func ask(_ words: String) async {
@@ -381,5 +375,135 @@ final class LockdownTests: XCTestCase {
         facts.lockdownKittenGone = true
         XCTAssertEqual(HealthCheck.findings(from: facts).first { $0.check == "lockdown" }?.ok, false)
         XCTAssertNil(HealthCheck.findings(from: HealthFacts()).first { $0.check == "lockdown" })
+    }
+
+    func testInboxBubbleDuringLockdownNamesOnlyItsKitten() async {
+        kittens = kittens.map { var kitten = $0; kitten.usesInbox = true; return kitten }
+        controller.lockdownPicked(builder)
+        let rent = thread("m", title: "Rent is overdue", of: money)
+        let page = thread("b", title: "Invoice page", of: builder)
+        controller.threadsChanged([rent, page])
+        backend.reports = ["m": "Rent is overdue. Pay it?", "b": "Built the invoice page."]
+        backend.replyTo = { prompt in
+            if prompt.text.contains("Rent is overdue. Pay it?") { return [.finished(fullText: "DECISION: Pay the rent?")] }
+            if prompt.text.contains("Built the invoice page.") { return [.finished(fullText: "SHIPPED: The invoice page.")] }
+            return nil
+        }
+        var moneyDone = rent
+        moneyDone.status = .completed
+        moneyDone.lastRunID = "run-2"
+        controller.threadsChanged([moneyDone, page])
+        await settle()
+        var builderDone = page
+        builderDone.status = .completed
+        builderDone.lastRunID = "run-2"
+        controller.threadsChanged([moneyDone, builderDone])
+        await settle()
+        let shown = stage.bubbles.compactMap { bubble -> String? in
+            if case .inbox(let words)? = bubble { return words }
+            return nil
+        }
+        XCTAssertFalse(shown.contains { $0.contains("Money") || $0.contains("Rent") }, "another kitten's inbox row reached the bubble: \(shown)")
+    }
+
+    func testItsOwnApprovalComesUpAfterAnotherKittensWasHeld() async {
+        controller.lockdownPicked(builder)
+        let theirs = ApprovalRequest(id: "a-m", threadID: "m", threadTitle: "Bills", kind: .command, summary: "pay", createdAt: clock)
+        let ours = ApprovalRequest(id: "a-b", threadID: "b", threadTitle: "Page", kind: .command, summary: "npm test", createdAt: clock.addingTimeInterval(1))
+        var other = thread("m", title: "Bills", of: money, status: .waitingForApproval)
+        other.pendingApprovals = [theirs]
+        let ownIdle = thread("b", title: "Page", of: builder)
+        controller.threadsChanged([other, ownIdle])
+        await settle()
+        var own = thread("b", title: "Page", of: builder, status: .waitingForApproval)
+        own.pendingApprovals = [ours]
+        controller.threadsChanged([other, own])
+        await settle()
+        if case .approval(let request, _, _)? = stage.bubble {
+            XCTAssertEqual(request.id, "a-b")
+        } else {
+            XCTFail("its own approval didn't come up by itself; bubble is \(String(describing: stage.bubble))")
+        }
+    }
+
+    func testItsOwnApprovalsCounterLeavesOutHeldOnes() async {
+        controller.lockdownPicked(builder)
+        let theirs = ApprovalRequest(id: "a-m", threadID: "m", threadTitle: "Bills", kind: .command, summary: "pay", createdAt: clock)
+        let ours = ApprovalRequest(id: "a-b", threadID: "b", threadTitle: "Page", kind: .command, summary: "npm test", createdAt: clock.addingTimeInterval(1))
+        var other = thread("m", title: "Bills", of: money, status: .waitingForApproval)
+        other.pendingApprovals = [theirs]
+        var own = thread("b", title: "Page", of: builder, status: .waitingForApproval)
+        own.pendingApprovals = [ours]
+        controller.threadsChanged([other, own])
+        await settle()
+        XCTAssertTrue(controller.away.contains(.approval("a-m")))
+        XCTAssertFalse(controller.away.contains(.approval("a-b")))
+        guard case .approval(let request, let position, let total)? = stage.bubble else { return XCTFail("\(String(describing: stage.bubble))") }
+        XCTAssertEqual(request.id, "a-b")
+        XCTAssertEqual("\(position) of \(total)", "1 of 1", "the bubble says there's another approval after this one")
+    }
+
+    func testClickingTheCatOpensTheAskBoxWhenOnlyAnotherKittensApprovalWaits() async {
+        controller.lockdownPicked(builder)
+        let theirs = ApprovalRequest(id: "a-m", threadID: "m", threadTitle: "Bills", kind: .command, summary: "pay", createdAt: clock)
+        var other = thread("m", title: "Bills", of: money, status: .waitingForApproval)
+        other.pendingApprovals = [theirs]
+        controller.threadsChanged([other])
+        await settle()
+        controller.catClicked()
+        await settle()
+        XCTAssertNotNil(stage.input, "the click did nothing: no Ask box and no bubble")
+    }
+
+    func testEscOnTheThinkingBubbleTakesTheAskBack() async {
+        controller.ask("Never mind this", snapshot: screen)
+        controller.bubbleDismissed(byClick: false)
+        await settle()
+        let withoutLockdown = backend.sent.count
+        controller.lockdownPicked(builder)
+        controller.ask("Never mind this", snapshot: screen)
+        controller.bubbleDismissed(byClick: false)
+        await settle()
+        XCTAssertEqual(withoutLockdown, 0)
+        XCTAssertEqual(backend.sent.count, 0, "an ask taken back with Esc still went to the kitten")
+    }
+
+    func testUnlistedThreadGetsNoScreenThroughTheStartedFallback() async {
+        var full = controller.settings
+        full.frontierMode = .fullAccess
+        controller.settingsEdited(full)
+        controller.lockdownPicked(builder)
+        var release: CheckedContinuation<Void, Never>?
+        let gate = Task { await withCheckedContinuation { release = $0 } }
+        backend.heldBeforeStarted = gate
+        controller.ask("Start the page", snapshot: nil)
+        for _ in 0..<20 { await Task.yield() }
+        await controller.replyTask?.value
+        await controller.flow?.value
+        var auto = controller.settings
+        auto.frontierMode = .auto
+        controller.settingsEdited(auto)
+        backend.heldBeforeStarted = nil
+        release?.resume()
+        await settle()
+        controller.ask("Now the total", snapshot: screen)
+        await settle()
+        let second = backend.sent.last
+        XCTAssertEqual(backend.sent.first?.prompt.runtimeMode, .fullAccess)
+        XCTAssertEqual(second?.threadID, "thread-1")
+        XCTAssertFalse(second?.prompt.text.contains("let total = 0") == true, "screen text reached an unlisted thread whose mode isn't known yet")
+    }
+
+    func testAnAskRightAfterARestartCarriesOnInThePinnedThread() async throws {
+        controller.lockdownPicked(builder)
+        controller.ask("Start the page", snapshot: nil)
+        await settle()
+        let pinned = controller.settings.lockdown?.thread
+        controller = makeController(settings: try XCTUnwrap(savedSettings))
+        controller.threadListWait = 2
+        controller.ask("Carry on", snapshot: nil)
+        await settle()
+        XCTAssertEqual(backend.sent.last?.mode, .forward)
+        XCTAssertEqual(controller.settings.lockdown?.thread, pinned)
     }
 }

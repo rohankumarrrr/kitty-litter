@@ -80,39 +80,6 @@ final class ConversationExperienceTests: XCTestCase {
         }
     }
 
-    private func click(_ target: NSView, in root: NSView) throws {
-        let mid = NSPoint(x: target.bounds.midX, y: target.bounds.midY)
-        let point = target.convert(mid, to: root.superview)
-        let hit = root.hitTest(point)
-        XCTAssertTrue(hit === target || hit?.isDescendant(of: target) == true)
-        let inWindow = target.convert(NSPoint(x: target.bounds.midX, y: target.bounds.midY), to: nil)
-        let winNum = root.window?.windowNumber ?? 0
-        let down = try XCTUnwrap(NSEvent.mouseEvent(
-            with: .leftMouseDown,
-            location: inWindow,
-            modifierFlags: [],
-            timestamp: 0,
-            windowNumber: winNum,
-            context: nil,
-            eventNumber: 1,
-            clickCount: 1,
-            pressure: 1
-        ))
-        let up = try XCTUnwrap(NSEvent.mouseEvent(
-            with: .leftMouseUp,
-            location: inWindow,
-            modifierFlags: [],
-            timestamp: 0.01,
-            windowNumber: winNum,
-            context: nil,
-            eventNumber: 1,
-            clickCount: 1,
-            pressure: 0
-        ))
-        target.mouseDown(with: down)
-        target.mouseUp(with: up)
-    }
-
     func testInputDrivenFollowingPausesOnWheelDragKeysSelectionAndResumesViaScrollAndButton() throws {
         Motion.forced = true
         let pane = ChannelPane(role: .thread)
@@ -147,7 +114,7 @@ final class ConversationExperienceTests: XCTestCase {
         XCTAssertEqual(fade.frame.height, 96, accuracy: 0.5)
         XCTAssertNil(fade.hitTest(NSPoint(x: fade.frame.midX, y: fade.frame.midY)))
 
-        try click(button, in: pane)
+        XCTAssertTrue(try Press.click(button) === button)
         XCTAssertTrue(pane.isFollowing)
         XCTAssertEqual(pane.scrollOffset, pane.bottomOffset, accuracy: 1)
         XCTAssertNil(pane.scrollBottomButton)
@@ -157,19 +124,7 @@ final class ConversationExperienceTests: XCTestCase {
         XCTAssertFalse(pane.isFollowing)
         pane.scrollOffset = max(pane.bottomOffset - 200, 0)
         let spaceButton = try XCTUnwrap(pane.scrollBottomButton)
-        let space = try XCTUnwrap(NSEvent.keyEvent(
-            with: .keyDown,
-            location: .zero,
-            modifierFlags: [],
-            timestamp: 0,
-            windowNumber: pane.window?.windowNumber ?? 0,
-            context: nil,
-            characters: " ",
-            charactersIgnoringModifiers: " ",
-            isARepeat: false,
-            keyCode: 49
-        ))
-        spaceButton.keyDown(with: space)
+        try Press.key(" ", keyCode: 49, on: spaceButton)
         XCTAssertTrue(pane.isFollowing)
         XCTAssertEqual(pane.scrollOffset, pane.bottomOffset, accuracy: 1)
 
@@ -406,7 +361,7 @@ final class ConversationExperienceTests: XCTestCase {
         firstMark.mouseExited(with: dummy)
         XCTAssertNil(wide.railPreview)
 
-        try click(firstMark, in: wide)
+        XCTAssertTrue(try Press.click(firstMark) === firstMark)
         XCTAssertFalse(wide.isFollowing)
         XCTAssertEqual(rail.activeID, firstMark.messageID)
         XCTAssertNotEqual(rail.activeID, bottomActive)

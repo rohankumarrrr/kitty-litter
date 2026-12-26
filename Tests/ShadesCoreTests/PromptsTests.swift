@@ -109,9 +109,16 @@ final class PromptsTests: XCTestCase {
         XCTAssertFalse(Prompts.forKitten(away, words: "hi", snapshot: nil, screenshotPath: nil, screenLeftOut: false).contains("correct something"))
     }
 
-    func testOnlyARealTrueLetsAScreenlessKittenUseTheFallbackAndAWronglyTypedFieldNeverOpensTheScreen() throws {
+    private func loadKitten(fields: String, file: StaticString = #filePath, line: UInt = #line) throws -> Kitten {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("kittens-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("rules")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(#"{"name":"Rules","role":"r","covers":"c",\#(fields)}"#.utf8).write(to: folder.appendingPathComponent("kitten.json"))
+        return try XCTUnwrap(Kittens.load(from: root).first, "\(fields): the kitten is gone, so its folder is nobody's and gets your screen", file: file, line: line)
+    }
+
+    func testOnlyARealTrueLetsAScreenlessKittenUseTheFallbackAndAWronglyTypedFieldNeverOpensTheScreen() throws {
         let cases: [(fields: String, seesScreen: Bool, waits: Bool)] = [
             (#""seesScreen":false"#, false, true),
             (#""seesScreen":false,"usesFallback":false"#, false, true),
@@ -125,20 +132,14 @@ final class PromptsTests: XCTestCase {
             (#""seesScreen":0"#, false, true),
             (#""usesFallback":true"#, true, false),
         ]
-        for (index, test) in cases.enumerated() {
-            let home = root.appendingPathComponent("\(index)")
-            let folder = home.appendingPathComponent("rules")
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try Data(#"{"name":"Rules","role":"r","covers":"c",\#(test.fields)}"#.utf8).write(to: folder.appendingPathComponent("kitten.json"))
-            let kitten = try XCTUnwrap(Kittens.load(from: home).first, "\(test.fields): the kitten is gone, so its folder is nobody's and gets your screen")
+        for test in cases {
+            let kitten = try loadKitten(fields: test.fields)
             XCTAssertEqual(kitten.seesScreen, test.seesScreen, test.fields)
             XCTAssertEqual(kitten.waitsForClaude, test.waits, test.fields)
         }
     }
 
     func testOnlyARealTrueLetsAScreenlessKittenTakeAttachedFilesAndNeverOpensTheScreen() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("kittens-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: root) }
         let cases: [(fields: String, seesScreen: Bool, takesAttached: Bool, refuses: Bool)] = [
             (#""seesScreen":false"#, false, false, true),
             (#""seesScreen":false,"takesAttachedFiles":false"#, false, false, true),
@@ -149,12 +150,8 @@ final class PromptsTests: XCTestCase {
             (#""seesScreen":false,"takesAttachedFiles":{}"#, false, false, true),
             (#""takesAttachedFiles":true"#, true, true, false),
         ]
-        for (index, test) in cases.enumerated() {
-            let home = root.appendingPathComponent("\(index)")
-            let folder = home.appendingPathComponent("rules")
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try Data(#"{"name":"Rules","role":"r","covers":"c",\#(test.fields)}"#.utf8).write(to: folder.appendingPathComponent("kitten.json"))
-            let kitten = try XCTUnwrap(Kittens.load(from: home).first, "\(test.fields): the kitten is gone, so its folder is nobody's and gets your screen")
+        for test in cases {
+            let kitten = try loadKitten(fields: test.fields)
             XCTAssertEqual(kitten.seesScreen, test.seesScreen, test.fields)
             XCTAssertEqual(kitten.takesAttachedFiles, test.takesAttached, test.fields)
             XCTAssertEqual(kitten.refusesAttachedFiles, test.refuses, test.fields)
@@ -752,8 +749,6 @@ final class PromptsTests: XCTestCase {
     }
 
     func testOnlyARealTrueLetsAScreenlessKittenSeeTheAppWindowAndNeverOpensTheScreen() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("kittens-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: root) }
         let cases: [(fields: String, seesScreen: Bool, seesAppWindow: Bool, refuses: Bool)] = [
             (#""seesScreen":false"#, false, false, true),
             (#""seesScreen":false,"seesAppWindow":false"#, false, false, true),
@@ -764,12 +759,8 @@ final class PromptsTests: XCTestCase {
             (#""seesScreen":false,"seesAppWindow":{}"#, false, false, true),
             (#""seesAppWindow":true"#, true, true, false),
         ]
-        for (index, test) in cases.enumerated() {
-            let home = root.appendingPathComponent("\(index)")
-            let folder = home.appendingPathComponent("rules")
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try Data(#"{"name":"Rules","role":"r","covers":"c",\#(test.fields)}"#.utf8).write(to: folder.appendingPathComponent("kitten.json"))
-            let kitten = try XCTUnwrap(Kittens.load(from: home).first, test.fields)
+        for test in cases {
+            let kitten = try loadKitten(fields: test.fields)
             XCTAssertEqual(kitten.seesScreen, test.seesScreen, test.fields)
             XCTAssertEqual(kitten.seesAppWindow, test.seesAppWindow, test.fields)
             XCTAssertEqual(kitten.refusesAppWindow, test.refuses, test.fields)

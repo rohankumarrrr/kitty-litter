@@ -27,13 +27,6 @@ final class PressUsageTests: XCTestCase {
         return calendar
     }
 
-    private func board() -> UsageBoard {
-        let read = DemoUsage.read(now: now)
-        let weeks = UsageReport.weeks(for: read.claude, now: now, local: local.timeZone)
-        let queries = UsageReport.queries(weeks: weeks, local: local, now: now, provisional: false)
-        return UsageBoard(limits: read.providers, claude: read.claude, weeks: weeks, weekly: DemoUsage.summary(queries.weekly, home: "/home/someone"), daily: DemoUsage.summary(queries.daily, home: "/home/someone"), home: "/home/someone")
-    }
-
     private func window() -> (KeyWindow, ChannelsView, Calls) {
         let panel = KeyWindow()
         let view = ChannelsView(frame: NSRect(origin: .zero, size: ChannelsWindow.size))
@@ -52,7 +45,7 @@ final class PressUsageTests: XCTestCase {
         let page = view.usagePage
         page.now = { self.now }
         page.local = local
-        page.show(board())
+        page.show(UsageBoard.demo(at: now, local: local))
         view.layoutSubtreeIfNeeded()
         return page
     }
@@ -65,39 +58,9 @@ final class PressUsageTests: XCTestCase {
         try Press.click(control, at: point, file: file, line: line)
     }
 
-    private func key(_ characters: String, keyCode: UInt16, in panel: NSWindow) throws {
-        for type in [NSEvent.EventType.keyDown, .keyUp] {
-            let event = try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode))
-            if type == .keyUp || !panel.performKeyEquivalent(with: event) { panel.sendEvent(event) }
-        }
-    }
-
     private func arrow(right: Bool, in panel: NSWindow) throws {
         let characters = String(Character(UnicodeScalar(right ? NSRightArrowFunctionKey : NSLeftArrowFunctionKey)!))
-        for type in [NSEvent.EventType.keyDown, .keyUp] {
-            let event = try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [.numericPad, .function], timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: right ? 124 : 123))
-            panel.sendEvent(event)
-        }
-    }
-
-    private func tab(to control: NSView, in panel: NSWindow, file: StaticString = #filePath, line: UInt = #line) {
-        panel.recalculateKeyViewLoop()
-        panel.makeFirstResponder(panel.contentView?.nextValidKeyView)
-        for _ in 0..<120 {
-            if panel.firstResponder === control { return }
-            panel.selectNextKeyView(nil)
-        }
-        XCTFail("Tab never reaches \(control.accessibilityLabel() ?? "\(type(of: control))")", file: file, line: line)
-    }
-
-    private func clickMenuItem(_ title: String, in menu: OpalMenuView) throws {
-        let index = try XCTUnwrap(menu.entries.firstIndex {
-            if case .action(let action) = $0 { return action.title == title }
-            return false
-        }, "menu has \(title)")
-        let point = NSPoint(x: menu.rowFrames[index].midX, y: menu.rowFrames[index].midY)
-        XCTAssertTrue(try Press.hit(menu, at: point) === menu)
-        try Press.click(menu, at: point)
+        try key(characters, keyCode: right ? 124 : 123, modifiers: [.numericPad, .function], in: panel)
     }
 
     func testUsageInTheAccountMenuOpensThePageByMouseAndAnotherSectionClosesIt() throws {

@@ -7,20 +7,6 @@ import XCTest
 
 @MainActor
 final class EscapeDismissalTests: XCTestCase {
-    private final class HiddenPanel: QuietPanel {
-        var key = false {
-            didSet { Press.keyWindow = key ? self : nil }
-        }
-        private var shown = false
-        override var isVisible: Bool { shown }
-        override var isKeyWindow: Bool { key }
-        override func orderFrontRegardless() { shown = true }
-        override func orderFront(_ sender: Any?) { shown = true }
-        override func makeKeyAndOrderFront(_ sender: Any?) { shown = true }
-        override func makeKey() {}
-        override func orderOut(_ sender: Any?) { shown = false }
-    }
-
     private let screen = NSRect(x: 0, y: 0, width: 1200, height: 800)
     private let motion = Motion.forced
     private let claimsKeys = Hotkeys.shared.claimsKeys
@@ -40,19 +26,12 @@ final class EscapeDismissalTests: XCTestCase {
         QuietFocus.fullKeyboardAccess = { NSApplication.shared.isFullKeyboardAccessEnabled }
     }
 
-    private func makeController(stage: AppStage) -> AppController {
+    private func makeController(stage: AppStage, backend: AgentBackend = FakeBackend()) -> AppController {
         let log = Log()
         let controller = AppController(
-            dependencies: AppDependencies(
-                backend: FakeBackend(),
-                context: FakeContext(log: log),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: Settings(),
-                saveSettings: { _ in },
-                routerFolder: { "/shades/router" }
-            ),
+            dependencies: .fakes(backend: backend, log: log) {
+                $0.routerFolder = { "/shades/router" }
+            },
             stage: stage
         )
         stage.controller = controller
@@ -250,22 +229,8 @@ final class EscapeDismissalTests: XCTestCase {
         hotkeys.claimsKeys = false
         let stage = AppStage(cat: CatController(), hotkeys: hotkeys)
         let backend = FakeBackend()
-        let log = Log()
-        let controller = AppController(
-            dependencies: AppDependencies(
-                backend: backend,
-                context: FakeContext(log: log),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: Settings(),
-                saveSettings: { _ in },
-                routerFolder: { "/shades/router" }
-            ),
-            stage: stage
-        )
+        let controller = makeController(stage: stage, backend: backend)
         controller.threadListWait = 0
-        stage.controller = controller
         defer { stage.bubble.hide() }
 
         let release = AsyncStream.makeStream(of: Void.self)

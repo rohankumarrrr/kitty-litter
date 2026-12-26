@@ -48,7 +48,7 @@ final class SelectionTests: XCTestCase {
         }
     }
 
-    private static func hex(_ color: NSColor) -> UInt32 {
+    static func hex(_ color: NSColor) -> UInt32 {
         let srgb = color.usingColorSpace(.sRGB)!
         return [srgb.redComponent, srgb.greenComponent, srgb.blueComponent].reduce(UInt32(0)) { $0 << 8 | UInt32((min(max($1, 0), 1) * 255).rounded()) }
     }

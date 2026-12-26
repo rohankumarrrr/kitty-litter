@@ -13,6 +13,7 @@ final class ChangeRequestFlowTests: XCTestCase {
     private var stage: FakeStage!
     private var controller: AppController!
     private var kittens: [Kitten] = []
+    private var readKittens: (() -> [Kitten])?
     private var notified: [NeedsYouAlert] = []
     private var withdrawn: [String] = []
     private var savedInbox: Inbox?
@@ -42,22 +43,14 @@ final class ChangeRequestFlowTests: XCTestCase {
         var settings = Settings()
         settings.quickModel = ModelChoice(provider: "claudeAgent", model: "claude-haiku-5-5", effort: "medium")
         controller = AppController(
-            dependencies: AppDependencies(
-                backend: backend,
-                context: FakeContext(log: Log()),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: settings,
-                saveSettings: { _ in },
-                kittens: { [unowned self] in self.kittens },
-                home: home.path,
-                routerFolder: { "/shades/router" },
-                inbox: Inbox(since: .distantPast),
-                saveInbox: { [unowned self] in self.savedInbox = $0 },
-                notify: { [unowned self] in self.notified.append($0) },
-                withdrawNotifications: { [unowned self] in self.withdrawn += $0 }
-            ),
+            dependencies: .fakes(backend: backend, settings: settings) {
+                $0.kittens = { [unowned self] in self.readKittens?() ?? self.kittens }
+                $0.home = home.path
+                $0.routerFolder = { "/shades/router" }
+                $0.saveInbox = { [unowned self] in self.savedInbox = $0 }
+                $0.notify = { [unowned self] in self.notified.append($0) }
+                $0.withdrawNotifications = { [unowned self] in self.withdrawn += $0 }
+            },
             stage: stage,
             now: { [unowned self] in self.clock }
         )
@@ -80,10 +73,6 @@ final class ChangeRequestFlowTests: XCTestCase {
 
     private func thread(_ id: String, of kitten: Kitten, status: AgentStatus = .completed) -> AgentThread {
         AgentThread(id: id, title: "\(kitten.name): Fix the install", projectTitle: nil, status: status, model: "m", updatedAt: clock, projectPath: kitten.folder, lastRunID: "run-\(id)", lastRunEndedAt: clock)
-    }
-
-    private final class TestWindow: ChannelsPanel {
-        override var isKeyWindow: Bool { true }
     }
 
     private func finishClawde(_ report: String, threadID: String = "w", on machine: Machine = .mac, runtimeMode: RuntimeMode? = nil) async throws -> InboxEntry {
@@ -274,7 +263,7 @@ final class ChangeRequestFlowTests: XCTestCase {
                 keys: FakeKeys(),
                 settings: Settings(),
                 saveSettings: { _ in },
-                kittens: { [unowned self] in self.kittens },
+                kittens: { [unowned self] in self.readKittens?() ?? self.kittens },
                 home: home.path,
                 routerFolder: { "/shades/router" },
                 inbox: try JSONDecoder().decode(Inbox.self, from: JSONEncoder().encode(kept)),
@@ -548,30 +537,7 @@ final class ChangeRequestFlowTests: XCTestCase {
         try Data(initialProfile.utf8).write(to: profileURL)
         try Data(steveProfile.utf8).write(to: URL(fileURLWithPath: "\(steve.folder)/kitten.json"))
 
-        var settings = Settings()
-        settings.quickModel = ModelChoice(provider: "claudeAgent", model: "claude-haiku-5-5", effort: "medium")
-        controller = AppController(
-            dependencies: AppDependencies(
-                backend: backend,
-                context: FakeContext(log: Log()),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: settings,
-                saveSettings: { _ in },
-                kittens: { Kittens.load(from: kittensDir) },
-                home: home.path,
-                routerFolder: { "/shades/router" },
-                inbox: Inbox(since: .distantPast),
-                saveInbox: { [unowned self] in self.savedInbox = $0 },
-                notify: { [unowned self] in self.notified.append($0) },
-                withdrawNotifications: { [unowned self] in self.withdrawn += $0 }
-            ),
-            stage: stage,
-            now: { [unowned self] in self.clock }
-        )
-        controller.threadListWait = 0
-        controller.reportDelay = 0
+        readKittens = { Kittens.load(from: kittensDir) }
         controller.channelsPressed()
 
         let beforeKitten = try XCTUnwrap(Kittens.load(from: kittensDir).first { $0.folder == clawde.folder })

@@ -35,21 +35,13 @@ final class AskFlowTests: XCTestCase {
         settings.quickModel = ModelChoice(provider: "claudeAgent", model: "claude-haiku-5-5", effort: "medium")
         settings.notifyFinished = .on
         controller = AppController(
-            dependencies: AppDependencies(
-                backend: backend,
-                context: FakeContext(log: Log()),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: settings,
-                saveSettings: { _ in },
-                kittens: { [unowned self] in self.kittens },
-                home: NSTemporaryDirectory(),
-                routerFolder: { "/shades/router" },
-                inbox: Inbox(since: .distantPast),
-                saveInbox: { [unowned self] in self.savedInbox = $0 },
-                notify: { [unowned self] in self.notified.append($0) }
-            ),
+            dependencies: .fakes(backend: backend, settings: settings) {
+                $0.kittens = { [unowned self] in self.kittens }
+                $0.home = NSTemporaryDirectory()
+                $0.routerFolder = { "/shades/router" }
+                $0.saveInbox = { [unowned self] in self.savedInbox = $0 }
+                $0.notify = { [unowned self] in self.notified.append($0) }
+            },
             stage: stage,
             now: { [unowned self] in self.clock }
         )

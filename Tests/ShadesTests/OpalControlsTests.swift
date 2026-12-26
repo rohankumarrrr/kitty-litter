@@ -29,18 +29,6 @@ final class OpalControlsTests: XCTestCase {
         }
     }
 
-    private func click(at point: NSPoint, in view: NSView) throws {
-        let window = try XCTUnwrap(view.window)
-        window.contentView?.layoutSubtreeIfNeeded()
-        let root = try XCTUnwrap(window.contentView?.superview)
-        let location = view.convert(point, to: nil)
-        let target = try XCTUnwrap(root.hitTest(root.convert(location, from: nil)))
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-            type == .leftMouseDown ? target.mouseDown(with: event) : target.mouseUp(with: event)
-        }
-    }
-
     override func setUp() async throws {
         QuietFocus.fullKeyboardAccess = { true }
     }
@@ -133,7 +121,7 @@ final class OpalControlsTests: XCTestCase {
         segments.onPick = { picks.append($0) }
         root.addSubview(segments)
         XCTAssertEqual(segments.frame.height, 32)
-        try click(at: NSPoint(x: segments.bounds.width * 0.5, y: segments.bounds.midY), in: segments)
+        try Press.click(segments, at: NSPoint(x: segments.bounds.width * 0.5, y: segments.bounds.midY))
         XCTAssertEqual(segments.selected, 1)
         window.makeFirstResponder(segments)
         try sendKey("", keyCode: 124, to: window)
@@ -269,7 +257,7 @@ final class OpalControlsTests: XCTestCase {
         try Press.click(select)
         let selectMenu = try XCTUnwrap(root.subviews.compactMap { $0 as? OpalOverlayScrim }.last?.subviews.compactMap { $0 as? OpalMenuView }.first)
         let row = try XCTUnwrap(selectMenu.rowRect(at: 2))
-        try click(at: NSPoint(x: row.midX, y: row.midY), in: selectMenu)
+        try Press.click(selectMenu, at: NSPoint(x: row.midX, y: row.midY))
         XCTAssertEqual(select.selected, 2)
         XCTAssertEqual(picked, [2])
 
@@ -317,7 +305,7 @@ final class OpalControlsTests: XCTestCase {
 
         var menu = openMenu()
         let copy = try XCTUnwrap(menu.rowRect(at: 1))
-        try click(at: NSPoint(x: copy.midX, y: copy.midY), in: menu)
+        try Press.click(menu, at: NSPoint(x: copy.midX, y: copy.midY))
         XCTAssertEqual(chosen, ["Copy"])
         XCTAssertTrue(window.firstResponder === words, "picking something")
 

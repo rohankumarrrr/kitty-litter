@@ -14,23 +14,11 @@ final class T3ThreadListTests: XCTestCase {
         relationship: String? = nil,
         archivedAt: String? = nil
     ) -> String {
-        T3Fixtures.threadTemplate
-            .replacingOccurrences(of: "__ID__", with: id)
-            .replacingOccurrences(of: "__PROJECT__", with: project)
-            .replacingOccurrences(of: "__TITLE__", with: title ?? "Thread \(id)")
-            .replacingOccurrences(of: "__STATUS__", with: status)
-            .replacingOccurrences(of: "__UPDATED__", with: updatedAt)
-            .replacingOccurrences(of: #""__PENDING__""#, with: pending)
-            .replacingOccurrences(of: #""__PARENT__""#, with: parent.map { #""\#($0)""# } ?? "null")
-            .replacingOccurrences(of: #""__RELATIONSHIP__""#, with: relationship.map { #""\#($0)""# } ?? "null")
-            .replacingOccurrences(of: #""__ARCHIVED__""#, with: archivedAt.map { #""\#($0)""# } ?? "null")
+        T3Fixtures.thread(id: id, title: title, project: project, status: status, updatedAt: updatedAt, pending: pending, parent: parent, relationship: relationship, archivedAt: archivedAt)
     }
 
     private func project(id: String = "project-1", title: String = "Shades", root: String = "/code/shades") -> String {
-        T3Fixtures.projectTemplate
-            .replacingOccurrences(of: "__ID__", with: id)
-            .replacingOccurrences(of: "__TITLE__", with: title)
-            .replacingOccurrences(of: "__ROOT__", with: root)
+        T3Fixtures.project(id: id, title: title, root: root)
     }
 
     func testAThreadCarriesItsProjectsOwnRepositoriesHoweverManyProjectsShareThem() throws {

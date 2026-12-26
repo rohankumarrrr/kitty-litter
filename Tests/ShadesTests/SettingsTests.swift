@@ -19,19 +19,11 @@ final class SettingsTests: XCTestCase {
         var settings = Settings()
         settings.quickMode = .approvalRequired
         controller = AppController(
-            dependencies: AppDependencies(
-                backend: backend,
-                context: FakeContext(log: Log()),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: settings,
-                saveSettings: { [unowned self] in self.savedSettings = $0 },
-                kittens: { [unowned self] in self.kittens },
-                routerFolder: { "/shades/router" },
-                inbox: Inbox(since: .distantPast),
-                saveInbox: { _ in }
-            ),
+            dependencies: .fakes(backend: backend, settings: settings) {
+                $0.saveSettings = { [unowned self] in self.savedSettings = $0 }
+                $0.kittens = { [unowned self] in self.kittens }
+                $0.routerFolder = { "/shades/router" }
+            },
             stage: stage,
             now: { [unowned self] in self.clock }
         )

@@ -36,24 +36,6 @@ final class DesktopAppTests: XCTestCase {
         )
     }
 
-    private func menuBar() -> MenuBar {
-        let bar = outOfSight { MenuBar() }
-        bar.onAsk = { [unowned controller] in controller!.askPressed() }
-        bar.onFix = { [unowned controller] in controller!.fixPressed() }
-        bar.onKittens = { [unowned controller] in controller!.kittensPressed() }
-        bar.onMessages = { [unowned controller] in controller!.channelsPressed() }
-        bar.messagesSummary = { [unowned controller] in controller!.messagesMenuLine }
-        bar.onSettings = { [unowned controller] in controller!.settingsPressed() }
-        bar.isDoNotDisturb = { [unowned controller] in controller!.settings.doNotDisturb }
-        bar.onDoNotDisturb = { [unowned controller] in controller!.doNotDisturbPressed() }
-        bar.canPairPhone = { false }
-        bar.lockdownKittens = { [unowned controller] in controller!.loadKittens() }
-        bar.lockedDownKitten = { [unowned controller] in controller!.settings.lockdown?.kitten }
-        bar.onLockdown = { [unowned controller] in controller!.lockdownPicked($0) }
-        bar.held = [.ask, .fix, .messages]
-        return bar
-    }
-
     private func settle() async {
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in DispatchQueue.main.async { done.resume() } }
         await controller.flow?.value
@@ -192,7 +174,7 @@ final class DesktopAppTests: XCTestCase {
     }
 
     func testTheWindowMenuListsTheKittyLittersWindowOnce() throws {
-        let bar = menuBar()
+        let bar = Press.menuBar(for: controller)
         bar.installMainMenu()
         defer {
             NSApp.mainMenu = nil
@@ -258,7 +240,7 @@ final class DesktopAppTests: XCTestCase {
     }
 
     func testClickingTheDockIconOpensTheKittyLitter() {
-        let delegate = AppDelegate(controller: controller, menuBar: menuBar())
+        let delegate = AppDelegate(controller: controller, menuBar: Press.menuBar(for: controller))
         XCTAssertFalse(delegate.applicationShouldHandleReopen(NSApplication.shared, hasVisibleWindows: true), "the cat is always showing, so that's never the question")
         XCTAssertEqual(stage.channelsShown.count, 1)
         stage.isChannelsCovered = true
@@ -267,14 +249,14 @@ final class DesktopAppTests: XCTestCase {
     }
 
     func testSwitchingToTheAppOpensItsWindowUnlessItStartedAtLogin() throws {
-        let delegate = AppDelegate(controller: controller, menuBar: menuBar())
+        let delegate = AppDelegate(controller: controller, menuBar: Press.menuBar(for: controller))
         delegate.applicationDidBecomeActive(Notification(name: NSApplication.didBecomeActiveNotification))
         XCTAssertEqual(stage.channelsShown.count, 1, "⌘Tab, or opening it from the Dock or Finder, shows its window")
         delegate.applicationDidBecomeActive(Notification(name: NSApplication.didBecomeActiveNotification))
         XCTAssertEqual(stage.channelsShown.count, 1, "already open, so nothing more happens")
 
         stage.hideChannels()
-        let atLogin = AppDelegate(controller: controller, menuBar: menuBar())
+        let atLogin = AppDelegate(controller: controller, menuBar: Press.menuBar(for: controller))
         atLogin.launched(by: try loginEvent())
         atLogin.applicationDidBecomeActive(Notification(name: NSApplication.didBecomeActiveNotification))
         XCTAssertEqual(stage.channelsShown.count, 1, "starting at login brings up the cat and no window")
@@ -296,7 +278,7 @@ final class DesktopAppTests: XCTestCase {
     }
 
     func testTheDockMenuOffersAskFixAndDoNotDisturb() async throws {
-        let bar = menuBar()
+        let bar = Press.menuBar(for: controller)
         let delegate = AppDelegate(controller: controller, menuBar: bar)
         let dock = try XCTUnwrap(delegate.applicationDockMenu(NSApplication.shared))
         XCTAssertEqual(dock.items.map(\.title), ["Ask…", "Fix What I'm Looking At", "", CatWords.doNotDisturb])
@@ -324,7 +306,7 @@ final class DesktopAppTests: XCTestCase {
     }
 
     func testTheMainMenuIsAMacAppsWithTheStatusMenusActionsWhereTheyFit() {
-        let main = menuBar().mainMenu()
+        let main = Press.menuBar(for: controller).mainMenu()
         XCTAssertEqual(main.items.map(\.title), [CatWords.appName, "File", "Edit", "View", "Window", "Help"])
         XCTAssertEqual(main.items.first?.submenu?.items.map(\.title), [
             "About \(CatWords.appName)", "", "Settings…", CatWords.pairItem, "", CatWords.doNotDisturb, CatWords.lockdown, "",
@@ -336,7 +318,7 @@ final class DesktopAppTests: XCTestCase {
     }
 
     func testTheAppMenusSystemItemsDoWhatEveryMacAppsDo() throws {
-        let main = menuBar().mainMenu()
+        let main = Press.menuBar(for: controller).mainMenu()
         let expected: [(String, Selector, String, NSEvent.ModifierFlags)] = [
             ("About \(CatWords.appName)", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), "", .command),
             ("Hide \(CatWords.appName)", #selector(NSApplication.hide(_:)), "h", .command),
@@ -373,7 +355,7 @@ final class DesktopAppTests: XCTestCase {
     }
 
     func testEachMainMenuActionDoesWhatItSays() async throws {
-        let bar = menuBar()
+        let bar = Press.menuBar(for: controller)
         var checked = 0
         bar.extras = [MenuBar.Extra(title: "Check Myself") { checked += 1 }]
         let main = bar.mainMenu()
@@ -397,7 +379,7 @@ final class DesktopAppTests: XCTestCase {
     }
 
     func testTheMainMenusShortcutsWorkFromTheKeyboardAndNoTwoShareAKey() async throws {
-        let bar = menuBar()
+        let bar = Press.menuBar(for: controller)
         let main = bar.mainMenu()
         try await press(",", .command, in: main)
         XCTAssertEqual(stage.settingsShown.count, 1, "⌘, opens Settings")
@@ -412,7 +394,7 @@ final class DesktopAppTests: XCTestCase {
     }
 
     func testThePairItemOnlyShowsWithAPhoneToPair() throws {
-        let bar = menuBar()
+        let bar = Press.menuBar(for: controller)
         var phone = false
         bar.canPairPhone = { phone }
         let main = bar.mainMenu()

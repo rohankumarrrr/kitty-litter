@@ -10,6 +10,19 @@ public struct Step<State> {
     }
 }
 
+public func step<State>(
+    _ name: String,
+    when isPossible: @escaping (State) -> Bool,
+    _ change: @escaping (inout State) -> Void
+) -> Step<State> {
+    Step(name) { state in
+        guard isPossible(state) else { return nil }
+        var next = state
+        change(&next)
+        return next
+    }
+}
+
 public struct Counterexample: CustomStringConvertible {
     public let steps: [String]
     public let problem: String

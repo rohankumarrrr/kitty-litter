@@ -1,6 +1,7 @@
 import Foundation
 import ShadesCore
 @testable import ShadesT3
+import TestSupport
 import XCTest
 
 final class StopAndCarryOnT3Tests: XCTestCase {

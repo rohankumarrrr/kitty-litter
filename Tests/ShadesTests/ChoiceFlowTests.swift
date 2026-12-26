@@ -1,7 +1,5 @@
 import AppKit
-import CryptoKit
 import Foundation
-import Network
 @testable import Shades
 import ShadesContext
 import ShadesCore
@@ -9,110 +7,7 @@ import ShadesCore
 import TestSupport
 import XCTest
 
-private final class ChoiceLocalT3: @unchecked Sendable {
-    struct Asked { var method: String; var path: String; var authorization: String?; var body: String }
-    private let lock = NSLock()
-    private var connections: [NWConnection] = []
-    private var listener: NWListener!
-    private let queue = DispatchQueue(label: "choice-local-t3")
-    private(set) var port: UInt16 = 0
-    var answer: (Asked) -> (Int, [String: String], String)
-    var reply: ((String) -> String?)?
-
-    init(answer: @escaping (Asked) -> (Int, [String: String], String)) async throws {
-        self.answer = answer
-        let parameters = NWParameters.tcp
-        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
-        let listener = try NWListener(using: parameters)
-        self.listener = listener
-        listener.newConnectionHandler = { [weak self] in self?.take($0) }
-        port = await withCheckedContinuation { done in
-            listener.stateUpdateHandler = { state in
-                if case .ready = state { done.resume(returning: listener.port!.rawValue); listener.stateUpdateHandler = nil }
-                if case .failed = state { done.resume(returning: 0); listener.stateUpdateHandler = nil }
-            }
-            listener.start(queue: queue)
-        }
-    }
-
-    var origin: String { "http://127.0.0.1:\(port)" }
-    func stop() { listener.cancel(); lock.withLock { connections }.forEach { $0.cancel() } }
-
-    private func take(_ connection: NWConnection) {
-        lock.withLock { connections.append(connection) }
-        connection.start(queue: queue)
-        http(connection, Data())
-    }
-
-    private func http(_ connection: NWConnection, _ held: Data) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] data, _, _, error in
-            guard let self, let data, error == nil else { return }
-            let all = held + data
-            guard let split = all.range(of: Data("\r\n\r\n".utf8)) else { return self.http(connection, all) }
-            let lines = String(decoding: all[..<split.lowerBound], as: UTF8.self).components(separatedBy: "\r\n")
-            var headers: [String: String] = [:]
-            for line in lines.dropFirst() {
-                let parts = line.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-                if parts.count == 2 { headers[parts[0].lowercased()] = parts[1] }
-            }
-            let body = all[split.upperBound...]
-            if body.count < Int(headers["content-length"] ?? "0")! { return self.http(connection, all) }
-            let first = lines[0].split(separator: " ")
-            let request = Asked(method: String(first[0]), path: String(first[1].split(separator: "?")[0]), authorization: headers["authorization"], body: String(decoding: body, as: UTF8.self))
-            let (status, extra, text) = self.answer(request)
-            if status == 200, let key = headers["sec-websocket-key"] {
-                let accept = Data(Insecure.SHA1.hash(data: Data((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").utf8))).base64EncodedString()
-                connection.send(content: Data("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: \(accept)\r\n\r\n".utf8), completion: .contentProcessed { _ in })
-                return self.frames(connection)
-            }
-            let base = ["HTTP/1.1 \(status) X", "Content-Type: application/json", "Content-Length: \(text.utf8.count)", "Connection: close"]
-            let head = (base + extra.map { "\($0): \($1)" }).joined(separator: "\r\n")
-            connection.send(content: Data((head + "\r\n\r\n" + text).utf8), completion: .contentProcessed { _ in connection.cancel() })
-        }
-    }
-
-    private static func unmasked(_ data: [UInt8]) -> [String] {
-        var found: [String] = []
-        var at = 0
-        while at + 6 <= data.count {
-            var length = Int(data[at + 1] & 127)
-            var start = at + 2
-            if length == 126 { length = Int(data[at + 2]) << 8 | Int(data[at + 3]); start = at + 4 }
-            guard start + 4 + length <= data.count else { break }
-            let mask = Array(data[start..<start + 4])
-            found.append(String(decoding: (0..<length).map { data[start + 4 + $0] ^ mask[$0 % 4] }, as: UTF8.self))
-            at = start + 4 + length
-        }
-        return found
-    }
-
-    private func frames(_ connection: NWConnection) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] data, _, _, error in
-            guard let self, let data, error == nil else { return }
-            if let reply = self.reply {
-                for frame in Self.unmasked([UInt8](data)) {
-                    guard let text = reply(frame) else { continue }
-                    let bytes = Data(text.utf8)
-                    let head = bytes.count < 126 ? Data([0x82, UInt8(bytes.count)]) : Data([0x82, 126, UInt8(bytes.count >> 8), UInt8(bytes.count & 255)])
-                    connection.send(content: head + bytes, completion: .contentProcessed { _ in })
-                }
-            }
-            self.frames(connection)
-        }
-    }
-}
-
-private final class ChoiceMemoryCredentials: T3CredentialStoring, @unchecked Sendable {
-    private let lock = NSLock()
-    private var stored: T3Credential?
-    init(_ credential: T3Credential) { stored = credential }
-    func load() throws -> T3Credential? { lock.withLock { stored } }
-    func save(_ credential: T3Credential) throws { lock.withLock { stored = credential } }
-    func delete(sessionID: String) throws { lock.withLock { if stored?.sessionID == sessionID { stored = nil } } }
-    func newestUnreadableSessionID() throws -> String? { nil }
-}
-
-private final class ChoiceCounter: @unchecked Sendable {
+final class DispatchCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var value = 0
     func increment() { lock.withLock { value += 1 } }
@@ -120,12 +15,64 @@ private final class ChoiceCounter: @unchecked Sendable {
 }
 
 @MainActor
+extension XCTestCase {
+    func rejectingRealT3Backend(whoseThreadSaid report: String, threads threadIDs: [String]) async throws -> (T3Backend, DispatchCounter) {
+        let runObj: [String: Any] = ["id": "run-1", "userMessageId": "m-1", "status": "completed", "ordinal": 1]
+        let said: [String: Any] = ["id": "said-1", "type": "assistant_message", "status": "completed", "runId": "run-1", "text": report, "startedAt": "2026-11-05T04:00:00.000Z"]
+        let parts = try [[runObj], [said]].map { String(decoding: try JSONSerialization.data(withJSONObject: $0), as: UTF8.self) }
+        let run = #""runs":\#(parts[0]),"turnItems":\#(parts[1]),"messages":[]"#
+        let dispatches = DispatchCounter()
+        let sessionJSON = #"{"authenticated":true,"permissions":["orchestration:read","orchestration:operate","filesystem:read","access:write"],"expiresAt":"2099-01-01T00:00:00.000Z"}"#
+        let local = try await LocalT3 { asked in
+            switch asked.path {
+            case "/.well-known/t3/environment": return (200, [:], #"{"environmentId":"e","serverVersion":"1","orchestrationProtocolVersion":2}"#)
+            case "/api/auth/session": return (200, [:], sessionJSON)
+            case "/ws": return (200, [:], "")
+            default: return (204, [:], "")
+            }
+        }
+        local.reply = LocalT3.rpc { _, _, id, tag in
+            if tag == "orchestration.subscribeShell" {
+                let threads = threadIDs.map { threadID in
+                    #"{"id":"\#(threadID)","projectId":"p","title":"Rollout","status":"completed","updatedAt":"2026-01-01T00:00:00.000Z","modelSelection":{"instanceId":"claudeAgent","model":"m"},"lineage":{},"latestRunId":"run-1","activeRunId":null}"#
+                }.joined(separator: ",")
+                return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshot":{"projects":[{"id":"p","title":"P","workspaceRoot":"/p"}],"threads":[\#(threads)]}}]}"#
+            }
+            if tag == "orchestration.subscribeThread" {
+                return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshotSequence":1,"projection":{"thread":{"title":"Rollout","runtimeMode":"full-access","modelSelection":{"instanceId":"claudeAgent","model":"m"}},\#(run)}}]}"#
+            }
+            if tag == "orchestration.dispatchCommand" {
+                dispatches.increment()
+                return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Failure","cause":[{"_tag":"Fail","error":{"message":"Thread rejected dispatch"}}]}}"#
+            }
+            return nil
+        }
+        addTeardownBlock { local.stop() }
+        let store = MemoryCredentialStore()
+        try store.save(T3Credential(sessionID: "saved", token: "t-saved"))
+        var machine = T3Machine.server(
+            Server(address: URL(string: local.origin)!, environmentID: "e", signInHost: "box"),
+            ssh: URL(fileURLWithPath: "/usr/bin/false"),
+            takesPlainHTTPToThisMac: true
+        )
+        machine.probeTimeout = 1
+        let backend = T3Backend(
+            machine: machine,
+            credentials: store,
+            label: "Shades review",
+            sessionTTL: "30d",
+            renewBefore: 3600,
+            revokesSignInsItDidntMake: false,
+            openLink: { _ in }
+        )
+        return (backend, dispatches)
+    }
+}
+
+@MainActor
 final class ChoiceFlowTests: XCTestCase {
     private var backend: FakeBackend!
-    private var stage: FakeStage!
     private var controller: AppController!
-    private var kittens: [Kitten] = []
-    private var savedInbox: Inbox?
     private var notified: [NeedsYouAlert] = []
     private let clock = Date(timeIntervalSince1970: 1_795_000_000)
     private let clawde = Kitten(name: "Clawde", role: "The system", covers: "", folder: "/k/clawde", usesInbox: true)
@@ -133,12 +80,7 @@ final class ChoiceFlowTests: XCTestCase {
     private var sorted = "NOTE: Waiting for your choice."
     private var reviewReply = "Option 1 is safer. Option 2 bundles a deploy with deleting old logs."
 
-    private final class TestWindow: ChannelsPanel {
-        override var isKeyWindow: Bool { true }
-    }
-
     override func setUp() async throws {
-        kittens = [clawde, steve]
         backend = FakeBackend()
         backend.replyTo = { [unowned self] prompt in
             if prompt.text.contains("quietly bundles two separate actions") {
@@ -149,30 +91,7 @@ final class ChoiceFlowTests: XCTestCase {
             }
             return nil
         }
-        stage = FakeStage(log: Log())
-        var settings = Settings()
-        settings.quickModel = ModelChoice(provider: "claudeAgent", model: "claude-haiku-5-5", effort: "medium")
-        controller = AppController(
-            dependencies: AppDependencies(
-                backend: backend,
-                context: FakeContext(log: Log()),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: settings,
-                saveSettings: { _ in },
-                kittens: { [unowned self] in self.kittens },
-                home: NSTemporaryDirectory(),
-                routerFolder: { "/shades/router" },
-                inbox: Inbox(since: .distantPast),
-                saveInbox: { [unowned self] in self.savedInbox = $0 },
-                notify: { [unowned self] in self.notified.append($0) }
-            ),
-            stage: stage,
-            now: { [unowned self] in self.clock }
-        )
-        controller.threadListWait = 0
-        controller.reportDelay = 0
+        controller = makeController(backend: backend, kittens: [clawde, steve])
     }
 
     private func thread(_ id: String, of kitten: Kitten, status: AgentStatus = .completed) -> AgentThread {
@@ -198,32 +117,6 @@ final class ChoiceFlowTests: XCTestCase {
         await until {
             self.controller.filing.isEmpty && self.controller.inbox.entries.contains { $0.threadID == id && $0.choice != nil }
         }
-    }
-
-    private func hostWindow(_ view: ChannelsView, size: NSSize = NSSize(width: 1120, height: 800)) -> ChannelsPanel {
-        view.frame = NSRect(origin: .zero, size: size)
-        let window = TestWindow()
-        window.setContentSize(size)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        view.layoutSubtreeIfNeeded()
-        return window
-    }
-
-    private func sendKey(_ characters: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags = [], in window: NSWindow) throws {
-        let event = try XCTUnwrap(NSEvent.keyEvent(
-            with: .keyDown,
-            location: .zero,
-            modifierFlags: modifiers,
-            timestamp: 0,
-            windowNumber: window.windowNumber,
-            context: nil,
-            characters: characters,
-            charactersIgnoringModifiers: characters,
-            isARepeat: false,
-            keyCode: keyCode
-        ))
-        window.sendEvent(event)
     }
 
     func testChoiceBlockReviewsSavesCountsInWaitingAndSendsAppMarkedNote() async throws {
@@ -489,87 +382,19 @@ final class ChoiceFlowTests: XCTestCase {
         }
     }
 
-    private func finishedRun(saying report: String) throws -> String {
-        let run: [String: Any] = ["id": "run-1", "userMessageId": "m-1", "status": "completed", "ordinal": 1]
-        let said: [String: Any] = ["id": "said-1", "type": "assistant_message", "status": "completed", "runId": "run-1", "text": report, "startedAt": "2026-11-05T04:00:00.000Z"]
-        let parts = try [[run], [said]].map { String(decoding: try JSONSerialization.data(withJSONObject: $0), as: UTF8.self) }
-        return #""runs":\#(parts[0]),"turnItems":\#(parts[1]),"messages":[]"#
-    }
-
-    private func rejectingRealT3Backend(whoseThreadSaid report: String) async throws -> (T3Backend, ChoiceCounter) {
-        let run = try finishedRun(saying: report)
-        let dispatches = ChoiceCounter()
-        let sessionJSON = #"{"authenticated":true,"permissions":["orchestration:read","orchestration:operate","filesystem:read","access:write"],"expiresAt":"2099-01-01T00:00:00.000Z"}"#
-        let local = try await ChoiceLocalT3 { asked in
-            switch asked.path {
-            case "/.well-known/t3/environment": return (200, [:], #"{"environmentId":"e","serverVersion":"1","orchestrationProtocolVersion":2}"#)
-            case "/api/auth/session": return (200, [:], sessionJSON)
-            case "/ws": return (200, [:], "")
-            default: return (204, [:], "")
-            }
-        }
-        local.reply = { frame in
-            if frame.contains("Ping") { return #"{"_tag":"Pong"}"# }
-            guard let request = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any],
-                  let id = request["id"] else { return nil }
-            let tag = request["tag"] as? String
-            if tag == "orchestration.subscribeShell" {
-                let threads = ["t-reject", "t-confirm-reject"].map { threadID in
-                    #"{"id":"\#(threadID)","projectId":"p","title":"Rollout","status":"completed","updatedAt":"2026-01-01T00:00:00.000Z","modelSelection":{"instanceId":"claudeAgent","model":"m"},"lineage":{},"latestRunId":"run-1","activeRunId":null}"#
-                }.joined(separator: ",")
-                return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshot":{"projects":[{"id":"p","title":"P","workspaceRoot":"/p"}],"threads":[\#(threads)]}}]}"#
-            }
-            if tag == "orchestration.subscribeThread" {
-                return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshotSequence":1,"projection":{"thread":{"title":"Rollout","runtimeMode":"full-access","modelSelection":{"instanceId":"claudeAgent","model":"m"}},\#(run)}}]}"#
-            }
-            if tag == "orchestration.dispatchCommand" {
-                dispatches.increment()
-                return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Failure","cause":[{"_tag":"Fail","error":{"message":"Thread rejected dispatch"}}]}}"#
-            }
-            return nil
-        }
-        addTeardownBlock { local.stop() }
-        let store = ChoiceMemoryCredentials(T3Credential(sessionID: "saved", token: "t-saved"))
-        var machine = T3Machine.server(
-            Server(address: URL(string: local.origin)!, environmentID: "e", signInHost: "box"),
-            ssh: URL(fileURLWithPath: "/usr/bin/false"),
-            takesPlainHTTPToThisMac: true
-        )
-        machine.probeTimeout = 1
-        let backend = T3Backend(
-            machine: machine,
-            credentials: store,
-            label: "Shades review",
-            sessionTTL: "30d",
-            renewBefore: 3600,
-            revokesSignInsItDidntMake: false,
-            openLink: { _ in }
-        )
-        return (backend, dispatches)
-    }
-
     private func makeController(backend: AgentBackend, kittens: [Kitten]) -> AppController {
         let stage = FakeStage(log: Log())
         var settings = Settings()
         settings.quickModel = ModelChoice(provider: "claudeAgent", model: "claude-haiku-5-5", effort: "medium")
         let controller = AppController(
-            dependencies: AppDependencies(
-                backend: backend,
-                context: FakeContext(log: Log()),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: settings,
-                saveSettings: { _ in },
-                kittens: { kittens },
-                home: NSTemporaryDirectory(),
-                routerFolder: { "/shades/router" },
-                inbox: Inbox(since: .distantPast),
-                saveInbox: { _ in },
-                notify: { _ in }
-            ),
+            dependencies: .fakes(backend: backend, settings: settings) {
+                $0.kittens = { kittens }
+                $0.home = NSTemporaryDirectory()
+                $0.routerFolder = { "/shades/router" }
+                $0.notify = { [unowned self] in self.notified.append($0) }
+            },
             stage: stage,
-            now: { self.clock }
+            now: { [unowned self] in self.clock }
         )
         controller.threadListWait = 0
         controller.reportDelay = 0
@@ -594,7 +419,7 @@ final class ChoiceFlowTests: XCTestCase {
         let options = asked.options.map { ["label": $0.label, "does": $0.does] }
         let block: [String: Any] = ["choose": asked.choose, "why": asked.why, "options": options]
         let json = String(decoding: try JSONSerialization.data(withJSONObject: block), as: UTF8.self)
-        let (realT3, dispatches) = try await rejectingRealT3Backend(whoseThreadSaid: "Ready.\n\n```shades-request\n\(json)\n```")
+        let (realT3, dispatches) = try await rejectingRealT3Backend(whoseThreadSaid: "Ready.\n\n```shades-request\n\(json)\n```", threads: ["t-reject", "t-confirm-reject"])
         let localController = makeController(backend: realT3, kittens: [clawde])
         let replyEntry = InboxEntry(id: "choice-reject", kind: .decision, text: "The fix touches checkout retries.", threadID: "t-reject", threadTitle: "Clawde: Rollout", at: clock, choice: sampleChoice())
         localController.inbox.ask(replyEntry, startedBy: .you, held: false)
@@ -806,10 +631,7 @@ final class ChoiceFlowTests: XCTestCase {
 
         XCTAssertLessThanOrEqual(dialog.sendButton.frame.maxY, dialog.card.bounds.height)
         XCTAssertLessThanOrEqual(dialog.sendButton.frame.maxX, dialog.card.bounds.width)
-        let centerInWindow = dialog.sendButton.convert(NSPoint(x: dialog.sendButton.bounds.midX, y: dialog.sendButton.bounds.midY), to: nil)
-        let root = try XCTUnwrap(window.contentView?.superview ?? window.contentView)
-        let hitView = root.hitTest(root.convert(centerInWindow, from: nil))
-        XCTAssertTrue(hitView === dialog.sendButton)
+        XCTAssertTrue(try Press.hit(dialog.sendButton) === dialog.sendButton)
         try Press.click(dialog.sendButton)
         XCTAssertEqual(actions, [.inbox(.choose(book.card("choice-4opt"), option: 1))])
     }

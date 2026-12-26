@@ -1,6 +1,7 @@
 import Foundation
 import ShadesCore
 @testable import ShadesT3
+import TestSupport
 import XCTest
 
 final class T3Wave4SendTests: XCTestCase {
@@ -32,12 +33,7 @@ final class T3Wave4SendTests: XCTestCase {
             default: return (204, [:], "")
             }
         }
-        local.reply = { frame in
-            if frame.contains("Ping") { return #"{"_tag":"Pong"}"# }
-            guard let request = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any],
-                  let id = request["id"] as? String,
-                  let tag = request["tag"] as? String
-            else { return nil }
+        local.reply = LocalT3.rpc { _, request, id, tag in
             let payload = request["payload"] as? [String: Any]
             let commandType = payload?["type"] as? String
             recorded.add(tag: tag, commandType: commandType)
@@ -168,12 +164,7 @@ final class T3Wave4SendTests: XCTestCase {
             default: return (204, [:], "")
             }
         }
-        local.reply = { [weak local] frame in
-            if frame.contains("Ping") { return #"{"_tag":"Pong"}"# }
-            guard let request = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any],
-                  let id = request["id"] as? String,
-                  let tag = request["tag"] as? String
-            else { return nil }
+        local.reply = LocalT3.rpc { [weak local] _, request, id, tag in
             let payload = request["payload"] as? [String: Any]
             switch tag {
             case "orchestration.subscribeThread":

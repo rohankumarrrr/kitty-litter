@@ -60,14 +60,6 @@ final class WindowShellTests: XCTestCase {
         return (window, view)
     }
 
-    private func press(_ control: NSView, in view: NSView, file: StaticString = #filePath, line: UInt = #line) throws {
-        view.layoutSubtreeIfNeeded()
-        let hit = try Press.hit(control, file: file, line: line)
-        XCTAssertTrue(hit === control || hit.isDescendant(of: control), "hit lands on control", file: file, line: line)
-        try Press.click(control, file: file, line: line)
-        view.layoutSubtreeIfNeeded()
-    }
-
     func testSectionStripTogglesPanelsLeavesPageAloneAndSlidesOpenBar() throws {
         let (_, view) = host(makeBook(unread: ["t-pepper-1"]))
         XCTAssertEqual(view.activeSection, .activity)

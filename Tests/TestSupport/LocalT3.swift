@@ -1,25 +1,36 @@
 import CryptoKit
+import Foundation
 import Network
-import ShadesCore
-@testable import ShadesT3
-import XCTest
 
-final class LocalT3: @unchecked Sendable {
-    struct Asked { var method: String; var path: String; var authorization: String?; var body: String }
+public final class LocalT3: @unchecked Sendable {
+    public struct Asked {
+        public var method: String
+        public var path: String
+        public var authorization: String?
+        public var body: String
+
+        public init(method: String, path: String, authorization: String?, body: String) {
+            self.method = method
+            self.path = path
+            self.authorization = authorization
+            self.body = body
+        }
+    }
+
     private let lock = NSLock()
     private var _asked: [Asked] = []
     private var connections: [NWConnection] = []
     private var listener: NWListener!
     private let queue = DispatchQueue(label: "local-t3")
-    private(set) var port: UInt16 = 0
-    var answer: (Asked) -> (Int, [String: String], String)
-    var reply: ((String) -> String?)?
-    var holds: (Asked) -> Bool = { _ in false }
+    public private(set) var port: UInt16 = 0
+    public var answer: (Asked) -> (Int, [String: String], String)
+    public var reply: ((String) -> String?)?
+    public var holds: (Asked) -> Bool = { _ in false }
     private var held: [() -> Void] = []
-    var asked: [Asked] { lock.withLock { _asked } }
-    var holding: Int { lock.withLock { held.count } }
+    public var asked: [Asked] { lock.withLock { _asked } }
+    public var holding: Int { lock.withLock { held.count } }
 
-    func letGo() {
+    public func letGo() {
         let answers = lock.withLock {
             defer { held = [] }
             return held
@@ -27,7 +38,7 @@ final class LocalT3: @unchecked Sendable {
         queue.sync { answers.forEach { $0() } }
     }
 
-    init(answer: @escaping (Asked) -> (Int, [String: String], String)) async throws {
+    public init(answer: @escaping (Asked) -> (Int, [String: String], String)) async throws {
         self.answer = answer
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
@@ -43,11 +54,22 @@ final class LocalT3: @unchecked Sendable {
         }
     }
 
-    var origin: String { "http://127.0.0.1:\(port)" }
-    func drop() { lock.withLock { connections }.forEach { $0.cancel() } }
-    func stop() { listener.cancel(); lock.withLock { connections }.forEach { $0.cancel() } }
+    public var origin: String { "http://127.0.0.1:\(port)" }
+    public func drop() { lock.withLock { connections }.forEach { $0.cancel() } }
+    public func stop() { listener.cancel(); lock.withLock { connections }.forEach { $0.cancel() } }
 
-    func push(_ text: String) {
+    public static func rpc(_ handle: @escaping (_ frame: String, _ request: [String: Any], _ id: String, _ tag: String) -> String?) -> (String) -> String? {
+        { frame in
+            if frame.contains("Ping") { return #"{"_tag":"Pong"}"# }
+            guard let request = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any],
+                  let id = request["id"] as? String,
+                  let tag = request["tag"] as? String
+            else { return nil }
+            return handle(frame, request, id, tag)
+        }
+    }
+
+    public func push(_ text: String) {
         let bytes = Data(text.utf8)
         let packet = Self.head(of: bytes.count) + bytes
         for connection in lock.withLock({ connections }) {
@@ -132,4 +154,3 @@ final class LocalT3: @unchecked Sendable {
         }
     }
 }
-

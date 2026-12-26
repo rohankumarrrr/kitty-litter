@@ -88,45 +88,12 @@ final class PressChromeTests: XCTestCase {
         try Press.click(control, file: file, line: line)
     }
 
-    @discardableResult
-    private func click(at point: NSPoint, in view: NSView, file: StaticString = #filePath, line: UInt = #line) throws -> NSView {
-        let window = try XCTUnwrap(view.window, file: file, line: line)
-        window.contentView?.layoutSubtreeIfNeeded()
-        let root = try XCTUnwrap(window.contentView?.superview, file: file, line: line)
-        let location = view.convert(point, to: nil)
-        let target = try XCTUnwrap(root.hitTest(root.convert(location, from: nil)), file: file, line: line)
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1), file: file, line: line)
-            type == .leftMouseDown ? target.mouseDown(with: event) : target.mouseUp(with: event)
-        }
-        return target
-    }
-
-    private func key(_ characters: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags = [], in panel: NSWindow, file: StaticString = #filePath, line: UInt = #line) throws {
-        for type in [NSEvent.EventType.keyDown, .keyUp] {
-            let event = try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode), file: file, line: line)
-            if type == .keyUp || !panel.performKeyEquivalent(with: event) { panel.sendEvent(event) }
-        }
-    }
-
     private func space(in panel: NSWindow) throws { try key(" ", keyCode: 49, in: panel) }
     private func escape(in panel: NSWindow) throws { try key("\u{1b}", keyCode: 53, in: panel) }
     private func returnKey(in panel: NSWindow) throws { try key("\r", keyCode: 36, in: panel) }
     private func arrow(_ up: Bool, modifiers: NSEvent.ModifierFlags = [], in panel: NSWindow) throws {
         let characters = String(Character(UnicodeScalar(up ? NSUpArrowFunctionKey : NSDownArrowFunctionKey)!))
         try key(characters, keyCode: up ? 126 : 125, modifiers: modifiers.union([.numericPad, .function]), in: panel)
-    }
-
-    private func tab(to control: NSView, in panel: NSWindow, file: StaticString = #filePath, line: UInt = #line) {
-        panel.recalculateKeyViewLoop()
-        panel.makeFirstResponder(panel.contentView?.nextValidKeyView)
-        var stops: [String] = []
-        for _ in 0..<80 {
-            if panel.firstResponder === control { return }
-            stops.append((panel.firstResponder as? NSView)?.accessibilityLabel() ?? "\(type(of: panel.firstResponder!))")
-            panel.selectNextKeyView(nil)
-        }
-        XCTFail("Tab never reaches \(control.accessibilityLabel() ?? "\(type(of: control))"), only \(stops)", file: file, line: line)
     }
 
     private func tabAndSpace(_ control: NSView, in panel: NSWindow, file: StaticString = #filePath, line: UInt = #line) throws {
@@ -168,18 +135,6 @@ final class PressChromeTests: XCTestCase {
         view.select(.channel(.of(steve)))
         try tabAndSpace(try button(CatWords.issues(1), in: view.kittenPage), in: panel)
         XCTAssertEqual(view.selection, .activity)
-    }
-
-    private func clickMenuItem(_ title: String, in menu: OpalMenuView, file: StaticString = #filePath, line: UInt = #line) throws {
-        let index = try XCTUnwrap(menu.entries.firstIndex {
-            if case .action(let action) = $0 { return action.title == title }
-            return false
-        }, "menu has \(title)", file: file, line: line)
-        let rect = menu.rowFrames[index]
-        let point = NSPoint(x: rect.midX, y: rect.midY)
-        let hit = try Press.hit(menu, at: point, file: file, line: line)
-        XCTAssertTrue(hit === menu, "click on \(title) hits menu", file: file, line: line)
-        try Press.click(menu, at: point, file: file, line: line)
     }
 
     func testClickingActivityReturnsFromAChannelAndFoldsThePanel() throws {
@@ -786,13 +741,13 @@ extension PressChromeTests {
         try key("k", keyCode: 40, modifiers: .command, in: panel)
         let titles = view.jumpBox.items.map(\.title)
         let row = try XCTUnwrap(titles.firstIndex(of: "Pepper"))
-        let target = try click(at: try jumpRow(row, in: view.jumpBox), in: view.jumpBox)
+        let target = try Press.click(view.jumpBox, at: try jumpRow(row, in: view.jumpBox))
         XCTAssertTrue(target.isDescendant(of: view.jumpBox), "a click on a row lands inside the command menu")
         XCTAssertTrue(view.jumpBox.isHidden)
         XCTAssertEqual(view.selection, .channel(.of(pepper)), "clicking a row opens it")
 
         try key("k", keyCode: 40, modifiers: .command, in: panel)
-        try click(at: NSPoint(x: 300, y: view.bounds.height - 10), in: view.jumpBox)
+        try Press.click(view.jumpBox, at: NSPoint(x: 300, y: view.bounds.height - 10))
         XCTAssertTrue(view.jumpBox.isHidden, "a click outside it closes it")
         try key("k", keyCode: 40, modifiers: .command, in: panel)
         try key("k", keyCode: 40, modifiers: .command, in: panel)
@@ -829,7 +784,7 @@ extension PressChromeTests {
         XCTAssertTrue(view.cheatsheet.isHidden)
 
         try key("/", keyCode: 44, modifiers: .command, in: panel)
-        try click(at: NSPoint(x: 300, y: view.bounds.height - 4), in: view.cheatsheet)
+        try Press.click(view.cheatsheet, at: NSPoint(x: 300, y: view.bounds.height - 4))
         XCTAssertTrue(view.cheatsheet.isHidden, "a click outside it")
 
         try key("/", keyCode: 44, modifiers: .command, in: panel)

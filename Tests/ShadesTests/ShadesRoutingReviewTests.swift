@@ -12,10 +12,13 @@ final class ShadesRoutingReviewTests: XCTestCase {
     private let steve = Kitten(name: "Steve Pawsniak", role: "Jobs", covers: "Career", folder: "/k/steve")
     private let pepper = Kitten(name: "Pepper", role: "Money", covers: "Budget", folder: "/k/pepper", seesScreen: false)
 
-    private func makeController(
+    static func makeRoutingController(
         backend: FakeBackend = FakeBackend(),
+        kittens: [Kitten],
+        at: Date,
         inbox: Inbox? = nil,
-        lockdown: Lockdown? = nil
+        lockdown: Lockdown? = nil,
+        phone: Bool
     ) -> AppController {
         let log = Log()
         var settings = Settings()
@@ -24,26 +27,37 @@ final class ShadesRoutingReviewTests: XCTestCase {
         settings.quickMode = .approvalRequired
         settings.frontierMode = .autoAcceptEdits
         settings.lockdown = lockdown
-        settings.phone = true
+        settings.phone = phone
         let controller = AppController(
-            dependencies: AppDependencies(
-                backend: backend,
-                context: FakeContext(log: log),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: settings,
-                saveSettings: { _ in },
-                kittens: { [steve, pepper] in [steve, pepper] },
-                routerFolder: { "/shades/router" },
-                inbox: inbox ?? Inbox(since: at)
-            ),
+            dependencies: .fakes(backend: backend, log: log, settings: settings) {
+                $0.kittens = { kittens }
+                $0.routerFolder = { "/shades/router" }
+                $0.inbox = inbox ?? Inbox(since: at)
+            },
             stage: FakeStage(log: log),
-            now: { [at] in at.addingTimeInterval(60) }
+            now: { at.addingTimeInterval(60) }
         )
         controller.threadListWait = 0
         controller.reportDelay = 0
         return controller
+    }
+
+    private func makeController(
+        backend: FakeBackend = FakeBackend(),
+        inbox: Inbox? = nil,
+        lockdown: Lockdown? = nil
+    ) -> AppController {
+        Self.makeRoutingController(backend: backend, kittens: [steve, pepper], at: at, inbox: inbox, lockdown: lockdown, phone: true)
+    }
+
+    private func makeBackend() -> FakeBackend {
+        let backend = FakeBackend()
+        backend.projects = [
+            "/shades/router": "project-router",
+            steve.workspace: "p-steve",
+            pepper.workspace: "p-pepper",
+        ]
+        return backend
     }
 
     private var hubConfig: PhoneHubSnapshot.Config {
@@ -143,12 +157,7 @@ final class ShadesRoutingReviewTests: XCTestCase {
     }
 
     func testOffSwitchMacFileHandoffTitleNeverLeaksToMobileOnFollowUpRoute() async throws {
-        let backend = FakeBackend()
-        backend.projects = [
-            "/shades/router": "project-router",
-            steve.workspace: "p-steve",
-            pepper.workspace: "p-pepper",
-        ]
+        let backend = makeBackend()
         backend.routerSays = [
             "Review this document": "\(Prompts.handoffMarker) Secret 2025 tax return notes",
             "Add the deduction totals": "\(Prompts.routeMarker) 1",
@@ -198,12 +207,7 @@ final class ShadesRoutingReviewTests: XCTestCase {
     }
 
     func testDirectAnswerAboutDroppedMacFileNeverLeaksToMobile() async throws {
-        let backend = FakeBackend()
-        backend.projects = [
-            "/shades/router": "project-router",
-            steve.workspace: "p-steve",
-            pepper.workspace: "p-pepper",
-        ]
+        let backend = makeBackend()
         backend.routerSays = [
             "Read the account number": "Account 4815-1623-42.",
         ]
@@ -266,12 +270,7 @@ final class ShadesRoutingReviewTests: XCTestCase {
     }
 
     func testShadesRouteAnswerStripsScreenSessionsAndKittensPromptBlocks() async throws {
-        let backend = FakeBackend()
-        backend.projects = [
-            "/shades/router": "project-router",
-            steve.workspace: "p-steve",
-            pepper.workspace: "p-pepper",
-        ]
+        let backend = makeBackend()
         backend.routerSays = [
             "What happened?": "All set.\n<screen>PRIVATE_SCREEN_TEXT</screen>\n<sessions>PRIVATE_SESSION_BRIEF</sessions>\n<kittens>PRIVATE_KITTENS</kittens>",
         ]
@@ -295,12 +294,7 @@ final class ShadesRoutingReviewTests: XCTestCase {
     }
 
     func testShadesChannelHandoffsAreInCatsWorkSoPhoneToggleWorksAndMacFileHandoffsStayOutOfMobileThreads() async throws {
-        let backend = FakeBackend()
-        backend.projects = [
-            "/shades/router": "project-router",
-            steve.workspace: "p-steve",
-            pepper.workspace: "p-pepper",
-        ]
+        let backend = makeBackend()
         backend.routerSays = [
             "Find a quiet cafe": "\(Prompts.handoffMarker) Find a quiet cafe",
             "Summarize my private PDF": "\(Prompts.handoffMarker) Private tax summary",
@@ -349,12 +343,7 @@ final class ShadesRoutingReviewTests: XCTestCase {
     }
 
     func testRetryingFailedFileRouteNeverSilentlyResendsWithoutAttachments() async throws {
-        let backend = FakeBackend()
-        backend.projects = [
-            "/shades/router": "project-router",
-            steve.workspace: "p-steve",
-            pepper.workspace: "p-pepper",
-        ]
+        let backend = makeBackend()
         backend.routerSays = [
             CatWords.summarize: "\(Prompts.kittenMarker) 2",
         ]
@@ -399,12 +388,7 @@ final class ShadesRoutingReviewTests: XCTestCase {
     }
 
     func testMacShadesChannelMentionChipsRespectLockdown() async throws {
-        let backend = FakeBackend()
-        backend.projects = [
-            "/shades/router": "project-router",
-            steve.workspace: "p-steve",
-            pepper.workspace: "p-pepper",
-        ]
+        let backend = makeBackend()
         let lockdown = Lockdown(kitten: steve.id)
         let controller = makeController(backend: backend, lockdown: lockdown)
         let book = buildBook(from: controller, threads: [], transcripts: [:])

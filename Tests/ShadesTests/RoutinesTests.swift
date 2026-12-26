@@ -30,14 +30,6 @@ final class RoutinesTests: XCTestCase {
         return (window, view)
     }
 
-    private func press(_ control: NSView, in view: NSView, file: StaticString = #filePath, line: UInt = #line) throws {
-        view.layoutSubtreeIfNeeded()
-        let hit = try Press.hit(control, file: file, line: line)
-        XCTAssertTrue(hit === control || hit.isDescendant(of: control), "hit lands on \(type(of: control))", file: file, line: line)
-        try Press.click(control, file: file, line: line)
-        view.layoutSubtreeIfNeeded()
-    }
-
     private func makeBook(
         threads: [AgentThread],
         schedules: [ScheduledTask],
@@ -300,17 +292,10 @@ final class RoutinesTests: XCTestCase {
         let log = Log()
         let stage = FakeStage(log: log)
         let controller = AppController(
-            dependencies: AppDependencies(
-                backend: both,
-                server: both,
-                context: FakeContext(log: log),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: Settings(),
-                saveSettings: { _ in },
-                kittens: { [self.steve, self.pepper] }
-            ),
+            dependencies: .fakes(backend: both, log: log) {
+                $0.server = both
+                $0.kittens = { [self.steve, self.pepper] }
+            },
             stage: stage,
             now: { self.now }
         )

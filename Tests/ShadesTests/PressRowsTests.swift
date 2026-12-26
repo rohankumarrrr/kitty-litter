@@ -92,20 +92,6 @@ final class PressRowsTests: XCTestCase {
 
     private func described(_ action: MessagesAction) -> String { String(describing: action) }
 
-    @discardableResult
-    private func click(at point: NSPoint, in view: NSView, file: StaticString = #filePath, line: UInt = #line) throws -> NSView {
-        let window = try XCTUnwrap(view.window, "it's in a window", file: file, line: line)
-        window.contentView?.layoutSubtreeIfNeeded()
-        let root = try XCTUnwrap(window.contentView?.superview ?? window.contentView, file: file, line: line)
-        let spot = view.convert(point, to: nil)
-        let target = try XCTUnwrap(root.hitTest(root.convert(spot, from: nil)), "something is under the pointer", file: file, line: line)
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: spot, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1), file: file, line: line)
-            type == .leftMouseDown ? target.mouseDown(with: event) : target.mouseUp(with: event)
-        }
-        return target
-    }
-
     private func arrow(to row: ChannelRowView, in pane: ChannelPane, file: StaticString = #filePath, line: UInt = #line) throws {
         let window = try XCTUnwrap(pane.window, file: file, line: line)
         XCTAssertTrue(window.makeFirstResponder(pane.list), "the list takes the keyboard", file: file, line: line)
@@ -285,7 +271,7 @@ final class PressRowsTests: XCTestCase {
             let (_, pane, heard) = showingPlace(book(), width: width)
             let row = try row("k0:reply", in: pane)
             let bar = NSPoint(x: row.replyBarFrame.minX + 12, y: row.replyBarFrame.midY)
-            XCTAssertTrue(try click(at: bar, in: row) === row, "\(Int(width)) wide: a click on the bar lands on the message")
+            XCTAssertTrue(try Press.click(row, at: bar) === row, "\(Int(width)) wide: a click on the bar lands on the message")
             XCTAssertEqual(heard.openedThread, "k", "\(Int(width)) wide")
         }
     }
@@ -297,7 +283,7 @@ final class PressRowsTests: XCTestCase {
             let row = try row("s1:ask", in: pane)
             XCTAssertEqual(row.context, CatWords.repliedToThread("Picked a heading font."))
             let context = NSPoint(x: row.bounds.width - ChannelRowView.margin - 40, y: MessageRowView.pad + TypeRole.caption.line / 2)
-            XCTAssertTrue(try click(at: context, in: row) === row, "\(Int(width)) wide: a click on \"replied to a thread\" lands on the message")
+            XCTAssertTrue(try Press.click(row, at: context) === row, "\(Int(width)) wide: a click on \"replied to a thread\" lands on the message")
             XCTAssertEqual(heard.openedThread, "k", "\(Int(width)) wide")
         }
     }
@@ -340,13 +326,13 @@ final class PressRowsTests: XCTestCase {
                     let (_, view, heard) = showing(book(), thread: thread, width: width)
                     let row = try row("k0:reply", in: view.threadPane)
                     let notes = try XCTUnwrap(try linkWords(in: row), "\(label): \"2 earlier notes\" is drawn in the link's colour")
-                    XCTAssertTrue(try click(at: notes, in: row) === row, "\(label): the click lands on the message")
+                    XCTAssertTrue(try Press.click(row, at: notes) === row, "\(label): the click lands on the message")
                     XCTAssertEqual(heard.openedInT3, ["k"], "\(label): they open the thread in T3, the only place they are")
                 } else {
                     let (_, pane, heard) = showingPlace(book(), width: width)
                     let row = try row("k0:reply", in: pane)
                     let notes = try XCTUnwrap(try linkWords(in: row), "\(label): \"2 earlier notes\" is drawn in the link's colour")
-                    XCTAssertTrue(try click(at: notes, in: row) === row, "\(label): the click lands on the message")
+                    XCTAssertTrue(try Press.click(row, at: notes) === row, "\(label): the click lands on the message")
                     XCTAssertEqual(heard.openedInT3, ["k"], "\(label): they open the thread in T3, the only place they are")
                     XCTAssertNil(heard.openedThread, "\(label): and don't open the thread's pane as well")
                 }

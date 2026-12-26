@@ -1375,8 +1375,7 @@ final class FlowTests: XCTestCase {
     }
 
     private func askAndHold(_ question: String, reply: [AgentReplyEvent] = [], then after: [AgentReplyEvent]) async -> () async -> Void {
-        let (opened, open) = AsyncStream.makeStream(of: Void.self)
-        backend.held = Task { for await _ in opened { break } }
+        let release = hold(\.held)
         backend.replies = [reply]
         backend.afterHeld = after
         let sentBefore = backend.sent.count
@@ -1386,8 +1385,7 @@ final class FlowTests: XCTestCase {
         for _ in 0..<50 { await Task.yield() }
         backend.held = nil
         return {
-            open.yield()
-            open.finish()
+            release()
             await task?.value
         }
     }
@@ -1606,9 +1604,9 @@ final class FlowTests: XCTestCase {
         XCTAssertFalse(router.contains("Its own thread"))
     }
 
-    private func holdStarted() -> () -> Void {
+    private func hold(_ gate: ReferenceWritableKeyPath<FakeBackend, Task<Void, Never>?>) -> () -> Void {
         let (opened, open) = AsyncStream.makeStream(of: Void.self)
-        backend.heldBeforeStarted = Task { for await _ in opened { break } }
+        backend[keyPath: gate] = Task { for await _ in opened { break } }
         return {
             open.yield()
             open.finish()
@@ -1617,7 +1615,7 @@ final class FlowTests: XCTestCase {
 
     func testOvertakingAFollowUpBeforeItStartsDoesntHideTheConversation() async {
         await ask("one")
-        let release = holdStarted()
+        let release = hold(\.heldBeforeStarted)
         controller.ask(wrong, snapshot: context.snapshotValue)
         let older = controller.replyTask
         for _ in 0..<500 where backend.sent.count == 1 { await Task.yield() }
@@ -1634,7 +1632,7 @@ final class FlowTests: XCTestCase {
 
     func testEscOnAFollowUpBeforeItStartsDoesntHideTheConversation() async {
         await ask("one")
-        let release = holdStarted()
+        let release = hold(\.heldBeforeStarted)
         controller.ask(wrong, snapshot: context.snapshotValue)
         let older = controller.replyTask
         for _ in 0..<500 where backend.sent.count == 1 { await Task.yield() }
@@ -1651,57 +1649,36 @@ final class FlowTests: XCTestCase {
         kittens = [steve]
         backend.projects["/k/steve"] = "project-steve"
         await ask("one")
-        let (opened, open) = AsyncStream.makeStream(of: Void.self)
-        backend.failFollowUpsAfter = Task { for await _ in opened { break } }
+        let release = hold(\.failFollowUpsAfter)
         controller.ask(wrong, snapshot: context.snapshotValue)
         let task = controller.replyTask
         for _ in 0..<500 where backend.sent.count == 1 { await Task.yield() }
         XCTAssertEqual(backend.sent.last?.mode, .followUp)
         controller.bubbleDismissed(byClick: false)
-        open.yield()
-        open.finish()
+        release()
         await task?.value
         await settle()
         XCTAssertEqual(backend.sent.count, 2, "the follow-up that was already on its way, and nothing after Esc")
     }
 
-    private func askHeld(_ question: String, reply: [AgentReplyEvent] = [], then after: [AgentReplyEvent]) async -> (Task<Void, Never>?, () -> Void) {
-        let (opened, open) = AsyncStream.makeStream(of: Void.self)
-        backend.held = Task { for await _ in opened { break } }
-        backend.replies = [reply]
-        backend.afterHeld = after
-        let before = backend.sent.count
-        controller.ask(question, snapshot: context.snapshotValue)
-        let task = controller.replyTask
-        for _ in 0..<500 where backend.sent.count == before { await Task.yield() }
-        for _ in 0..<50 { await Task.yield() }
-        backend.held = nil
-        return (task, {
-            open.yield()
-            open.finish()
-        })
-    }
-
     func testAConversationIsLeftAloneWhenTheTurnThatStartedItEndsAfterTheTenMinuteMark() async {
-        let (first, releaseFirst) = await askHeld("one", reply: [.needsApproval(request("r1", thread: "thread-1"))], then: [.finished(fullText: "One.")])
-        let (follow, releaseFollow) = await askHeld("what colour?", then: [.finished(fullText: "Red.")])
+        let finishFirst = await askAndHold("one", reply: [.needsApproval(request("r1", thread: "thread-1"))], then: [.finished(fullText: "One.")])
+        let finishFollow = await askAndHold("what colour?", then: [.finished(fullText: "Red.")])
         XCTAssertEqual(backend.sent.last?.threadID, "thread-1")
 
         clock.addTimeInterval(QuickSession.lifetime + 1)
-        releaseFirst()
-        await first?.value
+        await finishFirst()
         for _ in 0..<200 { await Task.yield() }
         XCTAssertFalse(backend.archived.contains("thread-1"), "the follow-up is still in this thread")
 
-        releaseFollow()
-        await follow?.value
+        await finishFollow()
         await settle()
     }
 
     func testAFollowUpDoesntCarryOnInAThreadThatGotArchived() async {
-        let (first, releaseFirst) = await askHeld("one", then: [.finished(fullText: "One.")])
+        let finishFirst = await askAndHold("one", then: [.finished(fullText: "One.")])
         clock.addTimeInterval(QuickSession.lifetime - 5)
-        let releaseStarted = holdStarted()
+        let releaseStarted = hold(\.heldBeforeStarted)
         backend.replies = [[.finished(fullText: "Red.")]]
         controller.ask("what colour?", snapshot: context.snapshotValue)
         let follow = controller.replyTask
@@ -1710,8 +1687,7 @@ final class FlowTests: XCTestCase {
         backend.heldBeforeStarted = nil
 
         clock.addTimeInterval(10)
-        releaseFirst()
-        await first?.value
+        await finishFirst()
         for _ in 0..<200 { await Task.yield() }
         releaseStarted()
         await follow?.value
@@ -1725,7 +1701,7 @@ final class FlowTests: XCTestCase {
     func testAConversationIsLeftAloneWhenItsFollowUpIsTakenBackAcrossTheTenMinuteMark() async {
         await ask("one")
         clock.addTimeInterval(QuickSession.lifetime - 5)
-        let release = holdStarted()
+        let release = hold(\.heldBeforeStarted)
         controller.ask(wrong, snapshot: context.snapshotValue)
         let older = controller.replyTask
         for _ in 0..<500 where backend.sent.count == 1 { await Task.yield() }
@@ -1744,7 +1720,7 @@ final class FlowTests: XCTestCase {
     func testAConversationIsLeftAloneWhenItsFollowUpIsOvertakenAcrossTheTenMinuteMark() async {
         await ask("one")
         clock.addTimeInterval(QuickSession.lifetime - 5)
-        let release = holdStarted()
+        let release = hold(\.heldBeforeStarted)
         controller.ask(wrong, snapshot: context.snapshotValue)
         let older = controller.replyTask
         for _ in 0..<500 where backend.sent.count == 1 { await Task.yield() }
@@ -1761,7 +1737,7 @@ final class FlowTests: XCTestCase {
 
     func testAConversationIsLeftAloneWhenANewerFollowUpStartsAfresh() async {
         await ask("one")
-        let release = holdStarted()
+        let release = hold(\.heldBeforeStarted)
         controller.ask(wrong, snapshot: context.snapshotValue)
         let older = controller.replyTask
         for _ in 0..<500 where backend.sent.count == 1 { await Task.yield() }
@@ -1780,9 +1756,8 @@ final class FlowTests: XCTestCase {
     func testAConversationIsLeftAloneWhenATakenBackReplyEndsAfterTheTenMinuteMark() async {
         await ask("one")
         clock.addTimeInterval(QuickSession.lifetime - 5)
-        let releaseStarted = holdStarted()
-        let (opened, open) = AsyncStream.makeStream(of: Void.self)
-        backend.held = Task { for await _ in opened { break } }
+        let releaseStarted = hold(\.heldBeforeStarted)
+        let release = hold(\.held)
         backend.afterHeld = [.finished(fullText: "Red.")]
         backend.replies = [[]]
         controller.ask(wrong, snapshot: context.snapshotValue)
@@ -1794,20 +1769,10 @@ final class FlowTests: XCTestCase {
         releaseStarted()
         for _ in 0..<100 { await Task.yield() }
         clock.addTimeInterval(10)
-        open.yield()
-        open.finish()
+        release()
         await older?.value
         await settle()
         XCTAssertFalse(backend.archived.contains("thread-1"))
-    }
-
-    private func holdProject() -> () -> Void {
-        let (opened, open) = AsyncStream.makeStream(of: Void.self)
-        backend.heldProject = Task { for await _ in opened { break } }
-        return {
-            open.yield()
-            open.finish()
-        }
     }
 
     func testThinkingDoesntStayUpWhileAKittensSendIsOnItsWay() async {
@@ -1815,7 +1780,7 @@ final class FlowTests: XCTestCase {
         backend.projects["/k/steve"] = "project-steve"
         let lost = BubbleContent.notice(caption: CatWords.correctionCaption, text: CatWords.lostTheCorrection, threadID: nil)
         for reply in ["CORRECTION: 1\nCORRECTION: 7", "CORRECTION: 7\nKITTEN: 1"] {
-            let release = holdProject()
+            let release = hold(\.heldProject)
             backend.replies = [[.finished(fullText: reply)]]
             controller.ask(wrong, snapshot: context.snapshotValue)
             await controller.replyTask?.value
@@ -1828,7 +1793,7 @@ final class FlowTests: XCTestCase {
             controller.notices.removeAll()
         }
 
-        let release = holdProject()
+        let release = hold(\.heldProject)
         backend.replies = [[.finished(fullText: "CORRECTION: 1")]]
         controller.ask(wrong, snapshot: context.snapshotValue)
         await controller.replyTask?.value
@@ -2301,7 +2266,8 @@ final class FlowTests: XCTestCase {
         await drop("Add this to it.")
         await controller.forwardTask?.value
         await settle()
-        await laterPassesWorkOn("C-control-later")
+        let passedOn = await finishesPointingAtAnotherThread("w")
+        XCTAssertTrue(passedOn)
     }
 
     private func finishesPointingAtAnotherThread(_ id: String, run: String = "r1") async -> Bool {
@@ -2319,19 +2285,6 @@ final class FlowTests: XCTestCase {
         let saidItPassedOn: BubbleContent = .line("Work's started in a new session.", threadID: "worker")
         await until { stage.bubble == saidItPassedOn || controller.notices.contains { $0.threadID == id } }
         return stage.bubble == saidItPassedOn
-    }
-
-    private func laterPassesWorkOn(_ tag: String) async {
-        controller.bubbleDismissed(byClick: true)
-        var work = session("w", "Tailor resume", status: .running, mode: .fullAccess)
-        work.projectPath = steve.folder
-        controller.threadsChanged([work])
-        backend.reports["w"] = "The change went to a new thread, <t3-thread://v2/env/worker>, in a worktree."
-        work.status = .completed
-        controller.threadsChanged([work])
-        await controller.reportTask?.value
-        for _ in 0..<20 { await Task.yield() }
-        XCTAssertEqual(stage.bubble, .line("Work's started in a new session.", threadID: "worker"))
     }
 
     func testTheOwnerAsTheKittenRefusingADropStillGetsItsCopy() async {
@@ -2359,7 +2312,8 @@ final class FlowTests: XCTestCase {
         await settle()
         XCTAssertFalse(controller.inbox.wasCorrected("w"), "nothing reached the session, so it wasn't given a correction")
         XCTAssertTrue(controller.dispatchers.contains("w"), "nothing reached the session, so it still only passes work on")
-        await laterPassesWorkOn("failed-forward")
+        let passedOn = await finishesPointingAtAnotherThread("w")
+        XCTAssertTrue(passedOn)
     }
 
     func testTheOwnersOwnSessionWithUnknownModeGetsADropsWordsAndTheCatSaysTheFileStayedOut() async throws {
@@ -5888,12 +5842,7 @@ final class FlowTests: XCTestCase {
         stage.channelsUpdated = []
         controller = makeController(inbox: saved)
         controller.channelsPressed()
-        var book: ChannelBook?
-        for _ in 0..<400 {
-            book = stage.channelsUpdated.last { !$0.isReading }
-            if book != nil { break }
-            try? await Task.sleep(for: .milliseconds(5))
-        }
+        let book = await shownBook { !$0.isReading }
         controller.channelsClosed()
         let posts = try XCTUnwrap(book?.channel(.shades)?.posts)
         XCTAssertTrue(posts.contains(.thread("thread-1")), "the talk, with the cat's answer")
@@ -5903,6 +5852,11 @@ final class FlowTests: XCTestCase {
         XCTAssertEqual(book?.threads[handedTo]?.home, .shades)
     }
 
+    private func shownBook(where done: (ChannelBook) -> Bool) async -> ChannelBook? {
+        await until { stage.channelsUpdated.last(where: done) != nil }
+        return stage.channelsUpdated.last(where: done)
+    }
+
     func testAReplyAlsoSentToAChannelIsStillThereAfterARestart() async throws {
         kittens = [steve]
         var work = AgentThread(id: "w", title: "Resume", projectTitle: "steve", status: .completed, model: "m", updatedAt: clock, projectPath: "/k/steve")
@@ -5910,15 +5864,8 @@ final class FlowTests: XCTestCase {
         backend.listed = [work]
         backend.said["w"] = [first]
         controller.threadsChanged([work])
-        func book(where done: (ChannelBook) -> Bool) async -> ChannelBook? {
-            for _ in 0..<400 {
-                if let book = stage.channelsUpdated.last(where: done) { return book }
-                try? await Task.sleep(for: .milliseconds(5))
-            }
-            return nil
-        }
         controller.channelsPressed()
-        _ = await book { !$0.isReading }
+        _ = await shownBook { !$0.isReading }
         await messages("Keep the summary short", to: .thread(id: "w", title: "Resume"), in: .of(steve), alsoSent: true)
         XCTAssertEqual(savedInbox?.alsoSent ?? [:], [:], "words T3 doesn't have yet aren't kept")
 
@@ -5939,7 +5886,7 @@ final class FlowTests: XCTestCase {
         controller = makeController(inbox: saved)
         controller.threadsChanged([work])
         controller.channelsPressed()
-        let read = await book { !$0.isReading }
+        let read = await shownBook { !$0.isReading }
         let restarted = try XCTUnwrap(read)
         controller.channelsClosed()
         let echoed = try XCTUnwrap(restarted.threads["w"]?.replies.first { $0.text == "Keep the summary short" })
@@ -5952,15 +5899,8 @@ final class FlowTests: XCTestCase {
         backend.listed = [work]
         backend.said["w"] = [Exchange(id: "first", asker: .you, askedAt: clock, ask: "Tighten my resume", reply: "Tightened.", repliedAt: clock)]
         controller.threadsChanged([work])
-        func book(where done: (ChannelBook) -> Bool) async -> ChannelBook? {
-            for _ in 0..<400 {
-                if let book = stage.channelsUpdated.last(where: done) { return book }
-                try? await Task.sleep(for: .milliseconds(5))
-            }
-            return nil
-        }
         controller.channelsPressed()
-        let first = await book { !$0.isReading && $0.threads["w"] != nil }
+        let first = await shownBook { !$0.isReading && $0.threads["w"] != nil }
         let read = try XCTUnwrap(first)
         let reply = try XCTUnwrap(read.threads["w"]?.replies.first)
         XCTAssertEqual(reply.reactions, [], "T3 has it, so it can take one")
@@ -5984,7 +5924,7 @@ final class FlowTests: XCTestCase {
         controller = makeController(inbox: saved)
         controller.threadsChanged([work])
         controller.channelsPressed()
-        let again = await book { !$0.isReading && $0.threads["w"] != nil }
+        let again = await shownBook { !$0.isReading && $0.threads["w"] != nil }
         let restarted = try XCTUnwrap(again)
         controller.channelsClosed()
         XCTAssertEqual(restarted.threads["w"]?.replies.first?.reactions, [.thumbsUp])
@@ -6960,7 +6900,7 @@ extension FlowTests {
         let key = controller.settings.dictateKey
         controller.keyPressed(key)
         controller.keyReleased(key)
-        guard await heldEnd() else { return XCTFail("dictation never ended") }
+        guard await until({ voice.endsHeld > 0 }) else { return XCTFail("dictation never ended") }
         controller.keyPressed(key)
         controller.keyReleased(key)
         await settle()
@@ -6984,11 +6924,6 @@ extension FlowTests {
 }
 
 extension FlowTests {
-    private func heldEnd() async -> Bool {
-        for _ in 0..<1000 where voice.endsHeld == 0 { await Task.yield() }
-        return voice.endsHeld > 0
-    }
-
     func testAMicTakeCancelledWhileItsWorkedOutCantGoWithTheTalkKeysLook() async {
         voice.holdsEnd = true
         voice.transcript = Transcript(raw: "mic words", cleaned: "Mic words for the box.", audioSeconds: 1, latencySeconds: 0.1)
@@ -6997,7 +6932,7 @@ extension FlowTests {
         controller.micPressed(in: .ask)
         controller.micPressed(in: .ask)
         let micTake = controller.voiceTask
-        guard await heldEnd() else { return XCTFail("the mic's take never ended") }
+        guard await until({ voice.endsHeld > 0 }) else { return XCTFail("the mic's take never ended") }
 
         let key = controller.settings.talkKey
         controller.keyPressed(key)
@@ -7012,7 +6947,7 @@ extension FlowTests {
         XCTAssertEqual(controller.voiceMode, .talk, "the talk key's take is still going")
 
         controller.keyReleased(key)
-        guard await heldEnd() else { return XCTFail("letting go of the key has nothing to finish") }
+        guard await until({ voice.endsHeld > 0 }) else { return XCTFail("letting go of the key has nothing to finish") }
         voice.finishEnd()
         await settle()
         XCTAssertEqual(backend.sent.count, 1)
@@ -7027,7 +6962,7 @@ extension FlowTests {
         controller.dictateDown()
         controller.keyReleased(controller.settings.dictateKey)
         let dictation = controller.voiceTask
-        guard await heldEnd() else { return XCTFail("dictation never ended") }
+        guard await until({ voice.endsHeld > 0 }) else { return XCTFail("dictation never ended") }
 
         controller.cancelListening()
         controller.micPressed(in: .ask)

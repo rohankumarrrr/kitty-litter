@@ -16,34 +16,6 @@ final class ShadesRoutingChannelTests: XCTestCase {
         override var isKeyWindow: Bool { true }
     }
 
-    private func makeController(backend: FakeBackend = FakeBackend(), inbox: Inbox? = nil) -> AppController {
-        let log = Log()
-        var settings = Settings()
-        settings.quickModel = ModelChoice(provider: "claudeAgent", model: "claude-haiku-5-5", effort: "medium")
-        settings.frontierModel = ModelChoice(provider: "claudeAgent", model: "claude-fable-5-1", effort: "high")
-        settings.quickMode = .approvalRequired
-        settings.frontierMode = .autoAcceptEdits
-        let controller = AppController(
-            dependencies: AppDependencies(
-                backend: backend,
-                context: FakeContext(log: log),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: settings,
-                saveSettings: { _ in },
-                kittens: { [steve, pepper, cali] in [steve, pepper, cali] },
-                routerFolder: { "/shades/router" },
-                inbox: inbox ?? Inbox(since: at)
-            ),
-            stage: FakeStage(log: log),
-            now: { [at] in at.addingTimeInterval(60) }
-        )
-        controller.threadListWait = 0
-        controller.reportDelay = 0
-        return controller
-    }
-
     private func makeBook(
         threads: [AgentThread] = [],
         transcripts: [String: [Exchange]] = [:],
@@ -118,7 +90,7 @@ final class ShadesRoutingChannelTests: XCTestCase {
             "Add groceries to budget": "\(Prompts.routeMarker) 1",
             "Find a quiet cafe": "\(Prompts.handoffMarker) Find a quiet cafe",
         ]
-        let controller = makeController(backend: backend)
+        let controller = ShadesRoutingReviewTests.makeRoutingController(backend: backend, kittens: [steve, pepper, cali], at: at, phone: false)
         controller.threadsChanged([existing])
         controller.channelsPressed(selecting: .channel(.shades))
 
@@ -159,7 +131,7 @@ final class ShadesRoutingChannelTests: XCTestCase {
 
         var persisted = controller.inbox
         persisted.recordRoute(ShadesRoute(id: "failed-1", asked: "What time is lunch?", at: at.addingTimeInterval(200), kind: .failed, note: "Offline"))
-        let restarted = makeController(backend: backend, inbox: persisted)
+        let restarted = ShadesRoutingReviewTests.makeRoutingController(backend: backend, kittens: [steve, pepper, cali], at: at, inbox: persisted, phone: false)
         restarted.messagesAction(.tryAgain("failed-1"))
         await restarted.messagesTurn?.value
         let retried = try XCTUnwrap(restarted.inbox.shadesRoutes.first { $0.id == "failed-1" })

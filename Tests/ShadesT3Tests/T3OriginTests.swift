@@ -1,5 +1,6 @@
 import ShadesCore
 @testable import ShadesT3
+import TestSupport
 import XCTest
 
 final class T3OriginTests: XCTestCase {

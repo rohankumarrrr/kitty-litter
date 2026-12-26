@@ -25,22 +25,15 @@ final class RequestFilingTests: XCTestCase {
 
     private func makeController(inbox: Inbox, lastRan: Date = .distantPast) -> AppController {
         let controller = AppController(
-            dependencies: AppDependencies(
-                backend: backend,
-                context: FakeContext(log: Log()),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: Settings(),
-                saveSettings: { _ in },
-                kittens: { [unowned self] in self.kittens },
-                home: NSTemporaryDirectory(),
-                routerFolder: { "/shades/router" },
-                reportHealth: { [unowned self] findings, _ in self.health = findings },
-                inbox: inbox,
-                lastRan: lastRan,
-                saveInbox: { [unowned self] in self.savedInbox = $0 }
-            ),
+            dependencies: .fakes(backend: backend) {
+                $0.kittens = { [unowned self] in self.kittens }
+                $0.home = NSTemporaryDirectory()
+                $0.routerFolder = { "/shades/router" }
+                $0.reportHealth = { [unowned self] findings, _ in self.health = findings }
+                $0.inbox = inbox
+                $0.lastRan = lastRan
+                $0.saveInbox = { [unowned self] in self.savedInbox = $0 }
+            },
             stage: FakeStage(log: Log()),
             now: { [unowned self] in self.clock }
         )

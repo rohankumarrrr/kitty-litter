@@ -35,21 +35,14 @@ final class ThreadUpdateTests: XCTestCase {
     private func readsOfTheKittensFiles(inAnUpdateWith count: Int) -> Int {
         var reads = 0
         let controller = AppController(
-            dependencies: AppDependencies(
-                backend: FakeBackend(),
-                context: FakeContext(log: Log()),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: Settings(),
-                saveSettings: { _ in },
-                kittens: { [kittens] in
+            dependencies: .fakes {
+                $0.kittens = { [kittens] in
                     reads += 1
                     return kittens
-                },
-                routerFolder: { "/shades/router" },
-                inbox: Inbox(since: clock)
-            ),
+                }
+                $0.routerFolder = { "/shades/router" }
+                $0.inbox = Inbox(since: clock)
+            },
             stage: FakeStage(log: Log()),
             now: { [clock] in clock }
         )

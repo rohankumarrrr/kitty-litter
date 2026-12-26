@@ -3,7 +3,7 @@ import ShadesCore
 import TestSupport
 import XCTest
 
-private final class FakeRecognizer: SpeechRecognizing {
+final class FakeRecognizer: SpeechRecognizing {
     var finalText = "Um, let's meet at three, no, actually four."
     var partialText = "let's meet"
     var finishDelay: TimeInterval = 0

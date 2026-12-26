@@ -23,35 +23,9 @@ final class FilePreviewOverlayTests: XCTestCase {
         QuietFocus.fullKeyboardAccess = { NSApplication.shared.isFullKeyboardAccessEnabled }
     }
 
-    private func clickCenter(of targetView: NSView, file: StaticString = #filePath, line: UInt = #line) throws {
-        let window = try XCTUnwrap(targetView.window, file: file, line: line)
-        window.contentView?.layoutSubtreeIfNeeded()
-        let root = try XCTUnwrap(window.contentView?.superview ?? window.contentView, file: file, line: line)
-        let center = NSPoint(x: targetView.bounds.midX, y: targetView.bounds.midY)
-        let spot = targetView.convert(center, to: nil)
-        let hit = try XCTUnwrap(root.hitTest(root.convert(spot, from: nil)), file: file, line: line)
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = try XCTUnwrap(NSEvent.mouseEvent(
-                with: type,
-                location: spot,
-                modifierFlags: [],
-                timestamp: 0,
-                windowNumber: window.windowNumber,
-                context: nil,
-                eventNumber: 0,
-                clickCount: 1,
-                pressure: 1
-            ), file: file, line: line)
-            if type == .leftMouseDown { hit.mouseDown(with: event) } else { hit.mouseUp(with: event) }
-        }
-    }
-
     private func pressSpace(on targetView: NSView, in window: NSWindow) throws {
         XCTAssertTrue(window.makeFirstResponder(targetView))
-        let down = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49))
-        let up = try XCTUnwrap(NSEvent.keyEvent(with: .keyUp, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49))
-        targetView.keyDown(with: down)
-        targetView.keyUp(with: up)
+        try Press.key(" ", keyCode: 49, on: targetView)
     }
 
     private func host(files: [ExchangeFile], reply: String = "Done.") -> (window: KeyWindow, view: ChannelsView) {
@@ -98,7 +72,7 @@ final class FilePreviewOverlayTests: XCTestCase {
         XCTAssertTrue(overlay.textView?.string.contains("\n") == true)
         XCTAssertEqual(overlay.modeControl?.titles, [CatWords.prettyMode, CatWords.rawMode])
 
-        try clickCenter(of: overlay.copyButton)
+        try Press.click(overlay.copyButton)
         XCTAssertEqual(copied.count, 1)
         XCTAssertTrue(copied[0].contains("\"a\""))
 
@@ -106,7 +80,7 @@ final class FilePreviewOverlayTests: XCTestCase {
         XCTAssertEqual(overlay.displayMode, .raw)
         XCTAssertEqual(overlay.textView?.string, #"{"b":2,"a":1}"#)
 
-        try clickCenter(of: overlay.openExternalButton)
+        try Press.click(overlay.openExternalButton)
         XCTAssertEqual(openedExternal.count, 1)
         XCTAssertEqual(openedExternal[0].name, "config.json")
 
@@ -147,16 +121,16 @@ final class FilePreviewOverlayTests: XCTestCase {
         let askRow = try XCTUnwrap(shown.view.threadPane.shownMessageRows.first { $0.message.id == "e1:ask" })
         XCTAssertEqual(askRow.fileTiles.count, 5)
 
-        try clickCenter(of: askRow.fileTiles[0])
+        try Press.click(askRow.fileTiles[0])
         let mdOverlay = try XCTUnwrap(shown.view.threadPane.filePreview)
         await until { mdOverlay.textView != nil }
         XCTAssertEqual(mdOverlay.modeControl?.titles, [CatWords.renderedMode, CatWords.rawMode])
         mdOverlay.modeControl?.pick(CatWords.rawMode)
         XCTAssertEqual(mdOverlay.textView?.string, "# Title\n\n**Bold** item")
-        try clickCenter(of: mdOverlay.closeButton)
+        try Press.click(mdOverlay.closeButton)
         XCTAssertNil(shown.view.threadPane.filePreview)
 
-        try clickCenter(of: askRow.fileTiles[1])
+        try Press.click(askRow.fileTiles[1])
         let csvOverlay = try XCTUnwrap(shown.view.threadPane.filePreview)
         await until { csvOverlay.tableView != nil }
         XCTAssertEqual(csvOverlay.modeControl?.titles, [CatWords.tableMode, CatWords.rawMode])
@@ -166,38 +140,31 @@ final class FilePreviewOverlayTests: XCTestCase {
         XCTAssertEqual(csvOverlay.textView?.string, "Font,Size\nSilkscreen,12\nSF Pro,14\n")
         shown.view.threadPane.dismissFilePreview()
 
-        try clickCenter(of: askRow.fileTiles[2])
+        try Press.click(askRow.fileTiles[2])
         let pdfOverlay = try XCTUnwrap(shown.view.threadPane.filePreview)
         await until { pdfOverlay.pdfView != nil }
         XCTAssertEqual(pdfOverlay.pdfView?.document?.pageCount, 1)
         XCTAssertFalse(pdfOverlay.zoomInButton.isHidden)
         let beforeScale = try XCTUnwrap(pdfOverlay.pdfView?.scaleFactor)
-        try clickCenter(of: pdfOverlay.zoomInButton)
+        try Press.click(pdfOverlay.zoomInButton)
         XCTAssertGreaterThan(try XCTUnwrap(pdfOverlay.pdfView?.scaleFactor), beforeScale)
         shown.view.threadPane.dismissFilePreview()
 
-        try clickCenter(of: askRow.fileTiles[3])
+        try Press.click(askRow.fileTiles[3])
         let binOverlay = try XCTUnwrap(shown.view.threadPane.filePreview)
         await until { !binOverlay.primaryOpenButton.isHidden }
         XCTAssertTrue(binOverlay.copyButton.isHidden)
         shown.view.threadPane.dismissFilePreview()
 
-        try clickCenter(of: askRow.fileTiles[4])
+        try Press.click(askRow.fileTiles[4])
         let flakyOverlay = try XCTUnwrap(shown.view.threadPane.filePreview)
         await until { !flakyOverlay.retryButton.isHidden }
-        try clickCenter(of: flakyOverlay.retryButton)
+        try Press.click(flakyOverlay.retryButton)
         await until { flakyOverlay.textView?.string == "recovered" }
         XCTAssertEqual(flakyAttempts, 2)
 
         let backdropPoint = NSPoint(x: flakyOverlay.bounds.maxX - 6, y: flakyOverlay.bounds.midY)
-        let spot = flakyOverlay.convert(backdropPoint, to: nil)
-        let root = try XCTUnwrap(shown.window.contentView?.superview ?? shown.window.contentView)
-        let hit = try XCTUnwrap(root.hitTest(root.convert(spot, from: nil)))
-        XCTAssertTrue(hit === flakyOverlay)
-        let down = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: spot, modifierFlags: [], timestamp: 0, windowNumber: shown.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-        let up = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseUp, location: spot, modifierFlags: [], timestamp: 0, windowNumber: shown.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-        hit.mouseDown(with: down)
-        hit.mouseUp(with: up)
+        XCTAssertTrue(try Press.click(flakyOverlay, at: backdropPoint) === flakyOverlay)
         XCTAssertNil(shown.view.threadPane.filePreview, "clicking backdrop dismisses the preview")
     }
 
@@ -224,10 +191,10 @@ final class FilePreviewOverlayTests: XCTestCase {
         XCTAssertNotEqual(real(), "100%", "it opens as wide as the preview, which isn't its real size")
         XCTAssertEqual(shown(), real())
 
-        try clickCenter(of: overlay.zoomInButton)
+        try Press.click(overlay.zoomInButton)
         XCTAssertGreaterThan(pdf.scaleFactor, fitted)
         XCTAssertEqual(shown(), real())
-        try clickCenter(of: overlay.zoomResetButton)
+        try Press.click(overlay.zoomResetButton)
         overlay.layoutSubtreeIfNeeded()
         XCTAssertEqual(pdf.scaleFactor, fitted, accuracy: 0.01)
         XCTAssertEqual(shown(), real())
@@ -243,9 +210,9 @@ final class FilePreviewOverlayTests: XCTestCase {
     func testCopyPressedTwiceStillLosesItsTick() throws {
         let (window, overlay) = overlay("notes.txt", Data("Plain words".utf8), "text/plain", in: NSSize(width: 1100, height: 700))
         let before = overlay.copyButton.leadingSymbol
-        try clickCenter(of: overlay.copyButton)
+        try Press.click(overlay.copyButton)
         XCTAssertEqual(overlay.copyButton.leadingSymbol, "checkmark")
-        try clickCenter(of: overlay.copyButton)
+        try Press.click(overlay.copyButton)
         XCTAssertEqual(overlay.copyButton.leadingSymbol, "checkmark")
         XCTAssertTrue(runMainLoop { overlay.copyButton.leadingSymbol != "checkmark" })
         XCTAssertEqual(overlay.copyButton.leadingSymbol, before)
@@ -319,7 +286,7 @@ final class FilePreviewOverlayTests: XCTestCase {
         }
 
         let askRow = try XCTUnwrap(shown.view.threadPane.shownMessageRows.first { $0.message.id == "e1:ask" })
-        try clickCenter(of: askRow.fileTiles[0])
+        try Press.click(askRow.fileTiles[0])
         let overlay = try XCTUnwrap(shown.view.threadPane.filePreview)
         await until { overlay.textView != nil }
 
@@ -335,7 +302,7 @@ final class FilePreviewOverlayTests: XCTestCase {
         XCTAssertTrue(openedLinks.isEmpty, "clicking link in markdown preview must confirm via LinkBar")
         XCTAssertFalse(shown.view.threadPane.linkBar.isHidden)
 
-        try clickCenter(of: askRow.fileTiles[1])
+        try Press.click(askRow.fileTiles[1])
         let jsonOverlay = try XCTUnwrap(shown.view.threadPane.filePreview)
         let jsonStart = DispatchTime.now().uptimeNanoseconds
         await until { jsonOverlay.textView != nil }
@@ -393,15 +360,7 @@ final class FilePreviewOverlayTests: XCTestCase {
         textView.scrollToVisible(pdfRect)
         shown.window.contentView?.layoutSubtreeIfNeeded()
         let pdfPoint = NSPoint(x: pdfRect.midX, y: pdfRect.midY)
-        let pdfSpot = textView.convert(pdfPoint, to: nil)
-        let root = try XCTUnwrap(shown.window.contentView?.superview ?? shown.window.contentView)
-        let hit = try XCTUnwrap(root.hitTest(root.convert(pdfSpot, from: nil)))
-        XCTAssertTrue(hit === textView)
-
-        let down = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: pdfSpot, modifierFlags: [], timestamp: 0, windowNumber: shown.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-        let up = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseUp, location: pdfSpot, modifierFlags: [], timestamp: 0, windowNumber: shown.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-        hit.mouseDown(with: down)
-        hit.mouseUp(with: up)
+        XCTAssertTrue(try Press.click(textView, at: pdfPoint) === textView)
 
         let pdfOverlay = try XCTUnwrap(shown.view.threadPane.filePreview)
         await until { pdfOverlay.pdfView != nil }
@@ -452,7 +411,7 @@ final class FilePreviewOverlayTests: XCTestCase {
         shown.view.layoutSubtreeIfNeeded()
         XCTAssertFalse(shown.view.threadPane.linkBar.preview.isHidden, "public HTTPS direct PDF link must show Preview")
 
-        try clickCenter(of: shown.view.threadPane.linkBar.preview)
+        try Press.click(shown.view.threadPane.linkBar.preview)
         XCTAssertTrue(shown.view.threadPane.linkBar.isHidden)
         XCTAssertTrue(openedLinks.isEmpty, "Preview must not launch external browser")
 
@@ -461,7 +420,7 @@ final class FilePreviewOverlayTests: XCTestCase {
         XCTAssertEqual(fetchedURLs, [pdfURL])
         XCTAssertEqual(overlay.openExternalButton.accessibilityLabel(), CatWords.openInBrowser)
 
-        try clickCenter(of: overlay.openExternalButton)
+        try Press.click(overlay.openExternalButton)
         XCTAssertEqual(openedLinks, [pdfURL], "Open in Browser inside remote preview must open the URL")
         shown.view.threadPane.dismissFilePreview()
 

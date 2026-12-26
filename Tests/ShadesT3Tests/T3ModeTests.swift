@@ -1,5 +1,6 @@
 import ShadesCore
 @testable import ShadesT3
+import TestSupport
 import XCTest
 
 final class T3ModeTests: XCTestCase {
@@ -12,21 +13,35 @@ final class T3ModeTests: XCTestCase {
 
     private static let session = #"{"authenticated":true,"permissions":["orchestration:read","orchestration:operate","filesystem:read","access:write"],"expiresAt":"2099-01-01T00:00:00.000Z"}"#
 
-    private func standIn(provider: String, runtimeMode: String) async throws -> (T3Backend, Recorded) {
-        let recorded = Recorded()
+    private func standIn(
+        serverVersion: String = "1",
+        environmentID: String = "e",
+        onRPC: @escaping (_ request: [String: Any], _ id: String, _ tag: String) -> String?
+    ) async throws -> T3Backend {
         let local = try await LocalT3 { asked in
             switch asked.path {
-            case "/.well-known/t3/environment": return (200, [:], #"{"environmentId":"e","serverVersion":"1","orchestrationProtocolVersion":2}"#)
+            case "/.well-known/t3/environment": return (200, [:], #"{"environmentId":"\#(environmentID)","serverVersion":"\#(serverVersion)","orchestrationProtocolVersion":2}"#)
             case "/api/auth/session": return (200, [:], Self.session)
             case "/ws": return (200, [:], "")
             default: return (204, [:], "")
             }
         }
-        local.reply = { frame in
-            if frame.contains("Ping") { return #"{"_tag":"Pong"}"# }
-            guard let request = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any],
-                  let id = request["id"] else { return nil }
-            let tag = request["tag"] as? String
+        local.reply = LocalT3.rpc { _, request, id, tag in onRPC(request, id, tag) }
+        addTeardownBlock { local.stop() }
+        let store = MemoryCredentialStore()
+        store.save(T3Credential(sessionID: "saved", token: "t-saved"))
+        var machine = T3Machine.server(
+            Server(address: URL(string: local.origin)!, environmentID: environmentID, signInHost: "box"),
+            ssh: URL(fileURLWithPath: "/usr/bin/false"),
+            takesPlainHTTPToThisMac: true
+        )
+        machine.probeTimeout = 1
+        return T3Backend(machine: machine, credentials: store, label: "Shades test", sessionTTL: "30d", renewBefore: 3600, revokesSignInsItDidntMake: false, openLink: { _ in })
+    }
+
+    private func standIn(provider: String, runtimeMode: String) async throws -> (T3Backend, Recorded) {
+        let recorded = Recorded()
+        let backend = try await standIn { request, id, tag in
             if tag == "orchestration.subscribeThread" {
                 return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshotSequence":1,"projection":{"thread":{"title":"Work","runtimeMode":"\#(runtimeMode)","modelSelection":{"instanceId":"\#(provider)","model":"m"}},"runs":[],"turnItems":[]}}]}"#
             }
@@ -38,16 +53,7 @@ final class T3ModeTests: XCTestCase {
             }
             return nil
         }
-        addTeardownBlock { local.stop() }
-        let store = MemoryCredentialStore()
-        store.save(T3Credential(sessionID: "saved", token: "t-saved"))
-        var machine = T3Machine.server(
-            Server(address: URL(string: local.origin)!, environmentID: "e", signInHost: "box"),
-            ssh: URL(fileURLWithPath: "/usr/bin/false"),
-            takesPlainHTTPToThisMac: true
-        )
-        machine.probeTimeout = 1
-        return (T3Backend(machine: machine, credentials: store, label: "Shades test", sessionTTL: "30d", renewBefore: 3600, revokesSignInsItDidntMake: false, openLink: { _ in }), recorded)
+        return (backend, recorded)
     }
 
     func testRestoringModeNeverOverwritesAModeThePersonPickedAndAntigravityOnlyAcceptsFullAccess() async throws {
@@ -96,19 +102,7 @@ final class T3ModeTests: XCTestCase {
 
     func testAntigravityUsesThoughtLevelOnNewerServerAndRetriesRejectedOptionID() async throws {
         let sentOptions = Recorded()
-        let local = try await LocalT3 { asked in
-            switch asked.path {
-            case "/.well-known/t3/environment": return (200, [:], #"{"environmentId":"e","serverVersion":"0.1.13","orchestrationProtocolVersion":2}"#)
-            case "/api/auth/session": return (200, [:], Self.session)
-            case "/ws": return (200, [:], "")
-            default: return (204, [:], "")
-            }
-        }
-        local.reply = { frame in
-            if frame.contains("Ping") { return #"{"_tag":"Pong"}"# }
-            guard let request = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any],
-                  let id = request["id"] else { return nil }
-            let tag = request["tag"] as? String
+        let backend = try await standIn(serverVersion: "0.1.13") { request, id, tag in
             if tag == "orchestration.subscribeThread" {
                 return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshotSequence":1,"projection":{"thread":{"title":"Work","runtimeMode":"auto","modelSelection":{"instanceId":"claudeAgent","model":"claude-opus-5-5"}},"runs":[],"turnItems":[]}}]}"#
             }
@@ -122,35 +116,13 @@ final class T3ModeTests: XCTestCase {
             }
             return nil
         }
-        addTeardownBlock { local.stop() }
-        let store = MemoryCredentialStore()
-        store.save(T3Credential(sessionID: "saved", token: "t-saved"))
-        var machine = T3Machine.server(
-            Server(address: URL(string: local.origin)!, environmentID: "e", signInHost: "box"),
-            ssh: URL(fileURLWithPath: "/usr/bin/false"),
-            takesPlainHTTPToThisMac: true
-        )
-        machine.probeTimeout = 1
-        let backend = T3Backend(machine: machine, credentials: store, label: "Shades test", sessionTTL: "30d", renewBefore: 3600, revokesSignInsItDidntMake: false, openLink: { _ in })
 
         let switched = try await backend.switchModel(of: "t", to: .model(.fallback))
         XCTAssertTrue(switched)
         XCTAssertEqual(sentOptions.dispatched, ["thought_level"])
 
         let retried = Recorded()
-        let rejecting = try await LocalT3 { asked in
-            switch asked.path {
-            case "/.well-known/t3/environment": return (200, [:], #"{"environmentId":"e2","serverVersion":"0.1.6","orchestrationProtocolVersion":2}"#)
-            case "/api/auth/session": return (200, [:], Self.session)
-            case "/ws": return (200, [:], "")
-            default: return (204, [:], "")
-            }
-        }
-        rejecting.reply = { frame in
-            if frame.contains("Ping") { return #"{"_tag":"Pong"}"# }
-            guard let request = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any],
-                  let id = request["id"] else { return nil }
-            let tag = request["tag"] as? String
+        let backend2 = try await standIn(serverVersion: "0.1.6", environmentID: "e2") { request, id, tag in
             if tag == "orchestration.subscribeThread" {
                 return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshotSequence":1,"projection":{"thread":{"title":"Work","runtimeMode":"auto","modelSelection":{"instanceId":"claudeAgent","model":"claude-opus-5-5"}},"runs":[],"turnItems":[]}}]}"#
             }
@@ -167,16 +139,6 @@ final class T3ModeTests: XCTestCase {
             }
             return nil
         }
-        addTeardownBlock { rejecting.stop() }
-        let store2 = MemoryCredentialStore()
-        store2.save(T3Credential(sessionID: "saved", token: "t-saved"))
-        var machine2 = T3Machine.server(
-            Server(address: URL(string: rejecting.origin)!, environmentID: "e2", signInHost: "box"),
-            ssh: URL(fileURLWithPath: "/usr/bin/false"),
-            takesPlainHTTPToThisMac: true
-        )
-        machine2.probeTimeout = 1
-        let backend2 = T3Backend(machine: machine2, credentials: store2, label: "Shades test", sessionTTL: "30d", renewBefore: 3600, revokesSignInsItDidntMake: false, openLink: { _ in })
 
         let carried = try await backend2.carryOn(threadID: "t", after: "r1", text: "---\nCarry on.", on: .fallback)
         XCTAssertTrue(carried)
@@ -187,19 +149,7 @@ final class T3ModeTests: XCTestCase {
 
     func testSwitchModelChecksExpectedLastRunWhenAsked() async throws {
         let switched = Recorded()
-        let local = try await LocalT3 { asked in
-            switch asked.path {
-            case "/.well-known/t3/environment": return (200, [:], #"{"environmentId":"e","serverVersion":"0.1.13","orchestrationProtocolVersion":2}"#)
-            case "/api/auth/session": return (200, [:], Self.session)
-            case "/ws": return (200, [:], "")
-            default: return (204, [:], "")
-            }
-        }
-        local.reply = { frame in
-            if frame.contains("Ping") { return #"{"_tag":"Pong"}"# }
-            guard let request = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any],
-                  let id = request["id"] else { return nil }
-            let tag = request["tag"] as? String
+        let backend = try await standIn(serverVersion: "0.1.13") { request, id, tag in
             if tag == "orchestration.subscribeThread" {
                 return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshotSequence":1,"projection":{"thread":{"title":"Work","runtimeMode":"auto","modelSelection":{"instanceId":"claudeAgent","model":"claude-opus-5-5"}},"runs":[{"id":"run-2","userMessageId":"m2","status":"failed","ordinal":2}],"turnItems":[]}}]}"#
             }
@@ -212,16 +162,6 @@ final class T3ModeTests: XCTestCase {
             }
             return nil
         }
-        addTeardownBlock { local.stop() }
-        let store = MemoryCredentialStore()
-        store.save(T3Credential(sessionID: "saved", token: "t-saved"))
-        var machine = T3Machine.server(
-            Server(address: URL(string: local.origin)!, environmentID: "e", signInHost: "box"),
-            ssh: URL(fileURLWithPath: "/usr/bin/false"),
-            takesPlainHTTPToThisMac: true
-        )
-        machine.probeTimeout = 1
-        let backend = T3Backend(machine: machine, credentials: store, label: "Shades test", sessionTTL: "30d", renewBefore: 3600, revokesSignInsItDidntMake: false, openLink: { _ in })
 
         let stale = try await backend.switchModel(of: "t", to: .model(.fallback), whileStillAt: .run("run-1"))
         XCTAssertFalse(stale)
@@ -232,19 +172,7 @@ final class T3ModeTests: XCTestCase {
 
     func testServerVersionBeatsStaleHubThreadsAndStartRetriesRejectedOptionID() async throws {
         let sentLaunchOptions = Recorded()
-        let upgraded = try await LocalT3 { asked in
-            switch asked.path {
-            case "/.well-known/t3/environment": return (200, [:], #"{"environmentId":"e","serverVersion":"0.1.13","orchestrationProtocolVersion":2}"#)
-            case "/api/auth/session": return (200, [:], Self.session)
-            case "/ws": return (200, [:], "")
-            default: return (204, [:], "")
-            }
-        }
-        upgraded.reply = { frame in
-            if frame.contains("Ping") { return #"{"_tag":"Pong"}"# }
-            guard let request = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any],
-                  let id = request["id"] else { return nil }
-            let tag = request["tag"] as? String
+        let backend = try await standIn(serverVersion: "0.1.13") { request, id, tag in
             if tag == "orchestration.subscribeShell" {
                 return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshot":{"projects":[{"id":"p","title":"P","workspaceRoot":"/p"}],"threads":[{"id":"old","projectId":"p","title":"Old","status":"completed","updatedAt":"2026-01-01T00:00:00.000Z","modelSelection":{"instanceId":"antigravity","model":"gemini-4-neon","options":[{"id":"thinking_level","value":"high"}]}}]}}]}"#
             }
@@ -262,16 +190,6 @@ final class T3ModeTests: XCTestCase {
             }
             return nil
         }
-        addTeardownBlock { upgraded.stop() }
-        let store = MemoryCredentialStore()
-        store.save(T3Credential(sessionID: "saved", token: "t-saved"))
-        var machine = T3Machine.server(
-            Server(address: URL(string: upgraded.origin)!, environmentID: "e", signInHost: "box"),
-            ssh: URL(fileURLWithPath: "/usr/bin/false"),
-            takesPlainHTTPToThisMac: true
-        )
-        machine.probeTimeout = 1
-        let backend = T3Backend(machine: machine, credentials: store, label: "Shades test", sessionTTL: "30d", renewBefore: 3600, revokesSignInsItDidntMake: false, openLink: { _ in })
         _ = await backend.allThreads()
         for try await event in backend.start(AgentPrompt(text: "hi", model: .fallback, runtimeMode: .auto, projectID: "p")) {
             if case .started = event { break }
@@ -279,19 +197,7 @@ final class T3ModeTests: XCTestCase {
         XCTAssertEqual(sentLaunchOptions.dispatched, ["thought_level"])
 
         let devOptions = Recorded()
-        let dev = try await LocalT3 { asked in
-            switch asked.path {
-            case "/.well-known/t3/environment": return (200, [:], #"{"environmentId":"e2","serverVersion":"dev","orchestrationProtocolVersion":2}"#)
-            case "/api/auth/session": return (200, [:], Self.session)
-            case "/ws": return (200, [:], "")
-            default: return (204, [:], "")
-            }
-        }
-        dev.reply = { frame in
-            if frame.contains("Ping") { return #"{"_tag":"Pong"}"# }
-            guard let request = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any],
-                  let id = request["id"] else { return nil }
-            let tag = request["tag"] as? String
+        let devBackend = try await standIn(serverVersion: "dev", environmentID: "e2") { request, id, tag in
             if tag == "orchestration.launchThread",
                let payload = request["payload"] as? [String: Any],
                let threadID = payload["threadId"] as? String,
@@ -309,16 +215,6 @@ final class T3ModeTests: XCTestCase {
             }
             return nil
         }
-        addTeardownBlock { dev.stop() }
-        let store2 = MemoryCredentialStore()
-        store2.save(T3Credential(sessionID: "saved", token: "t-saved"))
-        var machine2 = T3Machine.server(
-            Server(address: URL(string: dev.origin)!, environmentID: "e2", signInHost: "box"),
-            ssh: URL(fileURLWithPath: "/usr/bin/false"),
-            takesPlainHTTPToThisMac: true
-        )
-        machine2.probeTimeout = 1
-        let devBackend = T3Backend(machine: machine2, credentials: store2, label: "Shades test", sessionTTL: "30d", renewBefore: 3600, revokesSignInsItDidntMake: false, openLink: { _ in })
         for try await event in devBackend.start(AgentPrompt(text: "hi", model: .fallback, runtimeMode: .auto, projectID: "p")) {
             if case .started = event { break }
         }
@@ -327,19 +223,7 @@ final class T3ModeTests: XCTestCase {
 
     func testCarryOnKeepsLearnedCommandIDAcrossRetriesAfterRejection() async throws {
         let commandIDs = Recorded()
-        let local = try await LocalT3 { asked in
-            switch asked.path {
-            case "/.well-known/t3/environment": return (200, [:], #"{"environmentId":"e","serverVersion":"0.1.6","orchestrationProtocolVersion":2}"#)
-            case "/api/auth/session": return (200, [:], Self.session)
-            case "/ws": return (200, [:], "")
-            default: return (204, [:], "")
-            }
-        }
-        local.reply = { frame in
-            if frame.contains("Ping") { return #"{"_tag":"Pong"}"# }
-            guard let request = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any],
-                  let id = request["id"] else { return nil }
-            let tag = request["tag"] as? String
+        let backend = try await standIn(serverVersion: "0.1.6") { request, id, tag in
             if tag == "orchestration.subscribeThread" {
                 return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshotSequence":1,"projection":{"thread":{"title":"Work","runtimeMode":"auto","modelSelection":{"instanceId":"claudeAgent","model":"claude-opus-5-5"}},"runs":[],"turnItems":[]}}]}"#
             }
@@ -357,16 +241,6 @@ final class T3ModeTests: XCTestCase {
             }
             return nil
         }
-        addTeardownBlock { local.stop() }
-        let store = MemoryCredentialStore()
-        store.save(T3Credential(sessionID: "saved", token: "t-saved"))
-        var machine = T3Machine.server(
-            Server(address: URL(string: local.origin)!, environmentID: "e", signInHost: "box"),
-            ssh: URL(fileURLWithPath: "/usr/bin/false"),
-            takesPlainHTTPToThisMac: true
-        )
-        machine.probeTimeout = 1
-        let backend = T3Backend(machine: machine, credentials: store, label: "Shades test", sessionTTL: "30d", renewBefore: 3600, revokesSignInsItDidntMake: false, openLink: { _ in })
 
         let first = try await backend.carryOn(threadID: "t", after: "r1", text: "---\nCarry on.", on: .fallback)
         XCTAssertTrue(first)

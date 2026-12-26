@@ -34,10 +34,6 @@ private final class Wave4ConfirmBackend: AgentBackend, @unchecked Sendable {
         lock.withLock { _words[threadID] ?? [] }
     }
 
-    func transcript(threadID: String) async -> ThreadTranscript? {
-        await exchanges(threadID: threadID).map { ThreadTranscript(exchanges: $0) }
-    }
-
     func latestTranscript(threadID: String) async -> ThreadTranscript? {
         lock.withLock {
             _latestReads.append(threadID)
@@ -50,8 +46,6 @@ private final class Wave4ConfirmBackend: AgentBackend, @unchecked Sendable {
     func followUp(threadID: String, _ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> { AsyncThrowingStream { $0.finish() } }
     func watchThreads() -> AsyncStream<[AgentThread]> { AsyncStream { $0.finish() } }
     func respond(to request: ApprovalRequest, with decision: ApprovalDecision) async throws {}
-    func archive(threadID: String) async throws {}
-    func settle(threadID: String) async throws {}
     func open(threadID: String) async throws {}
 }
 

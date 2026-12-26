@@ -18,10 +18,6 @@ final class IdeaFlowTests: XCTestCase {
     private var reviewCalls = 0
     private var reviewReply = "Looks safe and local; touches only the UI icon cache."
 
-    private final class TestWindow: ChannelsPanel {
-        override var isKeyWindow: Bool { true }
-    }
-
     override func setUp() async throws {
         kittens = [clawde, steve]
         reviewCalls = 0
@@ -41,21 +37,12 @@ final class IdeaFlowTests: XCTestCase {
         var settings = Settings()
         settings.quickModel = ModelChoice(provider: "claudeAgent", model: "claude-haiku-5-5", effort: "medium")
         controller = AppController(
-            dependencies: AppDependencies(
-                backend: backend,
-                context: FakeContext(log: Log()),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: settings,
-                saveSettings: { _ in },
-                kittens: { [unowned self] in self.kittens },
-                home: NSTemporaryDirectory(),
-                routerFolder: { "/shades/router" },
-                inbox: Inbox(since: .distantPast),
-                saveInbox: { _ in },
-                notify: { [unowned self] in self.notified.append($0) }
-            ),
+            dependencies: .fakes(backend: backend, settings: settings) {
+                $0.kittens = { [unowned self] in self.kittens }
+                $0.home = NSTemporaryDirectory()
+                $0.routerFolder = { "/shades/router" }
+                $0.notify = { [unowned self] in self.notified.append($0) }
+            },
             stage: stage,
             now: { [unowned self] in self.currentTime }
         )
@@ -70,32 +57,6 @@ final class IdeaFlowTests: XCTestCase {
     private func ideaBlock(_ idea: String, why: String = "Avoids redundant work.", size: String = "Small (~20 min)") -> String {
         let json = String(decoding: try! JSONSerialization.data(withJSONObject: ["idea": idea, "why": why, "size": size], options: .sortedKeys), as: UTF8.self)
         return "Done checking.\n\n```shades-request\n\(json)\n```"
-    }
-
-    private func hostWindow(_ view: ChannelsView, size: NSSize = NSSize(width: 1120, height: 800)) -> ChannelsPanel {
-        view.frame = NSRect(origin: .zero, size: size)
-        let window = TestWindow()
-        window.setContentSize(size)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        view.layoutSubtreeIfNeeded()
-        return window
-    }
-
-    private func sendKey(_ characters: String, keyCode: UInt16, in window: NSWindow) throws {
-        let event = try XCTUnwrap(NSEvent.keyEvent(
-            with: .keyDown,
-            location: .zero,
-            modifierFlags: [],
-            timestamp: 0,
-            windowNumber: window.windowNumber,
-            context: nil,
-            characters: characters,
-            charactersIgnoringModifiers: characters,
-            isARepeat: false,
-            keyCode: keyCode
-        ))
-        window.sendEvent(event)
     }
 
     func testIdeasAreQuietNeverBadgedNeverNotifiedAndActionsSendAppMarkedNotes() async throws {

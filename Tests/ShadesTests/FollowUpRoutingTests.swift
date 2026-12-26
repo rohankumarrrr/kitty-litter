@@ -20,17 +20,10 @@ final class FollowUpRoutingTests: XCTestCase {
         settings.privateFolders = PrivateFolders([])
         let now = clock
         let controller = AppController(
-            dependencies: AppDependencies(
-                backend: backend,
-                context: context,
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: settings,
-                saveSettings: { _ in },
-                kittens: { kittens },
-                routerFolder: { "/shades/router" }
-            ),
+            dependencies: .fakes(backend: backend, context: context, settings: settings) {
+                $0.kittens = { kittens }
+                $0.routerFolder = { "/shades/router" }
+            },
             stage: stage,
             now: { now }
         )
@@ -229,19 +222,12 @@ final class FollowUpRoutingTests: XCTestCase {
         }
 
         let controller = AppController(
-            dependencies: AppDependencies(
-                backend: backend,
-                context: FakeContext(log: Log()),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: Settings(),
-                saveSettings: { _ in },
-                kittens: { [alpha] in [alpha] },
-                routerFolder: { "/shades/router" },
-                inbox: inbox,
-                saveInbox: { savedInbox = $0 }
-            ),
+            dependencies: .fakes(backend: backend) {
+                $0.kittens = { [alpha] in [alpha] }
+                $0.routerFolder = { "/shades/router" }
+                $0.inbox = inbox
+                $0.saveInbox = { savedInbox = $0 }
+            },
             stage: FakeStage(log: Log()),
             now: { now }
         )

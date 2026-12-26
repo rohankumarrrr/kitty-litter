@@ -9,21 +9,16 @@ import WebKit
 import XCTest
 
 @MainActor
-final class PhoneWorkspaceFileTests: XCTestCase {
+final class PhoneWorkspaceFileTests: XCTestCase, PhoneHTTPTestCase {
     private var log: Log!
-    private var stage: FakeStage!
+    var stage: FakeStage!
     private var backend: FakeBackend!
     private var keys: MemoryPhoneKeys!
     private var controller: AppController!
-    private var port: UInt16 = 0
+    var port: UInt16 = 0
     private let penny = Kitten(name: "Penny", role: "Finance", covers: "reports", folder: "/k/penny")
     private let noon = Date(timeIntervalSince1970: 1_000_000)
-    private let session: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.httpShouldSetCookies = false
-        config.httpCookieAcceptPolicy = .never
-        return URLSession(configuration: config)
-    }()
+    let session = PhoneWorkspaceFileTests.ephemeralSession()
 
     override func setUp() async throws {
         log = Log()
@@ -33,21 +28,14 @@ final class PhoneWorkspaceFileTests: XCTestCase {
         var settings = Settings()
         settings.phone = true
         controller = AppController(
-            dependencies: AppDependencies(
-                backend: backend,
-                context: FakeContext(log: log),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: settings,
-                saveSettings: { _ in },
-                kittens: { [unowned self] in [self.penny] },
-                routerFolder: { "/shades/router" },
-                phoneKeys: keys,
-                servePhone: { _ in "https://mac.example.ts.net:4797" },
-                stopServingPhone: {},
-                sendPush: { _ in 201 }
-            ),
+            dependencies: .fakes(backend: backend, log: log, settings: settings) {
+                $0.kittens = { [unowned self] in [self.penny] }
+                $0.routerFolder = { "/shades/router" }
+                $0.phoneKeys = keys
+                $0.servePhone = { _ in "https://mac.example.ts.net:4797" }
+                $0.stopServingPhone = {}
+                $0.sendPush = { _ in 201 }
+            },
             stage: stage,
             now: { [unowned self] in self.noon }
         )
@@ -109,26 +97,27 @@ final class PhoneWorkspaceFileTests: XCTestCase {
         controller.stopPhone()
     }
 
-    private var base: URL { URL(string: "http://127.0.0.1:\(port)")! }
-
-    private func send(_ method: String, _ path: String, json: String? = nil, key: String? = nil, headers: [String: String] = [:]) async throws -> (response: HTTPURLResponse, body: Data) {
-        var request = URLRequest(url: URL(string: path, relativeTo: base)!)
-        request.httpMethod = method
-        if let json {
-            request.httpBody = Data(json.utf8)
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    private func openPhoneWebView(threadKey: String, script: String) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        let size = NSSize(width: 390, height: 844)
+        let web = WKWebView(frame: NSRect(origin: .zero, size: size), configuration: config)
+        let panel = NSPanel(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.sharingType = .none
+        panel.isReleasedWhenClosed = false
+        panel.contentView = web
+        // Outside the repo: WKWebView lays out and runs timers only while its window is ordered in, and calls an occluded page hidden.
+        panel.orderFrontRegardless()
+        let seeEvenOffScreen = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
+        if web.responds(to: seeEvenOffScreen) { web.perform(seeEvenOffScreen, with: false) }
+        addTeardownBlock { @MainActor in
+            web.stopLoading()
+            panel.close()
         }
-        if let key { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
-        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
-        let (body, response) = try await session.data(for: request)
-        return (response as! HTTPURLResponse, body)
-    }
-
-    private func pair() async throws -> String {
-        let code = try XCTUnwrap(stage.pairings.last??.code)
-        let (paired, body) = try await send("POST", "/pair", json: #"{"code":"\#(code)"}"#, headers: ["X-Shades": "1"])
-        XCTAssertEqual(paired.statusCode, 200)
-        return try XCTUnwrap((try JSONSerialization.jsonObject(with: body) as? [String: Any])?["key"] as? String)
+        let url = URL(string: "/?key=\(threadKey.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? threadKey)", relativeTo: base)!
+        web.load(URLRequest(url: url))
+        return web
     }
 
     private func pairAndHold() async throws -> (key: String, stream: Task<Void, Never>) {
@@ -328,38 +317,15 @@ final class PhoneWorkspaceFileTests: XCTestCase {
     func testPhonePageOpensInAppPreviewForWorkspaceAndAttachedFilesAndSharesFromSheet() async throws {
         let key = try await pair()
         let threadKey = PhonePlace.key(.thread("t-penny", in: .channel(.of(penny))))
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
-        config.userContentController.addUserScript(WKUserScript(
-            source: """
-                localStorage.setItem('shades.key', '\(key)');
-                window.__shared = null;
-                navigator.canShare = (arg) => Boolean(arg && arg.files && arg.files.length);
-                navigator.share = async (arg) => {
-                  const f = arg.files[0];
-                  window.__shared = { name: f.name, type: f.type, size: f.size, text: await f.text() };
-                };
-                """,
-            injectionTime: .atDocumentStart,
-            forMainFrameOnly: true
-        ))
-        let size = NSSize(width: 390, height: 844)
-        let web = WKWebView(frame: NSRect(origin: .zero, size: size), configuration: config)
-        let panel = NSPanel(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.sharingType = .none
-        panel.isReleasedWhenClosed = false
-        panel.contentView = web
-        // Outside the repo: WKWebView lays out and runs timers only while its window is ordered in, and calls an occluded page hidden.
-        panel.orderFrontRegardless()
-        let seeEvenOffScreen = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
-        if web.responds(to: seeEvenOffScreen) { web.perform(seeEvenOffScreen, with: false) }
-        defer {
-            web.stopLoading()
-            panel.close()
-        }
-
-        let url = URL(string: "/?key=\(threadKey.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? threadKey)", relativeTo: base)!
-        web.load(URLRequest(url: url))
+        let web = openPhoneWebView(threadKey: threadKey, script: """
+            localStorage.setItem('shades.key', '\(key)');
+            window.__shared = null;
+            navigator.canShare = (arg) => Boolean(arg && arg.files && arg.files.length);
+            navigator.share = async (arg) => {
+              const f = arg.files[0];
+              window.__shared = { name: f.name, type: f.type, size: f.size, text: await f.text() };
+            };
+            """)
 
         let rendered = await until(seconds: 8) {
             ((try? await web.evaluateJavaScript("document.querySelectorAll('.sent-file').length")) as? Int) == 6
@@ -632,31 +598,13 @@ final class PhoneWorkspaceFileTests: XCTestCase {
             unreadable: 0,
             cantReachT3: false
         )
-        let defaults = Settings()
+        var snapshotConfig = PhoneHubSnapshot.Config.sample(now: noon)
+        snapshotConfig.macEnvironmentID = nil
         let payload = PhoneHubSnapshot.build(
             book: screenBook,
             kittens: [penny],
             priorities: Priorities(),
-            config: PhoneHubSnapshot.Config(
-                macEnvironmentID: nil,
-                serverSendsScreen: false,
-                privateFolders: nil,
-                quickModel: defaults.quickModel,
-                frontierModel: defaults.frontierModel,
-                fallbackModel: defaults.fallbackModel,
-                workMode: defaults.frontierMode,
-                channelNotifications: [:],
-                notifyFinished: .off,
-                doNotDisturb: false,
-                followUpBehavior: .steer,
-                lockdown: nil,
-                usageLine: nil,
-                claudeFallbackResetAt: nil,
-                you: nil,
-                userStoppedRuns: [:],
-                repositoryByPath: [:],
-                now: noon
-            )
+            config: snapshotConfig
         ).object
         let threadsDict = try XCTUnwrap(payload["threads"] as? [String: [String: Any]])
         let threadDict = try XCTUnwrap(threadsDict["t-scr"])
@@ -686,30 +634,7 @@ final class PhoneWorkspaceFileTests: XCTestCase {
 
         let key = try await pair()
         let threadKey = PhonePlace.key(.thread("t-penny", in: .channel(.of(penny))))
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
-        config.userContentController.addUserScript(WKUserScript(
-            source: "localStorage.setItem('shades.key', '\(key)');",
-            injectionTime: .atDocumentStart,
-            forMainFrameOnly: true
-        ))
-        let size = NSSize(width: 390, height: 844)
-        let web = WKWebView(frame: NSRect(origin: .zero, size: size), configuration: config)
-        let panel = NSPanel(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.sharingType = .none
-        panel.isReleasedWhenClosed = false
-        panel.contentView = web
-        // Outside the repo: WKWebView lays out and runs timers only while its window is ordered in, and calls an occluded page hidden.
-        panel.orderFrontRegardless()
-        let seeEvenOffScreen = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
-        if web.responds(to: seeEvenOffScreen) { web.perform(seeEvenOffScreen, with: false) }
-        defer {
-            web.stopLoading()
-            panel.close()
-        }
-
-        let url = URL(string: "/?key=\(threadKey.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? threadKey)", relativeTo: base)!
-        web.load(URLRequest(url: url))
+        let web = openPhoneWebView(threadKey: threadKey, script: "localStorage.setItem('shades.key', '\(key)');")
 
         let rendered = await until(seconds: 8) {
             ((try? await web.evaluateJavaScript("document.querySelectorAll('.file-link').length >= 36")) as? Bool) == true

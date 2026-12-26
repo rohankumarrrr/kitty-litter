@@ -13,17 +13,10 @@ final class UsageHealthTests: XCTestCase {
 
     private func controller(reads: (@Sendable (UsageQuery) async throws -> UsageSummary)?) -> AppController {
         let log = Log()
-        var dependencies = AppDependencies(
-            backend: FakeBackend(),
-            context: FakeContext(log: log),
-            voice: FakeVoice(),
-            inserter: FakeInserter(),
-            keys: FakeKeys(),
-            settings: Settings(),
-            saveSettings: { _ in },
-            routerFolder: { "/shades/router" },
-            reportHealth: { [unowned self] findings, _ in self.reported.append(findings) }
-        )
+        var dependencies = AppDependencies.fakes(log: log) {
+            $0.routerFolder = { "/shades/router" }
+            $0.reportHealth = { [unowned self] findings, _ in self.reported.append(findings) }
+        }
         dependencies.usageSummary = reads
         let controller = AppController(dependencies: dependencies, stage: FakeStage(log: log), now: { Date(timeIntervalSince1970: 1_795_723_200) })
         controller.threadListWait = 0
@@ -89,9 +82,4 @@ final class UsageHealthTests: XCTestCase {
         let findings = await controller(reads: nil).runHealthCheck()
         XCTAssertNil(usage(findings))
     }
-}
-
-private actor Asked {
-    var queries: [UsageQuery] = []
-    func add(_ query: UsageQuery) { queries.append(query) }
 }

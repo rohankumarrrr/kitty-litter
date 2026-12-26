@@ -34,6 +34,14 @@ final class Log: @unchecked Sendable {
 final class FakeStage: CatStage {
     let log: Log
     var bubbles: [BubbleContent?] = []
+    var catSaid: [String] {
+        bubbles.compactMap { bubble in
+            switch bubble {
+            case .line(let text, _), .notice(_, let text, _, _), .reply(let text, _, _, _, _): text
+            default: nil
+            }
+        }
+    }
     var input: InputRequest?
     var status: CatStatus = .none
     var busy = false
@@ -292,8 +300,8 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
         waiting.forEach { $0() }
     }
 
-    private func heldTurn(threadID: String) -> AsyncThrowingStream<AgentReplyEvent, Error> {
-        let events = lock.withLock { replies.isEmpty ? [AgentReplyEvent.finished(fullText: "Okay.")] : replies.removeFirst() }
+    private func heldTurn(threadID: String, _ given: [AgentReplyEvent]? = nil) -> AsyncThrowingStream<AgentReplyEvent, Error> {
+        let events = given ?? lock.withLock { replies.isEmpty ? [AgentReplyEvent.finished(fullText: "Okay.")] : replies.removeFirst() }
         return AsyncThrowingStream { continuation in
             continuation.yield(.started(threadID: threadID))
             lock.withLock {
@@ -367,15 +375,7 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
         let looks = prompt.title?.hasPrefix(AppController.reviewTitle) == true
         let events = chosen ?? (looks ? [.finished(fullText: "NONE")] : lock.withLock { replies.isEmpty ? [AgentReplyEvent.finished(fullText: "Okay.")] : replies.removeFirst() })
         if let holdQuestion, prompt.text.contains("Their question: \(holdQuestion)") {
-            return AsyncThrowingStream { continuation in
-                continuation.yield(.started(threadID: threadID))
-                lock.withLock {
-                    heldTurns.append {
-                        events.forEach { continuation.yield($0) }
-                        continuation.finish()
-                    }
-                }
-            }
+            return heldTurn(threadID: threadID, events)
         }
         let error = streamError
         let dropped = droppedAfterReply
@@ -944,5 +944,29 @@ extension PhoneAsk {
         var ask = self
         ask.shown = book.card(id).proof
         return ask
+    }
+}
+
+extension AppDependencies {
+    @MainActor
+    static func fakes(
+        backend: AgentBackend = FakeBackend(),
+        log: Log = Log(),
+        context: ScreenContextProviding? = nil,
+        voice: VoiceEngine? = nil,
+        settings: Settings = Settings(),
+        _ configure: (inout AppDependencies) -> Void = { _ in }
+    ) -> AppDependencies {
+        var dependencies = AppDependencies(
+            backend: backend,
+            context: context ?? FakeContext(log: log),
+            voice: voice ?? FakeVoice(),
+            inserter: FakeInserter(),
+            keys: FakeKeys(),
+            settings: settings,
+            saveSettings: { _ in }
+        )
+        configure(&dependencies)
+        return dependencies
     }
 }

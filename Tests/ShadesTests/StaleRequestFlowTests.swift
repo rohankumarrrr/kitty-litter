@@ -37,18 +37,11 @@ final class StaleRequestFlowTests: XCTestCase {
         var settings = Settings()
         settings.quickModel = ModelChoice(provider: "claudeAgent", model: "claude-haiku-5-5", effort: "medium")
         controller = AppController(
-            dependencies: AppDependencies(
-                backend: backend,
-                context: FakeContext(log: Log()),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: settings,
-                saveSettings: { _ in },
-                kittens: { [unowned self] in self.kittens },
-                home: home.path,
-                routerFolder: { "/shades/router" }
-            ),
+            dependencies: .fakes(backend: backend, settings: settings) {
+                $0.kittens = { [unowned self] in self.kittens }
+                $0.home = home.path
+                $0.routerFolder = { "/shades/router" }
+            },
             stage: stage,
             now: { [unowned self] in self.clock }
         )

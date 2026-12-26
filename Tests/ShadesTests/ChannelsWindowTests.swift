@@ -1392,18 +1392,8 @@ extension ChannelsWindowTests {
 }
 
 extension ChannelsWindowTests {
-    private static func luminance(_ color: NSColor) -> Double {
-        let c = color.usingColorSpace(.sRGB)!
-        let linear = { (value: CGFloat) -> Double in
-            let value = Double(value)
-            return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
-        }
-        return 0.2126 * linear(c.redComponent) + 0.7152 * linear(c.greenComponent) + 0.0722 * linear(c.blueComponent)
-    }
-
     private static func contrast(_ a: NSColor, _ b: NSColor) -> Double {
-        let (x, y) = (luminance(a), luminance(b))
-        return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+        Opal.contrast(SelectionTests.hex(a), SelectionTests.hex(b))
     }
 
     private func resolved(_ color: NSColor, in name: NSAppearance.Name) -> NSColor {

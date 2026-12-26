@@ -48,30 +48,21 @@ final class QuietPhoneTests: XCTestCase {
         settings.phone = true
         settings.quickMode = .approvalRequired
         let created = AppController(
-            dependencies: AppDependencies(
-                backend: backend,
-                context: FakeContext(log: Log()),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: settings,
-                saveSettings: { _ in },
-                kittens: { [unowned self] in self.kittens },
-                routerFolder: { "/shades/router" },
-                inbox: Inbox(since: .distantPast),
-                saveInbox: { _ in },
-                notify: { [unowned self] in self.notified.append($0) },
-                phoneKeys: keys,
-                servePhone: { _ in "https://mac.example.ts.net:4797" },
-                stopServingPhone: {},
-                sendPush: { [unowned self] request in
+            dependencies: .fakes(backend: backend, settings: settings) {
+                $0.kittens = { [unowned self] in self.kittens }
+                $0.routerFolder = { "/shades/router" }
+                $0.notify = { [unowned self] in self.notified.append($0) }
+                $0.phoneKeys = keys
+                $0.servePhone = { _ in "https://mac.example.ts.net:4797" }
+                $0.stopServingPhone = {}
+                $0.sendPush = { [unowned self] request in
                     self.pushed.append(request)
                     return 201
-                },
-                isAtMac: { [unowned self] in self.atMac },
-                phonePushHold: hold,
-                savePhonePushHold: { [unowned self] in self.savedHold = $0.kept }
-            ),
+                }
+                $0.isAtMac = { [unowned self] in self.atMac }
+                $0.phonePushHold = hold
+                $0.savePhonePushHold = { [unowned self] in self.savedHold = $0.kept }
+            },
             stage: stage,
             now: { [unowned self] in self.clock }
         )

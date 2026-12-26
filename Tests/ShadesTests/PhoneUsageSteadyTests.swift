@@ -29,15 +29,7 @@ final class PhoneUsageSteadyTests: XCTestCase {
         stage = FakeStage(log: log)
         var settings = Settings()
         settings.phone = true
-        var dependencies = AppDependencies(
-            backend: FakeBackend(),
-            context: FakeContext(log: log),
-            voice: FakeVoice(),
-            inserter: FakeInserter(),
-            keys: FakeKeys(),
-            settings: settings,
-            saveSettings: { _ in }
-        )
+        var dependencies = AppDependencies.fakes(log: log, settings: settings)
         let read = clock
         if limits { dependencies.usageLimits = { DemoUsage.read(now: read) } }
         dependencies.usageSummary = reads
@@ -49,11 +41,22 @@ final class PhoneUsageSteadyTests: XCTestCase {
         await until { controller.claudeUsageTask == nil && controller.usageBoardTask == nil }
     }
 
-    private func board() -> UsageBoard {
-        let read = DemoUsage.read(now: clock)
-        let weeks = UsageReport.weeks(for: read.claude, now: clock, local: .current)
-        let queries = UsageReport.queries(weeks: weeks, local: .current, now: clock, provisional: false)
-        return UsageBoard(limits: read.providers, claude: read.claude, weeks: weeks, weekly: DemoUsage.summary(queries.weekly, home: home), daily: DemoUsage.summary(queries.daily, home: home), home: home)
+    func testThePhonesTotalsAreReadAgainEveryHalfHourEvenWithTheMacPageOpen() async throws {
+        let asked = Asked()
+        let home = home
+        let controller = controller(reads: { query in
+            asked.add(query)
+            return DemoUsage.summary(query, home: home)
+        })
+        controller.usagePageOpened()
+        await until { controller.usageBoardTask == nil }
+        let afterOpen = asked.queries.count
+        for _ in 0..<24 {
+            clock = clock.addingTimeInterval(5 * 60 + 1)
+            await limitsRefresh(controller)
+        }
+        let afterTwoHours = asked.queries.count
+        XCTAssertGreaterThan(afterTwoHours, afterOpen, "the phone's totals should be read again about every 30 minutes")
     }
 
     func testControlAReadThatWorksIsAskedOncePerHalfHour() async {
@@ -159,7 +162,7 @@ final class PhoneUsageSteadyTests: XCTestCase {
     }
 
     func testAPhoneBoardWithNothingNewIsTheSameASecondLater() throws {
-        let board = board()
+        let board = UsageBoard.demo(at: clock, home: home)
         let first = try XCTUnwrap(PhoneUsage(board, now: clock))
         let second = try XCTUnwrap(PhoneUsage(board, now: clock.addingTimeInterval(1)))
         XCTAssertEqual(first, second, "nothing changed in a second")
@@ -188,7 +191,7 @@ final class PhoneUsageSteadyTests: XCTestCase {
     }
 
     func testAPhoneOnUsageIsSentNothingWhenNothingChanged() throws {
-        let board = board()
+        let board = UsageBoard.demo(at: clock, home: home)
         let book = ChannelBook.build(kittens: [], threads: [], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false)
         let link = PhoneLink(keys: MemoryPhoneKeys(), grace: 20, hold: { book }, release: {}, act: { _ in }, sendPush: { _ in 201 }, now: { self.clock })
         link.refreshEvery = 0

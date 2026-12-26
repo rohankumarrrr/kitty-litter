@@ -70,10 +70,6 @@ private final class ActivityFeedBackend: AgentBackend, @unchecked Sendable {
         return snapshot
     }
 
-    func transcript(threadID: String) async -> ThreadTranscript? {
-        await exchanges(threadID: threadID).map { ThreadTranscript(exchanges: $0, runs: []) }
-    }
-
     func connect() async throws { fatalError() }
     func start(_ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> { fatalError() }
     func followUp(threadID: String, _ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> { fatalError() }

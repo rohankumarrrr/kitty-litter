@@ -9,36 +9,6 @@ final class ActivityAndDecisionsTests: XCTestCase {
     private let clawde = Kitten(name: "Clawde", role: "Code", covers: "Your apps", folder: "/k/clawde", usesInbox: true)
     private let now = Date(timeIntervalSince1970: 1_795_000_000)
 
-    private final class TestWindow: ChannelsPanel {
-        override var isKeyWindow: Bool { true }
-    }
-
-    private func hostWindow(_ view: ChannelsView, size: NSSize = NSSize(width: 1120, height: 800)) -> ChannelsPanel {
-        view.frame = NSRect(origin: .zero, size: size)
-        let window = TestWindow()
-        window.setContentSize(size)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        view.layoutSubtreeIfNeeded()
-        return window
-    }
-
-    private func sendKey(_ characters: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags = [], in window: NSWindow) throws {
-        let event = try XCTUnwrap(NSEvent.keyEvent(
-            with: .keyDown,
-            location: .zero,
-            modifierFlags: modifiers,
-            timestamp: 0,
-            windowNumber: window.windowNumber,
-            context: nil,
-            characters: characters,
-            charactersIgnoringModifiers: characters,
-            isARepeat: false,
-            keyCode: keyCode
-        ))
-        window.sendEvent(event)
-    }
-
     func testInThreadDecisionCardStartsUnpickedAndReturnNeverConfirms() throws {
         let thread = AgentThread(id: "t1", title: "Deploy site", projectTitle: "Steve", status: .waitingForApproval, model: "m", updatedAt: now, projectPath: "/k/steve")
         let approval = ApprovalRequest(id: "ap1", threadID: "t1", threadTitle: "Deploy site", kind: .command, summary: "npm run deploy --prod", createdAt: now.addingTimeInterval(-300))
@@ -644,7 +614,7 @@ final class ActivityAndDecisionsTests: XCTestCase {
         try Press.click(workOnIt)
         XCTAssertTrue(ideaClicked)
 
-        let carryButton = try XCTUnwrap(allButtons(in: view.activityPage).first { $0.accessibilityLabel() == "Carry on all" })
+        let carryButton = try XCTUnwrap(Press.allButtons(in: view.activityPage).first { $0.accessibilityLabel() == "Carry on all" })
         carryButton.scrollToVisible(carryButton.bounds)
         try Press.click(carryButton)
         XCTAssertTrue(carriedAll)
@@ -748,12 +718,5 @@ final class ActivityAndDecisionsTests: XCTestCase {
         XCTAssertEqual(actions, [.inbox(.done(book.card("d1")))])
         try Press.click(replyButton)
         XCTAssertEqual(view.selection, .thread("t1", in: .channel(.of(steve))))
-    }
-
-    private func allButtons(in view: NSView) -> [QuietButton] {
-        var found: [QuietButton] = []
-        if let button = view as? QuietButton { found.append(button) }
-        for child in view.subviews { found.append(contentsOf: allButtons(in: child)) }
-        return found
     }
 }

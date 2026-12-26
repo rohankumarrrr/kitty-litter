@@ -122,6 +122,7 @@ private final class FeedBackend: AgentBackend, @unchecked Sendable {
 @MainActor
 final class ChannelFeedTests: XCTestCase {
     private let steve = Kitten(name: "Steve", role: "Professional", covers: "", folder: "/k/steve")
+    private let pepper = Kitten(name: "Pepper", role: "Finance", covers: "", folder: "/k/pepper")
     private var backend: FeedBackend!
     private var feed: ChannelFeed!
     private var books: [ChannelBook] = []
@@ -137,8 +138,8 @@ final class ChannelFeedTests: XCTestCase {
         feed.close()
     }
 
-    private func makeFeed(gap: Duration) {
-        feed = ChannelFeed(backend: backend, kittens: { [steve] in [steve] }, gap: gap)
+    private func makeFeed(kittens: (() -> [Kitten])? = nil, gap: Duration, now: @escaping () -> Date = Date.init) {
+        feed = ChannelFeed(backend: backend, kittens: kittens ?? { [steve] in [steve] }, gap: gap, now: now)
         feed.onChange = { [unowned self] in self.books.append($0) }
     }
 
@@ -367,9 +368,7 @@ final class ChannelFeedTests: XCTestCase {
     }
 
     func testWhatsOnTheScreenIsReadFirst() async {
-        let pepper = Kitten(name: "Pepper", role: "Finance", covers: "", folder: "/k/pepper")
-        feed = ChannelFeed(backend: backend, kittens: { [steve] in [steve, pepper] }, gap: .milliseconds(20))
-        feed.onChange = { [unowned self] in self.books.append($0) }
+        makeFeed(kittens: { [steve, pepper] in [steve, pepper] }, gap: .milliseconds(20))
         feed.lookingAt = .channel(.of(pepper))
         backend.threads = (0..<12).map { thread("steve-\($0)", age: TimeInterval($0)) } + [thread("pepper", project: "Pepper", age: 100)]
         await openAndRead()
@@ -415,9 +414,7 @@ final class ChannelFeedTests: XCTestCase {
     }
 
     func testEachKittensNewestThreadsAreRead() async {
-        let pepper = Kitten(name: "Pepper", role: "Finance", covers: "", folder: "/k/pepper")
-        feed = ChannelFeed(backend: backend, kittens: { [steve] in [steve, pepper] }, gap: .milliseconds(20))
-        feed.onChange = { [unowned self] in self.books.append($0) }
+        makeFeed(kittens: { [steve, pepper] in [steve, pepper] }, gap: .milliseconds(20))
         backend.threads = (0..<70).map { thread("t\($0)", age: TimeInterval($0)) } + [thread("quiet", project: "Pepper", age: 500)]
         await openAndRead()
         XCTAssertEqual(Set(backend.reads), Set((0..<30).map { "t\($0)" } + ["quiet"]))
@@ -526,9 +523,7 @@ extension ChannelFeedTests {
 
 extension ChannelFeedTests {
     func testAThreadOnItsOwnDoesntCountAsReadWhileItsLatestAnswerIsOnlyBetweenKittens() async throws {
-        let pepper = Kitten(name: "Pepper", role: "Finance", covers: "", folder: "/k/pepper")
-        feed = ChannelFeed(backend: backend, kittens: { [steve] in [steve, pepper] }, gap: .milliseconds(20))
-        feed.onChange = { [unowned self] in self.books.append($0) }
+        makeFeed(kittens: { [steve, pepper] in [steve, pepper] }, gap: .milliseconds(20))
         let work = thread("work")
         let plans = AgentThread(id: "p", title: "Plans", projectTitle: "Pepper", status: .completed, model: "m", updatedAt: start, projectPath: "/k/pepper")
         backend.threads = [work, plans]
@@ -777,15 +772,13 @@ extension ChannelFeedTests {
 
 extension ChannelFeedTests {
     func testTheBookAfterAnyChangeIsTheOneAFreshBuildOfTheSameThingsGives() async {
-        let pepper = Kitten(name: "Pepper", role: "Money", covers: "", folder: "/k/pepper")
         var kittens = [steve]
         var reactions: [String: [Reaction]] = [:]
         var mine: [String: Date] = ["loose": start]
         var catsWork: Set<String> = []
         var talks: Set<String> = ["talk"]
         var sent: [SentMessage] = []
-        feed = ChannelFeed(backend: backend, kittens: { kittens }, gap: .seconds(60))
-        feed.onChange = { [unowned self] in self.books.append($0) }
+        makeFeed(kittens: { kittens }, gap: .seconds(60))
         feed.reactions = { reactions }
         feed.messagesThreads = { mine }
         feed.isCatsWork = { catsWork.contains($0.id) }
@@ -814,7 +807,7 @@ extension ChannelFeedTests {
                 self.feed.sent(message, in: .of(self.steve), isReply: true)
             }),
             ("a reaction", { reactions["e-a:reply"] = [.thumbsUp] }),
-            ("a new kitten", { kittens.append(pepper) }),
+            ("a new kitten", { kittens.append(self.pepper) }),
             ("a thread Messages started is let go", { mine = [:] }),
             ("it's the cat's work", { catsWork = ["loose"] }),
             ("a talk with the cat is a thread", { talks = [] }),
@@ -831,8 +824,7 @@ extension ChannelFeedTests {
 
     func testAMessageYouSendCostsAFractionOfBuildingEveryThreadsWordsAgain() async {
         let talks = Set(DemoBusy.threads.filter { $0.projectPath == DemoChannels.routerFolder }.map(\.id))
-        feed = ChannelFeed(backend: backend, kittens: { Demo.kittens }, gap: .seconds(60))
-        feed.onChange = { [unowned self] in self.books.append($0) }
+        makeFeed(kittens: { Demo.kittens }, gap: .seconds(60))
         feed.isWithShades = { talks.contains($0.id) }
         backend.threads = DemoBusy.threads
         for (id, exchanges) in DemoBusy.transcripts { backend.set(exchanges, in: id) }
@@ -860,17 +852,13 @@ extension ChannelFeedTests {
 }
 
 extension ChannelFeedTests {
-    private func work(_ kind: RunWork.Kind, at moved: Date) -> RunWork {
-        RunWork(id: "run", startedAt: start, movedAt: moved, latest: RunWork.Latest(kind: kind, since: moved))
-    }
-
     func testAnActivityThreadHasItsWordsAndStepReadWithoutJoiningAChannel() async throws {
         var working = thread("worker", project: nil, status: .running)
         feed.waiting = { Waiting(shadesWork: [working]) }
         backend.threads = [thread("a"), working, thread("idle", project: nil)]
         backend.say("Steve ask", in: "a")
         backend.say("A brief for a worker", in: "worker")
-        backend.set([work(.edit, at: Date())], workOf: "worker")
+        backend.set([run(.edit, at: Date())], workOf: "worker")
         await openAndRead()
         let shows = { (kind: RunWork.Kind) in
             guard case .working(let on?)? = self.latest?.waitingOn["worker"] else { return false }
@@ -900,13 +888,12 @@ extension ChannelFeedTests {
 
     func testALineStaysTenSecondsThenTheNewestStepShowsThoughNothingElseMoves() async throws {
         var clock = Date(timeIntervalSince1970: 5_000)
-        feed = ChannelFeed(backend: backend, kittens: { [steve] in [steve] }, gap: .milliseconds(20), now: { clock })
-        feed.onChange = { [unowned self] in self.books.append($0) }
+        makeFeed(gap: .milliseconds(20), now: { clock })
         let working = thread("a", status: .running)
         var move: TimeInterval = 0
         func take(_ kind: RunWork.Kind) async {
             move += 1
-            backend.set([work(kind, at: clock)], workOf: "a")
+            backend.set([run(kind, at: clock)], workOf: "a")
             backend.threads = [moved(working, by: move)]
             feed.threadsChanged([])
             await eventually { self.latest?.listed["a"]?.updatedAt == self.backend.threads?.first?.updatedAt && self.latest?.threads["a"] != nil }
@@ -937,8 +924,7 @@ extension ChannelFeedTests {
         let kitten = Kitten(name: "Steve", role: "Professional", covers: "", folder: aliased)
         let work = AgentThread(id: "a", title: "Work", projectTitle: nil, status: .completed, model: "m", updatedAt: start, projectPath: plain)
         let mine = ["a": start]
-        feed = ChannelFeed(backend: backend, kittens: { [kitten] }, gap: .seconds(60))
-        feed.onChange = { [unowned self] in self.books.append($0) }
+        makeFeed(kittens: { [kitten] }, gap: .seconds(60))
         feed.messagesThreads = { mine }
         backend.threads = [work]
         backend.say("Hello", in: "a")
@@ -968,8 +954,7 @@ extension ChannelFeedTests {
     }
 
     private func makeFeed(clock: @escaping () -> Date) {
-        feed = ChannelFeed(backend: backend, kittens: { [steve] in [steve] }, gap: .milliseconds(20), now: clock)
-        feed.onChange = { [unowned self] in self.books.append($0) }
+        makeFeed(gap: .milliseconds(20), now: clock)
         backend.say("Tidy it", in: "a")
     }
 

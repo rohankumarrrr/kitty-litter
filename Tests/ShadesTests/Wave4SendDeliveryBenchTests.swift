@@ -267,10 +267,6 @@ private final class Wave4BenchBackend: AgentBackend, ServerBackend, @unchecked S
         }
     }
 
-    func transcript(threadID: String) async -> ThreadTranscript? {
-        await exchanges(threadID: threadID).map { ThreadTranscript(exchanges: $0, runs: []) }
-    }
-
     func report(threadID: String, run: String?) async throws -> String? {
         await BenchTimer.wait(milliseconds: finalReportDelayMs)
         return lock.withLock {
@@ -315,8 +311,6 @@ private final class Wave4BenchBackend: AgentBackend, ServerBackend, @unchecked S
 
     func signedInUntil(tryingAgain: Bool) async throws -> Date? { Date().addingTimeInterval(3600) }
     func respond(to request: ApprovalRequest, with decision: ApprovalDecision) async throws {}
-    func archive(threadID: String) async throws {}
-    func settle(threadID: String) async throws {}
     func open(threadID: String) async throws {}
 }
 
@@ -658,26 +652,19 @@ final class Wave4SendDeliveryBenchTests: XCTestCase {
         window.setFrame(frame, display: false)
 
         let controller = AppController(
-            dependencies: AppDependencies(
-                backend: backend,
-                server: serverBackedKitten ? backend : nil,
-                context: FakeContext(log: log),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: settings,
-                saveSettings: { _ in },
-                kittens: { kittens },
-                routerFolder: { "/shades/router" },
-                inbox: inbox,
-                saveInbox: { nextInbox in
+            dependencies: .fakes(backend: backend, log: log, settings: settings) {
+                $0.server = serverBackedKitten ? backend : nil
+                $0.kittens = { kittens }
+                $0.routerFolder = { "/shades/router" }
+                $0.inbox = inbox
+                $0.saveInbox = { nextInbox in
                     writeCount += 1
                     try nextInbox.save(to: inboxFile)
-                },
-                phoneKeys: MemoryPhoneKeys(),
-                servePhone: { _ in "https://mac.example.ts.net:4797" },
-                stopServingPhone: {}
-            ),
+                }
+                $0.phoneKeys = MemoryPhoneKeys()
+                $0.servePhone = { _ in "https://mac.example.ts.net:4797" }
+                $0.stopServingPhone = {}
+            },
             stage: stage
         )
         let originalOnChange = controller.channels.onChange
