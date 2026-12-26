@@ -843,10 +843,6 @@ public final class T3Backend: AgentBackend, ServerBackend, @unchecked Sendable {
         await asset(.attachment(id: attachmentID))
     }
 
-    public func picture(threadID: String, attachmentID: String) async -> Data? {
-        await picture(attachmentID: attachmentID)
-    }
-
     public func picture(threadID: String, path: String) async -> Data? {
         await asset(.workspaceFile(threadID: threadID, path: path))
     }

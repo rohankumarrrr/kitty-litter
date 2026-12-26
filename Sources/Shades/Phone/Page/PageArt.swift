@@ -99,6 +99,7 @@ enum PageArt {
           clock: ['M12 7v5l3 2', 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z'],
           pause: ['M9 6v12', 'M15 6v12'],
           warning: ['M12 9v4', 'M12 17h.01', 'M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z'],
+          play: ['M8 5.5v13l11-6.5z'],
         };
         function icon(name) {
           const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');

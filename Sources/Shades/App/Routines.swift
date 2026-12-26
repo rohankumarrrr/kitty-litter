@@ -45,14 +45,7 @@ enum RoutineBoard {
         for task in book.schedules {
             let thread = task.threadID.flatMap { book.listed[$0] }
             let owner = owner(of: task, thread: thread, owners: owners)
-            let home: ChannelID? = if let threadID = task.threadID {
-                book.home(ofThread: threadID) ?? owner.map(ChannelID.of)
-            } else {
-                nil
-            }
-            let (state, line) = deriveStatus(for: task, thread: thread, now: now)
-            let entryID = "\(task.machine.rawValue):\(task.id.isEmpty ? task.title : task.id)"
-            let entry = RoutineEntry(id: entryID, task: task, owner: owner, home: home, state: state, statusLine: line)
+            let entry = entry(for: task, thread: thread, owner: owner, in: book, now: now)
             if let owner {
                 grouped[owner.id, default: []].append(entry)
             } else {
@@ -80,16 +73,16 @@ enum RoutineBoard {
         for task in book.schedules {
             let thread = task.threadID.flatMap { book.listed[$0] }
             guard let owner = owner(of: task, thread: thread, owners: owners), owner.id == id else { continue }
-            let home: ChannelID? = if let threadID = task.threadID {
-                book.home(ofThread: threadID) ?? .of(owner)
-            } else {
-                nil
-            }
-            let (state, line) = deriveStatus(for: task, thread: thread, now: now)
-            let entryID = "\(task.machine.rawValue):\(task.id.isEmpty ? task.title : task.id)"
-            items.append(RoutineEntry(id: entryID, task: task, owner: owner, home: home, state: state, statusLine: line))
+            items.append(entry(for: task, thread: thread, owner: owner, in: book, now: now))
         }
         return sorted(items)
+    }
+
+    private static func entry(for task: ScheduledTask, thread: AgentThread?, owner: Kitten?, in book: ChannelBook, now: Date) -> RoutineEntry {
+        let home = task.threadID.flatMap { book.home(ofThread: $0) ?? owner.map(ChannelID.of) }
+        let (state, line) = deriveStatus(for: task, thread: thread, now: now)
+        let entryID = "\(task.machine.rawValue):\(task.id.isEmpty ? task.title : task.id)"
+        return RoutineEntry(id: entryID, task: task, owner: owner, home: home, state: state, statusLine: line)
     }
 
     static func forPhone(in book: ChannelBook, now: Date) -> [RoutineGroup] {
@@ -143,14 +136,7 @@ enum RoutineBoard {
     }
 
     static func relativePast(_ date: Date, now: Date) -> String {
-        let seconds = max(0, now.timeIntervalSince(date))
-        let minutes = Int(seconds / 60)
-        if minutes < 1 { return "just now" }
-        if minutes < 60 { return "\(minutes)m ago" }
-        let hours = minutes / 60
-        if hours < 24 { return "\(hours)h ago" }
-        let days = hours / 24
-        if days < 14 { return "\(days)d ago" }
+        if now.timeIntervalSince(date) < 14 * 86_400 { return CatWords.age(of: date, now: now) }
         return date.formatted(.dateTime.month(.abbreviated).day())
     }
 

@@ -182,7 +182,6 @@ enum CatWords {
     static let kittensHeading = "Kittens"
     static let shadesSubtitle = "Ask anything, and I'll answer or route to the right kitten"
     static let shadesSidebarSubtitle = "Routes to the right kitten"
-    static let shadesOnPhone = "Ask anything, and I'll answer or route to the right kitten"
     static let shadesEmpty = "Ask Shades anything — it answers quickly or routes to the right kitten."
     static let routing = "Routing…"
     static let routeQueuedNote = "Queued behind current work."

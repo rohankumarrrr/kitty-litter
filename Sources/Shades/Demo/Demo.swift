@@ -58,34 +58,30 @@ final class DemoBackend: AgentBackend, @unchecked Sendable {
             } else {
                 reply = "NONE"
             }
-            return AsyncThrowingStream { continuation in
-                continuation.yield(.started(threadID: id))
-                continuation.yield(.finished(fullText: reply))
-                continuation.finish()
-            }
+            return singleReply(threadID: id, text: reply)
         }
         if prompt.text.contains("<request>") {
             let review = prompt.text.contains("settings.local.json")
                 ? "I'd allow it if you're testing on the simulator. It lets agents in that one worktree drive it without asking, and leaves the screen block alone."
                 : "I'd allow it. Claude Code can't read the file with that comma, so fixing it brings back the one command it lets out, and the install can run again."
-            return AsyncThrowingStream { continuation in
-                continuation.yield(.started(threadID: id))
-                continuation.yield(.finished(fullText: review))
-                continuation.finish()
-            }
+            return singleReply(threadID: id, text: review)
         }
         if prompt.text.contains("<report>") {
             let reply = sortedReplies.first { prompt.text.contains("Task: \($0.key)") }?.value ?? ""
-            return AsyncThrowingStream { continuation in
-                continuation.yield(.started(threadID: id))
-                continuation.yield(.finished(fullText: reply))
-                continuation.finish()
-            }
+            return singleReply(threadID: id, text: reply)
         }
         if prompt.text.contains("started from the user's desktop cat") {
             return frontierTurn(threadID: id, prompt: prompt)
         }
         return quickTurn(threadID: id, prompt: prompt)
+    }
+
+    private func singleReply(threadID: String, text: String) -> AsyncThrowingStream<AgentReplyEvent, Error> {
+        AsyncThrowingStream { continuation in
+            continuation.yield(.started(threadID: threadID))
+            continuation.yield(.finished(fullText: text))
+            continuation.finish()
+        }
     }
 
     func followUp(threadID: String, _ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> {
@@ -267,10 +263,6 @@ final class DemoBackend: AgentBackend, @unchecked Sendable {
 
     func picture(attachmentID: String) async -> Data? {
         attachmentID == DemoChannels.sentPicture ? Demo.samplePicture() : nil
-    }
-
-    func picture(threadID: String, attachmentID: String) async -> Data? {
-        await picture(attachmentID: attachmentID)
     }
 
     func picture(threadID: String, path: String) async -> Data? {
@@ -831,8 +823,7 @@ enum Demo {
     }()
 
     static var askReport: String {
-        let json = (try? JSONSerialization.data(withJSONObject: ["ask": "Email the invite to tester@example.com.", "why": "They asked to try the app this week."], options: [.prettyPrinted, .sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
-        return "The tester's invite is written.\n\n```\(ChangeRequests.fence)\n\(json)\n```"
+        "The tester's invite is written.\n\n\(block(["ask": "Email the invite to tester@example.com.", "why": "They asked to try the app this week."]))"
     }
 
     static var choiceReport: String {
@@ -845,8 +836,7 @@ enum Demo {
             ],
             "why": "The fix touches checkout retries.",
         ]
-        let json = (try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
-        return "Ready to roll out once you pick an option.\n\n```\(ChangeRequests.fence)\n\(json)\n```"
+        return "Ready to roll out once you pick an option.\n\n\(block(payload))"
     }
 
     static var unreadableReport: String {
@@ -858,8 +848,7 @@ enum Demo {
             ],
             "why": "It changes how checkout retries.",
         ]
-        let json = (try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
-        return "The release is planned.\n\n```\(ChangeRequests.fence)\n\(json)\n```"
+        return "The release is planned.\n\n\(block(payload))"
     }
 
     static var ideasReport: String {
@@ -869,11 +858,7 @@ enum Demo {
             ["idea": "Show retry count on stalled PR checks", "why": "Makes flaky CI runs easier to spot at a glance.", "size": "Medium (~1 hr): half for the retry count, half for its tests and the docs page"],
             ["idea": "Add keyboard shortcut to jump to Ideas", "why": "Lets you scan weekly ideas without scrolling Activity.", "size": "Small (~25 min)"],
         ]
-        let blocks = items.map { payload in
-            let json = (try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
-            return "```\(ChangeRequests.fence)\n\(json)\n```"
-        }.joined(separator: "\n\n")
-        return "Spotted four small cleanups during the weekly check.\n\n\(blocks)"
+        return "Spotted four small cleanups during the weekly check.\n\n\(items.map(block).joined(separator: "\n\n"))"
     }
 
     static var needsMacReport: String {
@@ -904,7 +889,7 @@ enum Demo {
         "I found another way, so I don't need the settings change any more.\n\n\(block(["withdraw": "~/shades/.claude/settings.json"]))"
     }
 
-    private static func block(_ request: [String: String]) -> String {
+    private static func block(_ request: [String: Any]) -> String {
         let json = (try? JSONSerialization.data(withJSONObject: request, options: [.prettyPrinted, .sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
         return "```\(ChangeRequests.fence)\n\(json)\n```"
     }

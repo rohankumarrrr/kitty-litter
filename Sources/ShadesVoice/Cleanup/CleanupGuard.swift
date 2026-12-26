@@ -24,7 +24,7 @@ public enum CleanupGuard {
         for word in result {
             if let left = remaining[word], left > 0 {
                 remaining[word] = left - 1
-            } else if !harmless.contains(word), !isNumeric(word), !isCloseToAny(word, in: sourceCounts.keys) {
+            } else if !harmless.contains(word), !WordList.isNumber(word), !isCloseToAny(word, in: sourceCounts.keys) {
                 added.append(word)
             }
         }
@@ -38,7 +38,7 @@ public enum CleanupGuard {
         }
 
         let lost = source.filter { word in
-            guard !removable.contains(word), !isNumeric(word) else { return false }
+            guard !removable.contains(word), !WordList.isNumber(word) else { return false }
             return (counts(result)[word] ?? 0) == 0
         }
         let allowed = hasCorrection(raw) ? 0.55 : 0.3
@@ -89,10 +89,6 @@ public enum CleanupGuard {
 
     private static func counts(_ words: [String]) -> [String: Int] {
         words.reduce(into: [:]) { $0[$1, default: 0] += 1 }
-    }
-
-    private static func isNumeric(_ word: String) -> Bool {
-        word.contains(where: \.isNumber) || WordList.isNumber(word)
     }
 
     private static func isCloseToAny<S: Sequence>(_ word: String, in words: S) -> Bool where S.Element == String {

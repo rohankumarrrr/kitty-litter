@@ -42,19 +42,15 @@ enum DevFlags {
     static var reducesMotion: Bool { CommandLine.arguments.contains("--reduce-motion") }
     static var lockdownKitten: String? { value(after: "--lockdown") }
 
-    static var serverWords: [String]? {
-        guard let flag = CommandLine.arguments.firstIndex(of: "--server") else { return nil }
-        return Array(CommandLine.arguments.dropFirst(flag + 1).prefix(3))
+    private static func words(after flag: String, limit: Int? = nil) -> [String]? {
+        guard let index = CommandLine.arguments.firstIndex(of: flag) else { return nil }
+        let rest = CommandLine.arguments.dropFirst(index + 1)
+        return limit.map { Array(rest.prefix($0)) } ?? Array(rest)
     }
 
-    static var mailWords: [String]? {
-        CommandLine.arguments.firstIndex(of: "--mail").map { Array(CommandLine.arguments.dropFirst($0 + 1)) }
-    }
-
-    static var phoneHubWords: [String]? {
-        guard let flag = CommandLine.arguments.firstIndex(of: "--phone-hub") else { return nil }
-        return Array(CommandLine.arguments.dropFirst(flag + 1).prefix(3))
-    }
+    static var serverWords: [String]? { words(after: "--server", limit: 3) }
+    static var mailWords: [String]? { words(after: "--mail") }
+    static var phoneHubWords: [String]? { words(after: "--phone-hub", limit: 3) }
 
     enum ServerFlagProblem: LocalizedError {
         case usage, settingsUnreadable, screenUsage, syncUsage, privateFoldersUsage, phoneHubUsage, phoneHubTokenUnreadable, phoneHubKeychainFailed
@@ -73,20 +69,26 @@ enum DevFlags {
         }
     }
 
+    static func save(_ work: () throws -> String) -> Never {
+        do {
+            print(try work())
+            exit(0)
+        } catch {
+            print(error.localizedDescription)
+            exit(1)
+        }
+    }
+
     static func savePhoneHub(_ words: [String]) -> Never {
         let tokens = KeychainPhoneHubTokens(service: phoneHubService())
-        do {
-            print(try keepPhoneHub(
+        save {
+            try keepPhoneHub(
                 words,
                 in: Settings.fileURL,
                 tokens: tokens,
                 readFile: { try? Data(contentsOf: URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath)) },
                 readStdin: { FileHandle.standardInput.readDataToEndOfFile() }
-            ))
-            exit(0)
-        } catch {
-            print(error.localizedDescription)
-            exit(1)
+            )
         }
     }
 
@@ -128,32 +130,9 @@ enum DevFlags {
         return "Saved your phone hub. I connect from my next start."
     }
 
-    static func saveServer(_ words: [String]) -> Never {
-        do {
-            print(try keepServer(words, in: Settings.fileURL))
-            exit(0)
-        } catch {
-            print(error.localizedDescription)
-            exit(1)
-        }
-    }
-
     static var serverScreenWord: String? { value(after: "--server-screen") }
-
-    static var syncCommandWords: [String]? {
-        guard let flag = CommandLine.arguments.firstIndex(of: "--sync-command") else { return nil }
-        return Array(CommandLine.arguments.dropFirst(flag + 1))
-    }
-
-    static func saveSyncCommand(_ words: [String]) -> Never {
-        do {
-            print(try keepSyncCommand(words, in: Settings.fileURL))
-            exit(0)
-        } catch {
-            print(error.localizedDescription)
-            exit(1)
-        }
-    }
+    static var syncCommandWords: [String]? { words(after: "--sync-command") }
+    static var privateFolderWords: [String]? { words(after: "--private-folders") }
 
     static func keepSyncCommand(_ words: [String], in file: URL) throws -> String {
         var settings = try savedSettings(in: file)
@@ -166,21 +145,6 @@ enum DevFlags {
         settings.syncCommand = words
         try settings.save(to: file)
         return "Saved. From my next start, I run it with a kitten's folder name before a thread of theirs falls back to this Mac."
-    }
-
-    static var privateFolderWords: [String]? {
-        guard let flag = CommandLine.arguments.firstIndex(of: "--private-folders") else { return nil }
-        return Array(CommandLine.arguments.dropFirst(flag + 1))
-    }
-
-    static func savePrivateFolders(_ words: [String]) -> Never {
-        do {
-            print(try keepPrivateFolders(words, in: Settings.fileURL))
-            exit(0)
-        } catch {
-            print(error.localizedDescription)
-            exit(1)
-        }
     }
 
     static func keepPrivateFolders(_ words: [String], in file: URL) throws -> String {
@@ -199,16 +163,6 @@ enum DevFlags {
     private static func isFolder(_ path: String) -> Bool {
         var isFolder: ObjCBool = false
         return FileManager.default.fileExists(atPath: path, isDirectory: &isFolder) && isFolder.boolValue
-    }
-
-    static func saveServerScreen(_ word: String) -> Never {
-        do {
-            print(try keepServerScreen(word, in: Settings.fileURL))
-            exit(0)
-        } catch {
-            print(error.localizedDescription)
-            exit(1)
-        }
     }
 
     static func keepServerScreen(_ word: String, in file: URL) throws -> String {

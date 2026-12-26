@@ -385,21 +385,11 @@ final class DemoDriver {
 
     private var shownThreads: [(id: String, words: String)] {
         let view = stage.channels.view
-        if !view.shadesPage.isHidden {
-            return view.shadesPage.recentRows.map { row in
-                let id = row.content.id
-                let words = view.book?.threads[id]?.parent.text ?? row.content.title
-                return (id, words)
-            }
+        func map(_ rows: [PageFlatRow]) -> [(id: String, words: String)] {
+            rows.map { ($0.content.id, view.book?.threads[$0.content.id]?.parent.text ?? $0.content.title) }
         }
-        if !view.kittenPage.isHidden {
-            let rows = view.kittenPage.inProgressRows + view.kittenPage.recentRows
-            return rows.map { row in
-                let id = row.content.id
-                let words = view.book?.threads[id]?.parent.text ?? row.content.title
-                return (id, words)
-            }
-        }
+        if !view.shadesPage.isHidden { return map(view.shadesPage.recentRows) }
+        if !view.kittenPage.isHidden { return map(view.kittenPage.inProgressRows + view.kittenPage.recentRows) }
         return view.pane.shown.compactMap { row in
             switch row {
             case .parent(let post): return (post.threadID, post.parent.text ?? "")
@@ -421,10 +411,6 @@ final class DemoDriver {
         for number in 1...9 { named["\(number)"] = .place(number) }
         return named
     }()
-
-    private static func subviews(of view: NSView) -> [NSView] {
-        view.subviews + view.subviews.flatMap(subviews)
-    }
 
     static func front(_ app: NSRunningApplication?) -> String {
         guard let app else { return "nothing" }
@@ -632,7 +618,7 @@ final class DemoDriver {
                 break
             }
             let pane = view.threadPane.isHidden ? view.pane : view.threadPane
-            let threads: [ChannelRowView] = pane.shownMessageRows + Self.subviews(of: pane).compactMap { $0 as? ThreadDigestRowView }
+            let threads: [ChannelRowView] = pane.shownMessageRows + allSubviews(of: pane).compactMap { $0 as? ThreadDigestRowView }
             let row = threads.last { ($0.accessibilityLabel() ?? "").localizedCaseInsensitiveContains(rest) && $0.actions.contains { $0.name == CatWords.markRead } }
             guard let action = row?.actions.first(where: { $0.name == CatWords.markRead }) else { return print("nothing to mark read [\(rest)]") }
             action.run()
@@ -661,30 +647,21 @@ final class DemoDriver {
         case "scroll":
             let view = stage.channels.view
             if let points = Double(rest) {
+                func scroll(_ shell: PageShell) {
+                    let clip = shell.scroll.contentView
+                    let maxOffset = max(shell.document.frame.height - clip.bounds.height, 0)
+                    clip.scroll(to: NSPoint(x: 0, y: min(max(clip.bounds.origin.y + points, 0), maxOffset)))
+                    shell.scroll.reflectScrolledClipView(clip)
+                }
                 if !view.threadPane.isHidden {
                     let pane = view.threadPane
                     pane.scrollOffset = min(max(pane.scrollOffset + points, 0), pane.scrollOffset + pane.distanceFromBottom)
                 } else if !view.activityPage.isHidden {
-                    let clip = view.activityPage.shell.scroll.contentView
-                    let docHeight = view.activityPage.shell.document.frame.height
-                    let maxOffset = max(docHeight - clip.bounds.height, 0)
-                    let next = min(max(clip.bounds.origin.y + points, 0), maxOffset)
-                    clip.scroll(to: NSPoint(x: 0, y: next))
-                    view.activityPage.shell.scroll.reflectScrolledClipView(clip)
+                    scroll(view.activityPage.shell)
                 } else if !view.shadesPage.isHidden {
-                    let clip = view.shadesPage.shell.scroll.contentView
-                    let docHeight = view.shadesPage.shell.document.frame.height
-                    let maxOffset = max(docHeight - clip.bounds.height, 0)
-                    let next = min(max(clip.bounds.origin.y + points, 0), maxOffset)
-                    clip.scroll(to: NSPoint(x: 0, y: next))
-                    view.shadesPage.shell.scroll.reflectScrolledClipView(clip)
+                    scroll(view.shadesPage.shell)
                 } else if !view.kittenPage.isHidden {
-                    let clip = view.kittenPage.shell.scroll.contentView
-                    let docHeight = view.kittenPage.shell.document.frame.height
-                    let maxOffset = max(docHeight - clip.bounds.height, 0)
-                    let next = min(max(clip.bounds.origin.y + points, 0), maxOffset)
-                    clip.scroll(to: NSPoint(x: 0, y: next))
-                    view.kittenPage.shell.scroll.reflectScrolledClipView(clip)
+                    scroll(view.kittenPage.shell)
                 } else {
                     let pane = view.pane
                     pane.scrollOffset = min(max(pane.scrollOffset + points, 0), pane.scrollOffset + pane.distanceFromBottom)
@@ -1011,7 +988,7 @@ final class DemoDriver {
             } else if rest == UsageWords.title {
                 view.strip.onUsage?()
                 print("pressed \(rest) usage=\(view.isUsageOpen ? "open" : "closed")")
-            } else if let button = Self.subviews(of: view.sidebarHost).compactMap({ $0 as? QuietButton }).first(where: { !$0.isHidden && $0.accessibilityLabel() == rest }) {
+            } else if let button = allSubviews(of: view.sidebarHost).compactMap({ $0 as? QuietButton }).first(where: { !$0.isHidden && $0.accessibilityLabel() == rest }) {
                 print("pressed \(rest)")
                 button.onPress?()
             } else {

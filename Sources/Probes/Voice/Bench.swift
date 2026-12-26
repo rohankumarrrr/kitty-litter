@@ -363,18 +363,13 @@ enum Bench {
         let source = try FileAudioSource(url: URL(fileURLWithPath: path), speed: 1)
         let engine = ParakeetVoiceEngine(source: source)
         try await engine.prepare()
-        let done = DispatchSemaphore(value: 0)
-        source.onFinished = { done.signal() }
+        let done = FinishSignal()
+        source.onFinished = { done.fire() }
         Task {
             for await partial in engine.partials where !partial.isEmpty { print("… \(partial)") }
         }
         try engine.begin()
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            DispatchQueue.global().async {
-                done.wait()
-                continuation.resume()
-            }
-        }
+        await done.wait()
         let transcript = try await engine.end()
         print("raw:     \(transcript.raw)")
         print("cleaned: \(transcript.cleaned)")

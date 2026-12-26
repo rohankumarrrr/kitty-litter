@@ -171,11 +171,7 @@ enum MessageSearch {
         let folded = typed.map(fold)
         let foldedBytes = folded.map { Array($0.utf8) }
         let cores = typed.map { $0.split { !($0.isLetter || $0.isNumber) }.map(String.init) }
-        let coreBytes = cores.map { $0.map { word -> [UInt8]? in
-            let utf8 = Array(word.utf8)
-            guard utf8.allSatisfy({ $0 < 128 }) else { return nil }
-            return utf8.map { ($0 >= 65 && $0 <= 90) ? $0 + 32 : $0 }
-        } }
+        let coreBytes = cores.map { $0.map(foldedASCIIBytes) }
         let said = plainWords.said(in: book)
         let knownMap = plainWords.snapshot()
         var found: [FoundMessage] = []

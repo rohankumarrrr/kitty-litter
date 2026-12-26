@@ -89,10 +89,8 @@ final class MenuBar: NSObject, NSMenuDelegate {
         }
 
         menu.addItem(.separator())
-        let quiet = NSMenuItem(title: CatWords.doNotDisturb, action: nil, keyEquivalent: "")
+        let quiet = addAction(CatWords.doNotDisturb) { [weak self] in self?.onDoNotDisturb?() }
         quiet.state = isDoNotDisturb?() == true ? .on : .off
-        bind(quiet) { [weak self] in self?.onDoNotDisturb?() }
-        menu.addItem(quiet)
         let lockdown = NSMenuItem(title: CatWords.lockdown, action: nil, keyEquivalent: "")
         lockdown.submenu = NSMenu()
         if showLockdown(on: lockdown) { menu.addItem(lockdown) }
@@ -113,21 +111,15 @@ final class MenuBar: NSObject, NSMenuDelegate {
     private func fill(_ choices: NSMenu, lockdownOf kittens: [Kitten], on: String?) {
         choices.removeAllItems()
         for kitten in kittens {
-            let choice = NSMenuItem(title: kitten.name, action: nil, keyEquivalent: "")
+            let choice = addAction(kitten.name, to: choices) { [weak self] in self?.onLockdown?(kitten) }
             choice.state = kitten.id == on ? .on : .off
-            bind(choice) { [weak self] in self?.onLockdown?(kitten) }
-            choices.addItem(choice)
         }
         if on != nil {
             if !kittens.isEmpty { choices.addItem(.separator()) }
-            let fresh = NSMenuItem(title: CatWords.lockdownNewThread, action: nil, keyEquivalent: "")
-            bind(fresh) { [weak self] in self?.onLockdownNewThread?() }
-            choices.addItem(fresh)
+            addAction(CatWords.lockdownNewThread, to: choices) { [weak self] in self?.onLockdownNewThread?() }
         }
         if on != nil, !kittens.contains(where: { $0.id == on }) {
-            let off = NSMenuItem(title: CatWords.lockdownOff, action: nil, keyEquivalent: "")
-            bind(off) { [weak self] in self?.onLockdownOff?() }
-            choices.addItem(off)
+            addAction(CatWords.lockdownOff, to: choices) { [weak self] in self?.onLockdownOff?() }
         }
     }
 

@@ -46,7 +46,7 @@ enum PageBox {
         .attachment-media img { width: 100%; height: 100%; border-radius: 0; }
         .attachment-play { position: absolute; inset: 0; margin: auto; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center;
           background: rgba(0, 0, 0, .68); color: var(--white); }
-        .attachment-play .symbol { width: 10px; height: 10px; }
+        .attachment-play .symbol { width: 10px; height: 10px; fill: currentColor; stroke: none; }
         .attachment-tile { width: 34px; height: 34px; border-radius: 8px; flex: none; display: grid; place-items: center;
           background: var(--raised); box-shadow: inset 0 0 0 1px var(--field-edge); color: var(--lilac); }
         .attachment-tile .symbol { width: 18px; height: 18px; }
@@ -209,38 +209,17 @@ enum PageBox {
           return 'file';
         }
 
-        function formatBytes(bytes) {
-          if (!bytes || bytes <= 0) return '';
-          if (bytes < 1024) return bytes + ' B';
-          if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + ' KB';
-          return (bytes / (1024 * 1024)).toFixed(bytes >= 10 * 1024 * 1024 ? 0 : 1) + ' MB';
-        }
-
         function attachmentMeta(file) {
           const ext = (file.ext || fileExtension(file.name)).toUpperCase();
-          const size = formatBytes(file.size);
+          const size = formatFileBytes(file.size);
           if (ext && size) return ext + ' \u00b7 ' + size;
           return ext || size;
-        }
-
-        function playMark() {
-          const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-          svg.setAttribute('viewBox', '0 0 24 24');
-          svg.setAttribute('aria-hidden', 'true');
-          svg.setAttribute('class', 'symbol');
-          const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-          path.setAttribute('class', 'fill');
-          path.setAttribute('d', 'M8 5.5v13l11-6.5z');
-          svg.append(path);
-          return svg;
         }
 
         function openAttach() {
           if (uploading || !(view && view.box && view.box.files)) return;
           const sheet = $('attachsheet');
-          sheet.classList.remove('going');
-          sheet.style.translate = '';
-          sheet.style.transition = '';
+          cancelSheetClose(sheet);
           if (!sheet.open) sheet.showModal();
           $('attachmedia').focus();
         }
@@ -376,7 +355,7 @@ enum PageBox {
               picture.alt = '';
               const play = el('div', 'attachment-play');
               play.setAttribute('aria-hidden', 'true');
-              play.append(playMark());
+              play.append(icon('play'));
               media.append(picture, play);
               chip.append(media);
             } else if (file.picture) {

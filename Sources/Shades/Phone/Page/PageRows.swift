@@ -41,21 +41,16 @@ enum PageRows {
         .heading p { margin: 0; color: var(--secondary); font-size: calc(13em / 17); }
         .issue-wrap { display: flex; align-items: center; gap: 8px; padding-right: calc(env(safe-area-inset-right, 0px) + var(--gutter)); }
         .issue-wrap .issue { flex: 1; min-width: 0; padding-right: 0; }
-        .issue-act { flex: none; padding: 0 14px; border-radius: var(--corner-pill);
+        .issue-act, .stopped-act { flex: none; padding: 0 14px; border-radius: var(--corner-pill);
           color: var(--body); background: var(--control); box-shadow: inset 0 0 0 1px var(--field-edge);
           font-size: calc(13em / 17); font-weight: 500; white-space: nowrap; }
-        .issue-act:active { background: var(--control-hover); }
-        .issue-act:disabled { opacity: .5; }
+        .issue-act:active, .stopped-act:active { background: var(--control-hover); }
+        .issue-act:disabled, .stopped-act:disabled { opacity: .5; }
         .stopped { display: flex; align-items: center; gap: 10px; margin: 12px 0; padding: 12px 14px; border-radius: var(--corner-card);
           background: var(--raised); box-shadow: inset 0 0 0 1px var(--border); color: var(--body); font-size: calc(14em / 17); line-height: calc(20 / 14); }
         .stopped.quiet { color: var(--secondary); }
         .stopped .stopped-copy { flex: 1; min-width: 0; text-align: left; }
         .stopped .stopped-open { flex: 1; min-width: 0; text-align: left; color: inherit; }
-        .stopped .stopped-act { flex: none; padding: 0 14px; border-radius: var(--corner-pill);
-          color: var(--body); background: var(--control); box-shadow: inset 0 0 0 1px var(--field-edge);
-          font-size: calc(13em / 17); font-weight: 500; white-space: nowrap; }
-        .stopped .stopped-act:active { background: var(--control-hover); }
-        .stopped .stopped-act:disabled { opacity: .5; }
         .stopped .stopped-close { flex: none; width: 44px; height: 44px; border-radius: 50%;
           display: grid; place-items: center; color: var(--secondary); }
         .stopped .stopped-close:active { background: var(--control); }

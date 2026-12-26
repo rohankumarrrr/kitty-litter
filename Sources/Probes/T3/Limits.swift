@@ -40,23 +40,11 @@ struct MadeUpKitten {
 }
 
 private func t3(_ arguments: [String]) {
-    let process = Process()
-    process.executableURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".t3/bin/t3")
-    process.arguments = arguments
-    process.standardOutput = FileHandle.nullDevice
-    process.standardError = FileHandle.nullDevice
-    try? process.run()
-    process.waitUntilExit()
+    _ = exitStatus(of: "~/.t3/bin/t3", arguments, within: 60)
 }
 
 private func git(_ arguments: [String], in folder: URL) {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-    process.arguments = ["-C", folder.path, "-c", "user.name=Test", "-c", "user.email=test@example.com"] + arguments
-    process.standardOutput = FileHandle.nullDevice
-    process.standardError = FileHandle.nullDevice
-    try? process.run()
-    process.waitUntilExit()
+    _ = exitStatus(of: "/usr/bin/git", ["-C", folder.path, "-c", "user.name=Test", "-c", "user.email=test@example.com"] + arguments, within: 60)
 }
 
 private let claude = ModelChoice(provider: "claudeAgent", model: "claude-haiku-5-5", effort: "low")

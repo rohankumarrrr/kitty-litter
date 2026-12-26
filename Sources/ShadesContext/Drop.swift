@@ -44,8 +44,6 @@ public enum Drop: Sendable, Equatable {
         "zip": "application/zip",
     ]
 
-    private static let videoExtensions: Set<String> = ["mp4", "mov", "m4v", "webm", "mkv", "avi", "mpeg", "mpg"]
-
     public init?(_ pasteboard: NSPasteboard) {
         guard let first = Self.all(pasteboard).first else { return nil }
         self = first
@@ -295,7 +293,7 @@ public enum Drop: Sendable, Equatable {
 
     private static func isVideoType(_ type: UTType?, extension ext: String) -> Bool {
         if let type, type.conforms(to: .movie) || type.conforms(to: .video) { return true }
-        return videoExtensions.contains(ext.lowercased())
+        return ExchangeFile.videoExtensions.contains(ext.lowercased())
     }
 
     private static func mimeType(forExtension ext: String, contentType: UTType?) -> String {

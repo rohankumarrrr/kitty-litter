@@ -131,8 +131,6 @@ final class QuietSegments: SettingsControl {
         self.selected = selected
         super.init(frame: .zero)
         wantsLayer = true
-        clipsToBounds = false
-        layer?.masksToBounds = false
         track.backgroundColor = Ink.hex(Opal.control).cgColor
         Opal.round(track, .group)
         layer?.addSublayer(track)
@@ -293,8 +291,6 @@ final class QuietSwitch: SettingsControl {
     init() {
         super.init(frame: NSRect(origin: .zero, size: Self.trackSize))
         wantsLayer = true
-        clipsToBounds = false
-        layer?.masksToBounds = false
         track.borderWidth = Opal.line
         Opal.roundCapsule(track, height: Self.trackSize.height)
         layer?.addSublayer(track)
@@ -379,8 +375,6 @@ final class QuietCheckbox: SettingsControl {
     init() {
         super.init(frame: NSRect(x: 0, y: 0, width: Self.boxSide + Self.inset * 2, height: Self.boxSide + Self.inset))
         wantsLayer = true
-        clipsToBounds = false
-        layer?.masksToBounds = false
         boxLayer.borderWidth = Opal.line
         Opal.round(boxLayer, .tick)
         Opal.Lift.control.raise(boxLayer, flipped: isFlipped)
@@ -488,9 +482,6 @@ final class OpalField: NSTextField {
 
     convenience init(_ value: String, placeholder: String) {
         self.init(frame: NSRect(x: 0, y: 0, width: Opal.Space.block * 8, height: Self.height))
-        wantsLayer = true
-        clipsToBounds = false
-        layer?.masksToBounds = false
         stringValue = value
         isBordered = false
         isBezeled = false
@@ -624,8 +615,6 @@ final class OpalSearchField: QuietView, NSTextFieldDelegate {
         self.surfaceFill = surfaceFill
         super.init(frame: NSRect(x: 0, y: 0, width: Opal.Space.block * 8, height: Self.height))
         wantsLayer = true
-        clipsToBounds = false
-        layer?.masksToBounds = false
         input.isBordered = false
         input.isBezeled = false
         input.drawsBackground = false

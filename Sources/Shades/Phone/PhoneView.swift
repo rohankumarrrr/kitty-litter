@@ -511,7 +511,7 @@ struct PhoneView: Encodable, Equatable {
             back = PhonePlace.home
             backTitle = CatWords.appName
             if selection.place == .channel(.shades) {
-                subtitle = CatWords.shadesOnPhone
+                subtitle = CatWords.shadesSubtitle
                 let list = book.waiting.lockdown == nil ? book.mentionable.map { kitten in
                     KittenChip(
                         slug: ChannelBook.slug(kitten.name),
@@ -850,25 +850,13 @@ struct PhoneView: Encodable, Equatable {
     }
 
     private static func places(in book: ChannelBook, routineGroups: [RoutineGroup], usage: PhoneUsage?) -> [Place] {
-        var threadsUnread = 0
-        var channelUnread: [ChannelID: Int] = [:]
-        for id in book.unreadThreads {
-            guard let thread = book.threads[id] else { continue }
-            let allowed = book.home(ofThread: id) != .shades || book.onPhone.contains(id)
-            guard allowed else { continue }
-            if thread.isPosted {
-                channelUnread[thread.home, default: 0] += 1
-                if thread.hasYou, !book.talks.contains(id), !book.catsWork.contains(id) {
-                    threadsUnread += 1
-                }
-            }
-        }
         var result: [Place] = []
         result.reserveCapacity(book.statuses.count + 4)
         let activityBadge = book.waiting.count
         result.append(Place(key: "activity", title: CatWords.activityTitle, group: nil, count: activityBadge > 0 ? activityBadge : nil, unread: nil, cat: nil, state: nil, dot: nil, icon: "activity", featured: nil))
+        let threadsUnread = unreadThreads(in: .threads, of: book).count
         result.append(Place(key: "threads", title: CatWords.threadsTitle, group: nil, count: nil, unread: threadsUnread > 0 ? threadsUnread : nil, cat: nil, state: nil, dot: nil, icon: "threads", featured: nil))
-        let shadesUnread = channelUnread[.shades] ?? 0
+        let shadesUnread = unreadThreads(in: .channel(.shades), of: book).count
         result.append(Place(key: "shades", title: CatWords.shades, group: CatWords.kittensHeading, count: nil, unread: shadesUnread > 0 ? shadesUnread : nil, cat: PhoneCat.key(.sit, jacket: nil), state: CatWords.shadesSidebarSubtitle, dot: nil, icon: nil, featured: true))
         if !routineGroups.isEmpty {
             result.append(Place(key: PhonePlace.allRoutines, title: CatWords.routinesTitle, group: nil, state: RoutineBoard.summary(in: routineGroups), icon: "routines"))
@@ -879,7 +867,7 @@ struct PhoneView: Encodable, Equatable {
         for status in book.statuses where !status.kitten.planned {
             let id = ChannelID.of(status.kitten)
             let badge = book.badge(of: id)
-            let unread = channelUnread[id] ?? 0
+            let unread = unreadThreads(in: .channel(id), of: book).count
             let dot = badge > 0 ? nil : status.state.dot
             result.append(Place(
                 key: PhonePlace.key(ChannelSelection(.channel(id))),

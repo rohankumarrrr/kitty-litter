@@ -543,23 +543,17 @@ enum DemoBench {
         return (Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000, cpu, power.task_interrupt_wakeups)
     }
 
-    private static func footprint() -> Double {
+    private static func taskVM(_ field: (task_vm_info_data_t) -> Double) -> Double {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
         let result = withUnsafeMutablePointer(to: &info) {
             $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
         }
-        return result == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : 0
+        return result == KERN_SUCCESS ? field(info) / 1_048_576 : 0
     }
 
-    private static func graphics() -> Double {
-        var info = task_vm_info_data_t()
-        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
-        let result = withUnsafeMutablePointer(to: &info) {
-            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
-        }
-        return result == KERN_SUCCESS ? Double(info.ledger_tag_graphics_footprint) / 1_048_576 : 0
-    }
+    private static func footprint() -> Double { taskVM { Double($0.phys_footprint) } }
+    private static func graphics() -> Double { taskVM { Double($0.ledger_tag_graphics_footprint) } }
 
     private static func report(_ name: String, _ times: [Double], _ extra: String = "", budget: Budget? = nil) {
         let sorted = times.sorted()

@@ -383,7 +383,7 @@ final class AppController {
                         self.channels.wake()
                     case .schedules:
                         self.invalidateWorkRecordSchedules()
-                        self.channels.refreshSchedules()
+                        self.channels.wake()
                         if self.scheduledTasksHadServer, !self.scheduledTasksSawServer {
                             self.scheduledTasksNextRefreshAt = nil
                         }

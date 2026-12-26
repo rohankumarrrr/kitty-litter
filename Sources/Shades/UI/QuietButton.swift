@@ -282,8 +282,6 @@ final class QuietButton: NSView, FocusUpdating {
         self.onPress = onPress
         super.init(frame: .zero)
         wantsLayer = true
-        clipsToBounds = false
-        layer?.masksToBounds = false
         layer?.addSublayer(surface)
         face.owner = self
         addSubview(face)
@@ -508,6 +506,14 @@ extension QuietButton {
         mic.isRound = true
         mic.setFrameSize(NSSize(width: micSide, height: micSide))
         return mic
+    }
+
+    static func sidebar() -> QuietButton {
+        let button = QuietButton("", style: .quiet, size: .icon, leadingSymbol: "sidebar.leading")
+        button.setAccessibilityLabel("Show sidebar")
+        button.toolTip = "Show sidebar (⌘B)"
+        button.isHidden = true
+        return button
     }
 
     func showListening(_ listening: Bool) {

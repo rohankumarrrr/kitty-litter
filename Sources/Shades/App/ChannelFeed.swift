@@ -202,11 +202,6 @@ final class ChannelFeed {
         readViewedIfNeeded()
     }
 
-    func refreshSchedules() {
-        isDirty = true
-        if isOpen { nap?.cancel() }
-    }
-
     func wake() {
         isDirty = true
         if isOpen { nap?.cancel() }
