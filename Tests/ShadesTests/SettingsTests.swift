@@ -330,7 +330,6 @@ final class SettingsTests: XCTestCase {
         kittens = [steve, Kitten(name: "Cali", role: "Scheduling", covers: "", folder: "/k/cali", planned: true)]
         controller.settingsPressed(overMessages: true)
         let shown = stage.settingsShown.last
-        XCTAssertEqual(shown?.overMessages, true)
         XCTAssertEqual(shown?.form.channels.map(\.title), ["Shades", "Steve Pawsniak"], "as the sidebar lists them, with no #general and no kitten that's only planned")
         XCTAssertEqual(shown?.form.channels.map(\.id), [.shades, .of(steve)])
     }

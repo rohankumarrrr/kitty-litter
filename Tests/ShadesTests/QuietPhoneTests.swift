@@ -41,12 +41,11 @@ final class QuietPhoneTests: XCTestCase {
         controller.stopPhone()
     }
 
-    private func makeController(hold: PhonePushHold, notifyFinished: FinishedNotifications = .off) -> AppController {
+    private func makeController(hold: PhonePushHold) -> AppController {
         stage = FakeStage(log: Log())
         backend = FakeBackend()
         var settings = Settings()
         settings.phone = true
-        settings.notifyFinished = notifyFinished
         settings.quickMode = .approvalRequired
         let created = AppController(
             dependencies: AppDependencies(
@@ -119,15 +118,14 @@ final class QuietPhoneTests: XCTestCase {
         return thread
     }
 
-    private func questionThread(_ questionID: String, threadID: String = "tq", of kitten: Kitten? = nil) -> AgentThread {
-        var thread = work(threadID, of: kitten ?? steve, status: .waitingForApproval)
-        thread.pendingQuestion = AgentQuestion(id: questionID, threadID: threadID, threadTitle: thread.title, text: "Pick one", options: ["Yes"], askedAt: clock)
+    private func questionThread(_ questionID: String) -> AgentThread {
+        var thread = work("tq", of: steve, status: .waitingForApproval)
+        thread.pendingQuestion = AgentQuestion(id: questionID, threadID: "tq", threadTitle: thread.title, text: "Pick one", options: ["Yes"], askedAt: clock)
         return thread
     }
 
-    private func finish(_ thread: AgentThread, report: String = "Done.", sorted: String? = nil) async {
+    private func finish(_ thread: AgentThread, report: String = "Done.") async {
         backend.reports[thread.id] = report
-        if let sorted { backend.replies.append([.finished(fullText: sorted)]) }
         var running = thread
         running.status = .running
         let others = controller.latestThreads.filter { $0.id != thread.id }
@@ -185,10 +183,7 @@ final class QuietPhoneTests: XCTestCase {
 
         controller.messagesAction(.answer(question.pendingQuestion!, [["Yes"]]))
         XCTAssertTrue(controller.phonePushHold.waiting.isEmpty)
-
-        clock = clock.addingTimeInterval(120)
-        controller.flushPhonePushes()
-        XCTAssertTrue(pushed.isEmpty)
+        XCTAssertTrue(controller.phonePushHold.sent.isEmpty)
     }
 
     func testOpeningOrSeeingInFrontDropsWaitingPushWhileKeepingUnreadDoesNot() async {
@@ -211,10 +206,7 @@ final class QuietPhoneTests: XCTestCase {
         controller.threadsChanged([approvalThread("r4", threadID: "t4")])
         controller.macSaw(.activity, keepingUnread: [])
         XCTAssertTrue(controller.phonePushHold.waiting.isEmpty, "seeing Activity drops waiting approval")
-
-        clock = clock.addingTimeInterval(120)
-        controller.flushPhonePushes()
-        XCTAssertTrue(pushed.isEmpty)
+        XCTAssertTrue(controller.phonePushHold.sent.isEmpty)
     }
 
     func testVisitingOrReplyingInT3DropsWaitingPush() async {
@@ -245,10 +237,7 @@ final class QuietPhoneTests: XCTestCase {
 
         controller.threadsChanged([work("t1", of: steve, status: .running)])
         XCTAssertTrue(controller.phonePushHold.waiting.isEmpty)
-
-        clock = clock.addingTimeInterval(120)
-        controller.flushPhonePushes()
-        XCTAssertTrue(pushed.isEmpty)
+        XCTAssertTrue(controller.phonePushHold.sent.isEmpty)
     }
 
     func testNewerAlertOnSameThreadReplacesWaitingPush() async {
@@ -357,10 +346,7 @@ final class QuietPhoneTests: XCTestCase {
         off.phone = false
         controller.apply(off)
         XCTAssertTrue(controller.phonePushHold.waiting.isEmpty)
-
-        clock = clock.addingTimeInterval(120)
-        controller.flushPhonePushes()
-        XCTAssertTrue(pushed.isEmpty)
+        XCTAssertTrue(controller.phonePushHold.sent.isEmpty)
     }
 
     func testWhenAwayFinishedPushesOnlyAskedByYouAndOnlyWhenAway() async {

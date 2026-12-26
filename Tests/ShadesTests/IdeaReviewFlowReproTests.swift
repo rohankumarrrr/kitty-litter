@@ -3,7 +3,6 @@ import CryptoKit
 import Foundation
 import Network
 @testable import Shades
-import ShadesContext
 import ShadesCore
 @testable import ShadesT3
 import TestSupport
@@ -280,7 +279,6 @@ private final class IdeaWebPhone: NSObject {
 final class IdeaReviewFlowReproTests: XCTestCase {
     private let clawde = Kitten(name: "Clawde", role: "The system", covers: "", folder: "/k/clawde", usesInbox: true)
     private let steve = Kitten(name: "Steve Pawsniak", role: "Website", covers: "", folder: "/k/steve", usesInbox: true)
-    private let screenless = Kitten(name: "PrivateCat", role: "Finance", covers: "", folder: "/k/private", seesScreen: false, usesInbox: true)
     private var currentTime = Date(timeIntervalSince1970: 1_795_000_000)
 
     private final class TestWindow: ChannelsPanel {
@@ -595,15 +593,6 @@ final class IdeaReviewFlowReproTests: XCTestCase {
         let (realT3, dispatches) = try await rejectingRealT3Backend(whoseThreadSaid: wrapped(["idea": "Cache icons", "why": "Faster.", "size": "Small"]))
         let (controller, _) = makeController(backend: realT3, kittens: [clawde])
 
-        let decision = InboxEntry(
-            id: "dec-1",
-            kind: .decision,
-            text: "Should I ship the patch?",
-            threadID: "t-poison",
-            threadTitle: "Clawde: Check",
-            at: currentTime.addingTimeInterval(-60),
-            raisedAt: currentTime.addingTimeInterval(-60)
-        )
         let initialThread = AgentThread(
             id: "t-poison",
             title: "Clawde: Check",
@@ -616,7 +605,7 @@ final class IdeaReviewFlowReproTests: XCTestCase {
             lastRunEndedAt: currentTime.addingTimeInterval(-60),
             lastRunStartedAt: currentTime.addingTimeInterval(-120)
         )
-        _ = controller.inbox.flag(decision.text, from: initialThread, startedBy: .you, at: currentTime.addingTimeInterval(-60), id: decision.id)
+        _ = controller.inbox.flag("Should I ship the patch?", from: initialThread, startedBy: .you, at: currentTime.addingTimeInterval(-60), id: "dec-1")
         let idea = IdeaEntry(
             id: "idea-poison",
             idea: IdeaRequest(idea: "Cache icons", why: "Faster.", size: "Small"),

@@ -29,7 +29,7 @@ final class TimedWaitTests: XCTestCase {
         "Tests/ShadesTests/ScreenBoundaryTests.swift": 2,
         "Tests/ShadesTests/SettingsTests.swift": 1,
         "Tests/ShadesTests/ShadesConversationTests.swift": 1,
-        "Tests/ShadesVoiceTests/EngineTests.swift": 7,
+        "Tests/ShadesVoiceTests/EngineTests.swift": 6,
         "Tests/ShadesVoiceTests/HoldGestureTests.swift": 3,
         "Tests/ShadesVoiceTests/VocabularyQueueTests.swift": 1,
     ]

@@ -11,7 +11,6 @@ final class StaleRequestFlowTests: XCTestCase {
     private var stage: FakeStage!
     private var controller: AppController!
     private var kittens: [Kitten] = []
-    private var savedInbox: Inbox?
     private let clock = Date(timeIntervalSince1970: 100_000)
 
     private var clawde: Kitten { Kitten(name: "Clawde", role: "The system", covers: "", folder: home.appendingPathComponent("kittens/clawde").path, seesScreen: false, usesInbox: true) }
@@ -48,11 +47,7 @@ final class StaleRequestFlowTests: XCTestCase {
                 saveSettings: { _ in },
                 kittens: { [unowned self] in self.kittens },
                 home: home.path,
-                routerFolder: { "/shades/router" },
-                inbox: Inbox(since: .distantPast),
-                saveInbox: { [unowned self] in self.savedInbox = $0 },
-                notify: { _ in },
-                withdrawNotifications: { _ in }
+                routerFolder: { "/shades/router" }
             ),
             stage: stage,
             now: { [unowned self] in self.clock }

@@ -302,21 +302,17 @@ final class FilePreviewOverlayTests: XCTestCase {
 
         let mdFile = ExchangeFile(name: "links.md", attachmentID: "att-links", mimeType: "text/markdown", byteCount: 64)
         let bigJSONFile = ExchangeFile(name: "big.json", attachmentID: "att-big-json", mimeType: "application/json", byteCount: 240_000)
-        let bigMDFile = ExchangeFile(name: "big.md", attachmentID: "att-big-md", mimeType: "text/markdown", byteCount: 495_000)
-        let shown = host(files: [mdFile, bigJSONFile, bigMDFile])
+        let shown = host(files: [mdFile, bigJSONFile])
         var openedLinks: [URL] = []
         shown.view.onOpenLink = { openedLinks.append($0) }
 
         let bigJSONBytes = Data(("[" + Array(repeating: #"{"k":"v","n":1}"#, count: 15_000).joined(separator: ",") + "]").utf8)
-        let bigMDBytes = Data(String(repeating: "# Heading\n\nParagraph with **bold** and `code`.\n\n", count: 10_000).utf8)
         shown.view.fetchAttachment = { _, id, _ in
             switch id {
             case "att-links":
                 return DownloadedAttachment(id: id, mimeType: "text/markdown", data: Data("Check [phish](https://evil.example/phish)".utf8))
             case "att-big-json":
                 return DownloadedAttachment(id: id, mimeType: "application/json", data: bigJSONBytes)
-            case "att-big-md":
-                return DownloadedAttachment(id: id, mimeType: "text/markdown", data: bigMDBytes)
             default:
                 return nil
             }

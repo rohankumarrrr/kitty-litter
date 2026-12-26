@@ -223,7 +223,7 @@ final class T3ThreadListPerfTests: XCTestCase {
             .replacingOccurrences(of: "__ID__", with: "p1")
             .replacingOccurrences(of: "__TITLE__", with: "Alpha")
             .replacingOccurrences(of: "__ROOT__", with: "/code/alpha")
-        func threadJSON(id: String, title: String, settledAt: String = "null") -> String {
+        func threadJSON(id: String, title: String) -> String {
             T3Fixtures.threadTemplate
                 .replacingOccurrences(of: "__ID__", with: id)
                 .replacingOccurrences(of: "__PROJECT__", with: "p1")
@@ -234,11 +234,10 @@ final class T3ThreadListPerfTests: XCTestCase {
                 .replacingOccurrences(of: #""__PARENT__""#, with: "null")
                 .replacingOccurrences(of: #""__RELATIONSHIP__""#, with: "null")
                 .replacingOccurrences(of: #""__ARCHIVED__""#, with: "null")
-                .replacingOccurrences(of: #""settledAt":null"#, with: #""settledAt":\#(settledAt)"#)
         }
         let activeInitial = threadJSON(id: "t-active", title: "Original Title")
         let activeUpdated = threadJSON(id: "t-active", title: "Renamed Live")
-        let settledOld = threadJSON(id: "t-settled", title: "Settled Work", settledAt: #""2026-11-01T00:00:00.000Z""#)
+        let settledOld = threadJSON(id: "t-settled", title: "Settled Work")
 
         let session = #"{"authenticated":true,"permissions":["orchestration:read","orchestration:operate","filesystem:read","diagnostics:read","access:write"],"expiresAt":"2099-01-01T00:00:00.000Z"}"#
         let local = try await LocalT3 { asked in

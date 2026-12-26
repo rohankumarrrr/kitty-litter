@@ -35,7 +35,6 @@ final class FakeStage: CatStage {
     let log: Log
     var bubbles: [BubbleContent?] = []
     var input: InputRequest?
-    var inputText: [String] = []
     var status: CatStatus = .none
     var busy = false
     var celebrated = 0
@@ -44,7 +43,6 @@ final class FakeStage: CatStage {
     var ranTo: CGRect?
     var held: [String?] = []
     var statusText = ""
-    var statusNeedsYou = false
     var kittens: [KittenStatus]?
     var isKittensVisible: Bool { kittens != nil }
     var channelsShown: [ChannelBook] = []
@@ -89,7 +87,7 @@ final class FakeStage: CatStage {
         log.add("showInput")
         input = request
     }
-    func setInputText(_ text: String) { inputText.append(text) }
+    func setInputText(_ text: String) {}
     func submitInput(_ text: String) {
         let request = input
         input = nil
@@ -104,7 +102,6 @@ final class FakeStage: CatStage {
     func showListening(in box: VoiceBox?) { listeningIn = box }
     func showStatus(_ status: String, needsYou: Bool) {
         statusText = status
-        statusNeedsYou = needsYou
     }
     var needsYouBadge = 0
     func showNeedsYou(_ count: Int) { needsYouBadge = count }
@@ -565,10 +562,8 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
     private var _stoppedRuns: [StoppedCall] = []
     var stoppedRuns: [StoppedCall] { lock.withLock { _stoppedRuns } }
     var refusesStops = false
-    var stopRunError: Error?
 
     @MainActor func stopRun(threadID: String, runID: String) async throws -> Bool {
-        if let stopRunError { throw stopRunError }
         lock.withLock { _stoppedRuns.append(StoppedCall(threadID: threadID, runID: runID)) }
         return !refusesStops
     }
@@ -576,10 +571,8 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
     private var _continuedRuns: [ContinuedCall] = []
     var continuedRuns: [ContinuedCall] { lock.withLock { _continuedRuns } }
     var refusesContinues = false
-    var continueRunError: Error?
 
     @MainActor func continueRun(threadID: String, after run: String?, text: String) async throws -> Bool {
-        if let continueRunError { throw continueRunError }
         lock.withLock { _continuedRuns.append(ContinuedCall(threadID: threadID, after: run, text: text)) }
         return !refusesContinues
     }
@@ -727,30 +720,21 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
     }
 
     var keptPictures: [String: Data] = [:]
-    private var _picturesAsked: [String] = []
-    var picturesAsked: [String] { lock.withLock { _picturesAsked } }
     private var _picturesRequested: [(threadID: String?, attachmentID: String)] = []
     var picturesRequested: [(threadID: String?, attachmentID: String)] { lock.withLock { _picturesRequested } }
 
     @MainActor func picture(attachmentID: String) async -> Data? {
-        lock.withLock {
-            _picturesAsked.append(attachmentID)
-            _picturesRequested.append((nil, attachmentID))
-        }
+        lock.withLock { _picturesRequested.append((nil, attachmentID)) }
         return keptPictures[attachmentID]
     }
 
     @MainActor func picture(threadID: String, attachmentID: String) async -> Data? {
-        lock.withLock {
-            _picturesAsked.append(attachmentID)
-            _picturesRequested.append((threadID, attachmentID))
-        }
+        lock.withLock { _picturesRequested.append((threadID, attachmentID)) }
         return keptPictures["\(threadID):\(attachmentID)"] ?? keptPictures[attachmentID]
     }
 
     @MainActor func picture(threadID: String, path: String) async -> Data? {
-        lock.withLock { _picturesAsked.append("\(threadID):\(path)") }
-        return keptPictures["\(threadID):\(path)"]
+        keptPictures["\(threadID):\(path)"]
     }
 
     private(set) var originsAsked: [String] = []

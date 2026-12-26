@@ -121,23 +121,14 @@ private final class LoadingTestBackend: AgentBackend, ServerBackend, @unchecked 
     }
 
     func setScheduledTaskEnabled(id: String, enabled: Bool, on machine: Machine) async throws -> ScheduledTask {
-        lock.withLock {
+        try lock.withLock {
             var list = _schedules ?? []
             if let index = list.firstIndex(where: { $0.id == id }) {
                 list[index].enabled = enabled
                 _schedules = list
                 return list[index]
             }
-            let created = ScheduledTask(id: id, title: "Routine", projectID: "p", enabled: enabled, schedule: .interval(everyMs: 3_600_000), threadID: nil, machine: machine)
-            list.append(created)
-            _schedules = list
-            return created
-        }
-    }
-
-    func runScheduledTaskNow(id: String, on machine: Machine) async throws -> ScheduledTask {
-        lock.withLock {
-            (_schedules ?? []).first(where: { $0.id == id }) ?? ScheduledTask(id: id, title: "Routine", projectID: "p", schedule: .interval(everyMs: 3_600_000), threadID: nil, machine: machine)
+            throw CocoaError(.featureUnsupported)
         }
     }
 
@@ -182,8 +173,6 @@ private final class LoadingTestBackend: AgentBackend, ServerBackend, @unchecked 
     func followUp(threadID: String, _ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> { AsyncThrowingStream { $0.finish() } }
     func watchThreads() -> AsyncStream<[AgentThread]> { AsyncStream { $0.finish() } }
     func respond(to request: ApprovalRequest, with decision: ApprovalDecision) async throws {}
-    func archive(threadID: String) async throws {}
-    func settle(threadID: String) async throws {}
     func open(threadID: String) async throws {}
 }
 
@@ -337,7 +326,7 @@ final class ChannelLoadingAndActivityRowTests: XCTestCase {
 
         feed.lookingAt = .channel(.of(alpha))
         feed.lookingAt = .thread("bg", in: .channel(.of(alpha)))
-        XCTAssertEqual(backend.fullReads.filter { $0 == "bg" }.count, 1, "already-upgraded thread does not re-fetch full history until updated")
+        XCTAssertFalse(books.last?.readingThreads.contains("bg") ?? true, "already-upgraded thread does not re-fetch full history until updated")
     }
 
     func testBothMachinesWakesChannelFeedWhenServerThreadsAndSchedulesArrive() async {

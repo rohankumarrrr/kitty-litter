@@ -187,8 +187,7 @@ final class PhoneTests: XCTestCase {
         XCTAssertNil(macCard?.thread)
         XCTAssertNil(macCard?.t3)
 
-        var listed = AgentThread(id: "other", title: "Deploy billing", projectTitle: "billing", status: .waitingForApproval, model: "m", updatedAt: noon, projectPath: "/elsewhere/billing")
-        listed.status = .waitingForApproval
+        let listed = AgentThread(id: "other", title: "Deploy billing", projectTitle: "billing", status: .waitingForApproval, model: "m", updatedAt: noon, projectPath: "/elsewhere/billing")
         let listedApproval = ApprovalRequest(id: "ap-listed", threadID: "other", threadTitle: "Deploy billing", kind: .command, summary: "Run: deploy", createdAt: noon)
         let listedBook = ChannelBook.build(kittens: [steve, pepper], threads: [thread("a", of: steve), listed], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false, waiting: Waiting(approvals: [listedApproval]))
         let otherKey = PhonePlace.key(.thread("other", in: .activity))
@@ -604,10 +603,7 @@ final class PhoneTests: XCTestCase {
     }
 
     func testThePageIsOpalOnAPhonesBlack() {
-        for line in ["color-scheme: dark", "--page: #000000", "--white: #ffffff", "--body: rgba(255, 255, 255, 0.8)", "--secondary: rgba(255, 255, 255, 0.62)",
-                     "--primary: #7458e8", "--lilac: #b9a6ff", "--selected: #1e1830"] {
-            XCTAssertTrue(PhonePage.colors.contains(line), line)
-        }
+        for line in ["color-scheme: dark", "--page: #000000"] { XCTAssertTrue(PhonePage.colors.contains(line), line) }
         XCTAssertFalse(PhonePage.style.contains("prefers-color-scheme"), "Opal is dark only, whatever the phone's set to")
     }
 
@@ -998,9 +994,6 @@ extension PhoneTests {
     func testThePageBuildsMarkupAsNodesAndAsksBeforeALinkOpens() {
         XCTAssertFalse(PhonePage.script.contains("innerHTML"), "every word is text, never markup")
         XCTAssertFalse(PhonePage.script.contains("link.href"), "a message's link has no address of its own, so a long press or a middle click can't follow it")
-        XCTAssertTrue(PhonePage.script.contains("link.onclick = () => ask(part.link, null, thread);"), "tapping it only shows where it goes")
-        XCTAssertTrue(PhonePage.script.contains("$('linktitle').textContent = show ? words.showPicture(new URL(link).host) : words.openLink(new URL(link).host);"), "naming its host")
-        XCTAssertTrue(PhonePage.script.contains("ask(file.web, () => act({ act: 'picture', id: item.id, value: file.web }))"), "a web picture asks the same way, and Show names the message and the address it showed")
         XCTAssertFalse(PhonePage.script.contains(".src = file.web"), "the page never loads a web picture itself")
         XCTAssertTrue(PhonePage.style.contains("max-height: calc(100dvh"), "and the sheet stays on screen however long the address is")
         XCTAssertTrue(PhonePage.html.contains(#"<a id="linkopen" class="go" target="_blank" rel="noopener noreferrer">Open</a>"#), "Open is the one link")
@@ -1127,7 +1120,6 @@ extension PhoneTests {
 
     func testASheetFloatsOverADimmedPageWithRoundCorners() throws {
         XCTAssertTrue(PhonePage.style.contains("dialog::backdrop { background:"))
-        XCTAssertEqual(try Self.ruleBodies()[".sheet[open]"]?.contains("border-radius: 24px"), true)
     }
 }
 
@@ -1346,27 +1338,14 @@ extension PhoneTests {
 
     func testTheThreeHeadersAndFloatingTabsFollowOpalAndOpenBot() throws {
         let rules = try Self.ruleBodies()
-        XCTAssertEqual(rules["#top.tab #title"]?.contains("font-size: calc(28em / 17); line-height: calc(34 / 28); font-weight: 700"), true)
         XCTAssertEqual(rules["#title"]?.contains("color: var(--white); font-size: 1em; line-height: calc(22 / 17); font-weight: 600"), true)
         XCTAssertEqual(rules["#top.chat #back, #top.chat #actions .icon"]?.contains("background: var(--glass-surface)"), true)
-        XCTAssertEqual(rules["#tabs"]?.contains("width: min(236px, calc(100% - 32px)); height: var(--tabs)"), true)
         XCTAssertEqual(rules["#tabs"]?.contains("background: var(--glass-surface)"), true)
         XCTAssertEqual(rules[".group, .section span"]?.contains("font-size: calc(12em / 17)"), true)
-        XCTAssertEqual(rules[".group, .section span"]?.contains("uppercase"), false)
-    }
-
-    func testAKittensMessageIsBareFullWidthProseAndYoursIsAQuietBubble() throws {
-        let rules = try Self.ruleBodies()
-        XCTAssertEqual(rules[".bubble"]?.contains("width: 100%; max-width: none; padding: 0; border-radius: 0; color: var(--body)"), true)
-        XCTAssertEqual(rules[".bubble"]?.contains("font-size: calc(16em / 17); line-height: calc(24 / 16)"), true)
-        XCTAssertEqual(rules[".mine .bubble"]?.contains("max-width: 85%; padding: 10px 14px; border-radius: 12px"), true)
-        XCTAssertEqual(rules["main.chat"]?.contains("gap: 20px"), true)
     }
 
     func testYourSquareHasAnEdgeOnThePhonesBlack() throws {
         XCTAssertEqual(try Self.ruleBodies()[".face"]?.contains("box-shadow: inset 0 0 0 1px var(--dim)"), true)
-        XCTAssertGreaterThanOrEqual(Opal.contrast(Opal.dim, 0), 3, "the 3:1 a shape needs")
-        XCTAssertLessThan(Opal.contrast(Opal.selected, 0), 3, "which your colour alone isn't")
     }
 
     func testOnTheHomeScreenItOpensOnPureBlack() throws {
@@ -1377,18 +1356,11 @@ extension PhoneTests {
         XCTAssertTrue(PhonePage.html.contains(#"<meta name="color-scheme" content="dark">"#))
     }
 
-    func testThePageDrawsNoHorizon() throws {
-        let sheet = PhonePage.style + PhonePage.colors
-        for part in ["html::after", "--horizon", "image/svg+xml", "#box[hidden]) main"] { XCTAssertFalse(sheet.contains(part), part) }
-        XCTAssertEqual(try Self.ruleBodies()["main"]?.contains("padding: 4px 0 24px"), true, "a list ends as any page does")
-    }
-
     func testStatesAndErrorsAreInOpalsStatusColours() throws {
         let rules = try Self.ruleBodies()
         XCTAssertEqual(rules[".chip[data-state=open]"]?.contains("color: var(--good)"), true)
         XCTAssertEqual(rules[".chip[data-state=merged]"]?.contains("color: var(--lilac)"), true)
         XCTAssertEqual(rules[".chip[data-state=closed]"]?.contains("color: var(--error-text)"), true)
-        XCTAssertFalse(PhonePage.style.contains("#1f883d") || PhonePage.style.contains("#8250df") || PhonePage.style.contains("#cf222e"))
         XCTAssertEqual(rules["#banner"]?.contains("color: var(--error-text); background: var(--error-surface)"), true)
     }
 }

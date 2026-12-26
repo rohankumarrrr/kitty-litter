@@ -9,7 +9,7 @@ final class FallbackModelTests: XCTestCase {
                 \(file):\(match.line) picks the fallback model itself. Only one place decides what may leave Claude, \
                 so a kitten kept off your screen without `usesFallback` never gets it and a manually chosen non-Claude \
                 front door is still rejected. Ask `frontierModel(waitsForClaude:)`, `effectiveQuickModel`, \
-                `effectiveFrontDoorModel(for:)` or `isFallbackFrontDoor(_:)` in `AppController+Fallback.swift` instead.
+                `frontDoor(for:)` or `isFallbackFrontDoor(_:)` in `AppController+Fallback.swift` instead.
                 """)
             }
         }

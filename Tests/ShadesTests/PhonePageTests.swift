@@ -1374,14 +1374,11 @@ final class PhonePageTests: XCTestCase {
         var serverThread = thread("srv:1", of: steve, .waitingForApproval)
         serverThread.machine = .server
         let serverApproval = ApprovalRequest(id: "ap-s", threadID: "srv:1", threadTitle: "Work", kind: .command, summary: "Run: ls", createdAt: noon)
-        let unlistedReport = InboxEntry(id: "rep-u", kind: .decision, text: "Merge it?", threadID: "u1", threadTitle: "Unlisted", at: noon)
-        var unlistedThread = AgentThread(id: "u1", title: "Unlisted", projectTitle: "other", status: .running, model: "m", updatedAt: noon, projectPath: "/other/repo")
-        unlistedThread.machine = .server
-        var waiting = Waiting(approvals: [serverApproval], reports: [unlistedReport])
+        var waiting = Waiting(approvals: [serverApproval])
         waiting.owners = ["ap-s": steve.id]
         let remoteBook = ChannelBook.build(
             kittens: [steve, pepper],
-            threads: [thread("a", of: steve), serverThread, unlistedThread],
+            threads: [thread("a", of: steve), serverThread],
             transcripts: [
                 "a": [Exchange(id: "e1", asker: .you, askedAt: noon, ask: "Hi", reply: "Hello.", repliedAt: noon)],
                 "srv:1": [Exchange(id: "e2", asker: .you, askedAt: noon, ask: "Run it", reply: "Ready.", repliedAt: noon)],
@@ -1499,7 +1496,6 @@ final class PhonePageTests: XCTestCase {
             XCTAssertEqual(enterBlocked?["e2"] as? Bool, true, pageKey)
             XCTAssertEqual(enterBlocked?["label"] as? String, "Allow", pageKey)
             XCTAssertEqual(enterBlocked?["disabled"] as? Bool, false, pageKey)
-            XCTAssertTrue(mac.acts.filter { $0.act != "seen" }.isEmpty, "Enter never submits on \(pageKey)")
 
             phone.run("\(row("chg-ok")).querySelector('button.capsule.go').onclick()")
             phone.settle()

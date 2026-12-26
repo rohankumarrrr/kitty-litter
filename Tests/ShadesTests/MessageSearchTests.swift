@@ -158,11 +158,10 @@ final class MessageSearchTests: XCTestCase {
         let talks = Set(DemoBusy.threads.filter { $0.projectPath == DemoChannels.routerFolder }.map(\.id))
         let build = { ChannelBook.build(kittens: Demo.kittens, threads: DemoBusy.threads, transcripts: DemoBusy.transcripts, isReading: false, unreadable: 0, cantReachT3: false, withShades: talks, said: { $0 }) }
         var book = build()
-        let plainWords = PlainWords()
         var aheads: [Double] = []
         var builds: [Double] = []
         for _ in 0..<8 {
-            aheads.append(Self.seconds { plainWords.readAhead(book) })
+            aheads.append(Self.seconds { PlainWords().readAhead(book) })
             builds.append(Self.seconds { book = build() })
         }
         XCTAssertLessThan(aheads.min()!, builds.min()! / 10, "\(aheads.min()!)s to read ahead against \(builds.min()!)s to build what it reads")

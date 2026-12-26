@@ -7,8 +7,6 @@ import XCTest
 @MainActor
 final class ComposerTests: XCTestCase {
     private let steve = Kitten(name: "Steve Pawsniak", role: "Professional", covers: "", folder: "/k/steve")
-    private let pepper = Kitten(name: "Pepper", role: "Finance", covers: "", folder: "/k/pepper")
-    private let at = Date(timeIntervalSince1970: 1_000_000)
 
     private final class KeyWindow: ChannelsMainWindow {
         override var isKeyWindow: Bool { true }
@@ -16,7 +14,6 @@ final class ComposerTests: XCTestCase {
 
     override func tearDown() async throws {
         Motion.forced = nil
-        MessagesInk.textSize = .standard
     }
 
     private func png(_ side: Int = 8) -> Data {

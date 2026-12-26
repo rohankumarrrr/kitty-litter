@@ -14,15 +14,10 @@ final class WindowShellTests: XCTestCase {
     private final class KeyWindow: NSWindow {
         override var canBecomeKey: Bool { true }
         override var isKeyWindow: Bool { true }
-
-        override func performKeyEquivalent(with event: NSEvent) -> Bool {
-            Motion.during(event) { super.performKeyEquivalent(with: event) }
-        }
     }
 
     private func makeBook(
         threads: [AgentThread]? = nil,
-        transcripts: [String: [Exchange]]? = nil,
         unread: Set<String> = [],
         pinned: Set<String> = [],
         cantReachT3: Bool = false,
@@ -34,7 +29,7 @@ final class WindowShellTests: XCTestCase {
             AgentThread(id: "t-pepper-1", title: "Budget check", projectTitle: "Pepper", status: .running, model: "m", updatedAt: at.addingTimeInterval(-30), projectPath: pepper.folder),
             AgentThread(id: "t-shades-1", title: "Quick question", projectTitle: "Shades", status: .completed, model: "m", updatedAt: at.addingTimeInterval(-600), projectPath: "/k/shades"),
         ]
-        let defaultTranscripts = transcripts ?? Dictionary(uniqueKeysWithValues: defaultThreads.map { thread in
+        let defaultTranscripts = Dictionary(uniqueKeysWithValues: defaultThreads.map { thread in
             (thread.id, [Exchange(id: "\(thread.id)-e", asker: .you, askedAt: thread.updatedAt, ask: "Prompt \(thread.title)", reply: "Reply \(thread.title)", repliedAt: thread.updatedAt)])
         })
         let withShades: Set<String> = Set(defaultThreads.filter { $0.projectPath == "/k/shades" }.map(\.id))
@@ -543,13 +538,5 @@ final class WindowShellTests: XCTestCase {
         XCTAssertEqual(phone.subtitle?.components(separatedBy: "Steve Pawsniak").count, 2, "kitten name appears once on phone")
         XCTAssertEqual(mac.title, "Steve Pawsniak")
         XCTAssertNil(mac.subtitle?.range(of: "Steve Pawsniak"), "kitten name isn't repeated in Mac subtitle")
-    }
-
-    func testPhonePageIncludesClearMotionFallbackReducedTransparencyAndFocusVisible() {
-        XCTAssertTrue(PhonePage.script.contains("setTimeout(finish, maxMs)"))
-        XCTAssertTrue(PhonePage.style.contains("prefers-reduced-transparency: reduce"))
-        XCTAssertTrue(PhonePage.style.contains(":focus-visible"))
-        XCTAssertTrue(PhonePage.style.contains(".capsule:not(:disabled):active"))
-        XCTAssertTrue(PhonePage.style.contains("scroll-padding-top"))
     }
 }

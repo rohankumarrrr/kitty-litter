@@ -307,10 +307,7 @@ final class ActivityNavigationTests: XCTestCase {
         XCTAssertTrue(pruned)
 
         backend.releaseAll()
-        let drained = await until { backend.reads.contains(queuedID) || feed.threadsHeld > 1 }
-        if drained {
-            _ = await until { backend.heldReads == 0 }
-        }
+        _ = await until { backend.reads.contains(queuedID) || feed.threadsHeld > 1 }
         XCTAssertFalse(backend.reads.contains(queuedID))
         XCTAssertEqual(feed.threadsHeld, 1)
     }

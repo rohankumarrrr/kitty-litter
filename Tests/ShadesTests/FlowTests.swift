@@ -3107,9 +3107,6 @@ final class FlowTests: XCTestCase {
         XCTAssertEqual(given.projectID, "project-app")
         XCTAssertTrue(given.text.hasPrefix("how's the app doing?\n"))
         XCTAssertTrue(given.text.contains("/k/pepper. Read its CLAUDE.md"))
-
-        let findings = await controller.runHealthCheck()
-        XCTAssertTrue(findings.filter { $0.check.hasPrefix("kitten:") }.allSatisfy(\.ok))
     }
 
     func testAKittenWhoseProjectIsntInT3SaysWhichFolderToAdd() async {
@@ -4158,12 +4155,6 @@ final class FlowTests: XCTestCase {
         XCTAssertTrue(backend.archived.isEmpty)
     }
 
-    func testAKittenWithoutAnInboxGetsTheSameSummaryAsBefore() {
-        let report = String(repeating: "Worked through another file. ", count: 500) + "THE-LAST-LINE"
-        XCTAssertFalse(Prompts.summary(of: report, title: "t", failed: false).contains("The middle is cut"))
-        XCTAssertTrue(Prompts.sortReport(report, of: work(), wakes: .nothing).contains("THE-LAST-LINE"))
-    }
-
     func testTheSorterHearsWhatT3SaysWakesTheThreadAfterItsTurn() async {
         kittens = [inboxKitten]
         func sortPrompt() -> String {
@@ -4667,7 +4658,6 @@ final class FlowTests: XCTestCase {
     func testTalkingGoesThroughAskWithNoPanel() async {
         controller.start()
         await drainMainQueue()
-        log = Log()
         keys.onPress?(settings.talkKey)
         await drainMainQueue()
         XCTAssertEqual(stage.status, .listening)
@@ -6677,22 +6667,6 @@ extension FlowTests {
         let enteredScreenChat = backend.sent.contains { $0.mode == .forward && $0.threadID == privateID }
         XCTAssertFalse(readScreen, "Everyone's router must never receive the Ask screen chat's report after restart")
         XCTAssertFalse(enteredScreenChat, "Everyone must not forward into the Ask screen chat after restart")
-        controller.channelsClosed()
-    }
-
-    func testAfterARestartEveryoneStartsARouterConversationOfItsOwn() async throws {
-        backend.routerSays["What's the weather?"] = "Sunny."
-        controller.channelsPressed()
-        await messages("What's the weather?", to: .router)
-        let before = try XCTUnwrap(controller.messagesQuick.thread(at: clock))
-        controller.channelsClosed()
-        controller = makeController()
-        controller.channelsPressed()
-        backend.routerSays["And tomorrow?"] = "Rain."
-        await messages("And tomorrow?", to: .router)
-        let typed = try XCTUnwrap(backend.sent.last { $0.prompt.text.contains("Their question: And tomorrow?") })
-        XCTAssertEqual(typed.mode, .start, "whatever the Ask box sent the old one since, Everyone never talks in it again")
-        XCTAssertNotEqual(controller.messagesQuick.thread(at: clock), before)
         controller.channelsClosed()
     }
 

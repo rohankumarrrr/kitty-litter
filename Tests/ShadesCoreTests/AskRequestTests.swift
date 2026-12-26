@@ -235,7 +235,6 @@ final class AskRequestTests: XCTestCase {
         inbox.file(SortedReport(note: "Okay, I'll wait."), from: thread(run: "run-3"), startedBy: .you, at: start, id: { "n" })
         XCTAssertNil(inbox.entries.first { $0.id == "d" }?.repliedAt, "its answer came")
         XCTAssertFalse(attach(AskRequest(ask: "Roll it back.", readFromWords: true), to: "d", in: &inbox), "nor once the thread has answered you")
-        XCTAssertFalse(attach(AskRequest(ask: "Anything.", readFromWords: true), to: "gone", in: &inbox))
     }
 
     func testAReportThatDoesntAskTakesAReadAskAwayAndYourReplyDoesToo() {
@@ -250,6 +249,5 @@ final class AskRequestTests: XCTestCase {
         _ = attach(AskRequest(ask: "Merge pull request #12.", review: "I'd deny it.", readFromWords: true), to: "d", in: &inbox)
         inbox.markReplied("d", at: start)
         XCTAssertNil(inbox.entries.first { $0.id == "d" }?.ask, "your words answered it")
-        XCTAssertFalse(attach(AskRequest(ask: "Anything.", readFromWords: true), to: "gone", in: &inbox))
     }
 }

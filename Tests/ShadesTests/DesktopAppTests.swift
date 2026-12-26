@@ -133,7 +133,6 @@ final class DesktopAppTests: XCTestCase {
 
     func testOnlyARegularAppGetsTheMainWindowAndComesForward() {
         XCTAssertNotEqual(NSApplication.shared.activationPolicy(), .regular, "tests never bring themselves forward")
-        XCTAssertNotEqual(NSApplication.shared.activationPolicy(), .accessory)
         XCTAssertTrue(ChannelsWindow().window is ChannelsMainWindow, "what the installed app opens")
     }
 

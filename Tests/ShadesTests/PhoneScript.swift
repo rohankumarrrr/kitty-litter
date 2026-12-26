@@ -39,12 +39,10 @@ final class PhoneScript {
     private(set) var followed: [String] = []
     private(set) var errors: [String] = []
     private(set) var stored: [String: String]
-    private(set) var scrolledTo: [String] = []
-    private(set) var picking = 0
     private(set) var closedByPage: [Int] = []
     private static let machine = JSVirtualMachine()!
 
-    init(at key: String = PhonePlace.home, hash: String = "", stored: [String: String] = ["shades.key": PhoneScript.pass], standalone: Bool = false) {
+    init(at key: String = PhonePlace.home, hash: String = "", stored: [String: String] = ["shades.key": PhoneScript.pass]) {
         self.stored = stored
         context = JSContext(virtualMachine: Self.machine)
         context.exceptionHandler = { [weak self] _, error in
@@ -53,7 +51,6 @@ final class PhoneScript {
         let native = JSValue(newObjectIn: context)!
         native.setValue(Self.startedAt, forProperty: "startedAt")
         native.setValue(String(decoding: (try? JSONSerialization.data(withJSONObject: stored)) ?? Data("{}".utf8), as: UTF8.self), forProperty: "storage")
-        native.setValue(standalone, forProperty: "standalone")
         let request: @convention(block) (String, String, String, String) -> Int = { [weak self] method, address, headers, body in
             MainActor.assumeIsolated { self?.asked(method, address, headers, body) ?? 0 }
         }
@@ -66,19 +63,11 @@ final class PhoneScript {
         let followed: @convention(block) (String, String) -> Void = { [weak self] address, _ in
             MainActor.assumeIsolated { self?.followed.append(address) }
         }
-        let scrolledTo: @convention(block) (String) -> Void = { [weak self] id in
-            MainActor.assumeIsolated { self?.scrolledTo.append(id) }
-        }
-        let picking: @convention(block) () -> Void = { [weak self] in
-            MainActor.assumeIsolated { self?.picking += 1 }
-        }
         let log: @convention(block) (String) -> Void = { print("[phone page] \($0)") }
         native.setValue(request, forProperty: "request")
         native.setValue(closed, forProperty: "closed")
         native.setValue(stored, forProperty: "stored")
         native.setValue(followed, forProperty: "followed")
-        native.setValue(scrolledTo, forProperty: "scrolledTo")
-        native.setValue(picking, forProperty: "picking")
         native.setValue(log, forProperty: "log")
         context.setObject(native, forKeyedSubscript: "__native" as NSString)
         context.evaluateScript(PhoneScriptWorld.browser)
@@ -157,11 +146,6 @@ final class PhoneScript {
     func end(_ stream: Request) {
         streams.removeAll { $0.id == stream.id }
         call("__end", stream.id)
-    }
-
-    func cut(_ stream: Request) {
-        streams.removeAll { $0.id == stream.id }
-        call("__fail", stream.id)
     }
 
     func visible(_ visible: Bool) {

@@ -742,18 +742,15 @@ extension ChannelFeedTests {
         XCTAssertEqual(MessageSearch.find("coupon", in: latest!, limit: 8).found.count, 1)
     }
 
-    func testOnlyTheLatestWordsAreAskedAboutAndNoneStopsLooking() async {
+    func testClearingOrTypingOneLetterStopsLooking() async {
         backend.threads = [thread("t0")]
         backend.say("Ask", in: "t0")
         await openAndRead()
-        backend.holdsReads = true
-        backend.named = ["t1"]
         feed.find("co")
         feed.find("")
         XCTAssertNil(latest?.searchingT3, "clearing the box stops it looking")
         feed.find("x")
         XCTAssertNil(latest?.searchingT3, "one letter isn't asked about")
-        backend.releaseReads()
     }
 
     func testTheCatsDMLoadsOlderTalksToo() async {

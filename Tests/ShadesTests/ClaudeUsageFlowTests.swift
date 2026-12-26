@@ -14,9 +14,7 @@ final class ClaudeUsageFlowTests: XCTestCase {
     private func makeController(
         backend: FakeBackend,
         stage: FakeStage,
-        settings: Settings = Settings(),
-        notice: ClaudeUsageNotice = ClaudeUsageNotice(),
-        claudeLimit: ClaudeUsageLimit = ClaudeUsageLimit()
+        settings: Settings = Settings()
     ) -> AppController {
         var dependencies = AppDependencies(
             backend: backend,
@@ -28,9 +26,7 @@ final class ClaudeUsageFlowTests: XCTestCase {
             saveSettings: { _ in }
         )
         dependencies.kittens = { [self.steve] }
-        dependencies.claudeLimit = claudeLimit
         dependencies.usageLimits = { await backend.usageLimits() }
-        dependencies.claudeUsageNotice = notice
         dependencies.saveClaudeUsageNotice = { [weak self] in self?.savedNotices.append($0) }
         dependencies.notifyUsage = { [weak self] id, title, body in
             self?.usageAlerts.append((id, title, body))

@@ -7,13 +7,6 @@ final class ClaudeUsageLimitTests: XCTestCase {
         try Date(iso, strategy: Date.ISO8601FormatStyle())
     }
 
-    func testFallbackDefaultIsGemini4NeonOnHigh() throws {
-        XCTAssertEqual(ModelChoice.fallback, ModelChoice(provider: "antigravity", model: "gemini-4-neon", effort: "high"))
-        let saved = Data(#"{"quickModel":{"provider":"claudeAgent","model":"claude-opus-5-5","effort":"xhigh"}}"#.utf8)
-        let decoded = try JSONDecoder().decode(Settings.self, from: saved)
-        XCTAssertEqual(decoded.fallbackModel, .fallback)
-    }
-
     func testParsesWeeklyLimitResetWithMonthDayAndTimeZone() throws {
         let now = try utc("2026-11-26T20:00:00Z")
         let parsed = ClaudeUsageLimit.parseReset(

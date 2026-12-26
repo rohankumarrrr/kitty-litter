@@ -21,7 +21,6 @@ final class PressChromeTests: XCTestCase {
         var attach = 0
         var mic = 0
         var settings = 0
-        var closedWindow = 0
     }
 
     override func setUp() async throws {
@@ -43,7 +42,7 @@ final class PressChromeTests: XCTestCase {
         }
     }
 
-    private func book(waiting: Waiting = Waiting(), exchanges: Int = 1, hasPhone: Bool = false, olderPages: [ChannelID: Int] = [:]) -> ChannelBook {
+    private func book(waiting: Waiting = Waiting(), exchanges: Int = 1, hasPhone: Bool = false) -> ChannelBook {
         let fix = AgentThread(id: "fix", title: "Fix: the dock", projectTitle: nil, status: .completed, model: "m", updatedAt: at)
         return ChannelBook.build(
             kittens: [steve, pepper],
@@ -52,8 +51,7 @@ final class PressChromeTests: XCTestCase {
             isReading: false, unreadable: 0, cantReachT3: false,
             waiting: waiting,
             catsWork: ["fix"],
-            hasPhone: hasPhone,
-            olderPages: olderPages
+            hasPhone: hasPhone
         )
     }
 
@@ -69,7 +67,6 @@ final class PressChromeTests: XCTestCase {
         view.onAttach = { _, _ in calls.attach += 1 }
         view.onMic = { calls.mic += 1 }
         view.onSettings = { calls.settings += 1 }
-        view.onCloseWindow = { calls.closedWindow += 1 }
         view.show(book)
         view.layoutSubtreeIfNeeded()
         return (panel, view, calls)
