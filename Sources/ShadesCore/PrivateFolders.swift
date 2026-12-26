@@ -47,8 +47,12 @@ public struct PrivateFolders: Codable, Sendable, Equatable {
     }
 
     public func holdsBack(_ thread: AgentThread) -> Bool {
+        holdsBack(thread, here: holdHere(thread))
+    }
+
+    public func holdsBack(_ thread: AgentThread, here: @autoclosure () -> Bool?) -> Bool {
         guard let folders else { return true }
-        return !folders.isEmpty && hold(thread) != false
+        return !folders.isEmpty && hold(thread, here: here()) != false
     }
 
     public func holdsBack(_ project: ProjectFolder) -> Bool {
@@ -57,7 +61,10 @@ public struct PrivateFolders: Codable, Sendable, Equatable {
     }
 
     public func hold(_ thread: AgentThread) -> Bool? {
-        let here = holdHere(thread)
+        hold(thread, here: holdHere(thread))
+    }
+
+    private func hold(_ thread: AgentThread, here: Bool?) -> Bool? {
         guard folders != nil, thread.machine == .server else { return here }
         let there = thread.isPrivateOnServer
         if here == true || there == true { return true }

@@ -232,7 +232,7 @@ final class ServerPrivacyTests: XCTestCase {
         defer { reading.cancel() }
         await until { self.mac.isWatched && self.server.isWatched }
         func readable() throws -> [String] {
-            let folders = try XCTUnwrap(controller.buildPhoneHubSnapshot()["readableServerFolders"] as? [[String: Any]])
+            let folders = try XCTUnwrap(controller.buildPhoneHubSnapshot().rest["readableServerFolders"] as? [[String: Any]])
             return folders.compactMap { $0["path"] as? String }
         }
         server.foldersThere = everyThread.compactMap(\.project)

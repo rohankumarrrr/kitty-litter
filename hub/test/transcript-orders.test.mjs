@@ -7,6 +7,7 @@ import { createHubServer } from '../src/server.mjs';
 import { sha256Hex } from '../src/state.mjs';
 import { parseTranscript, T3Client } from '../src/t3.mjs';
 import { latestRowsOf, makeTempDir } from './helpers.mjs';
+import { MacFrames } from './mac-frames.mjs';
 
 const THREAD = 'th-1';
 const PHONE = 'phone-token';
@@ -189,6 +190,7 @@ class World {
     this.t3.onRead = (isWhole) => this.reads.push({ isWhole, isForAPush: this.isForAPush(), at: Date.now(), ran: this.ran(), isAsleep: this.isAsleep, slept: this.slept, isWanted: this.isOpen || !this.client.threads.get(THREAD).activeRunId });
     this.t3.shellTheHubHas = () => this.client.threads.get(THREAD);
     this.reads = [];
+    this.frames = new MacFrames();
     this.slept = 0;
     this.macKnows = this.t3.said;
     this.oldest = 0;
@@ -223,7 +225,8 @@ class World {
   async settle() { for (let turn = 0; turn < 3; turn += 1) await new Promise((resolve) => { setImmediate(resolve); }); }
 
   wake() {
-    this.mac = link(() => {});
+    this.frames.connected();
+    this.mac = link(({ type }) => assert.notEqual(type, 'snapshot_wanted'));
     this.hub.bridge.attach(this.mac);
   }
 
@@ -234,14 +237,12 @@ class World {
       ...(reply ? [{ id: `${id}:reply`, exchangeID: id, kind: 'reply', speaker: 'kitten:/k/alpha', text: reply, at: repliedAt }] : []),
     ]);
     const thread = { id: THREAD, title: 'Alpha: Tidy', machine: 'server', ownerId: '/k/alpha', hasYou: true, updatedAt: messages.at(-1).at };
-    this.mac.emit('message', JSON.stringify({
-      type: 'snapshot_sync',
-      snapshot: {
-        kittens: [{ id: '/k/alpha', name: 'Alpha', folder: '/k/alpha', seesScreen: true, runsOn: 'server', folderRepositoryKey: REPOSITORY }],
-        listed: { [THREAD]: thread },
-        threads: { [THREAD]: { ...thread, messages } },
-      },
-    }));
+    const frame = this.frames.next({
+      kittens: [{ id: '/k/alpha', name: 'Alpha', folder: '/k/alpha', seesScreen: true, runsOn: 'server', folderRepositoryKey: REPOSITORY }],
+      listed: { [THREAD]: thread },
+      threads: { [THREAD]: { ...thread, messages } },
+    });
+    if (frame) this.mac.emit('message', JSON.stringify(frame));
     this.told = this.macKnows;
     this.oldest = Math.max(this.oldest, this.told);
   }

@@ -657,7 +657,7 @@ final class PhoneWorkspaceFileTests: XCTestCase {
                 repositoryByPath: [:],
                 now: noon
             )
-        )
+        ).object
         let threadsDict = try XCTUnwrap(payload["threads"] as? [String: [String: Any]])
         let threadDict = try XCTUnwrap(threadsDict["t-scr"])
         let msgs = try XCTUnwrap(threadDict["messages"] as? [[String: Any]])

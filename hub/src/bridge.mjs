@@ -1,22 +1,28 @@
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { DEFAULT_MAX_FRAME_BYTES } from './ws.mjs';
 
 const HEARTBEAT_INTERVAL_MS = 10_000;
 const HEARTBEAT_TIMEOUT_MS = 25_000;
 const PROXY_TIMEOUT_MS = 30_000;
+const ACCEPTS = ['snapshot_delta'];
 
 export class MacBridge extends EventEmitter {
-  constructor({ state, heartbeatIntervalMs = HEARTBEAT_INTERVAL_MS, heartbeatTimeoutMs = HEARTBEAT_TIMEOUT_MS, proxyTimeoutMs = PROXY_TIMEOUT_MS, now = () => Date.now() }) {
+  constructor({ state, heartbeatIntervalMs = HEARTBEAT_INTERVAL_MS, heartbeatTimeoutMs = HEARTBEAT_TIMEOUT_MS, proxyTimeoutMs = PROXY_TIMEOUT_MS, mostDeltaBytes = DEFAULT_MAX_FRAME_BYTES, now = () => Date.now() }) {
     super();
     this.state = state;
     this.heartbeatIntervalMs = heartbeatIntervalMs;
     this.heartbeatTimeoutMs = heartbeatTimeoutMs;
     this.proxyTimeoutMs = proxyTimeoutMs;
+    this.mostDeltaBytes = mostDeltaBytes;
     this.now = now;
 
     this.ws = null;
     this.macAwake = false;
     this.lastHeardAt = 0;
+    this.snapshotAt = null;
+    this.deltaBytes = 0;
+    this.saysItForgot = {};
     this.heartbeatTimer = null;
     this.pendingHttp = new Map();
     this.sseStreams = new Map();
@@ -33,6 +39,8 @@ export class MacBridge extends EventEmitter {
     this.ws = ws;
     this.macAwake = true;
     this.lastHeardAt = this.now();
+    this.snapshotAt = null;
+    this.saysItForgot = {};
 
     ws.on('received', () => {
       if (this.ws === ws) this.lastHeardAt = this.now();
@@ -60,6 +68,10 @@ export class MacBridge extends EventEmitter {
     if (!this.macAwake || !this.ws || !this.ws.isOpen) return;
     if (actions.length === 0) return;
     this.ws.sendJson({ type: 'reconcile', actions });
+  }
+
+  forgetThreadsGoneWhileTheMacIsAway(threadIds) {
+    if (!this.macAwake && this.state.forgetThreads(threadIds)) this.snapshotAt = null;
   }
 
   proxyHttp({ method, path, query, headers, body }) {
@@ -126,6 +138,10 @@ export class MacBridge extends EventEmitter {
     }
   }
 
+  #clearStandbyOnceReconciled() {
+    if (this.state.pendingReconcileActions().length === 0) this.state.clearStandbyOverlay();
+  }
+
   #onMessage(ws, raw) {
     if (this.ws !== ws) return;
     const text = Buffer.isBuffer(raw) ? raw.toString('utf8') : String(raw);
@@ -139,7 +155,7 @@ export class MacBridge extends EventEmitter {
 
     switch (msg.type) {
       case 'ping':
-        ws.sendJson({ type: 'pong', ts: msg.ts ?? this.now() });
+        ws.sendJson({ type: 'pong', ts: msg.ts ?? this.now(), accepts: ACCEPTS, ...this.saysItForgot });
         break;
       case 'pong':
         break;
@@ -148,19 +164,39 @@ export class MacBridge extends EventEmitter {
         this.emit('assetsSync');
         break;
       case 'auth_sync':
-        this.state.syncAuth(msg);
+        if (msg.forgetEverything === true) {
+          this.snapshotAt = null;
+          this.saysItForgot = { forgotten: this.state.forgetEverything() };
+        } else {
+          this.state.syncAuth(msg);
+        }
         this.emit('authSync');
         break;
       case 'snapshot_sync': {
         this.state.syncSnapshot(msg.snapshot || msg);
-        if (this.state.pendingReconcileActions().length === 0) {
-          this.state.clearStandbyOverlay();
-        }
+        this.snapshotAt = typeof msg.epoch === 'string' ? { epoch: msg.epoch, revision: msg.revision } : null;
+        this.deltaBytes = 0;
+        this.saysItForgot = {};
+        this.#clearStandbyOnceReconciled();
         if (!this.macAwake) {
           this.macAwake = true;
           this.pushPendingReconcile();
           this.emit('macState', true);
         }
+        this.emit('snapshotSync');
+        break;
+      }
+      case 'snapshot_delta': {
+        this.deltaBytes += Buffer.byteLength(text);
+        const mayFit = this.snapshotAt && this.deltaBytes <= this.mostDeltaBytes;
+        this.snapshotAt = mayFit ? this.state.takeSnapshotDelta(this.snapshotAt, msg) : null;
+        if (this.snapshotAt) {
+          this.#clearStandbyOnceReconciled();
+        } else {
+          this.state.forgetWords();
+          ws.sendJson({ type: 'snapshot_wanted', epoch: msg.epoch });
+        }
+        if (!this.macAwake) this.state.saveSnapshot();
         this.emit('snapshotSync');
         break;
       }
@@ -176,9 +212,7 @@ export class MacBridge extends EventEmitter {
         break;
       case 'reconcile_ack':
         this.state.ackReconcileActions(msg.ids);
-        if (this.state.pendingReconcileActions().length === 0) {
-          this.state.clearStandbyOverlay();
-        }
+        this.#clearStandbyOnceReconciled();
         break;
       case 'http_res': {
         const pending = this.pendingHttp.get(msg.id);
@@ -224,6 +258,7 @@ export class MacBridge extends EventEmitter {
   #transitionToAsleep() {
     const wasAwake = this.macAwake;
     this.macAwake = false;
+    this.state.saveSnapshot();
     for (const [id, pending] of this.pendingHttp) {
       clearTimeout(pending.timer);
       pending.reject(new Error('Mac went to sleep'));

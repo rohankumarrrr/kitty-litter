@@ -65,6 +65,7 @@ export function createFakeT3Server({ environmentId = 'env-server-1', serverVersi
   const rpcLog = [];
   const acks = [];
   const sockets = new Set();
+  const connections = new Set();
   const shellSubs = new Map();
   const scheduleSubs = new Map();
   const threadSubs = new Map();
@@ -194,6 +195,11 @@ export function createFakeT3Server({ environmentId = 'env-server-1', serverVersi
     res.end();
   });
 
+  httpServer.on('connection', (socket) => {
+    connections.add(socket);
+    socket.on('close', () => connections.delete(socket));
+  });
+
   httpServer.on('upgrade', (req, socket, head) => {
     const parsed = new URL(req.url || '/', 'http://127.0.0.1');
     if (parsed.pathname !== '/ws') return rejectUpgrade(socket, 404, 'Not Found');
@@ -206,6 +212,7 @@ export function createFakeT3Server({ environmentId = 'env-server-1', serverVersi
     if (!ws) return;
     sockets.add(ws);
     ws.on('close', () => sockets.delete(ws));
+    ws.on('error', () => {});
 
     ws.on('message', (raw) => {
       const frame = JSON.parse(String(raw));
@@ -525,7 +532,7 @@ export function createFakeT3Server({ environmentId = 'env-server-1', serverVersi
       return { port, origin: `http://127.0.0.1:${port}` };
     },
     async stop() {
-      for (const ws of sockets) ws.terminate();
+      for (const connection of connections) connection.destroy();
       await new Promise((resolve) => httpServer.close(resolve));
     },
   };
@@ -537,6 +544,7 @@ export async function connectFakeMacBridge(hubPort, bridgeToken, handlers = {}) 
   });
   const received = [];
   const sseSubscriptions = new Map();
+  ws.on('error', () => {});
 
   ws.on('message', async (raw) => {
     const msg = JSON.parse(String(raw));

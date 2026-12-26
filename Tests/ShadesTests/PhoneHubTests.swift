@@ -237,7 +237,7 @@ final class PhoneHubTests: XCTestCase {
             kittens: [steve, mochi],
             priorities: Priorities(focus: "Ship mobile hub", backlogs: [mochi.id: Backlog(items: [Backlog.Item(level: .doing, what: "Wave 2")])]),
             config: config
-        )
+        ).object
 
         let data = try JSONSerialization.data(withJSONObject: snapshot)
         let serialized = String(decoding: data, as: UTF8.self)
@@ -331,7 +331,7 @@ final class PhoneHubTests: XCTestCase {
             repositoryByPath: [:],
             now: noon
         )
-        let snapshot = PhoneHubSnapshot.build(book: book, kittens: [steve], priorities: Priorities(), config: config)
+        let snapshot = PhoneHubSnapshot.build(book: book, kittens: [steve], priorities: Priorities(), config: config).object
         let waiting = try XCTUnwrap(snapshot["waiting"] as? [String: Any])
         let reports = try XCTUnwrap(waiting["reports"] as? [[String: Any]])
         let approvals = try XCTUnwrap(waiting["approvals"] as? [[String: Any]])
@@ -450,7 +450,7 @@ final class PhoneHubTests: XCTestCase {
             fallbackModel: .fallback, workMode: .fullAccess, channelNotifications: [:], notifyFinished: .off, doNotDisturb: false, followUpBehavior: .steer,
             lockdown: nil, usageLine: nil, claudeFallbackResetAt: nil, you: nil, userStoppedRuns: [:], repositoryByPath: [:], now: noon
         )
-        let sent = try XCTUnwrap(PhoneHubSnapshot.build(book: book, kittens: [steve], priorities: Priorities(), config: config)["waiting"] as? [String: Any])
+        let sent = try XCTUnwrap(PhoneHubSnapshot.build(book: book, kittens: [steve], priorities: Priorities(), config: config).rest["waiting"] as? [String: Any])
         XCTAssertEqual(sent["settled"] as? [String], ["on-server"])
         XCTAssertEqual((sent["reports"] as? [[String: Any]])?.map { $0["request"] as? String }, [ask.request])
         XCTAssertEqual((sent["ideas"] as? [[String: Any]])?.map { $0["request"] as? String }, [idea.request])
@@ -931,6 +931,19 @@ final class PhoneHubTests: XCTestCase {
         }
         XCTAssertTrue(connected, "bridge did not sync snapshot and mark macAwake")
 
+        let savedSnapshot = stateDir.appendingPathComponent("snapshot.json")
+        func diskHas(_ words: String) -> Bool { (try? String(contentsOf: savedSnapshot, encoding: .utf8))?.contains(words) == true }
+        XCTAssertTrue(diskHas("Built."), "the first whole snapshot is on the hub's disk")
+        let wholeBook = book
+        book.listed["mac-t1"] = nil
+        book.threads["mac-t1"] = nil
+        client.scheduleSnapshotSync()
+        let isOffTheHubsDisk = await until(seconds: 10) { !diskHas("Built.") }
+        XCTAssertTrue(isOffTheHubsDisk, "a thread gone from the Mac leaves the real hub's disk at once")
+        XCTAssertTrue(diskHas("Nightly check"), "and the rest stays")
+        book = wholeBook
+        client.scheduleSnapshotSync()
+
         let (cssData, cssResp) = try await session.data(from: baseURL.appendingPathComponent("app.css"))
         XCTAssertEqual((cssResp as? HTTPURLResponse)?.statusCode, 200)
         let defaultHubCSS = String(decoding: cssData, as: UTF8.self)
@@ -1139,11 +1152,28 @@ final class PhoneHubTests: XCTestCase {
         )
         forgettingClient.quickestRetry = 0.1
         defer { forgettingClient.stop() }
+        let snapshotOnHub = {
+            let data = try? Data(contentsOf: stateDir.appendingPathComponent("snapshot.json"))
+            return data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        }
+        var didForget = false
+        var authExistsOnceForgotten: Bool?
         var hashesOnceForgotten: [String]?
-        forgettingClient.startForgettingPhones { hashesOnceForgotten = hashesOnHub() }
-        let forgotten = await until(seconds: 5) { hashesOnceForgotten != nil }
+        var snapshotOnceForgotten: [String: Any]?
+        forgettingClient.startForgettingPhones {
+            authExistsOnceForgotten = FileManager.default.fileExists(atPath: stateDir.appendingPathComponent("auth.json").path)
+            hashesOnceForgotten = hashesOnHub()
+            snapshotOnceForgotten = snapshotOnHub()
+            didForget = true
+        }
+        let forgotten = await until(seconds: 5) { didForget }
         XCTAssertTrue(forgotten)
-        XCTAssertEqual(hashesOnceForgotten, [], "the hub has thrown away every phone's key by the time it's said to have")
+        XCTAssertEqual(authExistsOnceForgotten, false, "the hub has removed auth.json by the time it says it has forgotten")
+        XCTAssertNil(hashesOnceForgotten)
+        let threadsOnceForgotten = try XCTUnwrap(snapshotOnceForgotten?["threads"] as? [String: Any])
+        let listedOnceForgotten = try XCTUnwrap(snapshotOnceForgotten?["listed"] as? [String: Any])
+        XCTAssertTrue(threadsOnceForgotten.isEmpty, "the hub has cleared every thread's words by the time it says it has forgotten")
+        XCTAssertTrue(listedOnceForgotten.isEmpty, "the hub has cleared every listed thread by the time it says it has forgotten")
 
         var revokedReq = URLRequest(url: try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/events?key=routines")))
         revokedReq.setValue("Bearer \(phoneToken)", forHTTPHeaderField: "Authorization")
@@ -1191,16 +1221,21 @@ final class PhoneHubTests: XCTestCase {
         }
 
         func send(_ text: String, completion: @escaping @Sendable (Error?) -> Void) {
+            var snapshotPing: String?
             if let data = text.data(using: .utf8),
                let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                 lock.withLock { sentFrames.append(obj) }
+                if obj["type"] as? String == "ping", let ts = obj["ts"] as? String, ts.hasPrefix("snapshot-") { snapshotPing = ts }
             }
             switch behavior {
             case .wedgedSend:
                 return
             case .failSend(let error):
                 completion(error)
-            case .healthy, .wedgedReceive, .connectThenWedgeReceive:
+            case .healthy:
+                completion(nil)
+                if let snapshotPing { deliver(.success(.string("{\"type\":\"pong\",\"ts\":\"\(snapshotPing)\"}"))) }
+            case .wedgedReceive, .connectThenWedgeReceive:
                 completion(nil)
             }
         }
@@ -1246,15 +1281,19 @@ final class PhoneHubTests: XCTestCase {
         }
 
         func drop(_ error: Error = URLError(.networkConnectionLost)) {
+            deliver(.failure(error))
+        }
+
+        private func deliver(_ result: Result<PhoneHubSocketMessage, Error>) {
             let waiter: (@Sendable (Result<PhoneHubSocketMessage, Error>) -> Void)? = lock.withLock {
                 let current = pendingReceive
                 pendingReceive = nil
                 if current == nil {
-                    queuedReceives.append(.failure(error))
+                    queuedReceives.append(result)
                 }
                 return current
             }
-            waiter?(.failure(error))
+            waiter?(result)
         }
 
         func close(code: URLSessionWebSocketTask.CloseCode) {
@@ -1327,7 +1366,7 @@ final class PhoneHubTests: XCTestCase {
             openSSE: { _, _, _ in PhoneStream() },
             buildAssets: { [] },
             buildAuth: { PhoneHubClient.AuthPayload(pairedHashes: [], vapidPrivateKey: "", vapidPublicKey: "", pushSubscriptions: []) },
-            buildSnapshot: { ["version": 1] },
+            buildSnapshot: { PhoneHubContents(rest: ["version": 1]) },
             applyReconcile: { _ in [] },
             now: now,
             makeSocket: { _ in
@@ -1556,14 +1595,22 @@ final class PhoneHubTests: XCTestCase {
     }
 
     private func forgetPing(_ socket: FakePhoneHubSocket) -> String? {
-        guard let asked = socket.frames.lastIndex(where: { $0["type"] as? String == "auth_sync" }),
+        guard let asked = socket.frames.lastIndex(where: { $0["type"] as? String == "auth_sync" }), asked > 0,
+              socket.frames[asked]["forgetEverything"] as? Bool == true,
               socket.frames[asked]["pairedHashes"] as? [String] == [],
-              (socket.frames[asked]["pushSubscriptions"] as? [Any])?.isEmpty == true
+              (socket.frames[asked]["pushSubscriptions"] as? [Any])?.isEmpty == true,
+              socket.frames[asked - 1]["type"] as? String == "snapshot_sync",
+              (socket.frames[asked - 1]["snapshot"] as? [String: Any])?.isEmpty == true
         else { return nil }
         return socket.frames[asked...].lazy.compactMap { $0["type"] as? String == "ping" ? $0["ts"] as? String : nil }.first
     }
 
-    func testTurningThePhonePageOffKeepsAskingYourHubToForgetYourPhonesUntilItSaysItHas() async throws {
+    private func saysItForgot(_ socket: FakePhoneHubSocket, _ forgotten: Bool = true) throws {
+        let ping = try XCTUnwrap(forgetPing(socket))
+        socket.answer("{\"type\":\"pong\",\"ts\":\"\(ping)\",\"forgotten\":\(forgotten)}")
+    }
+
+    func testTurningThePhonePageOffKeepsAskingYourHubToForgetYourPhonesAndYourThreadsUntilItSaysItHas() async throws {
         let dropped = FakePhoneHubSocket(behavior: .healthy)
         let answered = FakePhoneHubSocket(behavior: .healthy)
         let (controller, opened) = try controller(phone: true, sockets: [dropped, answered])
@@ -1578,21 +1625,119 @@ final class PhoneHubTests: XCTestCase {
         XCTAssertTrue(askedAgain, "a connection that drops before the hub answers isn't an answer")
         XCTAssertNotNil(controller.phoneHubForgetting)
 
-        answered.answer("{\"type\":\"pong\",\"ts\":\"something else\"}")
+        answered.answer("{\"type\":\"pong\",\"ts\":\"something else\",\"forgotten\":true}")
         answered.answer("{\"type\":\"ping\",\"ts\":1}")
         let heardBoth = await until(seconds: 5) { answered.sentTypes.contains("pong") }
         XCTAssertTrue(heardBoth)
         XCTAssertNotNil(controller.phoneHubForgetting, "only the answer to what it asked counts")
 
-        let ping = try XCTUnwrap(forgetPing(answered))
-        answered.answer("{\"type\":\"pong\",\"ts\":\"\(ping)\"}")
+        try saysItForgot(answered)
         let forgotten = await until(seconds: 5) { controller.phoneHubForgetting == nil }
         XCTAssertTrue(forgotten)
         XCTAssertTrue(answered.isClosed)
         XCTAssertEqual(opened(), 2)
         for socket in [dropped, answered] {
-            XCTAssertTrue(Set(socket.sentTypes).isSubset(of: ["ping", "pong", "auth_sync"]), "nothing about your threads goes to a hub you've turned off: \(socket.sentTypes)")
+            XCTAssertTrue(Set(socket.sentTypes).isSubset(of: ["ping", "pong", "auth_sync", "snapshot_sync"]), "nothing else goes to a hub you've turned off: \(socket.sentTypes)")
+            XCTAssertEqual(socket.sentTypes.filter { $0 == "snapshot_sync" }.count, 1, "and that one is empty")
         }
+    }
+
+    func testAHubThatCouldntForgetIsAskedAgainAndOneTooOldToSayNeverCounts() async throws {
+        let old = FakePhoneHubSocket(behavior: .healthy)
+        let updated = FakePhoneHubSocket(behavior: .healthy)
+        let (controller, opened) = try controller(phone: true, sockets: [old, updated])
+        defer { controller.phoneHubForgetting?.stop() }
+        controller.stopPhone()
+        controller.phoneHubForgetting?.heartbeatInterval = 0.05
+        let asked = await until(seconds: 5) { self.forgetPing(old) != nil }
+        XCTAssertTrue(asked)
+        let pingsBefore = old.sentTypes.filter { $0 == "ping" }.count
+        old.answer("{\"type\":\"pong\",\"ts\":\"\(try XCTUnwrap(forgetPing(old)))\"}")
+        let beats = await until(seconds: 5) { old.sentTypes.filter { $0 == "ping" }.count > pingsBefore + 2 }
+        XCTAssertTrue(beats)
+        XCTAssertNotNil(controller.phoneHubForgetting, "it only knows about keys")
+        XCTAssertEqual(old.sentTypes.filter { $0 == "auth_sync" }.count, 1, "asking it over and over would change nothing")
+
+        old.drop()
+        let askedAgain = await until(seconds: 10) { self.forgetPing(updated) != nil }
+        XCTAssertTrue(askedAgain, "an update restarts it, so it hears the ask then")
+        let first = try XCTUnwrap(forgetPing(updated))
+        try saysItForgot(updated, false)
+        let askedOnceMore = await until(seconds: 5) { self.forgetPing(updated).map { $0 != first } ?? false }
+        XCTAssertTrue(askedOnceMore, "its disk wouldn't let go, so it's asked again")
+        XCTAssertNotNil(controller.phoneHubForgetting)
+        try saysItForgot(updated)
+        let forgotten = await until(seconds: 5) { controller.phoneHubForgetting == nil }
+        XCTAssertTrue(forgotten)
+        XCTAssertEqual(opened(), 2)
+    }
+
+    func testWhatYouLastDidOnYourPhoneStillReachesTheMacBeforeItsHubForgets() async throws {
+        let socket = FakePhoneHubSocket(behavior: .healthy)
+        let (controller, _) = try controller(phone: true, sockets: [socket])
+        defer { controller.phoneHubForgetting?.stop() }
+        controller.stopPhone()
+        let asked = await until(seconds: 5) { self.forgetPing(socket) != nil }
+        XCTAssertTrue(asked)
+        let route = #"{"id":"from-the-phone","asked":"Where is the ladder?","at":1750000000000,"kind":"answered"}"#
+        socket.answer(#"{"type":"reconcile","actions":[{"id":"from-the-phone","key":"made-up","kind":"shadesRoute","at":1750000000000,"route":\#(route)}]}"#)
+        let taken = await until(seconds: 5) { socket.sentTypes.contains("reconcile_ack") }
+        XCTAssertTrue(taken)
+        XCTAssertEqual(controller.inbox.shadesRoutes.map(\.id), ["from-the-phone"])
+    }
+
+    func testTurningThePhonePageOffWhileYourHubIsOutOfReachAndTheMacSleepsStillAsksOnceBothAreBack() async throws {
+        let away = FakePhoneHubSocket(behavior: .failSend(URLError(.cannotConnectToHost)))
+        let back = FakePhoneHubSocket(behavior: .healthy)
+        let (controller, _) = try controller(phone: true, sockets: [away, back])
+        defer { controller.phoneHubForgetting?.stop() }
+        controller.stopPhone()
+        let tried = await until(seconds: 5) { away.isClosed }
+        XCTAssertTrue(tried)
+        controller.macWillSleep()
+        XCTAssertEqual(controller.phoneHubForgetting?.isConnected, false)
+        controller.macDidWake()
+        let asked = await until(seconds: 5) { self.forgetPing(back) != nil }
+        XCTAssertTrue(asked)
+        try saysItForgot(back)
+        let forgotten = await until(seconds: 5) { controller.phoneHubForgetting == nil }
+        XCTAssertTrue(forgotten)
+    }
+
+    func testYourHubIsToldNothingYourThreadsSayUntilAPhoneIsPairedAndEverythingOnceOneIs() async throws {
+        let socket = FakePhoneHubSocket(behavior: .healthy)
+        var settings = Settings()
+        settings.phoneHub = PhoneHubSettings(address: try XCTUnwrap(URL(string: "https://hub.example.ts.net:4798")))
+        settings.lockdown = Lockdown(kitten: "/made-up/mochi")
+        let (controller, _) = try controller(settings: settings, sockets: [socket])
+        controller.latestThreads = [
+            AgentThread(id: "shed", title: "Paint the shed", projectTitle: "Garden", status: .completed, model: "made-up", updatedAt: Date()),
+        ]
+        let link = PhoneLink(keys: MemoryPhoneKeys(), grace: 0, hold: { nil }, release: {}, act: { _ in }, sendPush: { _ in nil }, now: { Date() })
+        controller.startPhoneHub(settings: try XCTUnwrap(controller.settings.phoneHub), link: link)
+        defer { controller.stopPhoneHub() }
+        controller.phoneHub?.snapshotDebounce = 0.01
+        func told() -> [[String: Any]] {
+            socket.frames.filter { $0["type"] as? String == "snapshot_sync" }.compactMap { $0["snapshot"] as? [String: Any] }
+        }
+        func threads(_ snapshot: [String: Any]?) -> [String]? {
+            (snapshot?["listed"] as? [String: Any])?.keys.sorted()
+        }
+        let connected = await until(seconds: 5) { !told().isEmpty }
+        XCTAssertTrue(connected)
+        controller.phoneHub?.syncSnapshotNow()
+        XCTAssertEqual(told().map { threads($0) }, [[], []])
+        XCTAssertFalse("\(socket.frames)".contains("Paint the shed"))
+        let lockdown = (told().last?["waiting"] as? [String: Any])?["lockdown"] as? [String: Any]
+        XCTAssertEqual(lockdown?["kitten"] as? String, "/made-up/mochi", "it still knows what to hold back")
+
+        let code = link.door.openPairing(now: Date()).code
+        let headers = ["x-shades": "1", "content-type": "application/json"]
+        _ = link.respond(to: PhoneServer.Request(method: "POST", path: "/pair", query: [:], headers: headers, body: Data("{\"code\":\"\(code)\"}".utf8)))
+        XCTAssertTrue(link.door.hasPhones)
+        let toldAll = await until(seconds: 5) { threads(told().last) == ["shed"] }
+        XCTAssertTrue(toldAll)
+        XCTAssertEqual(socket.frames.last { $0["type"] as? String == "auth_sync" }?["pairedHashes"] as? [String], link.door.pairedHashes)
     }
 
     func testAnAppThatStartsWithThePhonePageOffAsksYourHubToForgetYourPhones() async throws {
@@ -1633,7 +1778,7 @@ final class PhoneHubTests: XCTestCase {
         XCTAssertTrue(HealthCheck.phoneHubFinding(.mayKnowPhones).advice)
         let asked = await until(seconds: 5) { self.forgetPing(socket) != nil }
         XCTAssertTrue(asked)
-        socket.answer("{\"type\":\"pong\",\"ts\":\"\(try XCTUnwrap(forgetPing(socket)))\"}")
+        try saysItForgot(socket)
         let forgotten = await until(seconds: 5) { controller.phoneHubForgetting == nil }
         XCTAssertTrue(forgotten)
         XCTAssertNil(controller.currentPhoneHubHealth())
@@ -1735,7 +1880,7 @@ final class PhoneHubTests: XCTestCase {
             openSSE: { _, _, _ in PhoneStream() },
             buildAssets: { [] },
             buildAuth: { PhoneHubClient.AuthPayload(pairedHashes: [], vapidPrivateKey: "", vapidPublicKey: "", pushSubscriptions: []) },
-            buildSnapshot: { ["version": 1] },
+            buildSnapshot: { PhoneHubContents(rest: ["version": 1]) },
             applyReconcile: { _ in [] },
             now: { noon },
             makeSocket: { _ in queue.isEmpty ? FakePhoneHubSocket(behavior: .healthy) : queue.removeFirst() },
@@ -1843,11 +1988,10 @@ final class PhoneHubTests: XCTestCase {
             buildAuth: { PhoneHubClient.AuthPayload(pairedHashes: [], vapidPrivateKey: "", vapidPublicKey: "", pushSubscriptions: []) },
             buildSnapshot: {
                 builds += 1
-                return [
-                    "syncedAt": (clock.timeIntervalSince1970 * 1000).rounded(),
-                    "doNotDisturb": doNotDisturb,
-                    "usageLine": "steady",
-                ]
+                return PhoneHubContents(
+                    syncedAt: (clock.timeIntervalSince1970 * 1000).rounded(),
+                    rest: ["doNotDisturb": doNotDisturb, "usageLine": "steady"]
+                )
             },
             applyReconcile: { _ in [] },
             now: { clock },
@@ -1914,7 +2058,7 @@ final class PhoneHubTests: XCTestCase {
             buildAuth: { PhoneHubClient.AuthPayload(pairedHashes: [], vapidPrivateKey: "", vapidPublicKey: "", pushSubscriptions: []) },
             buildSnapshot: {
                 builds += 1
-                return ["version": version]
+                return PhoneHubContents(rest: ["version": version])
             },
             applyReconcile: { _ in [] },
             now: { Date(timeIntervalSince1970: 1_750_000_000) },

@@ -83,7 +83,7 @@ final class PhoneHubPrivacyTests: XCTestCase {
             claudeFallbackResetAt: nil, you: nil, userStoppedRuns: [:],
             repositoryByPath: [steve.folder: "example.com/steve", home.path + "/copy-of-steve": "example.com/steve", spout.folder: "example.com/spout"], serverFolders: serverFolders, now: noon
         )
-        let built = PhoneHubSnapshot.build(book: book, kittens: kittens, priorities: Priorities(), config: config)
+        let built = PhoneHubSnapshot.build(book: book, kittens: kittens, priorities: Priorities(), config: config).object
         let data = try JSONSerialization.data(withJSONObject: built)
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }

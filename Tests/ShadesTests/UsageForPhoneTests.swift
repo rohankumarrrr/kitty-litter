@@ -107,7 +107,7 @@ final class UsageForPhoneTests: XCTestCase {
             lockdown: nil, usageLine: problem, usage: usage, claudeFallbackResetAt: nil, you: nil,
             userStoppedRuns: [:], repositoryByPath: [:], now: at
         )
-        let snapshot = PhoneHubSnapshot.build(book: book, kittens: [], priorities: Priorities(), config: config)
+        let snapshot = PhoneHubSnapshot.build(book: book, kittens: [], priorities: Priorities(), config: config).object
         let sent = try XCTUnwrap(snapshot["usage"] as? [String: Any])
         XCTAssertEqual(sent["problem"] as? String, UsageWords.phoneProblem, "the phone hears that T3 couldn't, not T3's own error text")
         let all = String(decoding: try JSONSerialization.data(withJSONObject: sent), as: UTF8.self)
