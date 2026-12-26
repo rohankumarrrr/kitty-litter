@@ -7,7 +7,6 @@ private final class FakeRecognizer: SpeechRecognizing {
     var finalText = "Um, let's meet at three, no, actually four."
     var partialText = "let's meet"
     var finishDelay: TimeInterval = 0
-    private(set) var loaded = false
     private(set) var draftedSampleCounts: [Int] = []
     private(set) var finishedSampleCount: Int?
     private(set) var vocabulary: [String] = []
@@ -15,7 +14,6 @@ private final class FakeRecognizer: SpeechRecognizing {
     func load(progress: @escaping @Sendable (Double) -> Void) async throws {
         progress(0.5)
         progress(1)
-        loaded = true
     }
 
     func setVocabulary(_ words: [String]) async { vocabulary = words }
@@ -35,7 +33,6 @@ private final class FakeRecognizer: SpeechRecognizing {
 private final class FakeSource: AudioSource {
     var isOpen = false
     var starts = 0
-    var stops = 0
     var failure: Error?
     private var deliver: (([Float]) -> Void)?
 
@@ -49,7 +46,6 @@ private final class FakeSource: AudioSource {
     }
 
     func stop() {
-        stops += 1
         isOpen = false
         deliver = nil
     }
@@ -232,8 +228,6 @@ final class EngineTests: XCTestCase {
         let (engine, source, _) = try await makeEngine()
         source.failure = VoiceError.microphoneUnavailable
         try engine.begin()
-        await until { engine.lastTimings.partialCount == 0 }
-        try await Task.sleep(nanoseconds: 20_000_000)
         do {
             _ = try await engine.end()
             XCTFail("should have thrown")

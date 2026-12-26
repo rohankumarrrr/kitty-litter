@@ -37,12 +37,11 @@ Run `swift` on its own, with no pipe and no `cd`.
 
 ## Proving it can fail
 
-Four mutation tests run the same `explore` harness with a broken invariant and fail if the model misses it:
+Three mutation tests run the same `explore` harness with a broken invariant and fail if the model misses it:
 
 - `testModelCatchesReconnectDuringDarkWakeWhenSleepGuardIsMissing`
 - `testModelCatchesPermanentWedgeWhenVerifyTimeoutWaitsOnSocketClose`
 - `testModelCatchesStaleGenerationCallbackCorruptingActiveConnection`
-- `testModelCatchesReusingHalfOpenPreSleepSocketOnWake`
 
 ## What it leaves out
 

@@ -131,7 +131,6 @@ final class PressRowsTests: XCTestCase {
         var message: String
         var threadOfMessage: String
         var text: String
-        var folds: Set<CGFloat> = []
         var inThreadPane: Bool { thread != nil }
     }
 
@@ -186,7 +185,7 @@ final class PressRowsTests: XCTestCase {
                 let names = try setUpCase(c, width: width).3.toolbarNames
                 let wanted = c.inThreadPane ? ["Copy", CatWords.react, CatWords.markUnread, CatWords.openInT3] : ["Copy", CatWords.react, "Reply", CatWords.markUnread, CatWords.openInT3]
                 XCTAssertEqual(names, wanted, "\(c.name), \(Int(width)) wide")
-                XCTAssertEqual(try setUpCase(c, width: width).3.foldsUnderMore, c.folds.contains(width), "\(c.name), \(Int(width)) wide: whether some go under More")
+                XCTAssertFalse(try setUpCase(c, width: width).3.foldsUnderMore, "\(c.name), \(Int(width)) wide: nothing folds under More")
                 for name in names {
                     let label = "\(c.name), \(Int(width)) wide, \(name)"
                     let (_, _, heard, row) = try setUpCase(c, width: width)
@@ -194,9 +193,7 @@ final class PressRowsTests: XCTestCase {
                     let toolbar = try XCTUnwrap(row.toolbar, label)
                     let button = try XCTUnwrap(toolbar.button(name), label)
                     let menu = try XCTUnwrap(row.menu(for: NSEvent()), label)
-                    if button.isHidden {
-                        XCTAssertTrue(try Press.hit(toolbar.more) === toolbar.more, "\(label): folded under More, and a click lands on More")
-                    } else if name == CatWords.react {
+                    if name == CatWords.react {
                         XCTAssertTrue(try Press.hit(button) === button, "\(label): a click lands on React")
                     } else {
                         XCTAssertTrue(try Press.click(button) === button, "\(label): the click lands on it")
@@ -205,8 +202,6 @@ final class PressRowsTests: XCTestCase {
                     if name == CatWords.react {
                         let marks = try XCTUnwrap(menu.item(withTitle: CatWords.react)?.submenu, label)
                         marks.performActionForItem(at: marks.indexOfItem(withTitle: Reaction.eyes.emoji))
-                    } else if button.isHidden {
-                        menu.performActionForItem(at: menu.indexOfItem(withTitle: name))
                     }
                     XCTAssertTrue(try XCTUnwrap(expectations(c, heard)[name])(), "\(label): did what it says, heard \(heard.actions) copied \(heard.copied)")
                 }
@@ -247,10 +242,6 @@ final class PressRowsTests: XCTestCase {
                     try arrow(to: row, in: pane)
                     let toolbar = try XCTUnwrap(row.toolbar, label)
                     let button = try XCTUnwrap(toolbar.button(name), label)
-                    guard !button.isHidden else {
-                        XCTAssertTrue(tabs(from: pane.list, to: toolbar.more), "\(label): folded under More, which Tab reaches")
-                        continue
-                    }
                     XCTAssertTrue(tabs(from: pane.list, to: button), "\(label): Tab reaches it")
                     guard name != CatWords.react else { continue }
                     try Press.key(" ", keyCode: 49, on: button)

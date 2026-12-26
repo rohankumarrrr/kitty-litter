@@ -51,10 +51,6 @@ final class T3Wave4SendTests: XCTestCase {
                 return """
                     {"_tag":"Exit","requestId":"\(id)","exit":{"_tag":"Success","value":{"threadId":"\(threadID)","sequence":1,"projection":{"thread":{"id":"\(threadID)","projectId":"proj-1","title":"Hello","runtimeMode":"full-access","createdAt":"2026-12-06T10:00:00.000Z","updatedAt":"2026-12-06T10:00:00.000Z"},"runs":[{"id":"run-1","userMessageId":"\(messageID)","status":"completed","startedAt":"2026-12-06T10:00:00.000Z","completedAt":"2026-12-06T10:00:01.000Z"}],"turnItems":[{"id":"item-1","type":"user_message","status":"completed","runId":"run-1","messageId":"\(messageID)","text":\(escaped),"startedAt":"2026-12-06T10:00:00.000Z"}]}}}}
                     """
-            case "orchestration.subscribeThread":
-                return """
-                    {"_tag":"Chunk","requestId":"\(id)","values":[{"_tag":"event","sequence":2,"event":{"type":"run.completed","run":{"id":"run-1","status":"completed"}}}]}
-                    """
             case "orchestration.getThreadProjection":
                 let threadID = payload?["threadId"] as? String ?? "t-1"
                 return """

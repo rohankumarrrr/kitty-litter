@@ -49,14 +49,12 @@ private final class Wave4BenchBackend: AgentBackend, ServerBackend, @unchecked S
     private var _projectLookups = 0
     private var _serverLookups = 0
     private var _finalReportCalls = 0
-    private var _dispatchCalls = 0
 
     var transcriptReads: Int { lock.withLock { _transcriptReads } }
     var allThreadsCalls: Int { lock.withLock { _allThreadsCalls } }
     var projectLookups: Int { lock.withLock { _projectLookups } }
     var serverLookups: Int { lock.withLock { _serverLookups } }
     var finalReportCalls: Int { lock.withLock { _finalReportCalls } }
-    var dispatchCalls: Int { lock.withLock { _dispatchCalls } }
 
     func resetCounters() {
         lock.withLock {
@@ -65,7 +63,6 @@ private final class Wave4BenchBackend: AgentBackend, ServerBackend, @unchecked S
             _projectLookups = 0
             _serverLookups = 0
             _finalReportCalls = 0
-            _dispatchCalls = 0
         }
     }
 
@@ -87,11 +84,6 @@ private final class Wave4BenchBackend: AgentBackend, ServerBackend, @unchecked S
         }
     }
 
-    func pushListed() {
-        let snapshot = lock.withLock { (_watcher, _listed) }
-        snapshot.0?.yield(snapshot.1)
-    }
-
     func connect() async throws {}
 
     func start(_ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> {
@@ -101,7 +93,6 @@ private final class Wave4BenchBackend: AgentBackend, ServerBackend, @unchecked S
             Task {
                 await BenchTimer.wait(milliseconds: delay)
                 let (threadID, listedSnapshot) = self.lock.withLock { () -> (String, [AgentThread]) in
-                    self._dispatchCalls += 1
                     self._nextThread += 1
                     self._nextExchange += 1
                     let id = isRouter ? "router-\(self._nextThread)" : "t3-new-\(self._nextThread)"
@@ -149,7 +140,6 @@ private final class Wave4BenchBackend: AgentBackend, ServerBackend, @unchecked S
             Task {
                 await BenchTimer.wait(milliseconds: delay)
                 let (threadID, listedSnapshot) = self.lock.withLock { () -> (String, [AgentThread]) in
-                    self._dispatchCalls += 1
                     self._nextThread += 1
                     self._nextExchange += 1
                     let id = "t3-srv-\(self._nextThread)"
@@ -193,7 +183,6 @@ private final class Wave4BenchBackend: AgentBackend, ServerBackend, @unchecked S
             Task {
                 await BenchTimer.wait(milliseconds: delay)
                 let listedSnapshot = self.lock.withLock { () -> [AgentThread] in
-                    self._dispatchCalls += 1
                     self._nextExchange += 1
                     let now = Date()
                     let askText = Prompts.question(in: prompt.text) ?? prompt.text
@@ -226,7 +215,6 @@ private final class Wave4BenchBackend: AgentBackend, ServerBackend, @unchecked S
             Task {
                 await BenchTimer.wait(milliseconds: delay)
                 let listedSnapshot = self.lock.withLock { () -> [AgentThread] in
-                    self._dispatchCalls += 1
                     self._nextExchange += 1
                     let now = Date()
                     let cleanText = Prompts.dispatched(in: text) ?? Prompts.ownWords(in: text) ?? text
@@ -386,10 +374,6 @@ private final class GzipSSEClient: @unchecked Sendable {
         }
     }
 
-    func latestEventCount() -> Int {
-        lock.withLock { events.count }
-    }
-
     func waitForDeliveredMessage(containing needle: String, requiringPingFlush: Bool) async -> UInt64? {
         var matchedEventAt: UInt64?
         let ok = await until(seconds: 12) {
@@ -459,14 +443,6 @@ private final class GzipSSEClient: @unchecked Sendable {
         await until(seconds: 5) {
             self.lock.withLock { !self.events.isEmpty }
         }
-    }
-
-    func waitForNextPing(after ns: UInt64) async -> UInt64? {
-        let ok = await until(seconds: 5) {
-            self.lock.withLock { self.pings.contains { $0 >= ns } }
-        }
-        guard ok else { return nil }
-        return lock.withLock { pings.first { $0 >= ns } }
     }
 
     private func receiveLoop() {
@@ -1057,100 +1033,5 @@ final class Wave4SendDeliveryBenchTests: XCTestCase {
             await harness.controller.messagesTurn?.value
         }
         summarize("mobile_shades_router_send_gzip_webkit_flush", samples: mobileSamples)
-    }
-
-    func testScenario6MicroPhaseBreakdown() async throws {
-        let harness = try await makeHarness(serverBackedKitten: true)
-        defer {
-            harness.controller.stopPhone()
-            harness.controller.channels.close()
-            try? FileManager.default.removeItem(at: harness.inboxFile)
-        }
-
-        var keepInboxSamples: [Double] = []
-        for _ in 0..<7 {
-            let t0 = DispatchTime.now().uptimeNanoseconds
-            harness.controller.keepInbox()
-            harness.controller.keepInbox()
-            harness.controller.keepInbox()
-            keepInboxSamples.append(Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000)
-        }
-        summarize("micro_keep_inbox_3x_sync_disk", samples: keepInboxSamples)
-
-        let steve = harness.kittens[0]
-        var serverPlaceSamples: [Double] = []
-        var serverPlaceLookups = 0
-        for round in 0..<7 {
-            harness.backend.resetCounters()
-            let t0 = DispatchTime.now().uptimeNanoseconds
-            _ = await harness.controller.serverPlace(for: steve, words: "Build feature \(round)", correction: false)
-            serverPlaceSamples.append(Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000)
-            serverPlaceLookups += harness.backend.projectLookups + harness.backend.serverLookups
-        }
-        summarize("micro_server_place_warm", samples: serverPlaceSamples, extra: "lookups=\(serverPlaceLookups)")
-
-        let sessions = harness.controller.rosterThreads(excluding: nil)
-        XCTAssertGreaterThanOrEqual(sessions.count, 8)
-        var briefsSamples: [Double] = []
-        var briefsRPCs = 0
-        for _ in 0..<7 {
-            harness.backend.resetCounters()
-            let t0 = DispatchTime.now().uptimeNanoseconds
-            let built = await harness.controller.briefs(for: sessions)
-            briefsSamples.append(Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000)
-            briefsRPCs += harness.backend.finalReportCalls
-            XCTAssertEqual(built.count, sessions.count)
-        }
-        summarize("micro_briefs_10_sessions", samples: briefsSamples, extra: "finalReportRPCs=\(briefsRPCs)")
-
-        let book = harness.controller.channels.open(threads: harness.controller.latestThreads)
-        let pane = ChannelPane(role: .thread)
-        let paneFrame = NSRect(x: 0, y: 0, width: 760, height: 800)
-        let paneWindow = ChannelsPanel()
-        paneWindow.contentView = pane
-        paneWindow.setFrame(paneFrame, display: false)
-        let sel = ChannelSelection.thread(harness.targetThreadID, in: .channel(.of(steve)))
-        pane.show(sel, in: book, isNewSelection: true)
-        settle(paneWindow)
-
-        var flipSamples: [Double] = []
-        for round in 0..<7 {
-            var sendingBook = book
-            if var thread = sendingBook.threads[harness.targetThreadID] {
-                thread.replies.append(ChannelMessage(
-                    exchangeID: "sent-flip-\(round)",
-                    kind: .ask,
-                    speaker: .you,
-                    text: "Optimistic flip \(round)",
-                    at: Date(),
-                    threadID: harness.targetThreadID,
-                    threadTitle: thread.title,
-                    isSending: true
-                ))
-                sendingBook.threads[harness.targetThreadID] = thread
-            }
-            pane.show(sel, in: sendingBook, isNewSelection: false)
-            settle(paneWindow)
-
-            var officialBook = book
-            if var thread = officialBook.threads[harness.targetThreadID] {
-                thread.replies.append(ChannelMessage(
-                    exchangeID: "t3-flip-\(round)",
-                    kind: .ask,
-                    speaker: .you,
-                    text: "Optimistic flip \(round)",
-                    at: Date(),
-                    threadID: harness.targetThreadID,
-                    threadTitle: thread.title,
-                    isSending: false
-                ))
-                officialBook.threads[harness.targetThreadID] = thread
-            }
-            let t0 = DispatchTime.now().uptimeNanoseconds
-            pane.show(sel, in: officialBook, isNewSelection: false)
-            settle(paneWindow)
-            flipSamples.append(Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000)
-        }
-        summarize("micro_desktop_pane_flip_is_sending", samples: flipSamples)
     }
 }

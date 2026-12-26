@@ -21,7 +21,6 @@ final class CarryOnTests: XCTestCase {
     override func setUp() async throws {
         kittens = [builder, rules]
         backend = FakeBackend()
-        backend.projects = ["/k/builder": "project-builder"]
         backend.scheduled = []
         stage = FakeStage(log: Log())
         controller = launch()
@@ -283,7 +282,6 @@ final class CarryOnTests: XCTestCase {
         settings.fallbackModel = ModelChoice(provider: "grok", model: "grok-4", effort: "high")
         savedLimit = ClaudeUsageLimit()
         backend = FakeBackend()
-        backend.projects = ["/k/builder": "project-builder"]
         controller = launch()
         for mode in [RuntimeMode.fullAccess, .autoAcceptEdits, .approvalRequired] {
             let stopped = thread("\(mode)", run: 1, .failed, stopped: true, mode: mode)
@@ -1177,7 +1175,6 @@ final class CarryOnTests: XCTestCase {
         schedHeld.holdMode(of: "sched", from: .auto, to: .fullAccess)
         savedLimit = Self.onDisk(schedHeld)
         backend = FakeBackend()
-        backend.projects = ["/k/builder": "project-builder"]
         backend.modes["sched"] = .fullAccess
         let task = ScheduledTask(title: "Routine", projectID: "p", runsAtSetTime: false, threadID: "sched")
         backend.scheduled = [task]

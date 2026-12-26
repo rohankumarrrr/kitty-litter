@@ -146,7 +146,6 @@ final class UsageForPhonePageTests: XCTestCase {
         let board = UsageBoard(limits: read.providers, claude: read.claude, weeks: weeks, weekly: DemoUsage.summary(queries.weekly, home: "/home/someone"), daily: DemoUsage.summary(queries.daily, home: "/home/someone"), home: "/home/someone")
         let usage = try XCTUnwrap(PhoneUsage(board, now: at))
         let book = ChannelBook.build(kittens: [], threads: [], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false)
-        var answersHome = false
         let phone = PhoneScript(at: PhonePlace.usage)
         phone.mac = { request in
             switch request.path {
@@ -154,7 +153,7 @@ final class UsageForPhonePageTests: XCTestCase {
                 return .status(204)
             case "/events":
                 let key = request.query["key"] ?? PhonePlace.home
-                if key == PhonePlace.home, !answersHome { return nil }
+                if key == PhonePlace.home { return nil }
                 let view = PhoneView(PhonePlace(key, in: book), in: book, now: at, dashboard: usage)
                 return .stream(String(decoding: (try? JSONEncoder().encode(view)) ?? Data(), as: UTF8.self))
             default:
@@ -165,10 +164,7 @@ final class UsageForPhonePageTests: XCTestCase {
         XCTAssertEqual(phone.key, PhonePlace.usage)
         XCTAssertFalse(phone.isHidden("usageboard"))
         phone.tap("#back")
-        let cards = phone.read("document.querySelectorAll('.usage-card').length") ?? 0
         XCTAssertTrue(phone.isHidden("usageboard"), "the usage board goes with the usage page")
-        answersHome = true
-        phone.settle()
     }
 }
 

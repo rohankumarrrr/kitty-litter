@@ -44,14 +44,13 @@ final class ConversationExperienceTests: XCTestCase {
         threadID: String = "t1",
         exchanges: [Exchange],
         isReading: Bool = false,
-        sent: [SentMessage] = [],
-        status: AgentStatus = .completed
+        sent: [SentMessage] = []
     ) -> ChannelBook {
         let thread = AgentThread(
             id: threadID,
             title: "Work",
             projectTitle: "Steve",
-            status: status,
+            status: .completed,
             model: "m",
             updatedAt: base,
             projectPath: "/k/steve"
@@ -67,11 +66,11 @@ final class ConversationExperienceTests: XCTestCase {
         )
     }
 
-    private func longExchanges(count: Int, prefix: String = "turn") -> [Exchange] {
+    private func longExchanges(count: Int) -> [Exchange] {
         (0..<count).map { index in
             let at = base.addingTimeInterval(TimeInterval(index * 60))
             return Exchange(
-                id: "\(prefix)-\(index)",
+                id: "turn-\(index)",
                 asker: .you,
                 askedAt: at,
                 ask: "User turn \(index): explain the layout details for section \(index).",

@@ -17,7 +17,8 @@ final class RoutinesTests: XCTestCase {
         override var isKeyWindow: Bool { true }
     }
 
-    private func host(_ book: ChannelBook, size: NSSize = ChannelsWindow.size) -> (KeyWindow, ChannelsView) {
+    private func host(_ book: ChannelBook) -> (KeyWindow, ChannelsView) {
+        let size = ChannelsWindow.size
         let window = KeyWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         let view = ChannelsView(frame: NSRect(origin: .zero, size: size))
         view.routinesPage.now = { [now] in now }
@@ -40,8 +41,7 @@ final class RoutinesTests: XCTestCase {
     private func makeBook(
         threads: [AgentThread],
         schedules: [ScheduledTask],
-        withShades: Set<String> = [],
-        catsWork: Set<String> = []
+        withShades: Set<String> = []
     ) -> ChannelBook {
         let transcripts = Dictionary(uniqueKeysWithValues: threads.map { thread in
             (thread.id, [Exchange(id: "\(thread.id)-e", asker: .schedule, askedAt: thread.updatedAt, ask: "Run", reply: "Report", repliedAt: thread.updatedAt)])
@@ -54,7 +54,6 @@ final class RoutinesTests: XCTestCase {
             unreadable: 0,
             cantReachT3: false,
             withShades: withShades,
-            catsWork: catsWork,
             record: WorkRecord(schedules: schedules),
             now: now
         )

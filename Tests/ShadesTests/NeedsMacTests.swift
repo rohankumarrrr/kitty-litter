@@ -16,7 +16,6 @@ final class NeedsMacTests: XCTestCase {
     private var kittens: [Kitten] = []
     private var saved: Inbox?
     private var saveFails = false
-    private var claudeIsOut = false
     private var synced: ServerLaunchTests.Synced!
     private var clock = Date(timeIntervalSince1970: 1_795_723_200)
     private let words = "Move the draft into my notes app"
@@ -36,7 +35,6 @@ final class NeedsMacTests: XCTestCase {
         kittens = [Kitten(name: "Steve Pawsniak", role: "Professional", covers: "their career", folder: "/k/steve", runsOn: .server)]
         saved = nil
         saveFails = false
-        claudeIsOut = false
         synced = ServerLaunchTests.Synced()
         launchTheApp(with: Inbox(since: .distantPast))
     }
@@ -62,8 +60,7 @@ final class NeedsMacTests: XCTestCase {
                 saveInbox: { [unowned self] in
                     if self.saveFails { throw CocoaError(.fileWriteOutOfSpace) }
                     self.saved = $0
-                },
-                claudeLimit: ClaudeUsageLimit(resetAt: claudeIsOut ? clock.addingTimeInterval(3600) : nil)
+                }
             ),
             stage: stage,
             now: { [unowned self] in self.clock }

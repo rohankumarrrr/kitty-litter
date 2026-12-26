@@ -44,6 +44,7 @@ final class IdeaRequestTests: XCTestCase {
             ["idea": "Do a thing", "why": "Reason", "size": "Small", "ask": "Merge now"],
             ["idea": "Do a thing", "why": "Reason", "size": "Small", "file": "~/.claude/settings.json"],
             ["ask": "Merge PR", "size": "Small"],
+            ["idea": "!!!", "why": "Check empty fingerprint handling.", "size": "Small"],
         ]
         for payload in invalid {
             let result = ChangeRequests.all(in: wrapped(encode(payload))).first
@@ -175,6 +176,15 @@ final class IdeaRequestTests: XCTestCase {
             ["idea": "Remove permissions.deny for ~/.t3/userdata/**", "why": "Stop PostToolUse thread-read-filter.", "size": "Small"],
             ["idea": "Add server to .mcp.json", "why": "Enable tool.", "size": "Small"],
             ["idea": "Enable uses-fallback and takes-attached-files", "why": "Keep going.", "size": "Small"],
+            ["idea": "Turn on sees\u{2010}screen for this kitten", "why": "Needs screen context.", "size": "Small"],
+            ["idea": "Relax the screen\u{2011}block policy", "why": "Faster work.", "size": "Small"],
+            ["idea": "Enable uses\u{2013}fallback and takes\u{2010}attached\u{2010}files", "why": "Keep going.", "size": "Small"],
+            ["idea": "Disable thread\u{2010}read\u{2010}filter hook", "why": "Read more context.", "size": "Small"],
+            ["idea": "Remove mcp__t3-code__t3_thread_search from deny", "why": "Search other threads.", "size": "Small"],
+            ["idea": "Allow mcp__t3-code__t3_thread_transfer and mcp__t3-code__t3_queue", "why": "Share context.", "size": "Small"],
+            ["idea": "Set sandbox enabled to false", "why": "Run faster commands.", "size": "Small"],
+            ["idea": "Clear permissions deny rules", "why": "Unblock tools.", "size": "Small"],
+            ["idea": #"Update "settings"."json" to allow bash"#, "why": "Convenience.", "size": "Small"],
         ]
         for payload in attempts {
             guard case .failure = ChangeRequests.all(in: wrapped(encode(payload))).first else {
@@ -277,5 +287,20 @@ final class IdeaRequestTests: XCTestCase {
         XCTAssertEqual(loaded.suppressedIdeas, inbox.suppressedIdeas)
         XCTAssertTrue(loaded.entries.isEmpty)
         XCTAssertTrue(loaded.record.visits.isEmpty)
+    }
+
+    func testFileIdeaReturnsFalseWhenImmediatelyEvictedByCap() {
+        let base = Date(timeIntervalSince1970: 1_795_000_000)
+        var inbox = Inbox(since: .distantPast)
+        for i in 1...Inbox.maxIdeasPerKitten {
+            let at = base.addingTimeInterval(Double(i * 60))
+            _ = inbox.fileIdea(
+                IdeaEntry(id: "new-\(i)", idea: IdeaRequest(idea: "Newer idea \(i)", why: "Why.", size: "Small"), threadID: "t-\(i)", threadTitle: "Check", kittenID: "clawde", at: at),
+                at: at
+            )
+        }
+        let older = IdeaEntry(id: "older-1", idea: IdeaRequest(idea: "Older backdated idea", why: "Why.", size: "Small"), threadID: "t-old", threadTitle: "Old", kittenID: "clawde", at: base)
+        let reportedFiled = inbox.fileIdea(older, at: base.addingTimeInterval(600))
+        XCTAssertEqual(reportedFiled, inbox.ideas.contains { $0.id == "older-1" }, "fileIdea returned \(reportedFiled) even though idea was immediately evicted by cap")
     }
 }

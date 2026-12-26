@@ -13,7 +13,6 @@ final class LocalT3: @unchecked Sendable {
     private let queue = DispatchQueue(label: "local-t3")
     private(set) var port: UInt16 = 0
     var answer: (Asked) -> (Int, [String: String], String)
-    var pongs = Int.max
     var reply: ((String) -> String?)?
     var holds: (Asked) -> Bool = { _ in false }
     private var held: [() -> Void] = []
@@ -88,7 +87,7 @@ final class LocalT3: @unchecked Sendable {
             if status == 200, let key = headers["sec-websocket-key"] {
                 let accept = Data(Insecure.SHA1.hash(data: Data((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").utf8))).base64EncodedString()
                 connection.send(content: Data("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: \(accept)\r\n\r\n".utf8), completion: .contentProcessed { _ in })
-                return self.frames(connection, 0)
+                return self.frames(connection)
             }
             let hasType = extra.keys.contains { $0.lowercased() == "content-type" }
             let base = hasType
@@ -119,7 +118,7 @@ final class LocalT3: @unchecked Sendable {
         return found
     }
 
-    private func frames(_ connection: NWConnection, _ count: Int) {
+    private func frames(_ connection: NWConnection) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] data, _, _, error in
             guard let self, let data, error == nil else { return }
             if let reply = self.reply {
@@ -128,13 +127,8 @@ final class LocalT3: @unchecked Sendable {
                     let bytes = Data(text.utf8)
                     connection.send(content: Self.head(of: bytes.count) + bytes, completion: .contentProcessed { _ in })
                 }
-                return self.frames(connection, count + 1)
             }
-            if count < self.pongs {
-                let pong = Data(#"{"_tag":"Pong"}"#.utf8)
-                connection.send(content: Data([0x82, UInt8(pong.count)]) + pong, completion: .contentProcessed { _ in })
-            }
-            self.frames(connection, count + 1)
+            self.frames(connection)
         }
     }
 }

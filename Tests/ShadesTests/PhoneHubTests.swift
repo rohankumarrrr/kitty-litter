@@ -1315,19 +1315,15 @@ final class PhoneHubTests: XCTestCase {
     private final class FakePathMonitor: PhoneHubPathMonitoring, @unchecked Sendable {
         private let lock = NSLock()
         private var handler: (@Sendable (PhoneHubNetworkPath) -> Void)?
-        private(set) var started = false
-        private(set) var stopped = false
 
         func start(onChange: @escaping @Sendable (PhoneHubNetworkPath) -> Void) {
             lock.withLock {
-                started = true
                 handler = onChange
             }
         }
 
         func stop() {
             lock.withLock {
-                stopped = true
                 handler = nil
             }
         }

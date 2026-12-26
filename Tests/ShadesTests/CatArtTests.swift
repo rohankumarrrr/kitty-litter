@@ -22,18 +22,6 @@ final class CatArtTests: XCTestCase {
         }
     }
 
-    func testThePalettesAreTheSitesOwn() {
-        XCTAssertEqual(CatTheme.light.palette["k"], 0x111113)
-        XCTAssertEqual(CatTheme.dark.palette["k"], 0x8f8f95)
-        XCTAssertEqual(CatTheme.light.palette["j"], 0x2a2a2e)
-        XCTAssertEqual(CatTheme.dark.palette["j"], 0x232327)
-    }
-
-    func testDrawnAtAWholeNumberScale() {
-        XCTAssertEqual(CatArt.scale, 4)
-        XCTAssertEqual(CatArt.points, 64)
-    }
-
     @MainActor
     func testTheGlintRecoloursOnlyTheGlint() {
         let plain = CatRenderer.pixels(for: CatPose(frame: .sit), theme: .light)

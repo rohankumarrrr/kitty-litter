@@ -15,31 +15,23 @@ final class ShadesConversationTests: XCTestCase {
         [Exchange(id: "1", asker: .you, askedAt: at, ask: ask, reply: reply, repliedAt: reply == nil ? nil : at)]
     }
 
-    private func makeController(backend: FakeBackend = FakeBackend(), stage: FakeStage? = nil) -> AppController {
+    private func makeController() -> AppController {
         let log = Log()
-        var settings = Settings()
-        settings.quickModel = ModelChoice(provider: "claudeAgent", model: "claude-haiku-5-5", effort: "medium")
-        settings.frontierModel = ModelChoice(provider: "claudeAgent", model: "claude-fable-5-1", effort: "high")
-        settings.quickMode = .approvalRequired
-        settings.frontierMode = .autoAcceptEdits
-        let controller = AppController(
+        return AppController(
             dependencies: AppDependencies(
-                backend: backend,
+                backend: FakeBackend(),
                 context: FakeContext(log: log),
                 voice: FakeVoice(),
                 inserter: FakeInserter(),
                 keys: FakeKeys(),
-                settings: settings,
+                settings: Settings(),
                 saveSettings: { _ in },
                 kittens: { [steve] in [steve] },
                 routerFolder: { "/shades/router" }
             ),
-            stage: stage ?? FakeStage(log: log),
+            stage: FakeStage(log: log),
             now: { [at] in at.addingTimeInterval(60) }
         )
-        controller.threadListWait = 0
-        controller.reportDelay = 0
-        return controller
     }
 
     private func send(_ key: String, in book: ChannelBook) -> MessagesAction? {

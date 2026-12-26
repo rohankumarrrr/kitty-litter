@@ -478,7 +478,6 @@ final class YourThreadsTests: XCTestCase {
         try git("init", "-q", "--separate-git-dir", gitDirs.appendingPathComponent("sep").path, in: separate)
         try git("commit", "-q", "--allow-empty", "-m", "x", in: separate)
         try git("worktree", "add", "-q", outside.appendingPathComponent("of-separate").path, in: separate)
-        try git("worktree", "add", "-q", outside.appendingPathComponent("linked").path, in: secret)
         try git("worktree", "remove", "--force", outside.appendingPathComponent("removed").path, in: secret)
 
         settings.privateFolders = PrivateFolders([secret.path, bare.path, separate.path])

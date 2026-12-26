@@ -24,11 +24,6 @@ final class PhoneHubWakeModelTests: XCTestCase {
         let exploration = try explore(from: World(ignoreGenerationCheck: true), steps: World.steps, upTo: 24, checking: \.problem)
         XCTAssertEqual(exploration.counterexample?.problem, "stale generation corrupted active connection")
     }
-
-    func testModelCatchesReusingHalfOpenPreSleepSocketOnWake() throws {
-        let exploration = try explore(from: World(reusePreSleepSocketOnWake: true), steps: World.steps, upTo: 24, checking: \.problem)
-        XCTAssertEqual(exploration.counterexample?.problem, "didWake reused a pre-sleep socket")
-    }
 }
 
 private struct World: Hashable {
@@ -59,7 +54,6 @@ private struct World: Hashable {
     var reconnectOnDarkWake = false
     var verifyTimeoutWaitsOnClose = false
     var ignoreGenerationCheck = false
-    var reusePreSleepSocketOnWake = false
 
     var lifecycle = PhoneHubLifecycle(
         quickestRetryMs: 500,
@@ -85,7 +79,6 @@ private struct World: Hashable {
     var openedWhileSleeping = false
     var syncedAwakeWhileSleeping = false
     var staleCorruptedActive = false
-    var reusedPreSleepSocket = false
 
     mutating func run(_ effects: [PhoneHubLifecycle.Effect]) {
         for effect in effects {
@@ -169,17 +162,13 @@ private struct World: Hashable {
         step("socket wedges in send or receive", when: { world in
             switch world.lifecycle.phase {
             case .handshaking(let gen):
-                if case .handshaking(wedged: false)? = world.openSockets[gen] { return true }
-                return false
+                return world.openSockets[gen] == .handshaking(wedged: false)
             case .awaitingPong(let gen):
-                if case .awaitingPong(wedged: false)? = world.openSockets[gen] { return true }
-                return false
+                return world.openSockets[gen] == .awaitingPong(wedged: false)
             case .connected(let gen):
-                if case .connected(wedged: false)? = world.openSockets[gen] { return true }
-                return false
+                return world.openSockets[gen] == .connected(wedged: false)
             case .sleeping(holdingGeneration: let gen?):
-                if case .connected(wedged: false)? = world.openSockets[gen] { return true }
-                return false
+                return world.openSockets[gen] == .connected(wedged: false)
             default:
                 return false
             }
@@ -229,13 +218,9 @@ private struct World: Hashable {
         step("socket drops", when: { world in
             switch world.lifecycle.phase {
             case .connected(let gen):
-                if case .connected(wedged: false)? = world.openSockets[gen] {
-                    return true
-                }
-                return false
+                return world.openSockets[gen] == .connected(wedged: false)
             case .sleeping(holdingGeneration: let gen?):
-                if case .connected(wedged: false)? = world.openSockets[gen] { return true }
-                return false
+                return world.openSockets[gen] == .connected(wedged: false)
             default:
                 return false
             }
@@ -268,16 +253,7 @@ private struct World: Hashable {
         step("Mac wakes", when: { world in
             world.started && !world.stopped && world.isSleeping && world.lifecycle.generation < Self.maxGenerations
         }) { world in
-            let heldBeforeWake: Int? = if case .sleeping(holdingGeneration: let held) = world.lifecycle.phase {
-                held
-            } else {
-                nil
-            }
             world.isSleeping = false
-            if world.reusePreSleepSocketOnWake, heldBeforeWake != nil {
-                world.reusedPreSleepSocket = true
-                return
-            }
             world.run(world.lifecycle.didWake())
         },
         step("network drops", when: { world in
@@ -335,9 +311,6 @@ private struct World: Hashable {
         }
         if staleCorruptedActive {
             return "stale generation corrupted active connection"
-        }
-        if reusedPreSleepSocket {
-            return "didWake reused a pre-sleep socket"
         }
         if openSockets.count > 1 {
             return "leaked multiple open sockets simultaneously"

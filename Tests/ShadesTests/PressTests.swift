@@ -61,14 +61,7 @@ final class PressTests: XCTestCase {
                         row.hovering = true
                         let toolbar = try XCTUnwrap(row.toolbar, name)
                         let open = try XCTUnwrap(toolbar.button(CatWords.openInT3), name)
-                        if open.isHidden {
-                            // Outside the repo: an open NSMenu runs its own tracking loop, which would hold the test.
-                            XCTAssertTrue(try Press.hit(toolbar.more) === toolbar.more, "\(name): a click lands on More")
-                            let menu = try XCTUnwrap(row.menu(for: NSEvent()), name)
-                            menu.performActionForItem(at: menu.indexOfItem(withTitle: CatWords.openInT3))
-                        } else {
-                            XCTAssertTrue(try Press.click(open) === open, "\(name): the click lands on Open in T3")
-                        }
+                        XCTAssertTrue(try Press.click(open) === open, "\(name): the click lands on Open in T3")
                     } else {
                         view.select(.channel(.of(steve)))
                         view.layoutSubtreeIfNeeded()

@@ -23,7 +23,7 @@ final class ServerHealthTests: XCTestCase {
         func start(_ prompt: ServerPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> { AsyncThrowingStream { $0.finish() } }
     }
 
-    private var server: FakeServer!
+    private let server = FakeServer()
     private var stage: FakeStage!
     private var reported: [[HealthFinding]] = []
     private let clock = Date(timeIntervalSince1970: 1_795_723_200)
@@ -50,11 +50,6 @@ final class ServerHealthTests: XCTestCase {
         controller.threadListWait = 0
         controller.threadListArrived = true
         return controller
-    }
-
-    override func setUp() async throws {
-        server = FakeServer()
-        reported = []
     }
 
     private func finding(in findings: [HealthFinding]?) -> HealthFinding? {

@@ -170,7 +170,7 @@ final class SpokenFormattingTests: XCTestCase {
 
     func testNumberInSentenceIsNotAList() {
         let text = "Call number one before number two."
-        XCTAssertNotEqual(SpokenFormatting.apply(to: text), "")
+        XCTAssertEqual(SpokenFormatting.apply(to: text), text)
         let single = "We are number one this year."
         XCTAssertEqual(SpokenFormatting.apply(to: single), single)
     }

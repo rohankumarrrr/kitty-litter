@@ -239,7 +239,7 @@ final class ShadesConversationPrivacyTests: XCTestCase {
         let thread = PhoneView(PhonePlace(page, in: on), in: on, now: at)
         XCTAssertEqual(thread.rows.compactMap(\.text), ["Where can I get one?", "1 reply", "Try a keyboard shop."])
         for key in [PhonePlace.key(.thread("handed", in: .channel(.shades))), PhonePlace.key(.thread("router", in: .channel(.shades)))] {
-            XCTAssertNotEqual(PhonePlace(key, in: on).selection?.thread, key, "a thread whose switch is off stays on the Mac")
+            XCTAssertNil(PhonePlace(key, in: on).selection, "a thread whose switch is off stays on the Mac")
             XCTAssertNil(PhonePlace(key, in: on).target)
         }
         let shown = try json([home, channel, thread, PhoneView(PhonePlace("activity", in: on), in: on, now: at)])

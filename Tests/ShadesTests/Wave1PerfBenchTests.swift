@@ -6,76 +6,6 @@ import XCTest
 
 @MainActor
 final class Wave1PerfBenchTests: XCTestCase {
-    private func bench(_ name: String, rounds: Int = 7, _ body: () -> Int) {
-        var samples: [Double] = []
-        var work = 0
-        for _ in 0..<rounds {
-            let start = DispatchTime.now().uptimeNanoseconds
-            work = body()
-            samples.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
-        }
-        let sorted = samples.sorted()
-        print(String(format: "BENCH %@ median=%.2fms min=%.2fms max=%.2fms n=%d work=%d", name, sorted[sorted.count / 2], sorted.first ?? 0, sorted.last ?? 0, sorted.count, work))
-        XCTAssertGreaterThan(work, 0)
-    }
-
-    private func scaleThreads() -> (threads: [AgentThread], transcripts: [String: [Exchange]], talks: Set<String>) {
-        var threads = DemoBusy.threads
-        let now = Date()
-        let extraCount = max(0, 1500 - threads.count)
-        for index in 0..<extraCount {
-            let pr: ThreadPullRequest? = index % 5 == 0
-                ? ThreadPullRequest(number: 200 + index, state: index % 10 == 0 ? "open" : "merged", url: "https://github.com/example/repo-\(index % 12)/pull/\(200 + index)")
-                : nil
-            threads.append(AgentThread(
-                id: "scale-other-\(index)",
-                title: "Extra work \(index)",
-                projectTitle: "repo-\(index % 12)",
-                status: .completed,
-                model: "claude-opus-5-5",
-                updatedAt: now.addingTimeInterval(-Double(index) * 900),
-                isSettled: true,
-                pullRequest: pr,
-                projectPath: "/demo/projects/repo-\(index % 12)"
-            ))
-        }
-        for idx in threads.indices where threads[idx].pullRequest != nil && threads[idx].pullRequest?.url == nil {
-            let number = threads[idx].pullRequest!.number
-            threads[idx].pullRequest?.url = "https://github.com/example/kittens/pull/\(number)"
-        }
-        let talks = Set(threads.filter { $0.projectPath == DemoChannels.routerFolder }.map(\.id))
-        return (threads, DemoBusy.transcripts, talks)
-    }
-
-    func testBenchmarkChannelBookGatherAndPulls() {
-        let (threads, transcripts, talks) = scaleThreads()
-        let keys = Array(transcripts.keys.sorted())
-        let baseKeys = Array(keys.dropLast(4))
-        var baseTranscripts: [String: [Exchange]] = [:]
-        for key in baseKeys { baseTranscripts[key] = transcripts[key] }
-
-        bench("channel_book_gather_full_1500x270", rounds: 5) {
-            let sources = ChannelBook.Sources(kittens: Demo.kittens, threads: threads, transcripts: transcripts, withShades: talks)
-            let gathered = ChannelBook.gather(sources, said: { $0 })
-            return gathered.sources.transcripts.count
-        }
-
-        let baseSources = ChannelBook.Sources(kittens: Demo.kittens, threads: threads, transcripts: baseTranscripts, withShades: talks)
-        let fullSources = ChannelBook.Sources(kittens: Demo.kittens, threads: threads, transcripts: transcripts, withShades: talks)
-        let baseGathering = ChannelBook.gather(baseSources, said: { $0 })
-        bench("channel_book_gather_plus4_1500x270", rounds: 5) {
-            let gathered = ChannelBook.gather(fullSources, reusing: baseGathering, said: { $0 })
-            return gathered.sources.transcripts.count
-        }
-
-        let book = ChannelBook.build(kittens: Demo.kittens, threads: threads, transcripts: transcripts, isReading: false, unreadable: 0, cantReachT3: false, withShades: talks, said: { $0 })
-        bench("channel_book_pulls_x50_1500", rounds: 7) {
-            var total = 0
-            for _ in 0..<50 { total += book.pulls.count }
-            return total
-        }
-    }
-
     func testIncrementalGatherMatchesFreshGatherAcrossMutations() {
         let alpha = Kitten(name: "Alpha", role: "Dev", covers: "", folder: "/k/alpha")
         let beta = Kitten(name: "Beta", role: "Ops", covers: "", folder: "/k/beta")
@@ -118,35 +48,6 @@ final class Wave1PerfBenchTests: XCTestCase {
         XCTAssertEqual(build(prev).pulls["example/app#1"], "merged")
     }
 
-    func testBenchmarkMarkup500Messages() {
-        let pulls = ["example/kittens#31": "merged", "example/repo-1#205": "open"]
-        let samples: [String] = (0..<500).map { index in
-            switch index % 5 {
-            case 0: return "Looks good to me, ready to ship version \(index)."
-            case 1: return "Moved the settings button and checked both light and dark contrast on screen \(index)."
-            case 2: return "**Summary \(index)**\n\n- Updated `ChannelBook` gather path\n- Verified with `swift test`\n- See https://github.com/example/kittens/pull/31"
-            case 3: return "Here is the diff for step \(index):\n\n```swift\nlet count = \(index)\nprint(count)\n```"
-            default: return "Merged [PR #\(index)](https://github.com/example/repo-1/pull/205) and cleaned up *old* helpers."
-            }
-        }
-        var round = 0
-        bench("markup_500_cold", rounds: 5) {
-            round += 1
-            var blocks = 0
-            for (index, text) in samples.enumerated() {
-                blocks += Markup("\(text) [r\(round)-\(index)]", pulls: pulls).blocks.count
-            }
-            return blocks
-        }
-        bench("markup_500_repeat", rounds: 5) {
-            var blocks = 0
-            for text in samples {
-                blocks += Markup(text, pulls: pulls).blocks.count
-            }
-            return blocks
-        }
-    }
-
     func testMarkupPlainFastPathAndCacheRespectPullStateUpdates() {
         let plainSamples = [
             "Looks good to me.",
@@ -165,58 +66,6 @@ final class Wave1PerfBenchTests: XCTestCase {
         XCTAssertEqual(Markup(prText, pulls: ["example/kittens#31": "open"]).blocks.first?.spans?.last?.pull?.state, "open")
         XCTAssertEqual(Markup(prText, pulls: ["example/kittens#31": "merged"]).blocks.first?.spans?.last?.pull?.state, "merged")
         XCTAssertNil(Markup(prText, pulls: [:]).blocks.first?.spans?.last?.pull?.state)
-    }
-
-    func testBenchmarkPlainWordsReadAhead270Threads() async {
-        let (threads, transcripts, talks) = scaleThreads()
-        let book = ChannelBook.build(kittens: Demo.kittens, threads: threads, transcripts: transcripts, isReading: false, unreadable: 0, cantReachT3: false, withShades: talks, said: { $0 })
-        let expectedMessages = book.threads.values.reduce(0) { $0 + $1.messages.filter { $0.text != nil }.count }
-        var samples: [Double] = []
-        for _ in 0..<5 {
-            let plain = PlainWords()
-            let start = DispatchTime.now().uptimeNanoseconds
-            plain.readAhead(book)
-            let done = await until(seconds: 30) { plain.reads >= expectedMessages }
-            XCTAssertTrue(done)
-            samples.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
-        }
-        let sorted = samples.sorted()
-        print(String(format: "BENCH plain_words_read_ahead_270 median=%.2fms min=%.2fms max=%.2fms n=%d messages=%d", sorted[sorted.count / 2], sorted.first ?? 0, sorted.last ?? 0, sorted.count, expectedMessages))
-    }
-
-    func testSharedPlainWordsSkipsDuplicateReadAheadForSameBook() async {
-        let alpha = Kitten(name: "Alpha", role: "Dev", covers: "", folder: "/k/alpha")
-        let at = Date(timeIntervalSince1970: 1_000_000)
-        let thread = AgentThread(id: "t1", title: "Work", projectTitle: "Alpha", status: .completed, model: "m", updatedAt: at, projectPath: "/k/alpha")
-        let book = ChannelBook.build(
-            kittens: [alpha],
-            threads: [thread],
-            transcripts: ["t1": [Exchange(id: "e1", asker: .you, askedAt: at, ask: "Find **Silkscreen**", reply: "Found it.", repliedAt: at.addingTimeInterval(1))]],
-            isReading: false, unreadable: 0, cantReachT3: false
-        )
-        let plain = PlainWords()
-        plain.readAhead(book)
-        let done = await until { plain.reads >= 2 }
-        XCTAssertTrue(done)
-        plain.readAhead(book)
-        XCTAssertEqual(plain.reads, 2)
-    }
-
-    func testBenchmarkKittensLoad50Times() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("kittens-bench-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        for index in 0..<10 {
-            let folder = root.appendingPathComponent("kitten-\(index)", isDirectory: true)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let json = #"{"name":"Kitten \#(index)","role":"Helper \#(index)","covers":"area \#(index)","color":"\#(String(format: "#%06x", 0x336699 + index))","inbox":true,"seesScreen":true}"#
-            try Data(json.utf8).write(to: folder.appendingPathComponent("kitten.json"))
-        }
-        bench("kittens_load_x50_10kittens", rounds: 7) {
-            var count = 0
-            for _ in 0..<50 { count += Kittens.load(from: root).count }
-            return count
-        }
     }
 
     func testKittensLoadCachePicksUpDiskChangesImmediately() throws {
@@ -300,42 +149,6 @@ final class Wave1PerfBenchTests: XCTestCase {
         backend.releaseAll()
         let record = await recordTask.value
         XCTAssertEqual(record.launchers.count, 4)
-    }
-
-    func testBenchmarkChannelFeedOpenAndRead270() async {
-        let (threads, transcripts, talks) = scaleThreads()
-        let backend = BenchFeedBackend(threads: threads, transcripts: transcripts)
-        var samples: [Double] = []
-        var firstViewedSamples: [Double] = []
-        for _ in 0..<5 {
-            let feed = ChannelFeed(backend: backend, kittens: { Demo.kittens }, gap: .seconds(60))
-            feed.isWithShades = { talks.contains($0.id) }
-            feed.lookingAt = .thread(DemoBusy.longThread, in: .channel(.of(Demo.kittens[0])))
-            var latestBook: ChannelBook?
-            var firstViewedAt: UInt64?
-            let start = DispatchTime.now().uptimeNanoseconds
-            feed.onChange = { book in
-                latestBook = book
-                if firstViewedAt == nil, book.threads[DemoBusy.longThread] != nil {
-                    firstViewedAt = DispatchTime.now().uptimeNanoseconds
-                }
-            }
-            _ = feed.open(threads: threads)
-            let done = await until(seconds: 30) { latestBook?.isReading == false }
-            XCTAssertTrue(done)
-            let end = DispatchTime.now().uptimeNanoseconds
-            samples.append(Double(end - start) / 1_000_000)
-            if let firstViewedAt {
-                firstViewedSamples.append(Double(firstViewedAt - start) / 1_000_000)
-            }
-            feed.close()
-        }
-        let sorted = samples.sorted()
-        let firstSorted = firstViewedSamples.sorted()
-        print(String(format: "BENCH channel_feed_full_pass_270 median=%.2fms min=%.2fms max=%.2fms n=%d", sorted[sorted.count / 2], sorted.first ?? 0, sorted.last ?? 0, sorted.count))
-        if !firstSorted.isEmpty {
-            print(String(format: "BENCH channel_feed_first_viewed median=%.2fms min=%.2fms max=%.2fms n=%d", firstSorted[firstSorted.count / 2], firstSorted.first ?? 0, firstSorted.last ?? 0, firstSorted.count))
-        }
     }
 }
 

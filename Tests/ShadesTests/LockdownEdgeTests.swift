@@ -12,7 +12,6 @@ final class LockdownEdgeTests: XCTestCase {
     private var controller: AppController!
     private let builder = Kitten(name: "Builder", role: "Coding", covers: "the app being built", folder: "/k/builder", usesInbox: true)
     private let money = Kitten(name: "Money", role: "Bills", covers: "bills and subscriptions", folder: "/k/money", usesInbox: true)
-    private let rules = Kitten(name: "Rules", role: "The system", covers: "the rules", folder: "/k/rules", seesScreen: false)
     private let screen = ScreenSnapshot(appName: "Editor", windowTitle: "invoice.swift", selectedText: "let total = 0")
 
     override func setUp() async throws {
@@ -134,8 +133,6 @@ final class LockdownEdgeTests: XCTestCase {
         guard case .approval(let request, let position, let total)? = stage.bubble else { return XCTFail("\(String(describing: stage.bubble))") }
         XCTAssertEqual(request.id, "a-b")
         XCTAssertEqual("\(position) of \(total)", "1 of 1", "the bubble says there's another approval after this one")
-        controller.bubbleAction(.approval(request, .accept))
-        await settle()
     }
 
     func testClickingTheCatOpensTheAskBoxWhenOnlyAnotherKittensApprovalWaits() async {
@@ -196,7 +193,6 @@ final class LockdownEdgeTests: XCTestCase {
         let pinned = controller.settings.lockdown?.thread
         controller = makeController(settings: try XCTUnwrap(savedSettings))
         controller.threadListWait = 2
-        let started = Date()
         controller.ask("Carry on", snapshot: nil)
         await settle()
         XCTAssertEqual(backend.sent.last?.mode, .forward)

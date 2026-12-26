@@ -32,16 +32,6 @@ struct SwiftLexer {
         pieces.compactMap { if case .comment(let comment) = $0 { comment } else { nil } }
     }
 
-    var codeWithoutComments: [String] {
-        pieces.flatMap { piece -> [String] in
-            switch piece {
-            case .code(let text): text.split(whereSeparator: \.isWhitespace).map(String.init)
-            case .literal(let text): [text]
-            case .comment: []
-            }
-        }
-    }
-
     private let newline = UInt8(ascii: "\n")
     private let slash = UInt8(ascii: "/")
     private let star = UInt8(ascii: "*")

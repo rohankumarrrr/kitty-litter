@@ -19,14 +19,12 @@ final class StopAndCarryOnTests: XCTestCase {
     }
 
     private func makeController(
-        kittens: [Kitten]? = nil,
         notifications: @escaping (NeedsYouAlert) -> Void = { _ in }
     ) -> (AppController, FakeBackend, FakeStage) {
         let log = Log()
         let stage = FakeStage(log: log)
         let backend = FakeBackend()
-        let kittens = kittens ?? [steve, clawde]
-        var dependencies = AppDependencies(
+        let dependencies = AppDependencies(
             backend: backend,
             context: FakeContext(log: log),
             voice: FakeVoice(),
@@ -34,13 +32,11 @@ final class StopAndCarryOnTests: XCTestCase {
             keys: FakeKeys(),
             settings: Settings(),
             saveSettings: { _ in },
-            kittens: { kittens },
+            kittens: { [steve, clawde] in [steve, clawde] },
             routerFolder: { "/router" },
             inbox: Inbox(since: now.addingTimeInterval(-3600)),
-            saveInbox: { _ in },
             notify: notifications
         )
-        dependencies.hidesTestThreads = true
         let controller = AppController(dependencies: dependencies, stage: stage, now: { self.now })
         controller.reportDelay = 0
         return (controller, backend, stage)

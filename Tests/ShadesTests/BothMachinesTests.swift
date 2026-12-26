@@ -15,10 +15,8 @@ final class BothMachinesTests: XCTestCase {
 
     override func setUp() async throws {
         mac = FakeBackend()
-        mac.projects = [steve.folder: "mac-steve"]
         mac.repositories = [steve.folder: "github.com/someone/kitten-steve"]
         server = FakeBackend()
-        server.projects = ["/home/someone/kittens/steve": "server-steve"]
         server.repositories = ["/home/someone/kittens/steve": "github.com/someone/kitten-steve"]
         both = BothMachines(mac: mac, server: server)
     }

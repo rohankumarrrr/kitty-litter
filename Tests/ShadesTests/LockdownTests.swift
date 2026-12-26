@@ -11,7 +11,6 @@ final class LockdownTests: XCTestCase {
     private var clock = Date(timeIntervalSince1970: 100_000)
     private var kittens: [Kitten] = []
     private var savedSettings: Settings?
-    private var notified: [NeedsYouAlert] = []
     private var reported: [String?] = []
     private var controller: AppController!
     private let builder = Kitten(name: "Builder", role: "Coding", covers: "the app being built", folder: "/k/builder")
@@ -41,8 +40,7 @@ final class LockdownTests: XCTestCase {
                 saveSettings: { [unowned self] in self.savedSettings = $0 },
                 kittens: { [unowned self] in self.kittens },
                 routerFolder: { "/shades/router" },
-                reportHealth: { [unowned self] _, lockdown in self.reported.append(lockdown) },
-                notify: { [unowned self] in self.notified.append($0) }
+                reportHealth: { [unowned self] _, lockdown in self.reported.append(lockdown) }
             ),
             stage: stage,
             now: { [unowned self] in self.clock }

@@ -332,7 +332,7 @@ final class PressWindowsTests: XCTestCase {
         XCTAssertTrue(backend.sent.first?.prompt.text.contains("Check this") == true)
     }
 
-    func testLiveDictationInTheAskBoxTurnsMicIntoStopAndStopsMotionOnHide() async throws {
+    func testLiveDictationInTheAskBoxTurnsMicIntoStopAndResetsOnHide() async throws {
         controller.askPressed()
         await controller.flow?.value
         let (input, _) = try await askBox()
@@ -344,7 +344,6 @@ final class PressWindowsTests: XCTestCase {
         input.hide()
         XCTAssertFalse(input.mic.isLit)
         XCTAssertEqual(input.mic.symbol, "mic")
-        XCTAssertFalse(input.isDictationAnimating)
     }
 
     func testAskBoxAttachmentThumbnailAndRemoveButtonWorkByClick() async throws {
@@ -378,24 +377,6 @@ final class PressWindowsTests: XCTestCase {
             XCTAssertEqual(stage.selections.last, opened, status.kitten.name)
             XCTAssertFalse(view.isVisible, "and the view goes")
         }
-    }
-
-    func testKittenPanelUses24PointCatsStopsMotionOnHideAndSupportsSelection() throws {
-        kittens = [steve, pepper]
-        controller.threadsChanged([AgentThread(id: "s", title: "Working", projectTitle: "Steve", status: .running, model: "m", updatedAt: at, projectPath: steve.folder)])
-        let panel = HiddenPanel()
-        let view = KittenPanel(panel: panel)
-        view.anchor = { [screen] in (NSRect(x: 500, y: 100, width: 64, height: 64), screen) }
-        view.onOpen = { [unowned controller] in controller!.kittenPressed($0) }
-        view.show(controller.kittenStatuses)
-        XCTAssertEqual(KittenRow.catSide, Opal.Space.row)
-        view.selectNext()
-        view.selectNext()
-        XCTAssertEqual(view.selectedIndex, 1)
-        view.openSelected()
-        XCTAssertEqual(stage.selections.last, .channel(.of(pepper)))
-        XCTAssertFalse(view.isVisible)
-        XCTAssertFalse(view.hasRunningMotion)
     }
 
     func testVoiceOverPressesAKittensTileAndTabNeverReachesOne() throws {

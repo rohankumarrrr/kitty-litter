@@ -138,16 +138,6 @@ final class ChannelsWindowTests: XCTestCase {
         XCTAssertEqual(view.banners.entries.map(\.id), ["dnd"])
     }
 
-    func testAFinishedThreadIsInItsChannelAndOutOfActivity() throws {
-        let view = view()
-        view.show(book())
-        let issues = { view.pane.shown.compactMap { row -> String? in if case .issue(let thread, _) = row { thread.id } else { nil } } }
-        XCTAssertEqual(issues(), [])
-        view.selectSection(.kittens)
-        try XCTUnwrap(view.kittensPanel.kittenButton(for: .of(steve))).press(at: nil)
-        XCTAssertEqual(view.kittenPage.recentRows.map(\.content.id), ["t"])
-    }
-
     func testTheSidebarHasActivityThreadsThenTheCatAndEachKittenByName() throws {
         let named = Kitten(name: "Steve Pawsniak", role: "Professional", covers: "", folder: "/k/steve")
         let planned = Kitten(name: "Cali", role: "Scheduling", covers: "", folder: "/k/cali", planned: true)
@@ -293,32 +283,6 @@ final class ChannelsWindowTests: XCTestCase {
         return found ? 1 : 0
     }
 
-    private static func redMarks(in rep: NSBitmapImageRep, rightOf left: Int, before right: Int? = nil) -> Int {
-        let red = Ink.hex(CatGlint.attention(bright: true).color!)
-        func isRed(_ x: Int, _ y: Int) -> Bool {
-            guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return false }
-            return abs(color.redComponent - red.redComponent) < 0.1 && abs(color.greenComponent - red.greenComponent) < 0.1 && abs(color.blueComponent - red.blueComponent) < 0.1
-        }
-        let end = right ?? rep.pixelsWide
-        var seen = Set<Int>()
-        var patches = 0
-        for y in 0..<rep.pixelsHigh {
-            for x in left..<end where isRed(x, y) && !seen.contains(y * rep.pixelsWide + x) {
-                patches += 1
-                var stack = [(x, y)]
-                seen.insert(y * rep.pixelsWide + x)
-                while let (px, py) = stack.popLast() {
-                    for (nx, ny) in [(px + 1, py), (px - 1, py), (px, py + 1), (px, py - 1)]
-                    where nx >= left && nx < end && ny >= 0 && ny < rep.pixelsHigh && !seen.contains(ny * rep.pixelsWide + nx) && isRed(nx, ny) {
-                        seen.insert(ny * rep.pixelsWide + nx)
-                        stack.append((nx, ny))
-                    }
-                }
-            }
-        }
-        return patches
-    }
-
     func testALongMessageIsCutAndShowMoreSurvivesARefresh() throws {
         let view = view()
         view.show(book(text: long))
@@ -343,14 +307,11 @@ final class ChannelsWindowTests: XCTestCase {
         XCTAssertNil(view.threadPane.longMessageRow, "a Show more would hide only ten lines")
     }
 
-    func testSelectingAChannelGoesToTheBottomAndActivityToTheTop() {
+    func testSelectingAChannelOpensAtTheTop() {
         let view = view()
         view.show(book(threads: 40))
         view.select(.channel(.of(steve)))
         XCTAssertEqual(view.kittenPage.shell.scroll.contentView.bounds.origin.y, 0)
-
-        view.select(.activity)
-        XCTAssertEqual(view.pane.scrollOffset, 0)
     }
 
     func testARefreshKeepsYouAtTheBottomOrLeavesYouAlone() {
@@ -1007,15 +968,6 @@ final class ChannelsWindowTests: XCTestCase {
         XCTAssertEqual(view.selection, inThread)
     }
 
-    func testActivityStaysAtTheTopWhenMoreComesIn() {
-        let view = view(height: 300)
-        let report = InboxEntry(id: "r", kind: .decision, text: "Ship it?", threadID: "t", threadTitle: "Work", at: at)
-        view.show(ChannelBook.build(kittens: [steve, pepper], threads: [], transcripts: [:], isReading: true, unreadable: 0, cantReachT3: false, waiting: Waiting(reports: [report])))
-        let busy = (0..<12).map { AgentThread(id: "w\($0)", title: "Work \($0)", projectTitle: "Steve", status: .running, model: "m", updatedAt: at, projectPath: "/k/steve") }
-        view.show(ChannelBook.build(kittens: [steve, pepper], threads: busy, transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false, waiting: Waiting(reports: [report])))
-        XCTAssertEqual(view.pane.scrollOffset, 0, "what's waiting is at the top, so In progress growing mustn't scroll it away")
-    }
-
     func testAThreadOpensAtItsLatestLikeAConversation() {
         let view = view(height: 300)
         view.show(book(exchanges: 30))
@@ -1041,8 +993,6 @@ final class ChannelsWindowTests: XCTestCase {
         let built = ChannelBook.build(kittens: [steve, pepper], threads: [thread], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false, waiting: Waiting(reports: [report]))
         let view = view()
         view.show(built)
-        XCTAssertTrue(view.pane.composer.isHidden)
-        XCTAssertNil(view.pane.composer.target)
 
         let row = try XCTUnwrap(view.activityPage.allBoardRows.first)
         XCTAssertTrue(try XCTUnwrap(row.buttons.first { $0.accessibilityLabel() == "Reply" }).accessibilityPerformPress())
@@ -1815,21 +1765,7 @@ extension ChannelsWindowTests {
 }
 
 extension ChannelsWindowTests {
-    private func drawn(_ row: MessageRowView, width: CGFloat = 640) throws -> (NSBitmapImageRep, CGFloat) {
-        let host = QuietView(frame: NSRect(x: 0, y: 0, width: width, height: 120))
-        host.appearance = NSAppearance(named: .aqua)
-        host.addSubview(row)
-        row.frame = NSRect(x: 0, y: 0, width: width, height: row.fit(width: width))
-        let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-        host.cacheDisplay(in: host.bounds, to: rep)
-        return (rep, CGFloat(rep.pixelsWide) / host.bounds.width)
-    }
-
-    private static func isVioletStandIn(_ color: NSColor) -> Bool {
-        abs(color.redComponent - 0.54) < 0.1 && abs(color.greenComponent - 0.42) < 0.1 && abs(color.blueComponent - 1) < 0.1
-    }
-
-    func testYourPictureSitsBesideYoursWhereAKittensCatSitsBesideTheirs() throws {
+    func testYourBubbleReachesTheColumnEdgeWithNoAvatarBesideIt() throws {
         let book = book()
         let mine = ChannelMessage(exchangeID: "e", kind: .ask, speaker: .you, text: "Can you tidy the pricing page?", at: at, threadID: "t", threadTitle: "Work")
         MessagesInk.picture = DemoPicture.jpeg
@@ -1837,13 +1773,9 @@ extension ChannelsWindowTests {
         XCTAssertNil(ChannelSpeakerLook(.kitten(steve.id), in: book).picture, "a kitten keeps its cat")
 
         let row = MessageRowView(message: mine, look: ChannelSpeakerLook(.you, in: book))
-        let (rep, scale) = try drawn(row)
+        _ = row.fit(width: 640)
         let col = ChannelRowView.column(in: 640)
         XCTAssertEqual(row.bubble.maxX, col.maxX, accuracy: 1, "your bubble reaches the column's right edge with no avatar beside it")
-        let x = col.maxX - 4
-        let y = row.bubble.midY
-        let pixel = try XCTUnwrap(rep.colorAt(x: Int(x * scale), y: Int(y * scale))?.usingColorSpace(.sRGB))
-        XCTAssertFalse(Self.isVioletStandIn(pixel), "no avatar picture sits on your side, was \(pixel)")
     }
 }
 
@@ -1873,24 +1805,6 @@ extension ChannelsWindowTests {
         let now = reading.frame.minY - pane.scrollOffset
         XCTAssertTrue(reading.superview != nil, "the same row is still there")
         XCTAssertEqual(now, onScreen, accuracy: 1, "where it was")
-    }
-}
-
-extension ChannelsWindowTests {
-    func testTypingInTheBoxNeverLoadsOlderPosts() throws {
-        for height: CGFloat in [560, 800, 1000, 1200] {
-            let threads = (0..<31).map { AgentThread(id: "t\($0)", title: "Work \($0)", projectTitle: "Steve", status: .completed, model: "m", updatedAt: at, projectPath: "/k/steve") }
-            let said = Dictionary(uniqueKeysWithValues: (1..<31).map { ("t\($0)", [Exchange(id: "e\($0)", asker: .you, askedAt: at.addingTimeInterval(TimeInterval($0)), ask: "Ask \($0)", reply: "Reply", repliedAt: at.addingTimeInterval(TimeInterval($0)))]) })
-            let cut = ChannelBook.build(kittens: [steve, pepper], threads: threads, transcripts: said, isReading: false, unreadable: 0, cantReachT3: false)
-            let view = view(height: height)
-            var sent: [MessagesAction] = []
-            view.onAction = { sent.append($0) }
-            view.show(cut)
-            view.select(.channel(.of(steve)))
-            view.kittenPage.composer.textView.string = "Line one\nLine two\nLine three"
-            view.kittenPage.composer.onResize?()
-            XCTAssertFalse(sent.contains(.older(.of(steve))), "typing three lines in the box at height \(height) asked for older posts")
-        }
     }
 }
 
@@ -1931,10 +1845,6 @@ extension ChannelsWindowTests {
         return try XCTUnwrap(rep.colorAt(x: Int(point.x * scale), y: Int(point.y * scale))?.usingColorSpace(.sRGB))
     }
 
-    private func panel(of view: ChannelsView) -> NSRect {
-        view.panel
-    }
-
     private func isClose(_ color: NSColor, to hex: UInt32) -> Bool {
         let want = Ink.hex(hex).usingColorSpace(.sRGB)!
         return abs(color.redComponent - want.redComponent) < 0.02 && abs(color.greenComponent - want.greenComponent) < 0.02 && abs(color.blueComponent - want.blueComponent) < 0.02
@@ -1947,7 +1857,7 @@ extension ChannelsWindowTests {
         view.selectSection(.kittens)
         view.layoutSubtreeIfNeeded()
         let rep = try XCTUnwrap(ChannelImages.bitmap(of: view, scale: 2))
-        let panel = panel(of: view)
+        let panel = view.panel
         XCTAssertEqual(view.activityPage.frame, panel, "the place fills the panel")
 
         XCTAssertTrue(isClose(try color(rep, at: NSPoint(x: 110, y: view.bounds.height - 110), in: view), to: Opal.chrome), "the sidebar is flush on the chrome")

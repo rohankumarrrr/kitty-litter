@@ -41,10 +41,6 @@ final class ServerLaunchTests: XCTestCase {
 
     override func setUp() async throws {
         setUpServerAndBackend()
-        claudeIsOut = false
-        sendsScreen = false
-        frontierMode = .autoAcceptEdits
-        syncCommand = nil
     }
 
     private func setUpServerAndBackend() {

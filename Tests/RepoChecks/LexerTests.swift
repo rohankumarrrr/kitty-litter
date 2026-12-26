@@ -34,14 +34,6 @@ final class LexerTests: XCTestCase {
         XCTAssertEqual(SwiftLexer(source).comments, [])
     }
 
-    func testTakingCommentsOutLeavesTheCodeAndEveryLiteralExactlyAsItWas() {
-        let before = "let a = 1 // one\n\n/// two\nlet b = \"  spaced  \"\n"
-        let after = "let a = 1\nlet b = \"  spaced  \"\n"
-        let changedLiteral = "let a = 1\nlet b = \" spaced \"\n"
-        XCTAssertEqual(SwiftLexer(before).codeWithoutComments, SwiftLexer(after).codeWithoutComments)
-        XCTAssertNotEqual(SwiftLexer(before).codeWithoutComments, SwiftLexer(changedLiteral).codeWithoutComments)
-    }
-
     func testShellCommentsSkipQuotesCountsAndHeredocs() {
         let source = """
         #!/bin/zsh

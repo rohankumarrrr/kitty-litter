@@ -42,7 +42,6 @@ enum PhoneScriptWorld {
           class DOMException extends Error {
             constructor(message, name) { super(message); this.name = name; }
           }
-          globalThis.DOMException = DOMException;
 
           class Event {
             constructor(type, init = {}) {
@@ -85,9 +84,7 @@ enum PhoneScriptWorld {
             constructor() { super(); this.parentNode = null; this.childNodes = []; }
             get eventParent() { return this.parentNode || (this === document.documentElement ? document : null); }
             get firstChild() { return this.childNodes[0] || null; }
-            get lastChild() { return this.childNodes[this.childNodes.length - 1] || null; }
             get nextSibling() { return this.parentNode ? this.parentNode.childNodes[this.parentNode.childNodes.indexOf(this) + 1] || null : null; }
-            get previousSibling() { return this.parentNode ? this.parentNode.childNodes[this.parentNode.childNodes.indexOf(this) - 1] || null : null; }
             get parentElement() { return this.parentNode instanceof Element ? this.parentNode : null; }
             remove() {
               if (!this.parentNode) return;
@@ -137,7 +134,6 @@ enum PhoneScriptWorld {
               super();
               this.localName = tag.toLowerCase();
               this.tagName = tag.toUpperCase();
-              this.nodeType = 1;
               const dataAttr = (name) => 'data-' + name.replace(/[A-Z]/g, (letter) => '-' + letter.toLowerCase());
               this.attrs = new Map();
               this.dataset = new Proxy({}, {
@@ -179,7 +175,6 @@ enum PhoneScriptWorld {
             removeAttribute(name) { this.attrs.delete(name); }
             get children() { return this.childNodes.filter((node) => node instanceof Element); }
             get childElementCount() { return this.children.length; }
-            get firstElementChild() { return this.children[0] || null; }
             get textContent() { return this.childNodes.map((node) => node.textContent).join(''); }
             set textContent(text) {
               this.textWrites += 1;
@@ -234,7 +229,6 @@ enum PhoneScriptWorld {
             }
             querySelectorAll(selector) { return this.descendants.filter((node) => matches(node, selector)); }
             querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
-            matches(selector) { return matches(this, selector); }
             closest(selector) {
               for (let node = this; node instanceof Element; node = node.parentNode) if (matches(node, selector)) return node;
               return null;
@@ -244,12 +238,11 @@ enum PhoneScriptWorld {
               return node && node !== this && this.contains(node) && node.id === id ? node : this.descendants.find((other) => other.id === id) || null;
             }
             getBoundingClientRect() { return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0, x: 0, y: 0 }; }
-            getClientRects() { return []; }
             scrollTo(x, y) {
               const top = typeof x === 'object' && x ? x.top : y;
               this.scrollTop = Math.max(0, Number(top) || 0);
             }
-            scrollIntoView() { native.scrolledTo(this.dataset.id || this.id || ''); }
+            scrollIntoView() {}
             focus() { document.activeElement = this; }
             blur() { if (document.activeElement === this) document.activeElement = document.body; }
             click() {
@@ -259,7 +252,6 @@ enum PhoneScriptWorld {
               if (!go) return;
               const form = this.closest('form');
               if (this.localName === 'button' && (this.getAttribute('type') || 'submit') === 'submit' && form) form.requestSubmit();
-              if (this.localName === 'input' && this.type === 'file') native.picking();
               if (this.localName === 'a' && this.href) native.followed(this.href, this.getAttribute('target') || '');
             }
             requestSubmit() { this.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); }
@@ -338,7 +330,6 @@ enum PhoneScriptWorld {
             }
             get eventParent() { return globalThis.window; }
             get body() { return this.documentElement.querySelector('body'); }
-            get head() { return this.documentElement.querySelector('head'); }
             createElement(tag) { return new Element(tag); }
             createElementNS(space, tag) { return new Element(tag); }
             createTextNode(text) { return new Text(text); }
@@ -389,9 +380,6 @@ enum PhoneScriptWorld {
           };
           const place = { pathname: '/', search: '', hash: '' };
           globalThis.location = {
-            hostname: 'mac.example',
-            host: 'mac.example',
-            protocol: 'https:',
             get pathname() { return place.pathname; },
             get search() { return place.search; },
             get hash() { return place.hash; },
@@ -401,7 +389,6 @@ enum PhoneScriptWorld {
               place.hash = next;
               setTimeout(() => globalThis.window.dispatchEvent(new Event('hashchange')), 0);
             },
-            get href() { return 'https://mac.example' + place.pathname + place.search + place.hash; },
             set href(address) { native.followed(String(address), ''); },
           };
           const move = (address) => {
@@ -439,7 +426,6 @@ enum PhoneScriptWorld {
             getItem: (name) => storage.has(name) ? storage.get(name) : null,
             setItem: (name, value) => { storage.set(name, String(value)); native.stored(JSON.stringify(Object.fromEntries(storage))); },
             removeItem: (name) => { storage.delete(name); native.stored(JSON.stringify(Object.fromEntries(storage))); },
-            clear: () => { storage.clear(); native.stored('{}'); },
           };
 
           globalThis.URLSearchParams = class {
@@ -451,7 +437,6 @@ enum PhoneScriptWorld {
               });
             }
             get(name) { const found = this.pairs.find((pair) => pair[0] === name); return found ? found[1] : null; }
-            has(name) { return this.pairs.some((pair) => pair[0] === name); }
           };
           globalThis.URL = class {
             constructor(address) {
@@ -486,9 +471,7 @@ enum PhoneScriptWorld {
           const response = (status, text, call) => ({
             status,
             ok: status >= 200 && status < 300,
-            headers: { get: () => null },
             json: async () => JSON.parse(text),
-            text: async () => text,
             blob: async () => ({ size: text.length, type: '' }),
             body: call ? { pipeThrough: () => ({ getReader: () => ({ read: () => read(call) }) }) } : null,
           });
@@ -520,28 +503,24 @@ enum PhoneScriptWorld {
             call.answered = true;
             call.done = true;
             call.resolve(response(status, text, null));
-            return true;
           };
           globalThis.__stream = (id) => {
             const call = calls.get(id);
             if (!call || call.answered || call.error) return false;
             call.answered = true;
             call.resolve(response(200, '', call));
-            return true;
           };
           globalThis.__chunk = (id, text) => {
             const call = calls.get(id);
             if (!call || call.done || call.error) return false;
             const waiting = call.reads.shift();
             if (waiting) waiting.resolve({ value: text, done: false }); else call.chunks.push(text);
-            return true;
           };
           globalThis.__end = (id) => {
             const call = calls.get(id);
             if (!call || call.done || call.error) return false;
             call.done = true;
             call.reads.splice(0).forEach((waiting) => waiting.resolve({ value: undefined, done: true }));
-            return true;
           };
           globalThis.__fail = (id) => {
             const call = calls.get(id);
@@ -549,17 +528,12 @@ enum PhoneScriptWorld {
             call.error = new TypeError('Load failed');
             if (!call.answered) call.reject(call.error);
             call.reads.splice(0).forEach((waiting) => waiting.reject(call.error));
-            return true;
           };
 
           const view = new Target();
           Object.assign(view, {
             innerHeight: 844,
             innerWidth: 390,
-            scrollX: 0,
-            scrollY: 0,
-            scrollTo(x, y) { this.scrollY = Math.max(0, Number(y) || 0); },
-            scrollBy(x, y) { this.scrollY = Math.max(0, this.scrollY + (Number(y) || 0)); },
             open(address, target, features) { native.followed(String(address), String(target || '') + ' ' + String(features || '')); return null; },
           });
           globalThis.window = new Proxy(globalThis, {
@@ -567,10 +541,10 @@ enum PhoneScriptWorld {
             set: (world, name, value) => { if (name in view) view[name] = value; else world[name] = value; return true; },
             has: (world, name) => name in view || name in world,
           });
-          for (const name of ['addEventListener', 'removeEventListener', 'dispatchEvent', 'scrollTo', 'scrollBy', 'open']) globalThis[name] = view[name].bind(view);
-          for (const name of ['innerHeight', 'innerWidth', 'scrollX', 'scrollY']) Object.defineProperty(globalThis, name, { get: () => view[name], set: (value) => { view[name] = value; } });
-          globalThis.navigator = { userAgent: 'iPhone', standalone: native.standalone, onLine: true };
-          globalThis.matchMedia = (query) => ({ matches: query.includes('standalone') && native.standalone, addEventListener() {} });
+          for (const name of ['addEventListener', 'removeEventListener', 'dispatchEvent', 'open']) globalThis[name] = view[name].bind(view);
+          for (const name of ['innerHeight', 'innerWidth']) Object.defineProperty(globalThis, name, { get: () => view[name], set: (value) => { view[name] = value; } });
+          globalThis.navigator = { userAgent: 'iPhone', standalone: false, onLine: true };
+          globalThis.matchMedia = () => ({ matches: false, addEventListener() {} });
           globalThis.getComputedStyle = () => ({ lineHeight: '20px', visibility: 'visible', willChange: 'auto' });
           globalThis.__visible = (visible) => {
             document.visibilityState = visible ? 'visible' : 'hidden';

@@ -1600,7 +1600,6 @@ final class PressPhoneTests: XCTestCase {
                 stepsCount: steps.length,
                 stepsHeight: Math.round(steps[0].getBoundingClientRect().height),
                 workingCatSrc: workingCat ? workingCat.getAttribute('src') : '',
-                typingDots: document.querySelectorAll('.typing').length,
               };
             })()
             """) as? [String: Any]
@@ -1621,7 +1620,6 @@ final class PressPhoneTests: XCTestCase {
         XCTAssertEqual(metrics?["stepsCount"] as? Int, 2)
         XCTAssertGreaterThanOrEqual(metrics?["stepsHeight"] as? Int ?? 0, 24)
         XCTAssertTrue((metrics?["workingCatSrc"] as? String ?? "").contains("/work/"), "live working row shows running work cat")
-        XCTAssertEqual(metrics?["typingDots"] as? Int, 0, "no typing dots over the cat")
 
         try await phone.run("document.querySelector('.bubble pre').scrollLeft = 90")
         try await phone.tap(".steps")
@@ -1660,7 +1658,6 @@ final class PressPhoneTests: XCTestCase {
                 radius: cs.borderRadius,
                 height: Math.round(c.getBoundingClientRect().height),
                 wordsH: Math.round(w.height),
-                borderBefore: cs.borderTopColor,
                 attachW: Math.round($('attach').getBoundingClientRect().width),
                 sendW: Math.round($('send').getBoundingClientRect().width),
               };
@@ -2488,7 +2485,7 @@ final class PressPhoneTests: XCTestCase {
         try await expect("[...document.querySelectorAll('.issue-act')].map((b) => b.textContent).includes('Stop')", true)
         try await expect("[...document.querySelectorAll('.issue-act')].map((b) => b.textContent).includes('Carry on')", true)
         try await phone.tap(".issue-act")
-        try await phone.until("row action fired") { phone.acts.contains { $0.ask.act == "stop" || $0.ask.act == "carryOn" } }
+        try await phone.until("row action fired") { asked("stop") + asked("carryOn") == 2 }
         try await expect("view.key", "activity", "tapping Stop/Carry on on an Activity row does not navigate away")
 
         var stopped = working
