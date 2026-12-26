@@ -75,7 +75,7 @@ final class WindowShellTests: XCTestCase {
         XCTAssertEqual(view.panel.minX, ChannelsView.collapsedPanelLeft)
         let activityBarY = view.strip.openBarCenterY
 
-        let kittensBtn = try XCTUnwrap(view.strip.button(for: .kittens))
+        let kittensBtn = try XCTUnwrap(view.strip.sectionButtons[.kittens])
         try press(kittensBtn, in: view)
         XCTAssertEqual(view.activeSection, .kittens)
         XCTAssertTrue(view.isPanelShown)
@@ -86,7 +86,7 @@ final class WindowShellTests: XCTestCase {
 
         view.kittensPanel.searchField.text = "Steve"
         view.kittensPanel.searchField.onChange?("Steve")
-        let threadsBtn = try XCTUnwrap(view.strip.button(for: .threads))
+        let threadsBtn = try XCTUnwrap(view.strip.sectionButtons[.threads])
         try press(threadsBtn, in: view)
         XCTAssertEqual(view.activeSection, .threads)
         XCTAssertTrue(view.isPanelShown)
@@ -105,7 +105,7 @@ final class WindowShellTests: XCTestCase {
         XCTAssertFalse(view.isSidebarHidden, "clicking it again reopens the panel")
         XCTAssertTrue(view.isPanelShown)
 
-        let activityBtn = try XCTUnwrap(view.strip.button(for: .activity))
+        let activityBtn = try XCTUnwrap(view.strip.sectionButtons[.activity])
         try press(activityBtn, in: view)
         XCTAssertEqual(view.activeSection, .activity)
         XCTAssertFalse(view.isPanelShown, "clicking Activity folds the panel away")
@@ -113,7 +113,7 @@ final class WindowShellTests: XCTestCase {
 
     func testCommandBLightsTheSectionYouSeeWhateverPageYouPressItOn() throws {
         let (_, view) = host(makeBook())
-        func lit() -> [AppSection] { [.activity, .kittens, .threads].filter { view.strip.button(for: $0)?.isOpen == true } }
+        func lit() -> [AppSection] { [.activity, .kittens, .threads].filter { view.strip.sectionButtons[$0]?.isOpen == true } }
         func routinesIsLit() -> Bool { view.strip.customButtons[ChannelsView.routinesSectionID]?.isOpen == true }
 
         XCTAssertEqual(lit(), [.activity])
@@ -124,13 +124,13 @@ final class WindowShellTests: XCTestCase {
         XCTAssertFalse(view.isPanelShown)
         XCTAssertEqual(lit(), [.activity], "the page that's left")
 
-        let kittens = try XCTUnwrap(view.strip.button(for: .kittens))
+        let kittens = try XCTUnwrap(view.strip.sectionButtons[.kittens])
         try press(kittens, in: view)
         try press(kittens, in: view)
         XCTAssertFalse(view.isPanelShown)
         XCTAssertEqual(lit(), [.activity], "pressing a lit section puts its panel away the same way")
 
-        view.selectCustomSection(ChannelsView.routinesSectionID)
+        view.openRoutines()
         XCTAssertEqual(lit(), [])
         XCTAssertTrue(routinesIsLit())
         view.perform(.toggleSidebar)
@@ -139,7 +139,7 @@ final class WindowShellTests: XCTestCase {
         XCTAssertEqual(lit(), [.kittens])
         XCTAssertFalse(routinesIsLit())
 
-        view.selectCustomSection(ChannelsView.routinesSectionID)
+        view.openRoutines()
         view.dragSidebarEdge(to: 300)
         XCTAssertTrue(view.isPanelShown, "dragging the edge out opens it as ⌘B does")
         XCTAssertNil(view.customPage)
@@ -152,19 +152,19 @@ final class WindowShellTests: XCTestCase {
         let routines = ChannelsView.routinesSectionID
         view.selectSection(.threads)
         view.setSheetOpen(false)
-        view.selectCustomSection(routines)
+        view.openRoutines()
 
         view.perform(.toggleSidebar)
         XCTAssertTrue(view.isSheetOpen)
         XCTAssertTrue(view.isShowingCustomPage, "Routines stays under it")
-        XCTAssertEqual(view.strip.button(for: .threads)?.isOpen, true, "Threads is the list that opened")
+        XCTAssertEqual(view.strip.sectionButtons[.threads]?.isOpen, true, "Threads is the list that opened")
         XCTAssertEqual(view.strip.customButtons[routines]?.isOpen, false)
 
         window.setContentSize(ChannelsWindow.size)
         view.layoutSubtreeIfNeeded()
         XCTAssertFalse(view.isSheetOpen)
         XCTAssertTrue(view.isShowingCustomPage)
-        XCTAssertEqual(view.strip.button(for: .threads)?.isOpen, false)
+        XCTAssertEqual(view.strip.sectionButtons[.threads]?.isOpen, false)
         XCTAssertEqual(view.strip.customButtons[routines]?.isOpen, true, "Routines is what's left in a wider window")
     }
 
@@ -172,7 +172,7 @@ final class WindowShellTests: XCTestCase {
         let (window, view) = host(makeBook(), size: NSSize(width: 740, height: 600))
         let pages: [(name: String, open: () -> Void)] = [
             ("Activity", { view.select(.activity) }),
-            ("Routines", { view.selectCustomSection(ChannelsView.routinesSectionID) }),
+            ("Routines", { view.openRoutines() }),
             ("Usage", { view.openUsage() }),
         ]
         for place in [ChannelID.shades, .of(steve)] {
@@ -215,19 +215,19 @@ final class WindowShellTests: XCTestCase {
 
         search("pawsniak")
         XCTAssertNotNil(panel.threadRow(for: "t-steve-1"))
-        let caret = try XCTUnwrap(panel.caretButton(for: .of(steve)))
+        let caret = try XCTUnwrap(panel.caretButtons[.of(steve)])
         XCTAssertTrue(window.makeFirstResponder(caret))
         try Press.key(" ", keyCode: 49, on: caret)
         XCTAssertNil(panel.threadRow(for: "t-steve-1"), "it folds, as it does with nothing typed")
-        XCTAssertNotNil(panel.kittenButton(for: .of(steve)), "and stays a match")
-        XCTAssertTrue(window.firstResponder === panel.caretButton(for: .of(steve)), "with the keyboard still on it")
-        try press(try XCTUnwrap(panel.caretButton(for: .of(steve))), in: view)
+        XCTAssertNotNil(panel.kittenButtons[.of(steve)], "and stays a match")
+        XCTAssertTrue(window.firstResponder === panel.caretButtons[.of(steve)], "with the keyboard still on it")
+        try press(try XCTUnwrap(panel.caretButtons[.of(steve)]), in: view)
         XCTAssertNotNil(panel.threadRow(for: "t-steve-1"))
-        try press(try XCTUnwrap(panel.caretButton(for: .of(steve))), in: view)
+        try press(try XCTUnwrap(panel.caretButtons[.of(steve)]), in: view)
 
         search("paw")
         XCTAssertNotNil(panel.threadRow(for: "t-steve-1"), "new words show every match")
-        try press(try XCTUnwrap(panel.caretButton(for: .of(steve))), in: view)
+        try press(try XCTUnwrap(panel.caretButtons[.of(steve)]), in: view)
         search("")
         XCTAssertNotNil(panel.threadRow(for: "t-steve-1"), "Steve was open before the search")
         XCTAssertEqual(kept, [], "nothing pressed in a search is remembered")
@@ -260,11 +260,11 @@ final class WindowShellTests: XCTestCase {
         view.selectSection(.kittens)
         view.layoutSubtreeIfNeeded()
 
-        let yShades = try XCTUnwrap(view.kittensPanel.kittenButton(for: .shades)).frame.minY
-        let ySteve = try XCTUnwrap(view.kittensPanel.kittenButton(for: .of(steve))).frame.minY
-        let yPepper = try XCTUnwrap(view.kittensPanel.kittenButton(for: .of(pepper))).frame.minY
-        let yClawde = try XCTUnwrap(view.kittensPanel.kittenButton(for: .of(claude))).frame.minY
-        let yKiwi = try XCTUnwrap(view.kittensPanel.kittenButton(for: .of(kiwi))).frame.minY
+        let yShades = try XCTUnwrap(view.kittensPanel.kittenButtons[.shades]).frame.minY
+        let ySteve = try XCTUnwrap(view.kittensPanel.kittenButtons[.of(steve)]).frame.minY
+        let yPepper = try XCTUnwrap(view.kittensPanel.kittenButtons[.of(pepper)]).frame.minY
+        let yClawde = try XCTUnwrap(view.kittensPanel.kittenButtons[.of(claude)]).frame.minY
+        let yKiwi = try XCTUnwrap(view.kittensPanel.kittenButtons[.of(kiwi)]).frame.minY
         XCTAssertLessThan(yShades, ySteve, "Shades is always first")
         XCTAssertLessThan(ySteve, yPepper, "kittens stay in fixed order")
         XCTAssertLessThan(yPepper, yClawde)
@@ -287,7 +287,7 @@ final class WindowShellTests: XCTestCase {
 
         var persisted: Set<String> = []
         view.kittensPanel.onExpandedChanged = { persisted = $0 }
-        let steveCaret = try XCTUnwrap(view.kittensPanel.caretButton(for: .of(steve)))
+        let steveCaret = try XCTUnwrap(view.kittensPanel.caretButtons[.of(steve)])
         try press(steveCaret, in: view)
         XCTAssertFalse(view.kittensPanel.isExpanded(.of(steve)))
         XCTAssertFalse(persisted.contains(ChannelID.of(steve).settingsKey))
@@ -303,7 +303,7 @@ final class WindowShellTests: XCTestCase {
         view.layoutSubtreeIfNeeded()
 
         XCTAssertEqual(view.threadsPanel.rows.map(\.entry.id), ["t-shades-1", "t-pepper-1", "t-steve-1"], "pinned first, then recents newest-first")
-        let pepperRow = try XCTUnwrap(view.threadsPanel.row(for: "t-pepper-1"))
+        let pepperRow = try XCTUnwrap(view.threadsPanel.rows.first { $0.entry.id == "t-pepper-1" })
         XCTAssertEqual(pepperRow.entry.statusText, "Working")
         XCTAssertEqual(pepperRow.frame.height, SidebarThreadRow.height, "row height never shifts when working")
 
@@ -372,9 +372,9 @@ final class WindowShellTests: XCTestCase {
         XCTAssertEqual(view.banners.frame.height, OpalBanner.height * 3)
         XCTAssertEqual(view.activityPage.frame.minY, view.banners.frame.maxY)
 
-        XCTAssertEqual(try XCTUnwrap(view.strip.button(for: .kittens)).alphaValue, 1, accuracy: 0.01)
-        XCTAssertEqual(try XCTUnwrap(view.strip.button(for: .activity)).alphaValue, 0.5, accuracy: 0.01, "Lockdown dims other sections to 50%")
-        XCTAssertEqual(try XCTUnwrap(view.strip.button(for: .threads)).alphaValue, 0.5, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(view.strip.sectionButtons[.kittens]).alphaValue, 1, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(view.strip.sectionButtons[.activity]).alphaValue, 0.5, accuracy: 0.01, "Lockdown dims other sections to 50%")
+        XCTAssertEqual(try XCTUnwrap(view.strip.sectionButtons[.threads]).alphaValue, 0.5, accuracy: 0.01)
 
         let lockdownTurnOff = try XCTUnwrap(view.banners.banners[1].actionButton)
         try press(lockdownTurnOff, in: view)
@@ -404,22 +404,11 @@ final class WindowShellTests: XCTestCase {
         XCTAssertFalse(reloaded.pinnedThreads.contains("t1"))
     }
 
-    func testM4AndFeature5HooksSwapSidebarPageAndCustomSections() throws {
+    func testM4AndFeature5HooksSwapSidebarPageAndCustomSections() {
         let (_, view) = host(makeBook())
-        var pickedCustom: [String] = []
-        view.onSelectCustomSection = { pickedCustom.append($0) }
-        view.strip.extraSections = [
-            SectionStrip.CustomSection(id: "routines", title: "Routines", symbol: "clock", hasPanel: false, badge: 1),
-        ]
-        view.layoutSubtreeIfNeeded()
-        let routinesBtn = try XCTUnwrap(view.strip.customButtons["routines"])
-        try press(routinesBtn, in: view)
-        XCTAssertEqual(pickedCustom, ["routines"])
-        XCTAssertEqual(view.activeCustomSection, "routines")
-
         let settingsSidebar = QuietView()
         let settingsPage = QuietView()
-        view.setCustomSidebar(settingsSidebar, hidesStrip: true)
+        view.setCustomSidebar(settingsSidebar)
         view.setCustomPage(settingsPage)
         view.layoutSubtreeIfNeeded()
         XCTAssertTrue(view.strip.isHidden)
@@ -436,7 +425,7 @@ final class WindowShellTests: XCTestCase {
 
     func testRoutinesPageHidesSidebarButtonOnWideWindowAndShowsOnNarrow() {
         let (window, view) = host(makeBook(), size: ChannelsWindow.size)
-        view.selectCustomSection(ChannelsView.routinesSectionID)
+        view.openRoutines()
         view.layoutSubtreeIfNeeded()
         XCTAssertFalse(view.isNarrow)
         XCTAssertFalse(view.routinesPage.showsSidebarButton)
@@ -455,14 +444,14 @@ final class WindowShellTests: XCTestCase {
         let (_, view) = host(makeBook())
         view.layoutSubtreeIfNeeded()
         let standardWidth = SectionStrip.width
-        let standardActivity = try XCTUnwrap(view.strip.button(for: .activity)).frame.height
+        let standardActivity = try XCTUnwrap(view.strip.sectionButtons[.activity]).frame.height
 
         MessagesInk.textSize = .larger
         view.restyle()
         view.layoutSubtreeIfNeeded()
         let largerWidth = SectionStrip.width
-        let largerActivity = try XCTUnwrap(view.strip.button(for: .activity)).frame
-        let largerKittens = try XCTUnwrap(view.strip.button(for: .kittens)).frame
+        let largerActivity = try XCTUnwrap(view.strip.sectionButtons[.activity]).frame
+        let largerKittens = try XCTUnwrap(view.strip.sectionButtons[.kittens]).frame
 
         XCTAssertGreaterThan(largerWidth, standardWidth)
         XCTAssertGreaterThan(largerActivity.height, standardActivity)

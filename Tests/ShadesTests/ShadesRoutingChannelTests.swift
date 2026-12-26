@@ -202,8 +202,8 @@ final class ShadesRoutingChannelTests: XCTestCase {
         view.selectSection(.kittens)
         view.layoutSubtreeIfNeeded()
 
-        let shadesRow = try XCTUnwrap(view.kittensPanel.kittenButton(for: .shades))
-        let steveRow = try XCTUnwrap(view.kittensPanel.kittenButton(for: .of(steve)))
+        let shadesRow = try XCTUnwrap(view.kittensPanel.kittenButtons[.shades])
+        let steveRow = try XCTUnwrap(view.kittensPanel.kittenButtons[.of(steve)])
         XCTAssertGreaterThan(shadesRow.frame.height, steveRow.frame.height, "featured Shades row is taller than specialist rows")
         try Press.click(shadesRow)
         view.layoutSubtreeIfNeeded()

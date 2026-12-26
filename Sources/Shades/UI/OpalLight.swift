@@ -21,19 +21,15 @@ extension Opal {
 
     static let rim = NSGradient(colors: [rimCyan, rimViolet, rimPink].map(Ink.hex))!
 
-    static func card(in rect: NSRect, corner: Corner = .card, light: Light, shape: NSBezierPath? = nil) {
-        guard let shape else {
-            return kept("card \(corner)", in: rect, light: light) { drawCard(in: $0, light: light, shape: NSBezierPath($0, corner)) }
-        }
-        drawCard(in: rect, light: light, shape: shape)
+    static func card(in rect: NSRect, corner: Corner = .card, light: Light) {
+        kept("card \(corner)", in: rect, light: light) { drawCard(in: $0, light: light, shape: NSBezierPath($0, corner)) }
     }
 
     static func card(in rect: NSRect, light: Light, cacheKey: String, draw: (NSRect) -> Void) {
         kept(cacheKey, in: rect, light: light, draw: draw)
     }
 
-    static func quickCard(in rect: NSRect, corner: Corner = .card, shape: NSBezierPath? = nil) {
-        let shape = shape ?? NSBezierPath(rect, corner)
+    static func quickCard(in rect: NSRect, shape: NSBezierPath) {
         NSGraphicsContext.saveGraphicsState()
         shape.addClip()
         vertical(cardGlass, in: rect)

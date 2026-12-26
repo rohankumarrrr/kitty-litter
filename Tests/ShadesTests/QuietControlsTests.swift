@@ -199,7 +199,7 @@ final class QuietControlsTests: XCTestCase {
         let book = ChannelBook.build(kittens: [steve], threads: [], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false)
         let rows: [ChannelRowView] = [
             WorkStepRow(run: run, look: ChannelSpeakerLook(.kitten(steve.id), in: book), isGoing: false, now: start.addingTimeInterval(120)),
-            StoppedNoticeRow(id: "s", text: "It stopped before it was done.", canTryAgain: true),
+            StoppedNoticeRow(id: "s", text: "It stopped before it was done."),
         ]
         for row in rows {
             let name = "\(type(of: row))"
@@ -216,14 +216,14 @@ final class QuietControlsTests: XCTestCase {
     }
 
     func testPressingAButtonGivesWithoutChangingColour() throws {
-        let button = QuietButton("Theme", style: .plain)
+        let button = QuietButton("Theme", style: .quiet)
         button.mouseEntered(with: mouseEntered)
         let hovering = try XCTUnwrap(ChannelImages.png(of: button))
         button.mouseDown(with: mouseDown)
         XCTAssertEqual(ChannelImages.png(of: button), hovering, "no colour changes while held")
         XCTAssertEqual(Double(button.layer?.transform.m11 ?? 0), 0.97, accuracy: 0.001)
 
-        let opener = QuietButton("Theme ▾", style: .plain)
+        let opener = QuietButton("Theme ▾", style: .quiet)
         opener.opensMenu = true
         opener.mouseDown(with: mouseDown)
         XCTAssertEqual(Double(opener.layer?.transform.m11 ?? 0), 1, accuracy: 0.001, "a button that opens a menu doesn't give")

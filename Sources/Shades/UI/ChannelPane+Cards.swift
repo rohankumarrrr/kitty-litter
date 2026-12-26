@@ -108,7 +108,7 @@ extension ChannelPane {
         return [owner, cleanTitle.isEmpty ? nil : cleanTitle, age].compactMap { $0 }.joined(separator: " · ")
     }
 
-    private func openSecondary(_ threadID: String, in book: ChannelBook) -> DecisionCardView.SecondaryAction? {
+    private func openSecondary(_ threadID: String, in book: ChannelBook) -> DecisionCardView.SecondaryAction {
         if book.knows(thread: threadID), !(role == .thread && selection.thread == threadID) {
             let place: ChannelPlace = book.home(ofThread: threadID).map(ChannelPlace.channel) ?? .activity
             return DecisionCardView.SecondaryAction(title: CatWords.viewThread, style: .text) { [weak self] in
@@ -200,7 +200,7 @@ extension ChannelPane {
             summaryVerb: "Ignored",
             run: { [weak self] in self?.onAction?(.ignore(request)) }
         ))
-        let secondary = [openSecondary(book.thread(holding: request.id, else: request.threadID), in: book)].compactMap { $0 }
+        let secondary = [openSecondary(book.thread(holding: request.id, else: request.threadID), in: book)]
         let card = DecisionCardView(
             id: request.id,
             title: title,
@@ -250,9 +250,7 @@ extension ChannelPane {
                 })
             }
         }
-        if let open = openSecondary(book.thread(holding: question.id, else: question.threadID), in: book) {
-            secondary.append(open)
-        }
+        secondary.append(openSecondary(book.thread(holding: question.id, else: question.threadID), in: book))
         title = title.isEmpty ? CatWords.unreadableQuestion : title
         let card = DecisionCardView(
             id: question.id,
@@ -293,7 +291,7 @@ extension ChannelPane {
                 self?.onAction?(.inbox(.done(entry.shown)))
             })
         }
-        if let open = openSecondary(entry.threadID, in: book) { secondary.append(open) }
+        secondary.append(openSecondary(entry.threadID, in: book))
         let card = DecisionCardView(
             id: entry.id,
             title: title,
@@ -340,7 +338,7 @@ extension ChannelPane {
             summaryVerb: "Ignored",
             run: { [weak self] in self?.onAction?(.inbox(.ignore(entry.shown))) }
         ))
-        let secondary = [openSecondary(entry.threadID, in: book)].compactMap { $0 }
+        let secondary = [openSecondary(entry.threadID, in: book)]
         let card = DecisionCardView(
             id: entry.id,
             title: title,
@@ -391,7 +389,7 @@ extension ChannelPane {
                 self?.reply(to: entry)
             })
         }
-        if let open = openSecondary(entry.threadID, in: book) { secondary.append(open) }
+        secondary.append(openSecondary(entry.threadID, in: book))
         let card = DecisionCardView(
             id: entry.id,
             title: title,
@@ -418,7 +416,6 @@ extension ChannelPane {
                 detail: option.does,
                 confirmTitle: option.label,
                 summaryVerb: "Chose \(option.label)",
-                keyNumber: index + 1,
                 run: { [weak self] in self?.onAction?(.inbox(.choose(entry.shown, option: index))) }
             )
         }
@@ -430,7 +427,7 @@ extension ChannelPane {
                 self?.onAction?(.inbox(.ignore(entry.shown)))
             },
         ]
-        if let open = openSecondary(entry.threadID, in: book) { secondary.append(open) }
+        secondary.append(openSecondary(entry.threadID, in: book))
         let card = DecisionCardView(
             id: entry.id,
             title: title,

@@ -88,7 +88,7 @@ final class PressMarkReadTests: XCTestCase {
 
     func testRightClickingAChannelInTheSidebarMarksItOrEverythingRead() throws {
         let (_, view, sent) = messages(book(unread: ["a", "b", "p"]), at: .channel(.of(pepper)))
-        let row = try XCTUnwrap(view.kittensPanel.kittenButton(for: .of(steve)))
+        let row = try XCTUnwrap(view.kittensPanel.kittenButtons[.of(steve)])
         XCTAssertEqual(row.unread, 2)
         XCTAssertTrue(row.accessibilityLabel()?.contains("2 unread") == true, "it says how much is new without opening it")
 
@@ -111,7 +111,7 @@ final class PressMarkReadTests: XCTestCase {
 
     func testAChannelWithNothingNewOffersOnlyMarkAllAsRead() throws {
         let (_, view, sent) = messages(book(unread: ["a"]), at: .channel(.of(steve)))
-        let pepperRow = try XCTUnwrap(view.kittensPanel.kittenButton(for: .of(pepper)))
+        let pepperRow = try XCTUnwrap(view.kittensPanel.kittenButtons[.of(pepper)])
         XCTAssertEqual(pepperRow.unread, 0)
         let menu = pepperRow.openContextMenu(at: NSPoint(x: 40, y: 40), in: view)
         let titles = menu.entries.compactMap { entry -> String? in
@@ -124,7 +124,7 @@ final class PressMarkReadTests: XCTestCase {
         XCTAssertEqual(sent(), [.markRead(["a"])])
 
         let (_, readView, _) = messages(book(unread: []), at: .channel(.of(steve)))
-        let quiet = try XCTUnwrap(readView.kittensPanel.kittenButton(for: .of(steve)))
+        let quiet = try XCTUnwrap(readView.kittensPanel.kittenButtons[.of(steve)])
         let quietMenu = quiet.openContextMenu(at: NSPoint(x: 40, y: 40), in: readView)
         let quietTitles = quietMenu.entries.compactMap { entry -> String? in
             if case .action(let action) = entry { return action.title }

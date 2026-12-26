@@ -40,15 +40,6 @@ final class MenuBar: NSObject, NSMenuDelegate {
         item?.button?.toolTip = CatWords.appName
     }
 
-    var corner: NSPoint {
-        guard let frame = item?.button?.window?.frame else {
-            let visible = NSScreen.main?.visibleFrame ?? .zero
-            return NSPoint(x: visible.maxX - 8, y: visible.maxY - 4)
-        }
-        let visible = NSScreen.screens.first { $0.frame.intersects(frame) }?.visibleFrame ?? frame
-        return NSPoint(x: min(frame.maxX, visible.maxX - 8), y: frame.minY - 4)
-    }
-
     func show(status: String, needsYou: Bool) {
         self.status = status
         item?.button?.contentTintColor = needsYou ? Ink.hex(CatGlint.attention(bright: true).color!) : nil

@@ -244,8 +244,8 @@ final class DemoDriver {
     }
 
     private func setting(_ words: String) {
-        let hostView: NSView? = stage.channels.view.isSettingsOpen ? stage.channels.view.inWindowSettings.page : stage.settingsPanel.panel.contentView
-        let hostWindow: NSWindow = stage.channels.view.isSettingsOpen ? stage.channels.window : stage.settingsPanel.panel
+        let hostView: NSView? = stage.channels.view.isSettingsOpen ? stage.channels.view.inWindowSettings.page : nil
+        let hostWindow: NSWindow = stage.channels.window
         let controls = allSubviews(of: hostView).filter { $0 is NSControl || $0 is QuietButton || $0 is SettingsControl }
         func names(_ view: NSView) -> [String] {
             [view.accessibilityIdentifier(), (view as? QuietButton)?.accessibilityLabel() ?? "", (view as? QuietSwitch)?.title ?? ""].filter { !$0.isEmpty }
@@ -261,25 +261,18 @@ final class DemoDriver {
         case let segments as QuietSegments:
             guard segments.titles.contains(choice) else { return print("no choice [\(choice)] in \(label)") }
             segments.pick(choice)
-        case let tab as SettingsTab:
-            tab.onPress?()
         case let field as NSTextField:
             hostWindow.makeFirstResponder(field)
             field.stringValue = choice
             field.sendAction(field.action, to: field.target)
         case let button as QuietButton where button.accessibilityRole() == .popUpButton:
-            if let menu = button.menu {
-                guard let index = menu.items.firstIndex(where: { $0.title == choice }) else { return print("no choice [\(choice)] in \(label)") }
-                menu.performActionForItem(at: index)
+            button.onPress?()
+            if let opal = stage.channels.view.inWindowSettings.page.activeMenu,
+               let match = opal.entries.compactMap({ entry -> OpalMenu.Action? in if case .action(let action) = entry, action.title == choice { action } else { nil } }).first {
+                opal.dismiss()
+                match.run?()
             } else {
-                button.onPress?()
-                if let opal = stage.channels.view.inWindowSettings.page.activeMenu,
-                   let match = opal.entries.compactMap({ entry -> OpalMenu.Action? in if case .action(let action) = entry, action.title == choice { action } else { nil } }).first {
-                    opal.dismiss()
-                    match.run?()
-                } else {
-                    return print("\(label) opens a menu: use notifications or font")
-                }
+                return print("\(label) opens a menu: use notifications or font")
             }
         case let button as QuietButton:
             button.onPress?()
@@ -459,7 +452,6 @@ final class DemoDriver {
             ("kittens", stage.kittens.panel),
             ("channels", stage.channels.window),
             ("pairing", stage.pairing.panel),
-            ("settings", stage.settingsPanel.panel),
             ("pill", stage.pill.panel),
         ]
     }
@@ -537,7 +529,7 @@ final class DemoDriver {
             switch rest {
             case "activity": stage.channels.view.select(.activity)
             case "threads": stage.channels.view.select(.threads)
-            case "routines": stage.channels.view.selectCustomSection(ChannelsView.routinesSectionID)
+            case "routines": stage.channels.view.openRoutines()
             case "shades": stage.channels.view.select(.channel(.shades))
             default: if let kitten, !rest.isEmpty { stage.channels.view.select(.channel(.of(kitten))) }
             }
@@ -583,7 +575,7 @@ final class DemoDriver {
             print("jump [\(rest)] \(view.jumpBox.items.map(\.title).joined(separator: ", "))")
         case "search":
             let view = stage.channels.view
-            if view.jumpBox.isHidden || view.jumpBox.mode != .search {
+            if view.jumpBox.isHidden {
                 stage.channels.window.makeKey()
                 stage.channels.window.handle(.search)
             }
@@ -789,8 +781,7 @@ final class DemoDriver {
             let boardButtons = stage.channels.view.activityPage.allBoardRows.flatMap(\.buttons)
             let decisionButtons = (stage.channels.view.threadPane.shownDecisionCards + stage.channels.view.pane.shownDecisionCards)
                 .flatMap { [$0.submitButton] + $0.secondaryButtons }
-            let legacyButtons = allSubviews(of: stage.channels.view.pane).compactMap { $0 as? CardRowView }.flatMap(\.buttons)
-            let button = (boardButtons + decisionButtons + legacyButtons).first { $0.accessibilityLabel() == rest }
+            let button = (boardButtons + decisionButtons).first { $0.accessibilityLabel() == rest }
             guard let button else { return print("no card button [\(rest)]") }
             print(button.accessibilityPerformPress() ? "pressed \(rest)" : "didn't press \(rest)")
         case "notification":

@@ -123,7 +123,6 @@ final class ComposerAttachmentTile: QuietView {
     static let removeSide = Opal.Space.roomy
 
     var onRemove: (() -> Void)?
-    let drop: Drop
     let isPicture: Bool
     let isVideo: Bool
     let remove: QuietButton
@@ -134,7 +133,6 @@ final class ComposerAttachmentTile: QuietView {
     private let symbolName: String
 
     init(drop: Drop) {
-        self.drop = drop
         let thumbnail = drop.thumbnail(side: ComposerAttachmentStrip.tileHeight * 2).flatMap(NSImage.init(data:))
         thumbnailImage = thumbnail
         isPicture = thumbnail != nil

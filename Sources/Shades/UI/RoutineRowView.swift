@@ -24,7 +24,7 @@ final class RoutineRowView: QuietView {
         self.showsDivider = showsDivider
         linkControl = RoutineRowLink(entry: entry)
         runNowButton = QuietButton(CatWords.routineRunNow, style: .outlined, size: .small)
-        toggleSwitch = QuietSwitch(size: .standard)
+        toggleSwitch = QuietSwitch()
         spinnerView = entry.state == .running ? RoutineSpinnerView() : nil
         super.init(frame: .zero)
 
@@ -99,7 +99,6 @@ final class RoutineRowView: QuietView {
 
         if let spinnerView {
             spinnerView.frame = tileRect
-            spinnerView.isSpinning = true
         }
     }
 
@@ -225,12 +224,6 @@ private final class RoutineSpinnerView: QuietView {
     private let glyphLayer = CALayer()
     private var loop: MotionLoop?
 
-    var isSpinning = false {
-        didSet {
-            loop?.isWanted = isSpinning
-        }
-    }
-
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
@@ -247,6 +240,7 @@ private final class RoutineSpinnerView: QuietView {
                 self?.glyphLayer.removeAnimation(forKey: "spin")
             }
         )
+        loop?.isWanted = true
     }
 
     @available(*, unavailable)

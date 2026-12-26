@@ -145,7 +145,7 @@ final class SettingsPanel: NSObject, NSWindowDelegate {
             }
             var phoneRows = [row(Self.phoneTitle, note: "In your phone's browser, over Tailscale.", phone, id: "Phone")]
             if settings.phone {
-                phoneRows.append(row("Pair a phone", note: "Scan a one-time code with its camera.", plainButton("Pair…", style: .plain) { [weak self] in self?.onPairPhone?() }))
+                phoneRows.append(row("Pair a phone", note: "Scan a one-time code with its camera.", plainButton("Pair…", style: .quiet) { [weak self] in self?.onPairPhone?() }))
             }
             return [
                 Group(rows: [
@@ -400,7 +400,7 @@ final class SettingsPanel: NSObject, NSWindowDelegate {
     }
 
     private func menuButton(_ title: String, onPress: @escaping (NSView) -> Void) -> QuietButton {
-        let button = QuietButton(title, style: .plain, size: .small)
+        let button = QuietButton(title, style: .quiet, size: .small)
         button.showsChevrons = true
         button.widthAnchor.constraint(equalToConstant: min(button.frame.width, Self.contentWidth * 0.65)).isActive = true
         button.heightAnchor.constraint(equalToConstant: button.frame.height).isActive = true

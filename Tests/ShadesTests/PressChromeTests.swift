@@ -184,20 +184,20 @@ final class PressChromeTests: XCTestCase {
 
     func testEverySidebarRowShowsItsPlaceWhenClicked() throws {
         let (_, view, _) = messages(book())
-        try click(try XCTUnwrap(view.strip.button(for: .kittens)), "Kittens section")
+        try click(try XCTUnwrap(view.strip.sectionButtons[.kittens]), "Kittens section")
         view.layoutSubtreeIfNeeded()
         XCTAssertEqual(view.activeSection, .kittens)
         XCTAssertTrue(view.isPanelShown)
         XCTAssertEqual(view.selection, .activity, "opening Kittens panel leaves the page alone")
 
         for id in [ChannelID.shades, .of(steve), .of(pepper)] {
-            let row = try XCTUnwrap(view.kittensPanel.kittenButton(for: id))
+            let row = try XCTUnwrap(view.kittensPanel.kittenButtons[id])
             try click(row, row.title)
             XCTAssertEqual(view.selection, ChannelSelection(.channel(id)), row.title)
             XCTAssertTrue(row.isSelected)
         }
 
-        try click(try XCTUnwrap(view.strip.button(for: .activity)), "Activity section")
+        try click(try XCTUnwrap(view.strip.sectionButtons[.activity]), "Activity section")
         XCTAssertEqual(view.selection, .activity)
         XCTAssertFalse(view.isPanelShown, "clicking Activity folds the panel away")
     }
@@ -303,7 +303,6 @@ final class PressChromeTests: XCTestCase {
         let (panel, view, _) = messages(book())
         view.select(.thread("s1", in: .channel(.of(steve))))
         view.layoutSubtreeIfNeeded()
-        XCTAssertTrue(view.threadEdge.isHidden, "threads fill the inset page with no split divider")
         XCTAssertTrue(view.kittenPage.isHidden)
         XCTAssertTrue(view.pane.isHidden)
         XCTAssertFalse(view.threadPane.isHidden)
@@ -438,8 +437,8 @@ extension PressChromeTests {
     private func arrow(to row: () throws -> ChannelRowView, in pane: ChannelPane, panel: NSWindow, file: StaticString = #filePath, line: UInt = #line) throws {
         tab(to: pane.list, in: panel, file: file, line: line)
         let target = try row()
-        for _ in 0..<40 where pane.currentRow !== target { try arrow(false, in: panel) }
-        XCTAssertTrue(pane.currentRow === target, "the arrow keys reach it", file: file, line: line)
+        for _ in 0..<40 where pane.current !== target { try arrow(false, in: panel) }
+        XCTAssertTrue(pane.current === target, "the arrow keys reach it", file: file, line: line)
     }
 
     private func pressEveryWay(_ title: String, on text: String, file: StaticString = #filePath, line: UInt = #line, check: (ChannelsView, Calls, String) throws -> Void) throws {

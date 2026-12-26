@@ -80,7 +80,6 @@ final class StoppedNoticeRow: ChannelRowView {
 
     let noticeID: String
     let message: String
-    let canTryAgain: Bool
     let tone: Tone
     let actionTitle: String
 
@@ -93,10 +92,9 @@ final class StoppedNoticeRow: ChannelRowView {
     private let dismissButton: QuietButton
     private var geometry: StoppedNoticeLayout.Geometry?
 
-    init(id: String, text: String, canTryAgain: Bool, tone: Tone = .error, actionTitle: String = CatWords.carryOn) {
+    init(id: String, text: String, tone: Tone = .error, actionTitle: String = CatWords.carryOn) {
         noticeID = id
         message = text
-        self.canTryAgain = canTryAgain
         self.tone = tone
         self.actionTitle = actionTitle
         block = ChannelTextBlock(ChannelMarkdown.attributed(text, as: .body, color: tone == .quiet ? MessagesInk.soft : MessagesInk.text))
@@ -118,12 +116,11 @@ final class StoppedNoticeRow: ChannelRowView {
 
     var actionControl: QuietButton? { actionButton }
     var dismissControl: QuietButton { dismissButton }
-    var cardFrame: NSRect { geometry?.card ?? .zero }
 
     private func syncAction() {
         actionButton?.removeFromSuperview()
         actionButton = nil
-        guard canTryAgain, onTryAgain != nil else { return }
+        guard onTryAgain != nil else { return }
         let button = QuietButton(actionTitle, style: .outlined, size: .small) { [weak self] in self?.onTryAgain?() }
         addSubview(button)
         actionButton = button

@@ -227,7 +227,7 @@ final class FilePreviewOverlay: QuietView {
         var mimeType: String?
         var data: Data
         var rawText: String?
-        var textTruncated: Bool
+        var textTruncated = false
         var json: FilePreviewFormat.JSONReading?
         var prettyJSON: String? {
             if case .pretty(let text) = json { text } else { nil }
@@ -258,20 +258,10 @@ final class FilePreviewOverlay: QuietView {
                 let document = data.count <= detected.maxPreviewBytes ? PDFDocument(data: data) : nil
                 self.pdfDocument = document
                 self.kind = document != nil ? .pdf : .binary
-                self.rawText = nil
-                self.textTruncated = false
-                self.json = nil
-                self.table = nil
-                self.image = nil
             case .image:
                 let decoded = data.count <= detected.maxPreviewBytes ? NSImage(data: data) : nil
                 self.image = decoded
                 self.kind = decoded != nil ? .image : .binary
-                self.rawText = nil
-                self.textTruncated = false
-                self.json = nil
-                self.table = nil
-                self.pdfDocument = nil
             case .markdown, .json, .csv, .tsv, .code, .text:
                 if data.count <= detected.maxPreviewBytes, let decoded = FilePreviewFormat.decodeText(data) {
                     self.kind = detected
@@ -282,18 +272,10 @@ final class FilePreviewOverlay: QuietView {
                         self.table = DelimitedTable.parse(decoded.text, delimiter: ",")
                     } else if detected == .tsv {
                         self.table = DelimitedTable.parse(decoded.text, delimiter: "\t")
-                    } else {
-                        self.table = nil
                     }
                 } else {
                     self.kind = .binary
-                    self.rawText = nil
-                    self.textTruncated = false
-                    self.json = nil
-                    self.table = nil
                 }
-                self.image = nil
-                self.pdfDocument = nil
             case .binary:
                 if workspaceFile?.kind == .other,
                    data.count <= FilePreviewKind.text.maxPreviewBytes,
@@ -303,13 +285,7 @@ final class FilePreviewOverlay: QuietView {
                     self.textTruncated = decoded.truncated
                 } else {
                     self.kind = .binary
-                    self.rawText = nil
-                    self.textTruncated = false
                 }
-                self.json = nil
-                self.table = nil
-                self.image = nil
-                self.pdfDocument = nil
             }
         }
     }
@@ -438,10 +414,6 @@ final class FilePreviewOverlay: QuietView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    deinit {
-        NotificationCenter.default.removeObserver(self)
-    }
-
     override var acceptsFirstResponder: Bool { true }
 
     func showLoading() {
@@ -459,18 +431,6 @@ final class FilePreviewOverlay: QuietView {
         state = .loaded(loaded)
         displayMode = .formatted
         rebuildContent()
-    }
-
-    func setDisplayMode(_ mode: DisplayMode) {
-        guard mode != displayMode else { return }
-        displayMode = mode
-        if let control = modeControl {
-            let wanted = mode == .formatted ? 0 : 1
-            if control.selected != wanted, control.titles.indices.contains(wanted) {
-                control.pick(control.titles[wanted])
-            }
-        }
-        rebuildBody()
     }
 
     fileprivate var headerSubtitle: String {
@@ -633,16 +593,12 @@ final class FilePreviewOverlay: QuietView {
         case .pdf:
             if let document = loaded.pdfDocument {
                 installPDFView(document)
-            } else {
-                primaryOpenButton.isHidden = false
             }
         case .image:
             if let image = loaded.image {
                 let view = FilePreviewImageView(image: image)
                 bodyHost.addSubview(view)
                 imageView = view
-            } else {
-                primaryOpenButton.isHidden = false
             }
         case .binary:
             primaryOpenButton.isHidden = false
@@ -884,9 +840,6 @@ final class FilePreviewOverlay: QuietView {
 
     static func highlightedJSON(_ text: String) -> NSAttributedString {
         let plainAttrs = TypeRole.code.attributes(MessagesInk.soft)
-        guard text.count <= maxHighlightedCharacters else {
-            return NSAttributedString(string: text, attributes: TypeRole.code.attributes(MessagesInk.text))
-        }
         let result = NSMutableAttributedString(string: text, attributes: plainAttrs)
         let keyColor = MessagesInk.link
         let stringColor = MessagesInk.good

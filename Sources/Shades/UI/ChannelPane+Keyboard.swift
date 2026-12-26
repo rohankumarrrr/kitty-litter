@@ -49,6 +49,4 @@ extension ChannelPane {
         current = nil
         if window?.firstResponder === list { listFocused(true) }
     }
-
-    var currentRow: ChannelRowView? { current }
 }

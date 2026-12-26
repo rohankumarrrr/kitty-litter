@@ -54,28 +54,3 @@ final class SidebarCat: QuietView {
         CatStamp.draw(status.pose(tick: tick), jacket: jacket, in: bounds, on: self)
     }
 }
-
-final class SidebarDot: QuietView {
-    private let color: NSColor
-    var ground: NSColor {
-        didSet { if ground != oldValue { needsDisplay = true } }
-    }
-
-    init(color: NSColor, ground: NSColor) {
-        self.color = color
-        self.ground = ground
-        super.init(frame: .zero)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override func draw(_ dirtyRect: NSRect) {
-        ground.setFill()
-        NSBezierPath(ovalIn: bounds).fill()
-        color.setFill()
-        NSBezierPath(ovalIn: bounds.insetBy(dx: Opal.Space.hair, dy: Opal.Space.hair)).fill()
-    }
-}

@@ -490,17 +490,6 @@ final class ThreadsPanel: QuietView {
     private var lastLayoutWidth: CGFloat = -1
     private var listNeedsLayout = true
     private var isLayingOut = false
-    private var cachedBookKey: BookKey?
-    private var cachedAllEntries: [SidebarThreadEntry] = []
-
-    private struct BookKey: Equatable {
-        var threadCount: Int
-        var listedHomesCount: Int
-        var unreadCount: Int
-        var pinnedCount: Int
-        var waitingOnCount: Int
-        var latestAt: Date?
-    }
 
     override init(frame: NSRect) {
         newButton = QuietButton("", style: .quiet, size: .icon, leadingSymbol: "square.and.pencil")
@@ -539,24 +528,6 @@ final class ThreadsPanel: QuietView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
-
-    deinit {
-        NotificationCenter.default.removeObserver(self)
-    }
-
-    func row(for threadID: String) -> SidebarThreadRow? {
-        if let found = rows.first(where: { $0.entry.id == threadID }) { return found }
-        guard let index = orderedEntries.firstIndex(where: { $0.id == threadID }) else { return nil }
-        let row = makeOrReuseRow(for: orderedEntries[index])
-        if rowYs.indices.contains(index) {
-            let rowWidth = max(bounds.width - Opal.Space.small * 2, 0)
-            row.frame = NSRect(x: Opal.Space.small, y: rowYs[index], width: rowWidth, height: SidebarThreadRow.height)
-        }
-        list.addSubview(row)
-        attachedRows[index] = row
-        syncRowsArray()
-        return row
-    }
 
     func select(thread: String?) {
         selectedThread = thread
@@ -763,7 +734,6 @@ final class ThreadsPanel: QuietView {
                 }
             }
             let start = low
-            low = start
             high = count
             while low < high {
                 let mid = (low + high) / 2

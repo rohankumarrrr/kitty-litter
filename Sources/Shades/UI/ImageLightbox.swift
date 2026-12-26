@@ -4,7 +4,6 @@ final class ImageTileButton: QuietView, FocusUpdating {
     static let side: CGFloat = Opal.Space.block * 4
 
     let picture: NSImage
-    let fileName: String
     let isVideo: Bool
     var onPress: (() -> Void)?
 
@@ -20,7 +19,6 @@ final class ImageTileButton: QuietView, FocusUpdating {
 
     init(picture: NSImage, name: String, isVideo: Bool = false, onPress: @escaping () -> Void) {
         self.picture = picture
-        fileName = name
         self.isVideo = isVideo
         self.onPress = onPress
         super.init(frame: NSRect(x: 0, y: 0, width: Self.side, height: Self.side))
@@ -128,14 +126,12 @@ final class ImageLightbox: QuietView {
     private static let heightShare: CGFloat = 0.88
 
     let picture: NSImage
-    let fileName: String
     let closeButton: QuietButton
     var onClose: (() -> Void)?
     private(set) var imageFrame = NSRect.zero
 
     init(picture: NSImage, name: String, onClose: @escaping () -> Void) {
         self.picture = picture
-        fileName = name
         self.onClose = onClose
         let button = QuietButton(CatWords.closeThread, style: .quiet, size: .iconLarge)
         button.symbol = "xmark"

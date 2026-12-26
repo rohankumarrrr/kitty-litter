@@ -327,7 +327,6 @@ final class WorkStepRow: ChannelRowView {
     var isDetailsBuilt: Bool { detailRowsBuilt }
     var summary: String { summaryText }
     var liveLineCount: Int { liveSublines.count }
-    var hasPlanCard: Bool { !run.checklist.isEmpty }
     var planCardFrame: NSRect { planCardRect }
 
     static func isWorthShowing(_ run: RunWork, isGoing: Bool, now: Date = Date()) -> Bool {

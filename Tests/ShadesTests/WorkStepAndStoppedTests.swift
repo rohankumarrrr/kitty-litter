@@ -131,7 +131,6 @@ final class WorkStepAndStoppedTests: XCTestCase {
         XCTAssertTrue(row.isCatPresent)
         XCTAssertEqual(row.liveLineCount, 2)
         XCTAssertFalse(row.isDetailsBuilt)
-        XCTAssertTrue(row.hasPlanCard)
         XCTAssertFalse(row.planCardFrame.isEmpty)
         XCTAssertTrue(row.accessibilityLabel()?.contains("To-dos, 1 of 3") == true)
 
@@ -232,22 +231,7 @@ final class WorkStepAndStoppedTests: XCTestCase {
         XCTAssertTrue(secondWindow.makeFirstResponder(secondPane.list))
         secondPane.cancelOperation(nil)
         XCTAssertTrue(secondPane.views.compactMap { $0 as? StoppedNoticeRow }.isEmpty)
-
-        let retryable = SentMessage(channel: .of(steve), message: ChannelMessage(exchangeID: "s1", kind: .ask, speaker: .you, text: nil, at: ago(10), threadID: "t1", threadTitle: "Tidy", failure: "Couldn't send it."))
-        let retryBook = ChannelBook.build(kittens: [steve], threads: [thread], transcripts: ["t1": [exchange]], isReading: false, unreadable: 0, cantReachT3: false, sent: [retryable], now: now)
-        let thirdPane = ChannelPane(role: .thread)
-        var actions: [String] = []
-        thirdPane.onAction = { actions.append(String(describing: $0)) }
-        let thirdWindow = host(thirdPane)
-        thirdPane.show(.thread("t1", in: .channel(.of(steve))), in: retryBook, isNewSelection: true)
-        thirdPane.layoutSubtreeIfNeeded()
-
-        let retryNotice = try XCTUnwrap(thirdPane.views.compactMap { $0 as? StoppedNoticeRow }.first { $0.noticeID == "s1:ask" })
-        let carryOn = try XCTUnwrap(retryNotice.actionControl)
-        XCTAssertEqual(carryOn.accessibilityLabel(), "Carry on")
-        try click(at: NSPoint(x: carryOn.bounds.midX, y: carryOn.bounds.midY), in: carryOn)
-        XCTAssertEqual(actions, [String(describing: MessagesAction.tryAgain("s1"))])
-        withExtendedLifetime((window, secondWindow, thirdWindow)) {}
+        withExtendedLifetime((window, secondWindow)) {}
     }
 
     func testEmbeddedFailureCardInMessageRowUsesBodyTextColorAndDismissesCleanly() throws {

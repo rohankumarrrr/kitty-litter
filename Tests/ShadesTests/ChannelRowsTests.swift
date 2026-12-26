@@ -182,7 +182,7 @@ final class ChannelRowsTests: XCTestCase {
         let search = JumpBoxView(frame: NSRect(x: 0, y: 0, width: 900, height: 560))
         func measured(_ size: TextSize) -> [String: CGFloat] {
             MessagesInk.textSize = size
-            search.show(built, mode: .search)
+            search.show(built)
             search.layout()
             return [
                 "reply bar": ReplyBar(post, in: built).width(now: noon.addingTimeInterval(60)),

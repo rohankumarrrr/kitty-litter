@@ -36,12 +36,10 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
         didSet { updateActionButton() }
     }
     var onAnswerQuestion: ((AgentQuestion, [[String]]) -> Void)?
-    var onDismissQuestion: ((String) -> Void)?
     var onDraftChanged: ((String, [Drop]) -> Void)?
 
     private(set) var target: MessageTarget?
     private var standardLabel = ""
-    private var customNotice: (text: String, destructive: Bool)?
     private var mentionable: [Kitten] = []
     private var replyRecipientName = ""
     var isHeld = false {
@@ -114,9 +112,8 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
         questionDrawer.onDismiss = { [weak self] id in
             guard let self else { return }
             self.dismissedQuestionIDs.insert(id)
-            self.questionDrawer.show(nil, kittenName: "", jacket: nil, composerHasText: false)
+            self.questionDrawer.show(nil, kittenName: "", jacket: nil)
             self.updatePlaceholder()
-            self.onDismissQuestion?(id)
             self.needsLayout = true
             self.onResize?()
         }
@@ -247,7 +244,6 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
 
     private func changedByDictation() {
         updateNotice()
-        questionDrawer.updateComposerHasText(hasDraft)
         light()
         updateActionButton()
         onDraftChanged?(textView.string, attachments)
@@ -376,17 +372,10 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
         onResize?()
     }
 
-    func showNotice(_ text: String?, destructive: Bool = false) {
-        customNotice = text.map { ($0, destructive) }
-        updateNotice()
-        needsLayout = true
-        onResize?()
-    }
-
     func showQuestion(_ question: AgentQuestion?, kittenName: String, jacket: UInt32?, existingAnswers: [[String]] = []) {
         let shown = question.flatMap { dismissedQuestionIDs.contains($0.id) ? nil : $0 }
         let had = questionDrawer.question?.shown
-        questionDrawer.show(shown, kittenName: kittenName, jacket: jacket, composerHasText: hasDraft, existingAnswers: existingAnswers)
+        questionDrawer.show(shown, kittenName: kittenName, jacket: jacket, existingAnswers: existingAnswers)
         updatePlaceholder()
         updateActionButton()
         if had != shown?.shown {
@@ -422,15 +411,6 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
         onSend?(joined.text, target, joined.attachments, false)
         alsoSends = savedAlso
         return true
-    }
-
-    func restoreQueuedMessages(_ items: [QueuedMessage], notice: String? = nil) {
-        guard !items.isEmpty else { return }
-        queuedMessages = items + queuedMessages
-        queueView.show(queuedMessages)
-        if let notice { showNotice(notice, destructive: true) }
-        needsLayout = true
-        onResize?()
     }
 
     private func enqueueCurrent(words: String, files: [Drop], for target: MessageTarget) {
@@ -540,9 +520,7 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
 
     private func updateNotice() {
         let changed: Bool
-        if let customNotice {
-            changed = noticeView.show(customNotice.text, destructive: customNotice.destructive)
-        } else if isHeld {
+        if isHeld {
             changed = noticeView.show(CatWords.heldDraft, destructive: true)
         } else if let mentioned = MessageTarget.mentioned(in: textView.string, among: mentionable) {
             changed = noticeView.show(CatWords.mentioning(mentioned), destructive: false)
@@ -794,9 +772,7 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
 
     func textDidChange(_ notification: Notification) {
         dictation?.edited(to: textView.string)
-        customNotice = nil
         updateNotice()
-        questionDrawer.updateComposerHasText(hasDraft)
         light()
         updateActionButton()
         onDraftChanged?(textView.string, attachments)
@@ -847,9 +823,7 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
         textView.string = said?.text ?? text
         textView.undoManager?.removeAllActions()
         restoreAttachments(drops)
-        customNotice = nil
         updateNotice()
-        questionDrawer.updateComposerHasText(hasDraft)
         light()
         updateActionButton()
         needsLayout = true
@@ -858,7 +832,6 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
     func answerDrawer(with words: String) -> Bool {
         guard questionDrawer.answerCurrentPart(with: words) else { return false }
         textView.string = ""
-        questionDrawer.updateComposerHasText(false)
         light()
         updateActionButton()
         onDraftChanged?("", attachments)
@@ -889,7 +862,6 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
             return
         }
         textView.string = ""
-        customNotice = nil
         updateNotice()
         light()
         let files = takeAttachments()

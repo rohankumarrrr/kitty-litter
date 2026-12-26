@@ -353,9 +353,9 @@ final class BubbleView: BalloonView {
         opensHere = content.threadID.map(opensInMessages)
         func open(_ threadID: String) {
             if opensInMessages(threadID) {
-                add("Open", .plain, .show(threadID: threadID))
+                add("Open", .quiet, .show(threadID: threadID))
             } else {
-                add(CatWords.openInT3, .plain, .open(threadID: threadID))
+                add(CatWords.openInT3, .quiet, .open(threadID: threadID))
             }
         }
 
@@ -375,7 +375,7 @@ final class BubbleView: BalloonView {
             if canReplace { add("Replace", .filled, .replace(text)) }
         case .line(_, let threadID), .notice(_, _, let threadID, _):
             if let threadID { open(threadID) }
-            if let pane = content.settingsPane { add(CatWords.openSystemSettings, .plain, .settings(pane)) }
+            if let pane = content.settingsPane { add(CatWords.openSystemSettings, .quiet, .settings(pane)) }
         case .approval(let request, _, _):
             if ApprovalPolicy.offersSessionAllow(request.kind) {
                 add("Allow for this session", .text, .approval(request, .acceptForSession))
@@ -384,7 +384,7 @@ final class BubbleView: BalloonView {
             add("Deny", .outlined, .approval(request, .decline))
             add("Allow", .filled, .approval(request, .accept))
         case .inbox:
-            add("Open", .plain, .openMessages)
+            add("Open", .quiet, .openMessages)
         }
     }
 }

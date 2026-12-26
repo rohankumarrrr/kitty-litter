@@ -230,30 +230,24 @@ enum OpalSections {
         let swFocused = QuietSwitch()
         swFocused.isOn = true
         swFocused.forcedFocus = true
-        let swSmall = QuietSwitch(size: .small)
-        swSmall.isOn = true
         let swDisarmed = QuietSwitch()
         swDisarmed.isOn = true
         swDisarmed.isArmed = false
 
         let cbEmpty = QuietCheckbox()
         cbEmpty.title = "Empty"
-        cbEmpty.role = .body
         cbEmpty.sizeToFit()
         let cbTicked = QuietCheckbox()
         cbTicked.title = "Also send to Steve"
-        cbTicked.role = .body
         cbTicked.isOn = true
         cbTicked.sizeToFit()
         let cbFocused = QuietCheckbox()
         cbFocused.title = "Focused"
-        cbFocused.role = .body
         cbFocused.isOn = true
         cbFocused.forcedFocus = true
         cbFocused.sizeToFit()
         let cbDisarmed = QuietCheckbox()
         cbDisarmed.title = "Disarmed"
-        cbDisarmed.role = .body
         cbDisarmed.isArmed = false
         cbDisarmed.sizeToFit()
 
@@ -261,7 +255,7 @@ enum OpalSections {
         let focusedSegments = QuietSegments(["Steer", "Queue"], selected: 0)
         focusedSegments.forcedFocus = true
 
-        let toggles: [NSView] = [swOff, swOn, swFocused, swSmall, swDisarmed, cbEmpty, cbTicked, cbFocused, cbDisarmed]
+        let toggles: [NSView] = [swOff, swOn, swFocused, swDisarmed, cbEmpty, cbTicked, cbFocused, cbDisarmed]
         var x: CGFloat = 0
         for control in toggles {
             control.setFrameOrigin(NSPoint(x: x, y: 172 + (28 - control.frame.height) / 2))
