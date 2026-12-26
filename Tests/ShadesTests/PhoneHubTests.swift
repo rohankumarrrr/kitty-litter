@@ -1152,11 +1152,28 @@ final class PhoneHubTests: XCTestCase {
         )
         forgettingClient.quickestRetry = 0.1
         defer { forgettingClient.stop() }
+        let snapshotOnHub = {
+            let data = try? Data(contentsOf: stateDir.appendingPathComponent("snapshot.json"))
+            return data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        }
+        var didForget = false
+        var authExistsOnceForgotten: Bool?
         var hashesOnceForgotten: [String]?
-        forgettingClient.startForgettingPhones { hashesOnceForgotten = hashesOnHub() }
-        let forgotten = await until(seconds: 5) { hashesOnceForgotten != nil }
+        var snapshotOnceForgotten: [String: Any]?
+        forgettingClient.startForgettingPhones {
+            authExistsOnceForgotten = FileManager.default.fileExists(atPath: stateDir.appendingPathComponent("auth.json").path)
+            hashesOnceForgotten = hashesOnHub()
+            snapshotOnceForgotten = snapshotOnHub()
+            didForget = true
+        }
+        let forgotten = await until(seconds: 5) { didForget }
         XCTAssertTrue(forgotten)
-        XCTAssertEqual(hashesOnceForgotten, [], "the hub has thrown away every phone's key by the time it's said to have")
+        XCTAssertEqual(authExistsOnceForgotten, false, "the hub has removed auth.json by the time it says it has forgotten")
+        XCTAssertNil(hashesOnceForgotten)
+        let threadsOnceForgotten = try XCTUnwrap(snapshotOnceForgotten?["threads"] as? [String: Any])
+        let listedOnceForgotten = try XCTUnwrap(snapshotOnceForgotten?["listed"] as? [String: Any])
+        XCTAssertTrue(threadsOnceForgotten.isEmpty, "the hub has cleared every thread's words by the time it says it has forgotten")
+        XCTAssertTrue(listedOnceForgotten.isEmpty, "the hub has cleared every listed thread by the time it says it has forgotten")
 
         var revokedReq = URLRequest(url: try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/events?key=routines")))
         revokedReq.setValue("Bearer \(phoneToken)", forHTTPHeaderField: "Authorization")
