@@ -200,9 +200,7 @@ final class ComposerTests: XCTestCase {
             ])
         )
         var submitted: [(AgentQuestion, [[String]])] = []
-        var dismissed: [String] = []
         composer.onAnswerQuestion = { submitted.append(($0, $1)) }
-        composer.onDismissQuestion = { dismissed.append($0) }
 
         composer.show(.question(question))
         composer.showQuestion(question, kittenName: "Steve", jacket: nil)
@@ -242,7 +240,6 @@ final class ComposerTests: XCTestCase {
 
         try Press.click(composer.questionDrawer.dismiss)
         layout(composer, in: window)
-        XCTAssertEqual(dismissed, ["q1"])
         XCTAssertTrue(composer.questionDrawer.isHidden)
     }
 
@@ -303,12 +300,6 @@ final class ComposerTests: XCTestCase {
         XCTAssertTrue(composer.flushQueuedMessages())
         XCTAssertEqual(sent.last?.0, "Third queued\nFourth queued")
         XCTAssertTrue(composer.queuedMessages.isEmpty)
-
-        composer.restoreQueuedMessages([QueuedMessage(id: "r1", text: "Retry me", attachments: [], target: .thread(id: "t1", title: "Work"), alsoSent: false)], notice: "Couldn't send queued message.")
-        layout(composer, in: window)
-        XCTAssertEqual(composer.queuedMessages.map(\.text), ["Retry me"])
-        XCTAssertEqual(composer.noticeView.text, "Couldn't send queued message.")
-        XCTAssertTrue(composer.noticeView.isDestructive)
     }
 
     func testDictationReturnKeepsWordsAndSendWaitsForFinalWords() throws {

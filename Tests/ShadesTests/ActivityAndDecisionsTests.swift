@@ -620,7 +620,7 @@ final class ActivityAndDecisionsTests: XCTestCase {
 
         XCTAssertEqual(view.activityPage.boardViews.prefix(2).map(\.kittenName), ["Steve Pawsniak", "Clawde"], "grouped by kitten in fixed order")
         XCTAssertEqual(view.activityPage.ideasCount, 1)
-        XCTAssertEqual(view.strip.button(for: .activity)?.badge, 3, "Ideas never count in the Needs you badge")
+        XCTAssertEqual(view.strip.sectionButtons[.activity]?.badge, 3, "Ideas never count in the Needs you badge")
 
         let approvalRow = try XCTUnwrap(view.activityPage.allBoardRows.first { $0.rowID == "ap1" })
         XCTAssertTrue(approvalRow.alwaysShowsFullDetail, "approvals always show details whole")

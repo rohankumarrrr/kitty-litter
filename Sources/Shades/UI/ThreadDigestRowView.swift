@@ -11,14 +11,12 @@ final class ThreadDigestRowView: ChannelRowView {
     private let digest: ThreadDigest
     private let channel: String
     private let said: [(look: ChannelSpeakerLook, message: ChannelMessage)]
-    private let now: () -> Date
     private var blocks: [(top: CGFloat, height: CGFloat)] = []
     private var cachedTexts: (textSize: TextSize, fontFamily: String?, values: [NSAttributedString])?
     private var fitted: (width: CGFloat, textSize: TextSize, fontFamily: String?, height: CGFloat)?
 
-    init(digest: ThreadDigest, in book: ChannelBook, now: @escaping () -> Date) {
+    init(digest: ThreadDigest, in book: ChannelBook) {
         self.digest = digest
-        self.now = now
         channel = digest.channel.map(book.name) ?? book.title(ofThread: digest.threadID)
         said = ([digest.parent] + [digest.latest].compactMap { $0 }).map { (ChannelSpeakerLook($0.speaker, in: book), $0) }
         super.init(frame: .zero)

@@ -60,7 +60,7 @@ enum Opal {
         default: (chroma, 0, x)
         }
         let m = lightness - chroma / 2
-        return [r, g, b].reduce(UInt32(0)) { $0 << 8 | UInt32(((($1 + m) * 255).rounded()).clamped(0, 255)) }
+        return [r, g, b].reduce(UInt32(0)) { $0 << 8 | UInt32((($1 + m) * 255).rounded()) }
     }
 
     private static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
@@ -99,8 +99,4 @@ enum Opal {
         }
         return 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
     }
-}
-
-private extension CGFloat {
-    func clamped(_ low: CGFloat, _ high: CGFloat) -> CGFloat { Swift.min(Swift.max(self, low), high) }
 }

@@ -53,7 +53,7 @@ final class CatWindowsTests: XCTestCase {
         let view = BubbleView(frame: .zero)
         _ = view.update(.reply(text: "Shorter.", done: true, threadID: "t", note: nil, canReplace: true), keepingWidth: false, limitHeight: 600)
         XCTAssertEqual(buttons(view).map { $0.accessibilityLabel() }, ["Copy", "Open in T3", "Replace"])
-        XCTAssertEqual(buttons(view).map(\.style), [.text, .plain, .filled], "Replace is what you most likely want")
+        XCTAssertEqual(buttons(view).map(\.style), [.text, .quiet, .filled], "Replace is what you most likely want")
         XCTAssertEqual(try XCTUnwrap(buttons(view).last).frame.maxX, view.body.maxX - Opal.Space.large, accuracy: 1)
 
         _ = view.update(.reply(text: "The answer.", done: true, threadID: "t", note: nil), keepingWidth: false, limitHeight: 600)

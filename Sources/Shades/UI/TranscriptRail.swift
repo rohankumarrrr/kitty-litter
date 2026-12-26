@@ -181,13 +181,8 @@ final class TranscriptRail: QuietView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func update(turns next: [Turn], version: Int? = nil, activeID nextActive: String?, viewportHeight: CGFloat) {
-        let turnsChanged: Bool
-        if let version, let lastTurnsVersion, version == lastTurnsVersion {
-            turnsChanged = false
-        } else {
-            turnsChanged = next != turns
-        }
+    func update(turns next: [Turn], version: Int, activeID nextActive: String?, viewportHeight: CGFloat) {
+        let turnsChanged = version != lastTurnsVersion && next != turns
         let heightChanged = viewportHeight != lastViewportHeight
         guard turnsChanged || heightChanged || nextActive != activeID else { return }
         lastTurnsVersion = version

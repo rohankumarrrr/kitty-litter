@@ -96,7 +96,7 @@ final class ChannelsWindowTests: XCTestCase {
         let view = view()
         view.show(book())
         XCTAssertEqual(view.selection, .activity)
-        XCTAssertEqual(view.strip.button(for: .activity)?.isOpen, true)
+        XCTAssertEqual(view.strip.sectionButtons[.activity]?.isOpen, true)
         XCTAssertTrue(view.threadPane.isHidden, "with no thread open")
     }
 
@@ -105,11 +105,11 @@ final class ChannelsWindowTests: XCTestCase {
         let book = book()
         view.show(book)
         view.selectSection(.kittens)
-        let row = try XCTUnwrap(view.kittensPanel.kittenButton(for: .of(steve)))
+        let row = try XCTUnwrap(view.kittensPanel.kittenButtons[.of(steve)])
         row.press(at: nil)
         XCTAssertEqual(view.selection, .channel(.of(steve)))
         XCTAssertTrue(row.isSelected)
-        XCTAssertEqual(view.strip.button(for: .activity)?.isOpen, false)
+        XCTAssertEqual(view.strip.sectionButtons[.activity]?.isOpen, false)
         XCTAssertFalse(view.kittenPage.isHidden)
         XCTAssertEqual(view.kittenPage.channelID, .of(steve))
         XCTAssertEqual(view.kittenPage.recentRows.map(\.content.id), ["t"])
@@ -119,12 +119,12 @@ final class ChannelsWindowTests: XCTestCase {
     func testVoiceOverHearsWhichPlaceIsShownAndWhetherDoNotDisturbIsOn() throws {
         let view = view()
         view.show(book())
-        let activity = try XCTUnwrap(view.strip.button(for: .activity))
+        let activity = try XCTUnwrap(view.strip.sectionButtons[.activity])
         XCTAssertEqual(activity.accessibilityRole(), .radioButton)
         XCTAssertEqual(activity.accessibilityValue() as? Int, 1)
 
         view.selectSection(.kittens)
-        let steves = try XCTUnwrap(view.kittensPanel.kittenButton(for: .of(steve)))
+        let steves = try XCTUnwrap(view.kittensPanel.kittenButtons[.of(steve)])
         XCTAssertEqual(steves.accessibilityRole(), .radioButton)
         XCTAssertEqual(steves.accessibilityValue() as? Int, 0)
         XCTAssertTrue(steves.accessibilityPerformPress())
@@ -159,7 +159,7 @@ final class ChannelsWindowTests: XCTestCase {
         view.selectSection(.kittens)
         view.layoutSubtreeIfNeeded()
         for (channel, title) in [(ChannelID.shades, "Shades"), (.of(named), "Steve Pawsniak"), (.of(pepper), "Pepper")] {
-            let row = try XCTUnwrap(view.kittensPanel.kittenButton(for: channel))
+            let row = try XCTUnwrap(view.kittensPanel.kittenButtons[channel])
             XCTAssertTrue(try Press.click(row) === row, "\(title): the click lands on its row")
             XCTAssertEqual(view.selection, .channel(channel), title)
             XCTAssertTrue(row.isSelected, title)
@@ -170,7 +170,7 @@ final class ChannelsWindowTests: XCTestCase {
             view.perform(try XCTUnwrap(MessagesShortcut(keyCode: code, characters: nil, modifiers: .command)))
             XCTAssertEqual(view.selection, ChannelSelection(place))
         }
-        XCTAssertTrue(try XCTUnwrap(view.kittensPanel.kittenButton(for: .of(pepper))).accessibilityPerformPress())
+        XCTAssertTrue(try XCTUnwrap(view.kittensPanel.kittenButtons[.of(pepper)]).accessibilityPerformPress())
         XCTAssertEqual(view.selection, .channel(.of(pepper)), "and VoiceOver's press opens it too")
     }
 
@@ -806,8 +806,6 @@ final class ChannelsWindowTests: XCTestCase {
         view.layoutSubtreeIfNeeded()
         XCTAssertTrue(view.kittenPage.isHidden)
         XCTAssertTrue(view.pane.isHidden)
-        XCTAssertTrue(view.threadEdge.isHidden)
-        XCTAssertGreaterThanOrEqual(view.threadPane.frame.width, ChannelsView.threadWidths.lowerBound)
         XCTAssertEqual(view.threadPane.frame.minX, view.panel.minX)
         XCTAssertEqual(view.threadPane.frame.maxX, ChannelsWindow.minimumSize.width - Opal.Space.small, "in the panel, inset from the window")
     }
@@ -820,7 +818,6 @@ final class ChannelsWindowTests: XCTestCase {
         window.view.layoutSubtreeIfNeeded()
         let view = window.view
         XCTAssertEqual(view.threadPane.frame.width, view.panel.width, "full-page thread fills the inset panel")
-        XCTAssertTrue(view.threadEdge.isHidden)
 
         window.window.setContentSize(ChannelsWindow.minimumSize)
         view.layoutSubtreeIfNeeded()
@@ -938,7 +935,7 @@ final class ChannelsWindowTests: XCTestCase {
 
         view.perform(key)
         view.layoutSubtreeIfNeeded()
-        let steveButton = try XCTUnwrap(view.kittensPanel.kittenButton(for: .of(steve)))
+        let steveButton = try XCTUnwrap(view.kittensPanel.kittenButtons[.of(steve)])
         XCTAssertTrue(window.makeFirstResponder(steveButton), "Tab can reach the sidebar's buttons")
         view.perform(key)
         XCTAssertFalse((window.firstResponder as? NSView)?.isDescendant(of: view.kittensPanel) ?? false, "and none keeps the keyboard once it's hidden")
@@ -1019,10 +1016,10 @@ final class ChannelsWindowTests: XCTestCase {
         let form = SettingsForm(settings: Settings(), channels: [])
         return [
             ("Settings", { $0.openSettings(form) }),
-            ("Routines", { $0.selectCustomSection(ChannelsView.routinesSectionID) }),
+            ("Routines", { $0.openRoutines() }),
             ("Usage", { $0.openUsage() }),
             ("Settings over Usage", { $0.openUsage(); $0.openSettings(form) }),
-            ("Settings over Routines", { $0.selectCustomSection(ChannelsView.routinesSectionID); $0.openSettings(form) }),
+            ("Settings over Routines", { $0.openRoutines(); $0.openSettings(form) }),
         ]
     }
 
@@ -1502,7 +1499,6 @@ extension ChannelsWindowTests {
 
         let book = ChannelBook.build(kittens: [plain, Kitten(name: "Sunny", role: "", covers: "", folder: "/k/sunny", color: 0xffcc00)], threads: [], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false)
         XCTAssertEqual(ChannelSpeakerLook(.kitten("/k/sunny"), in: book).bubbleText, MessagesInk.text, "Opal's body words on its dark bubble, lit at its edge")
-        XCTAssertEqual(ChannelSpeakerLook(.kitten("/k/sunny"), in: book).words, 0x000000, "while a phone fills it in its colour, with dark words")
         XCTAssertEqual(ChannelSpeakerLook(.you, in: book).bubbleText, MessagesInk.text, "Opal's body words on your selected violet-black")
     }
 }
@@ -1539,15 +1535,6 @@ extension ChannelsWindowTests {
         for (name, look) in looks() {
             let ratio = Self.contrast(look.bubbleText, look.bubbleFill)
             XCTAssertGreaterThanOrEqual(ratio, 4.5, "\(name) gives \(ratio)")
-        }
-    }
-
-    func testWordsStillReadWhileAReplyIsStillComing() {
-        for (name, look) in looks() {
-            for appearance in [NSAppearance.Name.aqua, .darkAqua] {
-                let ratio = Self.contrast(resolved(look.text(fadedTo: 0.55), in: appearance), resolved(look.fill(fadedTo: 0.55), in: appearance))
-                XCTAssertGreaterThanOrEqual(ratio, 4.5, "\(name) in \(appearance.rawValue) gives \(ratio)")
-            }
         }
     }
 
@@ -1715,7 +1702,6 @@ extension ChannelsWindowTests {
         let book = ChannelBook.build(kittens: kittens, threads: [], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false)
         let yours = ChannelSpeakerLook(.you, in: book)
         XCTAssertEqual(yours.bubble, Opal.selected)
-        XCTAssertGreaterThanOrEqual(Opal.contrast(try XCTUnwrap(yours.words), Opal.selected), 4.5)
         for kitten in kittens {
             let look = ChannelSpeakerLook(.kitten(kitten.id), in: book)
             XCTAssertEqual(look.bubble, kitten.color, "\(kitten.name) keeps its colour")
@@ -1876,15 +1862,15 @@ extension ChannelsWindowTests {
         view.show(book())
         view.selectSection(.kittens)
         view.layoutSubtreeIfNeeded()
-        let standard = try XCTUnwrap(view.kittensPanel.kittenButton(for: .of(steve))).frame.height
-        let featuredStandard = try XCTUnwrap(view.kittensPanel.kittenButton(for: .shades)).frame.height
+        let standard = try XCTUnwrap(view.kittensPanel.kittenButtons[.of(steve)]).frame.height
+        let featuredStandard = try XCTUnwrap(view.kittensPanel.kittenButtons[.shades]).frame.height
         let line = TypeRole.body.line
         let featuredLines = TypeRole.name.line + TypeRole.caption.line
         MessagesInk.textSize = .larger
         view.restyle()
         view.layoutSubtreeIfNeeded()
-        let larger = try XCTUnwrap(view.kittensPanel.kittenButton(for: .of(steve))).frame.height
-        let featuredLarger = try XCTUnwrap(view.kittensPanel.kittenButton(for: .shades)).frame.height
+        let larger = try XCTUnwrap(view.kittensPanel.kittenButtons[.of(steve)]).frame.height
+        let featuredLarger = try XCTUnwrap(view.kittensPanel.kittenButtons[.shades]).frame.height
         XCTAssertEqual(larger - standard, TypeRole.body.line - line, "a row grows as its name does")
         XCTAssertEqual(featuredLarger - featuredStandard, (TypeRole.name.line + TypeRole.caption.line) - featuredLines, "featured Shades row grows as both its lines do")
     }

@@ -273,21 +273,9 @@ private final class SegmentElement: NSAccessibilityElement {
 }
 
 final class QuietSwitch: SettingsControl {
-    enum Size {
-        case standard
-        case small
+    private static let trackSize = NSSize(width: Opal.Space.block, height: Opal.Space.large + Opal.Space.hair)
+    private static let knobSide = trackSize.height - Opal.line * 2
 
-        var track: NSSize {
-            switch self {
-            case .standard: NSSize(width: Opal.Space.block, height: Opal.Space.large + Opal.Space.hair)
-            case .small: NSSize(width: Opal.Space.row, height: Opal.Space.medium + Opal.Space.hair)
-            }
-        }
-
-        var knob: CGFloat { track.height - Opal.line * 2 }
-    }
-
-    let size: Size
     var title = "" { didSet { setAccessibilityLabel(title) } }
     var isOn = false {
         didSet {
@@ -302,16 +290,15 @@ final class QuietSwitch: SettingsControl {
     private let knob = CALayer()
     private let focusRing = QuietFocus.Ring()
 
-    init(size: Size = .standard) {
-        self.size = size
-        super.init(frame: NSRect(origin: .zero, size: size.track))
+    init() {
+        super.init(frame: NSRect(origin: .zero, size: Self.trackSize))
         wantsLayer = true
         clipsToBounds = false
         layer?.masksToBounds = false
         track.borderWidth = Opal.line
-        Opal.roundCapsule(track, height: size.track.height)
+        Opal.roundCapsule(track, height: Self.trackSize.height)
         layer?.addSublayer(track)
-        Opal.roundCapsule(knob, height: size.knob)
+        Opal.roundCapsule(knob, height: Self.knobSide)
         Opal.Lift.control.raise(knob, flipped: isFlipped)
         track.addSublayer(knob)
         focusRing.install(on: self)
@@ -334,7 +321,7 @@ final class QuietSwitch: SettingsControl {
     override func press(at point: NSPoint?) { toggle() }
 
     private var knobPosition: CGPoint {
-        let side = size.knob
+        let side = Self.knobSide
         let x = isOn ? bounds.width - Opal.line - side / 2 : Opal.line + side / 2
         return CGPoint(x: x, y: bounds.height / 2)
     }
@@ -346,7 +333,7 @@ final class QuietSwitch: SettingsControl {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         track.frame = bounds
-        knob.bounds = CGRect(x: 0, y: 0, width: size.knob, height: size.knob)
+        knob.bounds = CGRect(x: 0, y: 0, width: Self.knobSide, height: Self.knobSide)
         knob.backgroundColor = knobColor
         if !animated {
             track.backgroundColor = fill.cgColor
@@ -376,7 +363,6 @@ final class QuietCheckbox: SettingsControl {
     static let inset = Opal.Space.tight
 
     var title = "" { didSet { needsDisplay = true; setAccessibilityLabel(title) } }
-    var role: TypeRole = .caption { didSet { sizeToFit(); needsDisplay = true } }
     var isOn = false {
         didSet {
             guard isOn != oldValue else { return }
@@ -412,7 +398,7 @@ final class QuietCheckbox: SettingsControl {
     required init?(coder: NSCoder) { fatalError() }
 
     private var label: NSAttributedString {
-        role.words(title, role == .caption ? MessagesInk.soft : MessagesInk.text)
+        TypeRole.caption.words(title, MessagesInk.soft)
     }
 
     fileprivate var boxRect: NSRect {
@@ -421,7 +407,7 @@ final class QuietCheckbox: SettingsControl {
 
     func sizeToFit() {
         let textWidth = title.isEmpty ? 0 : Opal.Space.small + ceil(label.size().width)
-        let height = max(Self.boxSide, role.line) + Self.inset
+        let height = max(Self.boxSide, TypeRole.caption.line) + Self.inset
         setFrameSize(NSSize(width: Self.inset + Self.boxSide + textWidth + Self.inset, height: height))
     }
 
@@ -628,15 +614,7 @@ final class OpalSearchField: QuietView, NSTextFieldDelegate {
     let surfaceFill: NSColor
     var shortcut: String? { didSet { needsLayout = true; needsDisplay = true } }
     var onChange: ((String) -> Void)?
-    var onSubmit: ((String) -> Void)?
     var onEscape: (() -> Void)?
-    var forcedFocus = false { didSet { updateRing(); needsDisplay = true } }
-    var isArmed = true {
-        didSet {
-            input.isEnabled = isArmed
-            alphaValue = isArmed ? 1 : 0.5
-        }
-    }
 
     private let focusRing = QuietFocus.Ring()
 
@@ -670,14 +648,13 @@ final class OpalSearchField: QuietView, NSTextFieldDelegate {
         set { input.stringValue = newValue }
     }
 
-    private var isEditing: Bool { forcedFocus || (input.currentEditor() != nil && window?.isKeyWindow == true) }
+    private var isEditing: Bool { input.currentEditor() != nil && window?.isKeyWindow == true }
 
     private func updateRing() {
         focusRing.update(on: self, rect: bounds, corner: corner, shown: isEditing, animated: false)
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard isArmed else { return }
         window?.makeFirstResponder(input)
     }
 
@@ -719,7 +696,6 @@ final class OpalSearchField: QuietView, NSTextFieldDelegate {
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         switch commandSelector {
         case #selector(NSResponder.insertNewline(_:)):
-            onSubmit?(input.stringValue)
             return true
         case #selector(NSResponder.cancelOperation(_:)):
             onEscape?()

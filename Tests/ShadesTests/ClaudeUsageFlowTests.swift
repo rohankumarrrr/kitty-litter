@@ -124,7 +124,7 @@ final class ClaudeUsageFlowTests: XCTestCase {
         XCTAssertEqual(view.banners.entries.map(\.id), ["focus"])
 
         let line = "Claude: 84% of this week used, resets Mon 8 PM · checked 4m ago"
-        view.setUsageLine(line, symbol: "gauge.with.needle", tone: .warning)
+        view.setUsageLine(line)
         view.layoutSubtreeIfNeeded()
         XCTAssertEqual(view.banners.entries.map(\.id), ["focus", "usage"])
         XCTAssertEqual(view.banners.entries.last?.message, line)

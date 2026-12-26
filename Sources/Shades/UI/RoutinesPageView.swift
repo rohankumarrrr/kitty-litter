@@ -31,7 +31,6 @@ final class RoutinesPageView: QuietView {
     private let noteView = RoutinesNoteView(CatWords.routinesNote)
     private(set) var groupHeaders: [RoutinesKittenHeader] = []
     private(set) var routineRows: [RoutineRowView] = []
-    private(set) var emptyState: OpalEmptyState?
 
     private var book: ChannelBook?
     private var lastGroups: [RoutineGroup]?
@@ -80,7 +79,6 @@ final class RoutinesPageView: QuietView {
         contentViews = []
         groupHeaders = []
         routineRows = []
-        emptyState = nil
 
         if groups.isEmpty {
             let empty = OpalEmptyState(
@@ -88,7 +86,6 @@ final class RoutinesPageView: QuietView {
                 title: CatWords.routinesEmptyTitle,
                 message: CatWords.routinesEmptyMessage
             )
-            emptyState = empty
             contentViews.append(empty)
             columnView.addSubview(empty)
         } else {

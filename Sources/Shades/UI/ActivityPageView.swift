@@ -579,8 +579,6 @@ private final class PulsingStatusDot: QuietView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    var isAnimating: Bool { loop.isRunning }
-
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func viewDidMoveToWindow() {
@@ -598,16 +596,11 @@ private final class ActivityShimmerLabel: QuietView {
     private var text: NSAttributedString
     private lazy var shimmer = Shimmer(on: self)
 
-    var isShimmering: Bool {
-        get { shimmer.isOn }
-        set { shimmer.isOn = newValue }
-    }
-
     init(_ text: NSAttributedString, isShimmering: Bool) {
         self.text = text
         super.init(frame: .zero)
         wantsLayer = true
-        self.isShimmering = isShimmering
+        shimmer.isOn = isShimmering
     }
 
     @available(*, unavailable)
@@ -758,11 +751,6 @@ final class ActivityProgressRow: SettingsControl {
         let size = words.size()
         cachedAge = (text, words, size)
         return (words, size)
-    }
-
-    private var trailingWidth: CGFloat {
-        let ageW = ceil(ageDisplay().size.width)
-        return ageW + cachedActionsWidth
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -1135,12 +1123,9 @@ final class ActivityPageView: QuietView {
         }
     }
 
-    private func ownerMeta(kitten: Kitten?, threadTitle: String, fallbackName: String? = nil) -> (key: String, name: String, jacket: UInt32?) {
+    private func ownerMeta(kitten: Kitten?) -> (key: String, name: String, jacket: UInt32?) {
         if let kitten {
             return (kitten.id, kitten.name, ChannelSpeakerLook.color(of: kitten))
-        }
-        if let fallbackName, !fallbackName.isEmpty {
-            return ("own:\(fallbackName)", fallbackName, nil)
         }
         return ("shades", CatWords.shades, nil)
     }
@@ -1213,7 +1198,7 @@ final class ActivityPageView: QuietView {
 
     private func item(for request: ApprovalRequest, in book: ChannelBook, currentNow: Date) -> ItemDraft {
         let kitten = book.kitten(of: request.id)
-        let owner = ownerMeta(kitten: kitten, threadTitle: request.threadTitle)
+        let owner = ownerMeta(kitten: kitten)
         let threadID = book.thread(holding: request.id, else: request.threadID)
         let cleanTitle = kitten.map { ChannelBook.title(of: request.threadTitle, owner: $0) } ?? request.threadTitle
         let age = CatWords.age(of: request.createdAt, now: currentNow)
@@ -1276,7 +1261,7 @@ final class ActivityPageView: QuietView {
 
     private func item(for question: AgentQuestion, in book: ChannelBook) -> ItemDraft {
         let kitten = book.kitten(of: question.id)
-        let owner = ownerMeta(kitten: kitten, threadTitle: question.threadTitle)
+        let owner = ownerMeta(kitten: kitten)
         let threadID = book.thread(holding: question.id, else: question.threadID)
         let cleanTitle = kitten.map { ChannelBook.title(of: question.threadTitle, owner: $0) } ?? question.threadTitle
         let text = question.text.isEmpty ? CatWords.unreadableQuestion : question.text
@@ -1325,7 +1310,7 @@ final class ActivityPageView: QuietView {
 
     private func item(for entry: InboxEntry, in book: ChannelBook, currentNow: Date) -> ItemDraft {
         let kitten = book.kitten(of: entry.id)
-        let owner = ownerMeta(kitten: kitten, threadTitle: entry.threadTitle)
+        let owner = ownerMeta(kitten: kitten)
         let age = CatWords.age(of: entry.at, now: currentNow)
         let openTitle = book.knows(thread: entry.threadID) ? CatWords.viewThread : CatWords.openInT3
 
@@ -1567,7 +1552,7 @@ final class ActivityPageView: QuietView {
                 } else if let thread = book.threads[id] {
                     let ownerKitten = thread.owner.flatMap { book.kitten($0) }
                     let title = book.title(ofThread: id)
-                    let owner = ownerMeta(kitten: ownerKitten, threadTitle: title)
+                    let owner = ownerMeta(kitten: ownerKitten)
                     let preview = thread.replies.last?.text ?? thread.parent.text ?? ""
                     let meta = CatWords.age(of: thread.latest.at, now: currentNow)
                     let spec = RowSpec(
@@ -1602,7 +1587,7 @@ final class ActivityPageView: QuietView {
                     })
                 } else if let thread = book.listed[id] {
                     let ownerKitten = KittenBoard.owner(of: thread, among: book.statuses.map(\.kitten))
-                    let owner = ownerMeta(kitten: ownerKitten, threadTitle: thread.title)
+                    let owner = ownerMeta(kitten: ownerKitten)
                     let detail = book.waitingOn[id].map { CatWords.waitingOn($0, sayingItsWords: true, now: currentNow) } ?? ""
                     let meta = CatWords.age(of: thread.updatedAt, now: currentNow)
                     let spec = RowSpec(

@@ -12,7 +12,6 @@ final class KittenPanel {
     private var rows: [KittenRow] { parts.compactMap { $0 as? KittenRow } }
     private var clickMonitor: Any?
     private(set) var isVisible = false
-    private(set) var selectedIndex: Int?
 
     var anchor: () -> (frame: NSRect, visible: NSRect) = { (.zero, .zero) }
     var onOpen: ((KittenStatus) -> Void)?
@@ -30,7 +29,6 @@ final class KittenPanel {
     func show(_ statuses: [KittenStatus]) {
         rows.forEach { $0.stopMotion() }
         parts.forEach { $0.removeFromSuperview() }
-        selectedIndex = nil
         let groups = [
             (CatWords.kittensTitle, statuses.filter { $0.state != .notSetUp }),
             (CatWords.kittenState(.notSetUp), statuses.filter { $0.state == .notSetUp }),
@@ -64,7 +62,6 @@ final class KittenPanel {
 
     func hide() {
         rows.forEach { $0.stopMotion() }
-        selectedIndex = nil
         if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
         clickMonitor = nil
         isVisible = false
@@ -72,36 +69,9 @@ final class KittenPanel {
         onChange?()
     }
 
-    func selectNext() {
-        let all = rows
-        guard !all.isEmpty else { return }
-        let next = selectedIndex.map { ($0 + 1) % all.count } ?? 0
-        select(index: next)
-    }
-
-    func selectPrevious() {
-        let all = rows
-        guard !all.isEmpty else { return }
-        let previous = selectedIndex.map { ($0 - 1 + all.count) % all.count } ?? (all.count - 1)
-        select(index: previous)
-    }
-
-    func openSelected() {
-        let all = rows
-        guard let selectedIndex, all.indices.contains(selectedIndex) else { return }
-        all[selectedIndex].onPress?()
-    }
-
     func reposition() {
         guard isVisible else { return }
         place()
-    }
-
-    private func select(index: Int) {
-        selectedIndex = index
-        for (current, row) in rows.enumerated() {
-            row.isSelected = current == index
-        }
     }
 
     private func enter() {
@@ -185,7 +155,6 @@ final class KittenRow: NSView {
 
     var onPress: (() -> Void)?
     let status: KittenStatus
-    var isSelected = false { didSet { if isSelected != oldValue { needsDisplay = true } } }
 
     private let cat: KittenCat
     private let dot: OpalDot?
@@ -278,12 +247,9 @@ final class KittenRow: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        if hovering || isSelected {
+        if hovering {
             Ink.hex(Opal.controlHover).setFill()
             NSBezierPath(bounds, .control).fill()
-        }
-        if isSelected {
-            Opal.rowFocus(in: bounds, .control)
         }
 
         let left = Opal.Space.small + Self.catSide + Opal.Space.medium

@@ -110,10 +110,10 @@ final class PressRowsTests: XCTestCase {
         let window = try XCTUnwrap(pane.window, file: file, line: line)
         XCTAssertTrue(window.makeFirstResponder(pane.list), "the list takes the keyboard", file: file, line: line)
         let up = String(Character(UnicodeScalar(NSUpArrowFunctionKey)!))
-        for _ in 0..<20 where pane.currentRow !== row {
+        for _ in 0..<20 where pane.current !== row {
             try Press.key(up, keyCode: 126, on: pane.list, file: file, line: line)
         }
-        XCTAssertTrue(pane.currentRow === row, "↑ comes to it", file: file, line: line)
+        XCTAssertTrue(pane.current === row, "↑ comes to it", file: file, line: line)
     }
 
     private func tabs(from list: MessageList, to control: NSView) -> Bool {
@@ -307,11 +307,11 @@ final class PressRowsTests: XCTestCase {
         let newest = try row("y0:ask", in: pane)
         let older = try row("k0:reply", in: pane)
         XCTAssertTrue(pane.window?.makeFirstResponder(pane.list) == true)
-        XCTAssertTrue(pane.currentRow === newest, "Tab into a channel lands on its newest message")
+        XCTAssertTrue(pane.current === newest, "Tab into a channel lands on its newest message")
         try Press.key(String(Character(UnicodeScalar(NSUpArrowFunctionKey)!)), keyCode: 126, on: pane.list)
-        XCTAssertTrue(pane.currentRow === older, "↑ goes to the one before")
+        XCTAssertTrue(pane.current === older, "↑ goes to the one before")
         try Press.key(String(Character(UnicodeScalar(NSDownArrowFunctionKey)!)), keyCode: 125, on: pane.list)
-        XCTAssertTrue(pane.currentRow === newest, "↓ comes back")
+        XCTAssertTrue(pane.current === newest, "↓ comes back")
         try Press.key(String(Character(UnicodeScalar(NSUpArrowFunctionKey)!)), keyCode: 126, on: pane.list)
         try Press.key(" ", keyCode: 49, on: pane.list)
         XCTAssertEqual(heard.openedThread, "k", "Space opens the thread of the parent it's on")

@@ -51,11 +51,6 @@ final class StreamingReveal {
         }
     }
 
-    func revealImmediately() {
-        shownCount = fullText.count
-        carry = 0
-    }
-
     @discardableResult
     func tick(now: Date = Date()) -> Bool {
         let elapsed = max(now.timeIntervalSince(lastTickAt), 0)

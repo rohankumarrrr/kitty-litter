@@ -76,9 +76,9 @@ final class MessageRowTests: XCTestCase {
         let cases: [(name: String, row: () -> MessageRowView, width: CGFloat)] = [
             ("a kitten's, in a channel", { self.row(.kitten(self.steve.id)) }, 640),
             ("yours, whose time is at the right", { self.row(.you) }, 640),
-            ("a kitten's, in the narrowest thread pane", { self.row(.kitten(self.steve.id)) }, ChannelsView.threadWidths.lowerBound),
-            ("a kitten's with earlier notes, too long for its line", { self.row(.kitten(self.steve.id), notes: 2) }, ChannelsView.threadWidths.lowerBound),
-            ("yours, in the narrowest thread pane", { self.row(.you) }, ChannelsView.threadWidths.lowerBound),
+            ("a kitten's, in the narrowest thread pane", { self.row(.kitten(self.steve.id)) }, 320),
+            ("a kitten's with earlier notes, too long for its line", { self.row(.kitten(self.steve.id), notes: 2) }, 320),
+            ("yours, in the narrowest thread pane", { self.row(.you) }, 320),
             ("yours, also sent to a channel", {
                 let row = self.row(.you)
                 row.context = CatWords.repliedToThread("Rewrite the pricing copy so it sounds like a person wrote it")

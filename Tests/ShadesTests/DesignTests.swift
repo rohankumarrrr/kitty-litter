@@ -82,9 +82,8 @@ final class DesignTests: XCTestCase {
             ("dim", MessagesInk.dim, [MessagesInk.paper, MessagesInk.sidebar, MessagesInk.raised]),
             ("link", MessagesInk.link, [MessagesInk.paper, MessagesInk.sidebar, MessagesInk.hover, MessagesInk.press]),
             ("danger", MessagesInk.danger, [MessagesInk.paper, MessagesInk.hover, MessagesInk.press]),
-            ("pill", MessagesInk.pillText, [MessagesInk.pill]),
+            ("pill", MessagesInk.pillText, [MessagesInk.raised]),
             ("badge", MessagesInk.onBadge, [MessagesInk.badge]),
-            ("on the accent", MessagesInk.onAccent, [Ink.hex(Opal.primary)]),
             ("an open pull request's chip", ChannelMarkdown.chipWords("open"), [ChannelMarkdown.chipFill]),
             ("a merged pull request's chip", ChannelMarkdown.chipWords("merged"), [ChannelMarkdown.chipFill]),
             ("a closed pull request's chip", ChannelMarkdown.chipWords("closed"), [ChannelMarkdown.chipFill]),
@@ -178,7 +177,7 @@ final class DesignTests: XCTestCase {
             let tail = NSRect(x: 120, y: flipped ? body.maxY - 1 : body.minY - 11, width: 12, height: 12)
             let shape = NSBezierPath(roundedRect: body, xRadius: 20, yRadius: 20)
             shape.append(NSBezierPath(rect: tail))
-            let picture = Self.drawn(flipped: flipped) { Opal.card(in: body, light: .of(0x00ff00), shape: shape) }
+            let picture = Self.drawn(flipped: flipped) { Opal.drawCard(in: body, light: .of(0x00ff00), shape: shape) }
             // Outside the repo: NSBitmapImageRep counts a pixel's y from the picture's top.
             let tip = flipped ? tail.maxY - 2 : picture.size.height - tail.minY - 2
             var pixel = [Int](repeating: 0, count: 4)
@@ -202,7 +201,7 @@ final class DesignTests: XCTestCase {
         let light = Opal.Light.of(Opal.kittens[2])
         let card = NSRect(x: 8, y: 8, width: 300, height: 300)
         let tile = NSRect(x: 8, y: 8, width: 32, height: 32)
-        let icon = QuietButton("Copy", style: .plain)
+        let icon = QuietButton("Copy", style: .quiet)
         icon.symbol = "doc.on.doc"
         icon.setFrameSize(NSSize(width: 26, height: 26))
         let cases: [(name: String, work: () -> Void, fill: NSRect, fills: Double)] = [

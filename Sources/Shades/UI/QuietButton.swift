@@ -48,12 +48,8 @@ enum QuietFocus {
         Opal.drawFocus(in: rect, corner: corner, danger: danger, invalid: invalid)
     }
 
-    static func ring(capsule rect: NSRect, color: NSColor? = nil) {
-        guard let color else { return Opal.drawFocus(in: rect, corner: nil) }
-        let ring = NSBezierPath(capsule: rect, inset: Opal.line)
-        ring.lineWidth = Opal.Space.hair
-        color.setStroke()
-        ring.stroke()
+    static func ring(capsule rect: NSRect) {
+        Opal.drawFocus(in: rect, corner: nil)
     }
 
     static func rowRing(_ rect: NSRect, _ corner: Opal.Corner = .control) {
@@ -140,8 +136,6 @@ final class QuietButton: NSView, FocusUpdating {
         case quiet
         case text
         case danger
-
-        static let plain = Style.quiet
     }
 
     enum Size: Equatable {

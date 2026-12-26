@@ -23,7 +23,6 @@ final class DemoBackend: AgentBackend, @unchecked Sendable {
     private var schedules = DemoChannels.schedules
     var connectFails = false
     var stuck = false
-    var onOpen: ((String) -> Void)?
 
     init() {
         threads = [
@@ -408,7 +407,6 @@ final class DemoBackend: AgentBackend, @unchecked Sendable {
     func open(threadID: String) async throws {
         if connectFails { throw T3Error.noEnvironment }
         print("[demo] would open \(threadID) in T3")
-        DispatchQueue.main.async { self.onOpen?(threadID) }
     }
 
     func requestApproval(threadID: String = "demo-tidy", kind: ApprovalKind = .command, summary: String = "npm run build && npm test") {
@@ -624,7 +622,6 @@ final class DemoFacts {
 final class DemoContext: ScreenContextProviding, @unchecked Sendable {
     var isPrivate = false
     var fails = false
-    var regionCancelled = false
 
     func snapshot(_ options: CaptureOptions) async throws -> ScreenSnapshot {
         print("[demo] looked at the screen")
@@ -661,7 +658,6 @@ final class DemoContext: ScreenContextProviding, @unchecked Sendable {
 
     func pickRegion() async -> CGRect? {
         try? await Task.sleep(nanoseconds: 300_000_000)
-        if regionCancelled { return nil }
         let frame = await MainActor.run { NSScreen.screens.first?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900) }
         return CGRect(x: frame.midX - 160, y: frame.midY - 80, width: 320, height: 160)
     }
@@ -719,15 +715,11 @@ final class DemoVoice: VoiceEngine {
     }
 
     func end() async throws -> Transcript {
-        stop()
+        cancel()
         return Transcript(raw: "what's this button for", cleaned: "What's this button for?", audioSeconds: Date().timeIntervalSince(startedAt), latencySeconds: 0.02)
     }
 
     func cancel() {
-        stop()
-    }
-
-    private func stop() {
         feed?.cancel()
     }
 }

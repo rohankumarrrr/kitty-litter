@@ -14,7 +14,6 @@ final class WindowBanners: QuietView {
     var onLockdownOff: (() -> Void)?
 
     private var usageEntry: Entry?
-    private var usageAction: (() -> Void)?
     private var lastBook: ChannelBook?
     private var lastFocus: String?
 
@@ -28,24 +27,16 @@ final class WindowBanners: QuietView {
     }
 
     @discardableResult
-    func setUsageLine(
-        _ message: String?,
-        symbol: String = "gauge.with.needle",
-        tone: OpalBanner.Tone = .neutral,
-        action: (title: String, run: () -> Void)? = nil
-    ) -> Bool {
+    func setUsageLine(_ message: String?) -> Bool {
         if let message, !message.isEmpty {
             usageEntry = Entry(
                 id: "usage",
                 message: message,
-                symbol: symbol,
-                tone: tone,
-                actionTitle: action?.title
+                symbol: "gauge.with.needle",
+                tone: .warning
             )
-            usageAction = action?.run
         } else {
             usageEntry = nil
-            usageAction = nil
         }
         return apply(book: lastBook, focus: lastFocus)
     }
@@ -116,7 +107,6 @@ final class WindowBanners: QuietView {
                     switch entry.id {
                     case "dnd": self?.onDoNotDisturb?()
                     case "lockdown": self?.onLockdownOff?()
-                    case "usage": self?.usageAction?()
                     default: break
                     }
                 })

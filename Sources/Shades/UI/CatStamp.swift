@@ -22,17 +22,6 @@ enum CatStamp {
         context.draw(art, in: rect)
         context.restoreGState()
     }
-
-    @MainActor
-    static func png(_ pose: CatPose, jacket: UInt32?, dark: Bool, scale: Int) -> Data? {
-        let art = CatRenderer.uncached(for: pose, theme: dark ? .dark : .light, jacket: jacket)
-        let side = art.width * scale
-        guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return nil }
-        context.interpolationQuality = .none
-        context.draw(art, in: CGRect(x: 0, y: 0, width: side, height: side))
-        return context.makeImage().flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
-    }
 }
 
 @MainActor

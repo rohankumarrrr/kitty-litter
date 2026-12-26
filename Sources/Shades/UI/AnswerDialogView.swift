@@ -5,7 +5,6 @@ final class AnswerDialogView: QuietView, NSTextViewDelegate {
     static let maxWidth: CGFloat = Opal.Space.block * 18
     private static let inputHeight: CGFloat = Opal.Space.block * 3 + Opal.Space.large
     private static let avatarBox = Opal.Space.roomy
-    private static let avatarSide = Opal.Space.large
 
     let question: AgentQuestion?
     let choice: ChoiceRequest?
@@ -62,7 +61,6 @@ final class AnswerDialogView: QuietView, NSTextViewDelegate {
         question: AgentQuestion,
         kittenName: String,
         jacket: UInt32?,
-        askedAge: String? = nil,
         canViewThread: Bool = false
     ) {
         self.init(
@@ -70,7 +68,6 @@ final class AnswerDialogView: QuietView, NSTextViewDelegate {
             choice: nil,
             kittenName: kittenName,
             jacket: jacket,
-            askedAge: askedAge,
             canViewThread: canViewThread
         )
     }
@@ -150,7 +147,6 @@ final class AnswerDialogView: QuietView, NSTextViewDelegate {
         textView.onCommandReturn = { [weak self] in self?.submitTextByShortcut() }
         textView.onEscape = { [weak self] in self?.dismiss() }
         textView.onFocusChanged = { [weak self] focused in
-            self?.card.isInputFocused = focused
             self?.bodyContent.isInputFocused = focused
         }
         textView.placeholder = "Type your answer…"
@@ -603,8 +599,6 @@ private final class AnswerDialogBody: QuietView {
 final class AnswerDialogCard: QuietView {
     private static let avatarBox = Opal.Space.roomy
     private static let avatarSide = Opal.Space.large
-
-    var isInputFocused = false { didSet { if isInputFocused != oldValue { needsDisplay = true } } }
 
     private var subtitle = ""
     private var jacket: UInt32?

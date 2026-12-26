@@ -2,7 +2,6 @@ import AppKit
 
 enum ChannelMarkdown {
     static let codeHeaderHeight: CGFloat = Opal.Space.row + Opal.Space.large
-    static let copyRoom: CGFloat = codeHeaderHeight
     static let largestTable = 400
     private static let deepestIndent = 3
 
@@ -85,7 +84,7 @@ enum ChannelMarkdown {
                 item.append(line(block.spans ?? [], as: role, color: color, style: style))
                 result.append(item)
             case .quote:
-                let quote = NSTextBlock(fill: nil, padding: Opal.Space.large)
+                let quote = NSTextBlock(padding: Opal.Space.large)
                 quote.setWidth(0, type: .absoluteValueType, for: .padding, edge: .minY)
                 quote.setWidth(0, type: .absoluteValueType, for: .padding, edge: .maxY)
                 quote.setWidth(0, type: .absoluteValueType, for: .padding, edge: .maxX)
@@ -104,7 +103,7 @@ enum ChannelMarkdown {
                     result.append(table(rows, color: color))
                 }
             case .rule:
-                let rule = NSTextBlock(fill: nil, padding: 0)
+                let rule = NSTextBlock(padding: 0)
                 rule.setWidth(Opal.line, type: .absoluteValueType, for: .border, edge: .minY)
                 rule.setBorderColor(MessagesInk.line, for: .minY)
                 rule.setWidth(Opal.Space.large, type: .absoluteValueType, for: .margin, edge: .minY)
@@ -121,7 +120,7 @@ enum ChannelMarkdown {
     }
 
     private static func code(_ code: String, language: String?, color: NSColor) -> NSAttributedString {
-        let block = NSTextBlock(fill: nil, padding: Opal.Space.large)
+        let block = NSTextBlock(padding: Opal.Space.large)
         block.setWidth(codeHeaderHeight + Opal.Space.medium, type: .absoluteValueType, for: .padding, edge: .minY)
         block.setWidth(Opal.Space.medium, type: .absoluteValueType, for: .padding, edge: .maxY)
         block.setWidth(Opal.Space.large, type: .absoluteValueType, for: .margin, edge: .maxY)
@@ -242,12 +241,11 @@ final class ChannelCode: NSObject {
 }
 
 private extension NSTextBlock {
-    convenience init(fill: NSColor?, padding: CGFloat) {
+    convenience init(padding: CGFloat) {
         self.init()
         setValue(100, type: .percentageValueType, for: .width)
         setWidth(padding, type: .absoluteValueType, for: .padding)
         setWidth(Opal.Space.small, type: .absoluteValueType, for: .margin, edge: .maxY)
-        backgroundColor = fill
     }
 }
 
@@ -320,7 +318,6 @@ final class ChannelTextBlock {
     private(set) var isCut = false
     private let hasBlocks: Bool
     private let hasTables: Bool
-    private var cutAt: CGFloat = 0
 
     init(_ text: NSAttributedString) {
         storage = NSTextStorage(attributedString: text)
@@ -391,9 +388,8 @@ final class ChannelTextBlock {
             if count > cutPast {
                 let targetLast = lastWithWords >= 0 ? lastWithWords : maxLines - 1
                 isCut = true
-                cutAt = ceil(lastWithWords >= 0 ? lastWithWordsMaxY : maxYUpToLimit)
+                height = ceil(lastWithWords >= 0 ? lastWithWordsMaxY : maxYUpToLimit)
                 if hasBlocks {
-                    height = cutAt
                     right = width
                     self.width = width
                     return height
@@ -421,8 +417,7 @@ final class ChannelTextBlock {
         if rects.count > cutPast {
             let lastWithWords = rects.prefix(maxLines).lastIndex { $0.width > 0 } ?? maxLines - 1
             isCut = true
-            cutAt = ceil(rects.prefix(lastWithWords + 1).map(\.maxY).max() ?? 0)
-            height = cutAt
+            height = ceil(rects.prefix(lastWithWords + 1).map(\.maxY).max() ?? 0)
             right = width
             self.width = width
             return height

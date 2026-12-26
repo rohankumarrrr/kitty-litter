@@ -41,7 +41,7 @@ final class WindowPictureTests: XCTestCase {
         let pepper = self.pepper
         let form = self.form
         return [
-            ("open Routines", { $0.selectCustomSection(ChannelsView.routinesSectionID) }),
+            ("open Routines", { $0.openRoutines() }),
             ("open Usage", { $0.openUsage() }),
             ("open Settings", { $0.openSettings(form) }),
             ("close Settings", { $0.closeSettings() }),
@@ -129,7 +129,7 @@ final class WindowPictureTests: XCTestCase {
         XCTAssertTrue(view.isUsageOpen)
         XCTAssertEqual([opened, closed], [2, 1], "and starts again when it's back")
 
-        view.selectCustomSection(ChannelsView.routinesSectionID)
+        view.openRoutines()
         view.openSettings(form)
         view.closeSettings()
         XCTAssertTrue(view.customPage === view.routinesPage)

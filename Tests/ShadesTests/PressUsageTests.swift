@@ -115,7 +115,7 @@ final class PressUsageTests: XCTestCase {
         XCTAssertEqual(calls.opened, 1)
         XCTAssertTrue(view.customPage === view.usagePage)
 
-        try click(try XCTUnwrap(view.strip.button(for: .activity)), "Activity")
+        try click(try XCTUnwrap(view.strip.sectionButtons[.activity]), "Activity")
         XCTAssertFalse(view.isUsageOpen)
         XCTAssertEqual(calls.closed, 1, "leaving the page stops its updates")
     }

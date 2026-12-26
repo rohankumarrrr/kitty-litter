@@ -308,7 +308,6 @@ final class KittenPageTests: XCTestCase {
         XCTAssertFalse(view.threadPane.isHidden)
         XCTAssertTrue(view.pane.isHidden)
         XCTAssertTrue(view.kittenPage.isHidden)
-        XCTAssertTrue(view.threadEdge.isHidden)
         XCTAssertTrue(view.threadPane.composer.alsoSend.isHidden)
         XCTAssertEqual(view.threadPane.frame.width, view.panel.width, accuracy: 1)
 
@@ -347,25 +346,17 @@ final class KittenPageTests: XCTestCase {
         view.threadPane.header.extraTrailingActions = [
             ChannelHeader.ExtraAction("Compare", symbol: "arrow.left.arrow.right") { extraRan = true }
         ]
-        let accessory = QuietView(frame: NSRect(x: 0, y: 0, width: 80, height: 24))
-        view.threadPane.header.accessoryView = accessory
         view.layoutSubtreeIfNeeded()
 
         let compare = try XCTUnwrap(view.threadPane.header.buttons.first { $0.accessibilityLabel() == "Compare" })
         XCTAssertTrue(compare.accessibilityPerformPress())
         XCTAssertTrue(extraRan)
-        XCTAssertTrue(accessory.superview === view.threadPane.header)
-        XCTAssertLessThanOrEqual(accessory.frame.maxX, compare.frame.minX)
 
-        var usageClicked = false
-        view.setUsageLine("Claude 5h usage at 84%", symbol: "gauge.with.needle", tone: .warning, action: (title: "Details", run: { usageClicked = true }))
+        view.setUsageLine("Claude 5h usage at 84%")
         view.layoutSubtreeIfNeeded()
 
         XCTAssertEqual(view.banners.entries.map(\.id), ["usage"])
         XCTAssertEqual(view.banners.entries.first?.message, "Claude 5h usage at 84%")
-        let actionButton = try XCTUnwrap(allButtons(in: view.banners).first { $0.accessibilityLabel() == "Details" })
-        XCTAssertTrue(actionButton.accessibilityPerformPress())
-        XCTAssertTrue(usageClicked)
 
         view.setUsageLine(nil)
         view.layoutSubtreeIfNeeded()

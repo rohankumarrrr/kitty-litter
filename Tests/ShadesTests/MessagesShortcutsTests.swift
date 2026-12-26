@@ -217,15 +217,12 @@ final class MessagesShortcutsTests: XCTestCase {
 
     func testTheJumpBoxFiltersPlacesAndThreadsByName() {
         let book = book()
-        let titles = { (query: String) in JumpItem.matching(query, in: book).map(\.title) }
+        let titles = { (query: String) in JumpItem.grouped(query, in: book).items.filter { $0.group != .messages }.map(\.title) }
         XCTAssertEqual(titles("pep"), ["Pepper", "Budget"], "a place by its name first, then what's in it")
         XCTAssertEqual(titles("cover"), ["Cover letter"], "a thread by its title")
         XCTAssertEqual(titles("steve"), ["Steve", "Interview prep", "Cover letter", "Resume"], "the place first, then its threads, newest first")
         XCTAssertEqual(titles("letter cover"), ["Cover letter"], "every word, in any order")
         XCTAssertEqual(titles("zebra"), [])
-        XCTAssertEqual(Array(titles("").prefix(5)), ["Activity", "Threads", "Shades", "Steve", "Pepper"], "with nothing typed, every place, as the sidebar names it")
-        XCTAssertTrue(titles("general").isEmpty, "and there's no #general to jump to")
-        XCTAssertEqual(JumpItem.matching("cover", in: book).first?.selection, .thread("s2", in: .channel(.of(steve))))
     }
 
     func testTheJumpBoxOpensWhatsHighlighted() {

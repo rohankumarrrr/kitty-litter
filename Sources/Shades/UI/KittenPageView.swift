@@ -20,7 +20,6 @@ extension SpeechComposerTarget {
 }
 
 final class KittenPageView: QuietView, SpeechComposerTarget {
-    private static let tileSide = Opal.Space.block + Opal.Space.small
     private static let topBarHeight = Opal.Space.section
 
     var onOpenThread: ((String, ChannelID) -> Void)?
@@ -303,6 +302,7 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
     }
 
     func show(_ id: ChannelID, in book: ChannelBook, isNewSelection: Bool) {
+        guard case .kitten(let kittenID) = id else { return }
         let switching = id != channelID || self.book == nil
         let currentNow = now()
         let sameBook = !switching && self.book == book && snapshot != nil && currentNow.timeIntervalSince(snapshotAt) < Self.agesKeep
@@ -338,12 +338,12 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
         composer.show(target, label: nil, alsoSendTo: nil, mentionable: book.mentionable, replyToName: book.name(of: id))
         isShowing = false
 
-        let next = makeSnapshot(for: id, in: book, currentNow: currentNow)
+        let next = makeSnapshot(for: id, kittenID: kittenID, in: book, currentNow: currentNow)
         snapshotAt = currentNow
         let rebuilt = next.withoutAges != snapshot?.withoutAges
         snapshot = next
         if rebuilt {
-            rebuild(from: next, in: book)
+            rebuild(from: next, kittenID: kittenID, in: book)
         } else {
             showAges(in: next)
         }
@@ -363,9 +363,8 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
     }
 
     private func handleSend(words: String, target: MessageTarget, files: [Drop]) {
-        let named = target == .router ? MessageTarget.mentioned(in: words, among: book?.mentionable ?? []) : nil
         clearDraft(for: channelID)
-        switch named.map(MessageTarget.newThread) ?? target {
+        switch target {
         case .newThread(let kitten):
             let topic = "sent-\(UUID().uuidString)"
             let typing = window?.firstResponder === composer.textView
@@ -484,36 +483,22 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
         }
     }
 
-    private func makeSnapshot(for id: ChannelID, in book: ChannelBook, currentNow: Date) -> Snapshot {
+    private func makeSnapshot(for id: ChannelID, kittenID: String, in book: ChannelBook, currentNow: Date) -> Snapshot {
         let title = book.name(of: id)
-        let status: KittenStatus? = switch id {
-        case .shades: nil
-        case .kitten(let kittenID): book.statuses.first { $0.kitten.id == kittenID }
-        }
-        let subtitle: String = switch id {
-        case .shades:
-            CatWords.shadesSubtitle
-        case .kitten:
-            if let status {
-                if status.state == .idle {
-                    status.kitten.role
-                } else {
-                    "\(status.kitten.role) · \(CatWords.kittenState(status.state))"
-                }
+        let status = book.statuses.first { $0.kitten.id == kittenID }
+        let subtitle: String = if let status {
+            if status.state == .idle {
+                status.kitten.role
             } else {
-                ""
+                "\(status.kitten.role) · \(CatWords.kittenState(status.state))"
             }
+        } else {
+            ""
         }
         let jacket = status.flatMap { ChannelSpeakerLook.color(of: $0.kitten) }
         let notifications = book.waiting.notifications[id.settingsKey] ?? ChannelNotifications()
-        let issueCount: Int = switch id {
-        case .shades: 0
-        case .kitten(let kittenID): book.issues.first(where: { $0.kitten.id == kittenID })?.threads.count ?? 0
-        }
-        let backlog: Backlog = switch id {
-        case .shades: Backlog()
-        case .kitten(let kittenID): backlogs[kittenID] ?? Backlog()
-        }
+        let issueCount = book.issues.first(where: { $0.kitten.id == kittenID })?.threads.count ?? 0
+        let backlog = backlogs[kittenID] ?? Backlog()
 
         let allForKitten = SidebarThreadEntry.forChannel(id, in: book)
 
@@ -546,10 +531,7 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
         if !recent.isEmpty { recent[recent.count - 1].showsDivider = false }
 
         let isCut = book.channel(id)?.isCut ?? false
-        let allRoutines: [RoutineEntry] = switch id {
-        case .shades: []
-        case .kitten(let kittenID): RoutineBoard.entries(forKitten: kittenID, in: book, now: currentNow)
-        }
+        let allRoutines = RoutineBoard.entries(forKitten: kittenID, in: book, now: currentNow)
         let shownRoutines = Array(allRoutines.prefix(RoutineBoard.kittenPageLimit))
 
         return Snapshot(
@@ -575,11 +557,8 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
         for (row, content) in zip(recentRows, snap.recent) { row.update(content: content) }
     }
 
-    private func rebuild(from snap: Snapshot, in book: ChannelBook) {
-        let status: KittenStatus? = switch snap.channelID {
-        case .shades: nil
-        case .kitten(let kittenID): book.statuses.first { $0.kitten.id == kittenID }
-        }
+    private func rebuild(from snap: Snapshot, kittenID: String, in book: ChannelBook) {
+        let status = book.statuses.first { $0.kitten.id == kittenID }
         headerView.configure(
             title: snap.title,
             subtitle: snap.subtitle,
@@ -618,17 +597,17 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
 
         if !snap.inProgress.isEmpty {
             let header = PageSectionHeader(title: "In progress", count: snap.inProgress.count)
-            addSectionView(header)
+            sectionViews.append(header)
             for item in snap.inProgress {
                 let row = reuseOrMakeThreadRow(item, home: snap.channelID, nextCache: &nextRowCache)
                 inProgressRows.append(row)
-                addSectionView(row)
+                sectionViews.append(row)
             }
         }
 
         if !snap.routines.isEmpty {
             let routinesHeader = PageSectionHeader(title: CatWords.routinesTitle, count: snap.totalRoutines)
-            addSectionView(routinesHeader)
+            sectionViews.append(routinesHeader)
             for (index, entry) in snap.routines.enumerated() {
                 let showsDivider = index + 1 < snap.routines.count
                 let row: RoutineRowView
@@ -648,38 +627,38 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
                 }
                 nextRoutineCache[entry.id] = row
                 routineRows.append(row)
-                addSectionView(row)
+                sectionViews.append(row)
             }
             if snap.totalRoutines > RoutineBoard.kittenPageLimit {
                 let button = QuietButton(CatWords.allRoutines(snap.totalRoutines), style: .text, size: .small) { [weak self] in
                     self?.onAllRoutines?()
                 }
                 allRoutinesButton = button
-                addSectionView(button)
+                sectionViews.append(button)
             }
         }
 
         let recentHeader = PageSectionHeader(title: "Recent", count: snap.recent.count)
-        addSectionView(recentHeader)
+        sectionViews.append(recentHeader)
         if snap.recent.isEmpty && snap.inProgress.isEmpty {
             let empty = OpalEmptyState(
                 symbol: "bubble.left.and.bubble.right",
                 title: "No threads yet",
                 message: "Send a message above to start one with \(snap.title)."
             )
-            addSectionView(empty)
+            sectionViews.append(empty)
         } else if snap.recent.isEmpty {
             let empty = OpalEmptyState(
                 symbol: "clock",
                 title: "No finished threads yet",
                 message: "Finished conversations with \(snap.title) will appear here."
             )
-            addSectionView(empty)
+            sectionViews.append(empty)
         } else {
             for item in snap.recent {
                 let row = reuseOrMakeThreadRow(item, home: snap.channelID, nextCache: &nextRowCache)
                 recentRows.append(row)
-                addSectionView(row)
+                sectionViews.append(row)
             }
             if snap.isCut {
                 let button = QuietButton(CatWords.loadOlder, style: .text, size: .small) { [weak self] in
@@ -687,30 +666,26 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
                     self.onAction?(.older(self.channelID))
                 }
                 loadOlderButton = button
-                addSectionView(button)
+                sectionViews.append(button)
             }
         }
 
         if !snap.backlog.items.isEmpty {
             let backlogHeader = PageSectionHeader(title: CatWords.backlogTitle, count: snap.backlog.items.count)
-            addSectionView(backlogHeader)
+            sectionViews.append(backlogHeader)
             for level in Backlog.Level.allCases {
                 let items = snap.backlog.items.filter { $0.level == level }
                 guard !items.isEmpty else { continue }
-                addSectionView(PageGroupLabel(level.rawValue))
+                sectionViews.append(PageGroupLabel(level.rawValue))
                 for (index, item) in items.enumerated() {
                     let row = KittenBacklogRow(item: item, showsDivider: index + 1 < items.count)
                     backlogRows.append(row)
-                    addSectionView(row)
+                    sectionViews.append(row)
                 }
             }
         }
         rowCache = nextRowCache
         routineRowCache = nextRoutineCache
-    }
-
-    private func addSectionView(_ view: NSView) {
-        sectionViews.append(view)
     }
 
     private func reuseOrMakeThreadRow(_ content: PageFlatRow.Content, home: ChannelID, nextCache: inout [String: PageFlatRow]) -> PageFlatRow {
@@ -944,7 +919,6 @@ final class KittenPageHeader: QuietView {
     private var jacket: UInt32?
     private var catView: SidebarCat?
     private var buttons: [QuietButton] = []
-    private(set) var notificationsButton: QuietButton?
     private var cachedSubtitleHeight: (width: CGFloat, textSize: TextSize, height: CGFloat)?
     var drawsQuickly = false {
         didSet { if drawsQuickly != oldValue { needsDisplay = true } }
@@ -973,7 +947,6 @@ final class KittenPageHeader: QuietView {
 
         buttons.forEach { $0.removeFromSuperview() }
         buttons = []
-        notificationsButton = nil
 
         if issueCount > 0 {
             buttons.append(QuietButton(CatWords.issues(issueCount), style: .quiet, size: .small, onPress: onIssues))
@@ -992,7 +965,6 @@ final class KittenPageHeader: QuietView {
             guard let bell else { return }
             onNotifications(bell)
         }
-        notificationsButton = bell
         buttons.append(bell)
         buttons.forEach(addSubview)
 

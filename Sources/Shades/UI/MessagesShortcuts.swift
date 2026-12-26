@@ -118,13 +118,12 @@ struct JumpItem: Equatable {
     var detail: String?
     var action: Action
     var found: FoundMessage?
+}
 
-    var selection: ChannelSelection {
-        switch action {
-        case .select(let selection): selection
-        case .settings, .newThread: .activity
-        }
-    }
+extension JumpItem {
+    static let limit = 8
+    static let defaultThreadLimit = 5
+    static let messageLimit = 8
 
     init(
         group: Group = .places,
@@ -134,35 +133,15 @@ struct JumpItem: Equatable {
         selection: ChannelSelection,
         found: FoundMessage? = nil
     ) {
-        self.group = group
-        self.icon = icon
-        self.title = title
-        self.detail = detail
-        self.action = .select(selection)
-        self.found = found
+        self.init(
+            group: group,
+            icon: icon,
+            title: title,
+            detail: detail,
+            action: .select(selection),
+            found: found
+        )
     }
-
-    init(
-        group: Group,
-        icon: IconKind,
-        title: String,
-        detail: String? = nil,
-        action: Action,
-        found: FoundMessage? = nil
-    ) {
-        self.group = group
-        self.icon = icon
-        self.title = title
-        self.detail = detail
-        self.action = action
-        self.found = found
-    }
-}
-
-extension JumpItem {
-    static let limit = 8
-    static let defaultThreadLimit = 5
-    static let messageLimit = 8
 
     init(_ found: FoundMessage, in book: ChannelBook, now: Date, threadTitle: ((String) -> String)? = nil) {
         let channel = (found.selection.thread.flatMap(book.home(ofThread:)) ?? found.selection.channelID).map(book.name(of:))
@@ -221,23 +200,6 @@ extension JumpItem {
             }
     }
 
-    static func all(in book: ChannelBook) -> [JumpItem] {
-        let places = ChannelSidebarItem.groups(in: book).flatMap(\.items).map { item -> JumpItem in
-            switch item.place {
-            case .activity:
-                return JumpItem(group: .places, icon: .symbol("bell"), title: item.title, detail: nil, selection: ChannelSelection(item.place))
-            case .threads:
-                return JumpItem(group: .places, icon: .symbol("bubble.left.and.bubble.right"), title: item.title, detail: nil, selection: ChannelSelection(item.place))
-            case .channel(.shades):
-                return JumpItem(group: .kittens, icon: .cat(nil), title: item.title, detail: nil, selection: ChannelSelection(item.place))
-            case .channel(.kitten(let id)):
-                let color = book.kitten(id).flatMap(ChannelSpeakerLook.color(of:))
-                return JumpItem(group: .kittens, icon: .cat(color), title: item.title, detail: nil, selection: ChannelSelection(item.place))
-            }
-        }
-        return places + threads(in: book)
-    }
-
     struct Indexed {
         let item: JumpItem
         let titleLower: String
@@ -290,10 +252,6 @@ extension JumpItem {
         if result.count < limit { result.append(contentsOf: rank1.prefix(limit - result.count)) }
         if result.count < limit { result.append(contentsOf: rank2.prefix(limit - result.count)) }
         return result
-    }
-
-    static func matching(_ query: String, in book: ChannelBook) -> [JumpItem] {
-        filter(all(in: book).map(Indexed.init), by: query, limit: limit)
     }
 
     static func grouped(
@@ -493,8 +451,6 @@ private final class CommandMenuListView: QuietView {
 }
 
 private final class JumpBoxCardView: QuietView {
-    var fieldHeight: CGFloat = JumpBoxView.fieldHeight
-    var footerHeight: CGFloat = Opal.Space.block
     var footerLeft = "" {
         didSet { if footerLeft != oldValue { needsDisplay = true } }
     }
@@ -505,34 +461,30 @@ private final class JumpBoxCardView: QuietView {
         Opal.floating(bounds)
 
         MessagesInk.line.setFill()
-        NSRect(x: 0, y: fieldHeight, width: bounds.width, height: Opal.line).fill()
-        Icon.standard.draw("magnifyingglass", MessagesInk.soft, in: NSRect(x: Opal.Space.medium, y: 0, width: Icon.standard.rawValue, height: fieldHeight))
+        NSRect(x: 0, y: JumpBoxView.fieldHeight, width: bounds.width, height: Opal.line).fill()
+        Icon.standard.draw("magnifyingglass", MessagesInk.soft, in: NSRect(x: Opal.Space.medium, y: 0, width: Icon.standard.rawValue, height: JumpBoxView.fieldHeight))
 
-        let footerTop = bounds.height - footerHeight
+        let footerTop = bounds.height - JumpBoxView.footerHeight
         MessagesInk.line.setFill()
         NSRect(x: 0, y: footerTop, width: bounds.width, height: Opal.line).fill()
 
         let hints = TypeRole.keys.words("↑↓ Move  ·  ↵ Open  ·  Esc Close", MessagesInk.soft)
         let hintsSize = hints.size()
         let hintsX = bounds.width - Opal.Space.medium - ceil(hintsSize.width)
-        let hintsY = footerTop + ((footerHeight - TypeRole.keys.line) / 2).rounded()
+        let hintsY = footerTop + ((JumpBoxView.footerHeight - TypeRole.keys.line) / 2).rounded()
         hints.draw(in: NSRect(x: hintsX, y: hintsY, width: ceil(hintsSize.width), height: TypeRole.keys.line))
 
         let leftWidth = max(hintsX - Opal.Space.medium * 2, 0)
-        let leftY = footerTop + ((footerHeight - TypeRole.time.line) / 2).rounded()
+        let leftY = footerTop + ((JumpBoxView.footerHeight - TypeRole.time.line) / 2).rounded()
         TypeRole.time.words(footerLeft, MessagesInk.soft, cut: .byTruncatingTail)
             .draw(in: NSRect(x: Opal.Space.medium, y: leftY, width: leftWidth, height: TypeRole.time.line))
     }
 }
 
 final class JumpBoxView: QuietView, NSTextFieldDelegate {
-    enum Mode {
-        case jump, search
-    }
-
     static let maxWidth: CGFloat = Opal.Space.block * 18
     static let fieldHeight: CGFloat = Opal.Space.section
-    private static let footerHeight: CGFloat = Opal.Space.block
+    static let footerHeight: CGFloat = Opal.Space.block
     static let debounceSeconds: TimeInterval = 0.25
 
     var onOpen: ((JumpItem) -> Void)?
@@ -543,7 +495,6 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
     private let cardChrome = JumpBoxCardView()
     private let listView = CommandMenuListView()
 
-    private(set) var mode = Mode.jump
     private(set) var items: [JumpItem] = []
     private(set) var highlighted = 0
     private(set) var hasMore = false
@@ -617,20 +568,15 @@ final class JumpBoxView: QuietView, NSTextFieldDelegate {
         }
     }
 
-    func show(_ book: ChannelBook, mode: Mode = .jump) {
+    func show(_ book: ChannelBook) {
         self.book = book
         cacheStaticLists(for: book)
-        self.mode = mode
         field.font = TypeRole.said.font
         field.textColor = MessagesInk.text
         field.placeholderAttributedString = TypeRole.said.placeholder("Jump to a kitten, thread, or search messages…")
         setAccessibilityLabel(CatWords.jumpTitle)
         listView.resetPointerTracking()
         search()
-    }
-
-    func readAhead(_ book: ChannelBook) {
-        plainWords.readAhead(book)
     }
 
     func update(_ book: ChannelBook) {
@@ -929,11 +875,8 @@ extension ChannelsView {
             guard places.indices.contains(number - 1) else { return false }
             select(ChannelSelection(places[number - 1]))
             return true
-        case .jump:
-            toggleBox(.jump, book)
-            return true
-        case .search:
-            toggleBox(.search, book)
+        case .jump, .search:
+            toggleBox(book)
             return true
         case .escape:
             if let previewPane = loadedThreadPane, !previewPane.isHidden, previewPane.filePreview != nil {
@@ -1080,15 +1023,15 @@ extension ChannelsView {
         return true
     }
 
-    private func toggleBox(_ mode: JumpBoxView.Mode, _ book: ChannelBook) {
+    private func toggleBox(_ book: ChannelBook) {
         if !isJumpBoxOpen {
-            openJump(book, mode: mode)
+            openJump(book)
         } else {
             closeJump()
         }
     }
 
-    private func openJump(_ book: ChannelBook, mode: JumpBoxView.Mode) {
+    private func openJump(_ book: ChannelBook) {
         if isSheetOpen { setSheetOpen(false) }
         dismissAccountMenu()
         dismissAnswerDialog()
@@ -1098,7 +1041,7 @@ extension ChannelsView {
         box.frame = bounds
         box.field.stringValue = ""
         box.isHidden = false
-        box.show(book, mode: mode)
+        box.show(book)
         box.layoutSubtreeIfNeeded()
         window?.makeFirstResponder(box.field)
     }

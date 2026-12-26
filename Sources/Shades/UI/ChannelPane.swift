@@ -16,7 +16,6 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
     let role: Role
     var onOpenThread: ((String) -> Void)?
     var onCopy: ((String) -> Void)?
-    var onSelect: ((ChannelSelection) -> Void)?
     var onOpen: ((_ thread: String, _ place: ChannelPlace?, _ typing: Bool, _ report: InboxEntry?) -> Void)?
     var onClose: (() -> Void)?
     var onAction: ((MessagesAction) -> Void)?
@@ -25,10 +24,9 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
     var onOpenLink: ((URL) -> Void)?
     var onShowOnPhone: ((String) -> Void)?
     var onAttach: ((ChannelComposer, NSView) -> Void)?
-    var onBacklog: ((String) -> Void)?
     var fetchWorkspaceFile: ((_ threadID: String, _ path: String) async -> WorkspaceFileData?)?
     var fetchAttachment: ((_ threadID: String, _ attachmentID: String, _ maxBytes: Int) async -> DownloadedAttachment?)?
-    var fetchRemoteFile: ((URL) async -> RemoteFilePreview.Downloaded?)? = { await RemoteFilePreview.fetch($0) }
+    var fetchRemoteFile: (URL) async -> RemoteFilePreview.Downloaded? = { await RemoteFilePreview.fetch($0) }
     var onOpenExternalAttachment: ((_ name: String, _ data: Data, _ mimeType: String?) -> Void)?
     var onShowSidebar: (() -> Void)? {
         didSet { header.onShowSidebar = onShowSidebar }
@@ -36,12 +34,6 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
     var showsSidebarButton: Bool {
         get { header.showsSidebarButton }
         set { header.showsSidebarButton = newValue }
-    }
-    var backlogs: [String: Backlog] = [:] {
-        didSet {
-            guard backlogs != oldValue, role == .place, let book else { return }
-            header.show(selection.place, in: book, backlogs: backlogs)
-        }
     }
     var parts = PartAnswers()
 
@@ -153,10 +145,7 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
             self?.onAction?(.showPicture(link))
         }
         linkBar.onCancel = { [weak self] in self?.showLink(nil) }
-        header.onIssues = { [weak self] in self?.onSelect?(.activity) }
         header.onClose = { [weak self] in self?.onClose?() }
-        header.onNotifications = { [weak self] in self?.onAction?(.notifications($0, $1)) }
-        header.onBacklog = { [weak self] in self?.onBacklog?($0) }
         header.onTogglePin = { [weak self] in
             guard let self, let id = self.selection.thread else { return }
             self.onAction?(.togglePin(id))
@@ -397,11 +386,7 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
                 guard !Task.isCancelled, self.filePreview === overlay else { return }
                 overlay.showLoaded(loaded)
             case .remote(let url):
-                guard let fetch = self.fetchRemoteFile else {
-                    overlay.showError(CatWords.couldntPreviewFile)
-                    return
-                }
-                let fetched = await fetch(url)
+                let fetched = await self.fetchRemoteFile(url)
                 guard !Task.isCancelled, self.filePreview === overlay else { return }
                 guard let fetched else {
                     overlay.showError(CatWords.couldntPreviewFile)
@@ -532,7 +517,7 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
         switch role {
         case .place:
             header.extraTrailingActions = []
-            header.show(selection.place, in: book, backlogs: backlogs)
+            header.show(selection.place, in: book)
             rows = ChannelRows.rows(selection.place, in: book, newFrom: newFrom)
         case .thread:
             guard let thread = selection.thread else { return }
@@ -906,10 +891,6 @@ final class ChannelPane: QuietView, SpeechComposerTarget {
 
     var shownMessageRows: [MessageRowView] {
         views.compactMap { $0 as? MessageRowView }
-    }
-
-    var shownWorkRows: [WorkStepRow] {
-        views.compactMap { $0 as? WorkStepRow }
     }
 
     var shownStoppedRows: [StoppedNoticeRow] {

@@ -225,7 +225,6 @@ final class SettingsSidebarView: QuietView {
     private let document = PageDocumentView()
     private var groupLabels: [SettingsSidebarGroupLabel] = []
     private(set) var rows: [SettingsSection: SettingsSidebarRow] = [:]
-    private(set) var activeSection: SettingsSection = .general
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -241,7 +240,7 @@ final class SettingsSidebarView: QuietView {
             groupLabels.append(label)
             for section in group.sections {
                 let row = SettingsSidebarRow(section)
-                row.isActive = section == activeSection
+                row.isActive = section == .general
                 row.onPress = { [weak self] in
                     self?.select(section)
                     self?.onSelect?(section)
@@ -256,7 +255,6 @@ final class SettingsSidebarView: QuietView {
     required init?(coder: NSCoder) { fatalError() }
 
     func select(_ section: SettingsSection) {
-        activeSection = section
         for (key, row) in rows {
             row.isActive = key == section
         }
@@ -631,13 +629,11 @@ final class SettingsPageView: QuietView {
         onChange?(form.settings)
     }
 
-    private func addGroup(title: String? = nil, rows: [SettingsFlatRow], isFirst: Bool) {
+    private func addGroup(title: String, rows: [SettingsFlatRow], isFirst: Bool) {
         entries.append(.spacer(isFirst ? Opal.Space.block : PageShell.sectionGap))
-        if let title {
-            let header = PageSectionHeader(title: title)
-            columnView.addSubview(header)
-            entries.append(.sectionHeader(header))
-        }
+        let header = PageSectionHeader(title: title)
+        columnView.addSubview(header)
+        entries.append(.sectionHeader(header))
         for (index, row) in rows.enumerated() {
             row.showsDivider = index < rows.count - 1
             columnView.addSubview(row)
@@ -1022,9 +1018,6 @@ final class InWindowSettingsController {
 
     init() {
         sidebar.onBack = { [weak self] in self?.onClose?() }
-        sidebar.onSelect = { [weak self] section in
-            self?.select(section)
-        }
     }
 
     func show(_ form: SettingsForm, section: SettingsSection? = nil, kittens: [Kitten] = []) {

@@ -159,7 +159,6 @@ final class OpalDot: QuietView {
         case needsYou
         case done
         case warning
-        case idle
 
         var color: NSColor {
             switch self {
@@ -168,7 +167,6 @@ final class OpalDot: QuietView {
             case .needsYou: MessagesInk.badge
             case .done: Ink.hex(Opal.good)
             case .warning: MessagesInk.warning
-            case .idle: MessagesInk.soft
             }
         }
     }
@@ -177,14 +175,9 @@ final class OpalDot: QuietView {
 
     var tone: Tone { didSet { needsDisplay = true } }
 
-    init(_ tone: Tone = .unread, label: String? = nil) {
+    init(_ tone: Tone = .unread) {
         self.tone = tone
         super.init(frame: NSRect(x: 0, y: 0, width: Self.side, height: Self.side))
-        if let label {
-            setAccessibilityElement(true)
-            setAccessibilityRole(.staticText)
-            setAccessibilityLabel(label)
-        }
     }
 
     @available(*, unavailable)

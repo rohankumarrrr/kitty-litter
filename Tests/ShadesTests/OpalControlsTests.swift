@@ -105,7 +105,6 @@ final class OpalControlsTests: XCTestCase {
         toggle.onChange = { switches.append($0) }
         root.addSubview(toggle)
         XCTAssertEqual(toggle.frame.size, NSSize(width: 32, height: 18))
-        XCTAssertEqual(QuietSwitch(size: .small).frame.size, NSSize(width: 24, height: 14))
         XCTAssertTrue(try Press.hit(toggle) === toggle)
         try Press.click(toggle)
         window.makeFirstResponder(toggle)

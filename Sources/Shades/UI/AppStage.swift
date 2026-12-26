@@ -131,7 +131,7 @@ final class AppStage: CatStage {
         if let channelsDraftStore { created.view.draftStore = channelsDraftStore }
         if let plainWords = controller?.plainWords { created.view.plainWords = plainWords }
         if !pendingMicTip.isEmpty { created.view.micTip = pendingMicTip }
-        if let pendingUsageLine { created.view.setUsageLine(pendingUsageLine, symbol: "gauge.with.needle", tone: .warning) }
+        if let pendingUsageLine { created.view.setUsageLine(pendingUsageLine) }
         created.view.strip.usageMeter = pendingUsageMeter
         created.view.onOpenThread = { [weak self] id in self?.controller?.openThread(id) }
         created.view.onCopy = { [weak self] text in self?.copyToPasteboard(text) }
@@ -407,7 +407,7 @@ final class AppStage: CatStage {
 
     func showUsageLine(_ line: String?) {
         pendingUsageLine = line
-        _channels?.view.setUsageLine(line, symbol: "gauge.with.needle", tone: .warning)
+        _channels?.view.setUsageLine(line)
     }
 
     func showUsageMeter(_ meter: String?) {

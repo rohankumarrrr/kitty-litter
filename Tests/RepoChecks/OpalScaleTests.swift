@@ -74,7 +74,7 @@ final class OpalScaleTests: XCTestCase {
             left: [
                 "Sources/Shades/UI/AppStage.swift": 2,
                 "Sources/Shades/UI/BubbleLayout.swift": 3,
-                "Sources/Shades/UI/MenuBar.swift": 6,
+                "Sources/Shades/UI/MenuBar.swift": 2,
                 "Sources/Shades/UI/SettingsPanel.swift": 2,
             ],
             instead: "Space comes from Opal.Space, such as `Opal.Space.small`.",

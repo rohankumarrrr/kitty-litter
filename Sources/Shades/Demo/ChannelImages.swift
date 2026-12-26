@@ -13,7 +13,6 @@ enum ChannelImages {
         var hoversLastMessage = false
         var hoversLastReply = false
         var hovers: String?
-        var threadWidth: CGFloat?
         var sidebarWidth: CGFloat?
         var hidesSidebar = false
         var opensBacklog = false
@@ -93,8 +92,6 @@ enum ChannelImages {
             Shot(name: "thread-waiting", selection: .thread("demo-pepper-plans", in: .channel(.of(Demo.kittens[1]))), book: full),
             Shot(name: "narrow-thread", selection: thread, book: full, width: ChannelsWindow.minimumSize.width, height: ChannelsWindow.minimumSize.height),
             Shot(name: "narrow-thread-hover", selection: thread, book: full, width: ChannelsWindow.minimumSize.width, height: ChannelsWindow.minimumSize.height, hoversLastReply: true),
-            Shot(name: "thread-dragged", selection: thread, book: full, threadWidth: 440),
-            Shot(name: "narrow-thread-dragged", selection: thread, book: full, width: ChannelsWindow.minimumSize.width, height: ChannelsWindow.minimumSize.height, threadWidth: 440),
             Shot(name: "sidebar-dragged", selection: thread, book: full, sidebarWidth: 340),
             Shot(name: "sidebar-narrowest", selection: .activity, book: crowded(), sidebarWidth: 0),
             Shot(name: "narrow-sidebar-dragged", selection: thread, book: full, width: ChannelsWindow.minimumSize.width, height: ChannelsWindow.minimumSize.height, sidebarWidth: 340),
@@ -133,7 +130,6 @@ enum ChannelImages {
         panel.contentView = view
         panel.setContentSize(NSSize(width: shot.width, height: shot.height))
         panel.appearance = NSAppearance(named: .darkAqua)
-        view.chosenThreadWidth = shot.threadWidth
         view.chosenSidebarWidth = shot.sidebarWidth
         view.isSidebarHidden = shot.hidesSidebar
         view.readPriorities = DemoChannels.priorities

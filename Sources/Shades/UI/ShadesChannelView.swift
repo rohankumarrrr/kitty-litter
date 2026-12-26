@@ -97,8 +97,6 @@ final class ShadesChannelView: QuietView, SpeechComposerTarget {
         var id: String
         var name: String
         var slug: String
-        var role: String
-        var state: KittenStatus.State
         var jacket: UInt32?
     }
 
@@ -393,8 +391,6 @@ final class ShadesChannelView: QuietView, SpeechComposerTarget {
                 id: status.kitten.id,
                 name: status.kitten.name,
                 slug: ChannelBook.slug(status.kitten.name),
-                role: status.kitten.role,
-                state: status.state,
                 jacket: ChannelSpeakerLook.color(of: status.kitten)
             )
         } : []
@@ -421,7 +417,6 @@ final class ShadesChannelView: QuietView, SpeechComposerTarget {
                 kind: route.kind,
                 action: CatWords.routeAction(route, kittenName: kittenName),
                 answer: route.displayAnswer,
-                kittenName: kittenName,
                 jacket: jacket,
                 threadID: route.threadID,
                 threadHome: destinationHome,
@@ -834,10 +829,9 @@ final class ShadesChannelHeader: QuietView {
 
         let textLeft = Self.tileSide + Opal.Space.large
         let bellWidth = notificationsButton?.frame.width ?? 0
-        let badgeRight = routerBadge.frame.maxX
         let titleMaxWidth = max(bounds.width - textLeft - bellWidth - routerBadge.frame.width - Opal.Space.large, 0)
         TypeRole.page.words(CatWords.shades, MessagesInk.strong, cut: .byTruncatingTail)
-            .draw(in: NSRect(x: textLeft, y: 0, width: min(max(badgeRight - textLeft, titleMaxWidth), titleMaxWidth), height: TypeRole.page.line))
+            .draw(in: NSRect(x: textLeft, y: 0, width: titleMaxWidth, height: TypeRole.page.line))
 
         let subtitleWidth = max(bounds.width - textLeft - bellWidth - Opal.Space.small, 0)
         let subtitleHeight = TypeRole.body.measureHeight(CatWords.shadesSubtitle, width: subtitleWidth)
@@ -903,7 +897,6 @@ final class ShadesRouteCardView: QuietView {
         var kind: ShadesRoute.Kind
         var action: String
         var answer: String?
-        var kittenName: String?
         var jacket: UInt32?
         var threadID: String?
         var threadHome: ChannelID?

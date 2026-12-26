@@ -7,7 +7,6 @@ final class KittensPanel: QuietView {
     private static let defaultExpandedCount = 3
     static var rowHeight: CGFloat { max(Opal.Space.block + Opal.Space.tight, TypeRole.body.line + Opal.Space.large) }
     static var featuredRowHeight: CGFloat { max(Opal.Space.section + Opal.Space.tight, TypeRole.name.line + TypeRole.caption.line + Opal.Space.large) }
-    private static var actionRowHeight: CGFloat { max(Opal.Space.row + Opal.Space.tight, TypeRole.body.line + Opal.Space.small) }
     private static let hangingIndent = Opal.Space.roomy
 
     var onSelectKitten: ((ChannelID) -> Void)?
@@ -54,7 +53,6 @@ final class KittensPanel: QuietView {
 
     private struct KittenEntry: Equatable {
         var id: ChannelID
-        var key: String
         var title: String
         var status: KittenStatus?
         var jacket: UInt32?
@@ -94,8 +92,7 @@ final class KittensPanel: QuietView {
 
     override var wantsUpdateLayer: Bool { true }
 
-    func restoreExpanded(_ keys: Set<String>?) {
-        guard let keys else { return }
+    func restoreExpanded(_ keys: Set<String>) {
         expandedKeys = keys
         hasInitializedExpansion = true
         rebuild(force: true)
@@ -125,14 +122,6 @@ final class KittensPanel: QuietView {
         }
         rebuild(force: true)
         if hadKeyboard { window?.makeFirstResponder(caretButtons[id]) }
-    }
-
-    func kittenButton(for id: ChannelID) -> KittenRowButton? {
-        kittenButtons[id]
-    }
-
-    func caretButton(for id: ChannelID) -> KittenCaretButton? {
-        caretButtons[id]
     }
 
     func threadRow(for id: String) -> SidebarThreadRow? {
@@ -216,7 +205,6 @@ final class KittensPanel: QuietView {
             let shown = Array(matchingThreads.prefix(limit))
             return KittenEntry(
                 id: id,
-                key: id.settingsKey,
                 title: title,
                 status: status,
                 jacket: jacket,
@@ -649,13 +637,7 @@ private final class KittensSectionDivider: QuietView {
 
 final class KittenCaretButton: SettingsControl {
     let title: String
-    var isExpanded: Bool {
-        didSet {
-            guard isExpanded != oldValue else { return }
-            setAccessibilityValue(isExpanded ? 1 : 0)
-            needsDisplay = true
-        }
-    }
+    let isExpanded: Bool
     var onPress: (() -> Void)?
 
     init(title: String, isExpanded: Bool) {

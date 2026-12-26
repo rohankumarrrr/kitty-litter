@@ -35,15 +35,6 @@ final class ChannelHeader: QuietView {
         }
     }
 
-    var accessoryView: NSView? {
-        didSet {
-            oldValue?.removeFromSuperview()
-            if let accessoryView { addSubview(accessoryView) }
-            needsLayout = true
-            needsDisplay = true
-        }
-    }
-
     var showsSidebarButton = false {
         didSet {
             guard showsSidebarButton != oldValue else { return }
@@ -201,12 +192,6 @@ final class ChannelHeader: QuietView {
             button.frame.origin = NSPoint(x: edge, y: ((bounds.height - button.frame.height) / 2).rounded())
             edge -= Opal.Space.hair
         }
-        if let accessoryView {
-            let accessoryWidth = accessoryView.frame.width
-            let accessoryHeight = accessoryView.frame.height
-            let x = edge - accessoryWidth - Opal.Space.small
-            accessoryView.frame.origin = NSPoint(x: x, y: ((bounds.height - accessoryHeight) / 2).rounded())
-        }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -239,11 +224,7 @@ final class ChannelHeader: QuietView {
 
     override func draw(_ dirtyRect: NSRect) {
         var left = showsSidebarButton ? sidebarButton.frame.maxX + Opal.Space.small : leadingMargin
-        let trailingLimit: CGFloat = if let accessoryView, !accessoryView.isHidden {
-            accessoryView.frame.minX - Opal.Space.small
-        } else {
-            (buttons.first?.frame.minX ?? bounds.width - ChannelRowView.margin) - Opal.Space.small
-        }
+        let trailingLimit = (buttons.first?.frame.minX ?? bounds.width - ChannelRowView.margin) - Opal.Space.small
 
         if isThreadMode {
             if let cat {

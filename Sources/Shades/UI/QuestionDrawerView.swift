@@ -29,7 +29,6 @@ final class QuestionDrawerView: QuietView {
     private let content = QuietView()
     private let promptLabel = QuestionPromptLabel()
     private(set) var choiceRows: [QuestionChoiceRow] = []
-    private var composerHasText = false
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -83,8 +82,7 @@ final class QuestionDrawerView: QuietView {
         return !(currentPart?.options.isEmpty ?? true) || parts.count > 1
     }
 
-    func show(_ question: AgentQuestion?, kittenName: String, jacket: UInt32?, composerHasText: Bool, existingAnswers: [[String]] = []) {
-        self.composerHasText = composerHasText
+    func show(_ question: AgentQuestion?, kittenName: String, jacket: UInt32?, existingAnswers: [[String]] = []) {
         if question?.shown != self.question?.shown {
             let wasHidden = self.question == nil
             self.question = question
@@ -120,12 +118,6 @@ final class QuestionDrawerView: QuietView {
         promptLabel.text = promptText
         updateButtons()
         needsDisplay = true
-    }
-
-    func updateComposerHasText(_ hasText: Bool) {
-        guard hasText != composerHasText else { return }
-        composerHasText = hasText
-        updateButtons()
     }
 
     @discardableResult

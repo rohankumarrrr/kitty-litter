@@ -52,10 +52,6 @@ final class SectionStrip: QuietView {
         var id: String
         var title: String
         var symbol: String
-        var hasPanel: Bool = false
-        var badge: Int = 0
-        var hasUnread: Bool = false
-        var tooltip: String?
     }
 
     var onHome: (() -> Void)?
@@ -68,7 +64,6 @@ final class SectionStrip: QuietView {
     var onShortcuts: (() -> Void)?
     var onUsage: (() -> Void)?
     var onSettings: (() -> Void)?
-    var extraAccountEntries: (() -> [OpalMenu.Entry])?
     weak var menuHost: NSView?
 
     var extraSections: [CustomSection] = [] {
@@ -131,10 +126,6 @@ final class SectionStrip: QuietView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func button(for section: AppSection) -> StripSectionButton? {
-        sectionButtons[section]
-    }
-
     func show(_ book: ChannelBook, activeSection: AppSection, activeCustomID: String? = nil, panelVisible: Bool) {
         currentBook = book
         let changed = self.activeSection != activeSection || self.activeCustomID != activeCustomID
@@ -172,12 +163,9 @@ final class SectionStrip: QuietView {
 
         for section in extraSections {
             guard let button = customButtons[section.id] else { continue }
-            button.badge = section.badge
-            button.hasUnread = section.hasUnread
-            button.isOpen = activeCustomID == section.id && (!section.hasPanel || panelVisible)
+            button.isOpen = activeCustomID == section.id
             let targetAlpha: CGFloat = lockedDown && activeCustomID != section.id ? 0.5 : 1
             if button.alphaValue != targetAlpha { button.alphaValue = targetAlpha }
-            if button.toolTip != section.tooltip { button.toolTip = section.tooltip }
         }
 
         if !hasPlacedBar || changed {
@@ -275,10 +263,6 @@ final class SectionStrip: QuietView {
             shortcut: "⌘,",
             run: { [weak self] in self?.onSettings?() }
         )))
-        if let extra = extraAccountEntries?(), !extra.isEmpty {
-            entries.append(.separator)
-            entries.append(contentsOf: extra)
-        }
         if !versionLabel.isEmpty {
             entries.append(.separator)
             entries.append(.label("\(CatWords.appName) \(versionLabel)"))
@@ -301,10 +285,7 @@ final class SectionStrip: QuietView {
         customButtons.values.forEach { $0.removeFromSuperview() }
         customButtons = [:]
         for section in extraSections {
-            let button = StripSectionButton(title: section.title, symbol: section.symbol, isPanelToggle: section.hasPanel)
-            button.badge = section.badge
-            button.hasUnread = section.hasUnread
-            button.toolTip = section.tooltip
+            let button = StripSectionButton(title: section.title, symbol: section.symbol, isPanelToggle: false)
             button.onPress = { [weak self] in self?.onSelectCustomSection?(section.id) }
             list.addSubview(button)
             customButtons[section.id] = button
@@ -430,7 +411,6 @@ final class StripSectionButton: SettingsControl {
 
     let title: String
     let symbol: String
-    let isPanelToggle: Bool
     var isOpen = false {
         didSet {
             guard isOpen != oldValue else { return }
@@ -458,7 +438,6 @@ final class StripSectionButton: SettingsControl {
     init(title: String, symbol: String, isPanelToggle: Bool) {
         self.title = title
         self.symbol = symbol
-        self.isPanelToggle = isPanelToggle
         super.init(frame: .zero)
         countView.isHidden = true
         dotView.isHidden = true

@@ -4,7 +4,6 @@ import ShadesCore
 enum PaneRow: Equatable {
     enum StoppedAction: Equatable {
         case none
-        case tryAgain(exchangeID: String)
         case carryOn(threadID: String)
         case stopChildren(parentID: String, childIDs: [String])
     }
@@ -22,11 +21,6 @@ enum PaneRow: Equatable {
         case .work, .answeredDecision: return nil
         }
     }
-
-    var channelRow: ChannelRow? {
-        if case .channel(let row) = self { return row }
-        return nil
-    }
 }
 
 extension ChannelPane {
@@ -38,8 +32,7 @@ extension ChannelPane {
                 if case .message(let message) = row {
                     if let failure = message.failure, message.text == nil, message.files.isEmpty {
                         if !dismissedFailures.contains(message.id) {
-                            let action: PaneRow.StoppedAction = message.canTryAgain ? .tryAgain(exchangeID: message.exchangeID) : .none
-                            result.append(.stopped(id: message.id, text: failure, action: action))
+                            result.append(.stopped(id: message.id, text: failure, action: .none))
                         }
                     } else if message.isStillGoing, message.text == nil, message.files.isEmpty, message.failure == nil {
                         result.append(.thinking(id: message.id, speaker: message.speaker, since: message.at))
@@ -116,8 +109,6 @@ extension ChannelPane {
                             let text = quiet ? CatWords.stopped : failure
                             let action: PaneRow.StoppedAction = if isLatest, canCarryOnThread {
                                 .carryOn(threadID: threadID)
-                            } else if message.canTryAgain {
-                                .tryAgain(exchangeID: message.exchangeID)
                             } else {
                                 .none
                             }
@@ -131,14 +122,7 @@ extension ChannelPane {
                         result.append(.channel(row))
                     }
                 } else {
-                    if let failure = message.failure, message.text == nil, message.files.isEmpty {
-                        if !dismissedFailures.contains(message.id) {
-                            let action: PaneRow.StoppedAction = message.canTryAgain ? .tryAgain(exchangeID: message.exchangeID) : .none
-                            result.append(.stopped(id: message.id, text: failure, action: action))
-                        }
-                    } else {
-                        result.append(.channel(row))
-                    }
+                    result.append(.channel(row))
                     if !replyExchanges.contains(message.exchangeID) {
                         _ = placeRuns(of: message.exchangeID, speaker: defaultSpeaker, isGoing: isThreadGoing)
                     }
@@ -218,21 +202,16 @@ extension ChannelPane {
             let tone: StoppedNoticeRow.Tone = isQuiet ? .quiet : .error
             switch action {
             case .none:
-                let row = StoppedNoticeRow(id: id, text: text, canTryAgain: false, tone: tone)
-                row.onDismiss = { [weak self] in self?.dismissFailure(id) }
-                return row
-            case .tryAgain(let exchangeID):
-                let row = StoppedNoticeRow(id: id, text: text, canTryAgain: true, tone: tone)
-                row.onTryAgain = { [weak self] in self?.onAction?(.tryAgain(exchangeID)) }
+                let row = StoppedNoticeRow(id: id, text: text, tone: tone)
                 row.onDismiss = { [weak self] in self?.dismissFailure(id) }
                 return row
             case .carryOn(let threadID):
-                let row = StoppedNoticeRow(id: id, text: text, canTryAgain: true, tone: tone, actionTitle: CatWords.carryOn)
+                let row = StoppedNoticeRow(id: id, text: text, tone: tone, actionTitle: CatWords.carryOn)
                 row.onTryAgain = { [weak self] in self?.onAction?(.carryOn(threadID)) }
                 row.onDismiss = { [weak self] in self?.dismissFailure(id) }
                 return row
             case .stopChildren(let parentID, let childIDs):
-                let row = StoppedNoticeRow(id: id, text: text, canTryAgain: true, tone: .quiet, actionTitle: CatWords.stopChildren(childIDs.count))
+                let row = StoppedNoticeRow(id: id, text: text, tone: .quiet, actionTitle: CatWords.stopChildren(childIDs.count))
                 row.onTryAgain = { [weak self] in self?.onAction?(.stopThreads(childIDs)) }
                 row.onDismiss = { [weak self] in self?.onAction?(.dismissStoppedChildren(parentID)) }
                 if let firstChild = childIDs.first {
@@ -295,7 +274,7 @@ extension ChannelPane {
             offerMarkUnread(on: view, message, in: threadID, of: book)
             return view
         case .digest(let digest):
-            let view = ThreadDigestRowView(digest: digest, in: book, now: now)
+            let view = ThreadDigestRowView(digest: digest, in: book)
             view.onPress = { [weak self] in self?.onOpen?(digest.threadID, nil, false, nil) }
             if digest.isUnread {
                 view.onMarkRead = { [weak self] in self?.onMarkRead?([digest.threadID]) }
@@ -386,10 +365,6 @@ extension ChannelPane {
             case nil: return nil
             }
         }
-    }
-
-    func showsSpeaker(for message: ChannelMessage, in book: ChannelBook) -> Bool {
-        showsSpeaker(for: message, primarySpeaker: primarySpeaker(in: book))
     }
 
     func showsSpeaker(for message: ChannelMessage, primarySpeaker: Speaker?) -> Bool {

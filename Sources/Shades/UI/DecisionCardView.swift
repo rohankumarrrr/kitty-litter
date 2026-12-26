@@ -209,7 +209,6 @@ final class DecisionCardView: ChannelRowView {
         var detail: String?
         var confirmTitle: String?
         var summaryVerb: String?
-        var keyNumber: Int?
         var run: () -> Void
 
         var buttonTitle: String { confirmTitle ?? title }
@@ -238,7 +237,6 @@ final class DecisionCardView: ChannelRowView {
     let decisionID: String
     let title: String
     let subtitle: String?
-    let badgeTitle: String
     let picksSeveral: Bool
     let multiSubmitTitle: String
     let optionRows: [DecisionOptionRow]
@@ -276,7 +274,6 @@ final class DecisionCardView: ChannelRowView {
         id: String,
         title: String,
         subtitle: String?,
-        badge: String = CatWords.waitingOnYou,
         body: Body?,
         review: String? = nil,
         footerNote: String? = nil,
@@ -289,7 +286,6 @@ final class DecisionCardView: ChannelRowView {
         self.decisionID = id
         self.title = title
         self.subtitle = subtitle
-        self.badgeTitle = badge
         self.bodyKind = body
         self.options = options
         self.picksSeveral = picksSeveral
@@ -314,7 +310,7 @@ final class DecisionCardView: ChannelRowView {
                 optionID: option.id,
                 title: option.title,
                 detail: option.detail,
-                keyNumber: option.keyNumber ?? (index < 9 ? index + 1 : nil),
+                keyNumber: index < 9 ? index + 1 : nil,
                 picksSeveral: picksSeveral,
                 isPicked: answered?.pickedOptionIDs.contains(option.id) == true,
                 isReadOnly: answered != nil
@@ -537,7 +533,7 @@ final class DecisionCardView: ChannelRowView {
             y += Opal.Space.small
         }
 
-        let badgeWords = TypeRole.label.words(isFolded ? "Answered" : badgeTitle, isFolded ? MessagesInk.soft : MessagesInk.warning)
+        let badgeWords = TypeRole.label.words(isFolded ? "Answered" : CatWords.waitingOnYou, isFolded ? MessagesInk.soft : MessagesInk.warning)
         let badgeWidth = ceil(badgeWords.size().width) + Opal.Space.small * 2
         let badgeHeight = OpalBadge.height
 
@@ -635,7 +631,7 @@ final class DecisionCardView: ChannelRowView {
         cardSurface.configure(
             title: title,
             subtitle: subtitle,
-            badgeText: isFolded ? "Answered" : badgeTitle,
+            badgeText: isFolded ? "Answered" : CatWords.waitingOnYou,
             isAnsweredBadge: isFolded,
             headerRect: headerRect,
             badgeRect: badgeRect,

@@ -85,11 +85,6 @@ final class MessageToolbar: QuietView {
         setFrameSize(NSSize(width: x, height: Self.height))
     }
 
-    static func width(of count: Int) -> CGFloat {
-        guard count > 0 else { return 0 }
-        return CGFloat(count) * side + CGFloat(count - 1) * gap
-    }
-
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         focus = window?.observe(\.firstResponder) { [weak self] _, _ in
