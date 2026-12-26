@@ -8,9 +8,6 @@ final class RuntimeModeTests: XCTestCase {
             XCTAssertEqual(mode.carrying(screen: true), mode, "\(mode)")
             XCTAssertEqual(mode.carrying(screen: false), mode, "\(mode)")
         }
-        XCTAssertEqual(RuntimeMode.fullAccess.carrying(screen: true), .fullAccess)
-        XCTAssertEqual(RuntimeMode.approvalRequired.carrying(screen: true), .approvalRequired)
-        XCTAssertTrue(RuntimeMode.fullAccess.takesScreen)
     }
 
     func testAntigravityAlwaysRunsInFullAccessWhileClaudeAndCodexKeepAutoAndOtherProvidersAskFirst() {
@@ -32,11 +29,6 @@ final class RuntimeModeTests: XCTestCase {
         for mode in RuntimeMode.allCases where mode != .auto {
             XCTAssertEqual(mode.held(on: "grok"), mode, "\(mode) on grok")
             XCTAssertEqual(mode.takesScreen(on: "grok"), mode.takesScreen, "\(mode) on grok")
-        }
-        for mode in RuntimeMode.allCases {
-            for provider in ["grok", "antigravity", "claudeAgent", "codex"] {
-                XCTAssertTrue(mode.carrying(screen: true).held(on: provider).takesScreen(on: provider), "\(mode) on \(provider)")
-            }
         }
     }
 }

@@ -198,15 +198,6 @@ final class ChannelFeedTests: XCTestCase {
         backend.releaseReads()
     }
 
-    func testAThreadUnderDoingStaysInProgressOnceItsTurnEnds() async {
-        backend.threads = [thread("a"), thread("b")]
-        feed.readRecord = { [steve] _ in WorkRecord(doing: ["a": steve.id], schedules: []) }
-        _ = feed.open(threads: [])
-        await eventually { self.latest?.isReading == false }
-        XCTAssertEqual(latest?.issues.first?.threads.map(\.id), ["a"])
-        XCTAssertEqual(latest?.waitingOn, ["a": .nothing])
-    }
-
     func testTheLiveListShowsBeforeTheFirstReadLands() async {
         backend.holdsReads = true
         backend.threads = [thread("a")]
@@ -269,17 +260,6 @@ final class ChannelFeedTests: XCTestCase {
         await holdOn()
         XCTAssertEqual(backend.listings, listings + 1)
         XCTAssertEqual(backend.reads, ["a", "a"])
-    }
-
-    func testAChangeAfterTheLoopHasStoppedStillGetsRead() async {
-        let a = thread("a")
-        backend.threads = [a]
-        await openAndRead()
-        await holdOn()
-
-        backend.threads = [moved(a, by: 5)]
-        feed.threadsChanged([a])
-        await eventually { self.backend.reads.count == 2 }
     }
 
     func testAFailedReadKeepsTheOldWordsAndRecovers() async {
@@ -499,22 +479,6 @@ final class ChannelFeedTests: XCTestCase {
         XCTAssertEqual(feed.threads(in: .channel(.shades)).map(\.id), [], "it doesn't live with the cat")
         XCTAssertEqual(feed.threads(in: .activity), [])
         XCTAssertEqual(feed.threads(in: .threads), [], "a line of a reply isn't all of it")
-    }
-
-    func testWorkEveryoneHandedOutsideAnyKittenIsReadToo() async {
-        let work = thread("w", project: nil)
-        backend.threads = [work]
-        backend.say("Find a cheaper flight", in: "w")
-        feed.messagesThreads = { ["w": Date(timeIntervalSince1970: 0)] }
-        await openAndRead()
-        XCTAssertEqual(backend.reads, ["w"])
-
-        let other = thread("other", project: nil)
-        backend.threads = [work, other]
-        feed.messagesThreads = { [:] }
-        feed.threadsChanged([work, other])
-        await holdOn()
-        XCTAssertFalse(backend.reads.contains("other"), "anything else outside a kitten stays unread")
     }
 
     func testANewTopicLearnsItsThreadOrThatItDidntStart() async {

@@ -111,12 +111,6 @@ final class PhoneScript {
         settle()
     }
 
-    func press(_ key: String, on selector: String, _ text: String? = nil, file: StaticString = #filePath, line: UInt = #line) {
-        tick()
-        XCTAssertEqual(call("__press", selector, text ?? NSNull(), key)?.toString(), "pressed", "pressing \(key) on \(selector) \(text ?? "")", file: file, line: line)
-        settle()
-    }
-
     func answer(_ request: Request, _ reply: Reply) {
         pending.removeAll { $0.id == request.id }
         tick()

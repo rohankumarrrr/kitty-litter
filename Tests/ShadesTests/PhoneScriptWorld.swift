@@ -587,20 +587,6 @@ enum PhoneScriptWorld {
             node.dispatchEvent(new Event('input', { bubbles: true }));
             return 'typed';
           };
-          globalThis.__press = (selector, text, key) => {
-            const node = find(selector, text);
-            if (typeof node === 'string') return node;
-            node.focus();
-            const go = node.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
-            if (!go) return 'pressed';
-            if (node.localName === 'button' && (key === 'Enter' || key === ' ')) node.click();
-            else if (node.localName === 'a' && key === 'Enter') node.click();
-            else if (node.localName === 'textarea' && key === 'Enter') {
-              node.value += '\n';
-              node.dispatchEvent(new Event('input', { bubbles: true }));
-            } else if (node.localName === 'input' && key === 'Enter' && node.closest('form')) node.closest('form').requestSubmit();
-            return 'pressed';
-          };
         })();
         """#
 }

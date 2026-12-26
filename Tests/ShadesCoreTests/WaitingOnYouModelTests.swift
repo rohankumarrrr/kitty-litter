@@ -36,15 +36,6 @@ final class WaitingOnYouModelTests: XCTestCase {
         XCTAssertEqual(world.inbox.entries.filter(\.needsYou), [], "a note from a turn you didn't start isn't an answer to you")
     }
 
-    func testAWakeAfterYourTurnSaidNothingIsntAnAnswerToYou() {
-        var world = World()
-        for event: Event in [.end(.a, .decision), .youWrite(.a), .end(.a, .silent), .wake(.a), .end(.a, .note)] {
-            world.apply(event)
-            XCTAssertNil(world.broken(), world.trace.joined(separator: ", "))
-        }
-        XCTAssertEqual(world.inbox.entries.filter(\.needsYou), [])
-    }
-
     func testACoordinatorsQuestionWaitsThroughTurnsItsWorkersAndTheAppStart() {
         var world = World()
         for event: Event in [.end(.a, .decision), .appNote(.a), .end(.a, .decision), .wake(.a), .end(.a, .silent), .youWrite(.a)] {

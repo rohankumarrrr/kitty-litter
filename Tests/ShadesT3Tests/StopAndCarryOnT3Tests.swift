@@ -72,6 +72,7 @@ final class StopAndCarryOnT3Tests: XCTestCase {
         XCTAssertEqual(recorded.commands.count, 1)
         let sent = try XCTUnwrap(recorded.commands.first)
         XCTAssertEqual(sent["type"] as? String, "run.interrupt")
+        XCTAssertNotNil(sent["commandId"] as? String)
         XCTAssertEqual(sent["threadId"] as? String, "t-stop")
         XCTAssertEqual(sent["runId"] as? String, "run-9")
         XCTAssertEqual(sent["holdQueue"] as? Bool, true)

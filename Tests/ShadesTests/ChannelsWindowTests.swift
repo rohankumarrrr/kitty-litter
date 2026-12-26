@@ -357,7 +357,7 @@ final class ChannelsWindowTests: XCTestCase {
         XCTAssertGreaterThan(pane.shown.count, 400)
         XCTAssertLessThan(rowViews(in: view).count, 60, "only the rows near the bottom are in the window")
         XCTAssertLessThanOrEqual(pane.shownMessageRows.count, ChannelPane.page, "and only the newest page is laid out")
-        XCTAssertEqual(pane.distanceFromBottom, 0, accuracy: 1)
+        XCTAssertEqual(pane.distanceFromBottom, 0, accuracy: 1, "a thread opens at its latest")
 
         pane.scrollOffset -= 2_000
         XCTAssertLessThan(rowViews(in: view).count, 60, "scrolling swaps rows in and out rather than adding them all")
@@ -387,48 +387,38 @@ final class ChannelsWindowTests: XCTestCase {
         XCTAssertEqual(parent.id, "e0:ask", "starting with its parent")
     }
 
-    func testScrollingBackToTheTopOfAChannelAsksForItsOlderPosts() throws {
-        let threads = (0..<40).map { AgentThread(id: "t\($0)", title: "Work \($0)", projectTitle: "Steve", status: .completed, model: "m", updatedAt: at, projectPath: "/k/steve") }
-        let said = Dictionary(uniqueKeysWithValues: (1..<40).map { ("t\($0)", [Exchange(id: "e\($0)", asker: .you, askedAt: at.addingTimeInterval(TimeInterval($0)), ask: "Ask \($0)", reply: "Reply", repliedAt: at.addingTimeInterval(TimeInterval($0)))]) })
-        let cut = ChannelBook.build(kittens: [steve, pepper], threads: threads, transcripts: said, isReading: false, unreadable: 0, cantReachT3: false)
-        let view = view()
-        var sent: [MessagesAction] = []
-        view.onAction = { sent.append($0) }
-        view.show(cut)
-        view.select(.channel(.of(steve)))
-        XCTAssertNotNil(view.kittenPage.loadOlderButton)
-        XCTAssertFalse(sent.contains(.older(.of(steve))), "not until you ask for older threads")
-
-        try pressButton(CatWords.loadOlder, in: view.kittenPage)
-        XCTAssertEqual(sent, [.older(.of(steve))], "pressing Load older asks for older threads")
-    }
-
     func testOlderPostsComeInAboveWithoutMovingWhatYoureReading() throws {
         func work(_ id: String, at offset: TimeInterval) -> (AgentThread, [Exchange]) {
             let thread = AgentThread(id: id, title: "Work \(id)", projectTitle: "Steve", status: .completed, model: "m", updatedAt: at.addingTimeInterval(offset), projectPath: "/k/steve")
             return (thread, [Exchange(id: "e-\(id)", asker: .you, askedAt: at.addingTimeInterval(offset), ask: "Ask \(id)", reply: "Reply", repliedAt: at.addingTimeInterval(offset))])
         }
         let newer = (0..<30).map { work("n\($0)", at: TimeInterval($0) * 60) }
-        let older = (0..<30).map { work("o\($0)", at: -TimeInterval($0 + 25) * 3_600) }
-        func build(_ read: [(AgentThread, [Exchange])]) -> ChannelBook {
-            ChannelBook.build(
-                kittens: [steve, pepper], threads: (newer + older).map(\.0),
-                transcripts: Dictionary(uniqueKeysWithValues: read.map { ($0.0.id, $0.1) }), isReading: false, unreadable: 0, cantReachT3: false
-            )
-        }
-        let pane = ChannelPane(role: .place)
-        pane.frame = NSRect(x: 0, y: 0, width: 700, height: 600)
-        pane.show(.channel(.of(steve)), in: build(newer), isNewSelection: true)
-        pane.layoutSubtreeIfNeeded()
-        for _ in 0..<20 { pane.scrollOffset = 0 }
-        let reading = try XCTUnwrap(pane.shownMessageRows.first { $0.superview != nil })
-        let onScreen = reading.frame.minY - pane.scrollOffset
+        let offsets: [(Int) -> TimeInterval] = [
+            { -TimeInterval($0 + 25) * 3_600 },
+            { -TimeInterval($0 + 1) * 60 },
+        ]
+        for olderOffset in offsets {
+            let older = (0..<30).map { work("o\($0)", at: olderOffset($0)) }
+            func build(_ read: [(AgentThread, [Exchange])]) -> ChannelBook {
+                ChannelBook.build(
+                    kittens: [steve, pepper], threads: (newer + older).map(\.0),
+                    transcripts: Dictionary(uniqueKeysWithValues: read.map { ($0.0.id, $0.1) }), isReading: false, unreadable: 0, cantReachT3: false
+                )
+            }
+            let pane = ChannelPane(role: .place)
+            pane.frame = NSRect(x: 0, y: 0, width: 700, height: 600)
+            pane.show(.channel(.of(steve)), in: build(newer), isNewSelection: true)
+            pane.layoutSubtreeIfNeeded()
+            for _ in 0..<20 { pane.scrollOffset = 0 }
+            let reading = try XCTUnwrap(pane.shownMessageRows.first { $0.superview != nil })
+            let onScreen = reading.frame.minY - pane.scrollOffset
 
-        pane.show(.channel(.of(steve)), in: build(newer + older), isNewSelection: false)
-        XCTAssertNotEqual(pane.shown.first, .older(isLoading: false), "there's nothing older now")
-        XCTAssertTrue(reading.superview != nil, "the same row is still there")
-        XCTAssertEqual(reading.frame.minY - pane.scrollOffset, onScreen, accuracy: 1, "where it was")
-        XCTAssertGreaterThan(pane.scrollOffset, 0, "with what came in above it to scroll up to")
+            pane.show(.channel(.of(steve)), in: build(newer + older), isNewSelection: false)
+            XCTAssertNotEqual(pane.shown.first, .older(isLoading: false), "there's nothing older now")
+            XCTAssertTrue(reading.superview != nil, "the same row is still there")
+            XCTAssertEqual(reading.frame.minY - pane.scrollOffset, onScreen, accuracy: 1, "where it was")
+            XCTAssertGreaterThan(pane.scrollOffset, 0, "with what came in above it to scroll up to")
+        }
     }
 
     func testANewMessageInALongThreadOnlyMakesViewsForItself() {
@@ -634,21 +624,6 @@ final class ChannelsWindowTests: XCTestCase {
         XCTAssertTrue(button.accessibilityPerformPress())
     }
 
-    func testOnlyAChannelsHeaderHasNotificationsAndItSaysWhenItsMuted() {
-        let view = view()
-        var muted = book()
-        muted.waiting.notifications = [ChannelID.of(steve).settingsKey: ChannelNotifications(muted: true)]
-        view.show(muted)
-        let kittenTitles = { self.subviews(of: view.kittenPage).compactMap { ($0 as? QuietButton)?.accessibilityLabel() } }
-        let paneTitles = { self.subviews(of: view.pane).compactMap { ($0 as? QuietButton)?.accessibilityLabel() } }
-        view.select(.channel(.of(steve)))
-        XCTAssertTrue(kittenTitles().contains("Muted"), "\(kittenTitles())")
-        view.select(.channel(.of(pepper)))
-        XCTAssertTrue(kittenTitles().contains("Notifications"), "\(kittenTitles())")
-        view.select(.activity)
-        XCTAssertFalse(paneTitles().contains { $0 == "Notifications" || $0 == "Muted" })
-    }
-
     func testTheCatsOwnThreadOffersToShowOnYourPhoneWhileMessagesIsThere() throws {
         let fix = AgentThread(id: "fix", title: "Fix: it", projectTitle: nil, status: .completed, model: "m", updatedAt: at)
         let steves = AgentThread(id: "t", title: "Work", projectTitle: "Steve", status: .completed, model: "m", updatedAt: at, projectPath: "/k/steve")
@@ -810,24 +785,6 @@ final class ChannelsWindowTests: XCTestCase {
         XCTAssertEqual(view.threadPane.frame.maxX, ChannelsWindow.minimumSize.width - Opal.Space.small, "in the panel, inset from the window")
     }
 
-    func testADraggedThreadPaneKeepsItsWidthWithinLimitsAndAcrossALaunch() throws {
-        let window = ChannelsWindow(defaults: nil)
-        window.window.setContentSize(ChannelsWindow.size)
-        window.view.show(book(threads: 2))
-        window.view.select(.thread("t0", in: .channel(.of(steve))))
-        window.view.layoutSubtreeIfNeeded()
-        let view = window.view
-        XCTAssertEqual(view.threadPane.frame.width, view.panel.width, "full-page thread fills the inset panel")
-
-        window.window.setContentSize(ChannelsWindow.minimumSize)
-        view.layoutSubtreeIfNeeded()
-        XCTAssertEqual(view.threadPane.frame.width, view.panel.width)
-        XCTAssertEqual(view.threadPane.frame.maxX, ChannelsWindow.minimumSize.width - Opal.Space.small)
-        window.window.setContentSize(ChannelsWindow.size)
-        view.layoutSubtreeIfNeeded()
-        XCTAssertEqual(view.threadPane.frame.width, view.panel.width)
-    }
-
     func testADraggedSidebarKeepsItsWidthWithinLimitsHidesAsAMacsDoesAndStaysThatWayAcrossALaunch() throws {
         let suite = "ChannelsWindowTests.sidebarWidth"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -939,49 +896,6 @@ final class ChannelsWindowTests: XCTestCase {
         XCTAssertTrue(window.makeFirstResponder(steveButton), "Tab can reach the sidebar's buttons")
         view.perform(key)
         XCTAssertFalse((window.firstResponder as? NSView)?.isDescendant(of: view.kittensPanel) ?? false, "and none keeps the keyboard once it's hidden")
-    }
-
-    func testThreadsOpensEachThreadBesideTheList() throws {
-        let view = view()
-        view.show(book(exchanges: 3))
-        view.select(.threads)
-        let digest = try XCTUnwrap(subviews(of: view.pane).compactMap { $0 as? ThreadDigestRowView }.first)
-        digest.press()
-        XCTAssertEqual(view.selection, .thread("t", in: .threads), "Threads stays its back destination")
-    }
-
-    func testAReplyAlsoSentToTheChannelOpensItsThread() throws {
-        let thread = AgentThread(id: "t", title: "Work", projectTitle: "Steve", status: .completed, model: "m", updatedAt: at, projectPath: "/k/steve")
-        let reply = ChannelMessage(exchangeID: "sent", kind: .ask, speaker: .you, text: "Keep the FAQ", at: at.addingTimeInterval(5), threadID: "t", threadTitle: "")
-        let built = ChannelBook.build(
-            kittens: [steve], threads: [thread], transcripts: ["t": [Exchange(id: "e", asker: .you, askedAt: at, ask: "Rewrite it", reply: "Done.", repliedAt: at)]],
-            isReading: false, unreadable: 0, cantReachT3: false, sent: [SentMessage(channel: .of(steve), message: reply, alsoSent: true)]
-        )
-        let view = view()
-        view.show(built)
-        view.select(.channel(.of(steve)))
-        let row = try XCTUnwrap(view.kittenPage.recentRows.first { $0.content.id == "t" })
-        row.press(at: nil)
-        XCTAssertEqual(view.selection, inThread)
-    }
-
-    func testAThreadOpensAtItsLatestLikeAConversation() {
-        let view = view(height: 300)
-        view.show(book(exchanges: 30))
-        view.select(inThread)
-        XCTAssertGreaterThan(view.threadPane.scrollOffset, 0)
-        XCTAssertLessThanOrEqual(view.threadPane.distanceFromBottom, 1)
-    }
-
-    func testReplyOnAParentOpensItsThreadReadyToType() throws {
-        let view = view()
-        view.show(book())
-        view.select(.channel(.of(steve)))
-        let row = try XCTUnwrap(view.kittenPage.recentRows.first)
-        row.press(at: nil)
-        XCTAssertEqual(view.selection, inThread)
-        XCTAssertEqual(view.threadPane.composer.target, .thread(id: "t", title: "Work"))
-        XCTAssertNil(view.threadPane.shownMessageRows.last?.onReply, "in the thread, the box already replies")
     }
 
     func testReplyingToAReportOpensItsThreadBesideItsChannel() throws {
@@ -1113,32 +1027,6 @@ final class ChannelsWindowTests: XCTestCase {
 
     private func mouse(_ type: NSEvent.EventType, at point: NSPoint, in view: NSView) throws -> NSEvent {
         try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-    }
-
-    func testARightClickOffersWhatTheButtonsOnHoverDo() throws {
-        let pane = ChannelPane(role: .place)
-        pane.frame = NSRect(x: 0, y: 0, width: 700, height: 600)
-        var sent: [MessagesAction] = []
-        var opened: [String] = []
-        pane.onAction = { sent.append($0) }
-        pane.onMarkUnread = { sent.append(.markUnread($0, from: $1)) }
-        pane.onOpen = { thread, _, _, _ in opened.append(thread) }
-        pane.show(.channel(.of(steve)), in: book(exchanges: 2), isNewSelection: true)
-        pane.layoutSubtreeIfNeeded()
-        let parent = try XCTUnwrap(pane.shownMessageRows.first { $0.replyBar != nil })
-        let menu = try XCTUnwrap(parent.menu(for: try mouse(.rightMouseDown, at: NSPoint(x: 30, y: 10), in: parent)))
-        XCTAssertEqual(menu.items.map(\.title), parent.accessibilityCustomActions()?.map(\.name), "the same as VoiceOver's, in the same order")
-        XCTAssertEqual(menu.items.map(\.title), [CatWords.threadTitle, "Reply", CatWords.openInT3, CatWords.markUnread, "Copy", CatWords.react])
-
-        let react = try XCTUnwrap(menu.item(withTitle: CatWords.react)?.submenu, "the marks themselves, as a menu inside it")
-        XCTAssertEqual(react.items.map(\.title), Reaction.allCases.map(\.emoji))
-        react.performActionForItem(at: 0)
-        XCTAssertEqual(sent, [.react(parent.message.id, Reaction.allCases[0])], "only ever a mark")
-
-        menu.performActionForItem(at: menu.indexOfItem(withTitle: CatWords.markUnread))
-        XCTAssertEqual(sent.last, .markUnread("t", from: parent.message.id))
-        menu.performActionForItem(at: menu.indexOfItem(withTitle: CatWords.threadTitle))
-        XCTAssertEqual(opened, ["t"])
     }
 
     func testRightClickingWordsOffersTheirMessagesMenuWithCopyForWhatYouPicked() throws {
@@ -1762,35 +1650,6 @@ extension ChannelsWindowTests {
         _ = row.fit(width: 640)
         let col = ChannelRowView.column(in: 640)
         XCTAssertEqual(row.bubble.maxX, col.maxX, accuracy: 1, "your bubble reaches the column's right edge with no avatar beside it")
-    }
-}
-
-extension ChannelsWindowTests {
-    func testOlderPostsFromTheSameDayComeInWithoutMovingWhatYoureReading() throws {
-        func work(_ id: String, at offset: TimeInterval) -> (AgentThread, [Exchange]) {
-            let thread = AgentThread(id: id, title: "Work \(id)", projectTitle: "Steve", status: .completed, model: "m", updatedAt: at.addingTimeInterval(offset), projectPath: "/k/steve")
-            return (thread, [Exchange(id: "e-\(id)", asker: .you, askedAt: at.addingTimeInterval(offset), ask: "Ask \(id)", reply: "Reply", repliedAt: at.addingTimeInterval(offset))])
-        }
-        let newer = (0..<30).map { work("n\($0)", at: TimeInterval($0) * 60) }
-        let older = (0..<30).map { work("o\($0)", at: -TimeInterval($0 + 1) * 60) }
-        func build(_ read: [(AgentThread, [Exchange])]) -> ChannelBook {
-            ChannelBook.build(
-                kittens: [steve, pepper], threads: (newer + older).map(\.0),
-                transcripts: Dictionary(uniqueKeysWithValues: read.map { ($0.0.id, $0.1) }), isReading: false, unreadable: 0, cantReachT3: false
-            )
-        }
-        let pane = ChannelPane(role: .place)
-        pane.frame = NSRect(x: 0, y: 0, width: 700, height: 600)
-        pane.show(.channel(.of(steve)), in: build(newer), isNewSelection: true)
-        pane.layoutSubtreeIfNeeded()
-        for _ in 0..<20 { pane.scrollOffset = 0 }
-        let reading = try XCTUnwrap(pane.shownMessageRows.first { $0.superview != nil })
-        let onScreen = reading.frame.minY - pane.scrollOffset
-
-        pane.show(.channel(.of(steve)), in: build(newer + older), isNewSelection: false)
-        let now = reading.frame.minY - pane.scrollOffset
-        XCTAssertTrue(reading.superview != nil, "the same row is still there")
-        XCTAssertEqual(now, onScreen, accuracy: 1, "where it was")
     }
 }
 

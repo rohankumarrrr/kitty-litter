@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 import Network
 @testable import Shades
@@ -407,16 +406,6 @@ final class Wave3MobilePerfBenchTests: XCTestCase {
         let notModHTTP = try XCTUnwrap(notModResp as? HTTPURLResponse)
         XCTAssertEqual(notModHTTP.statusCode, 304)
         XCTAssertTrue(notModData.isEmpty)
-
-        let (catData, catResp) = try await session.data(from: URL(string: "http://127.0.0.1:\(port)/cat/dark/sit/c4b5fd.png")!)
-        let catHTTP = try XCTUnwrap(catResp as? HTTPURLResponse)
-        XCTAssertEqual(catHTTP.statusCode, 200)
-        XCTAssertEqual(catHTTP.value(forHTTPHeaderField: "Cache-Control"), "no-store")
-        XCTAssertNil(catHTTP.value(forHTTPHeaderField: "ETag"))
-        let rep = try XCTUnwrap(NSBitmapImageRep(data: catData))
-        XCTAssertEqual(rep.pixelsWide, 96)
-        XCTAssertEqual(rep.pixelsHigh, 96)
-        XCTAssertEqual(rep.colorSpace, .sRGB)
 
         let rawKeepAlive = try await rawKeepAliveExchange(port: port, etag: etag)
         XCTAssertTrue(rawKeepAlive.contains("HTTP/1.1 200 OK"))

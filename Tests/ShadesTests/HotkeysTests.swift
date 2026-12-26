@@ -4,10 +4,6 @@ import XCTest
 
 @MainActor
 final class HotkeysTests: XCTestCase {
-    func testShortcutsAreClaimedSoATakenOneIsNoticed() {
-        XCTAssertEqual(Hotkeys.options, OptionBits(kEventHotKeyExclusive), "a shared claim on another app's shortcut succeeds, and the cat would never say it's taken")
-    }
-
     func testADemoLeavesItsShortcutsToTheInstalledApp() {
         let key = (keyCode: kVK_F19, modifiers: controlKey | optionKey | cmdKey | shiftKey)
         let demo = Hotkeys()
@@ -27,7 +23,7 @@ final class HotkeysTests: XCTestCase {
     }
 
     func testNonExclusiveHotkeyUsesSharedOptionsAndRegistersCleanly() throws {
-        XCTAssertEqual(Hotkeys.options(exclusive: true), OptionBits(kEventHotKeyExclusive))
+        XCTAssertEqual(Hotkeys.options(exclusive: true), OptionBits(kEventHotKeyExclusive), "a shared claim on another app's shortcut succeeds, and the cat would never say it's taken")
         XCTAssertEqual(Hotkeys.options(exclusive: false), OptionBits(kEventHotKeyNoOptions))
         let key = (keyCode: kVK_F19, modifiers: controlKey | optionKey | cmdKey | shiftKey)
         let hotkeys = Hotkeys()

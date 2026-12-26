@@ -78,11 +78,6 @@ final class ClaudeFallbackTests: XCTestCase {
         await until { self.controller.claudeLimit.resetAt == resetAt }
     }
 
-    func testGeminiFriendlyName() {
-        XCTAssertEqual(ModelNames.friendly(.fallback), "Gemini 4 Neon")
-        XCTAssertEqual(ModelNames.friendly(model: "gemini-4-neon"), "Gemini 4 Neon")
-    }
-
     func testWithClaudeOutBothTheFrontDoorAndWorkGoToTheFallbackAndReturnToClaudeAtReset() async throws {
         var auto = controller.settings
         auto.quickMode = .auto

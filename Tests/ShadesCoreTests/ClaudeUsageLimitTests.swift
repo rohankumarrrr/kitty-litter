@@ -110,7 +110,7 @@ final class ClaudeUsageLimitTests: XCTestCase {
     func testOnlyAClaudeThreadsOwnResetTimeFromT3CountsAndOnlyUntilItPasses() throws {
         let failedAt = try utc("2026-11-26T20:00:00Z")
         let resetAt = try utc("2026-12-02T02:00:00Z")
-        let afterReset = try utc("2026-12-02T02:05:00Z")
+        let afterReset = try utc("2026-12-02T02:00:01Z")
 
         let limited = AgentThread(
             id: "t1",

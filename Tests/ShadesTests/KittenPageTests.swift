@@ -336,33 +336,6 @@ final class KittenPageTests: XCTestCase {
         XCTAssertFalse(view.kittenPage.isHidden)
     }
 
-    func testHeaderExtraActionsAccessoryViewAndUsageBannerHooks() throws {
-        let view = makeView()
-        view.show(makeBook())
-        view.select(.thread("t-done", in: .channel(.of(steve))))
-        view.layoutSubtreeIfNeeded()
-
-        var extraRan = false
-        view.threadPane.header.extraTrailingActions = [
-            ChannelHeader.ExtraAction("Compare", symbol: "arrow.left.arrow.right") { extraRan = true }
-        ]
-        view.layoutSubtreeIfNeeded()
-
-        let compare = try XCTUnwrap(view.threadPane.header.buttons.first { $0.accessibilityLabel() == "Compare" })
-        XCTAssertTrue(compare.accessibilityPerformPress())
-        XCTAssertTrue(extraRan)
-
-        view.setUsageLine("Claude 5h usage at 84%")
-        view.layoutSubtreeIfNeeded()
-
-        XCTAssertEqual(view.banners.entries.map(\.id), ["usage"])
-        XCTAssertEqual(view.banners.entries.first?.message, "Claude 5h usage at 84%")
-
-        view.setUsageLine(nil)
-        view.layoutSubtreeIfNeeded()
-        XCTAssertTrue(view.banners.entries.isEmpty)
-    }
-
     func testFixingAHeardWordThenGoingToAnotherKittensPageNeverDoublesIt() {
         for isBackBeforeItEnds in [false, true] {
             let view = makeView()

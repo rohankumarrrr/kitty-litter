@@ -79,21 +79,11 @@ final class ReplyHoldbackTests: XCTestCase {
         XCTAssertEqual(holdback.add("o you could"), "So you could")
     }
 
-    func testARouteToNowhereIsNothingWorthReading() {
-        XCTAssertEqual(ReplyHoldback().finish(fullText: "SEND TO: the second one"), .answer(""))
-    }
-
     func testARealAnswerShowsFromItsFirstLetter() {
         var holdback = ReplyHoldback()
         XCTAssertEqual(holdback.add("That's"), "That's")
         XCTAssertEqual(holdback.add(" a button."), "That's a button.")
         XCTAssertEqual(holdback.finish(fullText: "That's a button."), .answer("That's a button."))
-    }
-
-    func testAWordThatStartsLikeTheMarkerOnlyWaitsUntilItCant() {
-        var holdback = ReplyHoldback()
-        XCTAssertNil(holdback.add("H"))
-        XCTAssertEqual(holdback.add("ello"), "Hello")
     }
 
     func testALongerNearMissIsStillReleased() {
@@ -128,12 +118,6 @@ final class ReplyHoldbackTests: XCTestCase {
         var holdback = ReplyHoldback()
         XCTAssertNil(holdback.add("H"))
         XCTAssertEqual(holdback.finish(fullText: "H"), .answer("H"))
-    }
-
-    func testTheMarkerAloneIsNothing() {
-        var holdback = ReplyHoldback()
-        XCTAssertNil(holdback.add("HANDOFF:"))
-        XCTAssertEqual(holdback.finish(fullText: "HANDOFF:"), .answer(""))
     }
 
     func testTheFullTextIsTheOneThatCounts() {

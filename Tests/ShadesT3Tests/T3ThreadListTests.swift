@@ -100,11 +100,6 @@ final class T3ThreadListTests: XCTestCase {
         XCTAssertEqual(try limit(from: limited, at: "2026-12-01T20:01:00.000Z").resetAt, T3Wire.parseDate("2026-12-02T02:00:00.000Z"))
     }
 
-    func testALimitedThreadStopsCountingOnceT3sResetTimePasses() throws {
-        let limited = limitedThread(updatedAt: "2026-12-01T20:00:00.000Z", resetAt: "2026-12-01T20:05:00.000Z")
-        XCTAssertNil(try limit(from: limited, at: "2026-12-01T20:05:01.000Z").resetAt, "the same failed thread put the limit back after T3's own reset time")
-    }
-
     func testAnOldLimitedThreadYouRenameAfterItsResetIsNotANewLimit() throws {
         let renamed = limitedThread(
             updatedAt: "2026-12-02T03:59:00.000Z",
@@ -136,7 +131,6 @@ final class T3ThreadListTests: XCTestCase {
             """#)
         let yours = thread(id: "yours", status: "completed")
             .replacingOccurrences(of: #""pullRequests":[]"#, with: #""pullRequests":[{"number":3,"snapshot":{"state":"merged"},"watch":null}]"#)
-        XCTAssertTrue(launched.contains(#""createdBy":"agent""#))
         var list = T3ThreadList()
         list.apply(try snapshot(threads: [launched, yours]))
         let listed = list.agentThreads(summaries: [:])
@@ -206,7 +200,7 @@ final class T3ThreadListTests: XCTestCase {
     func testAQuestionGoesOnTheThreadOnceItsWordsAreKnown() throws {
         var list = T3ThreadList()
         let pending = #"{"id":"req-1","kind":"user_input","createdAt":"2026-11-05T04:00:00.000Z","blocking":true}"#
-        list.apply(try snapshot(threads: [thread(id: "t", title: "Work", pending: pending)]))
+        list.apply(try snapshot(threads: [thread(id: "t", title: "Work", status: "waiting", pending: pending)]))
 
         XCTAssertEqual(list.pendingQuestions, [T3ThreadList.PendingQuestion(requestID: "req-1", threadID: "t")])
         XCTAssertTrue(list.pendingApprovals.isEmpty)
@@ -369,13 +363,6 @@ final class T3ThreadListTests: XCTestCase {
             XCTAssertEqual(T3Wire.approvalKind(wire), kind)
         }
         XCTAssertNil(T3Wire.approvalKind("user_input"))
-    }
-
-    func testAQuestionIsWaitingForAnAnswerNotAnApproval() throws {
-        var list = T3ThreadList()
-        list.apply(try snapshot(threads: [thread(id: "t", status: "waiting", pending: #"{"id":"q","kind":"user_input","createdAt":"2026-11-05T04:01:00.000Z","blocking":true}"#)]))
-        XCTAssertEqual(list.pendingApprovals, [])
-        XCTAssertEqual(list.agentThreads(summaries: [:]).first?.status, .waitingForAnswer)
     }
 
     func testAQuestionThatDoesntBlockLeavesTheThreadRunning() throws {

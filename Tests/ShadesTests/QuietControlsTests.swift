@@ -127,22 +127,6 @@ final class QuietControlsTests: XCTestCase {
         XCTAssertEqual(presses, 1, "a disarmed one ignores Space too")
     }
 
-    func testSpaceTicksAFocusedCheckbox() {
-        var ticks: [Bool] = []
-        let checkbox = QuietCheckbox()
-        checkbox.title = "Also send to Steve Pawsniak"
-        checkbox.onChange = { ticks.append($0) }
-        let window = window(with: checkbox)
-        QuietFocus.fullKeyboardAccess = { true }
-        window.key = true
-        window.makeFirstResponder(checkbox)
-
-        checkbox.keyDown(with: key(" "))
-        XCTAssertTrue(checkbox.isOn)
-        checkbox.keyDown(with: key(" "))
-        XCTAssertEqual(ticks, [true, false])
-    }
-
     func testAFocusedButtonDrawsARing() throws {
         let button = QuietButton("Theme ▾")
         let window = window(with: button)

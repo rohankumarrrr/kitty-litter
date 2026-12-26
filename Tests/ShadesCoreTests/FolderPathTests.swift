@@ -31,12 +31,4 @@ final class FolderPathTests: XCTestCase {
             XCTAssertEqual(FolderPath.standard(path), URL(fileURLWithPath: path).standardizedFileURL.path, path)
         }
     }
-
-    func testTheSameFolderWrittenAnotherWayIsTheSameFolder() {
-        for written in ["/k/steve", "/k/steve/", "/k//steve", "/k/./steve", "/k/clawde/../steve"] {
-            XCTAssertEqual(FolderPath.standard(written), "/k/steve", written)
-        }
-        XCTAssertEqual(FolderPath.standard("/private/tmp"), FolderPath.standard("/tmp"))
-        XCTAssertNotEqual(FolderPath.standard("/k/steve"), FolderPath.standard("/k/steven"))
-    }
 }

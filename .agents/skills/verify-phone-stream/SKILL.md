@@ -51,7 +51,7 @@ Swift and `swift test` were chosen over TLA+ because the question is whether the
 swift test --filter PhoneStreamModelTests
 ```
 
-Run `swift` on its own, with no pipe and no `cd`. It takes about 30 seconds and passes with `Executed 5 tests, with 0 failures`. The stream's walk sees about 800 states and the drafts' about 1,600.
+Run `swift` on its own, with no pipe and no `cd`. It takes about 30 seconds and passes with `Executed 4 tests, with 0 failures`. The stream's walk sees about 800 states and the drafts' about 1,600.
 
 ## Proving it can fail
 

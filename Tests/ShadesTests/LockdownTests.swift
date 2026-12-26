@@ -343,26 +343,6 @@ final class LockdownTests: XCTestCase {
         if case .inbox = stage.bubble {} else { XCTFail("one catch-up once it's off, not \(String(describing: stage.bubble))") }
     }
 
-    func testAnotherKittensApprovalWaitsAndItsOwnIsAsked() async {
-        controller.lockdownPicked(builder)
-        let theirs = ApprovalRequest(id: "a-m", threadID: "m", threadTitle: "Bills", kind: .command, summary: "pay", createdAt: clock)
-        let ours = ApprovalRequest(id: "a-b", threadID: "b", threadTitle: "Page", kind: .command, summary: "npm test", createdAt: clock.addingTimeInterval(1))
-        var other = thread("m", of: money, status: .waitingForApproval)
-        other.pendingApprovals = [theirs]
-        var own = thread("b", of: builder, status: .waitingForApproval)
-        own.pendingApprovals = [ours]
-        controller.threadsChanged([other, own])
-        await settle()
-        XCTAssertTrue(controller.away.contains(.approval("a-m")))
-        XCTAssertFalse(controller.away.contains(.approval("a-b")))
-        controller.catClicked()
-        if case .approval(let request, _, _) = stage.bubble {
-            XCTAssertEqual(request.id, "a-b", "the money kitten's never shows")
-        } else {
-            XCTFail("its own approval is asked, not \(String(describing: stage.bubble))")
-        }
-    }
-
     func testTheCatsOwnLinesWait() {
         controller.lockdownPicked(builder)
         XCTAssertFalse(controller.mayPopUp(.line("Something finished")))

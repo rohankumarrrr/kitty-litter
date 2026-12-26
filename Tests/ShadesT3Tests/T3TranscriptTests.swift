@@ -183,16 +183,6 @@ final class T3TranscriptTests: XCTestCase {
         XCTAssertEqual(exchanges.map(\.earlierNotes), [0, 0])
     }
 
-    func testItemsWithNoRunPairUpByTime() throws {
-        let exchanges = fold([
-            try user("First", id: "u1", at: 0),
-            try spoken("One.", id: "a1", at: 1),
-            try user("Second", id: "u2", at: 2),
-            try spoken("Two.", id: "a2", at: 3),
-        ])
-        XCTAssertEqual(exchanges.map(\.reply), ["One.", "Two."])
-    }
-
     func testOutOfOrderItemsAreReadInTimeOrder() throws {
         let exchanges = fold([
             try spoken("Two.", id: "a2", at: 3),

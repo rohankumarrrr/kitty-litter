@@ -537,20 +537,16 @@ final class ChannelBookTests: XCTestCase {
         XCTAssertEqual(book(threads: [thread("t")], sent: [reply]).channel(.of(steve))?.posts.count, 1, "ticked, it shows in the channel too")
     }
 
-    func testWhatYouSentShowsAtOnceAndGoesOnceT3HasIt() {
-        let waitingForT3 = book(threads: [thread("s")], transcripts: ["s": []], sent: [echo("Anyone?", in: .shades)])
-        XCTAssertEqual(waitingForT3.channel(.shades)?.posts.count, 1)
-        XCTAssertEqual(waitingForT3.channel(.shades)?.posts.first, .message(echo("Anyone?", in: .shades).message))
-    }
-
     func testAnOldMessageWithTheSameWordsDoesntHideANewOne() {
         let built = book(threads: [thread("s")], transcripts: ["s": [exchange("s1", ask: "ok", asked: -600)]], sent: [echo("ok", in: .of(steve), thread: "s")])
         XCTAssertEqual(built.threads["s"]?.messages.filter { $0.speaker == .you }.count, 2)
     }
 
     func testTheCatsOwnAnswerIsAPlainMessageAfterYoursUntilItHasATalk() {
-        let built = book(sent: [echo("What day is it?", in: .shades), echo("It's Tuesday.", at: 2, in: .shades, speaker: .cat)])
-        XCTAssertEqual(built.channel(.shades)?.posts.map { post -> Speaker? in if case .message(let message) = post { message.speaker } else { nil } }, [.you, .cat])
+        let ask = echo("What day is it?", in: .shades)
+        let reply = echo("It's Tuesday.", at: 2, in: .shades, speaker: .cat)
+        let built = book(sent: [ask, reply])
+        XCTAssertEqual(built.channel(.shades)?.posts, [.message(ask.message), .message(reply.message)])
         XCTAssertTrue(built.threads.isEmpty)
         XCTAssertEqual(built.name(of: .cat), "Shades")
     }

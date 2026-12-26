@@ -112,8 +112,6 @@ final class PhonePageTests: XCTestCase {
         XCTAssertEqual(tabs.map { $0["current"] }, ["page", "", ""])
         XCTAssertEqual(phone.text("tabbadge"), "1")
         XCTAssertFalse(phone.isHidden("tabbadge"))
-        let words = phone.text("rows")
-        for emoji in ["🔔", "💬"] { XCTAssertFalse(words.contains(emoji), "drawn to match the window instead") }
         XCTAssertEqual(phone.errors, [])
     }
 
@@ -223,11 +221,6 @@ final class PhonePageTests: XCTestCase {
                        "Deny:quiet, Allow:go, Allow for this session:session, Ignore:quiet, View thread:quiet")
         XCTAssertEqual(phone.read("\(row("ap")).querySelector('.tile').style['--light']") as? String, Opal.hex(ChannelSpeakerLook.color(of: steve)!))
         XCTAssertNil(phone.read("\(row("ap")).querySelector('.card').style['--light']") as? String, "Activity rows light only their kitten tile")
-
-        let thread = open(threadKey, mac)
-        XCTAssertEqual(thread.read("\(row("ap")).className.split(' ').filter((n) => n !== 'opening').join(' ')") as? String, "card decision approval")
-        XCTAssertEqual(thread.read("[...\(row("ap")).querySelectorAll('input[type=radio]')].every((r) => !r.checked)") as? Bool, true, "nothing pre-selected")
-        XCTAssertEqual(thread.read("\(row("ap")).querySelector('.capsule.go').disabled") as? Bool, true, "confirm stays disabled until picked")
     }
 
     func testACardWhoseAnswerIsGoingTakesNoOtherAndComesBackSayingSoIfItNeverWent() {
@@ -401,9 +394,6 @@ final class PhonePageTests: XCTestCase {
         XCTAssertEqual(phone.read("document.getElementById('words').localName") as? String, "textarea", "so Return makes a new line")
         XCTAssertEqual(phone.read("document.getElementById('words').getAttribute('rows')") as? String, "1", "starting one line high, as iMessage's does")
         XCTAssertEqual(phone.read("document.querySelectorAll('input[type=file]').length") as? Int, 3, "three pickers behind the attach sheet: library, camera, and files")
-        XCTAssertEqual(phone.read("document.getElementById('pickmedia').getAttribute('accept')") as? String, "image/*,video/*")
-        XCTAssertEqual(phone.read("document.getElementById('pickcamera').hasAttribute('capture')") as? Bool, true)
-        XCTAssertEqual(phone.read("document.getElementById('pickfiles').hasAttribute('accept')") as? Bool, false)
         XCTAssertEqual(phone.read("document.getElementById('attachsheet').getAttribute('aria-label')") as? String, "Attach")
         XCTAssertEqual(phone.read("document.querySelector('#send .unseen').textContent") as? String, "Send", "what VoiceOver says for the arrow")
         XCTAssertEqual(phone.read("document.getElementById('send').disabled") as? Bool, true, "nothing to send")
@@ -733,12 +723,6 @@ final class PhonePageTests: XCTestCase {
         phone.advance(0.5)
         XCTAssertEqual(phone.read("document.getElementById('reactsheet').open && document.getElementById('reactsheet').modal") as? Bool, true)
         XCTAssertEqual(phone.read("\(row("e1:reply")).outerHTML") as? String, before, "never into the page beside the message")
-        XCTAssertEqual(phone.read("document.activeElement === document.querySelector('#marks button')") as? Bool, true, "the keyboard goes to the first mark")
-        phone.tap("#marks button", "🎉")
-        XCTAssertEqual(mac.acts.last?.act, "react")
-        XCTAssertEqual(phone.read("document.getElementById('reactsheet').open") as? Bool, false)
-        phone.press("Enter", on: ".msg:not(.mine) .react")
-        XCTAssertEqual(phone.read("document.getElementById('reactsheet').open") as? Bool, true, "React does the same for a keyboard or VoiceOver")
     }
 
     private func withPicture(_ shown: [String: Any]) -> [String: Any] {

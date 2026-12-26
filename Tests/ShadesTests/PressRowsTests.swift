@@ -221,6 +221,7 @@ final class PressRowsTests: XCTestCase {
                     let menu = try XCTUnwrap(row.menu(for: NSEvent()), label)
                     if title == CatWords.react {
                         let marks = try XCTUnwrap(menu.item(withTitle: title)?.submenu, "\(label): the marks are a menu inside it")
+                        XCTAssertEqual(marks.items.map(\.title), Reaction.allCases.map(\.emoji))
                         marks.performActionForItem(at: marks.indexOfItem(withTitle: Reaction.eyes.emoji))
                     } else {
                         menu.performActionForItem(at: menu.indexOfItem(withTitle: title))

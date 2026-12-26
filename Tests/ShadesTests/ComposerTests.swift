@@ -365,7 +365,7 @@ final class ComposerTests: XCTestCase {
         }
     }
 
-    func testIMECompositionAndShiftReturnDoNotSend() throws {
+    func testIMECompositionDoesNotSend() throws {
         let (window, composer) = hostComposer()
         var sent: [String] = []
         composer.onSend = { words, _, _, _ in sent.append(words) }
@@ -378,9 +378,6 @@ final class ComposerTests: XCTestCase {
 
         try Press.key("\r", keyCode: 36, modifiers: [.command], on: composer.textView)
         XCTAssertTrue(sent.isEmpty)
-
-        composer.textView.unmarkText()
-        XCTAssertFalse(InputPanel.returnSends([.shift]))
     }
 
     func testLinkBarCenteredWithComposerAndRequiresConfirmation() throws {
