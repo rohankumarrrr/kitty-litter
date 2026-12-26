@@ -290,6 +290,9 @@ struct PairingWorld: PhoneModel {
         if asking, phone.read("kept.size") as? Int ?? 0 > 0 {
             return "the page asks for a code and still caches old pages"
         }
+        if asking, phone.read("pressedCards.size") as? Int ?? 0 > 0 {
+            return "the page asks for a code and still remembers cards you pressed"
+        }
         if asking, let open = phone.read("[...document.querySelectorAll('dialog')].filter((sheet) => sheet.open).map((sheet) => sheet.id)") as? [String], !open.isEmpty {
             return "the page asks for a code with \(open) still open over it"
         }

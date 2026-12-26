@@ -138,6 +138,7 @@ enum PagePairing {
           seenIds.clear();
           openSteps.clear();
           answers.clear();
+          pressedCards.clear();
           received = null;
           landing = null;
           lastPlaces = [];

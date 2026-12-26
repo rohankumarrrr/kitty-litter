@@ -834,6 +834,32 @@ final class PhonePageTests: XCTestCase {
         XCTAssertEqual(phone.errors, [])
     }
 
+    func testAPhoneYourMacNoLongerTakesForgetsTheCardsYouPressed() throws {
+        let mac = Mac(waitingOnBoth())
+        let phone = open("activity", mac)
+        press("0", on: "pick", phone)
+        XCTAssertEqual(phone.read("pressedCards.size") as? Int, 1)
+        mac.refusing = true
+        for stream in phone.streams { phone.end(stream) }
+        phone.advance(5)
+        XCTAssertFalse(phone.isHidden("pair"), "the Mac no longer takes this phone's key")
+        XCTAssertEqual(phone.read("pressedCards.size") as? Int, 0, "the cards you pressed go with the pairing")
+        let choice = ChoiceRequest(
+            choose: "When?",
+            options: [.init(label: "Today", does: "Ships it now."), .init(label: "Tomorrow", does: "Waits a day.")],
+            why: "It's ready."
+        )
+        let tomorrow = try XCTUnwrap(PressedButton(in: Prompts.choiceAnswered(choice, option: 1), on: choice))
+        mac.book = waitingOnBoth(["pick": Waiting.Stood(threadID: "a", button: tomorrow)], showing: [])
+        mac.refusing = false
+        let served = phone.mac
+        phone.mac = { $0.path == "/pair" ? .json(["key": "paired-again"]) : served($0) }
+        phone.scan("ABCD-EFGH")
+        XCTAssertTrue(phone.isHidden("pair"), "the phone is paired again")
+        XCTAssertEqual(phone.text("banner"), "", "a later session's stood card never shows a banner from the pairing before")
+        XCTAssertEqual(phone.errors, [])
+    }
+
     func testWhatAMessageSaysIsTextAndNoAddressInItLoadsOrOpensByItself() {
         let reply = "See https://example.com/docs and ![a cat](https://example.com/cat.png)\n\n<img src=x onerror=alert(1)> [run me](javascript:alert(1))"
         let mac = Mac(book(reply: reply))
