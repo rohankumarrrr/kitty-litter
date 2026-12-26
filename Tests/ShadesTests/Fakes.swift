@@ -61,7 +61,6 @@ final class FakeStage: CatStage {
     var bubble: BubbleContent? { bubbles.last ?? nil }
 
     func catWake() {}
-    func catSay(_ word: String) {}
     func catHold(_ word: String?) { held.append(word) }
     func catStatus(_ status: CatStatus) { self.status = status }
     func catLevel(_ level: Float) {}
@@ -344,7 +343,7 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
             scheduled = list
             return list[index]
         }
-        return ScheduledTask(id: id, title: id, projectID: "p", enabled: enabled, runsAtSetTime: false, threadID: nil, machine: machine)
+        return ScheduledTask(id: id, title: id, projectID: "p", enabled: enabled, schedule: .other("interval"), threadID: nil, machine: machine)
     }
     @MainActor func runScheduledTaskNow(id: String, on machine: Machine) async throws -> ScheduledTask {
         if let scheduledActionError { throw scheduledActionError }
@@ -354,7 +353,7 @@ final class FakeBackend: AgentBackend, @unchecked Sendable {
             scheduled = list
             return list[index]
         }
-        return ScheduledTask(id: id, title: id, projectID: "p", enabled: true, runsAtSetTime: false, threadID: nil, lastRunStatus: .running, machine: machine)
+        return ScheduledTask(id: id, title: id, projectID: "p", enabled: true, schedule: .other("interval"), threadID: nil, lastRunStatus: .running, machine: machine)
     }
     @MainActor func exchanges(threadID: String) async -> [Exchange]? { unreadableTranscripts.contains(threadID) ? nil : said[threadID] ?? [] }
     var work: [String: [RunWork]] = [:]

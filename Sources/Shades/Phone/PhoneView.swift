@@ -188,17 +188,8 @@ struct PhonePlace: Equatable {
 
     private static let plain = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
 
-    private static func isPlainByte(_ byte: UInt8) -> Bool {
-        (byte >= 0x30 && byte <= 0x39)
-            || (byte >= 0x41 && byte <= 0x5A)
-            || (byte >= 0x61 && byte <= 0x7A)
-            || byte == 0x2D
-            || byte == 0x5F
-    }
-
     private static func escape(_ text: String) -> String {
-        if text.utf8.allSatisfy(isPlainByte) { return text }
-        return text.addingPercentEncoding(withAllowedCharacters: plain) ?? ""
+        text.addingPercentEncoding(withAllowedCharacters: plain) ?? ""
     }
 
     private static func unescape(_ text: Substring) -> String? {
@@ -604,9 +595,6 @@ struct PhoneView: Encodable, Equatable {
         }
 
         var speakers: [Speaker: SpeakerCache] = [:]
-        var showsWordsByThread: [String: Bool] = [:]
-        var isShadesHomeByThread: [String: Bool] = [:]
-        var mayShowFilesByThread: [String: Bool] = [:]
         var runsByThread: [String: (active: RunWork?, byExchange: [String: RunWork])] = [:]
 
         mutating func speaker(_ speaker: Speaker, in book: ChannelBook) -> SpeakerCache {
@@ -614,37 +602,12 @@ struct PhoneView: Encodable, Equatable {
             let look = ChannelSpeakerLook(speaker, in: book)
             let built = SpeakerCache(
                 look: look,
-                colorHex: look.bubble.map(PhoneView.hex),
+                colorHex: look.bubble.map(Opal.hex),
                 catSit: PhoneView.cat(of: look, .sit),
                 catWork: PhoneView.cat(of: look, .work)
             )
             speakers[speaker] = built
             return built
-        }
-
-        mutating func look(for speaker: Speaker, in book: ChannelBook) -> ChannelSpeakerLook {
-            self.speaker(speaker, in: book).look
-        }
-
-        mutating func showsWords(_ threadID: String, at place: ChannelPlace, in book: ChannelBook) -> Bool {
-            if let cached = showsWordsByThread[threadID] { return cached }
-            let value = PhoneView.showsWords(threadID, at: place, in: book)
-            showsWordsByThread[threadID] = value
-            return value
-        }
-
-        mutating func isShadesHome(_ threadID: String, in book: ChannelBook) -> Bool {
-            if let cached = isShadesHomeByThread[threadID] { return cached }
-            let value = book.home(ofThread: threadID) == .shades
-            isShadesHomeByThread[threadID] = value
-            return value
-        }
-
-        mutating func mayShowWorkspaceFiles(_ threadID: String, in book: ChannelBook) -> Bool {
-            if let cached = mayShowFilesByThread[threadID] { return cached }
-            let value = PhoneWorkspaceFiles.mayShow(threadID: threadID, in: book)
-            mayShowFilesByThread[threadID] = value
-            return value
         }
 
         mutating func run(for message: ChannelMessage, in book: ChannelBook) -> RunWork? {
@@ -933,7 +896,7 @@ struct PhoneView: Encodable, Equatable {
                 unread: unread > 0 ? unread : nil,
                 cat: PhoneCat.key(PhoneCat.Pose(status.state), jacket: ChannelSpeakerLook.color(of: status.kitten)),
                 state: CatWords.kittenState(status.state),
-                dot: dot.map(hex),
+                dot: dot.map(Opal.hex),
                 icon: nil,
                 featured: nil
             ))
@@ -1020,7 +983,7 @@ struct PhoneView: Encodable, Equatable {
         let speaker = context.speaker(message.speaker, in: book)
         let look = speaker.look
         let isLiveWorking = message.isStillGoing && message.text == nil
-        let showsWords = context.showsWords(message.threadID, at: place, in: book)
+        let showsWords = Self.showsWords(message.threadID, at: place, in: book)
         let working: String?
         if isLiveWorking {
             if message.exchangeID.hasPrefix("route-state:") {
@@ -1036,8 +999,8 @@ struct PhoneView: Encodable, Equatable {
         let run: RunWork? = !look.isYou && showsWords ? context.run(for: message, in: book) : nil
         let steps = run.flatMap(Self.steps(of:))
         let text = message.text
-        let files = context.isShadesHome(message.threadID, in: book) ? [] : message.files
-        let mayShowFiles = message.kind == .reply && context.mayShowWorkspaceFiles(message.threadID, in: book)
+        let files = book.home(ofThread: message.threadID) == .shades ? [] : message.files
+        let mayShowFiles = message.kind == .reply && PhoneWorkspaceFiles.mayShow(threadID: message.threadID, in: book)
         let catKey = isLiveWorking ? speaker.catWork : speaker.catSit
         let atMillis = millis(message.at)
         let colorHex = speaker.colorHex
@@ -1085,7 +1048,7 @@ struct PhoneView: Encodable, Equatable {
             return built
         }
 
-        let canPreviewAttachments = context.mayShowWorkspaceFiles(message.threadID, in: book)
+        let canPreviewAttachments = PhoneWorkspaceFiles.mayShow(threadID: message.threadID, in: book)
         let workspaceFiles = mayShowFiles ? message.workspaceFiles : []
         let exposesThread = (mayShowFiles && !workspaceFiles.isEmpty) || (canPreviewAttachments && hasRemoteHTTPS)
         return Row(
@@ -1162,12 +1125,12 @@ struct PhoneView: Encodable, Equatable {
             row.replies = post.replies
             row.lastReply = post.replies > 0 ? post.lastReply.map { CatWords.lastReply($0, now: now) } : nil
             row.faces = post.repliers.prefix(4).map { speaker in
-                let look = context.look(for: speaker, in: book)
-                return Face(cat: cat(of: look), color: look.hasCat ? nil : look.bubble.map(hex))
+                let look = context.speaker(speaker, in: book).look
+                return Face(cat: cat(of: look), color: look.hasCat ? nil : look.bubble.map(Opal.hex))
             }
             row.waiting = post.needsYou ? true : nil
             row.unread = post.isUnread ? true : nil
-            row.working = post.isGoing ? CatWords.workingOn(post.workingOn, sayingItsWords: context.showsWords(post.threadID, at: place, in: book), now: now) : nil
+            row.working = post.isGoing ? CatWords.workingOn(post.workingOn, sayingItsWords: Self.showsWords(post.threadID, at: place, in: book), now: now) : nil
             row.steps = nil
             return row
         case .alsoSent(let message, let threadID, let parent):
@@ -1176,10 +1139,10 @@ struct PhoneView: Encodable, Equatable {
             row.open = PhonePlace.key(.thread(threadID, in: place))
             return row
         case .digest(let digest):
-            let look = context.look(for: digest.parent.speaker, in: book)
+            let look = context.speaker(digest.parent.speaker, in: book).look
             let reply = digest.latest.map { latest in
-                let look = context.look(for: latest.speaker, in: book)
-                return Reply(name: look.name, text: latest.text ?? latest.failure, color: look.bubble.map(hex), cat: cat(of: look), at: millis(latest.at))
+                let look = context.speaker(latest.speaker, in: book).look
+                return Reply(name: look.name, text: latest.text ?? latest.failure, color: look.bubble.map(Opal.hex), cat: cat(of: look), at: millis(latest.at))
             }
             let hidden = PhonePlace.staysOnMac(.thread(digest.threadID, in: place), in: book)
             let title = hidden ? book.name(of: .shades) : (digest.channel.map(book.name) ?? Self.title(ofThread: digest.threadID, book.title(ofThread: digest.threadID), in: book))
@@ -1189,7 +1152,7 @@ struct PhoneView: Encodable, Equatable {
                 title: title,
                 name: look.name,
                 text: hidden ? Self.title(ofThread: digest.threadID, "", in: book) : digest.parent.text,
-                color: look.bubble.map(hex),
+                color: look.bubble.map(Opal.hex),
                 cat: cat(of: look),
                 at: millis(digest.parent.at),
                 open: hidden ? nil : PhonePlace.key(.thread(digest.threadID, in: place)),
@@ -1232,7 +1195,7 @@ struct PhoneView: Encodable, Equatable {
                 title: Self.title(ofThread: thread.id, thread.title, in: book),
                 detail: CatWords.details(thread, waiting, now: now).joined(separator: " · "),
                 text: isUserStopped ? CatWords.stopped : waiting.map { CatWords.waitingOn($0, sayingItsWords: showsWords, now: now) },
-                dot: isUserStopped ? nil : thread.dot(waiting).map(hex),
+                dot: isUserStopped ? nil : thread.dot(waiting).map(Opal.hex),
                 open: canOpen ? PhonePlace.key(.thread(thread.id, in: .activity)) : nil,
                 stalled: (!isUserStopped && waiting == .nothing) ? true : nil,
                 stop: stopID,
@@ -1381,10 +1344,6 @@ struct PhoneView: Encodable, Equatable {
     private static func millis(_ date: Date) -> Double {
         (date.timeIntervalSince1970 * 1000).rounded()
     }
-
-    private static func hex(_ color: UInt32) -> String {
-        Opal.hex(color)
-    }
 }
 
 extension PhoneView {
@@ -1458,10 +1417,6 @@ extension PhoneView {
 
     private static func pieces(of row: Row, _ encoder: JSONEncoder) -> [Data]? {
         let dropText = row.markup != nil && (row.kind == "message" || row.kind == "parent")
-        if !dropText, row.title == nil, row.answer == nil, row.reply == nil, row.context == nil, row.working == nil {
-            guard let body = try? encoder.encode(row) else { return nil }
-            return [body]
-        }
         var rest = row
         if dropText { rest.text = nil }
         (rest.title, rest.answer, rest.reply, rest.context, rest.working) = (nil, nil, nil, nil, nil)

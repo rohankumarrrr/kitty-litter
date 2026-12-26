@@ -199,7 +199,6 @@ final class ChannelsView: QuietView {
     var isBacklogSheetOpen: Bool { _backlogSheet?.isHidden == false }
     func hideCheatsheet() { _cheatsheet?.isHidden = true }
     func hideBacklogSheet() { _backlogSheet?.isHidden = true }
-    var sharedPartAnswerCounts: [String: Int] { sharedParts.counts }
     var loadedThreadPane: ChannelPane? { _threadPane }
     var loadedShadesPage: ShadesChannelView? { _shadesPage }
     var loadedKittenPage: KittenPageView? { _kittenPage }

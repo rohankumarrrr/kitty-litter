@@ -101,10 +101,4 @@ public struct SuppressedIdea: Codable, Equatable, Sendable {
     public var kittenID: String
     public var fingerprint: String
     public var until: Date
-
-    public init(kittenID: String, fingerprint: String, until: Date) {
-        self.kittenID = kittenID
-        self.fingerprint = fingerprint
-        self.until = until
-    }
 }

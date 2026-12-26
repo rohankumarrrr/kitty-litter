@@ -102,15 +102,6 @@ public enum Drop: Sendable, Equatable {
 
     public var isVideo: Bool { kind == .video }
 
-    public var fileExtension: String {
-        switch self {
-        case .file(let url): return url.pathExtension.lowercased()
-        case .bytes(_, let named): return URL(fileURLWithPath: named).pathExtension.lowercased()
-        case .picture: return "jpg"
-        case .link: return ""
-        }
-    }
-
     public var byteCount: Int? {
         switch self {
         case .bytes(let data, _), .picture(let data):

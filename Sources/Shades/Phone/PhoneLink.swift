@@ -101,11 +101,6 @@ final class PhoneLink {
         presses = [:]
         server.stop()
         watchers.forEach { $0.stream.close() }
-        watchers.removeAll()
-        lastWatched = []
-        onWatching?([])
-        clock?.cancel()
-        clock = nil
         letting?.cancel()
         forget()
     }
@@ -155,7 +150,7 @@ final class PhoneLink {
     private static let scriptAsset = PhoneServer.StaticAsset(type: "text/javascript; charset=utf-8", body: Data(PhonePage.script.utf8))
     private static let manifestAsset = PhoneServer.StaticAsset(type: "application/manifest+json", body: Data(PhonePage.manifest.utf8))
     private static let workerAsset = PhoneServer.StaticAsset(type: "text/javascript; charset=utf-8", body: Data(PhonePage.worker.utf8))
-    private static let iconAsset = PhoneServer.StaticAsset(type: "image/png", body: PhoneLink.icon)
+    private static let iconAsset = PhoneServer.StaticAsset(type: "image/png", body: AppIcon.phone)
     private struct StyleKey: Hashable {
         var size: TextSize
         var font: String?
@@ -196,7 +191,7 @@ final class PhoneLink {
         case ("POST", "/pair"):
             return pair(request)
         case ("GET", "/events"):
-            return door.admits(request) ? watch(request.query["key"] ?? PhonePlace.home, page: request.query["page"], sendsProof: request.query["proof"] == "1") : .status(401)
+            return door.admits(request) ? .stream(watch(request.query["key"] ?? PhonePlace.home, page: request.query["page"], sendsProof: request.query["proof"] == "1")) : .status(401)
         case ("POST", "/act"):
             return door.admits(request) ? perform(request) : .status(401)
         case ("POST", "/file"):
@@ -243,13 +238,6 @@ final class PhoneLink {
         return .json(Paired(key: key))
     }
 
-    func openBridgeStream(key: String, page: String?, sendsProof: Bool) -> PhoneStream {
-        guard case .stream(let stream) = watch(key, page: page, sendsProof: sendsProof) else {
-            return PhoneStream()
-        }
-        return stream
-    }
-
     func staticAssets(for kittens: [Kitten]) -> [(path: String, type: String, body: Data)] {
         let style = Self.styleAsset(for: textSize, font: fontFamily)
         var list: [(path: String, type: String, body: Data)] = [
@@ -281,7 +269,7 @@ final class PhoneLink {
         return list
     }
 
-    private func watch(_ key: String, page: String?, sendsProof: Bool) -> PhoneServer.Response {
+    func watch(_ key: String, page: String?, sendsProof: Bool) -> PhoneStream {
         if let page { watchers.filter { $0.page == page }.forEach { $0.stream.close() } }
         let stream = PhoneStream()
         let watcher = Watcher(stream: stream, page: page, sendsProof: sendsProof, key: key)
@@ -306,7 +294,7 @@ final class PhoneLink {
         }
         notifyWatching()
         if let book { show(book, to: watcher) }
-        return .stream(stream)
+        return stream
     }
 
     private func notifyWatching(onlyIfChanged: Bool = false) {
@@ -353,8 +341,6 @@ final class PhoneLink {
         guard let drawn = PhoneCat.png(at: path) else { return .status(404) }
         return .full(status: 200, type: "image/png", body: drawn)
     }
-
-    static let icon = AppIcon.phone
 
     private struct Opened: Encodable {
         var open: String?

@@ -17,12 +17,10 @@ public final class KeyHoldMonitor: KeyHoldMonitoring {
     private var gesture = HoldGesture()
     private var keys: Set<HoldKey> = []
     private var tap: CFMachPort?
-    private var thread: Thread?
     private var runLoop: CFRunLoop?
     private let threadReady = DispatchSemaphore(value: 0)
     private let lock = NSLock()
     private var watchdog: DispatchSourceTimer?
-    private var stateIsReliable = false
     private var timesStopped = 0
 
     public init() {}
@@ -71,7 +69,6 @@ public final class KeyHoldMonitor: KeyHoldMonitoring {
         }
         thread.qualityOfService = .userInteractive
         thread.name = "shades.voice.keys"
-        self.thread = thread
         thread.start()
         threadReady.wait()
     }
@@ -85,7 +82,6 @@ public final class KeyHoldMonitor: KeyHoldMonitoring {
         if let runLoop { CFRunLoopStop(runLoop) }
         tap = nil
         runLoop = nil
-        thread = nil
         lock.withLock {
             gesture.reset()
             timesStopped += 1
@@ -171,7 +167,7 @@ public final class KeyHoldMonitor: KeyHoldMonitoring {
     // Outside the repo: Secure Keyboard Entry hides events from the tap, so a key's release can go unseen.
     private func startWatchdog(for key: HoldKey) {
         stopWatchdog()
-        stateIsReliable = Self.isPhysicallyDown(key)
+        let stateIsReliable = Self.isPhysicallyDown(key)
         guard stateIsReliable else { return }
         let timer = DispatchSource.makeTimerSource(queue: .global(qos: .userInitiated))
         timer.schedule(deadline: .now() + 0.25, repeating: 0.25)

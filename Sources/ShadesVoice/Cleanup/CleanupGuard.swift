@@ -100,14 +100,12 @@ public enum CleanupGuard {
         return words.contains { other in
             if other.hasPrefix(word) || word.hasPrefix(other), min(other.count, word.count) >= 3 { return true }
             let limit = max(1, min(word.count, other.count) / 4)
-            return abs(other.count - word.count) <= limit && editDistance(word, other, limit: limit) <= limit
+            return abs(other.count - word.count) <= limit && editDistance(word, other) <= limit
         }
     }
 
-    static func editDistance(_ a: String, _ b: String, limit: Int = .max) -> Int {
+    static func editDistance(_ a: String, _ b: String) -> Int {
         let a = Array(a), b = Array(b)
-        if a.isEmpty { return b.count }
-        if b.isEmpty { return a.count }
         var row = Array(0...b.count)
         for i in a.indices {
             var previous = row[0]

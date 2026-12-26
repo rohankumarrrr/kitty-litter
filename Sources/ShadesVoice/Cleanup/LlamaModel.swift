@@ -7,14 +7,6 @@ final class LlamaModel {
         case load, context, tokenize, decode, tooLong, timedOut
     }
 
-    struct Completion {
-        var text: String
-        var promptTokens: Int
-        var outputTokens: Int
-        var draftedTokens: Int
-        var batches: Int
-    }
-
     private let model: OpaquePointer
     private let context: OpaquePointer
     private let vocab: OpaquePointer
@@ -73,7 +65,7 @@ final class LlamaModel {
         draftLength: Int = LlamaModel.defaultDraftLength,
         maxTokens: Int,
         deadline: Date? = nil
-    ) throws -> Completion {
+    ) throws -> String {
         let promptTokens = try tokenize(prompt, special: true)
         let source = try draftSource.map { try tokenize($0, special: false) } ?? []
         guard promptTokens.count + maxTokens < Int(contextSize) else { throw Failure.tooLong }
@@ -82,8 +74,6 @@ final class LlamaModel {
         defer { forgetAfterPrefix() }
 
         var output: [llama_token] = []
-        var drafted = 0
-        var batches = 0
         var position = Int32(promptTokens.count)
         var next = bestToken(row: -1)
         var finished = false
@@ -98,7 +88,6 @@ final class LlamaModel {
             let tokens = [next] + draft
             fillBatch(tokens, startingAt: position) { _ in true }
             guard llama_decode(context, batch) == 0 else { throw Failure.decode }
-            batches += 1
 
             var row: Int32 = 0
             var kept = 1
@@ -106,7 +95,6 @@ final class LlamaModel {
                 let predicted = bestToken(row: row)
                 if Int(row) < draft.count, draft[Int(row)] == predicted, !llama_vocab_is_eog(vocab, predicted) {
                     output.append(predicted)
-                    drafted += 1
                     kept += 1
                     row += 1
                     if output.count >= maxTokens { finished = true; break }
@@ -121,13 +109,7 @@ final class LlamaModel {
             }
         }
 
-        return Completion(
-            text: detokenize(output),
-            promptTokens: promptTokens.count,
-            outputTokens: output.count,
-            draftedTokens: drafted,
-            batches: batches
-        )
+        return detokenize(output)
     }
 
     func warm(prefix: String) throws {

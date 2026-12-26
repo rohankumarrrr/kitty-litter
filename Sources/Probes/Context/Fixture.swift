@@ -8,7 +8,6 @@ final class FixtureWindow {
     static let target = NSColor(srgbRed: 0, green: 0.85, blue: 0.85, alpha: 1)
 
     let window: NSWindow
-    let targetRect: CGRect
 
     init(frame: CGRect, target local: CGRect) {
         window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -24,7 +23,6 @@ final class FixtureWindow {
         block.layer?.backgroundColor = Self.target.cgColor
         content.addSubview(block)
         window.contentView = content
-        targetRect = local.offsetBy(dx: frame.minX, dy: frame.minY)
         window.orderFrontRegardless()
     }
 

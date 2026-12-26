@@ -356,11 +356,7 @@ enum PageBox {
               request.onerror = request.onabort = () => resolve({ status: 0, ok: false });
               request.send(body);
             };
-            if (blob && typeof blob.arrayBuffer === 'function') {
-              blob.arrayBuffer().then(begin, () => begin(blob));
-            } else {
-              begin(blob);
-            }
+            blob.arrayBuffer().then(begin, () => begin(blob));
           });
         }
 
@@ -445,7 +441,6 @@ enum PageBox {
         }
 
         function videoPoster(file) {
-          if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return Promise.resolve(null);
           return new Promise((resolve) => {
             const url = URL.createObjectURL(file);
             const video = document.createElement('video');

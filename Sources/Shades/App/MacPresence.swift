@@ -86,7 +86,6 @@ final class MacPresence {
         let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
         return Self.isAtMac(
             idleSeconds: idle,
-            idleThreshold: Self.idleThreshold,
             screenLocked: locked,
             consoleActive: onConsole,
             displayAsleep: displayAsleep,
@@ -96,7 +95,6 @@ final class MacPresence {
 
     static func isAtMac(
         idleSeconds: TimeInterval,
-        idleThreshold: TimeInterval = idleThreshold,
         screenLocked: Bool,
         consoleActive: Bool,
         displayAsleep: Bool,

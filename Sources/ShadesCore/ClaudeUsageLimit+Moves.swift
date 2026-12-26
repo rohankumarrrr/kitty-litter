@@ -199,7 +199,7 @@ public extension ClaudeUsageLimit {
     }
 
     mutating func started(_ id: String, on model: ModelChoice, insteadOf usual: ModelChoice) {
-        moves[id] = Move(to: model, after: nil, insteadOf: usual, startedAt: nil, lastMessageAt: nil)
+        moves[id] = Move(to: model, after: nil, insteadOf: usual, before: nil, startedAt: nil, lastMessageAt: nil)
     }
 
     mutating func wontCarryOn(_ thread: AgentThread) {

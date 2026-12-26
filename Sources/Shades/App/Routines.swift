@@ -158,7 +158,6 @@ enum RoutineBoard {
         let seconds = date.timeIntervalSince(now)
         if seconds <= 0 { return "due now" }
         let minutes = Int(ceil(seconds / 60))
-        if minutes < 1 { return "in <1m" }
         if minutes < 60 { return "in \(minutes)m" }
         let hours = minutes / 60
         let remainder = minutes % 60

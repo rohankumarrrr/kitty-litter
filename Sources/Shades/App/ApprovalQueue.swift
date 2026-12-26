@@ -8,9 +8,7 @@ struct ApprovalQueue {
     private var listedIDs: Set<String> = []
 
     var isEmpty: Bool { pending.isEmpty }
-    var first: ApprovalRequest? { pending.first }
     var position: Int { answered + 1 }
-    var total: Int { answered + pending.count }
 
     func hasAnswer(to id: String) -> Bool { answeredIDs.contains(id) }
 
@@ -45,13 +43,11 @@ struct ApprovalQueue {
         answered = pending.isEmpty ? 0 : answered + 1
     }
 
-    @discardableResult
-    mutating func ignore(_ id: String) -> Bool {
+    mutating func ignore(_ id: String) {
         let wasPending = pending.contains { $0.id == id }
         pending.removeAll { $0.id == id }
         answeredIDs.insert(id)
         if wasPending { answered = pending.isEmpty ? 0 : answered + 1 }
-        return wasPending
     }
 
     mutating func runEnded(asking ids: Set<String>) -> Bool {

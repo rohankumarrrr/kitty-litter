@@ -220,8 +220,6 @@ struct ChannelBook: Equatable {
 
     struct Sources: Equatable {
         let kittens: [Kitten]
-        let threads: [AgentThread]
-        let transcripts: [String: [Exchange]]
         let messagesThreads: [String: Date]
         let withShades: Set<String>
         let catsWork: Set<String>
@@ -231,21 +229,8 @@ struct ChannelBook: Equatable {
         let activityThreads: Set<String>
         let pendingReads: Set<String>
         let places: [String: String]
-
-        static func == (lhs: Sources, rhs: Sources) -> Bool {
-            lhs.kittens == rhs.kittens
-                && lhs.messagesThreads == rhs.messagesThreads
-                && lhs.withShades == rhs.withShades
-                && lhs.catsWork == rhs.catsWork
-                && lhs.couldntRead == rhs.couldntRead
-                && lhs.reactions == rhs.reactions
-                && lhs.record == rhs.record
-                && lhs.activityThreads == rhs.activityThreads
-                && lhs.pendingReads == rhs.pendingReads
-                && lhs.places == rhs.places
-                && ChannelBook.sameArray(lhs.threads, rhs.threads)
-                && ChannelBook.sameTranscripts(lhs.transcripts, rhs.transcripts)
-        }
+        let threads: [AgentThread]
+        let transcripts: [String: [Exchange]]
 
         init(
             kittens: [Kitten],
@@ -384,7 +369,7 @@ struct ChannelBook: Equatable {
         }
 
         if let previous,
-           sameArray(sources.threads, previous.sources.threads),
+           sources.threads == previous.sources.threads,
            kittens == previous.sources.kittens,
            sources.places == previous.sources.places,
            sources.withShades == previous.sources.withShades,
@@ -484,7 +469,7 @@ struct ChannelBook: Equatable {
                prevStamp.isStillGoing == thread.status.isActive,
                let prevGathered = previous.gathered[thread.id],
                let prevExchanges = previous.sources.transcripts[thread.id],
-               sameArray(exchanges, prevExchanges),
+               exchanges == prevExchanges,
                changedReactionIDs.isEmpty || !prevGathered.messages.contains(where: { changedReactionIDs.contains($0.id) })
             {
                 keepGathered(thread.id, prevGathered, stamp: prevStamp, reusedBuilt: sameChannels ? previous.built[thread.id] : nil)
@@ -524,7 +509,7 @@ struct ChannelBook: Equatable {
                prevStamp.isOnServer == isOnServer,
                let prevGathered = previous.gathered[thread.id],
                let prevExchanges = previous.sources.transcripts[thread.id],
-               sameArray(exchanges, prevExchanges),
+               exchanges == prevExchanges,
                changedReactionIDs.isEmpty || !prevGathered.messages.contains(where: { changedReactionIDs.contains($0.id) }),
                prevStamp.referencedSenders.allSatisfy({ senderID, oldSpeaker in
                    speaker(of: .agent(threadID: senderID), replier: replier, threads: threadsByID, owner: ownerOf, messagesThreads: messagesThreads, catsWork: catsWork) == oldSpeaker
@@ -566,7 +551,7 @@ struct ChannelBook: Equatable {
             named[thread.id] = namedThread
         }
         let pulls: [String: String]
-        if let previous, sameArray(sources.threads, previous.sources.threads) {
+        if let previous, sources.threads == previous.sources.threads {
             pulls = previous.pulls
         } else {
             pulls = Self.extractPulls(from: sources.threads)
@@ -608,7 +593,7 @@ struct ChannelBook: Equatable {
         var dirtyIDs: Set<String> = []
         for (id, exchanges) in transcripts {
             if let prev = prevTranscripts[id] {
-                if !sameArray(exchanges, prev) { dirtyIDs.insert(id) }
+                if exchanges != prev { dirtyIDs.insert(id) }
             } else {
                 dirtyIDs.insert(id)
             }
@@ -935,25 +920,6 @@ struct ChannelBook: Equatable {
         return pulls
     }
 
-    private static func sameArray<Element: Equatable>(_ lhs: [Element], _ rhs: [Element]) -> Bool {
-        if lhs.count != rhs.count { return false }
-        if lhs.isEmpty { return true }
-        let sameBuffer = lhs.withUnsafeBufferPointer { lb in
-            rhs.withUnsafeBufferPointer { rb in
-                lb.baseAddress == rb.baseAddress
-            }
-        }
-        return sameBuffer || lhs == rhs
-    }
-
-    private static func sameTranscripts(_ lhs: [String: [Exchange]], _ rhs: [String: [Exchange]]) -> Bool {
-        if lhs.count != rhs.count { return false }
-        for (key, value) in lhs {
-            guard let other = rhs[key], sameArray(value, other) else { return false }
-        }
-        return true
-    }
-
     private static func channelThread(_ id: String, _ thread: Gathered, in channelIDs: Set<ChannelID>) -> ChannelThread? {
         guard let parent = thread.messages.first else { return nil }
         return ChannelThread(
@@ -1278,10 +1244,6 @@ extension ChannelBook {
         if talks.contains(id) { return .shades }
         if listed[id] != nil { return listedHomes[id] }
         return threads[id]?.home
-    }
-
-    func home(of kitten: Kitten?) -> ChannelID {
-        kitten.map(ChannelID.of) ?? .shades
     }
 
     func status(of speaker: Speaker) -> KittenStatus? {

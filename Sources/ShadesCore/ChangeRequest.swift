@@ -321,9 +321,6 @@ public enum ChangeRequests {
         default:
             return .failure(Problem("It needs `replace` and `with`, or `create` alone."))
         }
-        for text in [request.replace, request.with].compactMap({ $0 }) {
-            guard text.count <= longest else { return .failure(Problem("It's longer than a settings change needs to be.")) }
-        }
         return .success(.change(request))
     }
 

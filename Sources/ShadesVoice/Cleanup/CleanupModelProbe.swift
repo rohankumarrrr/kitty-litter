@@ -2,19 +2,11 @@ import Foundation
 
 package final class CleanupModelProbe {
     let model: LlamaModel
-    package struct Result { package var text: String; package var seconds: Double; package var promptTokens: Int; package var outputTokens: Int; package var drafted: Int; package var batches: Int }
     package init(path: String) throws { model = try LlamaModel(path: path) }
     package func warmS1() throws { try model.warm(prefix: S1Mini.prefix(structure: .prose)) }
-    package func s1(_ transcript: String, draft: Int, structure: String = "prose") throws -> Result {
-        let t0 = Date()
+    package func s1(_ transcript: String, draft: Int, structure: String = "prose") throws -> String {
         let structure = S1Mini.Structure(rawValue: structure) ?? .prose
-        let c = try model.complete(prompt: S1Mini.prompt(transcript: transcript, structure: structure), draftSource: transcript, draftLength: draft, maxTokens: S1Mini.maxTokens(forInputWords: transcript.split(separator: " ").count))
-        return Result(text: c.text, seconds: Date().timeIntervalSince(t0), promptTokens: c.promptTokens, outputTokens: c.outputTokens, drafted: c.draftedTokens, batches: c.batches)
-    }
-    package func raw(prompt: String, source: String, draft: Int, max: Int) throws -> Result {
-        let t0 = Date()
-        let c = try model.complete(prompt: prompt, draftSource: source, draftLength: draft, maxTokens: max)
-        return Result(text: c.text, seconds: Date().timeIntervalSince(t0), promptTokens: c.promptTokens, outputTokens: c.outputTokens, drafted: c.draftedTokens, batches: c.batches)
+        return try model.complete(prompt: S1Mini.prompt(transcript: transcript, structure: structure), draftSource: transcript, draftLength: draft, maxTokens: S1Mini.maxTokens(forInputWords: transcript.split(separator: " ").count))
     }
     package func release() { model.release() }
 

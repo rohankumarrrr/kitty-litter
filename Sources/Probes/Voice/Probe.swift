@@ -52,7 +52,7 @@ struct Probe {
             probe-voice idle                 first press after sitting idle, up to 10 minutes
             probe-voice download-test        downloads the cleanup model to a temp folder with progress
             probe-voice asr <models...>      compare recognizers: ultra v3 v2
-            probe-voice cleanup [names...]   compare cleanups: rules s1 s1-lists s1-lower s1-pre qwen, and ships for the whole pipeline
+            probe-voice cleanup [names...]   compare cleanups: rules s1 s1-lists s1-lower s1-pre, and ships for the whole pipeline
             probe-voice vocabulary           accuracy with and without vocabulary boosting
             probe-voice clipping             what a slow mic costs in lost first words
             probe-voice partials             live-text cost: batch re-decoding against a streaming model

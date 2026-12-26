@@ -9,8 +9,6 @@ enum PagePlaces {
         html[data-turn="push"]::view-transition-old(root) { animation: out-to-left var(--time-page) var(--ease-page) both; }
         html[data-turn="pop"]::view-transition-old(root) { z-index: 2; animation: out-to-right var(--time-page) var(--ease-page) both; }
         html[data-turn="pop"]::view-transition-new(root) { animation: in-from-left var(--time-page) var(--ease-page) both; }
-        html[data-turn="tab"]::view-transition-old(root), html[data-turn="tab"]::view-transition-new(root),
-        html[data-turn="cut"]::view-transition-old(root), html[data-turn="cut"]::view-transition-new(root) { animation: none; }
         """
 
     static let script = #"""
@@ -132,8 +130,6 @@ enum PagePlaces {
         }
 
         function go(next, how = 'push', stillTyping = false) {
-          if (how === true) how = 'push';
-          if (how === false) how = 'cut';
           if (!next || next === key) return;
           if (voiceBox !== boxOf(next)) cancelRecording();
           closeSwiped();
@@ -201,32 +197,10 @@ enum PagePlaces {
         function sameValue(a, b) {
           if (a === b) return true;
           if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
-          if (Array.isArray(a)) {
-            if (!Array.isArray(b) || a.length !== b.length) return false;
-            for (let i = 0; i < a.length; i++) {
-              const av = a[i] === undefined ? null : a[i];
-              const bv = b[i] === undefined ? null : b[i];
-              if (!sameValue(av, bv)) return false;
-            }
-            return true;
-          }
+          if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((v, i) => sameValue(v, b[i]));
           if (Array.isArray(b)) return false;
-          const aKeys = Object.keys(a);
-          const bKeys = Object.keys(b);
-          let aCount = 0;
-          for (let i = 0; i < aKeys.length; i++) {
-            const k = aKeys[i];
-            const av = a[k];
-            if (av === undefined) continue;
-            aCount += 1;
-            const bv = b[k];
-            if (bv === undefined || !sameValue(av, bv)) return false;
-          }
-          let bCount = 0;
-          for (let i = 0; i < bKeys.length; i++) {
-            if (b[bKeys[i]] !== undefined) bCount += 1;
-          }
-          return aCount === bCount;
+          const keys = Object.keys(a);
+          return keys.length === Object.keys(b).length && keys.every((k) => Object.prototype.hasOwnProperty.call(b, k) && sameValue(a[k], b[k]));
         }
 
         function reuseList(oldList, newList) {
@@ -309,14 +283,7 @@ enum PagePlaces {
         function place(nodes) {
           const rows = $('rows');
           if (!rows.firstChild) {
-            if (!nodes.length) return;
-            if (typeof document.createDocumentFragment === 'function') {
-              const frag = document.createDocumentFragment();
-              for (let i = 0; i < nodes.length; i++) frag.appendChild(nodes[i]);
-              rows.appendChild(frag);
-            } else {
-              rows.replaceChildren(...nodes);
-            }
+            rows.replaceChildren(...nodes);
             return;
           }
           const keep = new Set(nodes);

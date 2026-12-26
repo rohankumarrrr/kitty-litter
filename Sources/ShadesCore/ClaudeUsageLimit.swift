@@ -3,10 +3,6 @@ import Foundation
 public struct ClaudeUsageLimit: Codable, Sendable, Hashable {
     public struct Detection: Equatable, Sendable {
         public let resetAt: Date?
-
-        public init(resetAt: Date?) {
-            self.resetAt = resetAt
-        }
     }
 
     public static let defaultCooldown: TimeInterval = 15 * 60
@@ -34,50 +30,6 @@ public struct ClaudeUsageLimit: Codable, Sendable, Hashable {
         public var usual: UsualModel { insteadOf.map(UsualModel.model) ?? .theOneOf(run: after ?? "") }
 
         func holds(_ thread: AgentThread) -> Bool { thread.provider == to.provider && thread.model == to.model }
-
-        init(
-            to: ModelChoice,
-            after: String?,
-            insteadOf: ModelChoice?,
-            before: String? = nil,
-            startedAt: Date?,
-            lastMessageAt: Date?,
-            carriedOnBy: String? = nil,
-            notedAt: Date? = nil,
-            lastRunThere: String? = nil,
-            isBack: Bool = false,
-            awaitingFallback: Bool = false,
-            returning: Bool = false
-        ) {
-            self.to = to
-            self.after = after
-            self.insteadOf = insteadOf
-            self.before = before
-            self.startedAt = startedAt
-            self.lastMessageAt = lastMessageAt
-            self.carriedOnBy = carriedOnBy
-            self.notedAt = notedAt
-            self.lastRunThere = lastRunThere
-            self.isBack = isBack
-            self.awaitingFallback = awaitingFallback
-            self.returning = returning
-        }
-
-        public init(from decoder: Decoder) throws {
-            let saved = try decoder.container(keyedBy: CodingKeys.self)
-            to = try saved.decode(ModelChoice.self, forKey: .to)
-            after = try saved.decodeIfPresent(String.self, forKey: .after)
-            insteadOf = try saved.decodeIfPresent(ModelChoice.self, forKey: .insteadOf)
-            before = try saved.decodeIfPresent(String.self, forKey: .before)
-            startedAt = try saved.decodeIfPresent(Date.self, forKey: .startedAt)
-            lastMessageAt = try saved.decodeIfPresent(Date.self, forKey: .lastMessageAt)
-            carriedOnBy = try saved.decodeIfPresent(String.self, forKey: .carriedOnBy)
-            notedAt = try saved.decodeIfPresent(Date.self, forKey: .notedAt)
-            lastRunThere = try saved.decodeIfPresent(String.self, forKey: .lastRunThere)
-            isBack = try saved.decodeIfPresent(Bool.self, forKey: .isBack) ?? false
-            awaitingFallback = try saved.decodeIfPresent(Bool.self, forKey: .awaitingFallback) ?? false
-            returning = try saved.decodeIfPresent(Bool.self, forKey: .returning) ?? false
-        }
     }
 
     public struct HeldMode: Codable, Sendable, Hashable {
@@ -100,11 +52,6 @@ public struct ClaudeUsageLimit: Codable, Sendable, Hashable {
     public struct ModeRestore: Sendable, Hashable {
         public let target: RuntimeMode
         public let from: RuntimeMode
-
-        public init(target: RuntimeMode, from: RuntimeMode) {
-            self.target = target
-            self.from = from
-        }
     }
 
     public struct Resumed: Codable, Sendable, Hashable {
@@ -233,12 +180,11 @@ public struct ClaudeUsageLimit: Codable, Sendable, Hashable {
         errorClass: String? = nil,
         message: String? = nil,
         resetAt: Date? = nil,
-        reference: Date = Date(),
-        defaultTimeZone: TimeZone = .current
+        reference: Date = Date()
     ) -> Detection? {
         let matched = errorClass == "usage_limit" || resetAt != nil || (errorClass == nil && isLimitText(message))
         guard matched else { return nil }
-        return Detection(resetAt: resetAt ?? parseReset(in: message, relativeTo: reference, defaultTimeZone: defaultTimeZone))
+        return Detection(resetAt: resetAt ?? parseReset(in: message, relativeTo: reference))
     }
 
     public static func isLimitText(_ text: String?) -> Bool {
@@ -254,8 +200,7 @@ public struct ClaudeUsageLimit: Codable, Sendable, Hashable {
 
     public static func parseReset(
         in text: String?,
-        relativeTo reference: Date,
-        defaultTimeZone: TimeZone = .current
+        relativeTo reference: Date
     ) -> Date? {
         guard let text, !text.isEmpty else { return nil }
         guard let resetsRange = text.range(of: #"\bresets\b"#, options: [.regularExpression, .caseInsensitive]) else {
@@ -268,7 +213,7 @@ public struct ClaudeUsageLimit: Codable, Sendable, Hashable {
             if let date = parseISO8601(iso) { return date }
         }
 
-        var zone = defaultTimeZone
+        var zone = TimeZone.current
         var body = line
         if let tzRange = body.range(of: #"\(([^)]+)\)"#, options: .regularExpression) {
             let inner = String(body[tzRange]).dropFirst().dropLast().trimmingCharacters(in: .whitespaces)
@@ -418,5 +363,23 @@ public struct ClaudeUsageLimit: Codable, Sendable, Hashable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
         try encoder.encode(self).write(to: file, options: .atomic)
+    }
+}
+
+extension ClaudeUsageLimit.Move {
+    public init(from decoder: Decoder) throws {
+        let saved = try decoder.container(keyedBy: CodingKeys.self)
+        to = try saved.decode(ModelChoice.self, forKey: .to)
+        after = try saved.decodeIfPresent(String.self, forKey: .after)
+        insteadOf = try saved.decodeIfPresent(ModelChoice.self, forKey: .insteadOf)
+        before = try saved.decodeIfPresent(String.self, forKey: .before)
+        startedAt = try saved.decodeIfPresent(Date.self, forKey: .startedAt)
+        lastMessageAt = try saved.decodeIfPresent(Date.self, forKey: .lastMessageAt)
+        carriedOnBy = try saved.decodeIfPresent(String.self, forKey: .carriedOnBy)
+        notedAt = try saved.decodeIfPresent(Date.self, forKey: .notedAt)
+        lastRunThere = try saved.decodeIfPresent(String.self, forKey: .lastRunThere)
+        isBack = try saved.decodeIfPresent(Bool.self, forKey: .isBack) ?? false
+        awaitingFallback = try saved.decodeIfPresent(Bool.self, forKey: .awaitingFallback) ?? false
+        returning = try saved.decodeIfPresent(Bool.self, forKey: .returning) ?? false
     }
 }

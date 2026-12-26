@@ -77,8 +77,7 @@ enum PageVoice {
         }
 
         function syncVoiceUI() {
-          const composer = $('box') ? $('box').querySelector('.composer') : null;
-          if (!composer) return;
+          const composer = $('box').querySelector('.composer');
           const active = voiceState !== 'idle' && voiceState !== 'starting' && voiceBox === boxOf(key);
           const listening = active && voiceState === 'listening';
           const transcribing = active && voiceState === 'transcribing';
@@ -164,9 +163,7 @@ enum PageVoice {
             const level = Math.min(1, rms * 4.5);
             setVoiceBars(level);
           }
-          if (typeof requestAnimationFrame === 'function') {
-            voiceFrame = requestAnimationFrame(paintVoiceBars);
-          }
+          voiceFrame = requestAnimationFrame(paintVoiceBars);
         }
 
         async function startVoice() {
@@ -204,7 +201,6 @@ enum PageVoice {
           try {
             recorder = voiceMime ? new MediaRecorder(media, { mimeType: voiceMime }) : new MediaRecorder(media);
           } catch (_) {
-            if (token !== voiceToken) return;
             resetVoice();
             banner(words.voiceUnsupported);
             return;
@@ -236,7 +232,6 @@ enum PageVoice {
           try {
             recorder.start();
           } catch (_) {
-            if (token !== voiceToken) return;
             cancelVoice();
             banner(words.voiceFailed);
             return;

@@ -60,11 +60,7 @@ extension AppController {
         if !approvals.isEmpty { approvalsHidden = true }
     }
 
-    func keepMissedForLater(_ missed: Missed) {
-        keepForLater(missed)
-    }
-
-    private func keepForLater(_ missed: Missed) {
+    func keepForLater(_ missed: Missed) {
         if !away.contains(missed) { away.append(missed) }
     }
 }

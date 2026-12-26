@@ -167,11 +167,6 @@ enum WebPicture {
             let bytes = withUnsafeBytes(of: inAddr) { Array($0) }
             return bytes.count == 4 && isPublic(v4: bytes)
         }
-        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
-        if labels.count == 4 {
-            let parts = labels.compactMap { UInt8($0) }
-            if parts.count == 4 { return isPublic(v4: parts) }
-        }
         return !host.contains(":") && host.rangeOfCharacter(from: CharacterSet.letters) != nil
     }
 

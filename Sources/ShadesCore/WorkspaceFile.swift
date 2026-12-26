@@ -193,15 +193,6 @@ public enum WorkspaceFileKind: String, Codable, Sendable, Hashable, CaseIterable
         }
     }
 
-    public var contentType: String {
-        switch self {
-        case .pdf, .image, .other:
-            return mediaType
-        default:
-            return "\(mediaType); charset=utf-8"
-        }
-    }
-
     public var symbol: String {
         switch self {
         case .pdf: "doc.richtext"
@@ -318,8 +309,6 @@ public struct WorkspaceFileData: Sendable, Equatable {
         self.ref = ref
         self.data = data
     }
-
-    public var byteCount: Int { data.count }
 }
 
 public enum WorkspaceFile {

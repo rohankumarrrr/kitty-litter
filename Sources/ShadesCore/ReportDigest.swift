@@ -40,10 +40,6 @@ public enum ReportDigest {
         return ids
     }
 
-    public static func linkedThreadID(in report: String) -> String? {
-        linkedThreadIDs(in: report).first
-    }
-
     private static func withoutMarks(_ line: String) -> String {
         var text = line.replacingOccurrences(of: #"^([-*•]|\d+\.)\s+"#, with: "", options: .regularExpression)
         text = text.replacingOccurrences(of: #"\[([^\]]+)\]\([^)]*\)"#, with: "$1", options: .regularExpression)

@@ -11,21 +11,13 @@ final class PlainWords: @unchecked Sendable {
     struct Words {
         var text: String
         var plain: String
-        var folded: String
         var foldedUTF8: [UInt8]
 
         init(_ text: String) {
             self.text = text
             let plain = MessageSearch.plain(text)
             self.plain = plain
-            if let ascii = MessageSearch.foldedASCIIBytes(plain) {
-                foldedUTF8 = ascii
-                folded = String(decoding: ascii, as: UTF8.self)
-            } else {
-                let folded = MessageSearch.fold(plain)
-                self.folded = folded
-                foldedUTF8 = Array(folded.utf8)
-            }
+            foldedUTF8 = MessageSearch.foldedASCIIBytes(plain) ?? Array(MessageSearch.fold(plain).utf8)
         }
     }
 
@@ -68,16 +60,11 @@ final class PlainWords: @unchecked Sendable {
     private var completedStamp: BookStamp?
     private var activeGeneration = 0
     private var _reads = 0
-    private var ahead: Task<Void, Never>?
 
     var reads: Int { lock.withLock { _reads } }
 
-    deinit {
-        ahead?.cancel()
-    }
-
     func readAhead(_ book: ChannelBook) {
-        let task = Task.detached(priority: .utility) { [weak self] in
+        Task.detached(priority: .utility) { [weak self] in
             let stamp = BookStamp(book)
             guard let self else { return }
             let generation: Int? = self.lock.withLock {
@@ -92,7 +79,7 @@ final class PlainWords: @unchecked Sendable {
             self.keep(only: Set(said.map(\.0.id)))
             var batch: [(String, Words)] = []
             batch.reserveCapacity(64)
-            for (message, _) in said where !Task.isCancelled && self.isCurrent(generation) {
+            for (message, _) in said where self.isCurrent(generation) {
                 guard let text = message.text, self.known(message.id, text) == nil else { continue }
                 batch.append((message.id, Words(text)))
                 if batch.count >= 64 {
@@ -100,19 +87,16 @@ final class PlainWords: @unchecked Sendable {
                     batch.removeAll(keepingCapacity: true)
                 }
             }
-            if !batch.isEmpty, !Task.isCancelled, self.isCurrent(generation) {
+            if !batch.isEmpty, self.isCurrent(generation) {
                 self.storeBatch(batch)
             }
-            if !Task.isCancelled {
-                self.lock.withLock {
-                    if self.activeGeneration == generation {
-                        self.completedStamp = stamp
-                        self.inFlightStamp = nil
-                    }
+            self.lock.withLock {
+                if self.activeGeneration == generation {
+                    self.completedStamp = stamp
+                    self.inFlightStamp = nil
                 }
             }
         }
-        lock.withLock { ahead = task }
     }
 
     private func isCurrent(_ generation: Int) -> Bool {
@@ -300,10 +284,6 @@ enum MessageSearch {
             if a.element.0.at != b.element.0.at { return a.element.0.at > b.element.0.at }
             return a.offset < b.offset
         }.map(\.element)
-    }
-
-    private static func has(_ text: String, _ word: String) -> Bool {
-        text.range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) != nil
     }
 
     static func plain(_ text: String) -> String {

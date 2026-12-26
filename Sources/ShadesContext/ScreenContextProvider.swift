@@ -59,7 +59,6 @@ public final class ScreenContextProvider: ScreenContextProviding, @unchecked Sen
         }
         let privateApps = sources.privateApps()
         if Settings.isPrivate(app.bundleID, in: privateApps) {
-            report.wasPrivate = true
             guard options.isViewingAppWindow, wantsAppWindow, let appWindowRequest else {
                 return ScreenSnapshot(isPrivate: true, isViewingAppWindow: options.isViewingAppWindow)
             }
@@ -81,7 +80,6 @@ public final class ScreenContextProvider: ScreenContextProviding, @unchecked Sen
         report.timings.browserLocation = frontBrowser == nil ? nil : locationTime
 
         if location?.isPrivateWindow == true || PrivateWindows.looksPrivate(bundleID: app.bundleID, title: focus.windowTitle) {
-            report.wasPrivate = true
             guard options.isViewingAppWindow, wantsAppWindow, let appWindowRequest else {
                 return ScreenSnapshot(isPrivate: true, isViewingAppWindow: options.isViewingAppWindow)
             }
@@ -110,8 +108,7 @@ public final class ScreenContextProvider: ScreenContextProviding, @unchecked Sen
         let (page, pageTime) = await timedPage
         let (shot, shotTime) = await timedShot
         let (appShot, _) = await timedAppShot
-        let (elements, elementsTime) = await timedElements
-        report.timings.elements = options.includeElements ? elementsTime : nil
+        let (elements, _) = await timedElements
 
         report.browser = Self.status(browser: frontBrowser, location: location, page: page)
         report.timings.page = frontBrowser == nil ? nil : pageTime

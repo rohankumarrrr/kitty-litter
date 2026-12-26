@@ -165,10 +165,10 @@ private final class IdeaReviewServerBackend: AgentBackend, ServerBackend, @unche
     func addProject(atPath path: String, title: String) async throws -> String { "p" }
     func scheduledTasks() async -> [ScheduledTask]? { [] }
     func setScheduledTaskEnabled(id: String, enabled: Bool, on machine: Machine) async throws -> ScheduledTask {
-        ScheduledTask(id: id, title: id, projectID: "p", enabled: enabled, runsAtSetTime: false, threadID: nil, machine: machine)
+        ScheduledTask(id: id, title: id, projectID: "p", enabled: enabled, schedule: .other("interval"), threadID: nil, machine: machine)
     }
     func runScheduledTaskNow(id: String, on machine: Machine) async throws -> ScheduledTask {
-        ScheduledTask(id: id, title: id, projectID: "p", enabled: true, runsAtSetTime: false, threadID: nil, machine: machine)
+        ScheduledTask(id: id, title: id, projectID: "p", enabled: true, schedule: .other("interval"), threadID: nil, machine: machine)
     }
     func signedInUntil(tryingAgain: Bool) async throws -> Date? { .distantFuture }
     func projectID(forRepository repository: String) async throws -> String? { "srv-proj" }

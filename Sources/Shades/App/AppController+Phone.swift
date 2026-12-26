@@ -156,7 +156,6 @@ extension AppController {
         hubMayKnowPhones = true
         let client = PhoneHubClient(
             settings: hubSettings,
-            allowsLoopbackHTTP: phoneHubAllowsLoopbackHTTP,
             readToken: { [weak self] in self?.phoneHubTokens.load() },
             respondHTTP: { _ in .status(503) },
             openSSE: { _, _, _ in PhoneStream() },
@@ -182,13 +181,12 @@ extension AppController {
         hubMayKnowPhones = false
         let client = PhoneHubClient(
             settings: hubSettings,
-            allowsLoopbackHTTP: phoneHubAllowsLoopbackHTTP,
             readToken: { [weak self] in self?.phoneHubTokens.load() },
             respondHTTP: { [weak link] request in
                 link?.respond(to: request) ?? .status(503)
             },
             openSSE: { [weak link] key, page, sendsProof in
-                link?.openBridgeStream(key: key, page: page, sendsProof: sendsProof) ?? PhoneStream()
+                link?.watch(key, page: page, sendsProof: sendsProof) ?? PhoneStream()
             },
             buildAssets: { [weak self, weak link] in
                 guard let self, let link else { return [] }

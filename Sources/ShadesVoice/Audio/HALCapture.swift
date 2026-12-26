@@ -14,7 +14,6 @@ final class HALCapture {
     private let ring: CaptureRing
     private var scratch: UnsafeMutablePointer<Float>
     private let scratchFrames: Int
-    private var consumer: Thread?
     private let wake = DispatchSemaphore(value: 0)
     private var onSamples: (([Float]) -> Void)?
     private let stateLock = NSLock()
@@ -105,7 +104,6 @@ final class HALCapture {
         let thread = Thread { [weak self] in self?.drain(session: current) }
         thread.qualityOfService = .userInteractive
         thread.name = "shades.voice.capture"
-        consumer = thread
         thread.start()
 
         let status = AudioOutputUnitStart(unit)
@@ -123,7 +121,6 @@ final class HALCapture {
         guard wasRunning else { return }
         if let unit { AudioOutputUnitStop(unit) }
         wake.signal()
-        consumer = nil
         onSamples = nil
     }
 

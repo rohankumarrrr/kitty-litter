@@ -65,7 +65,6 @@ enum PageMessage {
         .pictures { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; max-width: 100%; }
         .mine .pictures { margin-left: auto; justify-content: flex-end; max-width: 85%; }
         .picture { max-width: 100%; max-height: 280px; border-radius: 8px; display: block; }
-        .pictures.several .picture { width: 31%; max-width: 120px; height: 96px; object-fit: cover; }
         .web { color: var(--body); text-align: left; }
         .file { display: flex; align-items: center; gap: 8px; margin-top: 4px; padding: 8px 12px; border-radius: 12px; color: var(--body);
           background: var(--raised); box-shadow: inset 0 0 0 1px var(--field-edge); font-size: calc(14em / 17); max-width: 100%; overflow-wrap: anywhere; }
@@ -341,14 +340,7 @@ enum PageMessage {
               node.append(el('span', 'marker', block.marker), wordsNode);
             }
             const spans = block.spans;
-            if (spans && spans.length === 1) {
-              const first = spans[0];
-              if (!first.code && !first.strike && !first.italic && !first.bold && !first.pull && !first.link && !first.file) {
-                wordsNode.textContent = first.text;
-              } else {
-                wordsNode.appendChild(span(first, fileContext));
-              }
-            } else if (spans) {
+            if (spans) {
               for (let j = 0; j < spans.length; j++) wordsNode.appendChild(span(spans[j], fileContext));
             }
             target.appendChild(node);

@@ -269,7 +269,7 @@ final class PhoneTests: XCTestCase {
         link.refreshEvery = 0
         func shown(at key: String, sendsProof: Bool) throws -> [String: [String: Any]] {
             var sent: [String] = []
-            let stream = link.openBridgeStream(key: key, page: nil, sendsProof: sendsProof)
+            let stream = link.watch(key, page: nil, sendsProof: sendsProof)
             defer { stream.close() }
             stream.attach(sink: { sent.append($0) }, onEnd: {})
             let view = try JSONSerialization.jsonObject(with: Data(XCTUnwrap(sent.first).utf8)) as? [String: Any]
@@ -1183,7 +1183,7 @@ extension PhoneTests {
         let link = PhoneLink(keys: keys, grace: 20, hold: { idle }, release: {}, act: { actions.append($0) }, sendPush: { _ in nil }, now: { self.noon })
         let code = link.door.openPairing(now: noon).code
         let token = try XCTUnwrap(link.door.pair(code, now: noon))
-        let stream = link.openBridgeStream(key: "activity", page: nil, sendsProof: true)
+        let stream = link.watch("activity", page: nil, sendsProof: true)
         defer { stream.close() }
         func status(for payload: [String: Any]) throws -> Int {
             let body = try JSONSerialization.data(withJSONObject: payload)

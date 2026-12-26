@@ -12,7 +12,6 @@ actor T3Socket {
     private struct Subscription {
         let method: String
         let payload: @Sendable (Int) -> Data
-        let onChunk: EpochChunkHandler
         let onEnd: @Sendable (Error?) -> Void
         let onConnectionChange: (@Sendable (Bool) -> Void)?
         let onEpochReset: (@Sendable (Int) -> Void)?
@@ -146,7 +145,6 @@ actor T3Socket {
         subscriptions[id] = Subscription(
             method: method,
             payload: payload,
-            onChunk: onChunk,
             onEnd: onEnd,
             onConnectionChange: onConnectionChange,
             onEpochReset: onEpochReset,

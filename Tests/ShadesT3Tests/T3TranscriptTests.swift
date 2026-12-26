@@ -32,7 +32,7 @@ final class T3TranscriptTests: XCTestCase {
     }
 
     private func fold(_ items: [T3Wire.TurnItem], runs: [T3Wire.Run] = []) -> [Exchange] {
-        T3Transcript.exchanges(in: items, runs: runs) { $0 == "steve-thread" ? "steve-thread" : nil }
+        T3Transcript.transcript(in: items, runs: runs, plans: []) { $0 == "steve-thread" ? "steve-thread" : nil }.exchanges
     }
 
     func testAForwardedMessageKeepsOnlyItsTopPart() throws {

@@ -100,11 +100,6 @@ final class FilePreviewTests: XCTestCase {
         XCTAssertEqual(FilePreviewFormat.safeDownloadContentType(for: "vec.svg", mimeType: "image/svg+xml", kind: .binary), "application/octet-stream")
         XCTAssertEqual(FilePreviewFormat.safeDownloadContentType(for: "spec.pdf", mimeType: "application/pdf", kind: .pdf), "application/pdf")
         XCTAssertEqual(FilePreviewFormat.safeDownloadContentType(for: "data.json", mimeType: "application/json", kind: .json), "application/json; charset=utf-8")
-        XCTAssertTrue(FilePreviewFormat.isUnsafeExternalExtension("html"))
-        XCTAssertTrue(FilePreviewFormat.isUnsafeExternalExtension("sh"))
-        XCTAssertTrue(FilePreviewFormat.isUnsafeExternalExtension("command"))
-        XCTAssertFalse(FilePreviewFormat.isUnsafeExternalExtension("pdf"))
-        XCTAssertFalse(FilePreviewFormat.isUnsafeExternalExtension("json"))
 
         for blank in ["", "   ", ".", "..", "/", "\\"] {
             XCTAssertEqual(FilePreviewFormat.safeDownloadName(blank), "file", "must not leak CWD for \(blank.debugDescription)")

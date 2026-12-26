@@ -116,7 +116,6 @@ extension AppController {
     func willTerminate() {
         phoneHub?.stop(sendingSleep: true)
         phoneHubForgetting?.stop()
-        stage.flushDrafts()
         flushInbox()
         workspaceFileOpener.cleanup()
     }
@@ -290,7 +289,7 @@ extension AppController {
             say(CatWords.couldntOpenFile, fades: true)
             return
         }
-        Task { [weak self, opener = workspaceFileOpener, openFile = openAttachmentFile] in
+        Task { [weak self, opener = workspaceFileOpener, openFile = WorkspaceFileOpener.openAttachmentInViewer] in
             guard let tempURL = await Task.detached(operation: { opener.writeAttachment(name: name, data: data, mimeType: mimeType) }).value,
                   await openFile(tempURL, name, mimeType)
             else {
@@ -524,7 +523,7 @@ extension AppController {
             AgentPrompt(
                 title: String(words.prefix { !$0.isNewline }.prefix(60)),
                 text: Prompts.quick(question: words, snapshot: file, sessions: briefs, kittens: kittens, notSetUp: owners.filter(\.planned), offClaude: !model.isClaude),
-                attachments: attachments(for: file),
+                attachments: file?.attachments ?? [],
                 model: model,
                 runtimeMode: frontDoorMode(for: model),
                 projectID: projectID

@@ -375,7 +375,7 @@ private final class StandInHub: PhoneHubSocket, @unchecked Sendable {
     private(set) var frames: [[String: Any]] = []
     private var heldBack: [[String: Any]] = []
     private var unread: [String] = []
-    private var reader: (@Sendable (Result<PhoneHubSocketMessage, Error>) -> Void)?
+    private var reader: (@Sendable (Result<URLSessionWebSocketTask.Message, Error>) -> Void)?
     var httpStatusCode: Int?
 
     var isSlow = false {
@@ -418,7 +418,7 @@ private final class StandInHub: PhoneHubSocket, @unchecked Sendable {
         deliver()
     }
 
-    func receive(completion: @escaping @Sendable (Result<PhoneHubSocketMessage, Error>) -> Void) {
+    func receive(completion: @escaping @Sendable (Result<URLSessionWebSocketTask.Message, Error>) -> Void) {
         reader = completion
         deliver()
     }

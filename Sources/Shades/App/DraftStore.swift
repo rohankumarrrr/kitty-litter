@@ -148,7 +148,7 @@ final class DraftStore {
         case data(Data)
     }
 
-    private let fileURL: URL?
+    private let fileURL: URL
     private let keys: DraftKeyStoring
     private let now: () -> Date
     private let debounce: TimeInterval
@@ -165,12 +165,8 @@ final class DraftStore {
         DraftStore(fileURL: fileURL, keys: KeychainDraftKeys(), now: now)
     }
 
-    static func memoryOnly(now: @escaping () -> Date = Date.init) -> DraftStore {
-        DraftStore(fileURL: nil, keys: MemoryDraftKeys(), now: now)
-    }
-
     init(
-        fileURL: URL?,
+        fileURL: URL,
         keys: DraftKeyStoring,
         now: @escaping () -> Date = Date.init,
         debounce: TimeInterval = defaultDebounce
@@ -281,7 +277,6 @@ final class DraftStore {
     }
 
     private func loadFromDisk() {
-        guard let fileURL else { return }
         removeSetAsidePastItsTime()
         let available = keys.loadAll()
         switch Self.readFile(at: fileURL) {
@@ -310,7 +305,7 @@ final class DraftStore {
     }
 
     private func readBackSetAside(with available: [SymmetricKey]) {
-        guard let fileURL, !available.isEmpty else { return }
+        guard !available.isEmpty else { return }
         for old in SetAsideDrafts(file: fileURL).newestFirst() where !readBack.contains(old.file) {
             guard case .data(let raw) = Self.readFile(at: old.file), let decrypted = Self.decrypt(raw, withAnyOf: available) else { continue }
             let had = entries.count
@@ -325,7 +320,6 @@ final class DraftStore {
     }
 
     private func removeSetAsidePastItsTime() {
-        guard let fileURL else { return }
         let cutoff = now()
         let kept = SetAsideDrafts(file: fileURL).newestFirst().filter { old in
             cutoff.timeIntervalSince(old.savedAt) <= Self.maxAge || !Self.removeFile(at: old.file)
@@ -340,10 +334,6 @@ final class DraftStore {
     }
 
     private func writeToDisk() {
-        guard let fileURL else {
-            isDirty = false
-            return
-        }
         if hasUnopenedFile {
             let available = keysOnceUnlocked()
             guard !available.isEmpty else { return }

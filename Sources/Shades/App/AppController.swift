@@ -44,7 +44,6 @@ final class AppController {
     let clearNotifications: () -> Void
     let phoneKeys: PhoneKeyStoring
     let phoneHubTokens: PhoneHubTokenStoring
-    let phoneHubAllowsLoopbackHTTP: Bool
     let openPhoneHubSocket: ((URLRequest) -> PhoneHubSocket)?
     let servePhone: (UInt16) async throws -> String
     let stopServingPhone: () async -> Void
@@ -53,7 +52,6 @@ final class AppController {
     let savePhonePushHold: (PhonePushHold) -> Void
     let recentFiles: @Sendable () -> [URL]
     let openWorkspaceFile: @Sendable (URL, WorkspaceFileKind) async -> Bool
-    let openAttachmentFile: @Sendable (URL, String, String?) async -> Bool
     let workspaceFileOpener = WorkspaceFileOpener()
     let stage: CatStage
     let now: () -> Date
@@ -213,7 +211,6 @@ final class AppController {
             if phonePushHold.kept != oldValue.kept { savePhonePushHold(phonePushHold) }
         }
     }
-    var phonePushDelay: TimeInterval = PhonePushHold.defaultDelay
     var phonePushTask: Task<Void, Never>?
     struct PendingHubRead {
         var readAt: Date
@@ -301,11 +298,9 @@ final class AppController {
     var health: [HealthFinding]?
     var forwardTask: Task<Void, Never>?
     var changeFiling: [String: Task<Void, Never>] = [:]
-    var sweeps: Task<Void, Never>?
     var missedAsks = MissedAsks()
     var attachTask: Task<Void, Never>?
     var voiceTask: Task<Void, Never>?
-    private var listeners: [Task<Void, Never>] = []
 
     init(dependencies: AppDependencies, stage: CatStage, now: @escaping () -> Date = Date.init) {
         backend = dependencies.backend
@@ -344,7 +339,6 @@ final class AppController {
         clearNotifications = dependencies.clearNotifications
         phoneKeys = dependencies.phoneKeys
         phoneHubTokens = dependencies.phoneHubTokens
-        phoneHubAllowsLoopbackHTTP = dependencies.phoneHubAllowsLoopbackHTTP
         openPhoneHubSocket = dependencies.openPhoneHubSocket
         servePhone = dependencies.servePhone
         stopServingPhone = dependencies.stopServingPhone
@@ -354,7 +348,6 @@ final class AppController {
         savePhonePushHold = dependencies.savePhonePushHold
         recentFiles = dependencies.recentFiles
         openWorkspaceFile = dependencies.openWorkspaceFile
-        openAttachmentFile = dependencies.openAttachmentFile
         self.stage = stage
         self.now = now
         launchedAt = now()
@@ -405,17 +398,15 @@ final class AppController {
         let updates = backend.watchThreads()
         let partials = voice.partials
         let levels = voice.levels
-        listeners = [
-            Task { [weak self] in
-                for await threads in updates { self?.threadsChanged(threads) }
-            },
-            Task { [weak self] in
-                for await text in partials { self?.heardSoFar(text) }
-            },
-            Task { [weak self] in
-                for await level in levels { self?.levelHeard(level) }
-            },
-        ]
+        Task { [weak self] in
+            for await threads in updates { self?.threadsChanged(threads) }
+        }
+        Task { [weak self] in
+            for await text in partials { self?.heardSoFar(text) }
+        }
+        Task { [weak self] in
+            for await level in levels { self?.levelHeard(level) }
+        }
 
         Task { await connect() }
         prepareVoice()
@@ -621,11 +612,9 @@ final class AppController {
         let textChanged = updated.textSize != settings.textSize || updated.messagesFont != settings.messagesFont
         let openChanged = updated.openInMessages != settings.openInMessages
         let notifyChanged = updated.notifyFinished != settings.notifyFinished || updated.channelNotifications != settings.channelNotifications
-        let serverChanged = updated.server != settings.server
         let followUpChanged = updated.followUpBehavior != settings.followUpBehavior
         settings = updated
         settings.areSaved()
-        if serverChanged { cachedServerPlaces.removeAll() }
         saveSettings(updated)
         updateVocabulary(watch.threads)
         if keysChanged {

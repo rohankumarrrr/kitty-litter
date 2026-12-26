@@ -24,21 +24,15 @@ struct Browser: Equatable, Sendable {
         Browser(bundleID: "com.vivaldi.Vivaldi", name: "Vivaldi", family: .chromium),
     ]
 
-    init(bundleID: String, name: String, family: Family, windowClass: String = "cwin", javaScriptSetting: String? = nil) {
-        self.bundleID = bundleID
-        self.name = name
-        self.family = family
-        self.windowClass = windowClass
-        if let javaScriptSetting { self.javaScriptSetting = javaScriptSetting }
+    var tip: String {
+        "To let me read pages in \(name), turn on \(javaScriptSetting)."
     }
+}
 
+extension Browser {
     init?(bundleID: String) {
         guard let browser = Self.known.first(where: { $0.bundleID == bundleID }) else { return nil }
         self = browser
-    }
-
-    var tip: String {
-        "To let me read pages in \(name), turn on \(javaScriptSetting)."
     }
 }
 

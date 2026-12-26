@@ -223,7 +223,7 @@ enum ChannelRows {
         return rows + approvals + questions + requests
     }
 
-    static func activityThreads(in book: ChannelBook, answered: [String: Int] = [:]) -> [String] {
+    static func activityThreads(in book: ChannelBook) -> [String] {
         var seen: Set<String> = []
         return activity(in: book).compactMap { row -> String? in
             switch row {

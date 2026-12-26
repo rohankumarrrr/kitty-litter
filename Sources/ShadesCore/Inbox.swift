@@ -42,7 +42,6 @@ public struct InboxEntry: Codable, Equatable, Sendable, Identifiable {
         ask: AskRequest? = nil,
         choice: ChoiceRequest? = nil,
         raisedAt: Date? = nil,
-        turnSeenAt: Date? = nil,
         pullRequest: Int? = nil,
         saidInBubble: Bool? = nil,
         askedIn: String? = nil
@@ -60,7 +59,6 @@ public struct InboxEntry: Codable, Equatable, Sendable, Identifiable {
         self.ask = ask
         self.choice = choice
         self.raisedAt = raisedAt
-        self.turnSeenAt = turnSeenAt
         self.pullRequest = pullRequest
         self.saidInBubble = saidInBubble
         self.askedIn = askedIn

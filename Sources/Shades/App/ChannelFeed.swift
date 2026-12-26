@@ -317,7 +317,6 @@ final class ChannelFeed {
 
     func threads(in selection: ChannelSelection) -> [AgentThread] {
         guard let book = published else { return [] }
-        guard selection.thread != nil || selection.channelID != nil else { return [] }
         var shown: Set<String> = []
         if let open = selection.thread, book.threads[open] != nil { shown.insert(open) }
         var hasQuietCandidates = false
@@ -423,7 +422,6 @@ final class ChannelFeed {
         let moved = owned
             .filter { readStamps[$0.id] != $0.updatedAt || (viewing.contains($0.id) && !fullTranscripts.contains($0.id)) }
             .sorted { (priorityOf($0), $1.updatedAt) < (priorityOf($1), $0.updatedAt) }
-        let movedIDs = Set(moved.map(\.id))
 
         wantedThreads.formUnion(ownedIDs)
         wantedThreads.formUnion(viewedUnowned.map(\.id))
@@ -450,8 +448,7 @@ final class ChannelFeed {
                 .sorted { (currentViewing.contains($0.id) ? 0 : 1, $1.updatedAt) < (currentViewing.contains($0.id) ? 0 : 1, $0.updatedAt) }
             recordState.onlyInActivity = onlyInActivity
             let toReadActivity = onlyInActivity.filter {
-                !movedIDs.contains($0.id)
-                    && (self.readStamps[$0.id] != $0.updatedAt || (currentViewing.contains($0.id) && !self.fullTranscripts.contains($0.id)))
+                (self.readStamps[$0.id] != $0.updatedAt || (currentViewing.contains($0.id) && !self.fullTranscripts.contains($0.id)))
                     && self.readingActivity[$0.id] == nil
                     && !self.readingMoved.contains($0.id)
             }
@@ -647,8 +644,6 @@ final class ChannelFeed {
 
     private func hasPendingSend(for threadID: String) -> Bool {
         if pendingConfirmations.contains(threadID) { return true }
-        let pending = sent.filter { $0.message.threadID == threadID && $0.message.failure == nil && $0.message.speaker == .you }
-        guard !pending.isEmpty else { return false }
         return !isPendingSendEchoed(for: threadID)
     }
 

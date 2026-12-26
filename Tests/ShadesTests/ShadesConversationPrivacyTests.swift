@@ -31,10 +31,10 @@ final class ShadesConversationPrivacyTests: XCTestCase {
     }
 
     private func exchanges(prompt: String, reply: String = "A safe answer.") throws -> [Exchange] {
-        T3Transcript.exchanges(in: [
+        T3Transcript.transcript(in: [
             try wire(prompt, kind: "user_message", index: 0),
             try wire(reply, kind: "assistant_message", index: 1),
-        ], runs: []) { _ in nil }
+        ], runs: [], plans: []) { _ in nil }.exchanges
     }
 
     private func send(_ text: String, key: String, in book: ChannelBook) -> MessagesAction? {
@@ -116,7 +116,7 @@ final class ShadesConversationPrivacyTests: XCTestCase {
         let items = try texts.enumerated().map { index, text in
             try wire(text, kind: index.isMultiple(of: 2) ? "user_message" : "assistant_message", index: index)
         }
-        let folded = T3Transcript.exchanges(in: items, runs: []) { _ in nil }
+        let folded = T3Transcript.transcript(in: items, runs: [], plans: []) { _ in nil }.exchanges
         let built = book(router(), exchanges: folded)
         XCTAssertEqual(built.shadesMessages.compactMap(\.text), ["First question", "An answer about the screen.", "Second question", "Quoted  block removed."])
     }

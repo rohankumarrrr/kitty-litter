@@ -2,10 +2,6 @@ import Foundation
 import ShadesCore
 
 extension AppController {
-    var effectiveQuickModel: ModelChoice {
-        model(for: settings.quickModel, waitsForClaude: false)
-    }
-
     func frontDoor(for usual: ModelChoice? = nil) async throws -> (model: ModelChoice, projectID: String) {
         let configured = usual ?? settings.quickModel
         clearExpiredClaudeLimit()
@@ -312,11 +308,6 @@ extension AppController {
     func carriesOn(after thread: AgentThread) async -> Bool {
         guard let run = thread.lastRunID, let carryOn = carryOns[run] else { return false }
         return await carryOn.value
-    }
-
-    func switchesToFallback(_ id: String) async -> Bool {
-        guard let task = switches[id] else { return false }
-        return await task.value
     }
 
     private func carryOn(_ thread: AgentThread, after run: String) async -> Bool {

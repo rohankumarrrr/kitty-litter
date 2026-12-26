@@ -384,8 +384,8 @@ final class BothMachinesTests: XCTestCase {
         XCTAssertEqual(serverList?.map(\.id), ["there"])
         XCTAssertEqual(macList?.map(\.id), ["here"])
 
-        let macTask = ScheduledTask(title: "Mac routine", projectID: "mac-steve", runsAtSetTime: false, threadID: "here")
-        let serverTask = ScheduledTask(title: "Server routine", projectID: "server-steve", runsAtSetTime: false, threadID: "there")
+        let macTask = ScheduledTask(title: "Mac routine", projectID: "mac-steve", schedule: .other("interval"), threadID: "here")
+        let serverTask = ScheduledTask(title: "Server routine", projectID: "server-steve", schedule: .other("interval"), threadID: "there")
         mac.scheduled = [macTask]
         server.neverGivesItsSchedules = true
         let withoutWaiting = await both.scheduledTasks()

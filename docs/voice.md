@@ -263,45 +263,7 @@ Two things to know from that test:
 - **Undo can take back more than the last insert.** TextEdit sometimes merged inserts made close together, so one Command-Z removed two of them. It varied between runs.
 - **The tool's "Paste inserted the text" check can fail wrongly.** It expects text that the undo step before it may have already removed. In the last run it printed FAIL with the paste landed correctly: `The build is green. Pasted with a transient clipboard.`
 
-## Wiring it up
-
-```swift
-let engine = ParakeetVoiceEngine()
-let inserter = TextInserter()
-let keys = KeyHoldMonitor()
-
-engine.onSetupProgress = { progress in /* stage and fraction, for a first-run bubble */ }
-Task {
-    try await engine.prepare()
-    engine.setVocabulary(settings.vocabulary + projectNames)
-}
-
-// Called on the main thread.
-keys.onPress = { key in
-    // Take the screen snapshot here first for the talk key, before any UI.
-    do { try engine.begin() } catch { /* error.localizedDescription is ready to show */ }
-}
-keys.onCancel = { _ in engine.cancel() }
-keys.onRelease = { key in
-    Task {
-        let transcript = try await engine.end()
-        guard !transcript.cleaned.isEmpty else { return }
-        if key == settings.dictateKey {
-            try await inserter.insert(transcript.cleaned)
-        } else {
-            // Ask the cat. `cleaned` is what you meant, and `raw` is what you said.
-        }
-    }
-}
-try keys.start(keys: [settings.talkKey, settings.dictateKey])
-
-Task { for await text in engine.partials { /* the bubble. "" means a new take started */ } }
-Task { for await level in engine.levels { /* 0 to 1 */ } }
-```
-
-`onCancel` isn't part of `KeyHoldMonitoring`, so hold on to the concrete type. `ShadesCore` didn't need to change.
-
-### What the app has to do
+## What the app has to do
 
 **Info.plist**
 
@@ -329,11 +291,9 @@ Without it the app won't launch. `Package.swift` already sets the rpath for that
 |---|---|---|
 | Microphone | `MicrophoneSource.authorization` | `await MicrophoneSource.requestAccess()` |
 | Hold keys (Input Monitoring) | `KeyHoldMonitor.hasPermission` | `KeyHoldMonitor.requestPermission()`, then usually a relaunch before `start(keys:)` works |
-| Typing (Accessibility) | `TextInserter.hasPermission` | `TextInserter.requestPermission()` |
+| Typing (Accessibility) | `TextInserter.hasPermission` | `Permissions.promptForAccessibility()` |
 
 Grants belong to the app's signature, so a rebuild signed differently loses them. Use a stable signing identity while developing.
-
-**Credits.** Add to the README, and use this exact name anywhere the model appears, since its licence requires it: **S1-mini by Superwhisper**. See [Licences](#licences).
 
 ## Check by hand
 
