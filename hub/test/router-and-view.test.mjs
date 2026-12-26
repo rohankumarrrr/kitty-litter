@@ -8,7 +8,7 @@ import { loadLocalKittens, loadOrCreateBridgeToken, parseArgs } from '../src/con
 import { createHubServer } from '../src/server.mjs';
 import { sha256Hex } from '../src/state.mjs';
 import { buildStandbyPhoneView, diffPhoneView } from '../src/view.mjs';
-import { asT3SendsIt, connectFakeMacBridge, createFakeT3Server, makeSignedToken, makeTempDir } from './helpers.mjs';
+import { asT3SendsIt, connectFakeMacBridge, createFakeT3Server, fakeCliSession, makeActPost, makeSignedToken, makeTempDir, waitForT3 } from './helpers.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -155,9 +155,7 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
       bridgeToken,
       bridgeHeartbeatIntervalMs: 40,
       bridgeHeartbeatTimeoutMs: 90,
-      execFileImpl: async () => ({
-        stdout: JSON.stringify({ sessionId: 'sess-2', token: t3Token, expiresAt: new Date(Date.now() + 20 * 86_400_000).toISOString() }),
-      }),
+      execFileImpl: fakeCliSession('sess-2', t3Token),
     });
     hub.state.syncAuth({ pairedHashes: [sha256Hex(phoneToken)] });
     hub.state.syncSnapshot({
@@ -199,23 +197,10 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
     const { port } = await hub.start();
     const base = `http://127.0.0.1:${port}`;
     try {
-      await new Promise((resolve) => {
-        if (hub.t3.connected && hub.t3.threads.size > 0) return resolve();
-        const check = () => {
-          if (hub.t3.connected && hub.t3.threads.size > 0) {
-            hub.t3.off('shell', check);
-            resolve();
-          }
-        };
-        hub.t3.on('shell', check);
-      });
+      await waitForT3(hub, () => hub.t3.threads.size > 0);
       await hub.t3.getThreadProjection('th-card');
 
-      const actPost = (payload) => fetch(`${base}/act`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${phoneToken}`, 'Content-Type': 'application/json', 'X-Shades': '1' },
-        body: JSON.stringify(payload),
-      });
+      const actPost = makeActPost(base, phoneToken);
 
       for (const id of ['strict', 'pair']) {
         assert.equal((await actPost({ act: 'send', key: `c:/srv/kittens/${id}`, text: 'Run while Claude out' })).status, 409, id);
@@ -345,9 +330,7 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
       stateDir: dir,
       t3Origin,
       bridgeToken: 'bridge-tok-steer',
-      execFileImpl: async () => ({
-        stdout: JSON.stringify({ sessionId: 'sess-steer', token: t3Token, expiresAt: new Date(Date.now() + 20 * 86_400_000).toISOString() }),
-      }),
+      execFileImpl: fakeCliSession('sess-steer', t3Token),
     });
     hub.state.syncAuth({ pairedHashes: [sha256Hex(phoneToken)] });
     const baseSnapshot = {
@@ -374,24 +357,11 @@ describe('Hub config, router edge cases, view diffing, and bridge resilience', (
     const { port } = await hub.start();
     const base = `http://127.0.0.1:${port}`;
     try {
-      await new Promise((resolve) => {
-        if (hub.t3.connected && hub.t3.threads.size > 0) return resolve();
-        const check = () => {
-          if (hub.t3.connected && hub.t3.threads.size > 0) {
-            hub.t3.off('shell', check);
-            resolve();
-          }
-        };
-        hub.t3.on('shell', check);
-      });
+      await waitForT3(hub, () => hub.t3.threads.size > 0);
       await hub.t3.getThreadProjection('th-busy');
       await hub.t3.getThreadProjection('th-ask');
 
-      const actPost = (payload) => fetch(`${base}/act`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${phoneToken}`, 'Content-Type': 'application/json', 'X-Shades': '1' },
-        body: JSON.stringify(payload),
-      });
+      const actPost = makeActPost(base, phoneToken);
 
       const waitForRoute = async (asked) => {
         for (let i = 0; i < 40; i += 1) {

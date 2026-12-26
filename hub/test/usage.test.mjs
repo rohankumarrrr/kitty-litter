@@ -5,7 +5,7 @@ import { buildStandbyPhoneView } from '../src/view.mjs';
 import { makeTempDir } from './helpers.mjs';
 
 const usage = {
-  limits: [{ name: 'Claude', checkedAt: 1765331800000, windows: [{ label: 'Weekly', line: '71% used, resets Mon 8 PM', pace: 'Projection: about 90% by the reset at this pace', used: 0.71, tick: 0.5, over: true }], notes: ['Weekly reset: 1 banked'] }],
+  limits: [{ name: 'Claude', checkedAt: 1765331800000, windows: [{ label: 'Weekly', line: '71% used, resets Mon 8 PM', pace: 'Projection: about 90% by the reset at this pace', used: 0.71, tick: 0.5 }], notes: ['Weekly reset: 1 banked'] }],
   spans: [{ id: 'week', title: 'This week', cost: '$31.69', tokens: '75M', costLine: 'at API prices this limit week', tokensLine: 'tokens this limit week', unpriced: '47M tokens aren\'t in the cost', bars: [{ label: 'Tue', detail: 'Tue: $12.15', cost: 12.15, tokens: 28000000, future: false, current: true }], models: [{ name: 'claude-opus-5-5', cost: 'Unpriced · 37M tokens', tokens: '37M', costShare: 0, tokenShare: 1, unpriced: true, costUSD: 0, tokenCount: 37000000 }], providers: [] }],
   note: 'API prices from LiteLLM.',
   meter: '29% left',
@@ -22,7 +22,7 @@ describe('Usage on the phone through the hub', () => {
       sessions: ['never kept'],
     });
     assert.equal(cleaned.sessions, undefined);
-    assert.deepEqual(cleaned.limits[0].windows[0], { label: '', line: '', pace: null, used: 1, tick: null, over: false, resetsAt: null });
+    assert.deepEqual(cleaned.limits[0].windows[0], { label: '', line: '', pace: null, used: 1, tick: null, resetsAt: null });
     assert.equal(cleaned.spans[0].bars[0].cost, 0);
     assert.equal(cleaned.spans[0].bars[0].tokens, 0);
     assert.equal(cleaned.spans[0].bars[0].label.length, 300);

@@ -161,7 +161,6 @@ export class MacBridge extends EventEmitter {
         break;
       case 'assets_sync':
         this.state.syncAssets(msg.assets);
-        this.emit('assetsSync');
         break;
       case 'auth_sync':
         if (msg.forgetEverything === true) {

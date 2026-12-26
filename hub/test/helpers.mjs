@@ -14,6 +14,35 @@ export function makeSignedToken(sessionId) {
   return `${claims}.fakesig`;
 }
 
+export function fakeCliSession(sessionId, token) {
+  return async () => ({
+    stdout: JSON.stringify({ sessionId, token, expiresAt: new Date(Date.now() + 20 * 86_400_000).toISOString() }),
+  });
+}
+
+export function waitForT3(hub, ready = () => hub.t3.projects.size > 0) {
+  return new Promise((resolve) => {
+    const check = () => {
+      if (hub.t3.connected && ready()) {
+        hub.t3.off('shell', check);
+        hub.t3.off('schedules', check);
+        resolve();
+      }
+    };
+    hub.t3.on('shell', check);
+    hub.t3.on('schedules', check);
+    check();
+  });
+}
+
+export function makeActPost(base, phoneToken) {
+  return (payload) => fetch(`${base}/act`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${phoneToken}`, 'Content-Type': 'application/json', 'X-Shades': '1' },
+    body: JSON.stringify(payload),
+  });
+}
+
 const ROWS_IN_A_READ = 75;
 
 // Outside the repo: T3 adds to a short read each stop request, and each question and approval still waiting, however old.
@@ -175,19 +204,6 @@ export function createFakeT3Server({ environmentId = 'env-server-1', serverVersi
       uploadedBlobs.set(id, body);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true }));
-      return;
-    }
-
-    if (req.method === 'GET' && pathname.startsWith('/asset/')) {
-      const key = decodeURIComponent(pathname.slice('/asset/'.length));
-      const data = workspaceFiles.get(key);
-      if (!data) {
-        res.writeHead(404);
-        res.end();
-        return;
-      }
-      res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
-      res.end(data);
       return;
     }
 
@@ -474,18 +490,11 @@ export function createFakeT3Server({ environmentId = 'env-server-1', serverVersi
         return;
       }
 
-      if (tag === 'assets.createUrl') {
-        const key = `${payload.resource.threadId}:${payload.resource.path}`;
-        replySuccess({ relativeUrl: `/asset/${encodeURIComponent(key)}` });
-        return;
-      }
-
       replyFailure(`Unknown request tag: ${tag}`);
     });
   });
 
   return {
-    httpServer,
     projects,
     threads,
     projections,
@@ -505,7 +514,6 @@ export function createFakeT3Server({ environmentId = 'env-server-1', serverVersi
     mishaps,
     registerToken,
     broadcastShell,
-    broadcastSchedules,
     setNextRouterReply(text) {
       nextRouterReply = text;
     },
@@ -543,7 +551,6 @@ export async function connectFakeMacBridge(hubPort, bridgeToken, handlers = {}) 
     headers: { Authorization: `Bearer ${bridgeToken}` },
   });
   const received = [];
-  const sseSubscriptions = new Map();
   ws.on('error', () => {});
 
   ws.on('message', async (raw) => {
@@ -561,14 +568,11 @@ export async function connectFakeMacBridge(hubPort, bridgeToken, handlers = {}) 
         bodyBase64: response.body ? Buffer.from(response.body).toString('base64') : '',
       });
     } else if (msg.type === 'sse_open') {
-      sseSubscriptions.set(msg.id, msg);
       if (handlers.onSseOpen) handlers.onSseOpen(msg, ws);
-    } else if (msg.type === 'sse_close') {
-      sseSubscriptions.delete(msg.id);
     } else if (msg.type === 'reconcile' && handlers.onReconcile) {
       handlers.onReconcile(msg, ws);
     }
   });
 
-  return { ws, received, sseSubscriptions };
+  return { ws, received };
 }

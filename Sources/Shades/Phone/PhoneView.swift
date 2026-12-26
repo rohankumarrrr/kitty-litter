@@ -311,9 +311,7 @@ struct PhoneView: Encodable, Equatable {
     }
 
     struct Reply: Encodable, Equatable {
-        var name: String
         var text: String?
-        var color: String?
         var cat: String?
         var at: Double
     }
@@ -394,7 +392,6 @@ struct PhoneView: Encodable, Equatable {
     var rows: [Row]
     var box: Box?
     var unread: String?
-    var cantReachT3: Bool
     var you: String?
     var marks = Reaction.allCases.map { Choice(label: $0.emoji, value: $0.rawValue) }
     var t3: String?
@@ -411,7 +408,6 @@ struct PhoneView: Encodable, Equatable {
         key = place.key
         let routineGroups = RoutineBoard.forPhone(in: book, now: now)
         places = Self.places(in: book, routineGroups: routineGroups, usage: dashboard)
-        cantReachT3 = book.cantReachT3
         self.usage = usage
         let mayBeSaid = book.waiting.stood.filter { !PhonePlace.staysOnMac(.thread($0.value.threadID, in: .activity), in: book) }
         stood = mayBeSaid.isEmpty ? nil : mayBeSaid.mapValues { $0.button?.value ?? "" }
@@ -565,9 +561,7 @@ struct PhoneView: Encodable, Equatable {
                     title: entry.title,
                     detail: entry.statusLine,
                     text: entry.state.rawValue,
-                    working: entry.state == .running ? entry.statusLine : nil,
-                    open: openKey,
-                    stalled: entry.state == .warning ? true : nil
+                    open: openKey
                 ))
             }
         }
@@ -742,7 +736,6 @@ struct PhoneView: Encodable, Equatable {
                     kind: "idea",
                     id: entry.id,
                     title: entry.idea.idea,
-                    name: kitten?.name ?? CatWords.shades,
                     detail: detail.isEmpty ? nil : detail,
                     text: entry.idea.why,
                     answer: entry.idea.review,
@@ -1142,7 +1135,7 @@ struct PhoneView: Encodable, Equatable {
             let look = context.speaker(digest.parent.speaker, in: book).look
             let reply = digest.latest.map { latest in
                 let look = context.speaker(latest.speaker, in: book).look
-                return Reply(name: look.name, text: latest.text ?? latest.failure, color: look.bubble.map(Opal.hex), cat: cat(of: look), at: millis(latest.at))
+                return Reply(text: latest.text ?? latest.failure, cat: cat(of: look), at: millis(latest.at))
             }
             let hidden = PhonePlace.staysOnMac(.thread(digest.threadID, in: place), in: book)
             let title = hidden ? book.name(of: .shades) : (digest.channel.map(book.name) ?? Self.title(ofThread: digest.threadID, book.title(ofThread: digest.threadID), in: book))
@@ -1150,9 +1143,7 @@ struct PhoneView: Encodable, Equatable {
                 kind: "digest",
                 id: digest.threadID,
                 title: title,
-                name: look.name,
                 text: hidden ? Self.title(ofThread: digest.threadID, "", in: book) : digest.parent.text,
-                color: look.bubble.map(Opal.hex),
                 cat: cat(of: look),
                 at: millis(digest.parent.at),
                 open: hidden ? nil : PhonePlace.key(.thread(digest.threadID, in: place)),
@@ -1331,7 +1322,6 @@ struct PhoneView: Encodable, Equatable {
             kind: kind,
             id: shown.id,
             title: kitten.map { "\($0.name) · \(ChannelBook.title(of: title, owner: $0))" } ?? title,
-            name: look.name,
             text: text,
             cat: cat(of: look, .alert),
             at: at.map(millis),

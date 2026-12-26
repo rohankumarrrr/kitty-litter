@@ -13,11 +13,7 @@ const VAPID_SUBJECT = 'https://github.com/rohankumarrrr/kitty-litter';
 export function fromBase64Url(text) {
   if (typeof text !== 'string' || text.length === 0) return null;
   if (!/^[A-Za-z0-9_-]+={0,2}$/.test(text)) return null;
-  try {
-    return Buffer.from(text, 'base64url');
-  } catch {
-    return null;
-  }
+  return Buffer.from(text, 'base64url');
 }
 
 export function toBase64Url(buf) {
@@ -105,25 +101,18 @@ function deriveContentKeys(sharedSecret, auth, phonePublic, senderPublic, salt) 
   return { cek, nonce };
 }
 
-export function encryptPayload(plaintextInput, phonePublicB64Url, authB64Url, options = {}) {
+export function encryptPayload(plaintextInput, phonePublicB64Url, authB64Url) {
   const plaintext = Buffer.isBuffer(plaintextInput) ? plaintextInput : Buffer.from(String(plaintextInput), 'utf8');
-  const phonePublic = Buffer.isBuffer(phonePublicB64Url) ? phonePublicB64Url : fromBase64Url(phonePublicB64Url);
-  const auth = Buffer.isBuffer(authB64Url) ? authB64Url : fromBase64Url(authB64Url);
+  const phonePublic = fromBase64Url(phonePublicB64Url);
+  const auth = fromBase64Url(authB64Url);
   if (!phonePublic || !isValidP256PublicKey(phonePublic)) throw new Error('Invalid receiver p256dh key');
   if (!auth || auth.length !== 16) throw new Error('Invalid receiver auth secret');
 
   const sender = crypto.createECDH('prime256v1');
-  if (options.senderPrivateKey) {
-    const rawSender = Buffer.isBuffer(options.senderPrivateKey)
-      ? options.senderPrivateKey
-      : fromBase64Url(options.senderPrivateKey);
-    sender.setPrivateKey(rawSender);
-  } else {
-    sender.generateKeys();
-  }
+  sender.generateKeys();
   const senderPublic = sender.getPublicKey();
-  const salt = options.salt ? Buffer.from(options.salt) : crypto.randomBytes(16);
-  const blocks = options.blocks || 512;
+  const salt = crypto.randomBytes(16);
+  const blocks = 512;
 
   const sharedSecret = sender.computeSecret(phonePublic);
   const { cek, nonce } = deriveContentKeys(sharedSecret, auth, phonePublic, senderPublic, salt);
@@ -157,12 +146,9 @@ export function decryptPayload(bodyBuf, receiverPrivateKeyB64Url, authB64Url) {
   const tag = record.subarray(record.length - 16);
 
   const receiver = crypto.createECDH('prime256v1');
-  const rawPriv = Buffer.isBuffer(receiverPrivateKeyB64Url)
-    ? receiverPrivateKeyB64Url
-    : fromBase64Url(receiverPrivateKeyB64Url);
-  receiver.setPrivateKey(rawPriv);
+  receiver.setPrivateKey(fromBase64Url(receiverPrivateKeyB64Url));
   const phonePublic = receiver.getPublicKey();
-  const auth = Buffer.isBuffer(authB64Url) ? authB64Url : fromBase64Url(authB64Url);
+  const auth = fromBase64Url(authB64Url);
 
   const sharedSecret = receiver.computeSecret(senderPublic);
   const { cek, nonce } = deriveContentKeys(sharedSecret, auth, phonePublic, senderPublic, salt);
@@ -194,9 +180,7 @@ export function vapidHeader(endpointUrl, vapidPrivateKeyB64Url, nowMs = Date.now
 
 export function buildPushRequest(payloadObj, subscription, vapidPrivateKeyB64Url, nowMs = Date.now()) {
   if (!isValidSubscription(subscription)) throw new Error('Invalid push subscription');
-  const payload = Buffer.isBuffer(payloadObj)
-    ? payloadObj
-    : Buffer.from(JSON.stringify(payloadObj), 'utf8');
+  const payload = Buffer.from(JSON.stringify(payloadObj), 'utf8');
   const encrypted = encryptPayload(payload, subscription.p256dh, subscription.auth);
   const authorization = vapidHeader(subscription.endpoint, vapidPrivateKeyB64Url, nowMs);
   return {

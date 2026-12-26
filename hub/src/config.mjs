@@ -131,7 +131,6 @@ export function screenAndMachine({ seesScreen, runsOn }) {
 export function loadLocalKittens(kittensDir) {
   if (!kittensDir) return [];
   const resolved = path.resolve(expandHome(kittensDir));
-  if (!fs.existsSync(resolved)) return [];
   let entries;
   try {
     entries = fs.readdirSync(resolved, { withFileTypes: true });
@@ -143,7 +142,6 @@ export function loadLocalKittens(kittensDir) {
     if (!entry.isDirectory()) continue;
     const folder = path.join(resolved, entry.name);
     const file = path.join(folder, 'kitten.json');
-    if (!fs.existsSync(file)) continue;
     try {
       const profile = JSON.parse(fs.readFileSync(file, 'utf8'));
       if (typeof profile.name !== 'string' || typeof profile.role !== 'string' || typeof profile.covers !== 'string') {

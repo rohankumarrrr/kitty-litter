@@ -141,8 +141,7 @@ struct PhoneAsk: Decodable {
             else { return nil }
             return (.showPicture(url), nil)
         case "stop":
-            let threadID = id ?? key.flatMap { PhonePlace($0, in: book).selection?.thread }
-            guard let threadID,
+            guard let threadID = id,
                   !PhonePlace.staysOnMac(.thread(threadID, in: .activity), in: book),
                   book.canStop(thread: threadID)
             else { return nil }
@@ -160,8 +159,7 @@ struct PhoneAsk: Decodable {
             else { return nil }
             return (.dismissStoppedChildren(threadID), nil)
         case "carryOn":
-            let threadID = id ?? key.flatMap { PhonePlace($0, in: book).selection?.thread }
-            guard let threadID,
+            guard let threadID = id,
                   !PhonePlace.staysOnMac(.thread(threadID, in: .activity), in: book),
                   book.canCarryOn(thread: threadID, at: now())
             else { return nil }

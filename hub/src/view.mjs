@@ -6,15 +6,6 @@ import { extractRequestsFromReply, extractWorkspaceFiles } from './requests.mjs'
 import { kittenMayReceiveFilesOnServer, lockdownTakesFiles, slugOf, threadMayReceiveFiles } from './router.mjs';
 import { approvalSummary, deriveAgentStatus, firstOfItsLatestRows, lastSaidAt, parseAnswerForm, parseTimestamp, saysWhatItWouldDo, transcriptOf } from './t3.mjs';
 
-export const REACTION_MARKS = [
-  { label: '👍', value: 'thumbsUp' },
-  { label: '✅', value: 'check' },
-  { label: '👀', value: 'eyes' },
-  { label: '❤️', value: 'heart' },
-  { label: '😂', value: 'laugh' },
-  { label: '🎉', value: 'celebrate' },
-];
-
 const COLOR_WORKING = '#a57cff';
 const COLOR_NEEDS_YOU = '#ff5c72';
 const COLOR_IDLE = '#3dd68c';
@@ -137,7 +128,6 @@ function relativeFuture(ms, nowMs, timeZone) {
   const diffSec = (ms - nowMs) / 1000;
   if (diffSec <= 0) return 'due now';
   const mins = Math.ceil(diffSec / 60);
-  if (mins < 1) return 'in <1m';
   if (mins < 60) return `in ${mins}m`;
   const hours = Math.floor(mins / 60);
   const rem = mins % 60;
@@ -494,9 +484,6 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
     const latestRunEndedAt = parseMs(shell.latestRunCompletedAt) || null;
     const isWorking = status === 'starting' || status === 'running';
     const hasPendingBg = Array.isArray(shell.pendingBackgroundTasks) && shell.pendingBackgroundTasks.some((b) => b?.awaited);
-    const latestPr = Array.isArray(shell.pullRequests) && shell.pullRequests.length > 0
-      ? shell.pullRequests[shell.pullRequests.length - 1]
-      : null;
 
     const listedEntry = {
       id: shell.id,
@@ -508,7 +495,6 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
       serverFolder: serverFolderOf(project),
       status,
       isWorking: isWorking || hasPendingBg,
-      turnEnded: status === 'completed' && hasPendingBg,
       machine: 'server',
       updatedAt,
       lastRunID: shell.latestRunId || shell.activeRunId || null,
@@ -517,19 +503,8 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
       ...whoAskedForIt(shell),
       parentThreadId: shell.lineage?.parentThreadId || null,
       ownerId: owner ? owner.id : null,
-      home: owner ? `c:${owner.id}` : 'threads',
       model: shell.modelSelection?.model || '',
-      provider: shell.providerInstanceId || shell.modelSelection?.instanceId || '',
       stoppedByUsageLimit: shell.lastErrorClass === 'usage_limit',
-      pullRequest: latestPr
-        ? {
-            number: latestPr.number,
-            state: latestPr.snapshot?.state,
-            checks: latestPr.snapshot?.checksState,
-            review: latestPr.snapshot?.reviewDecision,
-            watched: Boolean(latestPr.watch),
-          }
-        : null,
     };
     listed.set(shell.id, listedEntry);
 
@@ -573,7 +548,6 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
             text: ex.ask,
             at: ex.askedAt || updatedAt,
             files: ex.files || [],
-            workspaceFiles: [],
           });
         }
         if (ex.reply || ex.failure || (isWorking && ex === parsed.exchanges[parsed.exchanges.length - 1])) {
@@ -594,7 +568,6 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
             working: isLastWorking ? workingLine(shell.id, run, projection, { t3, nowMs }) : null,
             steps: formatRunSteps(run),
             earlierNotes: ex.earlierNotes || 0,
-            files: [],
             workspaceFiles: allRefs.slice(0, 32),
             allWorkspaceFiles: allRefs,
           });
@@ -607,25 +580,21 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
       threads.set(shell.id, {
         id: shell.id,
         title: shell.title || 'New thread',
-        home: owner ? `c:${owner.id}` : 'threads',
         ownerId: owner?.id || null,
         machine: 'server',
         hasYou: messages.some((m) => m.speaker === 'you'),
         messages,
         updatedAt,
-        runs: parsed.runs,
       });
     } else if (!threads.has(shell.id)) {
       threads.set(shell.id, {
         id: shell.id,
         title: shell.title || 'New thread',
-        home: owner ? `c:${owner.id}` : 'threads',
         ownerId: owner?.id || null,
         machine: 'server',
         hasYou: shell.createdBy === 'user',
         messages: [],
         updatedAt,
-        runs: [],
       });
     } else {
       const existing = threads.get(shell.id);
@@ -643,7 +612,6 @@ export function buildMergedModel({ state, t3, localKittens = [], nowMs = Date.no
     serverSchedules.push({
       id: task.id,
       title: task.title || 'Routine',
-      projectID: task.projectId,
       projectPath: project?.workspaceRoot || null,
       repositoryKey: project?.repositoryIdentity?.canonicalKey || null,
       enabled: task.enabled !== false,
@@ -773,14 +741,10 @@ function buildRoutineGroups(model) {
     const entryId = `${task.machine}:${task.id || task.title}`;
     const entry = {
       id: entryId,
-      routineId: task.id,
-      machine: task.machine,
-      enabled: task.enabled,
       title: stripOwnerPrefix(task.title, owner),
       state: stateText,
       detail,
       threadID: task.threadID || null,
-      owner,
     };
     if (!grouped.has(owner.id)) grouped.set(owner.id, []);
     grouped.get(owner.id).push(entry);
@@ -895,12 +859,9 @@ function buildMessageRow(msg, thread, model) {
   if (msg.working) row.working = msg.working;
   if (Array.isArray(msg.steps) && msg.steps.length > 0) row.steps = msg.steps;
   if (msg.failure) row.failure = msg.failure;
-  if (msg.retryable) row.retry = true;
   if (Array.isArray(msg.files) && msg.files.length > 0) {
     row.files = msg.files.map((f) => ({
       name: f.name,
-      ...(f.picture ? { picture: f.picture } : {}),
-      ...(f.web ? { web: f.web } : {}),
       ...(f.failed ? { failed: true } : {}),
     }));
   }
@@ -1077,22 +1038,11 @@ function buildActivityRows(model) {
     rows.push(...waitingRows);
   }
 
-  const shipped = model.reports.filter((r) => r.kind === 'shipped');
-  if (shipped.length > 0) {
-    rows.push({ kind: 'section', title: 'Shipped', clear: 'shipped' });
-    for (const entry of shipped) {
-      rows.push(buildCardRow('report', entry, model, {
-        ...(entry.answer ? { answer: entry.answer } : {}),
-        open: `r:${escapePlacePart(entry.id)}@${escapePlacePart(entry.threadID)}`,
-        choices: [{ label: 'Ask', value: 'reply' }],
-      }));
-    }
-  }
-
-  const notes = model.reports.filter((r) => r.kind === 'note');
-  if (notes.length > 0) {
-    rows.push({ kind: 'section', title: 'Also', clear: 'note' });
-    for (const entry of notes) {
+  for (const [kind, title] of [['shipped', 'Shipped'], ['note', 'Also']]) {
+    const entries = model.reports.filter((r) => r.kind === kind);
+    if (entries.length === 0) continue;
+    rows.push({ kind: 'section', title, clear: kind });
+    for (const entry of entries) {
       rows.push(buildCardRow('report', entry, model, {
         ...(entry.answer ? { answer: entry.answer } : {}),
         open: `r:${escapePlacePart(entry.id)}@${escapePlacePart(entry.threadID)}`,
@@ -1546,8 +1496,6 @@ function viewOf({ key, state, t3, localKittens = [], nowMs = Date.now() }) {
     title: 'The Kitty Litter',
     places,
     rows: [],
-    cantReachT3: !t3.connected,
-    marks: REACTION_MARKS,
     macAsleep: true,
     macNotice: 'Mac asleep · server kittens active',
   };
@@ -1557,12 +1505,10 @@ function viewOf({ key, state, t3, localKittens = [], nowMs = Date.now() }) {
   if (parsed.kind === 'usage') {
     return {
       ...base,
-      key: 'usage',
       title: 'Usage',
       subtitle: "What's left on each plan, and what your use would cost at API prices.",
       back: 'home',
       backTitle: 'The Kitty Litter',
-      rows: [],
       ...(model.snap.usage ? { dashboard: model.snap.usage } : {}),
     };
   }
@@ -1629,7 +1575,6 @@ function viewOf({ key, state, t3, localKittens = [], nowMs = Date.now() }) {
   if (parsed.kind === 'activity') {
     return {
       ...base,
-      key: 'activity',
       title: 'Activity',
       subtitle: "What's waiting on you, and what each kitten is on",
       back: 'home',
@@ -1641,7 +1586,6 @@ function viewOf({ key, state, t3, localKittens = [], nowMs = Date.now() }) {
   if (parsed.kind === 'threads') {
     return {
       ...base,
-      key: 'threads',
       title: 'Threads',
       subtitle: "Every thread you've written in",
       back: 'home',
@@ -1662,7 +1606,6 @@ function viewOf({ key, state, t3, localKittens = [], nowMs = Date.now() }) {
       }));
     return {
       ...base,
-      key: 'shades',
       title: 'Shades',
       subtitle: "Ask anything, and I'll answer or route to the right kitten",
       cat: 'sit/shades',
@@ -1786,9 +1729,7 @@ function viewOf({ key, state, t3, localKittens = [], nowMs = Date.now() }) {
   return {
     ...base,
     key: 'home',
-    title: 'The Kitty Litter',
     ...(model.snap.priorities?.focus ? { subtitle: model.snap.priorities.focus } : {}),
-    rows: [],
   };
 }
 

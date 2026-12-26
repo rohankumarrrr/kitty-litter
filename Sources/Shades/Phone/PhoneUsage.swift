@@ -8,7 +8,6 @@ struct PhoneUsage: Encodable, Equatable {
         var pace: String?
         var used: Double
         var tick: Double?
-        var over: Bool
         var resetsAt: Double?
     }
 
@@ -93,7 +92,6 @@ struct PhoneUsage: Encodable, Equatable {
                     pace: UsageWords.pace(window, now: now),
                     used: used,
                     tick: tick,
-                    over: tick.map { used > $0 } ?? (used >= 1),
                     resetsAt: window.resetsAt.map(millis)
                 )
             },
