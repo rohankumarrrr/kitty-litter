@@ -96,10 +96,9 @@ final class Wave1PerfBenchTests: XCTestCase {
         let alpha = Kitten(name: "Alpha", role: "Dev", covers: "", folder: "/k/alpha")
         let at = Date(timeIntervalSince1970: 1_000_000)
         let viewed = AgentThread(id: "viewed", title: "Viewed", projectTitle: "Alpha", status: .completed, model: "m", updatedAt: at, projectPath: "/k/alpha")
-        let backend = BenchFeedBackend(
-            threads: [viewed],
-            transcripts: ["viewed": [Exchange(id: "e1", asker: .you, askedAt: at, ask: "Visible now", reply: "Right away.", repliedAt: at.addingTimeInterval(1))]]
-        )
+        let backend = FakeBackend()
+        backend.listed = [viewed]
+        backend.said["viewed"] = [Exchange(id: "e1", asker: .you, askedAt: at, ask: "Visible now", reply: "Right away.", repliedAt: at.addingTimeInterval(1))]
         let feed = ChannelFeed(backend: backend, kittens: { [alpha] }, gap: .seconds(60))
         feed.lookingAt = .thread("viewed", in: .channel(.of(alpha)))
 
@@ -128,62 +127,30 @@ final class Wave1PerfBenchTests: XCTestCase {
             AgentThread(id: "w\(index)", title: "Worker \(index)", projectTitle: "Alpha", status: .running, model: "m", updatedAt: at, projectPath: "/k/alpha", startedByAgent: true)
         }
         let controller = AppController(
-            dependencies: AppDependencies(
-                backend: backend,
-                context: FakeContext(log: Log()),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: Settings(),
-                saveSettings: { _ in },
-                kittens: { [] },
-                routerFolder: { "/shades/router" },
-                inbox: Inbox(since: at)
-            ),
+            dependencies: .fakes(backend: backend) {
+                $0.kittens = { [] }
+                $0.routerFolder = { "/shades/router" }
+                $0.inbox = Inbox(since: at)
+            },
             stage: FakeStage(log: Log()),
             now: { at }
         )
         let recordTask = Task { await controller.workRecord(of: threads) }
         let hitConcurrency = await until { backend.inFlightCount >= 4 }
-        XCTAssertTrue(hitConcurrency, "launcher lookups should run in parallel, saw max \(backend.maxInFlight)")
+        XCTAssertTrue(hitConcurrency, "launcher lookups should run in parallel, saw \(backend.inFlightCount)")
         backend.releaseAll()
         let record = await recordTask.value
         XCTAssertEqual(record.launchers.count, 4)
     }
 }
 
-private final class BenchFeedBackend: AgentBackend, @unchecked Sendable {
-    let threads: [AgentThread]
-    let transcripts: [String: [Exchange]]
-
-    init(threads: [AgentThread], transcripts: [String: [Exchange]]) {
-        self.threads = threads
-        self.transcripts = transcripts
-    }
-
-    func allThreads() async -> [AgentThread]? { threads }
-    func exchanges(threadID: String) async -> [Exchange]? { transcripts[threadID] ?? [] }
-    func transcript(threadID: String) async -> ThreadTranscript? { ThreadTranscript(exchanges: transcripts[threadID] ?? [], runs: []) }
-    func connect() async throws {}
-    func start(_ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> { AsyncThrowingStream { $0.finish() } }
-    func followUp(threadID: String, _ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> { AsyncThrowingStream { $0.finish() } }
-    func forward(threadID: String, text: String, attachments: [AgentAttachment], behavior: FollowUpBehavior) -> AsyncThrowingStream<AgentReplyEvent, Error> { AsyncThrowingStream { $0.finish() } }
-    func watchThreads() -> AsyncStream<[AgentThread]> { AsyncStream { $0.finish() } }
-    func respond(to request: ApprovalRequest, with decision: ApprovalDecision) async throws {}
-    func archive(threadID: String) async throws {}
-    func settle(threadID: String) async throws {}
-    func open(threadID: String) async throws {}
-}
-
 private final class ConcurrentOriginBackend: AgentBackend, @unchecked Sendable {
     private let lock = NSLock()
     private var _inFlight = 0
-    private var _maxInFlight = 0
     private var gates: [CheckedContinuation<Void, Never>] = []
     private var released = false
 
     var inFlightCount: Int { lock.withLock { _inFlight } }
-    var maxInFlight: Int { lock.withLock { _maxInFlight } }
 
     func releaseAll() {
         let pending = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
@@ -199,7 +166,6 @@ private final class ConcurrentOriginBackend: AgentBackend, @unchecked Sendable {
         await withCheckedContinuation { continuation in
             let shouldWait = lock.withLock { () -> Bool in
                 _inFlight += 1
-                _maxInFlight = max(_maxInFlight, _inFlight)
                 if released { return false }
                 gates.append(continuation)
                 return true
@@ -213,10 +179,7 @@ private final class ConcurrentOriginBackend: AgentBackend, @unchecked Sendable {
     func connect() async throws {}
     func start(_ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> { AsyncThrowingStream { $0.finish() } }
     func followUp(threadID: String, _ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> { AsyncThrowingStream { $0.finish() } }
-    func forward(threadID: String, text: String, attachments: [AgentAttachment], behavior: FollowUpBehavior) -> AsyncThrowingStream<AgentReplyEvent, Error> { AsyncThrowingStream { $0.finish() } }
     func watchThreads() -> AsyncStream<[AgentThread]> { AsyncStream { $0.finish() } }
     func respond(to request: ApprovalRequest, with decision: ApprovalDecision) async throws {}
-    func archive(threadID: String) async throws {}
-    func settle(threadID: String) async throws {}
     func open(threadID: String) async throws {}
 }

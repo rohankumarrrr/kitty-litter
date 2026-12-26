@@ -22,9 +22,56 @@ private final class Received: NSObject, URLSessionTaskDelegate, @unchecked Senda
 }
 
 @MainActor
-final class PhoneServerTests: XCTestCase {
+protocol PhoneHTTPTestCase: AnyObject {
+    var port: UInt16 { get }
+    var stage: FakeStage! { get }
+    var session: URLSession { get }
+}
+
+extension PhoneHTTPTestCase {
+    nonisolated static func ephemeralSession() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieAcceptPolicy = .never
+        return URLSession(configuration: configuration)
+    }
+
+    var base: URL { URL(string: "http://127.0.0.1:\(port)")! }
+
+    func send(
+        _ method: String,
+        _ path: String,
+        json: String? = nil,
+        body rawBody: Data? = nil,
+        key: String? = nil,
+        headers: [String: String] = [:]
+    ) async throws -> (response: HTTPURLResponse, body: Data) {
+        var request = URLRequest(url: URL(string: path, relativeTo: base)!)
+        request.httpMethod = method
+        if let json {
+            request.httpBody = Data(json.utf8)
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        } else if let rawBody {
+            request.httpBody = rawBody
+        }
+        if let key { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        let (body, response) = try await session.data(for: request)
+        return (response as! HTTPURLResponse, body)
+    }
+
+    func pair() async throws -> String {
+        let code = try XCTUnwrap(stage.pairings.last??.code)
+        let (paired, body) = try await send("POST", "/pair", json: #"{"code":"\#(code)"}"#, headers: ["X-Shades": "1"])
+        XCTAssertEqual(paired.statusCode, 200)
+        return try XCTUnwrap((try JSONSerialization.jsonObject(with: body) as? [String: Any])?["key"] as? String)
+    }
+}
+
+@MainActor
+final class PhoneServerTests: XCTestCase, PhoneHTTPTestCase {
     private var log: Log!
-    private var stage: FakeStage!
+    var stage: FakeStage!
     private var backend: FakeBackend!
     private var context: FakeContext!
     private var keys: MemoryPhoneKeys!
@@ -33,16 +80,11 @@ final class PhoneServerTests: XCTestCase {
     private var pushed: [URLRequest] = []
     private var pushAnswer = 201
     private var controller: AppController!
-    private var port: UInt16 = 0
+    var port: UInt16 = 0
     private var ahead: TimeInterval = 0
     private let penny = Kitten(name: "Penny", role: "Finance", covers: "their money", folder: "/k/penny")
     private var kittens: [Kitten] = []
-    private let session: URLSession = {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.httpShouldSetCookies = false
-        configuration.httpCookieAcceptPolicy = .never
-        return URLSession(configuration: configuration)
-    }()
+    let session = PhoneServerTests.ephemeralSession()
 
     override func setUp() async throws {
         log = Log()
@@ -50,32 +92,29 @@ final class PhoneServerTests: XCTestCase {
         backend = FakeBackend()
         context = FakeContext(log: log)
         keys = MemoryPhoneKeys()
+        kittens = [penny]
+        try await startController()
+    }
+
+    private func startController(voice: VoiceEngine = FakeVoice()) async throws {
         var settings = Settings()
         settings.phone = true
-        kittens = [penny]
         controller = AppController(
-            dependencies: AppDependencies(
-                backend: backend,
-                context: context,
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: settings,
-                saveSettings: { _ in },
-                kittens: { [unowned self] in self.kittens },
-                routerFolder: { "/shades/router" },
-                phoneKeys: keys,
-                servePhone: { [unowned self] port in
+            dependencies: .fakes(backend: backend, context: context, voice: voice, settings: settings) {
+                $0.kittens = { [unowned self] in self.kittens }
+                $0.routerFolder = { "/shades/router" }
+                $0.phoneKeys = keys
+                $0.servePhone = { [unowned self] port in
                     try? await Task.sleep(nanoseconds: self.serveTakes)
                     self.tailscale.append("serve \(port)")
                     return "https://mac.example.ts.net:4797"
-                },
-                stopServingPhone: { [unowned self] in self.tailscale.append("off") },
-                sendPush: { [unowned self] in
+                }
+                $0.stopServingPhone = { [unowned self] in self.tailscale.append("off") }
+                $0.sendPush = { [unowned self] in
                     self.pushed.append($0)
                     return self.pushAnswer
                 }
-            ),
+            },
             stage: stage,
             now: { [unowned self] in Date().addingTimeInterval(self.ahead) }
         )
@@ -91,23 +130,8 @@ final class PhoneServerTests: XCTestCase {
         controller.stopPhone()
     }
 
-    private var base: URL { URL(string: "http://127.0.0.1:\(port)")! }
-
     private func call(_ method: String, _ path: String, json: String? = nil, key: String? = nil, headers: [String: String] = [:]) async throws -> HTTPURLResponse {
         try await send(method, path, json: json, key: key, headers: headers).response
-    }
-
-    private func send(_ method: String, _ path: String, json: String? = nil, key: String? = nil, headers: [String: String] = [:]) async throws -> (response: HTTPURLResponse, body: Data) {
-        var request = URLRequest(url: URL(string: path, relativeTo: base)!)
-        request.httpMethod = method
-        if let json {
-            request.httpBody = Data(json.utf8)
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        }
-        if let key { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
-        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
-        let (body, response) = try await session.data(for: request)
-        return (response as! HTTPURLResponse, body)
     }
 
     private func page(_ json: String, key: String?) async throws -> (status: Int, body: Data) {
@@ -115,18 +139,32 @@ final class PhoneServerTests: XCTestCase {
         return (response.statusCode, body)
     }
 
-    private func pair() async throws -> String {
-        let code = try XCTUnwrap(stage.pairings.last??.code)
-        let (paired, body) = try await send("POST", "/pair", json: #"{"code":"\#(code)"}"#, headers: ["X-Shades": "1"])
-        XCTAssertEqual(paired.statusCode, 200)
-        return try XCTUnwrap((try JSONSerialization.jsonObject(with: body) as? [String: Any])?["key"] as? String)
-    }
-
-    private func watch(_ place: String, key: String, page: String? = nil, sendsProof: Bool = true) async throws -> (view: [String: Any], stream: Task<Void, Never>) {
+    private func events(_ place: String, key: String, page: String? = nil, sendsProof: Bool = false) async throws -> (URLSession.AsyncBytes, HTTPURLResponse) {
         var request = URLRequest(url: URL(string: "/events?key=\(place.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)\(page.map { "&page=\($0)" } ?? "")\(sendsProof ? "&proof=1" : "")", relativeTo: base)!)
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         let (bytes, response) = try await session.bytes(for: request)
-        XCTAssertEqual((response as! HTTPURLResponse).value(forHTTPHeaderField: "Content-Type"), "text/event-stream")
+        return (bytes, response as! HTTPURLResponse)
+    }
+
+    private func upload(_ body: Data, name: String = "receipt photo.png", type: String = "image/png", key: String?, headers: [String: String] = ["X-Shades": "1"]) async throws -> (status: Int, id: String?) {
+        var all = headers
+        all["Content-Type"] = type
+        all["X-Name"] = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
+        let (response, data) = try await send("POST", "/file", body: body, key: key, headers: all)
+        return (response.statusCode, (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["id"] as? String)
+    }
+
+    private func postVoice(_ body: Data, key: String?, headers: [String: String] = ["X-Shades": "1"], contentType: String = "audio/mp4") async throws -> (response: HTTPURLResponse, json: [String: Any]) {
+        var all = headers
+        all["Content-Type"] = contentType
+        let (response, data) = try await send("POST", "/voice", body: body, key: key, headers: all)
+        let object = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        return (response, object)
+    }
+
+    private func watch(_ place: String, key: String, page: String? = nil, sendsProof: Bool = true) async throws -> (view: [String: Any], stream: Task<Void, Never>) {
+        let (bytes, response) = try await events(place, key: key, page: page, sendsProof: sendsProof)
+        XCTAssertEqual(response.value(forHTTPHeaderField: "Content-Type"), "text/event-stream")
         var lines = bytes.lines.makeAsyncIterator()
         var first: [String: Any] = [:]
         while let line = try await lines.next() {
@@ -375,9 +413,7 @@ final class PhoneServerTests: XCTestCase {
         defer { stream.cancel() }
         XCTAssertEqual((first["box"] as? [String: Any])?["files"] as? Bool, true)
         let place = PhonePlace.key(.thread("full", in: .channel(.of(penny))))
-        var request = URLRequest(url: URL(string: "/events?key=\(place.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)", relativeTo: base)!)
-        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        let (bytes, _) = try await session.bytes(for: request)
+        let (bytes, _) = try await events(place, key: key)
         var lines = bytes.lines.makeAsyncIterator()
         var files: Bool?
         while files == nil, let line = try await lines.next() {
@@ -401,17 +437,6 @@ final class PhoneServerTests: XCTestCase {
         let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 8, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
         let photo = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
 
-        func upload(_ body: Data, key: String?, headers: [String: String] = ["X-Shades": "1"]) async throws -> (status: Int, id: String?) {
-            var request = URLRequest(url: URL(string: "/file", relativeTo: base)!)
-            request.httpMethod = "POST"
-            request.httpBody = body
-            request.setValue("image/png", forHTTPHeaderField: "Content-Type")
-            request.setValue("receipt%20photo.png", forHTTPHeaderField: "X-Name")
-            if let key { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
-            for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
-            let (data, response) = try await session.data(for: request)
-            return ((response as! HTTPURLResponse).statusCode, (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["id"] as? String)
-        }
         let stranger = try await upload(photo, key: "made-up")
         XCTAssertEqual(stranger.status, 401, "only a paired phone")
         let unmarked = try await upload(photo, key: key, headers: [:])
@@ -464,31 +489,19 @@ final class PhoneServerTests: XCTestCase {
         let (_, stream) = try await watch(dm, key: key)
         defer { stream.cancel() }
 
-        func upload(_ body: Data, name: String, type: String) async throws -> (status: Int, id: String?) {
-            var request = URLRequest(url: URL(string: "/file", relativeTo: base)!)
-            request.httpMethod = "POST"
-            request.httpBody = body
-            request.setValue(type, forHTTPHeaderField: "Content-Type")
-            request.setValue(name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name, forHTTPHeaderField: "X-Name")
-            request.setValue("1", forHTTPHeaderField: "X-Shades")
-            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-            let (data, response) = try await session.data(for: request)
-            return ((response as! HTTPURLResponse).statusCode, (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["id"] as? String)
-        }
-
-        let empty = try await upload(Data(), name: "empty.txt", type: "text/plain")
+        let empty = try await upload(Data(), name: "empty.txt", type: "text/plain", key: key)
         XCTAssertEqual(empty.status, 400, "empty uploads are refused")
 
-        let overLimit = try await upload(Data(count: AgentAttachment.maxFileBytes + 1), name: "huge.mp4", type: "video/mp4")
+        let overLimit = try await upload(Data(count: AgentAttachment.maxFileBytes + 1), name: "huge.mp4", type: "video/mp4", key: key)
         XCTAssertEqual(overLimit.status, 413, "uploads past 50 MB are refused before keeping")
 
         let videoBytes = Data(repeating: 0x2a, count: 13 * 1024 * 1024)
-        let videoUpload = try await upload(videoBytes, name: "demo clip.mp4", type: "video/mp4")
+        let videoUpload = try await upload(videoBytes, name: "demo clip.mp4", type: "video/mp4", key: key)
         XCTAssertEqual(videoUpload.status, 200, "videos larger than the old 12 MB cap upload cleanly")
         let videoID = try XCTUnwrap(videoUpload.id)
 
         let textBytes = Data("hello from phone".utf8)
-        let textUpload = try await upload(textBytes, name: "notes.txt", type: "text/plain")
+        let textUpload = try await upload(textBytes, name: "notes.txt", type: "text/plain", key: key)
         XCTAssertEqual(textUpload.status, 200)
         let textID = try XCTUnwrap(textUpload.id)
 
@@ -527,16 +540,9 @@ final class PhoneServerTests: XCTestCase {
 
         let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 8, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
         let photo = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-        var upload = URLRequest(url: URL(string: "/file", relativeTo: base)!)
-        upload.httpMethod = "POST"
-        upload.httpBody = photo
-        upload.setValue("image/png", forHTTPHeaderField: "Content-Type")
-        upload.setValue("ui-bug.png", forHTTPHeaderField: "X-Name")
-        upload.setValue("1", forHTTPHeaderField: "X-Shades")
-        upload.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        let (uploadData, uploadResponse) = try await session.data(for: upload)
-        XCTAssertEqual((uploadResponse as? HTTPURLResponse)?.statusCode, 200)
-        let fileID = try XCTUnwrap((try JSONSerialization.jsonObject(with: uploadData) as? [String: Any])?["id"] as? String)
+        let uploaded = try await upload(photo, name: "ui-bug.png", type: "image/png", key: key)
+        XCTAssertEqual(uploaded.status, 200)
+        let fileID = try XCTUnwrap(uploaded.id)
 
         let (sentStatus, _) = try await page(#"{"act":"send","key":"\#(optInKey)","text":"Fix this gap","files":["\#(fileID)"]}"#, key: key)
         XCTAssertEqual(sentStatus, 200)
@@ -645,9 +651,7 @@ final class PhoneServerTests: XCTestCase {
         backend.said["w"] = (0..<40).map { Exchange(id: "turn-\($0)", asker: .you, askedAt: Date(), ask: "Check the budget for month \($0)", reply: "Groceries went over in month \($0).", repliedAt: Date()) }
         controller.threadsChanged([budget])
         let place = PhonePlace.key(.thread("w", in: .channel(.of(penny))))
-        var request = URLRequest(url: URL(string: "/events?key=\(place.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)", relativeTo: base)!)
-        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        let (bytes, _) = try await session.bytes(for: request)
+        let (bytes, _) = try await events(place, key: key)
         var lines = bytes.lines.makeAsyncIterator()
         func next() async throws -> String {
             while let line = try await lines.next() { if line.hasPrefix("data: ") { return String(line.dropFirst(6)) } }
@@ -681,10 +685,8 @@ final class PhoneServerTests: XCTestCase {
         let (cat, _) = try await send("GET", "/cat/dark/sit/7458e8.png")
         XCTAssertNil(cat.value(forHTTPHeaderField: "Content-Encoding"), "a picture is packed already")
 
-        var request = URLRequest(url: URL(string: "/events?key=activity", relativeTo: base)!)
-        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        let (bytes, response) = try await session.bytes(for: request)
-        XCTAssertEqual((response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Encoding"), "gzip")
+        let (bytes, response) = try await events("activity", key: key)
+        XCTAssertEqual(response.value(forHTTPHeaderField: "Content-Encoding"), "gzip")
         var lines = bytes.lines.makeAsyncIterator()
         var first = ""
         while first.isEmpty, let line = try await lines.next() { if line.hasPrefix("data: ") { first = line } }
@@ -833,9 +835,7 @@ final class PhoneServerTests: XCTestCase {
         controller.threadsChanged([thread])
         controller.phone?.refreshEvery = 0.05
 
-        var request = URLRequest(url: URL(string: "/events?key=activity", relativeTo: base)!)
-        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        let (bytes, _) = try await session.bytes(for: request)
+        let (bytes, _) = try await events("activity", key: key)
         var lines = bytes.lines.makeAsyncIterator()
         var first = ""
         while !first.contains("Running a command, 4 minutes"), let line = try await lines.next() {
@@ -1113,9 +1113,7 @@ final class PhoneServerTests: XCTestCase {
         let page = try XCTUnwrap((try JSONSerialization.jsonObject(with: opened) as? [String: String])?["key"])
         XCTAssertEqual(page, PhonePlace.key(.thread("w", in: .channel(.of(penny)))))
 
-        var request = URLRequest(url: URL(string: "/events?key=\(page.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)", relativeTo: base)!)
-        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        let (bytes, _) = try await session.bytes(for: request)
+        let (bytes, _) = try await events(page, key: key)
         var shown: [String] = []
         let stream = Task { @MainActor in
             for try await line in bytes.lines where line.hasPrefix("data: ") {
@@ -1139,9 +1137,7 @@ final class PhoneServerTests: XCTestCase {
         let opened = try WebPush.decrypt(XCTUnwrap(pushed.first?.httpBody), with: phone, auth: phoneAuth)
         let page = try XCTUnwrap((try JSONSerialization.jsonObject(with: opened) as? [String: String])?["key"])
 
-        var request = URLRequest(url: URL(string: "/events?key=\(page.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)", relativeTo: base)!)
-        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        let (bytes, _) = try await session.bytes(for: request)
+        let (bytes, _) = try await events(page, key: key)
         var shown: [String] = []
         let stream = Task { @MainActor in
             for try await line in bytes.lines where line.hasPrefix("data: ") {
@@ -1293,18 +1289,6 @@ final class PhoneServerTests: XCTestCase {
     func testVoiceEndpointEnforcesAuthHeaderSizeTimeoutAndReturnsTranscript() async throws {
         let key = try await pair()
 
-        func postVoice(_ body: Data, key: String?, headers: [String: String] = ["X-Shades": "1"], contentType: String = "audio/mp4") async throws -> (response: HTTPURLResponse, json: [String: Any]) {
-            var request = URLRequest(url: URL(string: "/voice", relativeTo: base)!)
-            request.httpMethod = "POST"
-            request.httpBody = body
-            request.setValue(contentType, forHTTPHeaderField: "Content-Type")
-            if let key { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
-            for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
-            let (data, response) = try await session.data(for: request)
-            let object = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
-            return (response as! HTTPURLResponse, object)
-        }
-
         let wrongMethod = try await call("GET", "/voice", key: key)
         XCTAssertEqual(wrongMethod.statusCode, 405)
 
@@ -1407,41 +1391,8 @@ final class PhoneServerTests: XCTestCase {
         await engine.applyVocabulary(["GitHub"])
 
         controller.stopPhone()
-        var settings = Settings()
-        settings.phone = true
-        let voiceKeys = MemoryPhoneKeys()
-        let voiceController = AppController(
-            dependencies: AppDependencies(
-                backend: backend,
-                context: context,
-                voice: engine,
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: settings,
-                saveSettings: { _ in },
-                kittens: { [unowned self] in [self.penny] },
-                routerFolder: { "/shades/router" },
-                phoneKeys: voiceKeys,
-                servePhone: { _ in "https://mac.example.ts.net:4797" },
-                stopServingPhone: {}
-            ),
-            stage: stage
-        )
-        defer { voiceController.stopPhone() }
-        voiceController.startPhone()
-        await voiceController.phoneTask?.value
-        await until { stage.pairings.last??.code != nil }
-        let voicePort = try XCTUnwrap(voiceController.phoneListening)
-        let voiceBase = URL(string: "http://127.0.0.1:\(voicePort)")!
-
-        let code = try XCTUnwrap(stage.pairings.last??.code)
-        var pairRequest = URLRequest(url: URL(string: "/pair", relativeTo: voiceBase)!)
-        pairRequest.httpMethod = "POST"
-        pairRequest.httpBody = Data(#"{"code":"\#(code)"}"#.utf8)
-        pairRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        pairRequest.setValue("1", forHTTPHeaderField: "X-Shades")
-        let (pairBody, _) = try await session.data(for: pairRequest)
-        let key = try XCTUnwrap((try JSONSerialization.jsonObject(with: pairBody) as? [String: Any])?["key"] as? String)
+        try await startController(voice: engine)
+        let key = try await pair()
 
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("phone-voice-\(UUID().uuidString).wav")
         defer { try? FileManager.default.removeItem(at: url) }
@@ -1457,15 +1408,8 @@ final class PhoneServerTests: XCTestCase {
         }
         let wav = try Data(contentsOf: url)
 
-        var voiceRequest = URLRequest(url: URL(string: "/voice", relativeTo: voiceBase)!)
-        voiceRequest.httpMethod = "POST"
-        voiceRequest.httpBody = wav
-        voiceRequest.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
-        voiceRequest.setValue("1", forHTTPHeaderField: "X-Shades")
-        voiceRequest.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        let (body, response) = try await session.data(for: voiceRequest)
-        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
-        let payload = try XCTUnwrap(try JSONSerialization.jsonObject(with: body) as? [String: Any])
-        XCTAssertEqual(payload["text"] as? String, "Ship it to GitHub.")
+        let posted = try await postVoice(wav, key: key, contentType: "audio/wav")
+        XCTAssertEqual(posted.response.statusCode, 200)
+        XCTAssertEqual(posted.json["text"] as? String, "Ship it to GitHub.")
     }
 }

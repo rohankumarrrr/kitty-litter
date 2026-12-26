@@ -24,19 +24,12 @@ final class StopAndCarryOnTests: XCTestCase {
         let log = Log()
         let stage = FakeStage(log: log)
         let backend = FakeBackend()
-        let dependencies = AppDependencies(
-            backend: backend,
-            context: FakeContext(log: log),
-            voice: FakeVoice(),
-            inserter: FakeInserter(),
-            keys: FakeKeys(),
-            settings: Settings(),
-            saveSettings: { _ in },
-            kittens: { [steve, clawde] in [steve, clawde] },
-            routerFolder: { "/router" },
-            inbox: Inbox(since: now.addingTimeInterval(-3600)),
-            notify: notifications
-        )
+        let dependencies = AppDependencies.fakes(backend: backend, log: log) {
+            $0.kittens = { [steve, clawde] in [steve, clawde] }
+            $0.routerFolder = { "/router" }
+            $0.inbox = Inbox(since: now.addingTimeInterval(-3600))
+            $0.notify = notifications
+        }
         let controller = AppController(dependencies: dependencies, stage: stage, now: { self.now })
         controller.reportDelay = 0
         return (controller, backend, stage)

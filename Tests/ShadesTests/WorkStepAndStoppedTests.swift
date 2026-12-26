@@ -30,20 +30,6 @@ final class WorkStepAndStoppedTests: XCTestCase {
         return window
     }
 
-    @discardableResult
-    private func click(at point: NSPoint, in view: NSView, file: StaticString = #filePath, line: UInt = #line) throws -> NSView {
-        let window = try XCTUnwrap(view.window, file: file, line: line)
-        window.contentView?.layoutSubtreeIfNeeded()
-        let root = try XCTUnwrap(window.contentView?.superview ?? window.contentView, file: file, line: line)
-        let spot = view.convert(point, to: nil)
-        let target = try XCTUnwrap(root.hitTest(root.convert(spot, from: nil)), file: file, line: line)
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: spot, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1), file: file, line: line)
-            type == .leftMouseDown ? target.mouseDown(with: event) : target.mouseUp(with: event)
-        }
-        return target
-    }
-
     func testThinkingShowsShimmerAndRunningCatWithoutTypingDotsOrFold() throws {
         let thread = AgentThread(id: "t1", title: "Tidy", projectTitle: "Steve", status: .running, model: "m", updatedAt: now, projectPath: steve.folder)
         let exchange = Exchange(id: "e1", asker: .you, askedAt: ago(20), ask: "Tidy it.", reply: nil, repliedAt: nil)
@@ -171,7 +157,7 @@ final class WorkStepAndStoppedTests: XCTestCase {
         let collapsedHeight = workRow.frame.height
         let trigger = try XCTUnwrap(workRow.foldTrigger)
 
-        let hit = try click(at: NSPoint(x: trigger.bounds.midX, y: trigger.bounds.midY), in: trigger)
+        let hit = try Press.click(trigger)
         XCTAssertTrue(hit === trigger)
         XCTAssertTrue(workRow.isExpanded)
         XCTAssertTrue(workRow.isDetailsBuilt)
@@ -206,13 +192,13 @@ final class WorkStepAndStoppedTests: XCTestCase {
         XCTAssertEqual(stopped.message, "Ran out of time.")
         let threadCarryOn = try XCTUnwrap(stopped.actionControl)
         XCTAssertEqual(threadCarryOn.accessibilityLabel(), CatWords.carryOn)
-        try click(at: NSPoint(x: threadCarryOn.bounds.midX, y: threadCarryOn.bounds.midY), in: threadCarryOn)
+        try Press.click(threadCarryOn)
         XCTAssertEqual(paneActions, [.carryOn("t1")])
         let color = stopped.textBlocks.first?.view.textStorage?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
         XCTAssertEqual(color, MessagesInk.text)
 
         let dismiss = stopped.dismissControl
-        try click(at: NSPoint(x: dismiss.bounds.midX, y: dismiss.bounds.midY), in: dismiss)
+        try Press.click(dismiss)
         XCTAssertTrue(pane.views.compactMap { $0 as? StoppedNoticeRow }.isEmpty)
 
         pane.show(.thread("t1", in: .channel(.of(steve))), in: book, isNewSelection: false)
@@ -252,12 +238,12 @@ final class WorkStepAndStoppedTests: XCTestCase {
 
         let buttons = row.subviews.compactMap { $0 as? QuietButton }
         let tryButton = try XCTUnwrap(buttons.first { $0.accessibilityLabel() == "Try again" })
-        try click(at: NSPoint(x: tryButton.bounds.midX, y: tryButton.bounds.midY), in: tryButton)
+        try Press.click(tryButton)
         XCTAssertEqual(actions, [String(describing: MessagesAction.tryAgain("s2"))])
 
         let dismiss = try XCTUnwrap(buttons.first { $0.accessibilityLabel() == "Dismiss" })
         let fullHeight = row.frame.height
-        try click(at: NSPoint(x: dismiss.bounds.midX, y: dismiss.bounds.midY), in: dismiss)
+        try Press.click(dismiss)
         XCTAssertFalse(row.hasVisibleFailure)
         XCTAssertLessThan(row.frame.height, fullHeight)
         XCTAssertFalse(row.accessibilityLabel()?.contains("Couldn't send it.") == true)

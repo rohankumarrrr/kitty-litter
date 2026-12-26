@@ -900,19 +900,12 @@ private final class World {
         }
         let clock = clock
         controller = AppController(
-            dependencies: AppDependencies(
-                backend: both ?? backend,
-                server: server,
-                context: context,
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: settings,
-                saveSettings: { _ in },
-                kittens: { kittens },
-                routerFolder: { "/shades/router" },
-                claudeLimit: ClaudeUsageLimit(resetAt: claudeIsOut ? clock.addingTimeInterval(3600) : nil)
-            ),
+            dependencies: .fakes(backend: both ?? backend, context: context, settings: settings) {
+                $0.server = server
+                $0.kittens = { kittens }
+                $0.routerFolder = { "/shades/router" }
+                $0.claudeLimit = ClaudeUsageLimit(resetAt: claudeIsOut ? clock.addingTimeInterval(3600) : nil)
+            },
             stage: stage,
             now: { clock }
         )

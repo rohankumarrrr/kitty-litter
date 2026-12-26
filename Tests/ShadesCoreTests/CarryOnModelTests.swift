@@ -178,15 +178,6 @@ private struct World: Hashable {
         AgentThread(id: "thread", title: "Work", projectTitle: nil, status: .failed, model: Self.own.model, updatedAt: .distantPast, lastRunID: "run-\(run)", provider: Self.own.provider)
     }
 
-    static func step(_ name: String, when isPossible: @escaping (World) -> Bool, _ change: @escaping (inout World) -> Void) -> Step<World> {
-        Step(name) { world in
-            guard isPossible(world) else { return nil }
-            var next = world
-            change(&next)
-            return next
-        }
-    }
-
     static func read(_ world: inout World) {
         let thread = world.app.followMoves(in: [world.listed])[0]
         world.app.clearIfReset(at: world.now)
@@ -408,20 +399,8 @@ private struct World: Hashable {
                 } else {
                     world.app.didUpgradeMode("thread")
                 }
-            case .hold(let run, _, _):
-                world.app.didUpgradeMode("thread")
-                guard run == world.runs.count else { continue }
-                if world.app.isActive(at: world.now) {
-                    if let change = prepareMode(in: &world) {
-                        world.app.willUpgradeMode("thread")
-                        askingAgain.append(Sending(command: .hold(after: run, from: change.from, to: change.to)))
-                    } else {
-                        askingAgain.append(Sending(command: .carryOn(after: run)))
-                    }
-                } else {
-                    world.app.wontCarryOn(world.stopped(run))
-                }
-            case .carryOn(let run):
+            case .hold(let run, _, _), .carryOn(let run):
+                if case .hold = lost.command { world.app.didUpgradeMode("thread") }
                 guard run == world.runs.count else { continue }
                 if world.app.isActive(at: world.now) {
                     if let change = prepareMode(in: &world) {

@@ -32,18 +32,11 @@ final class ServerHealthTests: XCTestCase {
         let log = Log()
         stage = FakeStage(log: log)
         let controller = AppController(
-            dependencies: AppDependencies(
-                backend: FakeBackend(),
-                server: server,
-                context: FakeContext(log: log),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: Settings(),
-                saveSettings: { _ in },
-                routerFolder: { "/shades/router" },
-                reportHealth: { [unowned self] findings, _ in self.reported.append(findings) }
-            ),
+            dependencies: .fakes(log: log) {
+                $0.server = server
+                $0.routerFolder = { "/shades/router" }
+                $0.reportHealth = { [unowned self] findings, _ in self.reported.append(findings) }
+            },
             stage: stage,
             now: { [unowned self] in self.clock }
         )

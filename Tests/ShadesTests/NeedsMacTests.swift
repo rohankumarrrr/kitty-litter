@@ -44,24 +44,17 @@ final class NeedsMacTests: XCTestCase {
         let both = BothMachines(mac: mac, server: box, sendsScreen: true)
         let synced = synced!
         controller = AppController(
-            dependencies: AppDependencies(
-                backend: both,
-                server: both,
-                runSync: { await synced.run($0) },
-                context: FakeContext(log: Log()),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: settings,
-                saveSettings: { _ in },
-                kittens: { [unowned self] in self.kittens },
-                routerFolder: { "/shades/router" },
-                inbox: inbox,
-                saveInbox: { [unowned self] in
+            dependencies: .fakes(backend: both, settings: settings) {
+                $0.server = both
+                $0.runSync = { await synced.run($0) }
+                $0.kittens = { [unowned self] in self.kittens }
+                $0.routerFolder = { "/shades/router" }
+                $0.inbox = inbox
+                $0.saveInbox = { [unowned self] in
                     if self.saveFails { throw CocoaError(.fileWriteOutOfSpace) }
                     self.saved = $0
                 }
-            ),
+            },
             stage: stage,
             now: { [unowned self] in self.clock }
         )

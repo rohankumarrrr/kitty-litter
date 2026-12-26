@@ -8,18 +8,10 @@ final class T3ThreadListPerfTests: XCTestCase {
     private func buildList(totalThreads: Int = 1500, subagentCount: Int = 150) throws -> T3ThreadList {
         let projectCount = 20
         var projectJSONs: [String] = [
-            T3Fixtures.projectTemplate
-                .replacingOccurrences(of: "__ID__", with: "project-scratch")
-                .replacingOccurrences(of: "__TITLE__", with: "No project")
-                .replacingOccurrences(of: "__ROOT__", with: "/tmp/t3/scratch"),
+            T3Fixtures.project(id: "project-scratch", title: "No project", root: "/tmp/t3/scratch"),
         ]
         for index in 0..<projectCount {
-            projectJSONs.append(
-                T3Fixtures.projectTemplate
-                    .replacingOccurrences(of: "__ID__", with: "project-\(index)")
-                    .replacingOccurrences(of: "__TITLE__", with: "Project \(index)")
-                    .replacingOccurrences(of: "__ROOT__", with: "/code/project-\(index)")
-            )
+            projectJSONs.append(T3Fixtures.project(id: "project-\(index)", title: "Project \(index)", root: "/code/project-\(index)"))
         }
         var threadJSONs: [String] = []
         threadJSONs.reserveCapacity(totalThreads)
@@ -27,34 +19,12 @@ final class T3ThreadListPerfTests: XCTestCase {
         for index in 0..<topLevelCount {
             let status = index % 10 == 0 ? "running" : "completed"
             let projectID = index % 15 == 0 ? "project-scratch" : "project-\(index % projectCount)"
-            threadJSONs.append(
-                T3Fixtures.threadTemplate
-                    .replacingOccurrences(of: "__ID__", with: "t-\(index)")
-                    .replacingOccurrences(of: "__PROJECT__", with: projectID)
-                    .replacingOccurrences(of: "__TITLE__", with: "Thread \(index)")
-                    .replacingOccurrences(of: "__STATUS__", with: status)
-                    .replacingOccurrences(of: "__UPDATED__", with: "2026-11-05T04:00:00.000Z")
-                    .replacingOccurrences(of: #""__PENDING__""#, with: "null")
-                    .replacingOccurrences(of: #""__PARENT__""#, with: "null")
-                    .replacingOccurrences(of: #""__RELATIONSHIP__""#, with: "null")
-                    .replacingOccurrences(of: #""__ARCHIVED__""#, with: "null")
-            )
+            threadJSONs.append(T3Fixtures.thread(id: "t-\(index)", title: "Thread \(index)", project: projectID, status: status))
         }
         for index in 0..<subagentCount {
             let parentID = "t-\((index * 7) % topLevelCount)"
             let status = index % 3 == 0 ? "running" : "completed"
-            threadJSONs.append(
-                T3Fixtures.threadTemplate
-                    .replacingOccurrences(of: "__ID__", with: "sub-\(index)")
-                    .replacingOccurrences(of: "__PROJECT__", with: "project-\(index % projectCount)")
-                    .replacingOccurrences(of: "__TITLE__", with: "Subagent \(index)")
-                    .replacingOccurrences(of: "__STATUS__", with: status)
-                    .replacingOccurrences(of: "__UPDATED__", with: "2026-11-05T04:00:00.000Z")
-                    .replacingOccurrences(of: #""__PENDING__""#, with: "null")
-                    .replacingOccurrences(of: #""__PARENT__""#, with: #""\#(parentID)""#)
-                    .replacingOccurrences(of: #""__RELATIONSHIP__""#, with: #""subagent""#)
-                    .replacingOccurrences(of: #""__ARCHIVED__""#, with: "null")
-            )
+            threadJSONs.append(T3Fixtures.thread(id: "sub-\(index)", title: "Subagent \(index)", project: "project-\(index % projectCount)", status: status, parent: parentID, relationship: "subagent"))
         }
         let json = #"{"kind":"snapshot","snapshot":{"schemaVersion":2,"snapshotSequence":1,"threads":[\#(threadJSONs.joined(separator: ","))],"archivedThreads":[],"projects":[\#(projectJSONs.joined(separator: ","))]}}"#
         let item = try T3Wire.decoder().decode(T3Wire.ShellItem.self, from: Data(json.utf8))
@@ -219,21 +189,9 @@ final class T3ThreadListPerfTests: XCTestCase {
         }
 
         let counter = Counter()
-        let project = T3Fixtures.projectTemplate
-            .replacingOccurrences(of: "__ID__", with: "p1")
-            .replacingOccurrences(of: "__TITLE__", with: "Alpha")
-            .replacingOccurrences(of: "__ROOT__", with: "/code/alpha")
+        let project = T3Fixtures.project(id: "p1", title: "Alpha", root: "/code/alpha")
         func threadJSON(id: String, title: String) -> String {
-            T3Fixtures.threadTemplate
-                .replacingOccurrences(of: "__ID__", with: id)
-                .replacingOccurrences(of: "__PROJECT__", with: "p1")
-                .replacingOccurrences(of: "__TITLE__", with: title)
-                .replacingOccurrences(of: "__STATUS__", with: "completed")
-                .replacingOccurrences(of: "__UPDATED__", with: "2026-11-05T04:00:00.000Z")
-                .replacingOccurrences(of: #""__PENDING__""#, with: "null")
-                .replacingOccurrences(of: #""__PARENT__""#, with: "null")
-                .replacingOccurrences(of: #""__RELATIONSHIP__""#, with: "null")
-                .replacingOccurrences(of: #""__ARCHIVED__""#, with: "null")
+            T3Fixtures.thread(id: id, title: title, project: "p1", status: "completed")
         }
         let activeInitial = threadJSON(id: "t-active", title: "Original Title")
         let activeUpdated = threadJSON(id: "t-active", title: "Renamed Live")

@@ -19,15 +19,7 @@ final class KeepingUpTests: XCTestCase {
 
     func testOneSlowUpdateOnABusyMacIsntTakenForTheAppBeingSlow() {
         let controller = AppController(
-            dependencies: AppDependencies(
-                backend: FakeBackend(),
-                context: FakeContext(log: Log()),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: Settings(),
-                saveSettings: { _ in }
-            ),
+            dependencies: .fakes(),
             stage: FakeStage(log: Log())
         )
         for _ in 0..<9 { controller.threadsChanged([]) }

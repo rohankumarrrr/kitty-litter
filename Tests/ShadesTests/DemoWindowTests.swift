@@ -3,8 +3,8 @@ import AppKit
 import XCTest
 
 final class DemoWindowTests: XCTestCase {
-    private func sizes(_ steps: String) throws -> [NSSize] {
-        let journey = FileManager.default.temporaryDirectory.appendingPathComponent("size-\(UUID().uuidString).txt")
+    static func runDemo(_ steps: String, prefix: String = "demo") throws -> [Substring] {
+        let journey = FileManager.default.temporaryDirectory.appendingPathComponent("\(prefix)-\(UUID().uuidString).txt")
         try steps.write(to: journey, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(at: journey) }
         let demo = Process()
@@ -15,6 +15,11 @@ final class DemoWindowTests: XCTestCase {
         try demo.run()
         let lines = String(decoding: printed.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).split(separator: "\n")
         demo.waitUntilExit()
+        return lines
+    }
+
+    private func sizes(_ steps: String) throws -> [NSSize] {
+        let lines = try Self.runDemo(steps, prefix: "size")
         return lines.filter { $0.hasPrefix("window channels ") }.compactMap { line in
             line.range(of: #"frame=\S+ \S+ \S+ \S+"#, options: .regularExpression).map { NSRectFromString(String(line[$0].dropFirst(6))).size }
         }

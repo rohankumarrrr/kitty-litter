@@ -50,6 +50,36 @@ enum T3Fixtures {
 {"id":"__ID__","title":"__TITLE__","workspaceRoot":"__ROOT__","repositoryIdentity":null,"defaultModelSelection":null,"defaultThreadEnvMode":null,"autoPull":false,"faviconPath":null,"projectIcon":null,"scripts":[],"pinnedAt":null,"archivedAt":null,"createdAt":"2026-11-02T16:50:02.628Z","updatedAt":"2026-11-02T16:50:02.628Z"}
 """#
 
+    static func thread(
+        id: String,
+        title: String? = nil,
+        project: String = "project-1",
+        status: String = "running",
+        updatedAt: String = "2026-11-05T04:00:00.000Z",
+        pending: String = "null",
+        parent: String? = nil,
+        relationship: String? = nil,
+        archivedAt: String? = nil
+    ) -> String {
+        threadTemplate
+            .replacingOccurrences(of: "__ID__", with: id)
+            .replacingOccurrences(of: "__PROJECT__", with: project)
+            .replacingOccurrences(of: "__TITLE__", with: title ?? "Thread \(id)")
+            .replacingOccurrences(of: "__STATUS__", with: status)
+            .replacingOccurrences(of: "__UPDATED__", with: updatedAt)
+            .replacingOccurrences(of: #""__PENDING__""#, with: pending)
+            .replacingOccurrences(of: #""__PARENT__""#, with: parent.map { #""\#($0)""# } ?? "null")
+            .replacingOccurrences(of: #""__RELATIONSHIP__""#, with: relationship.map { #""\#($0)""# } ?? "null")
+            .replacingOccurrences(of: #""__ARCHIVED__""#, with: archivedAt.map { #""\#($0)""# } ?? "null")
+    }
+
+    static func project(id: String = "project-1", title: String = "Shades", root: String = "/code/shades") -> String {
+        projectTemplate
+            .replacingOccurrences(of: "__ID__", with: id)
+            .replacingOccurrences(of: "__TITLE__", with: title)
+            .replacingOccurrences(of: "__ROOT__", with: root)
+    }
+
     static let dispatchFailure = #"{"_tag":"Exit","requestId":"1","exit":{"_tag":"Failure","cause":[{"_tag":"Fail","error":{"_tag":"OrchestrationV2DispatchCommandError","commandId":"c","commandType":"runtime-request.respond","message":"No orchestration projection exists for thread not-a-thread.","detail":"No orchestration projection exists for thread not-a-thread."}}]}}"#
     static let unknownMethod = #"{"_tag":"Exit","requestId":"3","exit":{"_tag":"Failure","cause":[{"_tag":"Die","defect":"Unknown request tag: no.such.method"}]}}"#
     static let badPayload = #"{"_tag":"Exit","requestId":"2","exit":{"_tag":"Failure","cause":[{"_tag":"Die","defect":"Expected { readonly \"type\": \"thread.stop\", ... }"}]}}"#

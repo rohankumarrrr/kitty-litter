@@ -8,27 +8,6 @@ import XCTest
 
 @MainActor
 final class PhoneHubTests: XCTestCase {
-    private final class FakePhoneKeychain: PhoneKeychain, @unchecked Sendable {
-        var stored: [(account: String, data: Data?)] = []
-        var deleted: [String] = []
-        var addSucceeds = true
-
-        func items() -> [(account: String, data: Data?)] {
-            stored
-        }
-
-        func add(account: String, data: Data, label: String) -> Bool {
-            guard addSucceeds else { return false }
-            stored.insert((account, data), at: 0)
-            return true
-        }
-
-        func delete(account: String) {
-            deleted.append(account)
-            stored.removeAll { $0.account == account }
-        }
-    }
-
     private func tempDir() throws -> URL {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("shades-phone-hub-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -126,8 +105,8 @@ final class PhoneHubTests: XCTestCase {
     }
 
     func testKeychainPhoneHubTokensNeverDeletesAnotherBuildsUnreadableItem() {
-        let keychain = FakePhoneKeychain()
-        keychain.stored = [("token.other-build", nil)]
+        let keychain = PhoneKeychainTests.Keychain(build: "current", items: [("token.other-build", ["other"], "other")])
+        keychain.readsOtherBuilds = false
         let store = KeychainPhoneHubTokens(keychain: keychain)
 
         XCTAssertNil(store.load())
@@ -136,16 +115,18 @@ final class PhoneHubTests: XCTestCase {
         XCTAssertTrue(store.save("fresh-token-1"))
         XCTAssertFalse(store.cantRead)
         XCTAssertEqual(store.load(), "fresh-token-1")
-        XCTAssertEqual(keychain.deleted, [])
-        XCTAssertTrue(keychain.stored.contains { $0.account == "token.other-build" })
+        XCTAssertEqual(keychain.prompts, [])
+        XCTAssertTrue(keychain.items().contains { $0.account == "token.other-build" })
 
         XCTAssertTrue(store.save("fresh-token-2"))
         XCTAssertEqual(store.load(), "fresh-token-2")
-        XCTAssertEqual(keychain.deleted.count, 1)
-        XCTAssertFalse(keychain.deleted.contains("token.other-build"))
+        XCTAssertEqual(keychain.items().count, 2)
+        XCTAssertEqual(keychain.prompts, [])
+        XCTAssertFalse(keychain.items().contains { $0.account == keychain.added[0] })
 
         store.delete()
-        XCTAssertTrue(keychain.stored.contains { $0.account == "token.other-build" })
+        XCTAssertTrue(keychain.items().contains { $0.account == "token.other-build" })
+        XCTAssertEqual(keychain.prompts, [])
         XCTAssertNil(store.load())
         XCTAssertTrue(store.cantRead)
 
@@ -210,27 +191,11 @@ final class PhoneHubTests: XCTestCase {
         )
         book.schedules = [macSchedule, serverSchedule]
 
-        let config = PhoneHubSnapshot.Config(
-            macEnvironmentID: "mac-env-1",
-            serverSendsScreen: false,
-            privateFolders: PrivateFolders([privateDir.path]),
-            quickModel: .quick,
-            frontierModel: .frontier,
-            fallbackModel: .fallback,
-            workMode: .fullAccess,
-            channelNotifications: [:],
-            notifyFinished: .whenAway,
-            doNotDisturb: false,
-            followUpBehavior: .steer,
-            lockdown: nil,
-            usageLine: "Claude usage is at 85%",
-            claudeFallbackResetAt: nil,
-            you: nil,
-            userStoppedRuns: [:],
-            repositoryByPath: [FolderPath.standard(steveDir.path): "github.com/example/steve"],
-            now: noon,
-            timeZone: try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
-        )
+        var config = PhoneHubSnapshot.Config.sample(now: noon, timeZone: try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo")))
+        config.privateFolders = PrivateFolders([privateDir.path])
+        config.notifyFinished = .whenAway
+        config.usageLine = "Claude usage is at 85%"
+        config.repositoryByPath = [FolderPath.standard(steveDir.path): "github.com/example/steve"]
 
         let snapshot = PhoneHubSnapshot.build(
             book: book,
@@ -311,26 +276,9 @@ final class PhoneHubTests: XCTestCase {
                 reports: [repliedDecision, activeDecision, answeredReport, unlistedReport]
             )
         )
-        let config = PhoneHubSnapshot.Config(
-            macEnvironmentID: "mac-1",
-            serverSendsScreen: false,
-            privateFolders: PrivateFolders([privateDir.path]),
-            quickModel: .quick,
-            frontierModel: .frontier,
-            fallbackModel: .fallback,
-            workMode: .fullAccess,
-            channelNotifications: [:],
-            notifyFinished: .off,
-            doNotDisturb: false,
-            followUpBehavior: .steer,
-            lockdown: nil,
-            usageLine: nil,
-            claudeFallbackResetAt: nil,
-            you: nil,
-            userStoppedRuns: [:],
-            repositoryByPath: [:],
-            now: noon
-        )
+        var config = PhoneHubSnapshot.Config.sample(now: noon)
+        config.macEnvironmentID = "mac-1"
+        config.privateFolders = PrivateFolders([privateDir.path])
         let snapshot = PhoneHubSnapshot.build(book: book, kittens: [steve], priorities: Priorities(), config: config).object
         let waiting = try XCTUnwrap(snapshot["waiting"] as? [String: Any])
         let reports = try XCTUnwrap(waiting["reports"] as? [[String: Any]])
@@ -369,19 +317,12 @@ final class PhoneHubTests: XCTestCase {
         _ = inbox.fileIdea(IdeaEntry(id: "idea-existing", idea: IdeaRequest(idea: "Keep me", why: "Useful", size: "small"), threadID: "t-1", threadTitle: "Check", kittenID: steve.id, at: noon), at: noon)
 
         let controller = AppController(
-            dependencies: AppDependencies(
-                backend: FakeBackend(),
-                context: FakeContext(log: log),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: Settings(),
-                saveSettings: { _ in },
-                kittens: { [steve] },
-                inbox: inbox,
-                phoneKeys: MemoryPhoneKeys(),
-                phoneHubTokens: MemoryPhoneHubTokens(token: "tok")
-            ),
+            dependencies: .fakes(log: log) {
+                $0.kittens = { [steve] }
+                $0.inbox = inbox
+                $0.phoneKeys = MemoryPhoneKeys()
+                $0.phoneHubTokens = MemoryPhoneHubTokens(token: "tok")
+            },
             stage: stage,
             now: { noon }
         )
@@ -636,19 +577,12 @@ final class PhoneHubTests: XCTestCase {
         _ = inbox.fileIdea(IdeaEntry(id: "idea-1", idea: IdeaRequest(idea: "Add shortcut", why: "Faster", size: "small"), threadID: "t-1", threadTitle: "Check", kittenID: steve.id, at: noon), at: noon)
 
         let controller = AppController(
-            dependencies: AppDependencies(
-                backend: FakeBackend(),
-                context: FakeContext(log: log),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: settings,
-                saveSettings: { _ in },
-                kittens: { [steve] },
-                inbox: inbox,
-                phoneKeys: MemoryPhoneKeys(),
-                phoneHubTokens: MemoryPhoneHubTokens(token: "tok")
-            ),
+            dependencies: .fakes(log: log, settings: settings) {
+                $0.kittens = { [steve] }
+                $0.inbox = inbox
+                $0.phoneKeys = MemoryPhoneKeys()
+                $0.phoneHubTokens = MemoryPhoneHubTokens(token: "tok")
+            },
             stage: stage,
             now: { noon }
         )
@@ -861,60 +795,48 @@ final class PhoneHubTests: XCTestCase {
         )
         link.t3 = [.mac: "mac-env-e2e"]
 
-        let client = PhoneHubClient(
-            settings: PhoneHubSettings(address: baseURL),
-            allowsLoopbackHTTP: true,
-            readToken: { bridgeToken },
-            respondHTTP: { link.respond(to: $0) },
-            openSSE: { link.watch($0, page: $1, sendsProof: $2) },
-            buildAssets: {
-                link.staticAssets(for: [macKitten, serverKitten]).map {
-                    PhoneHubClient.AssetEntry(path: $0.path, type: $0.type, body: $0.body)
-                }
-            },
-            buildAuth: {
-                PhoneHubClient.AuthPayload(
-                    pairedHashes: link.door.pairedHashes,
-                    vapidPrivateKey: link.pushes.privateKey,
-                    vapidPublicKey: link.pushes.publicKey,
-                    pushSubscriptions: link.pushes.savedSubscriptions
-                )
-            },
-            buildSnapshot: {
-                PhoneHubSnapshot.build(
-                    book: book,
-                    kittens: [macKitten, serverKitten],
-                    priorities: Priorities(),
-                    config: PhoneHubSnapshot.Config(
-                        macEnvironmentID: "mac-env-e2e",
-                        serverSendsScreen: false,
-                        privateFolders: nil,
-                        quickModel: .quick,
-                        frontierModel: .frontier,
-                        fallbackModel: .fallback,
-                        workMode: .fullAccess,
-                        channelNotifications: [:],
-                        notifyFinished: .off,
-                        doNotDisturb: false,
-                        followUpBehavior: .steer,
-                        lockdown: nil,
-                        usageLine: nil,
-                        claudeFallbackResetAt: nil,
-                        you: nil,
-                        userStoppedRuns: [:],
-                        repositoryByPath: [:],
-                        now: noon
+        var snapshotConfig = PhoneHubSnapshot.Config.sample(now: noon)
+        snapshotConfig.macEnvironmentID = "mac-env-e2e"
+        func makeClient(applyReconcile: @escaping ([[String: Any]]) -> [String]) -> PhoneHubClient {
+            let client = PhoneHubClient(
+                settings: PhoneHubSettings(address: baseURL),
+                allowsLoopbackHTTP: true,
+                readToken: { bridgeToken },
+                respondHTTP: { link.respond(to: $0) },
+                openSSE: { link.watch($0, page: $1, sendsProof: $2) },
+                buildAssets: {
+                    link.staticAssets(for: [macKitten, serverKitten]).map {
+                        PhoneHubClient.AssetEntry(path: $0.path, type: $0.type, body: $0.body)
+                    }
+                },
+                buildAuth: {
+                    PhoneHubClient.AuthPayload(
+                        pairedHashes: link.door.pairedHashes,
+                        vapidPrivateKey: link.pushes.privateKey,
+                        vapidPublicKey: link.pushes.publicKey,
+                        pushSubscriptions: link.pushes.savedSubscriptions
                     )
-                )
-            },
-            applyReconcile: { actions in
-                reconciledBatches.append(actions)
-                return actions.compactMap { $0["id"] as? String }
-            },
-            now: { noon }
-        )
-        client.quickestRetry = 0.1
-        client.snapshotDebounce = 0.05
+                },
+                buildSnapshot: {
+                    PhoneHubSnapshot.build(
+                        book: book,
+                        kittens: [macKitten, serverKitten],
+                        priorities: Priorities(),
+                        config: snapshotConfig
+                    )
+                },
+                applyReconcile: applyReconcile,
+                now: { noon }
+            )
+            client.quickestRetry = 0.1
+            client.snapshotDebounce = 0.05
+            return client
+        }
+
+        let client = makeClient { actions in
+            reconciledBatches.append(actions)
+            return actions.compactMap { $0["id"] as? String }
+        }
         link.onAuthChanged = { [weak client] in client?.syncAuthNow() }
         defer {
             client.stop()
@@ -1043,34 +965,8 @@ final class PhoneHubTests: XCTestCase {
         }
         XCTAssertTrue(reconcileDrained, "reconcile_ack did not clear pending standby actions on hub")
 
-        var snapshotUsageLine: String? = "Updated right before lid close"
-        client.buildSnapshot = {
-            PhoneHubSnapshot.build(
-                book: book,
-                kittens: [macKitten, serverKitten],
-                priorities: Priorities(),
-                config: PhoneHubSnapshot.Config(
-                    macEnvironmentID: "mac-env-e2e",
-                    serverSendsScreen: false,
-                    privateFolders: nil,
-                    quickModel: .quick,
-                    frontierModel: .frontier,
-                    fallbackModel: .fallback,
-                    workMode: .fullAccess,
-                    channelNotifications: [:],
-                    notifyFinished: .off,
-                    doNotDisturb: true,
-                    followUpBehavior: .steer,
-                    lockdown: nil,
-                    usageLine: snapshotUsageLine,
-                    claudeFallbackResetAt: nil,
-                    you: nil,
-                    userStoppedRuns: [:],
-                    repositoryByPath: [:],
-                    now: noon
-                )
-            )
-        }
+        snapshotConfig.doNotDisturb = true
+        snapshotConfig.usageLine = "Updated right before lid close"
         client.snapshotDebounce = 30
         client.scheduleSnapshotSync()
         client.willSleep()
@@ -1083,7 +979,6 @@ final class PhoneHubTests: XCTestCase {
             return obj["doNotDisturb"] as? Bool == true && obj["usageLine"] as? String == "Updated right before lid close"
         }
         XCTAssertTrue(flushedBeforeSleep, "willSleep must flush pending debounced snapshot before sending mac_sleeping")
-        snapshotUsageLine = nil
 
         client.stop()
         let droppedToStandby = await until(seconds: 5) {
@@ -1095,31 +990,7 @@ final class PhoneHubTests: XCTestCase {
         XCTAssertTrue(droppedToStandby)
 
         let viewsBeforeReconnect = receivedViews.count
-        let reconnectedClient = PhoneHubClient(
-            settings: PhoneHubSettings(address: baseURL),
-            allowsLoopbackHTTP: true,
-            readToken: { bridgeToken },
-            respondHTTP: { link.respond(to: $0) },
-            openSSE: { link.watch($0, page: $1, sendsProof: $2) },
-            buildAssets: {
-                link.staticAssets(for: [macKitten, serverKitten]).map {
-                    PhoneHubClient.AssetEntry(path: $0.path, type: $0.type, body: $0.body)
-                }
-            },
-            buildAuth: {
-                PhoneHubClient.AuthPayload(
-                    pairedHashes: link.door.pairedHashes,
-                    vapidPrivateKey: link.pushes.privateKey,
-                    vapidPublicKey: link.pushes.publicKey,
-                    pushSubscriptions: link.pushes.savedSubscriptions
-                )
-            },
-            buildSnapshot: { client.buildSnapshot() },
-            applyReconcile: { _ in [] },
-            now: { noon }
-        )
-        reconnectedClient.quickestRetry = 0.1
-        reconnectedClient.snapshotDebounce = 0.05
+        let reconnectedClient = makeClient { _ in [] }
         defer { reconnectedClient.stop() }
         reconnectedClient.start()
 
@@ -1845,20 +1716,13 @@ final class PhoneHubTests: XCTestCase {
         settings.phoneHub = PhoneHubSettings(address: try XCTUnwrap(URL(string: "https://hub.example.ts.net:4798")))
 
         let controller = AppController(
-            dependencies: AppDependencies(
-                backend: FakeBackend(),
-                server: heldServer,
-                context: FakeContext(log: log),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: settings,
-                saveSettings: { _ in },
-                routerFolder: { "/shades/router" },
-                reportHealth: { findings, _ in reported.append(findings) },
-                phoneKeys: MemoryPhoneKeys(),
-                phoneHubTokens: MemoryPhoneHubTokens(token: "tok")
-            ),
+            dependencies: .fakes(log: log, settings: settings) {
+                $0.server = heldServer
+                $0.routerFolder = { "/shades/router" }
+                $0.reportHealth = { findings, _ in reported.append(findings) }
+                $0.phoneKeys = MemoryPhoneKeys()
+                $0.phoneHubTokens = MemoryPhoneHubTokens(token: "tok")
+            },
             stage: stage,
             now: { noon }
         )
@@ -1867,23 +1731,10 @@ final class PhoneHubTests: XCTestCase {
 
         let s1 = FakePhoneHubSocket(behavior: .healthy)
         let s2 = FakePhoneHubSocket(behavior: .healthy)
-        var queue = [s1, s2]
-        let pathMonitor = FakePathMonitor()
-        let client = PhoneHubClient(
-            settings: try XCTUnwrap(settings.phoneHub),
-            readToken: { "tok" },
-            respondHTTP: { _ in .status(200) },
-            openSSE: { _, _, _ in PhoneStream() },
-            buildAssets: { [] },
-            buildAuth: { PhoneHubClient.AuthPayload(pairedHashes: [], vapidPrivateKey: "", vapidPublicKey: "", pushSubscriptions: []) },
-            buildSnapshot: { PhoneHubContents(rest: ["version": 1]) },
-            applyReconcile: { _ in [] },
-            now: { noon },
-            makeSocket: { _ in queue.isEmpty ? FakePhoneHubSocket(behavior: .healthy) : queue.removeFirst() },
-            pathMonitor: pathMonitor
-        )
+        let (client, _) = try makeScriptedClient(sockets: [s1, s2], now: { noon })
         client.quickestRetry = 20
         client.slowestRetry = 30
+        client.heartbeatTimeout = 30
         controller.phoneHubHealthDebounce = 0.02
         client.onStatusChange = { [weak controller] next in
             controller?.phoneHubStatusChanged(next)
@@ -1973,33 +1824,16 @@ final class PhoneHubTests: XCTestCase {
         var builds = 0
         let firstSocket = FakePhoneHubSocket(behavior: .healthy)
         let secondSocket = FakePhoneHubSocket(behavior: .healthy)
-        var remaining = [firstSocket, secondSocket]
-
-        let client = PhoneHubClient(
-            settings: PhoneHubSettings(address: try XCTUnwrap(URL(string: "https://hub.example.ts.net:4798"))),
-            readToken: { "test-bridge-token" },
-            respondHTTP: { _ in .status(200) },
-            openSSE: { _, _, _ in PhoneStream() },
-            buildAssets: { [] },
-            buildAuth: { PhoneHubClient.AuthPayload(pairedHashes: [], vapidPrivateKey: "", vapidPublicKey: "", pushSubscriptions: []) },
-            buildSnapshot: {
-                builds += 1
-                return PhoneHubContents(
-                    syncedAt: (clock.timeIntervalSince1970 * 1000).rounded(),
-                    rest: ["doNotDisturb": doNotDisturb, "usageLine": "steady"]
-                )
-            },
-            applyReconcile: { _ in [] },
-            now: { clock },
-            makeSocket: { _ in remaining.isEmpty ? FakePhoneHubSocket(behavior: .healthy) : remaining.removeFirst() },
-            pathMonitor: FakePathMonitor()
-        )
-        client.quickestRetry = 0.02
-        client.slowestRetry = 0.2
-        client.wakeMaxRetry = 0.05
+        let (client, _) = try makeScriptedClient(sockets: [firstSocket, secondSocket], now: { clock })
+        client.buildSnapshot = {
+            builds += 1
+            return PhoneHubContents(
+                syncedAt: (clock.timeIntervalSince1970 * 1000).rounded(),
+                rest: ["doNotDisturb": doNotDisturb, "usageLine": "steady"]
+            )
+        }
         client.heartbeatInterval = 5
         client.heartbeatTimeout = 10
-        client.snapshotDebounce = 0.02
         defer { client.stop() }
 
         client.start()

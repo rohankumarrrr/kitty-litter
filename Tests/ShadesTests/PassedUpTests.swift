@@ -52,22 +52,15 @@ final class PassedUpTests: XCTestCase {
 
     private func makeController(inbox: Inbox) -> AppController {
         let controller = AppController(
-            dependencies: AppDependencies(
-                backend: backend,
-                context: FakeContext(log: Log()),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: Settings(),
-                saveSettings: { _ in },
-                kittens: { [clawde] in [clawde] },
-                home: NSTemporaryDirectory(),
-                routerFolder: { "/shades/router" },
-                reportHealth: { [unowned self] findings, _ in self.health = findings },
-                inbox: inbox,
-                saveInbox: { [unowned self] in self.savedInbox = $0 },
-                notify: { [unowned self] in self.notified.append($0) }
-            ),
+            dependencies: .fakes(backend: backend) {
+                $0.kittens = { [clawde] in [clawde] }
+                $0.home = NSTemporaryDirectory()
+                $0.routerFolder = { "/shades/router" }
+                $0.reportHealth = { [unowned self] findings, _ in self.health = findings }
+                $0.inbox = inbox
+                $0.saveInbox = { [unowned self] in self.savedInbox = $0 }
+                $0.notify = { [unowned self] in self.notified.append($0) }
+            },
             stage: FakeStage(log: Log()),
             now: { [unowned self] in self.clock }
         )

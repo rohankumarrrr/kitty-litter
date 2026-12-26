@@ -7,20 +7,6 @@ import XCTest
 
 @MainActor
 final class PressWindowsTests: XCTestCase {
-    private final class HiddenPanel: QuietPanel {
-        var key = false {
-            didSet { Press.keyWindow = key ? self : nil }
-        }
-        private var shown = false
-        override var isVisible: Bool { shown }
-        override var isKeyWindow: Bool { key }
-        override func orderFrontRegardless() { shown = true }
-        override func orderFront(_ sender: Any?) { shown = true }
-        override func makeKeyAndOrderFront(_ sender: Any?) { shown = true }
-        override func makeKey() {}
-        override func orderOut(_ sender: Any?) { shown = false }
-    }
-
     private let steve = Kitten(name: "Steve Pawsniak", role: "Professional", covers: "jobs", folder: "/k/steve")
     private let pepper = Kitten(name: "Pepper", role: "Money", covers: "money", folder: "/k/pepper", planned: true)
     private let at = Date(timeIntervalSince1970: 100_000)
@@ -398,17 +384,10 @@ final class PressWindowsTests: XCTestCase {
         var settings = Settings()
         settings.phone = true
         let controller = AppController(
-            dependencies: AppDependencies(
-                backend: backend,
-                context: FakeContext(log: Log()),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: settings,
-                saveSettings: { _ in },
-                routerFolder: { "/shades/router" },
-                servePhone: { _ in "https://mac.example.ts.net:4797" }
-            ),
+            dependencies: .fakes(backend: backend, settings: settings) {
+                $0.routerFolder = { "/shades/router" }
+                $0.servePhone = { _ in "https://mac.example.ts.net:4797" }
+            },
             stage: stage
         )
         controller.startPhone()
@@ -703,24 +682,6 @@ final class PressWindowsTests: XCTestCase {
         XCTAssertTrue(try Press.hit(font) === font)
     }
 
-    private func menuBar() -> MenuBar {
-        let bar = outOfSight { MenuBar() }
-        bar.onAsk = { [unowned controller] in controller!.askPressed() }
-        bar.onFix = { [unowned controller] in controller!.fixPressed() }
-        bar.onKittens = { [unowned controller] in controller!.kittensPressed() }
-        bar.onMessages = { [unowned controller] in controller!.channelsPressed() }
-        bar.onSettings = { [unowned controller] in controller!.settingsPressed() }
-        bar.isDoNotDisturb = { [unowned controller] in controller!.settings.doNotDisturb }
-        bar.onDoNotDisturb = { [unowned controller] in controller!.doNotDisturbPressed() }
-        bar.lockdownKittens = { [unowned controller] in controller!.loadKittens().filter { !$0.planned } }
-        bar.lockedDownKitten = { [unowned controller] in controller!.settings.lockdown?.kitten }
-        bar.onLockdown = { [unowned controller] in controller!.lockdownPicked($0) }
-        bar.onLockdownNewThread = { [unowned controller] in controller!.lockdownNewThread() }
-        bar.onLockdownOff = { [unowned controller] in controller!.lockdownOff() }
-        bar.held = [.ask, .fix, .messages]
-        return bar
-    }
-
     private func choose(_ title: String, in bar: MenuBar) async throws {
         let item = try XCTUnwrap(bar.shownItems.first { $0.title == title }, "no item [\(title)]")
         XCTAssertTrue(item.isEnabled, title)
@@ -736,7 +697,7 @@ final class PressWindowsTests: XCTestCase {
 
     func testEachMenuBarItemDoesWhatItSays() async throws {
         kittens = [steve]
-        let bar = menuBar()
+        let bar = Press.menuBar(for: controller)
         try await choose(CatWords.appName, in: bar)
         XCTAssertEqual(stage.channelsShown.count, 1, "The Kitty Litter opens")
         try await choose("Ask…", in: bar)
@@ -769,7 +730,7 @@ final class PressWindowsTests: XCTestCase {
     func testLockdownIsPickedAndTurnedOffFromTheMenuWithItsKittenTicked() async throws {
         let planned = Kitten(name: "Later", role: "Later", covers: "later", folder: "/k/later", planned: true)
         kittens = [steve, planned]
-        let bar = menuBar()
+        let bar = Press.menuBar(for: controller)
         let off = try XCTUnwrap(bar.shownItems.first { $0.title == CatWords.lockdown })
         XCTAssertEqual(off.state, .off)
         XCTAssertEqual(off.submenu?.items.map(\.title), ["Steve Pawsniak"], "only a kitten that's set up")
@@ -792,7 +753,7 @@ final class PressWindowsTests: XCTestCase {
 
     func testLockdownOnAKittenThatsGoneCanStillBeTurnedOff() async throws {
         kittens = [steve]
-        let bar = menuBar()
+        let bar = Press.menuBar(for: controller)
         try await choose("Steve Pawsniak", under: CatWords.lockdown, in: bar)
         kittens = []
         XCTAssertEqual(bar.shownItems.first { $0.title == CatWords.lockdown }?.state, .on)
@@ -812,7 +773,7 @@ final class PressWindowsTests: XCTestCase {
     }
 
     func testEachShortcutTheMenuShowsChoosesItsItem() async throws {
-        let bar = menuBar()
+        let bar = Press.menuBar(for: controller)
         for (title, shortcut) in [(CatWords.appName, Shortcut.messages), ("Ask…", .ask), ("Fix What I'm Looking At", .fix)] {
             let item = try XCTUnwrap(bar.shownItems.first { $0.title == title })
             XCTAssertEqual(item.keyEquivalent, shortcut.key, title)

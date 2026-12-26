@@ -1,289 +1,16 @@
 import AppKit
-import CryptoKit
 import Foundation
-import Network
 @testable import Shades
 import ShadesCore
 @testable import ShadesT3
 import TestSupport
-import WebKit
 import XCTest
-
-private final class IdeaReviewLocalT3: @unchecked Sendable {
-    struct Asked { var method: String; var path: String; var body: String }
-    private let lock = NSLock()
-    private var connections: [NWConnection] = []
-    private var listener: NWListener!
-    private let queue = DispatchQueue(label: "idea-review-local-t3")
-    private(set) var port: UInt16 = 0
-    var answer: (Asked) -> (Int, [String: String], String)
-    var reply: ((String) -> String?)?
-
-    init(answer: @escaping (Asked) -> (Int, [String: String], String)) async throws {
-        self.answer = answer
-        let parameters = NWParameters.tcp
-        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
-        let listener = try NWListener(using: parameters)
-        self.listener = listener
-        listener.newConnectionHandler = { [weak self] in self?.take($0) }
-        port = await withCheckedContinuation { done in
-            listener.stateUpdateHandler = { state in
-                if case .ready = state { done.resume(returning: listener.port!.rawValue); listener.stateUpdateHandler = nil }
-                if case .failed = state { done.resume(returning: 0); listener.stateUpdateHandler = nil }
-            }
-            listener.start(queue: queue)
-        }
-    }
-
-    var origin: String { "http://127.0.0.1:\(port)" }
-    func stop() { listener.cancel(); lock.withLock { connections }.forEach { $0.cancel() } }
-
-    private func take(_ connection: NWConnection) {
-        lock.withLock { connections.append(connection) }
-        connection.start(queue: queue)
-        http(connection, Data())
-    }
-
-    private func http(_ connection: NWConnection, _ held: Data) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] data, _, _, error in
-            guard let self, let data, error == nil else { return }
-            let all = held + data
-            guard let split = all.range(of: Data("\r\n\r\n".utf8)) else { return self.http(connection, all) }
-            let lines = String(decoding: all[..<split.lowerBound], as: UTF8.self).components(separatedBy: "\r\n")
-            var headers: [String: String] = [:]
-            for line in lines.dropFirst() {
-                let parts = line.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-                if parts.count == 2 { headers[parts[0].lowercased()] = parts[1] }
-            }
-            let body = all[split.upperBound...]
-            if body.count < Int(headers["content-length"] ?? "0")! { return self.http(connection, all) }
-            let first = lines[0].split(separator: " ")
-            let request = Asked(method: String(first[0]), path: String(first[1].split(separator: "?")[0]), body: String(decoding: body, as: UTF8.self))
-            let (status, extra, text) = self.answer(request)
-            if status == 200, let key = headers["sec-websocket-key"] {
-                let accept = Data(Insecure.SHA1.hash(data: Data((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").utf8))).base64EncodedString()
-                connection.send(content: Data("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: \(accept)\r\n\r\n".utf8), completion: .contentProcessed { _ in })
-                return self.frames(connection)
-            }
-            let base = ["HTTP/1.1 \(status) X", "Content-Type: application/json", "Content-Length: \(text.utf8.count)", "Connection: close"]
-            let head = (base + extra.map { "\($0): \($1)" }).joined(separator: "\r\n")
-            connection.send(content: Data((head + "\r\n\r\n" + text).utf8), completion: .contentProcessed { _ in connection.cancel() })
-        }
-    }
-
-    private static func unmasked(_ data: [UInt8]) -> [String] {
-        var found: [String] = []
-        var at = 0
-        while at + 6 <= data.count {
-            var length = Int(data[at + 1] & 127)
-            var start = at + 2
-            if length == 126 { length = Int(data[at + 2]) << 8 | Int(data[at + 3]); start = at + 4 }
-            guard start + 4 + length <= data.count else { break }
-            let mask = Array(data[start..<start + 4])
-            found.append(String(decoding: (0..<length).map { data[start + 4 + $0] ^ mask[$0 % 4] }, as: UTF8.self))
-            at = start + 4 + length
-        }
-        return found
-    }
-
-    private func frames(_ connection: NWConnection) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] data, _, _, error in
-            guard let self, let data, error == nil else { return }
-            if let reply = self.reply {
-                for frame in Self.unmasked([UInt8](data)) {
-                    guard let text = reply(frame) else { continue }
-                    let bytes = Data(text.utf8)
-                    let head = bytes.count < 126 ? Data([0x82, UInt8(bytes.count)]) : Data([0x82, 126, UInt8(bytes.count >> 8), UInt8(bytes.count & 255)])
-                    connection.send(content: head + bytes, completion: .contentProcessed { _ in })
-                }
-            }
-            self.frames(connection)
-        }
-    }
-}
-
-private final class IdeaReviewMemoryCredentials: T3CredentialStoring, @unchecked Sendable {
-    private let lock = NSLock()
-    private var stored: T3Credential?
-    init(_ credential: T3Credential) { stored = credential }
-    func load() throws -> T3Credential? { lock.withLock { stored } }
-    func save(_ credential: T3Credential) throws { lock.withLock { stored = credential } }
-    func delete(sessionID: String) throws { lock.withLock { if stored?.sessionID == sessionID { stored = nil } } }
-    func newestUnreadableSessionID() throws -> String? { nil }
-}
-
-private final class IdeaReviewCounter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var value = 0
-    func increment() { lock.withLock { value += 1 } }
-    var count: Int { lock.withLock { value } }
-}
-
-private final class IdeaReviewServerBackend: AgentBackend, ServerBackend, @unchecked Sendable {
-    let base = FakeBackend()
-    var threadsToStream: [AgentThread] = []
-    var repoByPath: [String: String] = [:]
-
-    func connect() async throws { try await base.connect() }
-    func start(_ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> { base.start(prompt) }
-    func start(_ prompt: ServerPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> { base.start(AgentPrompt(text: prompt.text, model: prompt.model, runtimeMode: prompt.runtimeMode, projectID: prompt.projectID)) }
-    func followUp(threadID: String, _ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> { base.followUp(threadID: threadID, prompt) }
-    func forward(threadID: String, text: String, attachments: [AgentAttachment], behavior: FollowUpBehavior) -> AsyncThrowingStream<AgentReplyEvent, Error> {
-        base.forward(threadID: threadID, text: text, attachments: attachments, behavior: behavior)
-    }
-    func deliver(threadID: String, text: String) async throws { try await base.deliver(threadID: threadID, text: text) }
-    func stopRun(threadID: String, runID: String) async throws -> Bool { try await base.stopRun(threadID: threadID, runID: runID) }
-    func continueRun(threadID: String, after run: String?, text: String) async throws -> Bool { try await base.continueRun(threadID: threadID, after: run, text: text) }
-    func carryOn(threadID: String, after run: String, text: String, on model: ModelChoice?) async throws -> Bool { try await base.carryOn(threadID: threadID, after: run, text: text, on: model) }
-    func switchModel(of threadID: String, to usual: UsualModel, whileStillAt expected: ExpectedRun) async throws -> Bool { try await base.switchModel(of: threadID, to: usual, whileStillAt: expected) }
-    func setMode(_ mode: RuntimeMode, of threadID: String, from expected: RuntimeMode?) async throws -> Bool { try await base.setMode(mode, of: threadID, from: expected) }
-    func watchThreads() -> AsyncStream<[AgentThread]> {
-        let initial = threadsToStream
-        return AsyncStream { continuation in
-            continuation.yield(initial)
-        }
-    }
-    func allThreads() async -> [AgentThread]? { threadsToStream }
-    func threads(matching words: String) async -> [String]? { [] }
-    func respond(to request: ApprovalRequest, with decision: ApprovalDecision) async throws {}
-    func answer(_ question: AgentQuestion, with answers: [[String]]) async throws {}
-    func open(threadID: String) async throws {}
-    func archive(threadID: String) async throws {}
-    func settle(threadID: String) async throws {}
-    func report(threadID: String, run: String?) async throws -> String? { try await base.report(threadID: threadID, run: run) }
-    func endedRuns(of thread: AgentThread) async throws -> [EndedRun] { try await base.endedRuns(of: thread) }
-    func exchanges(threadID: String) async -> [Exchange]? { await base.exchanges(threadID: threadID) }
-    func transcript(threadID: String) async -> ThreadTranscript? { await base.transcript(threadID: threadID) }
-    func origin(of threadID: String) async -> ThreadOrigin? { await base.origin(of: threadID) }
-    func picture(threadID: String, path: String) async -> Data? { nil }
-    func workspaceFile(threadID: String, path: String) async -> WorkspaceFileData? { nil }
-    func picture(attachmentID: String) async -> Data? { nil }
-    func environmentID() async -> String? { "srv-env" }
-    func projectID(atPath path: String) async -> String? { nil }
-    func repository(atPath path: String) async -> String? { repoByPath[path] }
-    func projectPath(forRepository repository: String) async -> String? { nil }
-    func addProject(atPath path: String, title: String) async throws -> String { "p" }
-    func scheduledTasks() async -> [ScheduledTask]? { [] }
-    func setScheduledTaskEnabled(id: String, enabled: Bool, on machine: Machine) async throws -> ScheduledTask {
-        ScheduledTask(id: id, title: id, projectID: "p", enabled: enabled, schedule: .other("interval"), threadID: nil, machine: machine)
-    }
-    func runScheduledTaskNow(id: String, on machine: Machine) async throws -> ScheduledTask {
-        ScheduledTask(id: id, title: id, projectID: "p", enabled: true, schedule: .other("interval"), threadID: nil, machine: machine)
-    }
-    func signedInUntil(tryingAgain: Bool) async throws -> Date? { .distantFuture }
-    func projectID(forRepository repository: String) async throws -> String? { "srv-proj" }
-    func folder(forRepository repository: String) async throws -> String? { repoByPath.first { $0.value == repository }?.key }
-    func projectFolders() async -> [ProjectFolder] { [] }
-}
-
-@MainActor
-private final class IdeaWebPhone: NSObject {
-    private final class SchemeProxy: NSObject, WKURLSchemeHandler {
-        weak var owner: IdeaWebPhone?
-        func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) { owner?.handle(task) }
-        func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {}
-    }
-
-    let view: WKWebView
-    private let panel: NSPanel
-    private let book: ChannelBook
-    private let now: Date
-    private var openStreams: [any WKURLSchemeTask] = []
-
-    init(book: ChannelBook, now: Date) {
-        self.book = book
-        self.now = now
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
-        let proxy = SchemeProxy()
-        configuration.setURLSchemeHandler(proxy, forURLScheme: "phone")
-        configuration.userContentController.addUserScript(WKUserScript(source: "localStorage.setItem('shades.key', 'k')", injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        view = WKWebView(frame: NSRect(origin: .zero, size: NSSize(width: 390, height: 844)), configuration: configuration)
-        panel = NSPanel(contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: NSSize(width: 390, height: 844)), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        super.init()
-        proxy.owner = self
-        panel.sharingType = .none
-        panel.isReleasedWhenClosed = false
-        panel.contentView = view
-        panel.orderFrontRegardless()
-        let sel = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
-        if view.responds(to: sel) { view.perform(sel, with: false) }
-    }
-
-    func openActivity() {
-        view.load(URLRequest(url: URL(string: "phone://mac/?key=activity")!))
-    }
-
-    func close() {
-        for task in openStreams { task.didFinish() }
-        openStreams = []
-        view.stopLoading()
-        panel.close()
-    }
-
-    func read(_ js: String) async throws -> Any? {
-        try await view.evaluateJavaScript(js)
-    }
-
-    private func handle(_ task: any WKURLSchemeTask) {
-        let url = task.request.url!
-        let path = url.path
-        if path == "/" || path.isEmpty {
-            let body = Data(PhonePage.html.utf8)
-            task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/html; charset=utf-8", "Content-Length": "\(body.count)"])!)
-            task.didReceive(body)
-            task.didFinish()
-            return
-        }
-        if path == "/app.js" {
-            let body = Data(PhonePage.script.utf8)
-            task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/javascript; charset=utf-8", "Content-Length": "\(body.count)"])!)
-            task.didReceive(body)
-            task.didFinish()
-            return
-        }
-        if path == "/app.css" {
-            let body = Data((PhonePage.style + PhonePage.colors).utf8)
-            task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/css; charset=utf-8", "Content-Length": "\(body.count)"])!)
-            task.didReceive(body)
-            task.didFinish()
-            return
-        }
-        if path.hasPrefix("/cat/"), let drawn = PhoneCat.png(at: path) {
-            task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "image/png", "Content-Length": "\(drawn.count)"])!)
-            task.didReceive(drawn)
-            task.didFinish()
-            return
-        }
-        if path == "/hello" {
-            task.didReceive(HTTPURLResponse(url: url, statusCode: 204, httpVersion: "HTTP/1.1", headerFields: [:])!)
-            task.didFinish()
-            return
-        }
-        if path == "/events" {
-            openStreams.append(task)
-            let shown = PhoneView(PhonePlace("activity", in: book), in: book, now: now)
-            let data = try! JSONEncoder().encode(shown)
-            let chunk = Data("data: ".utf8) + data + Data("\n\n".utf8)
-            task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/event-stream"])!)
-            task.didReceive(chunk)
-            return
-        }
-        task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!)
-        task.didReceive(Data(#"{"open":null}"#.utf8))
-        task.didFinish()
-    }
-}
 
 @MainActor
 final class IdeaReviewFlowReproTests: XCTestCase {
     private let clawde = Kitten(name: "Clawde", role: "The system", covers: "", folder: "/k/clawde", usesInbox: true)
     private let steve = Kitten(name: "Steve Pawsniak", role: "Website", covers: "", folder: "/k/steve", usesInbox: true)
     private var currentTime = Date(timeIntervalSince1970: 1_795_000_000)
-
-    private final class TestWindow: ChannelsPanel {
-        override var isKeyWindow: Bool { true }
-    }
 
     private func makeController(
         backend: AgentBackend,
@@ -296,21 +23,12 @@ final class IdeaReviewFlowReproTests: XCTestCase {
         var resolved = settings ?? Settings()
         resolved.quickModel = ModelChoice(provider: "claudeAgent", model: "claude-haiku-5-5", effort: "medium")
         let controller = AppController(
-            dependencies: AppDependencies(
-                backend: backend,
-                context: FakeContext(log: Log()),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: resolved,
-                saveSettings: { _ in },
-                kittens: { kittens },
-                home: NSTemporaryDirectory(),
-                routerFolder: { "/shades/router" },
-                inbox: Inbox(since: .distantPast),
-                saveInbox: { _ in },
-                notify: notify
-            ),
+            dependencies: .fakes(backend: backend, settings: resolved) {
+                $0.kittens = { kittens }
+                $0.home = NSTemporaryDirectory()
+                $0.routerFolder = { "/shades/router" }
+                $0.notify = notify
+            },
             stage: resolvedStage,
             now: { [unowned self] in self.currentTime }
         )
@@ -328,73 +46,47 @@ final class IdeaReviewFlowReproTests: XCTestCase {
         return "Weekly check complete.\n\n```shades-request\n\(json)\n```"
     }
 
-    private func hostWindow(_ view: ChannelsView, size: NSSize = NSSize(width: 1120, height: 800)) -> ChannelsPanel {
-        view.frame = NSRect(origin: .zero, size: size)
-        let window = TestWindow()
-        window.setContentSize(size)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        view.layoutSubtreeIfNeeded()
-        return window
+    private func ideaEntry(
+        _ id: String,
+        idea: String = "Cache kitten icons",
+        why: String = "Avoid redraws.",
+        size: String = "Small",
+        review: String? = nil,
+        threadID: String = "t1",
+        threadTitle: String = "Site check",
+        kitten: Kitten? = nil,
+        askedIn: String? = nil
+    ) -> IdeaEntry {
+        IdeaEntry(
+            id: id,
+            idea: IdeaRequest(idea: idea, why: why, size: size, review: review),
+            threadID: threadID,
+            threadTitle: threadTitle,
+            kittenID: (kitten ?? steve).id,
+            at: currentTime,
+            askedIn: askedIn
+        )
     }
 
-    private func finishedRun(saying report: String) throws -> String {
-        let run: [String: Any] = ["id": "run-1", "userMessageId": "m-1", "status": "completed", "ordinal": 1]
-        let said: [String: Any] = ["id": "said-1", "type": "assistant_message", "status": "completed", "runId": "run-1", "text": report, "startedAt": "2026-11-05T04:00:00.000Z"]
-        let parts = try [[run], [said]].map { String(decoding: try JSONSerialization.data(withJSONObject: $0), as: UTF8.self) }
-        return #""runs":\#(parts[0]),"turnItems":\#(parts[1]),"messages":[]"#
-    }
-
-    private func rejectingRealT3Backend(whoseThreadSaid report: String) async throws -> (T3Backend, IdeaReviewCounter) {
-        let run = try finishedRun(saying: report)
-        let dispatches = IdeaReviewCounter()
-        let sessionJSON = #"{"authenticated":true,"permissions":["orchestration:read","orchestration:operate","filesystem:read","access:write"],"expiresAt":"2099-01-01T00:00:00.000Z"}"#
-        let local = try await IdeaReviewLocalT3 { asked in
-            switch asked.path {
-            case "/.well-known/t3/environment": return (200, [:], #"{"environmentId":"e","serverVersion":"1","orchestrationProtocolVersion":2}"#)
-            case "/api/auth/session": return (200, [:], sessionJSON)
-            case "/ws": return (200, [:], "")
-            default: return (204, [:], "")
-            }
-        }
-        local.reply = { frame in
-            if frame.contains("Ping") { return #"{"_tag":"Pong"}"# }
-            guard let request = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any],
-                  let id = request["id"] else { return nil }
-            let tag = request["tag"] as? String
-            if tag == "orchestration.subscribeShell" {
-                let threads = ["t-reject", "t-poison"].map { threadID in
-                    #"{"id":"\#(threadID)","projectId":"p","title":"Check","status":"completed","updatedAt":"2026-01-01T00:00:00.000Z","modelSelection":{"instanceId":"claudeAgent","model":"m"},"lineage":{},"latestRunId":"run-1","activeRunId":null}"#
-                }.joined(separator: ",")
-                return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshot":{"projects":[{"id":"p","title":"P","workspaceRoot":"/p"}],"threads":[\#(threads)]}}]}"#
-            }
-            if tag == "orchestration.subscribeThread" {
-                return #"{"_tag":"Chunk","requestId":"\#(id)","values":[{"kind":"snapshot","snapshotSequence":1,"projection":{"thread":{"title":"Check","runtimeMode":"full-access","modelSelection":{"instanceId":"claudeAgent","model":"m"}},\#(run)}}]}"#
-            }
-            if tag == "orchestration.dispatchCommand" {
-                dispatches.increment()
-                return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Failure","cause":[{"_tag":"Fail","error":{"message":"Thread rejected dispatch"}}]}}"#
-            }
-            return nil
-        }
-        addTeardownBlock { local.stop() }
-        let store = IdeaReviewMemoryCredentials(T3Credential(sessionID: "saved", token: "t-saved"))
-        var machine = T3Machine.server(
-            Server(address: URL(string: local.origin)!, environmentID: "e", signInHost: "box"),
-            ssh: URL(fileURLWithPath: "/usr/bin/false"),
-            takesPlainHTTPToThisMac: true
+    private func ideaBook(
+        _ ideas: [IdeaEntry],
+        kitten: Kitten? = nil,
+        threadID: String = "t1",
+        threadTitle: String = "Site check",
+        transcripts: [String: [Exchange]] = [:]
+    ) -> ChannelBook {
+        let owner = kitten ?? steve
+        let thread = AgentThread(id: threadID, title: threadTitle, projectTitle: owner.name, status: .completed, model: "m", updatedAt: currentTime, projectPath: owner.folder)
+        return ChannelBook.build(
+            kittens: [owner],
+            threads: [thread],
+            transcripts: transcripts,
+            isReading: false,
+            unreadable: 0,
+            cantReachT3: false,
+            waiting: Waiting(ideas: ideas),
+            now: currentTime
         )
-        machine.probeTimeout = 1
-        let backend = T3Backend(
-            machine: machine,
-            credentials: store,
-            label: "Shades review",
-            sessionTTL: "30d",
-            renewBefore: 3600,
-            revokesSignInsItDidntMake: false,
-            openLink: { _ in }
-        )
-        return (backend, dispatches)
     }
 
     func testMalformedAndSmuggledIdeaMustNotBecomeWaitingCardBadgeVisitOrNotification() async throws {
@@ -425,25 +117,7 @@ final class IdeaReviewFlowReproTests: XCTestCase {
     }
 
     func testPhoneIdeaTimestampIsMillisecondsNotSeconds() throws {
-        let idea = IdeaEntry(
-            id: "idea-ts",
-            idea: IdeaRequest(idea: "Cache kitten icons", why: "Avoid redraws.", size: "Small"),
-            threadID: "t1",
-            threadTitle: "Site check",
-            kittenID: steve.id,
-            at: currentTime
-        )
-        let thread = AgentThread(id: "t1", title: "Site check", projectTitle: steve.name, status: .completed, model: "m", updatedAt: currentTime, projectPath: steve.folder)
-        let book = ChannelBook.build(
-            kittens: [steve],
-            threads: [thread],
-            transcripts: [:],
-            isReading: false,
-            unreadable: 0,
-            cantReachT3: false,
-            waiting: Waiting(ideas: [idea]),
-            now: currentTime
-        )
+        let book = ideaBook([ideaEntry("idea-ts")])
         let view = PhoneView(PhonePlace("activity", in: book), in: book, now: currentTime)
         let row = try XCTUnwrap(view.rows.first { $0.id == "idea-ts" })
         let expectedMillis = (currentTime.timeIntervalSince1970 * 1000).rounded()
@@ -451,24 +125,9 @@ final class IdeaReviewFlowReproTests: XCTestCase {
     }
 
     func testPhoneIdeaViewThreadOpensThreadInsteadOfBouncingToActivity() throws {
-        let idea = IdeaEntry(
-            id: "idea-open",
-            idea: IdeaRequest(idea: "Cache kitten icons", why: "Avoid redraws.", size: "Small"),
-            threadID: "t1",
-            threadTitle: "Site check",
-            kittenID: steve.id,
-            at: currentTime
-        )
-        let thread = AgentThread(id: "t1", title: "Site check", projectTitle: steve.name, status: .completed, model: "m", updatedAt: currentTime, projectPath: steve.folder)
-        let book = ChannelBook.build(
-            kittens: [steve],
-            threads: [thread],
-            transcripts: ["t1": [Exchange(id: "e1", asker: .you, askedAt: currentTime, ask: "Check site", reply: "All good.", repliedAt: currentTime)]],
-            isReading: false,
-            unreadable: 0,
-            cantReachT3: false,
-            waiting: Waiting(ideas: [idea]),
-            now: currentTime
+        let book = ideaBook(
+            [ideaEntry("idea-open")],
+            transcripts: ["t1": [Exchange(id: "e1", asker: .you, askedAt: currentTime, ask: "Check site", reply: "All good.", repliedAt: currentTime)]]
         )
         let phone = PhoneScript(at: "activity")
         phone.mac = { request in
@@ -493,17 +152,9 @@ final class IdeaReviewFlowReproTests: XCTestCase {
     }
 
     func testPhoneIdeaButtonsRecoverWhenRealT3RejectsDispatch() async throws {
-        let (realT3, dispatches) = try await rejectingRealT3Backend(whoseThreadSaid: wrapped(["idea": "Cache kitten icons", "why": "Avoid redraws.", "size": "Small"]))
+        let (realT3, dispatches) = try await rejectingRealT3Backend(whoseThreadSaid: wrapped(["idea": "Cache kitten icons", "why": "Avoid redraws.", "size": "Small"]), threads: ["t-reject", "t-poison"])
         let (controller, _) = makeController(backend: realT3, kittens: [steve])
-        let idea = IdeaEntry(
-            id: "idea-reject-phone",
-            idea: IdeaRequest(idea: "Cache kitten icons", why: "Avoid redraws.", size: "Small"),
-            threadID: "t-reject",
-            threadTitle: "Site check",
-            kittenID: steve.id,
-            at: currentTime,
-            askedIn: "run-1"
-        )
+        let idea = ideaEntry("idea-reject-phone", threadID: "t-reject", askedIn: "run-1")
         XCTAssertTrue(controller.inbox.fileIdea(idea, at: currentTime))
         let thread = AgentThread(id: "t-reject", title: "Site check", projectTitle: steve.name, status: .completed, model: "m", updatedAt: currentTime, projectPath: steve.folder)
         let buildBook = {
@@ -565,14 +216,7 @@ final class IdeaReviewFlowReproTests: XCTestCase {
             for await _ in gate.stream { break }
         }
         let (controller, _) = makeController(backend: backend, kittens: [clawde])
-        let idea = IdeaEntry(
-            id: "idea-race",
-            idea: IdeaRequest(idea: "Cache kitten icons", why: "Avoid redraws.", size: "Small"),
-            threadID: "t-race",
-            threadTitle: "Check",
-            kittenID: clawde.id,
-            at: currentTime
-        )
+        let idea = ideaEntry("idea-race", threadID: "t-race", threadTitle: "Check", kitten: clawde)
         XCTAssertTrue(controller.inbox.fileIdea(idea, at: currentTime))
 
         controller.inboxAction(.doIdea(controller.card(idea.id)))
@@ -590,7 +234,7 @@ final class IdeaReviewFlowReproTests: XCTestCase {
     }
 
     func testFailedIdeaDispatchMustNotPoisonAppWritesAndBlockUserReply() async throws {
-        let (realT3, dispatches) = try await rejectingRealT3Backend(whoseThreadSaid: wrapped(["idea": "Cache icons", "why": "Faster.", "size": "Small"]))
+        let (realT3, dispatches) = try await rejectingRealT3Backend(whoseThreadSaid: wrapped(["idea": "Cache icons", "why": "Faster.", "size": "Small"]), threads: ["t-reject", "t-poison"])
         let (controller, _) = makeController(backend: realT3, kittens: [clawde])
 
         let initialThread = AgentThread(
@@ -606,15 +250,7 @@ final class IdeaReviewFlowReproTests: XCTestCase {
             lastRunStartedAt: currentTime.addingTimeInterval(-120)
         )
         _ = controller.inbox.flag("Should I ship the patch?", from: initialThread, startedBy: .you, at: currentTime.addingTimeInterval(-60), id: "dec-1")
-        let idea = IdeaEntry(
-            id: "idea-poison",
-            idea: IdeaRequest(idea: "Cache icons", why: "Faster.", size: "Small"),
-            threadID: "t-poison",
-            threadTitle: "Clawde: Check",
-            kittenID: clawde.id,
-            at: currentTime,
-            askedIn: "run-1"
-        )
+        let idea = ideaEntry("idea-poison", idea: "Cache icons", why: "Faster.", threadID: "t-poison", threadTitle: "Clawde: Check", kitten: clawde, askedIn: "run-1")
         XCTAssertTrue(controller.inbox.fileIdea(idea, at: currentTime))
 
         controller.inboxAction(.doIdea(controller.card(idea.id)))
@@ -667,24 +303,10 @@ final class IdeaReviewFlowReproTests: XCTestCase {
     }
 
     func testMacIdeaWhyMustEscapeMarkdownAndPreventLinkInjection() throws {
-        let idea = IdeaEntry(
-            id: "idea-md",
-            idea: IdeaRequest(idea: "Improve docs", why: "Check [verify account](https://evil.example) now.", size: "Small", review: "Looks okay."),
-            threadID: "t1",
-            threadTitle: "Check",
-            kittenID: clawde.id,
-            at: currentTime
-        )
-        let thread = AgentThread(id: "t1", title: "Check", projectTitle: clawde.name, status: .completed, model: "m", updatedAt: currentTime, projectPath: clawde.folder)
-        let book = ChannelBook.build(
-            kittens: [clawde],
-            threads: [thread],
-            transcripts: [:],
-            isReading: false,
-            unreadable: 0,
-            cantReachT3: false,
-            waiting: Waiting(ideas: [idea]),
-            now: currentTime
+        let book = ideaBook(
+            [ideaEntry("idea-md", idea: "Improve docs", why: "Check [verify account](https://evil.example) now.", review: "Looks okay.", threadTitle: "Check", kitten: clawde)],
+            kitten: clawde,
+            threadTitle: "Check"
         )
         let view = ChannelsView()
         let window = hostWindow(view)
@@ -707,28 +329,13 @@ final class IdeaReviewFlowReproTests: XCTestCase {
 
     func testPhoneIdeaTitleMustNotTruncateLongProposalBeforeDoIt() async throws {
         let longTitle = "Migrate the entire notification queue persistence layer from synchronous file rewrites to atomic journaled writes with automatic corruption recovery across restarts"
-        let idea = IdeaEntry(
-            id: "idea-long",
-            idea: IdeaRequest(idea: longTitle, why: "Prevents partial writes.", size: "Medium (~1 hr)"),
-            threadID: "t1",
-            threadTitle: "Check",
-            kittenID: steve.id,
-            at: currentTime
+        let book = ideaBook(
+            [ideaEntry("idea-long", idea: longTitle, why: "Prevents partial writes.", size: "Medium (~1 hr)", threadTitle: "Check")],
+            threadTitle: "Check"
         )
-        let thread = AgentThread(id: "t1", title: "Check", projectTitle: steve.name, status: .completed, model: "m", updatedAt: currentTime, projectPath: steve.folder)
-        let book = ChannelBook.build(
-            kittens: [steve],
-            threads: [thread],
-            transcripts: [:],
-            isReading: false,
-            unreadable: 0,
-            cantReachT3: false,
-            waiting: Waiting(ideas: [idea]),
-            now: currentTime
-        )
-        let web = IdeaWebPhone(book: book, now: currentTime)
+        let web = Phone(book: book, now: currentTime, paired: true)
         defer { web.close() }
-        web.openActivity()
+        web.open("activity")
         await until {
             (try? await web.read("Boolean(document.querySelector('.card.idea .title'))")) as? Bool == true
         }
@@ -746,31 +353,22 @@ final class IdeaReviewFlowReproTests: XCTestCase {
 
     func testServerIdeaMentioningScreenTagCanBeDispatchedWithoutFalseScreenBlock() async throws {
         let mac = FakeBackend()
-        let server = IdeaReviewServerBackend()
-        server.repoByPath["/srv/clawde"] = "repo-clawde"
+        let server = FakeBackend()
+        server.repositories["/srv/clawde"] = "repo-clawde"
         mac.projects["/k/clawde"] = "proj-clawde"
         mac.repositories["/k/clawde"] = "repo-clawde"
-        let serverThread = AgentThread(id: "srv-t1", title: "Server check", projectTitle: nil, status: .completed, model: "m", updatedAt: currentTime, projectPath: "/srv/clawde")
-        server.threadsToStream = [serverThread]
         let both = BothMachines(mac: mac, server: server, sendsScreen: false)
         both.rememberOnServer(["srv-t1"])
 
         let (controller, _) = makeController(backend: both, kittens: [clawde])
-        let idea = IdeaEntry(
-            id: "idea-srv-screen",
-            idea: IdeaRequest(idea: "Strip <screen> tags from debug logs", why: "Keeps logs clean.", size: "Small"),
-            threadID: "srv-t1",
-            threadTitle: "Server check",
-            kittenID: clawde.id,
-            at: currentTime
-        )
+        let idea = ideaEntry("idea-srv-screen", idea: "Strip <screen> tags from debug logs", why: "Keeps logs clean.", threadID: "srv-t1", threadTitle: "Server check", kitten: clawde)
         XCTAssertTrue(controller.inbox.fileIdea(idea, at: currentTime))
 
         controller.inboxAction(.doIdea(controller.card(idea.id)))
         await controller.forwardTask?.value
 
         XCTAssertTrue(controller.inbox.ideas.isEmpty, "Server idea mentioning <screen> failed dispatch with ScreenStaysOnThisMac")
-        XCTAssertEqual(server.base.sent.filter { $0.mode == .forward }.count, 1)
+        XCTAssertEqual(server.sent.filter { $0.mode == .forward }.count, 1)
     }
 
     func testMacAndPhoneIdeaGroupExpansionPrunesStaleStateAndClearsOnUnpair() throws {
@@ -927,17 +525,7 @@ final class IdeaReviewFlowReproTests: XCTestCase {
                 at: currentTime.addingTimeInterval(Double(i * 60))
             )
         }
-        let macThread = AgentThread(id: "t1", title: "Weekly check", projectTitle: clawde.name, status: .completed, model: "m", updatedAt: currentTime, projectPath: clawde.folder)
-        let book = ChannelBook.build(
-            kittens: [clawde],
-            threads: [macThread],
-            transcripts: [:],
-            isReading: false,
-            unreadable: 0,
-            cantReachT3: false,
-            waiting: Waiting(ideas: ideas),
-            now: currentTime
-        )
+        let book = ideaBook(ideas, kitten: clawde, threadTitle: "Weekly check")
         let view = ChannelsView()
         let window = hostWindow(view, size: ChannelsWindow.minimumSize)
         _ = window

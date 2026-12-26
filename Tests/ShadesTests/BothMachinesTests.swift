@@ -25,15 +25,18 @@ final class BothMachinesTests: XCTestCase {
         AgentThread(id: id, title: "Work \(id)", projectTitle: nil, status: .completed, model: "claude-opus-5-5", updatedAt: clock, runtimeMode: mode, projectPath: path)
     }
 
-    private func listed() async -> [AgentThread] {
+    private func listed(mac macThreads: [AgentThread]? = nil, server serverThreads: [AgentThread]? = nil) async -> [AgentThread] {
+        let macList = macThreads ?? [thread("here", at: steve.folder)]
+        let serverList = serverThreads ?? [thread("there", at: "/home/someone/kittens/steve"), thread("elsewhere", at: "/home/someone/code/app")]
+        let expected = macList.count + serverList.count
         var lists = both.watchThreads().makeAsyncIterator()
         let showing = Task { [mac, server] in
             await until { mac!.isWatched && server!.isWatched }
-            mac!.show([thread("here", at: steve.folder)])
-            server!.show([thread("there", at: "/home/someone/kittens/steve"), thread("elsewhere", at: "/home/someone/code/app")])
+            mac!.show(macList)
+            server!.show(serverList)
         }
         var latest: [AgentThread] = []
-        while latest.count < 3, let next = await lists.next() { latest = next }
+        while latest.count < expected, let next = await lists.next() { latest = next }
         await showing.value
         return latest
     }
@@ -127,19 +130,11 @@ final class BothMachinesTests: XCTestCase {
 
     func testWithYourScreenTurnedOnItFollowsAServerThreadOnlyInAModeThatTakesIt() async {
         both = BothMachines(mac: mac, server: server, sendsScreen: true)
-        var lists = both.watchThreads().makeAsyncIterator()
-        let showing = Task { [mac, server] in
-            await until { mac!.isWatched && server!.isWatched }
-            mac!.show([])
-            server!.show([
-                thread("careful", at: "/home/someone/kittens/steve", mode: .auto),
-                thread("free", at: "/home/someone/kittens/steve", mode: .fullAccess),
-                thread("unknown", at: "/home/someone/kittens/steve", mode: nil),
-            ])
-        }
-        var latest: [AgentThread] = []
-        while latest.count < 3, let next = await lists.next() { latest = next }
-        await showing.value
+        let latest = await listed(mac: [], server: [
+            thread("careful", at: "/home/someone/kittens/steve", mode: .auto),
+            thread("free", at: "/home/someone/kittens/steve", mode: .fullAccess),
+            thread("unknown", at: "/home/someone/kittens/steve", mode: nil),
+        ])
         XCTAssertEqual(latest.first { $0.id == "careful" }?.takesScreen, true)
         XCTAssertEqual(latest.first { $0.id == "free" }?.takesScreen, true, "full access takes your screen too")
         XCTAssertEqual(latest.first { $0.id == "unknown" }?.takesScreen, false, "a mode nobody knows never gets your screen")
@@ -156,15 +151,7 @@ final class BothMachinesTests: XCTestCase {
 
     func testAServerFolderThisMacCantMatchNeverTakesYourScreenAndCantVouchForAThreadItStarted() async {
         both = BothMachines(mac: mac, server: server, sendsScreen: true)
-        var lists = both.watchThreads().makeAsyncIterator()
-        let showing = Task { [mac, server] in
-            await until { mac!.isWatched && server!.isWatched }
-            mac!.show([])
-            server!.show([thread("unplaced", at: "/home/someone/kittens/clawde"), thread("nowhere", at: nil), thread("placed", at: "/home/someone/kittens/steve")])
-        }
-        var latest: [AgentThread] = []
-        while latest.count < 3, let next = await lists.next() { latest = next }
-        await showing.value
+        let latest = await listed(mac: [], server: [thread("unplaced", at: "/home/someone/kittens/clawde"), thread("nowhere", at: nil), thread("placed", at: "/home/someone/kittens/steve")])
         XCTAssertEqual(latest.first { $0.id == "placed" }?.takesScreen, true)
         XCTAssertEqual(latest.first { $0.id == "unplaced" }?.takesScreen, false, "it might be the folder of a kitten kept off your screen")
         XCTAssertEqual(latest.first { $0.id == "nowhere" }?.takesScreen, false)
@@ -191,15 +178,7 @@ final class BothMachinesTests: XCTestCase {
         onGeminiFull.provider = "antigravity"
         onGeminiFull.model = "gemini-4-neon"
         let onClaude = thread("claude", at: "/home/someone/kittens/steve", mode: .auto)
-        var lists = both.watchThreads().makeAsyncIterator()
-        let showing = Task { [mac, server] in
-            await until { mac!.isWatched && server!.isWatched }
-            mac!.show([])
-            server!.show([onGrok, onGeminiAuto, onGeminiFull, onClaude])
-        }
-        var latest: [AgentThread] = []
-        while latest.count < 4, let next = await lists.next() { latest = next }
-        await showing.value
+        let latest = await listed(mac: [], server: [onGrok, onGeminiAuto, onGeminiFull, onClaude])
         XCTAssertEqual(latest.first { $0.id == "grok" }?.takesScreen, false, "T3 allows everything in Auto there without asking")
         XCTAssertEqual(latest.first { $0.id == "gemini-auto" }?.takesScreen, false, "Antigravity only takes your screen in full access")
         XCTAssertEqual(latest.first { $0.id == "gemini-full" }?.takesScreen, true)
@@ -482,23 +461,13 @@ final class BothMachinesTests: XCTestCase {
             var settings = Settings()
             settings.phone = true
             let controller = AppController(
-                dependencies: AppDependencies(
-                    backend: backend,
-                    context: FakeContext(log: Log()),
-                    voice: FakeVoice(),
-                    inserter: FakeInserter(),
-                    keys: FakeKeys(),
-                    settings: settings,
-                    saveSettings: { _ in },
-                    kittens: { [self.steve] },
-                    routerFolder: { "/shades/router" },
-                    inbox: Inbox(since: .distantPast),
-                    saveInbox: { _ in },
-                    phoneKeys: MemoryPhoneKeys(),
-                    servePhone: { _ in "https://mac.example.ts.net:4797" },
-                    stopServingPhone: {},
-                    sendPush: { _ in 201 }
-                ),
+                dependencies: .fakes(backend: backend, settings: settings) {
+                    $0.kittens = { [self.steve] }
+                    $0.routerFolder = { "/shades/router" }
+                    $0.servePhone = { _ in "https://mac.example.ts.net:4797" }
+                    $0.stopServingPhone = {}
+                    $0.sendPush = { _ in 201 }
+                },
                 stage: FakeStage(log: Log()),
                 now: { self.clock }
             )

@@ -26,22 +26,15 @@ final class ClaudeFallbackTests: XCTestCase {
         settings.quickMode = .approvalRequired
         settings.frontierMode = .autoAcceptEdits
         controller = AppController(
-            dependencies: AppDependencies(
-                backend: backend,
-                context: FakeContext(log: log),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: settings,
-                saveSettings: { _ in },
-                kittens: { [unowned self] in [self.builder, self.rules] },
-                systemFacts: { HealthFacts() },
-                fileExists: { _ in true },
-                screenBlockGaps: { _ in [] },
-                routerFolder: { "/shades/router" },
-                kittensCheckSummary: { nil },
-                saveClaudeLimit: { [unowned self] in self.savedLimits.append($0) }
-            ),
+            dependencies: .fakes(backend: backend, log: log, settings: settings) {
+                $0.kittens = { [unowned self] in [self.builder, self.rules] }
+                $0.systemFacts = { HealthFacts() }
+                $0.fileExists = { _ in true }
+                $0.screenBlockGaps = { _ in [] }
+                $0.routerFolder = { "/shades/router" }
+                $0.kittensCheckSummary = { nil }
+                $0.saveClaudeLimit = { [unowned self] in self.savedLimits.append($0) }
+            },
             stage: stage,
             now: { [unowned self] in self.clock }
         )
@@ -52,14 +45,7 @@ final class ClaudeFallbackTests: XCTestCase {
         backend.sent.filter { $0.mode == .start }.map(\.prompt)
     }
 
-    private var catSaid: [String] {
-        stage.bubbles.compactMap { bubble in
-            switch bubble {
-            case .line(let text, _), .notice(_, let text, _, _), .reply(let text, _, _, _, _): text
-            default: nil
-            }
-        }
-    }
+    private var catSaid: [String] { stage.catSaid }
 
     private func claudeGoesOut(until resetAt: Date) async {
         controller.threadsChanged([

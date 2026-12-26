@@ -1,6 +1,7 @@
 import Foundation
 import ShadesCore
 @testable import ShadesT3
+import TestSupport
 
 final class MadeUpT3: @unchecked Sendable {
     struct Read: Equatable {

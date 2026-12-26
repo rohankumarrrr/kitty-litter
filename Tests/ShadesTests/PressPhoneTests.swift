@@ -525,13 +525,17 @@ final class PressPhoneTests: XCTestCase {
         try await expect("$('also').checked", true, "Space ticks it")
     }
 
+    private func attachPhoto(file: StaticString = #filePath, line: UInt = #line) async throws {
+        try await phone.tap("#attach", file: file, line: line)
+        try await sheetReady("attachsheet", file: file, line: line)
+        try await phone.tap("#attachmedia", file: file, line: line)
+        try await sheetClosed("attachsheet", file: file, line: line)
+    }
+
     func testPlusAttachesAPhotoThatGoesWithTheMessage() async throws {
         try await open(at: threadKey)
         phone.picks = [try picture()]
-        try await phone.tap("#attach")
-        try await sheetReady("attachsheet")
-        try await phone.tap("#attachmedia")
-        try await sheetClosed("attachsheet")
+        try await attachPhoto()
         try await phone.until("the photo is attached") { try await phone.read("document.querySelectorAll('.attachment:not(.going)').length") as? Int == 1 }
         XCTAssertEqual(phone.panels, 1)
         XCTAssertEqual(phone.uploads.map(\.type), ["image/jpeg"], "made smaller here first")
@@ -547,10 +551,7 @@ final class PressPhoneTests: XCTestCase {
         XCTAssertEqual(phone.panels, 2)
         try await phone.press(.returnKey, on: ".attachment button")
         try await phone.until("Return on ✕ takes it off") { try await phone.read("document.querySelectorAll('.attachment').length") as? Int == 0 }
-        try await phone.tap("#attach")
-        try await sheetReady("attachsheet")
-        try await phone.tap("#attachmedia")
-        try await sheetClosed("attachsheet")
+        try await attachPhoto()
         try await phone.until("and on again") { try await phone.read("document.querySelectorAll('.attachment:not(.going)').length") as? Int == 1 }
         try await phone.tap("#send")
         guard case .send(_, _, _, _, let files, _)? = try await did("send") else { return XCTFail("not a reply") }
@@ -561,10 +562,7 @@ final class PressPhoneTests: XCTestCase {
         try await open(at: threadKey)
         phone.holdingUploads = true
         phone.picks = [try picture()]
-        try await phone.tap("#attach")
-        try await sheetReady("attachsheet")
-        try await phone.tap("#attachmedia")
-        try await sheetClosed("attachsheet")
+        try await attachPhoto()
         try await phone.until("its chip shows while it's still going up") { try await phone.read("document.querySelectorAll('.attachment.going img').length") as? Int == 1 }
         try await expect("/^(\\d+%|Sending…)$/.test(document.querySelector('.attachment.going .state').textContent)", true, "saying how far it's got")
         try await expect("$('send').disabled", true, "with nothing to send until it's up")
@@ -579,10 +577,7 @@ final class PressPhoneTests: XCTestCase {
         try await open(at: threadKey)
         phone.holdingUploads = true
         phone.picks = [try picture(named: "A photo with a very long name from a camera roll somewhere.png")]
-        try await phone.tap("#attach")
-        try await sheetReady("attachsheet")
-        try await phone.tap("#attachmedia")
-        try await sheetClosed("attachsheet")
+        try await attachPhoto()
         try await phone.until("its chip shows while it's going up") { try await phone.read("document.querySelectorAll('.attachment.going .state').length") as? Int == 1 }
         try await expect("(() => { const state = document.querySelector('.attachment .state'); return state.scrollWidth <= state.clientWidth })()", true, "how far it's got reads whole")
         try await expect("(() => { const name = document.querySelector('.attachment .name'); return name.scrollWidth > name.clientWidth })()", true, "and the name is what's cut")
@@ -615,10 +610,7 @@ final class PressPhoneTests: XCTestCase {
             try await open(at: threadKey)
             phone.holdingUploads = true
             phone.picks = try (1...3).map { try picture(named: "photo-\($0).png") }
-            try await phone.tap("#attach")
-            try await sheetReady("attachsheet")
-            try await phone.tap("#attachmedia")
-            try await sheetClosed("attachsheet")
+            try await attachPhoto()
             try await phone.until("the first is going up") { phone.uploads.count == 1 }
 
             try await phone.run("go('shades', 'cut')")
@@ -639,10 +631,7 @@ final class PressPhoneTests: XCTestCase {
         try await open(at: threadKey)
         phone.holdingUploads = true
         phone.picks = [try picture()]
-        try await phone.tap("#attach")
-        try await sheetReady("attachsheet")
-        try await phone.tap("#attachmedia")
-        try await sheetClosed("attachsheet")
+        try await attachPhoto()
         try await phone.until("its chip shows") { try await phone.read("document.querySelectorAll('.attachment.going').length") as? Int == 1 }
         try await phone.until("it's going up") { phone.uploads.count == 1 }
         try await phone.tap(".attachment.going button")
@@ -652,10 +641,7 @@ final class PressPhoneTests: XCTestCase {
 
         phone.holdingUploads = false
         phone.picks = [try picture()]
-        try await phone.tap("#attach")
-        try await sheetReady("attachsheet")
-        try await phone.tap("#attachmedia")
-        try await sheetClosed("attachsheet")
+        try await attachPhoto()
         try await phone.until("another one goes up") { try await phone.read("document.querySelectorAll('.attachment:not(.going)').length") as? Int == 1 }
         try await expect("document.querySelectorAll('.attachment').length", 1, "and the first doesn't come back once the Mac answers")
         try await phone.tap(".attachment button")
@@ -1692,10 +1678,7 @@ final class PressPhoneTests: XCTestCase {
         XCTAssertLessThanOrEqual(capped, 144, "textarea stops growing at 144px")
 
         phone.picks = [try picture(named: "A very wide screenshot file name that should clip cleanly inside the chip.png")]
-        try await phone.tap("#attach")
-        try await sheetReady("attachsheet")
-        try await phone.tap("#attachmedia")
-        try await sheetClosed("attachsheet")
+        try await attachPhoto()
         try await phone.until("attachment chip shown") { try await phone.read("document.querySelectorAll('.attachment:not(.going)').length") as? Int == 1 }
         let chipW = try await phone.read("Math.round(document.querySelector('.attachment').getBoundingClientRect().width)") as? Int ?? 999
         XCTAssertLessThanOrEqual(chipW, 208, "attachment chips cap at 208px")
@@ -2278,10 +2261,7 @@ final class PressPhoneTests: XCTestCase {
         try Data("plain text note".utf8).write(to: textURL)
 
         phone.picks = [photoURL]
-        try await phone.tap("#attach")
-        try await sheetReady("attachsheet")
-        try await phone.tap("#attachmedia")
-        try await sheetClosed("attachsheet")
+        try await attachPhoto()
         try await phone.until("photo uploaded") { try await phone.read("document.querySelectorAll('.attachment:not(.going)').length") as? Int == 1 }
 
         phone.picks = [videoURL]
@@ -2762,11 +2742,7 @@ final class PressPhoneTests: XCTestCase {
 
     private func usage() -> PhoneUsage? {
         let at = Date(timeIntervalSince1970: 1_765_332_000)
-        let read = DemoUsage.read(now: at)
-        let weeks = UsageReport.weeks(for: read.claude, now: at, local: .current)
-        let queries = UsageReport.queries(weeks: weeks, local: .current, now: at, provisional: false)
-        let board = UsageBoard(limits: read.providers, claude: read.claude, weeks: weeks, weekly: DemoUsage.summary(queries.weekly, home: "/home/someone"), daily: DemoUsage.summary(queries.daily, home: "/home/someone"), home: "/home/someone")
-        return PhoneUsage(board, now: at)
+        return PhoneUsage(UsageBoard.demo(at: at), now: at)
     }
 
     func testUsageOpensFromTheHomeListAndItsRangeMeasureAndBarsAnswerATouch() async throws {
@@ -2896,7 +2872,7 @@ final class PressPhoneTests: XCTestCase {
 }
 
 @MainActor
-private final class Phone: NSObject, WKNavigationDelegate, WKUIDelegate {
+final class Phone: NSObject, WKNavigationDelegate, WKUIDelegate {
     static let pass = "a-paired-phone"
     static let code = "ABCD-EFGH"
     static let size = NSSize(width: 390, height: 844)
@@ -3003,7 +2979,7 @@ private final class Phone: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func hold(_ selector: String, _ text: String? = nil, until condition: () async throws -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
-        let down = try await run(Self.fingerDown, ["selector": selector, "text": text ?? NSNull()]) as? String
+        let down = try await run(Self.fingerDown, ["selector": selector, "text": text ?? NSNull(), "point": NSNull()]) as? String
         XCTAssertEqual(down, "down", "pressing \(selector) \(text ?? "")", file: file, line: line)
         try await until("holding \(selector)", file: file, line: line, condition)
         try await run("window.__heldTarget && window.__heldTarget.dispatchEvent(new PointerEvent('pointerup', window.__heldTouch)); window.__heldTarget = null;")
@@ -3055,7 +3031,7 @@ private final class Phone: NSObject, WKNavigationDelegate, WKUIDelegate {
 
         """
 
-    private static let finger = find + """
+    private static let aim = find + """
         if (!node) return 'nothing is ' + selector + (text == null ? '' : ' saying ' + text);
         let box = node.getBoundingClientRect();
         if (!box.width || !box.height) return 'it takes up no room';
@@ -3068,6 +3044,9 @@ private final class Phone: NSObject, WKNavigationDelegate, WKUIDelegate {
         if (!reached()) return 'covered by ' + (hit ? hit.outerHTML.slice(0, 160) : 'nothing');
         const at = { bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, button: 0 };
         const touch = { ...at, pointerId: 1, pointerType: 'touch', isPrimary: true };
+        """
+
+    private static let finger = aim + """
         hit.dispatchEvent(new PointerEvent('pointerdown', touch));
         hit.dispatchEvent(new PointerEvent('pointerup', touch));
         // Outside the repo: WebKit puts the keyboard in a field for a real tap, not for a made-up event.
@@ -3077,18 +3056,7 @@ private final class Phone: NSObject, WKNavigationDelegate, WKUIDelegate {
         return 'tapped';
         """
 
-    private static let fingerDown = find + """
-        if (!node) return 'nothing is ' + selector + (text == null ? '' : ' saying ' + text);
-        let box = node.getBoundingClientRect();
-        if (!box.width || !box.height) return 'it takes up no room';
-        if (box.top < 0 || box.bottom > innerHeight) { node.scrollIntoView({ block: 'center' }); box = node.getBoundingClientRect(); }
-        const centre = () => { const b = node.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; };
-        let [x, y] = centre();
-        let hit = document.elementFromPoint(x, y);
-        const reached = () => hit && (hit === node || node.contains(hit));
-        if (!reached()) { node.scrollIntoView({ block: 'center' }); [x, y] = centre(); hit = document.elementFromPoint(x, y); }
-        if (!reached()) return 'covered by ' + (hit ? hit.outerHTML.slice(0, 160) : 'nothing');
-        const touch = { bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, button: 0, pointerId: 1, pointerType: 'touch', isPrimary: true };
+    private static let fingerDown = aim + """
         window.__heldTarget = hit;
         window.__heldTouch = touch;
         hit.dispatchEvent(new PointerEvent('pointerdown', touch));

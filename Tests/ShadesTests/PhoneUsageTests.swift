@@ -3,19 +3,9 @@ import ShadesCore
 import XCTest
 
 @MainActor
-final class PhoneUsageTests: XCTestCase {
-    private let at = Date(timeIntervalSince1970: 1_765_332_000)
-    private let home = "/home/someone"
-
-    private func board() -> UsageBoard {
-        let read = DemoUsage.read(now: at)
-        let weeks = UsageReport.weeks(for: read.claude, now: at, local: .current)
-        let queries = UsageReport.queries(weeks: weeks, local: .current, now: at, provisional: false)
-        return UsageBoard(limits: read.providers, claude: read.claude, weeks: weeks, weekly: DemoUsage.summary(queries.weekly, home: home), daily: DemoUsage.summary(queries.daily, home: home), home: home)
-    }
-
-    private func config(usage: PhoneUsage?) -> PhoneHubSnapshot.Config {
-        PhoneHubSnapshot.Config(
+extension PhoneHubSnapshot.Config {
+    static func sample(now: Date, timeZone: TimeZone = .current) -> Self {
+        Self(
             macEnvironmentID: "mac-env-1",
             serverSendsScreen: false,
             privateFolders: nil,
@@ -29,17 +19,39 @@ final class PhoneUsageTests: XCTestCase {
             followUpBehavior: .steer,
             lockdown: nil,
             usageLine: nil,
-            usage: usage,
+            usage: nil,
             claudeFallbackResetAt: nil,
             you: nil,
             userStoppedRuns: [:],
             repositoryByPath: [:],
-            now: at
+            now: now,
+            timeZone: timeZone
         )
+    }
+}
+
+extension UsageBoard {
+    static func demo(at now: Date, local: Calendar = .current, home: String = "/home/someone") -> UsageBoard {
+        let read = DemoUsage.read(now: now)
+        let weeks = UsageReport.weeks(for: read.claude, now: now, local: local.timeZone)
+        let queries = UsageReport.queries(weeks: weeks, local: local, now: now, provisional: false)
+        return UsageBoard(limits: read.providers, claude: read.claude, weeks: weeks, weekly: DemoUsage.summary(queries.weekly, home: home), daily: DemoUsage.summary(queries.daily, home: home), home: home)
+    }
+}
+
+@MainActor
+final class PhoneUsageTests: XCTestCase {
+    private let at = Date(timeIntervalSince1970: 1_765_332_000)
+    private let home = "/home/someone"
+
+    private func config(usage: PhoneUsage?) -> PhoneHubSnapshot.Config {
+        var value = PhoneHubSnapshot.Config.sample(now: at)
+        value.usage = usage
+        return value
     }
 
     func testThePhoneGetsTotalsAlreadyAddedUpAndNeverAFolderOrASession() throws {
-        let usage = try XCTUnwrap(PhoneUsage(board(), now: at))
+        let usage = try XCTUnwrap(PhoneUsage(UsageBoard.demo(at: at, home: home), now: at))
         let json = String(decoding: try JSONEncoder().encode(usage), as: UTF8.self)
         XCTAssertFalse(json.contains(home), "no folder on this Mac reaches the phone")
         XCTAssertFalse(json.contains("projects") || json.contains("sessions") || json.contains("~/"), json)
@@ -56,7 +68,7 @@ final class PhoneUsageTests: XCTestCase {
         let book = ChannelBook.build(kittens: [], threads: [], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false)
         let without = PhoneHubSnapshot.build(book: book, kittens: [], priorities: Priorities(), config: config(usage: nil)).object
         XCTAssertNil(without["usage"])
-        let usage = try XCTUnwrap(PhoneUsage(board(), now: at))
+        let usage = try XCTUnwrap(PhoneUsage(UsageBoard.demo(at: at, home: home), now: at))
         let with = PhoneHubSnapshot.build(book: book, kittens: [], priorities: Priorities(), config: config(usage: usage)).object
         let sent = try XCTUnwrap(with["usage"] as? [String: Any])
         XCTAssertEqual((sent["spans"] as? [Any])?.count, 3)

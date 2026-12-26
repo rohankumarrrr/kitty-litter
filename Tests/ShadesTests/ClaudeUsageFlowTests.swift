@@ -16,15 +16,7 @@ final class ClaudeUsageFlowTests: XCTestCase {
         stage: FakeStage,
         settings: Settings = Settings()
     ) -> AppController {
-        var dependencies = AppDependencies(
-            backend: backend,
-            context: FakeContext(log: stage.log),
-            voice: FakeVoice(),
-            inserter: FakeInserter(),
-            keys: FakeKeys(),
-            settings: settings,
-            saveSettings: { _ in }
-        )
+        var dependencies = AppDependencies.fakes(backend: backend, log: stage.log, settings: settings)
         dependencies.kittens = { [self.steve] }
         dependencies.usageLimits = { await backend.usageLimits() }
         dependencies.saveClaudeUsageNotice = { [weak self] in self?.savedNotices.append($0) }

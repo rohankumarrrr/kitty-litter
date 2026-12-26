@@ -26,24 +26,17 @@ final class WaitingOnYouTests: XCTestCase {
         controller = makeController(inbox: Inbox(since: .distantPast))
     }
 
-    private func makeController(inbox: Inbox) -> AppController {
+    private func makeController(inbox: Inbox, kittens: [Kitten]? = nil) -> AppController {
         let controller = AppController(
-            dependencies: AppDependencies(
-                backend: backend,
-                context: FakeContext(log: Log()),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: Settings(),
-                saveSettings: { _ in },
-                kittens: { [unowned self] in [self.clawde, self.site] },
-                home: NSTemporaryDirectory(),
-                routerFolder: { "/shades/router" },
-                reportHealth: { [unowned self] findings, _ in self.health.append(findings) },
-                inbox: inbox,
-                saveInbox: { [unowned self] in self.savedInbox = $0 },
-                notify: { [unowned self] in self.notified.append($0) }
-            ),
+            dependencies: .fakes(backend: backend) {
+                $0.kittens = { [unowned self] in kittens ?? [self.clawde, self.site] }
+                $0.home = NSTemporaryDirectory()
+                $0.routerFolder = { "/shades/router" }
+                $0.reportHealth = { [unowned self] findings, _ in self.health.append(findings) }
+                $0.inbox = inbox
+                $0.saveInbox = { [unowned self] in self.savedInbox = $0 }
+                $0.notify = { [unowned self] in self.notified.append($0) }
+            },
             stage: FakeStage(log: Log()),
             now: { [unowned self] in self.clock }
         )
@@ -466,17 +459,7 @@ final class WaitingOnYouTests: XCTestCase {
 
     func testAQuietKittensRowStaysWhenItsChecksWakeIt() async {
         let quiet = Kitten(name: "Quinn", role: "", covers: "", folder: "/k/quinn")
-        controller = AppController(
-            dependencies: AppDependencies(
-                backend: backend, context: FakeContext(log: Log()), voice: FakeVoice(), inserter: FakeInserter(), keys: FakeKeys(),
-                settings: Settings(), saveSettings: { _ in }, kittens: { [quiet] }, home: NSTemporaryDirectory(),
-                routerFolder: { "/shades/router" }, inbox: Inbox(since: .distantPast), saveInbox: { [unowned self] in self.savedInbox = $0 }
-            ),
-            stage: FakeStage(log: Log()),
-            now: { [unowned self] in self.clock }
-        )
-        controller.threadListWait = 0
-        controller.reportDelay = 0
+        controller = makeController(inbox: Inbox(since: .distantPast), kittens: [quiet])
         let thread = work("q", of: quiet)
         backend.reports["q"] = "Pick A or B?"
         sorts["Pick A or B?"] = "DECISION: Pick A or B?"

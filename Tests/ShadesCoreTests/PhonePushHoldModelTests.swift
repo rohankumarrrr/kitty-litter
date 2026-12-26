@@ -124,15 +124,6 @@ private struct World: Hashable {
         recordSent(due, whileAtMac: atMac)
     }
 
-    static func step(_ name: String, when isPossible: @escaping (World) -> Bool, _ change: @escaping (inout World) -> Void) -> Step<World> {
-        Step(name) { world in
-            guard isPossible(world) else { return nil }
-            var next = world
-            change(&next)
-            return next
-        }
-    }
-
     static let steps: [Step<World>] = [
         step("alert arrives", when: { $0.alerts.count < Self.maxAlerts && $0.threadListArrived }) { world in
             let number = world.alerts.count + 1

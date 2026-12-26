@@ -249,7 +249,7 @@ struct PairingWorld: PhoneModel {
             let reply = reply(to: request)
             phone.answer(request, reply)
             phone.settle()
-            return "the Mac answers the page's \(request.path) with \(Self.describe(reply))"
+            return "the Mac answers the page's \(request.path) with \(StreamWorld.describe(reply))"
         case .drop:
             let request = phone.pending[0]
             phone.answer(request, .unreachable)
@@ -386,14 +386,5 @@ struct PairingWorld: PhoneModel {
         if code == Self.used { return "a code from before" }
         guard let index = codes.firstIndex(where: { $0.shown == code }) else { return "a code" }
         return code == showing?.shown ? "code \(index + 1), showing" : "code \(index + 1), used or replaced"
-    }
-
-    private static func describe(_ reply: PhoneScript.Reply) -> String {
-        switch reply {
-        case .status(let status): return "\(status)"
-        case .json: return "200"
-        case .stream: return "a stream"
-        case .unreachable: return "nothing"
-        }
     }
 }

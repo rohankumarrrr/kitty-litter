@@ -61,10 +61,6 @@ final class PressMarkReadTests: XCTestCase {
         return try XCTUnwrap(nil as NSMenu?, "a right-click on it opens a menu", file: file, line: line)
     }
 
-    private func subviews(of view: NSView) -> [NSView] {
-        view.subviews + view.subviews.flatMap(subviews)
-    }
-
     private func choose(_ title: String, in menu: NSMenu, file: StaticString = #filePath, line: UInt = #line) {
         let index = menu.indexOfItem(withTitle: title)
         XCTAssertGreaterThanOrEqual(index, 0, "\(title) is in \(menu.items.map(\.title))", file: file, line: line)
@@ -93,11 +89,7 @@ final class PressMarkReadTests: XCTestCase {
         XCTAssertTrue(row.accessibilityLabel()?.contains("2 unread") == true, "it says how much is new without opening it")
 
         let menu = row.openContextMenu(at: NSPoint(x: 40, y: 40), in: view)
-        let titles = menu.entries.compactMap { entry -> String? in
-            if case .action(let action) = entry { return action.title }
-            return nil
-        }
-        XCTAssertEqual(titles, [CatWords.newThread, CatWords.markRead, CatWords.markAllRead])
+        XCTAssertEqual(Press.menuTitles(of: menu), [CatWords.newThread, CatWords.markRead, CatWords.markAllRead])
         try chooseOpalMenu(CatWords.markRead, in: menu)
         XCTAssertEqual(sent(), [.markRead(["a", "b"])])
 
@@ -114,11 +106,7 @@ final class PressMarkReadTests: XCTestCase {
         let pepperRow = try XCTUnwrap(view.kittensPanel.kittenButtons[.of(pepper)])
         XCTAssertEqual(pepperRow.unread, 0)
         let menu = pepperRow.openContextMenu(at: NSPoint(x: 40, y: 40), in: view)
-        let titles = menu.entries.compactMap { entry -> String? in
-            if case .action(let action) = entry { return action.title }
-            return nil
-        }
-        XCTAssertEqual(titles, [CatWords.newThread, CatWords.markAllRead])
+        XCTAssertEqual(Press.menuTitles(of: menu), [CatWords.newThread, CatWords.markAllRead])
         menu.dismiss()
         voiceOver(CatWords.markAllRead, on: pepperRow)
         XCTAssertEqual(sent(), [.markRead(["a"])])
@@ -126,27 +114,20 @@ final class PressMarkReadTests: XCTestCase {
         let (_, readView, _) = messages(book(unread: []), at: .channel(.of(steve)))
         let quiet = try XCTUnwrap(readView.kittensPanel.kittenButtons[.of(steve)])
         let quietMenu = quiet.openContextMenu(at: NSPoint(x: 40, y: 40), in: readView)
-        let quietTitles = quietMenu.entries.compactMap { entry -> String? in
-            if case .action(let action) = entry { return action.title }
-            return nil
-        }
-        XCTAssertEqual(quietTitles, [CatWords.newThread], "nothing to mark read")
+        XCTAssertEqual(Press.menuTitles(of: quietMenu), [CatWords.newThread], "nothing to mark read")
         quietMenu.dismiss()
     }
 
     func testShiftEscapeMarksEverythingRead() throws {
         XCTAssertEqual(MessagesShortcut(keyCode: 53, characters: "\u{1b}", modifiers: .shift), .markAllRead, "Slack's own")
         let (panel, _, sent) = messages(book(unread: ["b", "p"]), at: .channel(.of(steve)))
-        for type in [NSEvent.EventType.keyDown, .keyUp] {
-            let event = try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: .shift, timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
-            if type == .keyUp || !panel.performKeyEquivalent(with: event) { panel.sendEvent(event) }
-        }
+        try key("\u{1b}", keyCode: 53, modifiers: .shift, in: panel)
         XCTAssertEqual(sent(), [.markRead(["b", "p"])])
     }
 
     func testRightClickingAThreadInThreadsMarksItReadOrUnread() throws {
         let (_, view, sent) = messages(book(unread: ["a"]), at: .threads)
-        let digests = subviews(of: view.pane).compactMap { $0 as? ThreadDigestRowView }
+        let digests = Press.subviews(of: view.pane).compactMap { $0 as? ThreadDigestRowView }
         XCTAssertEqual(digests.count, 3)
         let unread = try XCTUnwrap(digests.first { $0.accessibilityLabel()?.contains("unread") == true })
         let menu = try rightClick(unread)
@@ -176,20 +157,12 @@ final class PressMarkReadTests: XCTestCase {
         XCTAssertEqual(a.content.isUnread, false)
 
         let menu = b.openContextMenu(at: NSPoint(x: 40, y: 40), in: view)
-        let bTitles = menu.entries.compactMap { entry -> String? in
-            if case .action(let action) = entry { return action.title }
-            return nil
-        }
-        XCTAssertTrue(bTitles.contains(CatWords.markRead))
+        XCTAssertTrue(Press.menuTitles(of: menu).contains(CatWords.markRead))
         try chooseOpalMenu(CatWords.markRead, in: menu)
         XCTAssertEqual(sent(), [.markRead(["b"])])
 
         let readMenu = a.openContextMenu(at: NSPoint(x: 40, y: 40), in: view)
-        let aTitles = readMenu.entries.compactMap { entry -> String? in
-            if case .action(let action) = entry { return action.title }
-            return nil
-        }
-        XCTAssertFalse(aTitles.contains(CatWords.markRead), "one you've read has nothing to mark")
+        XCTAssertFalse(Press.menuTitles(of: readMenu).contains(CatWords.markRead), "one you've read has nothing to mark")
         readMenu.dismiss()
     }
 }

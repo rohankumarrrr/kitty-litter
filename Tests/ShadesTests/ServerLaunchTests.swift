@@ -72,20 +72,13 @@ final class ServerLaunchTests: XCTestCase {
         settings.syncCommand = syncCommand
         let synced = synced!
         controller = AppController(
-            dependencies: AppDependencies(
-                backend: backend,
-                server: server,
-                runSync: { await synced.run($0) },
-                context: FakeContext(log: log),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: settings,
-                saveSettings: { _ in },
-                kittens: { [kitten] },
-                routerFolder: { "/shades/router" },
-                claudeLimit: ClaudeUsageLimit(resetAt: claudeIsOut ? clock.addingTimeInterval(3600) : nil)
-            ),
+            dependencies: .fakes(backend: backend, log: log, settings: settings) {
+                $0.server = server
+                $0.runSync = { await synced.run($0) }
+                $0.kittens = { [kitten] }
+                $0.routerFolder = { "/shades/router" }
+                $0.claudeLimit = ClaudeUsageLimit(resetAt: claudeIsOut ? clock.addingTimeInterval(3600) : nil)
+            },
             stage: stage,
             now: { clock }
         )
@@ -96,14 +89,7 @@ final class ServerLaunchTests: XCTestCase {
 
     private var startedOnThisMac: [AgentPrompt] { backend.sent.filter { $0.mode == .start }.map(\.prompt) }
 
-    private var catSaid: [String] {
-        stage.bubbles.compactMap { bubble in
-            switch bubble {
-            case .line(let text, _), .notice(_, let text, _, _), .reply(let text, _, _, _, _): text
-            default: nil
-            }
-        }
-    }
+    private var catSaid: [String] { stage.catSaid }
 
     func testAKittenSetToRunOnTheServerStartsThereWithYourWordsAndNothingStartsHere() async {
         await start()

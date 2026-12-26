@@ -1,6 +1,7 @@
 import Foundation
 import ShadesCore
 @testable import ShadesT3
+import TestSupport
 import XCTest
 
 final class WorkspaceFileT3Tests: XCTestCase {
@@ -50,11 +51,7 @@ final class WorkspaceFileT3Tests: XCTestCase {
         }
         let lock = NSLock()
         var sawRPCs: [String] = []
-        yours.reply = { frame in
-            if frame.contains("Ping") { return #"{"_tag":"Pong"}"# }
-            guard let request = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any],
-                  let id = request["id"] as? String
-            else { return nil }
+        yours.reply = LocalT3.rpc { frame, _, id, _ in
             lock.withLock { sawRPCs.append(frame) }
             if frame.contains("assets.createUrl") {
                 return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Success","value":{"relativeUrl":"/api/assets/pdf-1"}}}"#
@@ -87,11 +84,7 @@ final class WorkspaceFileT3Tests: XCTestCase {
             return (404, [:], "")
         }
         let elsewherePort = elsewhere.port
-        yours.reply = { frame in
-            if frame.contains("Ping") { return #"{"_tag":"Pong"}"# }
-            guard let request = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any],
-                  let id = request["id"] as? String
-            else { return nil }
+        yours.reply = LocalT3.rpc { frame, _, id, _ in
             if frame.contains("off-origin.pdf") {
                 return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Success","value":{"relativeUrl":"http://localhost:\#(elsewherePort)/take"}}}"#
             }
@@ -125,12 +118,7 @@ final class WorkspaceFileT3Tests: XCTestCase {
         let yours = try await baseServer()
         let lock = NSLock()
         var readFilePayloads: [[String: Any]] = []
-        yours.reply = { frame in
-            if frame.contains("Ping") { return #"{"_tag":"Pong"}"# }
-            guard let request = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any],
-                  let id = request["id"] as? String,
-                  let tag = request["tag"] as? String
-            else { return nil }
+        yours.reply = LocalT3.rpc { _, request, id, tag in
             if tag == "orchestration.getThreadProjection" {
                 return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Success","value":{"thread":{"title":"Work","projectId":"p1","worktreePath":"/worktrees/t-1"},"runs":[],"turnItems":[]}}}"#
             }
@@ -204,11 +192,7 @@ final class WorkspaceFileT3Tests: XCTestCase {
             return (404, [:], "")
         }
         let elsewherePort = elsewhere.port
-        yours.reply = { frame in
-            if frame.contains("Ping") { return #"{"_tag":"Pong"}"# }
-            guard let request = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any],
-                  let id = request["id"] as? String
-            else { return nil }
+        yours.reply = LocalT3.rpc { frame, _, id, _ in
             if frame.contains("att-json") {
                 return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Success","value":{"relativeUrl":"/api/assets/att-json"}}}"#
             }
@@ -244,12 +228,7 @@ final class WorkspaceFileT3Tests: XCTestCase {
         let sawProjection = expectation(description: "getThreadProjection answered")
         let sawShell = expectation(description: "subscribeShell started")
         sawShell.assertForOverFulfill = false
-        yours.reply = { frame in
-            if frame.contains("Ping") { return #"{"_tag":"Pong"}"# }
-            guard let object = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any],
-                  let id = object["id"] as? String,
-                  let tag = object["tag"] as? String
-            else { return nil }
+        yours.reply = LocalT3.rpc { _, _, id, tag in
             if tag == "orchestration.getThreadProjection" {
                 sawProjection.fulfill()
                 return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Success","value":{"thread":{"title":"Root","projectId":"p1","worktreePath":null},"runs":[],"turnItems":[]}}}"#
@@ -289,12 +268,7 @@ final class WorkspaceFileT3Tests: XCTestCase {
                 return (404, [:], "")
             }
         }
-        yours.reply = { frame in
-            if frame.contains("Ping") { return #"{"_tag":"Pong"}"# }
-            guard let request = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any],
-                  let id = request["id"] as? String,
-                  let tag = request["tag"] as? String
-            else { return nil }
+        yours.reply = LocalT3.rpc { frame, request, id, tag in
             if tag == "orchestration.getThreadProjection" {
                 return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Success","value":{"thread":{"title":"Work","projectId":"p1","worktreePath":"/worktrees/t-1"},"runs":[],"turnItems":[]}}}"#
             }

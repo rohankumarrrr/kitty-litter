@@ -122,15 +122,6 @@ private struct World: Hashable {
         }
     }
 
-    static func step(_ name: String, when isPossible: @escaping (World) -> Bool, _ change: @escaping (inout World) -> Void) -> Step<World> {
-        Step(name) { world in
-            guard isPossible(world) else { return nil }
-            var next = world
-            change(&next)
-            return next
-        }
-    }
-
     static let steps: [Step<World>] = [
         step("start", when: { !$0.started }) { world in
             world.started = true

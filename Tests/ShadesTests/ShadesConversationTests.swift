@@ -1,5 +1,6 @@
 @testable import Shades
 import ShadesCore
+import TestSupport
 import XCTest
 
 @MainActor
@@ -18,17 +19,10 @@ final class ShadesConversationTests: XCTestCase {
     private func makeController() -> AppController {
         let log = Log()
         return AppController(
-            dependencies: AppDependencies(
-                backend: FakeBackend(),
-                context: FakeContext(log: log),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: Settings(),
-                saveSettings: { _ in },
-                kittens: { [steve] in [steve] },
-                routerFolder: { "/shades/router" }
-            ),
+            dependencies: .fakes(log: log) {
+                $0.kittens = { [steve] in [steve] }
+                $0.routerFolder = { "/shades/router" }
+            },
             stage: FakeStage(log: log),
             now: { [at] in at.addingTimeInterval(60) }
         )
@@ -116,10 +110,7 @@ final class ShadesConversationTests: XCTestCase {
         books = []
         feed.onChange = { [unowned self] in self.books.append($0) }
         _ = feed.open(threads: [thread])
-        for _ in 0..<400 {
-            if books.contains(where: { !$0.isReading }) { break }
-            try? await Task.sleep(for: .milliseconds(5))
-        }
+        await until { self.books.contains { !$0.isReading } }
         feed.close()
         let read = try XCTUnwrap(books.first { !$0.isReading })
         XCTAssertEqual(read.shadesMessages.first?.text, question)

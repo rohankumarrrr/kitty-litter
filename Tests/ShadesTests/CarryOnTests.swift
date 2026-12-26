@@ -33,23 +33,16 @@ final class CarryOnTests: XCTestCase {
         return .load(from: file)
     }
 
-    private func launch() -> AppController {
+    private func launch(backend: AgentBackend? = nil) -> AppController {
         let controller = AppController(
-            dependencies: AppDependencies(
-                backend: backend,
-                context: FakeContext(log: Log()),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: settings,
-                saveSettings: { _ in },
-                kittens: { [unowned self] in self.kittens },
-                routerFolder: { "/shades/router" },
-                inbox: savedInbox,
-                saveInbox: { [unowned self] in self.savedInbox = $0 },
-                claudeLimit: savedLimit,
-                saveClaudeLimit: { [unowned self] in self.savedLimit = Self.onDisk($0) }
-            ),
+            dependencies: .fakes(backend: backend ?? self.backend, settings: settings) {
+                $0.kittens = { [unowned self] in self.kittens }
+                $0.routerFolder = { "/shades/router" }
+                $0.inbox = savedInbox
+                $0.saveInbox = { [unowned self] in self.savedInbox = $0 }
+                $0.claudeLimit = savedLimit
+                $0.saveClaudeLimit = { [unowned self] in self.savedLimit = Self.onDisk($0) }
+            },
             stage: stage,
             now: { [unowned self] in self.clock }
         )
@@ -1323,26 +1316,7 @@ final class CarryOnTests: XCTestCase {
             }
             return try await self.backend.setMode(mode, of: id, from: expected)
         }
-        let app = AppController(
-            dependencies: AppDependencies(
-                backend: wrapper,
-                context: FakeContext(log: Log()),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: settings,
-                saveSettings: { _ in },
-                kittens: { [unowned self] in self.kittens },
-                routerFolder: { "/shades/router" },
-                inbox: savedInbox,
-                saveInbox: { [unowned self] in self.savedInbox = $0 },
-                claudeLimit: savedLimit,
-                saveClaudeLimit: { [unowned self] in self.savedLimit = Self.onDisk($0) }
-            ),
-            stage: stage,
-            now: { [unowned self] in self.clock }
-        )
-        app.askT3AgainAfter = 0.002
+        let app = launch(backend: wrapper)
 
         app.threadsChanged([])
         await until { setModeEntered }
@@ -1370,23 +1344,8 @@ final class CarryOnTests: XCTestCase {
         var limit = ClaudeUsageLimit(resetAt: resetAt)
         limit.willSwitch("srv-settled", to: .fallback, insteadOf: .frontier, before: "r1", on: .server)
         limit.didSwitch("srv-settled")
-        let restarted = AppController(
-            dependencies: AppDependencies(
-                backend: both,
-                context: FakeContext(log: Log()),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: settings,
-                saveSettings: { _ in },
-                kittens: { self.kittens },
-                inbox: Inbox(since: .distantPast),
-                claudeLimit: limit.kept,
-                saveClaudeLimit: { self.savedLimit = $0 }
-            ),
-            stage: FakeStage(log: Log()),
-            now: { self.clock }
-        )
+        savedLimit = Self.onDisk(limit)
+        let restarted = launch(backend: both)
         restarted.askT3AgainAfter = 0.01
         clock = resetAt.addingTimeInterval(1)
         restarted.threadsChanged([])

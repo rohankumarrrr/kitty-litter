@@ -353,17 +353,10 @@ final class ChannelLoadingAndActivityRowTests: XCTestCase {
         let log = Log()
         let stage = FakeStage(log: log)
         let controller = AppController(
-            dependencies: AppDependencies(
-                backend: both,
-                server: both,
-                context: FakeContext(log: log),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: Settings(),
-                saveSettings: { _ in },
-                kittens: { [alpha] in [alpha] }
-            ),
+            dependencies: .fakes(backend: both, log: log) {
+                $0.server = both
+                $0.kittens = { [alpha] in [alpha] }
+            },
             stage: stage,
             now: { [baseTime] in baseTime }
         )
@@ -398,16 +391,9 @@ final class ChannelLoadingAndActivityRowTests: XCTestCase {
 
         let log = Log()
         let controller = AppController(
-            dependencies: AppDependencies(
-                backend: backend,
-                context: FakeContext(log: log),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: Settings(),
-                saveSettings: { _ in },
-                kittens: { [alpha] in [alpha] }
-            ),
+            dependencies: .fakes(backend: backend, log: log) {
+                $0.kittens = { [alpha] in [alpha] }
+            },
             stage: FakeStage(log: log),
             now: { clock }
         )

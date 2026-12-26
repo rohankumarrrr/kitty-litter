@@ -1,61 +1,11 @@
 @testable import Shades
 import ShadesCore
-import TestSupport
 import XCTest
 
 @MainActor
 final class UsageForPhoneTests: XCTestCase {
-    private final class Clock: @unchecked Sendable {
-        var now = Date(timeIntervalSince1970: 1_765_332_000)
-    }
-
-    private let clock = Clock()
-    private var stage: FakeStage!
-
-    private func controller(reads: @escaping @Sendable (UsageQuery) async throws -> UsageSummary) -> AppController {
-        let log = Log()
-        stage = FakeStage(log: log)
-        var settings = Settings()
-        settings.phone = true
-        var dependencies = AppDependencies(
-            backend: FakeBackend(),
-            context: FakeContext(log: log),
-            voice: FakeVoice(),
-            inserter: FakeInserter(),
-            keys: FakeKeys(),
-            settings: settings,
-            saveSettings: { _ in }
-        )
-        let clock = clock
-        dependencies.usageLimits = { DemoUsage.read(now: clock.now) }
-        dependencies.usageSummary = reads
-        return AppController(dependencies: dependencies, stage: stage, now: { clock.now })
-    }
-
-    private func fiveMinuteRefresh(_ controller: AppController) async {
-        controller.refreshClaudeUsageIfNeeded(force: true)
-        await until { controller.claudeUsageTask == nil && controller.usageBoardTask == nil }
-    }
-
-    func testThePhonesTotalsAreReadAgainEveryHalfHourEvenWithTheMacPageOpen() async throws {
-        let asked = Asked()
-        let controller = controller(reads: { query in
-            await asked.add(query)
-            return DemoUsage.summary(query, home: "/home/someone")
-        })
-        controller.usagePageOpened()
-        await until { controller.usageBoardTask == nil }
-        let afterOpen = await asked.queries.count
-        for _ in 0..<24 {
-            clock.now = clock.now.addingTimeInterval(5 * 60)
-            await fiveMinuteRefresh(controller)
-        }
-        let afterTwoHours = await asked.queries.count
-        XCTAssertGreaterThan(afterTwoHours, afterOpen, "the phone's totals should be read again about every 30 minutes")
-    }
-
     func testUsageWordsReachTheHubCleanedAndWithoutT3sOwnErrorText() throws {
-        let at = clock.now
+        let at = Date(timeIntervalSince1970: 1_765_332_000)
         let read = DemoUsage.read(now: at)
         let weeks = UsageReport.weeks(for: read.claude, now: at, local: .current)
         let problem = "ENOENT: open '/Users/someone/.claude/projects/-Users-someone-kittens-pepper/1b2c.jsonl' <screen>bank balance</screen> ~/Library/Application Support/shades/captures/shot.png"
@@ -64,13 +14,9 @@ final class UsageForPhoneTests: XCTestCase {
         let board = UsageBoard(limits: providers, claude: read.claude, weeks: weeks, weekly: nil, daily: nil, problem: problem, home: "/Users/someone")
         let usage = try XCTUnwrap(PhoneUsage(board, now: at))
         let book = ChannelBook.build(kittens: [], threads: [], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false)
-        let config = PhoneHubSnapshot.Config(
-            macEnvironmentID: "mac-env-1", serverSendsScreen: false, privateFolders: nil,
-            quickModel: .quick, frontierModel: .frontier, fallbackModel: .fallback, workMode: .fullAccess,
-            channelNotifications: [:], notifyFinished: .off, doNotDisturb: false, followUpBehavior: .steer,
-            lockdown: nil, usageLine: problem, usage: usage, claudeFallbackResetAt: nil, you: nil,
-            userStoppedRuns: [:], repositoryByPath: [:], now: at
-        )
+        var config = PhoneHubSnapshot.Config.sample(now: at)
+        config.usageLine = problem
+        config.usage = usage
         let snapshot = PhoneHubSnapshot.build(book: book, kittens: [], priorities: Priorities(), config: config).object
         let sent = try XCTUnwrap(snapshot["usage"] as? [String: Any])
         XCTAssertEqual(sent["problem"] as? String, UsageWords.phoneProblem, "the phone hears that T3 couldn't, not T3's own error text")
@@ -81,7 +27,7 @@ final class UsageForPhoneTests: XCTestCase {
     }
 }
 
-private actor Asked {
+actor Asked {
     var queries: [UsageQuery] = []
     func add(_ query: UsageQuery) { queries.append(query) }
 }
@@ -90,10 +36,7 @@ private actor Asked {
 final class UsageForPhonePageTests: XCTestCase {
     func testGoingBackFromUsageTakesTheBoardAwayAtOnce() throws {
         let at = Date(timeIntervalSince1970: 1_765_332_000)
-        let read = DemoUsage.read(now: at)
-        let weeks = UsageReport.weeks(for: read.claude, now: at, local: .current)
-        let queries = UsageReport.queries(weeks: weeks, local: .current, now: at, provisional: false)
-        let board = UsageBoard(limits: read.providers, claude: read.claude, weeks: weeks, weekly: DemoUsage.summary(queries.weekly, home: "/home/someone"), daily: DemoUsage.summary(queries.daily, home: "/home/someone"), home: "/home/someone")
+        let board = UsageBoard.demo(at: at)
         let usage = try XCTUnwrap(PhoneUsage(board, now: at))
         let book = ChannelBook.build(kittens: [], threads: [], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false)
         let phone = PhoneScript(at: PhonePlace.usage)

@@ -343,7 +343,7 @@ struct StreamWorld: PhoneModel {
         request.act.map { "the page's \($0)" } ?? "the page's \(request.path)"
     }
 
-    private static func describe(_ reply: PhoneScript.Reply) -> String {
+    static func describe(_ reply: PhoneScript.Reply) -> String {
         switch reply {
         case .status(let status): return "\(status)"
         case .json: return "200"

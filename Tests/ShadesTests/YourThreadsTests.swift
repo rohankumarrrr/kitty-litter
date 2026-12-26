@@ -33,21 +33,14 @@ final class YourThreadsTests: XCTestCase {
     private func makeController(inbox: Inbox = Inbox(since: .distantPast)) -> AppController {
         stage = FakeStage(log: Log())
         let controller = AppController(
-            dependencies: AppDependencies(
-                backend: backend,
-                context: FakeContext(log: Log()),
-                voice: FakeVoice(),
-                inserter: FakeInserter(),
-                keys: FakeKeys(),
-                settings: settings,
-                saveSettings: { _ in },
-                kittens: { [steve] in [steve] },
-                home: NSTemporaryDirectory(),
-                routerFolder: { "/shades/router" },
-                inbox: inbox,
-                saveInbox: { [unowned self] in self.savedInbox = $0 },
-                notify: { [unowned self] in self.notified.append($0) }
-            ),
+            dependencies: .fakes(backend: backend, settings: settings) {
+                $0.kittens = { [steve] in [steve] }
+                $0.home = NSTemporaryDirectory()
+                $0.routerFolder = { "/shades/router" }
+                $0.inbox = inbox
+                $0.saveInbox = { [unowned self] in self.savedInbox = $0 }
+                $0.notify = { [unowned self] in self.notified.append($0) }
+            },
             stage: stage,
             now: { [unowned self] in self.clock }
         )

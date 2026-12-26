@@ -15,15 +15,7 @@ final class UsageBoardFlowTests: XCTestCase {
     private func controller(reads: @escaping @Sendable (UsageQuery) async throws -> UsageSummary) -> AppController {
         let log = Log()
         stage = FakeStage(log: log)
-        var dependencies = AppDependencies(
-            backend: FakeBackend(),
-            context: FakeContext(log: log),
-            voice: FakeVoice(),
-            inserter: FakeInserter(),
-            keys: FakeKeys(),
-            settings: Settings(),
-            saveSettings: { _ in }
-        )
+        var dependencies = AppDependencies.fakes(log: log)
         let now = clock
         dependencies.usageLimits = { DemoUsage.read(now: now) }
         dependencies.usageSummary = reads
@@ -70,9 +62,4 @@ final class UsageBoardFlowTests: XCTestCase {
         controller.applyUsageLimits(DemoUsage.read(now: clock))
         XCTAssertEqual(stage.usageBoards.count, shown, "a closed page isn't sent new numbers")
     }
-}
-
-private actor Asked {
-    var queries: [UsageQuery] = []
-    func add(_ query: UsageQuery) { queries.append(query) }
 }
