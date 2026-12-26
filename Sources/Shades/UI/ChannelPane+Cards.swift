@@ -31,9 +31,11 @@ extension ChannelPane {
         return parts.indices.contains(index) ? (index, parts[index]) : nil
     }
 
-    func answer(_ question: AgentQuestion, with answer: [String]) {
+    func answer(_ question: AgentQuestion, with answer: [String], recordedOnCard: Bool = false) {
         let answers = (parts.answers[question.shown] ?? []) + [answer]
-        guard answers.count < question.form?.parts.count ?? 1 else { return send(answers, to: question) }
+        guard answers.count < question.form?.parts.count ?? 1 else {
+            return send(answers, to: question, recordedOnCard: recordedOnCard)
+        }
         parts.picked[question.shown] = nil
         parts.answers[question.shown] = answers
         rebuild(.question(question))
@@ -41,24 +43,34 @@ extension ChannelPane {
         arrange(force: true)
     }
 
-    func send(_ answers: [[String]], to question: AgentQuestion) {
+    func send(_ answers: [[String]], to question: AgentQuestion, recordedOnCard: Bool = false) {
         parts.picked[question.shown] = nil
-        let beganOnTheCard = parts.answers.removeValue(forKey: question.shown) != nil
-        if beganOnTheCard || (question.form?.parts.count ?? 1) > 1 { recordEveryPart(answers, of: question) }
+        parts.answers.removeValue(forKey: question.shown)
+        if !recordedOnCard { recordEveryPart(answers, of: question) }
         onAction?(.answer(question, answers))
         updateComposer()
         arrange(force: true)
     }
 
     private func recordEveryPart(_ answers: [[String]], of question: AgentQuestion) {
-        let said = zip(question.form?.parts ?? [], answers).map { part, answer in
-            (question: part.text, answer: CatWords.answer(answer, to: part))
+        let parts = question.form?.parts ?? []
+        let said: [(question: String, answer: String)] = if !parts.isEmpty {
+            zip(parts, answers).map { part, answer in
+                (question: part.text, answer: CatWords.answer(answer, to: part))
+            }
+        } else {
+            answers.map { answer in
+                let text = answer.joined(separator: ", ").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                return (question: question.text, answer: text)
+            }
         }
+        let title = said.count == 1 && !said[0].question.isEmpty ? said[0].question : CatWords.yourAnswers
+        let body = said.count == 1 ? "> \(said[0].answer)" : said.map { "\($0.question)\n\n> \($0.answer)" }.joined(separator: "\n\n")
         recordAnswered(
             DecisionCardView.Answered(id: question.id, summaryLine: CatWords.answered(said.map(\.answer)), pickedOptionIDs: []),
-            title: CatWords.yourAnswers,
+            title: title,
             subtitle: subtitle(book?.kitten(of: question.id), title: question.threadTitle),
-            bodyText: said.map { "\($0.question)\n\n> \($0.answer)" }.joined(separator: "\n\n"),
+            bodyText: body,
             bodyIsCode: false,
             review: nil
         )
@@ -212,6 +224,7 @@ extension ChannelPane {
         var multiSubmitTitle = CatWords.sendPicked
         var footer = question.form == nil ? CatWords.answerInT3 : nil
 
+        let isOneOfSeveral = (question.form?.parts.count ?? 1) > 1
         if let (index, part) = part(of: question) {
             let count = question.form?.parts.count ?? 1
             title = CatWords.part(index, of: count, part.text)
@@ -226,7 +239,7 @@ extension ChannelPane {
                     detail: nil,
                     confirmTitle: index + 1 < count ? CatWords.nextPart : part.options[option],
                     summaryVerb: "Answered",
-                    run: { [weak self] in self?.answer(question, with: [value]) }
+                    run: { [weak self] in self?.answer(question, with: [value], recordedOnCard: !isOneOfSeveral) }
                 )
             }
             if part.takesOwnWords {
@@ -256,10 +269,9 @@ extension ChannelPane {
             card.onSubmitMulti = { [weak self] pickedIDs in
                 let ordered = part.values.filter(pickedIDs.contains)
                 guard !ordered.isEmpty else { return }
-                self?.answer(question, with: ordered)
+                self?.answer(question, with: ordered, recordedOnCard: !isOneOfSeveral)
             }
         }
-        let isOneOfSeveral = (question.form?.parts.count ?? 1) > 1
         wireFold(on: card, title: title, subtitle: sub, bodyText: nil, bodyIsCode: false, review: nil, isOneOfSeveral: isOneOfSeveral)
         return card
     }

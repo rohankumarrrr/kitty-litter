@@ -283,6 +283,123 @@ final class ActivityAndDecisionsTests: XCTestCase {
         }
     }
 
+    func testASinglePartQuestionAnsweredInTheDrawerOrComposerSaysYourAnswer() throws {
+        let thread = AgentThread(id: "t1", title: "Deploy site", projectTitle: "Steve", status: .waitingForAnswer, model: "m", updatedAt: now, projectPath: "/k/steve")
+        let question = AgentQuestion(id: "q1", threadID: "t1", threadTitle: "Deploy site", text: "Which font?", form: AnswerForm(parts: [
+            AnswerForm.Part(key: "font", text: "Which font?", options: ["Serif", "Sans"], values: ["s", "n"], takesOwnWords: true),
+        ]))
+        let book = { [unowned self] (questions: [AgentQuestion], sending: Set<String>) in
+            ChannelBook.build(
+                kittens: [steve],
+                threads: [thread],
+                transcripts: ["t1": [Exchange(id: "e1", asker: .you, askedAt: now.addingTimeInterval(-600), ask: "Change the font.", reply: "Which one?", repliedAt: now.addingTimeInterval(-300))]],
+                isReading: false,
+                unreadable: 0,
+                cantReachT3: false,
+                waiting: Waiting(questions: questions, owners: ["q1": steve.id], listed: ["q1": "t1"], sendingAnswers: sending)
+            )
+        }
+        let paths: [(name: String, expectedSummary: String, expectedAnswers: [[String]], expectedWord: String, answer: (ChannelsView, ChannelPane) throws -> Void)] = [
+            ("picked in the drawer", "Answered: Sans", [["n"]], "Sans", { _, pane in
+                let drawer = pane.composer.questionDrawer
+                XCTAssertTrue(drawer.pickNumberKey(2))
+                try Press.click(drawer.advance)
+            }),
+            ("typed in the drawer", "Answered: Mono", [["Mono"]], "Mono", { _, pane in
+                XCTAssertTrue(pane.composer.questionDrawer.answerCurrentPart(with: "Mono"))
+            }),
+            ("typed in the composer after dismissing the drawer", "Answered: Mono", [["Mono"]], "Mono", { view, pane in
+                try Press.click(pane.composer.questionDrawer.dismiss)
+                view.layoutSubtreeIfNeeded()
+                XCTAssertTrue(pane.composer.questionDrawer.isHidden)
+                pane.composer.textView.string = "Mono"
+                XCTAssertTrue(pane.composer.textView(pane.composer.textView, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+            }),
+        ]
+        for (name, expectedSummary, expectedAnswers, expectedWord, answer) in paths {
+            let view = ChannelsView()
+            let window = hostWindow(view)
+            var actions: [MessagesAction] = []
+            view.onAction = { actions.append($0) }
+            view.show(book([question], []))
+            view.select(.thread("t1", in: .channel(.of(steve))))
+            view.layoutSubtreeIfNeeded()
+            let pane = view.threadPane
+
+            try answer(view, pane)
+            XCTAssertEqual(actions, [.answer(question, expectedAnswers)], name)
+            XCTAssertEqual(pane.answeredDecisions["t1"]?.count, 1, name)
+            view.show(book([question], ["q1"]))
+            view.show(book([], []))
+            view.layoutSubtreeIfNeeded()
+
+            let folded = pane.shownDecisionCards.filter(\.isFolded)
+            XCTAssertEqual(folded.count, 1, name)
+            let row = try XCTUnwrap(folded.first, "nothing says what you answered \(name)")
+            XCTAssertEqual(row.answeredSummary, expectedSummary, name)
+            XCTAssertEqual(row.title, "Which font?", name)
+            row.toggleExpandedWhenFolded()
+            let words = row.textBlocks.map(\.string).joined(separator: "\n")
+            XCTAssertTrue(words.contains(expectedWord), "\(expectedWord) isn't in [\(words)]")
+            withExtendedLifetime(window) {}
+        }
+    }
+
+    func testASinglePartQuestionAnsweredOnItsCardRecordsOnce() throws {
+        let thread = AgentThread(id: "t1", title: "Deploy site", projectTitle: "Steve", status: .waitingForAnswer, model: "m", updatedAt: now, projectPath: "/k/steve")
+        let singlePick = AgentQuestion(id: "q1", threadID: "t1", threadTitle: "Deploy site", text: "Which font?", form: AnswerForm(parts: [
+            AnswerForm.Part(key: "font", text: "Which font?", options: ["Serif", "Sans"], values: ["s", "n"], takesOwnWords: false),
+        ]))
+        let multiPick = AgentQuestion(id: "q2", threadID: "t1", threadTitle: "Deploy site", text: "Which pages?", form: AnswerForm(parts: [
+            AnswerForm.Part(key: "pages", text: "Which pages?", options: ["Home", "Pricing", "Blog"], values: ["h", "p", "b"], takesOwnWords: false, picksSeveral: true),
+        ]))
+        let book = { [unowned self] (questions: [AgentQuestion], sending: Set<String>) in
+            ChannelBook.build(
+                kittens: [steve],
+                threads: [thread],
+                transcripts: ["t1": [Exchange(id: "e1", asker: .you, askedAt: now.addingTimeInterval(-600), ask: "Update site.", reply: "Which?", repliedAt: now.addingTimeInterval(-300))]],
+                isReading: false,
+                unreadable: 0,
+                cantReachT3: false,
+                waiting: Waiting(questions: questions, owners: Dictionary(uniqueKeysWithValues: questions.map { ($0.id, steve.id) }), listed: Dictionary(uniqueKeysWithValues: questions.map { ($0.id, "t1") }), sendingAnswers: sending)
+            )
+        }
+        let cases: [(name: String, question: AgentQuestion, expectedAnswers: [[String]], expectedSummary: String, pick: (DecisionCardView) -> Void)] = [
+            ("single pick", singlePick, [["n"]], "Answered: Which font?", { card in
+                card.toggleOption(at: 1)
+                card.confirmPicked()
+            }),
+            ("multi pick", multiPick, [["h", "b"]], "Answered: Home, Blog", { card in
+                card.toggleOption(at: 2)
+                card.toggleOption(at: 0)
+                card.confirmPicked()
+            }),
+        ]
+        for (name, question, expectedAnswers, expectedSummary, pick) in cases {
+            let view = ChannelsView()
+            let window = hostWindow(view)
+            var actions: [MessagesAction] = []
+            view.onAction = { actions.append($0) }
+            view.show(book([question], []))
+            view.select(.thread("t1", in: .channel(.of(steve))))
+            view.layoutSubtreeIfNeeded()
+            let pane = view.threadPane
+
+            let card = try XCTUnwrap(pane.shownDecisionCards.first)
+            pick(card)
+            XCTAssertEqual(actions, [.answer(question, expectedAnswers)], name)
+            XCTAssertEqual(pane.answeredDecisions["t1"]?.count, 1, name)
+            view.show(book([question], [question.id]))
+            view.show(book([], []))
+            view.layoutSubtreeIfNeeded()
+
+            let folded = pane.shownDecisionCards.filter(\.isFolded)
+            XCTAssertEqual(folded.count, 1, name)
+            XCTAssertEqual(folded.first?.answeredSummary, expectedSummary, name)
+            withExtendedLifetime(window) {}
+        }
+    }
+
     func testAnAnswerToOnePartIsNeverSaidWhenTheRestWasAnsweredSomewhereElse() throws {
         let thread = AgentThread(id: "t1", title: "Deploy site", projectTitle: "Steve", status: .waitingForAnswer, model: "m", updatedAt: now, projectPath: "/k/steve")
         let parts = ["Which font?", "Which page?"].map { AnswerForm.Part(key: $0, text: $0, options: ["One", "Two"], values: ["1", "2"], takesOwnWords: false) }
