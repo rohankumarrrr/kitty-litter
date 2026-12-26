@@ -512,10 +512,8 @@ export class ServerRouter {
       throw new Error(takesNoFiles(kitten.name));
     }
     const uploaded = [];
-    if (files.length > 0 && allowsFiles) {
-      for (const file of files) {
-        uploaded.push(await this.t3.uploadAttachment(file));
-      }
+    for (const file of files) {
+      uploaded.push(await this.t3.uploadAttachment(file));
     }
     const prompt = formatKittenPrompt({
       kitten,

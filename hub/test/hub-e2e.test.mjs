@@ -7,7 +7,7 @@ import { OFF_CLAUDE_FRONT_DOOR_REMINDER } from '../src/router.mjs';
 import { createHubServer } from '../src/server.mjs';
 import { sha256Hex } from '../src/state.mjs';
 import { buildStandbyPhoneView } from '../src/view.mjs';
-import { connectFakeMacBridge, createFakeT3Server, makeSignedToken, makeTempDir } from './helpers.mjs';
+import { connectFakeMacBridge, createFakeT3Server, fakeCliSession, makeActPost, makeSignedToken, makeTempDir, waitForT3 } from './helpers.mjs';
 
 async function openSseReader(url, token) {
   const controller = new AbortController();
@@ -153,9 +153,7 @@ describe('Always-On Mobile Hub end-to-end lifecycle', () => {
     };
 
     const pushesSent = [];
-    const execFileImpl = async () => ({
-      stdout: JSON.stringify({ sessionId: 'sess-live', token: t3Token, expiresAt: new Date(Date.now() + 20 * 86_400_000).toISOString() }),
-    });
+    const execFileImpl = fakeCliSession('sess-live', t3Token);
 
     let hub = createHubServer({
       host: '127.0.0.1',
@@ -172,18 +170,7 @@ describe('Always-On Mobile Hub end-to-end lifecycle', () => {
     let { port } = await hub.start();
     let base = `http://127.0.0.1:${port}`;
 
-    await new Promise((resolve) => {
-      if (hub.t3.connected && hub.t3.threads.size > 0 && hub.t3.scheduledTasks.size > 0) return resolve();
-      const check = () => {
-        if (hub.t3.connected && hub.t3.threads.size > 0 && hub.t3.scheduledTasks.size > 0) {
-          hub.t3.off('shell', check);
-          hub.t3.off('schedules', check);
-          resolve();
-        }
-      };
-      hub.t3.on('shell', check);
-      hub.t3.on('schedules', check);
-    });
+    await waitForT3(hub, () => hub.t3.threads.size > 0 && hub.t3.scheduledTasks.size > 0);
 
     const proxiedRequests = [];
     const mac = await connectFakeMacBridge(port, bridgeToken, {
@@ -364,11 +351,7 @@ describe('Always-On Mobile Hub end-to-end lifecycle', () => {
       assert.equal(voiceAsleep.status, 503);
       assert.deepEqual(await voiceAsleep.json(), { error: 'unavailable' });
 
-      const actPost = (payload) => fetch(`${base}/act`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${phoneToken}`, 'Content-Type': 'application/json', 'X-Shades': '1' },
-        body: JSON.stringify(payload),
-      });
+      const actPost = makeActPost(base, phoneToken);
 
       const sendToMacKitten = await actPost({ act: 'send', key: 'c:/Users/example/kittens/beta', text: 'hello' });
       assert.equal(sendToMacKitten.status, 409);
@@ -446,12 +429,6 @@ describe('Always-On Mobile Hub end-to-end lifecycle', () => {
       assert.ok(routerLaunch.payload.initialMessage.text.includes(OFF_CLAUDE_FRONT_DOOR_REMINDER));
       assert.ok(hub.state.localRoutes.some((r) => r.kind === 'answered' && r.answer.includes('asleep')));
 
-      fakeT3.broadcastShell({
-        kind: 'thread.updated',
-        location: 'active',
-        thread: { ...fakeT3.threads.get('th-srv-1'), status: 'completed', pendingRuntimeRequest: null, latestRunId: 'run-srv-done' },
-      });
-      await new Promise((r) => setTimeout(r, 100));
       assert.ok(pushesSent.length >= 1);
 
       mac.ws.close();

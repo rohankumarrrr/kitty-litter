@@ -8,20 +8,7 @@ import { createHubServer } from '../src/server.mjs';
 import { HubState, sha256Hex } from '../src/state.mjs';
 import { T3AuthClient } from '../src/t3.mjs';
 import { buildStandbyPhoneView } from '../src/view.mjs';
-import { connectFakeMacBridge, createFakeT3Server, makeSignedToken, makeTempDir } from './helpers.mjs';
-
-async function waitForT3(hub) {
-  await new Promise((resolve) => {
-    if (hub.t3.connected && hub.t3.projects.size > 0) return resolve();
-    const check = () => {
-      if (hub.t3.connected && hub.t3.projects.size > 0) {
-        hub.t3.off('shell', check);
-        resolve();
-      }
-    };
-    hub.t3.on('shell', check);
-  });
-}
+import { connectFakeMacBridge, createFakeT3Server, fakeCliSession, makeActPost, makeSignedToken, makeTempDir, waitForT3 } from './helpers.mjs';
 
 async function uploadFile(base, phoneToken, name, bytes) {
   const res = await fetch(`${base}/file`, {
@@ -151,9 +138,7 @@ describe('Interrogate guardrail regression tests', () => {
       stateDir: dir,
       t3Origin,
       bridgeToken: 'bridge-guard-tok',
-      execFileImpl: async () => ({
-        stdout: JSON.stringify({ sessionId: 'sess-guard', token: t3Token, expiresAt: new Date(Date.now() + 20 * 86_400_000).toISOString() }),
-      }),
+      execFileImpl: fakeCliSession('sess-guard', t3Token),
     });
     hub.state.syncAuth({ pairedHashes: [sha256Hex(phoneToken)] });
     hub.state.syncSnapshot({
@@ -208,11 +193,7 @@ describe('Interrogate guardrail regression tests', () => {
       await waitForT3(hub);
       await hub.t3.getThreadProjection('th-money');
 
-      const actPost = (payload) => fetch(`${base}/act`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${phoneToken}`, 'Content-Type': 'application/json', 'X-Shades': '1' },
-        body: JSON.stringify(payload),
-      });
+      const actPost = makeActPost(base, phoneToken);
 
       const viewOff = buildStandbyPhoneView({ key: 'c:/srv/kittens/alpha', state: hub.state, t3: hub.t3 });
       assert.equal(viewOff.box.files, false);
@@ -267,7 +248,7 @@ describe('Interrogate guardrail regression tests', () => {
       stateDir: dir,
       t3Origin,
       bridgeToken: 'bridge-unpair-tok',
-      execFileImpl: async () => ({ stdout: JSON.stringify({ sessionId: 's', token: makeSignedToken('s'), expiresAt: new Date(Date.now() + 86_400_000).toISOString() }) }),
+      execFileImpl: fakeCliSession('s', makeSignedToken('s')),
     });
     const { port } = await hub.start();
     const phone = crypto.createECDH('prime256v1');
@@ -359,9 +340,7 @@ describe('Interrogate guardrail regression tests', () => {
       t3Origin,
       bridgeToken,
       bridgeProxyTimeoutMs: 120,
-      execFileImpl: async () => ({
-        stdout: JSON.stringify({ sessionId: 'sess-proto', token: t3Token, expiresAt: new Date(Date.now() + 20 * 86_400_000).toISOString() }),
-      }),
+      execFileImpl: fakeCliSession('sess-proto', t3Token),
     });
     hub.state.syncAuth({ pairedHashes: [sha256Hex(phoneToken)] });
     hub.state.syncSnapshot({ unreadThreads: ['th-int'] });
@@ -434,11 +413,7 @@ describe('Interrogate guardrail regression tests', () => {
       await new Promise((r) => setTimeout(r, 40));
       assert.equal(hub.bridge.macAwake, false);
 
-      const actPost = (payload) => fetch(`${base}/act`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${phoneToken}`, 'Content-Type': 'application/json', 'X-Shades': '1' },
-        body: JSON.stringify(payload),
-      });
+      const actPost = makeActPost(base, phoneToken);
 
       assert.equal((await actPost({ act: 'carryOn', id: 'th-running' })).status, 409);
       assert.equal((await actPost({ act: 'carryOn', id: 'th-int' })).status, 200);

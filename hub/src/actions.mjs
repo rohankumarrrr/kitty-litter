@@ -592,8 +592,7 @@ export class StandbyActions {
   }
 
   async #handleStop(ask, model) {
-    const parsed = typeof ask.key === 'string' ? parsePlaceKey(ask.key) : null;
-    const threadId = ask.id || parsed?.threadId;
+    const threadId = ask.id;
     if (!threadId) return { status: 409 };
     const entry = model.listed.get(threadId);
     if (!entry || entry.machine !== 'server') return { status: 409 };
@@ -639,7 +638,6 @@ export class StandbyActions {
     const entry = model.listed.get(threadId);
     const runId = entry.lastRunID || 'latest';
     const runKey = `${threadId}:${runId}`;
-    if (this.state.localCarriedOnRuns.has(runKey)) return false;
     this.state.localCarriedOnRuns.add(runKey);
     const messageId = `shades-continue:${runId}:${crypto.randomUUID()}`;
     const note = formatManualCarryOnNote();
@@ -676,8 +674,7 @@ export class StandbyActions {
   }
 
   async #handleCarryOn(ask, model) {
-    const parsed = typeof ask.key === 'string' ? parsePlaceKey(ask.key) : null;
-    const threadId = ask.id || parsed?.threadId;
+    const threadId = ask.id;
     if (!threadId) return { status: 409 };
     const ok = await this.#carryOnOne(threadId, model);
     if (!ok) return { status: 409 };

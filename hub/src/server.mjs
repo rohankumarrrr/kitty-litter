@@ -147,9 +147,7 @@ export function createHubServer(options = {}) {
     origin: options.t3Origin || 'http://127.0.0.1:3773',
     stateDir,
     t3Bin: options.t3Bin || 't3',
-    fetchImpl: options.fetchImpl,
     execFileImpl: options.execFileImpl,
-    connectWsImpl: options.connectWsImpl,
     now,
   });
   const push = new PushDispatcher({ state, sendHttp: options.pushSendHttp, now });
@@ -215,9 +213,6 @@ export function createHubServer(options = {}) {
       },
       onEnd: () => {
         watcher.bridgeSseId = null;
-        if (!watcher.closed && !bridge.macAwake) {
-          sendStandbySnapshotToWatcher(watcher);
-        }
       },
     });
     watcher.bridgeSseId = sseId;

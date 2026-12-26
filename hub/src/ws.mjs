@@ -115,12 +115,6 @@ export class WebSocketConnection extends EventEmitter {
     return this.sendText(JSON.stringify(value));
   }
 
-  sendBinary(data) {
-    if (!this.isOpen) return false;
-    this.socket.write(encodeFrame(0x2, data, this.isClient));
-    return true;
-  }
-
   ping(payload = Buffer.alloc(0)) {
     if (!this.isOpen) return false;
     this.socket.write(encodeFrame(0x9, payload, this.isClient));

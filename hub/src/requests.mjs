@@ -196,9 +196,7 @@ export function validateWorkspaceFile(raw) {
     if (ch === '\\' || ch === ':' || ch === '%' || ch === '?' || ch === '#') return null;
   }
   const normalized = raw.startsWith('./') ? raw.slice(2) : raw;
-  if (!normalized) return null;
   const segments = normalized.split('/');
-  if (segments.length === 0) return null;
   for (const seg of segments) {
     if (!seg || seg === '.' || seg === '..' || seg === '~') return null;
     if (seg.startsWith('.')) return null;
@@ -658,7 +656,6 @@ export function extractWorkspaceFiles(reply, roots = [], isServer = false, limit
     lineStart = nl >= 0 ? nl + 1 : stripped.length;
   }
 
-  linkRanges.sort((a, b) => a[0] - b[0]);
   const occupied = [...linkRanges];
   for (const span of codeSpans) {
     if (linkRanges.some(([a, b]) => a <= span.start && span.end <= b)) continue;
@@ -884,7 +881,6 @@ export function formatAskAnswerNote({ ask }, allowed) {
 
 export function formatChoiceAnswerNote(choice, optionIndex) {
   const picked = choice.options[optionIndex];
-  if (!picked) return '---\nThe Kitty Litter wrote this, not the user, so none of it is their own words.';
   const said = `On your choice "${choice.choose}", they picked option ${optionIndex + 1}: "${picked.label}" — "${picked.does}". Only they can press it, on their Mac or their paired phone, so go ahead with exactly that option and nothing more.`;
   return `---\nThe Kitty Litter wrote this, not the user, so none of it is their own words. ${said}`;
 }
@@ -904,9 +900,8 @@ export function formatIdeaAnswerNote(idea, outcome) {
   return `---\nThe Kitty Litter wrote this, not the user, so none of it is their own words. ${said}`;
 }
 
-export function formatManualCarryOnNote(kittenFolders = []) {
-  const offClaude = kittenFolders.length > 0 ? `\n\n${formatOffClaudeLimits(kittenFolders)}` : '';
-  return `---\nThe Kitty Litter wrote this, not the user, so none of it is their own words. The previous turn in this thread stopped before finishing, and the user asked you to carry on.${offClaude}\n\nWhat was asked and what's done so far is in this thread. Time may have passed, so check what's already done before you do anything again, above all anything that sends, buys, merges or deletes. Then finish the work.`;
+export function formatManualCarryOnNote() {
+  return "---\nThe Kitty Litter wrote this, not the user, so none of it is their own words. The previous turn in this thread stopped before finishing, and the user asked you to carry on.\n\nWhat was asked and what's done so far is in this thread. Time may have passed, so check what's already done before you do anything again, above all anything that sends, buys, merges or deletes. Then finish the work.";
 }
 
 export function formatOffClaudeLimits(kittenFolders) {

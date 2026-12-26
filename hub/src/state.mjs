@@ -7,7 +7,6 @@ import { takeSnapshotDelta } from './delta.mjs';
 
 export const MAX_UPLOAD_FILES = 10;
 export const MAX_FILE_BYTES = 50 * 1024 * 1024;
-export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 export const UPLOAD_TTL_MS = 10 * 60 * 1000;
 export const SNAPSHOT_SAVE_EVERY_MS = 5 * 60 * 1000;
 export const STRICTEST_MODE = 'approval-required';
@@ -105,13 +104,7 @@ function defaultSnapshot() {
     followUpBehavior: 'steer',
     you: null,
     unreadThreads: [],
-    newFrom: {},
-    pulls: {},
     talks: [],
-    catsWork: [],
-    onPhone: [],
-    started: {},
-    stoppedChildren: {},
     userStopped: {},
   };
 }
@@ -155,7 +148,6 @@ export function sanitizeUsage(raw) {
         pace: usageMaybeText(window.pace),
         used: Math.min(Math.max(usageNumber(window.used), 0), 1),
         tick: typeof window.tick === 'number' && Number.isFinite(window.tick) ? Math.min(Math.max(window.tick, 0), 1) : null,
-        over: window.over === true,
         resetsAt: typeof window.resetsAt === 'number' && Number.isFinite(window.resetsAt) ? window.resetsAt : null,
       })),
       notes: arrayOfStrings(provider.notes).slice(0, 6).map(usageText),
@@ -234,13 +226,7 @@ export function sanitizeSnapshot(raw, fallbackSyncedAt = null) {
     followUpBehavior: raw.followUpBehavior === 'queue' ? 'queue' : 'steer',
     you: typeof raw.you === 'string' ? raw.you : null,
     unreadThreads: arrayOfStrings(raw.unreadThreads),
-    newFrom: isPlainObject(raw.newFrom) ? raw.newFrom : {},
-    pulls: isPlainObject(raw.pulls) ? raw.pulls : {},
     talks: arrayOfStrings(raw.talks),
-    catsWork: arrayOfStrings(raw.catsWork),
-    onPhone: arrayOfStrings(raw.onPhone),
-    started: isPlainObject(raw.started) ? raw.started : {},
-    stoppedChildren: isPlainObject(raw.stoppedChildren) ? raw.stoppedChildren : {},
     userStopped: isPlainObject(raw.userStopped) ? raw.userStopped : {},
   };
 }
@@ -337,7 +323,6 @@ export class HubState {
   }
 
   #readJson(filePath, fallback) {
-    if (!fs.existsSync(filePath)) return fallback;
     try {
       const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
       return parsed && typeof parsed === 'object' ? parsed : fallback;
@@ -355,7 +340,6 @@ export class HubState {
 
   #loadAssetsFromDisk() {
     const manifestPath = path.join(this.assetsDir, 'index.json');
-    if (!fs.existsSync(manifestPath)) return;
     try {
       const index = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
       for (const [urlPath, meta] of Object.entries(index)) {
@@ -378,21 +362,16 @@ export class HubState {
   }
 
   syncAssets(entries) {
-    if (!entries || typeof entries !== 'object') return;
-    const list = Array.isArray(entries)
-      ? entries
-      : Object.entries(entries).map(([urlPath, val]) => ({ path: urlPath, ...val }));
+    if (!Array.isArray(entries)) return;
     let changed = false;
-    for (const entry of list) {
+    for (const entry of entries) {
       if (!entry || typeof entry.path !== 'string' || typeof entry.type !== 'string') continue;
       if (!entry.path.startsWith('/')) continue;
-      const body = Buffer.isBuffer(entry.body)
-        ? entry.body
-        : typeof entry.bodyBase64 === 'string'
-          ? Buffer.from(entry.bodyBase64, 'base64')
-          : typeof entry.body === 'string'
-            ? Buffer.from(entry.body, 'utf8')
-            : null;
+      const body = typeof entry.bodyBase64 === 'string'
+        ? Buffer.from(entry.bodyBase64, 'base64')
+        : typeof entry.body === 'string'
+          ? Buffer.from(entry.body, 'utf8')
+          : null;
       if (!body) continue;
       const asset = makeStaticAsset(entry.type, body);
       const prev = this.assets.get(entry.path);
@@ -651,16 +630,7 @@ export class HubState {
       if (nowMs - entry.at >= UPLOAD_TTL_MS) this.uploadedFiles.delete(id);
     }
     while (this.uploadedFiles.size >= MAX_UPLOAD_FILES) {
-      let oldestId = null;
-      let oldestAt = Infinity;
-      for (const [id, entry] of this.uploadedFiles.entries()) {
-        if (entry.at < oldestAt) {
-          oldestAt = entry.at;
-          oldestId = id;
-        }
-      }
-      if (!oldestId) break;
-      this.uploadedFiles.delete(oldestId);
+      this.uploadedFiles.delete(this.uploadedFiles.keys().next().value);
     }
     const id = crypto.randomUUID();
     this.uploadedFiles.set(id, {

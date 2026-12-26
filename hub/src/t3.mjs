@@ -32,7 +32,6 @@ const TOOL_BLOCK_NAMES = [
 export function parseVersionNumbers(version) {
   if (typeof version !== 'string') return null;
   const parts = version.split('.');
-  if (parts.length === 0) return null;
   const nums = [];
   for (const part of parts) {
     const match = /^(\d+)/.exec(part);
@@ -61,8 +60,8 @@ export function defaultEffortOptionId(provider, serverVersion = null) {
   return 'effort';
 }
 
-export function buildModelSelection(choice, serverVersion = null, overrideOptionId = null) {
-  const optionId = overrideOptionId || defaultEffortOptionId(choice.provider, serverVersion);
+export function buildModelSelection(choice, serverVersion = null) {
+  const optionId = defaultEffortOptionId(choice.provider, serverVersion);
   const result = {
     instanceId: choice.provider,
     model: choice.model,
@@ -200,7 +199,7 @@ export function parseTimestamp(value) {
 
 export const OVER = new Set(['completed', 'failed', 'interrupted', 'cancelled', 'rolled_back']);
 
-export function parseRunsWork(items, runs, plans, exchangeForRun) {
+export function parseRunsWork(items, runs, exchangeForRun) {
   const ownItems = (items || [])
     .filter((i) => i && !i.parentItemId && i.runId && i.type !== 'user_message')
     .sort((a, b) => parseTimestamp(a.startedAt || a.updatedAt) - parseTimestamp(b.startedAt || b.updatedAt));
@@ -208,16 +207,6 @@ export function parseRunsWork(items, runs, plans, exchangeForRun) {
   for (const item of ownItems) {
     if (!byRun.has(item.runId)) byRun.set(item.runId, []);
     byRun.get(item.runId).push(item);
-  }
-  const checklists = new Map();
-  for (const plan of plans || []) {
-    if (plan && plan.kind === 'todo_list' && plan.status !== 'superseded' && plan.runId) {
-      checklists.set(plan.runId, (plan.steps || []).map((step) => ({
-        text: stripToolBlocks(stripScreenBlocks(step.text || '')),
-        state: step.status === 'completed' ? 'done' : step.status === 'running' ? 'underWay' : 'waiting',
-        since: step.durationAnchorAt ? parseTimestamp(step.durationAnchorAt) : null,
-      })));
-    }
   }
 
   const out = [];
@@ -258,9 +247,6 @@ export function parseRunsWork(items, runs, plans, exchangeForRun) {
         kind: current.kind,
         inARow: currentPos - firstPos + 1,
         since: parseTimestamp(stepEntries[firstPos].item.startedAt || stepEntries[firstPos].item.updatedAt),
-        endedAt: current.item.status === 'running' && !isOver
-          ? null
-          : parseTimestamp(current.item.completedAt || current.item.updatedAt || current.item.startedAt),
       };
     }
     const runningSubtasks = runItems.filter((i) => stepKindForItem(i) === 'subtask' && i.status === 'running');
@@ -281,7 +267,6 @@ export function parseRunsWork(items, runs, plans, exchangeForRun) {
       taken,
       latest,
       subtasks,
-      checklist: checklists.get(run.id) || [],
     });
   }
   return out;
@@ -414,7 +399,6 @@ function markingRunsAskedInAGap(joined, kept, hasGap) {
 export function parseTranscript(projection) {
   const runs = Array.isArray(projection?.runs) ? projection.runs : [];
   const items = Array.isArray(projection?.turnItems) ? projection.turnItems : [];
-  const plans = Array.isArray(projection?.plans) ? projection.plans : [];
   const askedInRun = new Map();
   for (const run of runs) {
     if (run && run.id && run.userMessageId) askedInRun.set(run.id, run.userMessageId);
@@ -466,9 +450,8 @@ export function parseTranscript(projection) {
         const answered = steered.has(carried) ? steered.get(carried) : (opened ?? (exchanges.length > 0 ? exchanges.length - 1 : null));
         if (answered !== null && answered !== undefined) exchanges[answered].failure = null;
         if (item.messageId) byMessage.set(item.messageId, opened ?? answered);
-        if (item.runId) {
-          if (steered.has(carried)) steered.set(item.runId, steered.get(carried));
-          if (opened !== null && opened !== undefined) exchanges[opened].opensRun = item.runId;
+        if (item.runId && steered.has(carried)) {
+          steered.set(item.runId, steered.get(carried));
         }
         continue;
       }
@@ -493,7 +476,6 @@ export function parseTranscript(projection) {
         failure: null,
         earlierNotes: 0,
         files,
-        opensRun: item.runId && askedInRun.get(item.runId) === item.messageId ? item.runId : null,
       });
     } else if (item.type === 'assistant_message' && !String(item.id || '').includes('thinking') && typeof item.text === 'string' && item.text.trim().length > 0) {
       const idx = ensureExchange(item);
@@ -515,7 +497,7 @@ export function parseTranscript(projection) {
     }
   }
 
-  const runsWork = parseRunsWork(items, runs, plans, (runId) => {
+  const runsWork = parseRunsWork(items, runs, (runId) => {
     const idx = exchangeForRun(runId) ?? woken.get(runId);
     return idx !== undefined && idx !== null && exchanges[idx] ? exchanges[idx].id : null;
   });
@@ -1054,7 +1036,6 @@ export class T3AuthClient {
 
   #loadSaved() {
     if (this.credential) return this.credential;
-    if (!fs.existsSync(this.sessionPath)) return null;
     try {
       const parsed = JSON.parse(fs.readFileSync(this.sessionPath, 'utf8'));
       if (parsed && typeof parsed.token === 'string' && typeof parsed.sessionId === 'string') {
@@ -1130,15 +1111,7 @@ export class T3AuthClient {
     };
     this.#saveCredential(next);
     if (saved.sessionId && saved.sessionId !== sessionId) {
-      this.fetchImpl(`${this.origin}/api/auth/clients/revoke`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${next.token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ sessionId: saved.sessionId }),
-        redirect: 'manual',
-      }).catch(() => {});
+      this.#revokeSession(saved.sessionId, next.token);
     }
     return next;
   }
@@ -1162,10 +1135,7 @@ export class T3AuthClient {
   async #issueViaCli(previousSessionId = null) {
     const args = [
       'auth', 'session', 'issue',
-      '--scope', 'orchestration:read',
-      '--scope', 'orchestration:operate',
-      '--scope', 'filesystem:read',
-      '--scope', 'access:write',
+      ...T3_SCOPES.flatMap((scope) => ['--scope', scope]),
       '--ttl', '30d',
       '--label', this.label,
       '--json',
@@ -1261,7 +1231,6 @@ export class T3Client extends EventEmitter {
     this.workingLines = new SteadyLines();
     this.pendingRequestDetails = new Map();
     this.scratchProjectId = null;
-    this.usageLimits = null;
     this.usageLimitResetAt = null;
   }
 
@@ -1325,7 +1294,6 @@ export class T3Client extends EventEmitter {
         this.#openSubscription(subId);
       }
       this.emit('connection', true);
-      this.refreshServerConfig().catch(() => {});
     } catch (error) {
       const unauthorized = error && error.statusCode === 401;
       this.#scheduleReconnect(unauthorized);
@@ -1652,18 +1620,6 @@ export class T3Client extends EventEmitter {
     );
   }
 
-  async refreshServerConfig() {
-    const cfg = await this.call('server.getConfig', {});
-    if (cfg && Array.isArray(cfg.providers)) {
-      const claude = cfg.providers.find((p) => p && (p.id === 'claudeAgent' || p.provider === 'claudeAgent'));
-      if (claude && claude.usageLimits) {
-        this.usageLimits = claude.usageLimits;
-        this.emit('usage');
-      }
-    }
-    return cfg;
-  }
-
   projectForRepository(canonicalKey) {
     if (!canonicalKey) return null;
     const matches = [];
@@ -1740,7 +1696,7 @@ export class T3Client extends EventEmitter {
     return this.#dispatchMessage(message);
   }
 
-  async #dispatchMessage({ threadId, text, attachments = [], deliveryIntent = null, modelChoice = null, createdBy = 'user', messageId = null, commandId = null, manualContinuationOfRunId = null }) {
+  async #dispatchMessage({ threadId, text, attachments = [], deliveryIntent = null, createdBy = 'user', messageId = null, commandId = null, manualContinuationOfRunId = null }) {
     const payload = {
       type: 'message.dispatch',
       commandId: commandId || crypto.randomUUID(),
@@ -1753,7 +1709,6 @@ export class T3Client extends EventEmitter {
       creationSource: 'web',
     };
     if (deliveryIntent) payload.deliveryIntent = deliveryIntent;
-    if (modelChoice) payload.modelSelection = buildModelSelection(modelChoice, this.serverVersion);
     if (manualContinuationOfRunId) payload.manualContinuationOfRunId = manualContinuationOfRunId;
     return this.call('orchestration.dispatchCommand', payload);
   }
@@ -1813,24 +1768,6 @@ export class T3Client extends EventEmitter {
       type: 'thread.archive',
       commandId: crypto.randomUUID(),
       threadId,
-    });
-  }
-
-  async setRuntimeMode(threadId, runtimeMode) {
-    return this.call('orchestration.dispatchCommand', {
-      type: 'thread.runtime-mode.set',
-      commandId: crypto.randomUUID(),
-      threadId,
-      runtimeMode,
-    });
-  }
-
-  async switchModel(threadId, modelChoice) {
-    return this.call('orchestration.dispatchCommand', {
-      type: 'provider.switch',
-      commandId: crypto.randomUUID(),
-      threadId,
-      modelSelection: buildModelSelection(modelChoice, this.serverVersion),
     });
   }
 
@@ -2083,9 +2020,7 @@ export class T3Client extends EventEmitter {
         if (res && res.exists !== false && res.truncated !== true && typeof res.contents === 'string') {
           return Buffer.from(res.contents, 'utf8');
         }
-        if (ref.kind !== 'other') return null;
       } catch {
-        if (ref.kind !== 'other') return null;
       }
     }
     if (ref.kind !== 'other') return null;

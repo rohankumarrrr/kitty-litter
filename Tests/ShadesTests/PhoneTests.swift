@@ -1063,7 +1063,6 @@ extension PhoneTests {
         let book = book(sentBetween: true)
         let digest = try XCTUnwrap(PhoneView(PhonePlace("threads", in: book), in: book, now: noon).rows.first)
         XCTAssertNil(digest.cat, "you asked")
-        XCTAssertEqual(digest.color, ChannelSpeakerLook(.you, in: book).bubble.map(Opal.hex), "so it's your square")
         XCTAssertEqual(digest.reply?.cat, cat(.sit, steve))
     }
 
