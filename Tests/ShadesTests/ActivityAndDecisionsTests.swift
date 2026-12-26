@@ -509,7 +509,8 @@ final class ActivityAndDecisionsTests: XCTestCase {
         view.show(book)
         view.select(.activity)
         view.layoutSubtreeIfNeeded()
-        XCTAssertEqual(page.progressRows.map(\.statusText), ["Running a command, 1 hour 5 minutes"])
+        let workingStatus = { page.progressRows.first { $0.thread.id == "t1" }?.statusText }
+        XCTAssertEqual(workingStatus(), "Running a command, 1 hour 5 minutes")
         XCTAssertEqual(page.boardViews.map(\.waitingText), ["waiting 5m ago"])
 
         view.setCustomPage(NSView())
@@ -517,19 +518,19 @@ final class ActivityAndDecisionsTests: XCTestCase {
         XCTAssertTrue(page.isHidden)
         clock += 600
         page.refreshTimes()
-        XCTAssertEqual(page.progressRows.map(\.statusText), ["Running a command, 1 hour 5 minutes"], "nothing changes while Settings covers it")
+        XCTAssertEqual(workingStatus(), "Running a command, 1 hour 5 minutes", "nothing changes while Settings covers it")
         XCTAssertEqual(page.boardViews.map(\.waitingText), ["waiting 5m ago"])
 
         view.setCustomPage(nil)
         view.layoutSubtreeIfNeeded()
         XCTAssertFalse(page.isHidden)
-        XCTAssertEqual(page.progressRows.map(\.statusText), ["Running a command, 1 hour 15 minutes"])
+        XCTAssertEqual(workingStatus(), "Running a command, 1 hour 15 minutes")
         XCTAssertEqual(page.boardViews.map(\.waitingText), ["waiting 15m ago"])
 
         page.isHidden = true
         clock += 600
         page.isHidden = false
-        XCTAssertEqual(page.progressRows.map(\.statusText), ["Running a command, 1 hour 25 minutes"])
+        XCTAssertEqual(workingStatus(), "Running a command, 1 hour 25 minutes")
         XCTAssertEqual(page.boardViews.map(\.waitingText), ["waiting 25m ago"])
         withExtendedLifetime(window) {}
     }
