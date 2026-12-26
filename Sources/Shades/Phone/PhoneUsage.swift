@@ -84,7 +84,7 @@ struct PhoneUsage: Encodable, Equatable {
             name: limits.name,
             checkedAt: millis(limits.checkedAt),
             windows: limits.activeWindows(at: now).map { window in
-                let tick = elapsed(window, now: now)
+                let tick = window.elapsed(at: now)
                 let used = max(0, min(window.usedPercent, 100)) / 100
                 return Window(
                     label: window.label,
@@ -132,10 +132,5 @@ struct PhoneUsage: Encodable, Equatable {
                 tokenCount: line.totals.tokens
             )
         }
-    }
-
-    private static func elapsed(_ window: UsageWindow, now: Date) -> Double? {
-        guard let resetsAt = window.resetsAt, let duration = window.duration, duration > 0 else { return nil }
-        return min(max(1 - resetsAt.timeIntervalSince(now) / duration, 0), 1)
     }
 }

@@ -50,6 +50,11 @@ public struct UsageWindow: Codable, Sendable, Hashable {
         return resetsAt > now
     }
 
+    public func elapsed(at now: Date) -> Double? {
+        guard let resetsAt, let duration, duration > 0 else { return nil }
+        return min(max(1 - resetsAt.timeIntervalSince(now) / duration, 0), 1)
+    }
+
     public static let earliestPace = 0.05
 
     public func pace(at now: Date) -> UsagePace? {

@@ -226,7 +226,7 @@ extension AppController {
             runRoutineNow(id: id, machine: machine)
         case .refreshRoutines:
             invalidateWorkRecordSchedules()
-            channels.refreshSchedules()
+            channels.wake()
         case .stopThread(let id):
             stopThread(id)
         case .stopThreads(let ids):
@@ -249,7 +249,7 @@ extension AppController {
             } catch {
                 self?.say(CatWords.problem(error, while: .agents), fades: true)
                 self?.invalidateWorkRecordSchedules()
-                self?.channels.refreshSchedules()
+                self?.channels.wake()
             }
         }
     }
@@ -263,7 +263,7 @@ extension AppController {
             } catch {
                 self?.say(CatWords.problem(error, while: .agents), fades: true)
                 self?.invalidateWorkRecordSchedules()
-                self?.channels.refreshSchedules()
+                self?.channels.wake()
             }
         }
     }
@@ -392,6 +392,13 @@ extension AppController {
         if refresh { channels.refresh() }
     }
 
+    private func failShadesRoute(_ id: String, note: String) {
+        updateShadesRoute(id) {
+            $0.kind = .failed
+            $0.note = note
+        }
+    }
+
     private func send(_ words: String, to target: MessageTarget, shownIn channel: ChannelID?, alsoSent: Bool, echoID: String, snapshot: ScreenSnapshot?, files: [ChannelFile] = [], fromPhone: Bool = false, alternate: Bool = false, landed: ((Landing) -> Void)? = nil) {
         func echo(threadID: String = "", title: String = "", startsThread: Bool = false, isReply: Bool = false) {
             guard let channel else { return }
@@ -490,10 +497,7 @@ extension AppController {
         }
         func notSent(_ why: String) {
             channels.failed(echoID, because: why)
-            updateShadesRoute(echoID) {
-                $0.kind = .failed
-                $0.note = why
-            }
+            failShadesRoute(echoID, note: why)
             if !channels.isOpen { catSays(why) }
         }
         func started(_ thread: String, in home: ChannelID) {
@@ -618,10 +622,7 @@ extension AppController {
                     }
                     passedOn(CatWords.passedOnWithoutFile)
                 case .stopped(let why):
-                    self.updateShadesRoute(echoID) {
-                        $0.kind = .failed
-                        $0.note = why
-                    }
+                    self.failShadesRoute(echoID, note: why)
                     if self.channels.isOpen { passedOn(why) }
                 }
                 close(landing)
@@ -641,10 +642,7 @@ extension AppController {
             return
         case .answer:
             if reading.wentNowhere {
-                updateShadesRoute(echoID) {
-                    $0.kind = .failed
-                    $0.note = CatWords.lostTheSession
-                }
+                failShadesRoute(echoID, note: CatWords.lostTheSession)
                 catSays(CatWords.lostTheSession)
             } else if corrected.count == 1 {
                 give(words, to: corrected[0], snapshot: nil, as: .correction, asked: asked, onStarted: lands(CatWords.passedOnCorrection, startingIn: .of(corrected[0]), routeKind: .correction, kitten: corrected[0], title: fallbackTitle))
@@ -656,10 +654,7 @@ extension AppController {
             handOff(task: task, question: words, snapshot: file, asked: asked, onStarted: lands(CatWords.handedOff(task), startingIn: .shades, routeKind: .handoff, title: task, showOnPhone: file == nil))
         case .route(let session):
             guard sessions.indices.contains(session - 1) else {
-                updateShadesRoute(echoID) {
-                    $0.kind = .failed
-                    $0.note = CatWords.lostTheSession
-                }
+                failShadesRoute(echoID, note: CatWords.lostTheSession)
                 catSays(CatWords.lostTheSession)
                 break
             }
@@ -674,18 +669,12 @@ extension AppController {
             let threadTitle = owner.map { ChannelBook.title(of: thread.title, owner: $0) } ?? thread.title
             forward(words, to: thread, snapshot: file, correction: home != nil, behavior: behavior, asked: asked, unheard: { [weak self] why in
                 self?.channels.failed(echoID, because: why)
-                self?.updateShadesRoute(echoID) {
-                    $0.kind = .failed
-                    $0.note = why
-                }
+                self?.failShadesRoute(echoID, note: why)
             }, landed: lands(said, routeKind: routeKind, kitten: owner, title: threadTitle))
             copies.removeAll { $0 == home }
         case .kitten(let number):
             guard kittens.indices.contains(number - 1) else {
-                updateShadesRoute(echoID) {
-                    $0.kind = .failed
-                    $0.note = CatWords.lostTheSession
-                }
+                failShadesRoute(echoID, note: CatWords.lostTheSession)
                 catSays(CatWords.lostTheSession)
                 break
             }
@@ -714,10 +703,7 @@ extension AppController {
             guard let id = sent.landing.thread else {
                 guard case .stopped(let why) = sent.landing else { return }
                 self.channels.failed(echoID, because: why)
-                return self.updateShadesRoute(echoID) {
-                    $0.kind = .failed
-                    $0.note = why
-                }
+                return self.failShadesRoute(echoID, note: why)
             }
             self.channels.delivered(echoID)
             let kitten = sent.kitten

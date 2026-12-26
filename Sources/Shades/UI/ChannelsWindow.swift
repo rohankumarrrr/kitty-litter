@@ -520,11 +520,7 @@ final class ChannelsView: QuietView {
     var isAccountMenuOpen: Bool { strip.openAccountMenu != nil }
 
     var activeComposer: ChannelComposer? {
-        if let p = _threadPane, !p.isHidden { return p.composer }
-        if let p = _shadesPage, !p.isHidden { return p.composer }
-        if let p = _kittenPage, !p.isHidden { return p.composer }
-        if let p = _pane, !p.isHidden { return p.composer }
-        return nil
+        loadedSpeechTargets.first { ($0 as? NSView)?.isHidden == false }?.composer
     }
 
     override var wantsUpdateLayer: Bool { true }
@@ -1625,12 +1621,7 @@ final class ChannelsView: QuietView {
 
     private func box(for drag: NSDraggingInfo) -> ChannelComposer? {
         let point = convert(drag.draggingLocation, from: nil)
-        var views: [(NSView, ChannelComposer)] = []
-        if let p = _threadPane { views.append((p, p.composer)) }
-        if let p = _shadesPage { views.append((p, p.composer)) }
-        if let p = _kittenPage { views.append((p, p.composer)) }
-        if let p = _pane { views.append((p, p.composer)) }
-        guard let composer = views.first(where: { !$0.0.isHidden && $0.0.frame.contains(point) })?.1,
+        guard let composer = loadedSpeechTargets.first(where: { ($0 as? NSView).map { !$0.isHidden && $0.frame.contains(point) } ?? false })?.composer,
               !composer.isHidden
         else { return nil }
         return composer

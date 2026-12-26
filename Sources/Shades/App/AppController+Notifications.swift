@@ -2,9 +2,7 @@ import Foundation
 import ShadesCore
 
 struct NeedsYouAlert: Equatable {
-    enum Kind: Equatable {
-        case approval, question, decision, finished
-    }
+    typealias Kind = PhonePushAlert.Kind
 
     var id: String
     var kind: Kind
@@ -20,12 +18,7 @@ struct NeedsYouAlert: Equatable {
 
     init(_ pushed: PhonePushAlert) {
         self.id = pushed.id
-        self.kind = switch pushed.kind {
-        case .approval: .approval
-        case .question: .question
-        case .decision: .decision
-        case .finished: .finished
-        }
+        self.kind = pushed.kind
         self.who = pushed.who
         self.threadID = pushed.threadID
     }
@@ -39,13 +32,7 @@ struct NeedsYouAlert: Equatable {
     }
 
     func phonePush(key: String? = nil, opening: String) -> PhonePushAlert {
-        let kind: PhonePushAlert.Kind = switch self.kind {
-        case .approval: .approval
-        case .question: .question
-        case .decision: .decision
-        case .finished: .finished
-        }
-        return PhonePushAlert(id: id, key: key ?? id, kind: kind, who: who, threadID: threadID, opening: opening)
+        PhonePushAlert(id: id, key: key ?? id, kind: kind, who: who, threadID: threadID, opening: opening)
     }
 }
 

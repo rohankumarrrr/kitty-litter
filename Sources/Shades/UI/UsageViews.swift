@@ -232,7 +232,7 @@ final class UsageLimitCard: QuietView {
             lineWords.draw(in: NSRect(x: inner.maxX - lineWidth, y: y, width: lineWidth, height: TypeRole.count.line))
             TypeRole.body.words(window.label, MessagesInk.text, cut: .byTruncatingTail)
                 .draw(in: NSRect(x: inner.minX, y: y, width: inner.width - lineWidth - Opal.Space.small, height: TypeRole.body.line))
-            let elapsed = elapsedFraction(window)
+            let elapsed = window.elapsed(at: now).map { CGFloat($0) }
             let used = CGFloat(window.usedPercent / 100)
             Opal.meter(in: NSRect(x: inner.minX, y: y + TypeRole.name.line + Opal.Space.hair, width: inner.width, height: Opal.Space.small), fraction: used, over: elapsed.map { used > $0 } ?? (used >= 1), tick: elapsed)
             let pace = UsageWords.pace(window, now: now) ?? window.modelIDs.map { "Only for \($0.joined(separator: ", "))" } ?? ""
@@ -244,11 +244,5 @@ final class UsageLimitCard: QuietView {
             TypeRole.caption.words(extra, MessagesInk.soft, cut: .byTruncatingTail).draw(in: NSRect(x: inner.minX, y: y, width: inner.width, height: TypeRole.caption.line))
             y += TypeRole.caption.line
         }
-    }
-
-    private func elapsedFraction(_ window: UsageWindow) -> CGFloat? {
-        guard let resetsAt = window.resetsAt, let duration = window.duration, duration > 0 else { return nil }
-        let left = resetsAt.timeIntervalSince(now)
-        return CGFloat(min(max(1 - left / duration, 0), 1))
     }
 }

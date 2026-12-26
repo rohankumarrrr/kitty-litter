@@ -397,7 +397,7 @@ public struct Exchange: Sendable, Equatable, Identifiable {
 }
 
 public struct ExchangeFile: Sendable, Equatable {
-    private static let videoExtensions: Set<String> = ["mp4", "mov", "m4v", "webm", "mkv", "avi", "mpeg", "mpg"]
+    public static let videoExtensions: Set<String> = ["mp4", "mov", "m4v", "webm", "mkv", "avi", "mpeg", "mpg"]
 
     public var name: String
     public var attachmentID: String?

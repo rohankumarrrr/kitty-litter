@@ -622,26 +622,13 @@ func probeTiming() async throws {
 func probeSettle() async throws {
     let backend = makeBackend()
     try await backend.connect()
-    func turn(_ events: AsyncThrowingStream<AgentReplyEvent, Error>) async throws -> (String?, String?) {
-        var threadID: String?
-        var text: String?
-        for try await event in events {
-            if case let .started(id) = event { threadID = id }
-            if case let .finished(full) = event { text = full }
-            if case let .failed(message) = event { say("turn failed: \(message)") }
-            if case let .usageLimited(message, _) = event { say("turn failed: \(message)") }
-        }
-        return (threadID, text)
-    }
-    let prompt = AgentPrompt(title: "Shades test: settle", text: "Reply with exactly: one", model: sol, runtimeMode: .auto)
-    let (threadID, first) = try await turn(backend.start(prompt))
-    guard let threadID else { throw NSError(domain: "probe", code: 1) }
-    say("first reply: \(first ?? "none")")
+    let (threadID, first) = try await runTurn(backend.start(prompt("settle", "Reply with exactly: one")))
+    guard !threadID.isEmpty else { throw NSError(domain: "probe", code: 1) }
+    say("first reply: \(first)")
     try await backend.settle(threadID: threadID)
     say("settled \(threadID)")
-    let next = AgentPrompt(title: "Shades test: settle", text: "Reply with exactly: two", model: sol, runtimeMode: .auto)
-    let (_, second) = try await turn(backend.followUp(threadID: threadID, next))
-    say("follow-up after settling: \(second ?? "none")")
+    let (_, second) = try await runTurn(backend.followUp(threadID: threadID, prompt("settle", "Reply with exactly: two")))
+    say("follow-up after settling: \(second)")
     try await backend.settle(threadID: threadID)
     let report = await backend.finalReport(threadID: threadID)
     say("final report: \(report ?? "none")")

@@ -7,11 +7,11 @@ import ShadesVoice
 MainActor.assumeIsolated {
     Launch.began = .now()
     if let words = DevFlags.mailWords { MailCommand.run(words) }
-    if let server = DevFlags.serverWords { DevFlags.saveServer(server) }
+    if let server = DevFlags.serverWords { DevFlags.save { try DevFlags.keepServer(server, in: Settings.fileURL) } }
     if let phoneHub = DevFlags.phoneHubWords { DevFlags.savePhoneHub(phoneHub) }
-    if let word = DevFlags.serverScreenWord { DevFlags.saveServerScreen(word) }
-    if let words = DevFlags.syncCommandWords { DevFlags.saveSyncCommand(words) }
-    if let words = DevFlags.privateFolderWords { DevFlags.savePrivateFolders(words) }
+    if let word = DevFlags.serverScreenWord { DevFlags.save { try DevFlags.keepServerScreen(word, in: Settings.fileURL) } }
+    if let words = DevFlags.syncCommandWords { DevFlags.save { try DevFlags.keepSyncCommand(words, in: Settings.fileURL) } }
+    if let words = DevFlags.privateFolderWords { DevFlags.save { try DevFlags.keepPrivateFolders(words, in: Settings.fileURL) } }
     let app = NSApplication.shared
     app.appearance = NSAppearance(named: .darkAqua)
 

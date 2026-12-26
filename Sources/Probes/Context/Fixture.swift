@@ -193,22 +193,26 @@ private func checkRealCapturePath() async {
         print("  reported region: \(describe(region))")
         let near = region.insetBy(dx: -40, dy: -40)
         let cyan = extent(in: near, of: image) { $0.red < 70 && $0.green > 170 && $0.blue > 170 }
-        print("  cyan found at:   \(describe(cyan))")
         let red = extent(in: near, of: image) { $0.red > 190 && $0.green < 90 && $0.blue < 90 }
-        print("  red found at:    \(describe(red))")
-        if let cyan {
-            let off = max(
-                abs(cyan.minX - region.minX), abs(cyan.minY - region.minY),
-                abs(cyan.maxX - region.maxX), abs(cyan.maxY - region.maxY)
-            )
-            print("  cyan vs reported region: within \(Int(off)) px  \(off <= 3 ? "OK" : "WRONG")")
-        }
-        if let red {
-            let surrounds = red.minX < region.minX && red.minY < region.minY && red.maxX > region.maxX && red.maxY > region.maxY
-            print("  red surrounds the region: \(surrounds ? "OK" : "WRONG")")
-        }
+        reportMarks(region: region, cyan: cyan, red: red)
     } catch {
         print("real path: capture failed \(error)")
+    }
+}
+
+private func reportMarks(region: CGRect?, cyan: CGRect?, red: CGRect?) {
+    print("  cyan found at:   \(describe(cyan))")
+    print("  red found at:    \(describe(red))")
+    if let cyan, let region {
+        let off = max(
+            abs(cyan.minX - region.minX), abs(cyan.minY - region.minY),
+            abs(cyan.maxX - region.maxX), abs(cyan.maxY - region.maxY)
+        )
+        print("  cyan vs reported region: within \(Int(off)) px  \(off <= 3 ? "OK" : "WRONG")")
+    }
+    if let red, let region {
+        let surrounds = red.minX < region.minX && red.minY < region.minY && red.maxX > region.maxX && red.maxY > region.maxY
+        print("  red surrounds the region: \(surrounds ? "OK" : "WRONG")")
     }
 }
 
@@ -225,20 +229,8 @@ private func checkMarkLandsOnTarget(_ windows: [CGWindowID], target: CGRect, in 
         print("mark: image \(image.width)x\(image.height), \(result.jpeg.count / 1024) KB")
         print("  reported region: \(describe(result.focusRegion))")
         let cyan = extent(of: image) { $0.red < 60 && $0.green > 170 && $0.blue > 170 }
-        print("  cyan found at:   \(describe(cyan))")
         let red = extent(of: image) { $0.red > 200 && $0.green < 90 && $0.blue < 90 }
-        print("  red found at:    \(describe(red))")
-        if let cyan, let region = result.focusRegion {
-            let off = max(
-                abs(cyan.minX - region.minX), abs(cyan.minY - region.minY),
-                abs(cyan.maxX - region.maxX), abs(cyan.maxY - region.maxY)
-            )
-            print("  cyan vs reported region: within \(Int(off)) px  \(off <= 3 ? "OK" : "WRONG")")
-        }
-        if let red, let region = result.focusRegion {
-            let surrounds = red.minX < region.minX && red.minY < region.minY && red.maxX > region.maxX && red.maxY > region.maxY
-            print("  red surrounds the region: \(surrounds ? "OK" : "WRONG")")
-        }
+        reportMarks(region: result.focusRegion, cyan: cyan, red: red)
         print("  wrote \(path.lastPathComponent)")
     } catch {
         print("mark: capture failed \(error)")

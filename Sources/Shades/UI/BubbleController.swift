@@ -40,7 +40,7 @@ final class BubbleController {
             hide()
             return
         }
-        let sameKind = self.content.map { kindMatches($0, content) } ?? false
+        let sameKind = self.content?.kind == content.kind
         var nextApproval = false
         if case .approval(let shown, _, _)? = self.content, case .approval(let next, _, _) = content {
             nextApproval = shown.id != next.id
@@ -144,16 +144,6 @@ final class BubbleController {
         } else if invalidateShadow && needsShadow {
             needsShadow = false
             panel.invalidateShadow()
-        }
-    }
-
-    private func kindMatches(_ a: BubbleContent, _ b: BubbleContent) -> Bool {
-        switch (a, b) {
-        case (.thinking, .thinking), (.listening, .listening), (.reply, .reply), (.line, .line),
-             (.notice, .notice), (.approval, .approval), (.inbox, .inbox):
-            return true
-        default:
-            return false
         }
     }
 

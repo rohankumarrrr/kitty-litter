@@ -132,19 +132,7 @@ final class ChannelComposer: QuietView, NSTextViewDelegate {
         attachmentStrip.onDrop = { [weak self] in self?.attach($0) ?? false }
         addSubview(attachmentStrip)
 
-        textView.delegate = self
-        textView.isRichText = false
-        textView.allowsUndo = true
-        textView.drawsBackground = false
-        textView.insertionPointColor = MessagesInk.link
-        textView.textContainerInset = .zero
-        textView.textContainer?.lineFragmentPadding = 0
-        textView.textContainer?.widthTracksTextView = true
-        textView.isVerticallyResizable = true
-        textView.isHorizontallyResizable = false
-        textView.autoresizingMask = [.width]
-        textView.isAutomaticQuoteSubstitutionEnabled = false
-        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.configureForInput(delegate: self)
         textView.setAccessibilityLabel("Message")
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = false

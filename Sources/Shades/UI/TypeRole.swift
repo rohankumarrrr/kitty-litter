@@ -171,13 +171,7 @@ extension TypeRole {
     }
 
     func paragraph(align: NSTextAlignment = .natural, cut: NSLineBreakMode = .byWordWrapping) -> NSMutableParagraphStyle {
-        let line = self.line
-        let style = NSMutableParagraphStyle()
-        style.minimumLineHeight = line
-        style.maximumLineHeight = line
-        style.alignment = align
-        style.lineBreakMode = cut
-        return style
+        Self.sharedParagraph(line: line, align: align, cut: cut).mutableCopy() as! NSMutableParagraphStyle
     }
 
     func attributes(_ color: NSColor, align: NSTextAlignment = .natural, cut: NSLineBreakMode = .byWordWrapping) -> [NSAttributedString.Key: Any] {

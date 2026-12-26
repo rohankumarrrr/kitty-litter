@@ -72,13 +72,7 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
         }
     }
 
-    let sidebarButton: QuietButton = {
-        let button = QuietButton("", style: .quiet, size: .icon, leadingSymbol: "sidebar.leading")
-        button.setAccessibilityLabel("Show sidebar")
-        button.toolTip = "Show sidebar (⌘B)"
-        button.isHidden = true
-        return button
-    }()
+    let sidebarButton = QuietButton.sidebar()
 
     let shell = PageShell()
     private let columnView = PageDocumentView()

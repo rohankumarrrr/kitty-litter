@@ -11,12 +11,12 @@ enum PageCards {
         .decision .details { padding: 0 16px 12px; }
         .decision .option { display: flex; align-items: flex-start; gap: 12px; min-height: 44px; padding: 10px 16px;
           border-top: 1px solid var(--border); cursor: pointer; }
-        .decision .option:active { background: var(--control); }
-        .decision .option:has(input:checked) { background: var(--selected); }
-        .decision .option input { appearance: none; -webkit-appearance: none; flex: none; width: 14px; height: 14px; min-height: 0;
+        .card .option:active { background: var(--control); }
+        .card .option:has(input:checked) { background: var(--selected); }
+        .card .option input { appearance: none; -webkit-appearance: none; flex: none; width: 14px; height: 14px; min-height: 0;
           margin: 3px 0 0; padding: 0; border-radius: 50%; border: 1px solid var(--dim); background: transparent; }
-        .decision .option input:checked { border: 4.5px solid var(--primary); }
-        .decision .opt-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+        .card .option input:checked { border: 4.5px solid var(--primary); }
+        .card .opt-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
         .decision .opt-name { color: var(--white); font-weight: 500; }
         .decision .opt-why { color: var(--secondary); font-size: calc(12em / 14); line-height: calc(16 / 12); }
         .decision .foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 12px; padding: 10px 16px; border-top: 1px solid var(--border); }
@@ -27,12 +27,6 @@ enum PageCards {
         .activity-row .option { display: flex; align-items: flex-start; gap: 12px; min-height: 44px; padding: 10px 12px;
           border-top: 1px solid var(--border); cursor: pointer; }
         .activity-row .option:first-child { border-top: 0; }
-        .activity-row .option:active { background: var(--control); }
-        .activity-row .option:has(input:checked) { background: var(--selected); }
-        .activity-row .option input { appearance: none; -webkit-appearance: none; flex: none; width: 14px; height: 14px; min-height: 0;
-          margin: 3px 0 0; padding: 0; border-radius: 50%; border: 1px solid var(--dim); background: transparent; }
-        .activity-row .option input:checked { border: 4.5px solid var(--primary); }
-        .activity-row .opt-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
         .activity-row .opt-name { color: var(--white); font-size: calc(14em / 17); line-height: calc(20 / 14); font-weight: 500; }
         .activity-row .opt-why { color: var(--secondary); font-size: calc(12em / 17); line-height: calc(16 / 12); }
         .activity-row .choose-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 10px; width: 100%; }

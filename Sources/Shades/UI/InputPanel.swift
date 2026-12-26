@@ -49,19 +49,7 @@ final class InputPanel: NSObject, NSTextViewDelegate, NSWindowDelegate {
         scroll.documentView = textView
         host.addSubview(scroll)
 
-        textView.delegate = self
-        textView.isRichText = false
-        textView.allowsUndo = true
-        textView.drawsBackground = false
-        textView.insertionPointColor = MessagesInk.link
-        textView.textContainerInset = .zero
-        textView.textContainer?.lineFragmentPadding = 0
-        textView.textContainer?.widthTracksTextView = true
-        textView.isVerticallyResizable = true
-        textView.isHorizontallyResizable = false
-        textView.autoresizingMask = [.width]
-        textView.isAutomaticQuoteSubstitutionEnabled = false
-        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.configureForInput(delegate: self)
         textView.onFocusChange = { [weak self] in self?.updateGlow() }
 
         caption.isHidden = true
@@ -280,10 +268,7 @@ final class InputPanel: NSObject, NSTextViewDelegate, NSWindowDelegate {
             NSSound.beep()
             return
         }
-        self.request = nil
-        stopMotion()
-        panel.orderOut(nil)
-        onLayout?()
+        hide()
         request.onSubmit(text)
     }
 
@@ -294,10 +279,7 @@ final class InputPanel: NSObject, NSTextViewDelegate, NSWindowDelegate {
 
     func cancel() {
         guard let request else { return }
-        self.request = nil
-        stopMotion()
-        panel.orderOut(nil)
-        onLayout?()
+        hide()
         request.onCancel()
     }
 
@@ -309,6 +291,22 @@ final class InputPanel: NSObject, NSTextViewDelegate, NSWindowDelegate {
 class PlaceholderTextView: NSTextView {
     var placeholder = "" { didSet { needsDisplay = true } }
     var onFocusChange: (() -> Void)?
+
+    func configureForInput(delegate: NSTextViewDelegate) {
+        self.delegate = delegate
+        isRichText = false
+        allowsUndo = true
+        drawsBackground = false
+        insertionPointColor = MessagesInk.link
+        textContainerInset = .zero
+        textContainer?.lineFragmentPadding = 0
+        textContainer?.widthTracksTextView = true
+        isVerticallyResizable = true
+        isHorizontallyResizable = false
+        autoresizingMask = [.width]
+        isAutomaticQuoteSubstitutionEnabled = false
+        isAutomaticDashSubstitutionEnabled = false
+    }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var needsPanelToBecomeKey: Bool { true }

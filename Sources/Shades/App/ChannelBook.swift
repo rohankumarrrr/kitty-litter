@@ -381,21 +381,8 @@ struct ChannelBook: Equatable {
             return gatherIncremental(sources, reusing: previous, changedReactionIDs: changedReactionIDs, said: said)
         }
 
-        var talkThreads: [AgentThread] = []
-        var nonTalkThreads: [AgentThread] = []
-        nonTalkThreads.reserveCapacity(sources.threads.count)
-        for thread in sources.threads {
-            if sources.withShades.contains(thread.id) {
-                talkThreads.append(thread)
-            } else if thread.pendingQuestion != nil {
-                var waiting = thread
-                waiting.status = .waitingForAnswer
-                nonTalkThreads.append(waiting)
-            } else {
-                nonTalkThreads.append(thread)
-            }
-        }
-        let threads = nonTalkThreads
+        let talkThreads = sources.threads.filter { sources.withShades.contains($0.id) }
+        let threads = Self.normalized(sources.threads.filter { !sources.withShades.contains($0.id) })
         let threadsByID = Dictionary(threads.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let canReuseOwnership = previous.map { $0.sources.kittens == kittens && $0.sources.places == sources.places } ?? false
         let lookup = KittenBoard.Owners(kittens) { sources.places[$0] ?? FolderPath.standard($0) }

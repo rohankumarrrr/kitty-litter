@@ -469,13 +469,7 @@ enum PagePlaces {
               if (knownBefore && item.id && !knownBefore.has(item.id) && index > lastSeenIndex && ARRIVE_KINDS.has(item.kind)) {
                 freshNodes.push(node);
               }
-              if (isBacklog && (item.kind === 'backlog' || (item.kind === 'note' && nodes.length && nodes[nodes.length - 1].classList.contains('backlog-head')))) {
-                if (!backlogCard) {
-                  backlogCard = el('div', 'settings-card');
-                  nodes.push(backlogCard);
-                }
-                backlogCard.append(node);
-              } else if (isRoutines && item.kind === 'routine') {
+              if ((isBacklog && (item.kind === 'backlog' || (item.kind === 'note' && nodes.length && nodes[nodes.length - 1].classList.contains('backlog-head')))) || (isRoutines && item.kind === 'routine')) {
                 if (!backlogCard) {
                   backlogCard = el('div', 'settings-card');
                   nodes.push(backlogCard);

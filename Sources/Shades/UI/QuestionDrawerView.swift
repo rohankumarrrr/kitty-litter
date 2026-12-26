@@ -122,21 +122,11 @@ final class QuestionDrawerView: QuietView {
 
     @discardableResult
     func answerCurrentPart(with words: String) -> Bool {
-        guard let question else { return false }
+        guard question != nil else { return false }
         let trimmed = words.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, currentPartTakesWords else { return false }
         selections[partIndex] = [trimmed]
-        if partIndex + 1 < parts.count {
-            partIndex += 1
-            rebuildChoices()
-            promptLabel.text = promptText
-            updateButtons()
-            needsLayout = true
-            needsDisplay = true
-            onChange?()
-            return true
-        }
-        submitAll(for: question)
+        stepForward()
         return true
     }
 
@@ -311,7 +301,7 @@ final class QuestionDrawerView: QuietView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard question != nil else { return }
-        let path = topRoundedPath(in: bounds, radius: Opal.Corner.card.rawValue)
+        let path = topRoundedEdgePath(in: bounds, radius: Opal.Corner.card.rawValue)
         Ink.hex(Opal.control).setFill()
         path.fill()
 
@@ -341,19 +331,6 @@ final class QuestionDrawerView: QuietView {
             let y = advance.frame.midY - size.height / 2
             progress.draw(at: NSPoint(x: x, y: y))
         }
-    }
-
-    private func topRoundedPath(in rect: NSRect, radius: CGFloat) -> NSBezierPath {
-        let r = min(radius, rect.width / 2, rect.height)
-        let path = NSBezierPath()
-        path.move(to: NSPoint(x: rect.minX, y: rect.maxY))
-        path.line(to: NSPoint(x: rect.minX, y: rect.minY + r))
-        path.appendArc(from: NSPoint(x: rect.minX, y: rect.minY), to: NSPoint(x: rect.minX + r, y: rect.minY), radius: r)
-        path.line(to: NSPoint(x: rect.maxX - r, y: rect.minY))
-        path.appendArc(from: NSPoint(x: rect.maxX, y: rect.minY), to: NSPoint(x: rect.maxX, y: rect.minY + r), radius: r)
-        path.line(to: NSPoint(x: rect.maxX, y: rect.maxY))
-        path.close()
-        return path
     }
 
     private func topRoundedEdgePath(in rect: NSRect, radius: CGFloat) -> NSBezierPath {
@@ -414,9 +391,6 @@ final class QuestionChoiceRow: QuietView, FocusUpdating {
         self.picksSeveral = picksSeveral
         self.isChosen = isChosen
         super.init(frame: .zero)
-        wantsLayer = true
-        clipsToBounds = false
-        layer?.masksToBounds = false
         focusRing.install(on: self)
         setAccessibilityElement(true)
         setAccessibilityRole(picksSeveral ? .checkBox : .radioButton)

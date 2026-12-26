@@ -44,13 +44,7 @@ final class ChannelHeader: QuietView {
         }
     }
 
-    let sidebarButton: QuietButton = {
-        let button = QuietButton("", style: .quiet, size: .icon, leadingSymbol: "sidebar.leading")
-        button.setAccessibilityLabel("Show sidebar")
-        button.toolTip = "Show sidebar (⌘B)"
-        button.isHidden = true
-        return button
-    }()
+    let sidebarButton = QuietButton.sidebar()
 
     private let notificationsMenu = NotificationsMenu()
     private var title = ""

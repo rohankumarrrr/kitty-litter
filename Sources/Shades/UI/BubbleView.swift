@@ -535,7 +535,7 @@ extension BubbleContent {
         return .body
     }
 
-    fileprivate var kind: Int {
+    var kind: Int {
         switch self {
         case .thinking: return 0
         case .listening: return 1
