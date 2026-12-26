@@ -817,6 +817,107 @@ final class PhonePageTests: XCTestCase {
         XCTAssertEqual(["top", "intro", "notify", "rows", "box", "tabs", "search", "found"].allSatisfy(phone.isHidden), true, "and nothing kittens said shows")
     }
 
+    func testAPhoneYourMacNoLongerTakesForgetsWhatYouTypedInAQuestionAndWhereYouWere() {
+        let colour = AnswerForm.Part(key: "colour", text: "Which colour?", options: ["Plum"], values: ["p"], takesOwnWords: true)
+        let mac = Mac(book(waiting: Waiting(questions: [AgentQuestion(id: "q", threadID: "a", threadTitle: "Work", text: "Which colour?", form: AnswerForm(parts: [colour]))])))
+        let phone = open("activity", mac)
+        phone.type("A dusty teal", into: "#rows .part input")
+        XCTAssertEqual(phone.read("[...answers.values()].flat(2)") as? [String], ["A dusty teal"])
+        go(threadKey, phone)
+        XCTAssertEqual(phone.read("document.title") as? String, "\(CatWords.threadTitle) \u{2014} The Kitty Litter")
+        mac.refusing = true
+        for stream in phone.streams { phone.end(stream) }
+        phone.advance(5)
+        XCTAssertFalse(phone.isHidden("pair"), "the Mac no longer takes this phone's key")
+        XCTAssertEqual(phone.read("answers.size") as? Int, 0, "the answer you'd typed goes with the pairing")
+        XCTAssertEqual(phone.read("document.title") as? String, "The Kitty Litter", "and so does the name of the thread you were in")
+        XCTAssertEqual(phone.errors, [])
+    }
+
+    func testAPhoneYourMacNoLongerTakesForgetsTheCardsYouPressed() throws {
+        let mac = Mac(waitingOnBoth())
+        let phone = open("activity", mac)
+        press("0", on: "pick", phone)
+        XCTAssertEqual(phone.read("pressedCards.size") as? Int, 1)
+        mac.refusing = true
+        for stream in phone.streams { phone.end(stream) }
+        phone.advance(5)
+        XCTAssertFalse(phone.isHidden("pair"), "the Mac no longer takes this phone's key")
+        XCTAssertEqual(phone.read("pressedCards.size") as? Int, 0, "the cards you pressed go with the pairing")
+        let choice = ChoiceRequest(
+            choose: "When?",
+            options: [.init(label: "Today", does: "Ships it now."), .init(label: "Tomorrow", does: "Waits a day.")],
+            why: "It's ready."
+        )
+        let tomorrow = try XCTUnwrap(PressedButton(in: Prompts.choiceAnswered(choice, option: 1), on: choice))
+        mac.book = waitingOnBoth(["pick": Waiting.Stood(threadID: "a", button: tomorrow)], showing: [])
+        mac.refusing = false
+        let served = phone.mac
+        phone.mac = { $0.path == "/pair" ? .json(["key": "paired-again"]) : served($0) }
+        phone.scan("ABCD-EFGH")
+        XCTAssertTrue(phone.isHidden("pair"), "the phone is paired again")
+        XCTAssertEqual(phone.text("banner"), "", "a later session's stood card never shows a banner from the pairing before")
+        XCTAssertEqual(phone.errors, [])
+    }
+
+    func testAPhoneYourMacNoLongerTakesClearsHeaderTargetSearchTimerAndSessionState() {
+        let reply = "See https://example.com/spec.pdf and ![a cat](https://example.com/cat.png)"
+        let mac = Mac(book(reply: reply))
+        let phone = open(threadKey, mac) { payload in
+            var copy = payload
+            var rows = copy["rows"] as? [[String: Any]] ?? []
+            rows.insert(["kind": "older", "title": "Load older"], at: 0)
+            copy["rows"] = rows
+            return copy
+        }
+        XCTAssertEqual(phone.read("$('pill').dataset.open") as? String, steveKey)
+        phone.tap("#unread")
+        XCTAssertEqual(phone.read("keptUnread") as? String, threadKey)
+        phone.tap(".older")
+        XCTAssertEqual(phone.read("olderAsked !== null") as? Bool, true)
+        phone.run("expanded.add('e1:reply')")
+        XCTAssertEqual(phone.read("expanded.size") as? Int, 1)
+        phone.tap(".bubble .link", "https://example.com/spec.pdf")
+        phone.tap("#linkcancel")
+        XCTAssertEqual(phone.read("previewing !== null") as? Bool, true)
+
+        mac.refusing = true
+        for stream in phone.streams { phone.end(stream) }
+        phone.advance(2.9)
+        phone.tap("#find")
+        phone.type("going", into: "#query")
+        XCTAssertEqual(phone.read("finding !== null") as? Bool, true)
+        phone.advance(1)
+        XCTAssertFalse(phone.isHidden("pair"), "the Mac no longer takes this phone's key")
+        XCTAssertNil(phone.read("$('pill').dataset.open") as? String, "the prior kitten's folder path goes with the pairing")
+        XCTAssertEqual(phone.read("$('pill').hasAttribute('data-open')") as? Bool, false)
+        XCTAssertEqual(phone.read("olderAsked === null") as? Bool, true)
+        XCTAssertEqual(phone.read("keptUnread === null") as? Bool, true)
+        XCTAssertEqual(phone.read("expanded.size") as? Int, 0)
+        XCTAssertEqual(phone.read("previewing === null") as? Bool, true)
+        XCTAssertEqual(phone.read("finding === null") as? Bool, true)
+        XCTAssertEqual(phone.read("$('found').childElementCount") as? Int, 0)
+        XCTAssertEqual(mac.searches, [], "a pending search debounce never fires after unpair")
+
+        mac.acts = []
+        mac.refusing = false
+        let served = phone.mac
+        phone.mac = { $0.path == "/pair" ? .json(["key": "paired-again"]) : served($0) }
+        phone.scan("ABCD-EFGH")
+        XCTAssertTrue(phone.isHidden("pair"), "the phone is paired again")
+        XCTAssertTrue(mac.acts.contains { $0.act == "seen" && $0.key == threadKey }, "a prior session's Mark unread never suppresses seen after re-pairing")
+
+        phone.tap(".file.web")
+        phone.tap("#linkcancel")
+        XCTAssertEqual(phone.read("showing !== null") as? Bool, true)
+        mac.refusing = true
+        for stream in phone.streams { phone.end(stream) }
+        phone.advance(5)
+        XCTAssertFalse(phone.isHidden("pair"))
+        XCTAssertEqual(phone.read("showing === null") as? Bool, true)
+        XCTAssertEqual(phone.errors, [])
+    }
+
     func testWhatAMessageSaysIsTextAndNoAddressInItLoadsOrOpensByItself() {
         let reply = "See https://example.com/docs and ![a cat](https://example.com/cat.png)\n\n<img src=x onerror=alert(1)> [run me](javascript:alert(1))"
         let mac = Mac(book(reply: reply))
@@ -1154,6 +1255,26 @@ final class PhonePageTests: XCTestCase {
         return String(decoding: (try? JSONSerialization.data(withJSONObject: value, options: .fragmentsAllowed)) ?? Data(), as: UTF8.self)
     }
 
+    func testTappingTwoKittensQuicklyNeverKeepsOneInTheOthersPlace() {
+        let phone = open(PhonePlace.home, Mac(book()))
+        phone.run("""
+            document.startViewTransition = (draw) => {
+              window.drawTurn = draw;
+              return { updateCallbackDone: new Promise(() => {}), finished: new Promise(() => {}), skipTransition() {} };
+            };
+            """)
+        phone.tap(".place", "Steve Pawsniak")
+        phone.tap(".place", "Pepper")
+        phone.run("window.drawTurn(); document.startViewTransition = null")
+        phone.settle()
+        XCTAssertEqual(phone.key, pepperKey, "the second tap wins")
+        phone.tap("#back")
+        phone.tap(".place", "Steve Pawsniak")
+        XCTAssertEqual(phone.key, steveKey, "and the first kitten still opens")
+        XCTAssertEqual(phone.text("pillname"), "Steve Pawsniak")
+        XCTAssertEqual(phone.errors, [])
+    }
+
     func testLiveUpdatesPreserveDomNodesAndKeyboardFocus() {
         let mac = Mac(book())
 
@@ -1456,5 +1577,253 @@ final class PhonePageTests: XCTestCase {
         XCTAssertEqual(channelPhone.read("document.getElementById('attach').disabled") as? Bool, true)
         XCTAssertEqual(channelPhone.read("document.getElementById('words').placeholder") as? String, "Paused · Mac asleep")
         XCTAssertEqual(channelPhone.errors, [])
+    }
+
+    private func openWithAMic(_ key: String, _ mac: Mac) -> PhoneScript {
+        let phone = open(key, mac)
+        let served = phone.mac
+        phone.mac = { $0.path == "/voice" ? .json(["text": "Heard \($0.body)."]) : served($0) }
+        phone.run("""
+            window.mics = [];
+            window.recordersFinish = true;
+            navigator.mediaDevices = { getUserMedia: async () => {
+              const mic = { on: true };
+              mics.push(mic);
+              return { take: 'take ' + mics.length, getTracks: () => [{ stop() { mic.on = false; } }] };
+            } };
+            window.Blob = class {
+              constructor(parts, options) {
+                this.type = options.type;
+                this.size = parts.length;
+                this.said = parts.map((part) => part.said).join(' and ');
+              }
+              async arrayBuffer() { return this.said; }
+            };
+            window.MediaRecorder = class {
+              constructor(stream) { this.take = stream.take; this.state = 'inactive'; }
+              start() { this.state = 'recording'; }
+              stop() {
+                this.state = 'inactive';
+                if (!recordersFinish) return;
+                if (this.ondataavailable) this.ondataavailable({ data: { size: 1, said: this.take } });
+                if (this.onstop) this.onstop();
+              }
+            };
+            """)
+        return phone
+    }
+
+    private func mics(_ phone: PhoneScript) -> [Bool] {
+        phone.read("mics.map((mic) => mic.on)") as? [Bool] ?? []
+    }
+
+    func testARecordingYouCancelAsItFinishesNeverStopsTheNextOne() {
+        let phone = openWithAMic(steveKey, Mac(book()))
+        phone.run("window.recordersFinish = false")
+        for button in ["#mic", "#voicedone", "#voicecancel", "#mic"] { phone.tap(button) }
+        XCTAssertEqual(mics(phone), [false, true])
+        phone.advance(3)
+        XCTAssertEqual(mics(phone), [false, true], "the one you cancelled lets go of its own microphone and no other")
+        XCTAssertFalse(phone.isHidden("voicerow"))
+        phone.run("window.recordersFinish = true")
+        phone.tap("#voicedone")
+        XCTAssertEqual(words(phone), "Heard take 2.")
+        XCTAssertEqual(mics(phone), [false, false])
+        XCTAssertEqual(phone.errors, [])
+    }
+
+    func testARecordingYouStartAfterSendingGoesIntoTheThreadYourMessageOpens() {
+        let topic = PhonePlace.key(.thread("sent-1", in: .channel(.of(steve))))
+        let became = PhonePlace.key(.thread("new", in: .channel(.of(steve))))
+        let mac = Mac(book())
+        let phone = openWithAMic(steveKey, mac)
+        let served = phone.mac
+        phone.mac = { $0.act == "send" ? nil : served($0) }
+        phone.type("Look over my resume", into: "#words")
+        phone.tap("#send")
+        phone.tap("#mic")
+        mac.book = starting()
+        phone.mac = { $0.act == "send" ? .json(["open": topic]) : served($0) }
+        phone.settle()
+        XCTAssertEqual(phone.key, topic)
+        XCTAssertEqual(mics(phone), [true], "the page went there by itself, so you're still recording")
+        XCTAssertFalse(phone.isHidden("voicerow"), "and the box says so")
+        mac.book = starting(as: "new")
+        phone.send(text(json(view(phone.key, in: mac.book))), on: phone.streams[0])
+        phone.settle()
+        XCTAssertEqual(phone.key, became)
+        XCTAssertFalse(phone.isHidden("voicerow"), "and still does once the thread has started")
+        phone.tap("#voicedone")
+        XCTAssertEqual(words(phone), "Heard take 1.")
+        phone.tap("#mic")
+        XCTAssertEqual(mics(phone), [false, true])
+        go(pepperKey, phone)
+        XCTAssertEqual(mics(phone), [false, false], "going somewhere yourself still turns the microphone off")
+        XCTAssertEqual(words(phone), "")
+        XCTAssertEqual(phone.errors, [])
+    }
+
+    private func openPDF(_ phone: PhoneScript) {
+        phone.run("previewWorkspaceFile({ thread: 'a', path: 'plan.pdf', name: 'plan.pdf', kind: 'PDF' })")
+        phone.settle()
+    }
+
+    private func pages(_ request: PhoneScript.Request) -> PhoneScript.Reply {
+        let from = request.json["page"] as? Int ?? 0
+        return .json(["kind": "pdf", "name": "plan.pdf", "pages": (from..<min(from + 2, 5)).map { "data:\($0)" }, "pageCount": 5])
+    }
+
+    func testMorePagesOfAPDFComeUnderTheOnesYoureReading() {
+        let phone = open(steveKey, Mac(book()))
+        let served = phone.mac
+        var isReadable = true
+        phone.mac = { [unowned self] in $0.path == "/file-preview" ? (isReadable ? pages($0) : .status(500)) : served($0) }
+        openPDF(phone)
+        let shown = { phone.read("[...document.querySelectorAll('.file-pdf-label')].map((label) => label.textContent)") as? [String] ?? [] }
+        let isWhereYouWere = { phone.read("document.querySelector('.file-pdf-page') === firstPage && $('filebody').scrollTop === 900") as? Bool }
+        XCTAssertEqual(shown(), ["Page 1 of 5", "Page 2 of 5"])
+        phone.run("window.firstPage = document.querySelector('.file-pdf-page'); $('filebody').scrollTop = 900")
+        phone.tap(".file-more-pages")
+        XCTAssertEqual(shown(), (1...4).map { "Page \($0) of 5" })
+        XCTAssertEqual(isWhereYouWere(), true, "the pages you were reading stay as they were")
+        isReadable = false
+        phone.tap(".file-more-pages")
+        XCTAssertEqual(shown().count, 4, "and stay when the next ones can't be read")
+        XCTAssertEqual(isWhereYouWere(), true)
+        XCTAssertEqual(phone.text("filenotice"), "Couldn't load more pages.")
+        isReadable = true
+        phone.tap(".file-more-pages")
+        XCTAssertEqual(shown(), (1...5).map { "Page \($0) of 5" }, "so you can try again")
+        XCTAssertTrue(phone.isHidden("filenotice"))
+        XCTAssertEqual(phone.read("document.querySelectorAll('.file-more-pages').length") as? Int, 0)
+        XCTAssertEqual(phone.errors, [])
+    }
+
+    func testSharingAFileGoesOnWhileMoreOfItLoadsAndStopsWhenYouCloseIt() {
+        let phone = open(steveKey, Mac(book()))
+        let served = phone.mac
+        var isSlow = true
+        phone.mac = { [unowned self] request in
+            switch request.path {
+            case "/file-preview": return pages(request)
+            case "/workspace-file": return isSlow ? nil : .json([:])
+            default: return served(request)
+            }
+        }
+        phone.run("window.shared = 0; window.File = class {}; navigator.share = async () => { shared += 1; }")
+        openPDF(phone)
+        phone.tap("#fileshare")
+        phone.tap(".file-more-pages")
+        isSlow = false
+        phone.settle()
+        XCTAssertEqual(phone.read("shared") as? Int, 1, "loading more pages meanwhile doesn't lose the file you're sharing")
+        XCTAssertEqual(phone.text("fileshare"), "Share")
+        isSlow = true
+        phone.tap("#fileshare")
+        phone.tap("#fileclose")
+        isSlow = false
+        phone.settle()
+        XCTAssertEqual(phone.read("shared") as? Int, 1, "and a file you've closed isn't shared")
+        openPDF(phone)
+        phone.tap("#fileshare")
+        XCTAssertEqual(phone.read("shared") as? Int, 2)
+        XCTAssertEqual(phone.errors, [])
+    }
+
+    func testDismissingAFileByBackdropEscapeOrSwipeDuringCloseStopsAnInFlightShare() {
+        let phone = open(steveKey, Mac(book()))
+        let served = phone.mac
+        var isSlow = true
+        phone.mac = { [unowned self] request in
+            switch request.path {
+            case "/file-preview": return pages(request)
+            case "/workspace-file": return isSlow ? nil : .json([:])
+            default: return served(request)
+            }
+        }
+        phone.run("""
+            window.shared = 0;
+            window.File = class {};
+            navigator.share = async () => { shared += 1; };
+            document.startViewTransition = (draw) => { draw(); return { finished: Promise.resolve() }; };
+            """)
+
+        let dismissSteps: [(String, String)] = [
+            ("Escape", "$('filesheet').dispatchEvent(new Event('cancel', { cancelable: true }))"),
+            ("backdrop", "$('filesheet').dispatchEvent(new MouseEvent('click', { clientX: -10, clientY: -10 }))"),
+            ("swipe", """
+                (() => {
+                  const grab = $('filesheet').querySelector('.grab');
+                  grab.dispatchEvent(new PointerEvent('pointerdown', { button: 0, clientY: 0, timeStamp: 0 }));
+                  grab.dispatchEvent(new PointerEvent('pointermove', { clientY: 200, timeStamp: 50 }));
+                  grab.dispatchEvent(new PointerEvent('pointerup', { clientY: 200, timeStamp: 50 }));
+                })()
+                """),
+        ]
+
+        for (how, dismiss) in dismissSteps {
+            isSlow = true
+            openPDF(phone)
+            phone.tap("#fileshare")
+            phone.run(dismiss)
+            XCTAssertEqual(phone.read("$('filesheet').classList.contains('going')") as? Bool, true, how)
+            XCTAssertEqual(phone.read("$('filesheet').open") as? Bool, true, how)
+            isSlow = false
+            phone.settle()
+            XCTAssertEqual(phone.read("shared") as? Int, 0, "an in-flight share never fires after \(how) starts closing the sheet")
+            phone.advance(0.5)
+            XCTAssertEqual(phone.read("$('filesheet').open") as? Bool, false, how)
+        }
+
+        openPDF(phone)
+        phone.tap("#fileshare")
+        XCTAssertEqual(phone.read("shared") as? Int, 1)
+        XCTAssertEqual(phone.errors, [])
+    }
+
+    private func inOneColour() -> (steve: Kitten, juno: Kitten) {
+        var steve = steve
+        var juno = Kitten(name: "Juno", role: "Travel", covers: "", folder: "/k/juno")
+        steve.color = 0x7C5CFF
+        juno.color = 0x7C5CFF
+        return (steve, juno)
+    }
+
+    func testAThreadSaysWhichKittenItsWithHoweverYouOpenItAndWhateverTheKittenIsDoing() {
+        let (steve, juno) = inOneColour()
+        let threads = [("a", steve), ("j", juno), ("p", pepper)]
+        let mac = Mac(ChannelBook.build(
+            kittens: [steve, juno, pepper], threads: [thread("a", of: steve), thread("j", of: juno), thread("p", of: pepper, .running)],
+            transcripts: threads.reduce(into: [:]) { $0[$1.0] = [Exchange(id: "e-\($1.0)", asker: .you, askedAt: noon, ask: "How's it going?")] },
+            isReading: false, unreadable: 0, cantReachT3: false,
+            waiting: Waiting(questions: ["a", "j"].map { AgentQuestion(id: "q-\($0)", threadID: $0, threadTitle: "Work", text: "Which one?") })
+        ))
+        for (id, kitten) in threads {
+            for place in [ChannelPlace.activity, .threads, .channel(.of(kitten))] {
+                let phone = open(PhonePlace.key(.thread(id, in: place)), mac)
+                XCTAssertEqual(phone.text("pillname"), kitten.name, "\(id) in \(place)")
+                phone.tap("#pill")
+                XCTAssertEqual(phone.key, PhonePlace.key(.channel(.of(kitten))), "\(id) in \(place)")
+                XCTAssertEqual(phone.errors, [])
+            }
+        }
+    }
+
+    func testMessagesAreNamedWhenTwoKittensInOneColourSpeakAndNotWhileOneWorks() {
+        let (steve, juno) = inOneColour()
+        func speakers(in id: String, of kitten: Kitten, _ status: AgentStatus, _ exchanges: [Exchange]) -> [String] {
+            let mac = Mac(ChannelBook.build(
+                kittens: [steve, juno], threads: [thread("a", of: steve), thread(id, of: kitten, status)], transcripts: [id: exchanges],
+                isReading: false, unreadable: 0, cantReachT3: false
+            ))
+            let phone = open(PhonePlace.key(.thread(id, in: .channel(.of(kitten)))), mac)
+            XCTAssertEqual(phone.errors, [])
+            return phone.read("[...document.querySelectorAll('#rows .speaker')].map((node) => node.textContent)") as? [String] ?? []
+        }
+        let asked = Exchange(id: "e1", asker: .agent(threadID: "a"), askedAt: noon, ask: "Book the train?", reply: "Booked.", repliedAt: noon)
+        XCTAssertEqual(speakers(in: "j", of: juno, .completed, [asked]), ["Steve Pawsniak", "Juno"])
+        let said = Exchange(id: "e1", asker: .you, askedAt: noon, ask: "Book the train", reply: "Booked.", repliedAt: noon)
+        let working = Exchange(id: "e2", asker: .you, askedAt: noon, ask: "And a hotel")
+        XCTAssertEqual(speakers(in: "j", of: juno, .running, [said, working]), [], "one kitten isn't two while it works")
     }
 }

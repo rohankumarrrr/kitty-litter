@@ -1772,6 +1772,7 @@ function viewOf({ key, state, t3, localKittens = [], nowMs = Date.now() }) {
         title: thread.title || owner?.name || 'Thread',
         subtitle: isServerThread ? (owner?.name || 'server') : `${owner?.name || 'Mac'} · Paused · Mac asleep`,
         cat: catKeyFor(isServerThread ? 'sit' : 'sleep', owner?.color),
+        ...(owner ? { home: placeKeyOfKitten(owner.id) } : {}),
         back: backKey,
         backTitle,
         ...(link ? { t3: link } : {}),

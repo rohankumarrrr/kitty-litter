@@ -970,6 +970,21 @@ final class PressPhoneTests: XCTestCase {
         try await expect("document.querySelectorAll('.bubble.cut').length", 0)
     }
 
+    func testATableOfLongCellsIsCutLikeAnyLongMessage() async throws {
+        let cell = "Moved every section onto the new grid and checked it on a phone, a tablet and a laptop."
+        let table = "| Before | After |\n|---|---|\n" + (1...10).map { "| \($0). \(cell) | \(cell) |" }.joined(separator: "\n")
+        phone = Phone(book: ChannelBook.build(
+            kittens: [steve], threads: [thread("a", of: steve)],
+            transcripts: ["a": [Exchange(id: "e1", asker: .you, askedAt: noon, ask: "What changed?", reply: table, repliedAt: noon)]],
+            isReading: false, unreadable: 0, cantReachT3: false
+        ), now: noon, paired: true)
+        phone.open(threadKey)
+        try await shows(threadKey)
+        try await expect("document.querySelectorAll('.bubble.cut table').length", 1)
+        try await phone.tap(".more", "Show more")
+        try await expect("document.querySelectorAll('.bubble.cut').length", 0)
+    }
+
     func testScrollingUpALongConversationMovesWhatYouReadOnlyAsFarAsYouScrolled() async throws {
         func reply(_ index: Int) -> String {
             switch index % 3 {

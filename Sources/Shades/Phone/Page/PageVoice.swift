@@ -197,7 +197,8 @@ enum PageVoice {
             return;
           }
           voiceStream = media;
-          voiceChunks = [];
+          const chunks = [];
+          voiceChunks = chunks;
           voiceMime = pickVoiceMime();
           let recorder;
           try {
@@ -210,7 +211,7 @@ enum PageVoice {
           }
           voiceRecorder = recorder;
           recorder.ondataavailable = (event) => {
-            if (event.data && event.data.size > 0) voiceChunks.push(event.data);
+            if (event.data && event.data.size > 0) chunks.push(event.data);
           };
           recorder.onerror = () => {
             if (token !== voiceToken) return;
@@ -275,7 +276,6 @@ enum PageVoice {
         async function finishVoice() {
           if (voiceState !== 'listening') return;
           const token = voiceToken;
-          const fromBox = voiceBox;
           const recorder = voiceRecorder;
           voiceState = 'transcribing';
           syncVoiceUI();
@@ -293,9 +293,9 @@ enum PageVoice {
               try { recorder.stop(); } catch (_) { done(); }
             });
           }
+          if (token !== voiceToken) return;
           stopVoiceHardware();
           voiceRecorder = null;
-          if (token !== voiceToken) return;
           const type = voiceMime || (recorder && recorder.mimeType) || 'audio/mp4';
           const blob = new Blob(voiceChunks, { type });
           voiceChunks = [];
@@ -309,10 +309,10 @@ enum PageVoice {
             banner(words.voiceTooBig);
             return;
           }
-          await sendVoice(blob, fromBox, token);
+          await sendVoice(blob, token);
         }
 
-        async function sendVoice(blob, fromBox, token) {
+        async function sendVoice(blob, token) {
           const holding = pass;
           const abort = typeof AbortController === 'function' ? new AbortController() : null;
           voiceAbort = abort;
@@ -359,13 +359,14 @@ enum PageVoice {
             return;
           }
           const spoken = (data.text || '').trim();
+          const box = voiceBox;
           resetVoice();
           if (!spoken) {
             banner(words.voiceNothing);
             return;
           }
           banner('');
-          appendSpoken(fromBox, spoken);
+          appendSpoken(box, spoken);
         }
 
         $('mic').onclick = () => { startVoice(); };

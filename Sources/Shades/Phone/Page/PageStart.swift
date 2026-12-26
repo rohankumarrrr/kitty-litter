@@ -100,7 +100,7 @@ enum PageStart {
           previewLoading: 'Loading preview\u2026', previewUnsupported: "This file can't be previewed here.",
           previewTruncated: 'Showing the start of a large file.', invalidJSON: 'Not valid JSON \u00b7 showing raw text',
           shareSave: 'Share', rendered: 'Rendered', pretty: 'Pretty', table: 'Table', raw: 'Raw', wrap: 'Wrap',
-          loadMorePages: 'Load more pages', pageOf: (current, total) => 'Page ' + current + ' of ' + total,
+          loadMorePages: 'Load more pages', couldntLoadPages: "Couldn't load more pages.", pageOf: (current, total) => 'Page ' + current + ' of ' + total,
           several: 'Pick as many as you like.',
           sending: 'Sending…', retry: 'Try again', send: 'Send', stop: 'Stop', stopped: 'Stopped', carryOn: 'Carry on', dismiss: 'Dismiss',
           carryOnAll: (count) => 'Carry on all (' + count + ')',

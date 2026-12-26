@@ -395,6 +395,7 @@ struct PhoneView: Encodable, Equatable {
     var title: String
     var subtitle: String?
     var cat: String?
+    var home: String?
     var link: Link?
     var back: String?
     var backTitle: String?
@@ -490,6 +491,7 @@ struct PhoneView: Encodable, Equatable {
             (title, subtitle) = ChannelHeader.words(forThread: thread, in: book)
             if book.home(ofThread: thread) == .shades { subtitle = book.name(of: .shades) }
             cat = book.home(ofThread: thread).flatMap { Self.cat(of: $0, in: book) }
+            home = book.home(ofThread: thread).map { PhonePlace.key(.channel($0)) }
             back = PhonePlace.key(selection.closed)
             backTitle = ChannelHeader.words(for: selection.place, in: book).title
             t3 = Self.t3(environments, thread: thread, in: book)

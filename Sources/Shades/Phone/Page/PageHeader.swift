@@ -100,17 +100,9 @@ enum PageHeader {
           return conversation(name) ? 'chat' : 'pushed';
         }
 
-        function kittenOf(next) {
-          const places = (next && next.places) || lastPlaces;
-          if (next && next.back && next.back.startsWith('c:')) {
-            const parent = places.find((place) => place.key === next.back);
-            if (parent) return parent;
-          }
-          if (next && next.cat) {
-            const match = places.find((place) => place.cat === next.cat && place.key.startsWith('c:'));
-            if (match) return match;
-          }
-          return null;
+        function homeOf(next) {
+          const home = [next.home, next.back].find((name) => name && (name.startsWith('c:') || name === 'shades'));
+          return (next.places || lastPlaces).find((place) => place.key === home) || null;
         }
 
         function setCat(box, catKey, size) {
@@ -147,7 +139,8 @@ enum PageHeader {
           $('pill').hidden = mode !== 'chat';
           if (mode === 'chat') {
             const thread = next.key.startsWith('t:') || next.key.startsWith('r:');
-            const kitten = thread ? kittenOf(next) : null;
+            const home = thread ? homeOf(next) : null;
+            const kitten = home && home.key !== 'shades' ? home : null;
             const pillName = (kitten && kitten.title) || next.title;
             const target = kitten && kitten.key !== next.key ? kitten.key : '';
             setCat($('pillcat'), next.cat, 'bar');
