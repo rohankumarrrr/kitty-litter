@@ -137,8 +137,10 @@ function isLaterThan(one, other) {
   return Number.isInteger(one.ordinal) && Number.isInteger(other.ordinal) && one.ordinal > other.ordinal;
 }
 
+const isThinking = ({ id }) => String(id || '').includes('thinking');
+
 function isReply(item) {
-  return item.type === 'assistant_message' && !item.parentItemId && !String(item.id || '').includes('thinking') && hasWords(item);
+  return item.type === 'assistant_message' && !item.parentItemId && !isThinking(item) && hasWords(item);
 }
 
 function requestsIn(threadId, { text }) {
@@ -199,9 +201,9 @@ export function wholenessOf(threadId, projection) {
   const known = new Set(runs.map(({ id }) => id));
   const entry = (id, { runId, text }) => JSON.stringify([id, runId, text]);
   const replies = items.filter(isReply);
-  const spoken = messages.filter((message) => message.role === 'assistant' && hasWords(message));
+  const spoken = messages.filter((message) => message.role === 'assistant' && !isThinking(message) && hasWords(message));
   const silentAssistant = messages.filter((message) => message.role === 'assistant' && !hasWords(message));
-  const silentAssistantRows = items.filter((item) => item.type === 'assistant_message' && !item.parentItemId && !String(item.id || '').includes('thinking') && !hasWords(item));
+  const silentAssistantRows = items.filter((item) => item.type === 'assistant_message' && !item.parentItemId && !isThinking(item) && !hasWords(item));
   const userRows = items.filter((item) => item.type === 'user_message');
   const amongRows = new Set(replies.map((item) => entry(item.messageId, item)));
   const amongMessages = new Set(spoken.map((message) => entry(message.id, message)));
