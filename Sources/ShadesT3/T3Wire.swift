@@ -1147,9 +1147,7 @@ enum T3Wire {
                 guard let messageID = item.messageId, let text = item.text else { return nil }
                 return "\(messageID)\u{0}\(item.runId ?? "")\u{0}\(text)"
             })
-            let spokenMessages = decodedMessages.filter {
-                $0.role == "assistant" && $0.streaming != true && $0.text?.contains(where: { !$0.isWhitespace }) == true
-            }
+            let spokenMessages = decodedMessages.filter { $0.isSpoken && $0.streaming != true }
             return spokenMessages.contains { message in
                 guard let text = message.text else { return true }
                 return !spokenItems.contains("\(message.id)\u{0}\(message.runId ?? "")\u{0}\(text)")
@@ -1186,6 +1184,8 @@ enum T3Wire {
         let text: String?
         let textOmitted: Bool?
         let streaming: Bool?
+
+        var isSpoken: Bool { role == "assistant" && T3Wire.isSpoken(id: id, text: text) }
     }
 
     struct Run: Decodable, Equatable {
@@ -1286,10 +1286,7 @@ enum T3Wire {
         var isUserMessage: Bool { type == "user_message" }
         var isAssistantMessage: Bool { type == "assistant_message" }
         var isError: Bool { type == "error" }
-        // Outside the repo: T3 sends Claude's thinking as assistant messages too.
-        var isSpoken: Bool {
-            isAssistantMessage && !id.contains("thinking") && text?.contains(where: { !$0.isWhitespace }) == true
-        }
+        var isSpoken: Bool { isAssistantMessage && T3Wire.isSpoken(id: id, text: text) }
         var isWrittenByT3: Bool { idleCompaction != nil || workflowScript != nil }
         var isFromPerson: Bool { createdBy == nil || createdBy == "user" }
         var agentSenderThreadID: String? { createdBy == "agent" ? senderThreadId : nil }
@@ -1333,6 +1330,11 @@ enum T3Wire {
 
     static func withoutToolBlocks(_ text: String) -> String {
         Prompts.withoutBlocks(named: toolTags, in: text)
+    }
+
+    // Outside the repo: T3 sends Claude's thinking as assistant messages too, both as turn items and as messages, with "thinking" in the ID.
+    static func isSpoken(id: String, text: String?) -> Bool {
+        !id.contains("thinking") && text?.contains(where: { !$0.isWhitespace }) == true
     }
 
     static func ownItems(_ items: [TurnItem]) -> [TurnItem] {

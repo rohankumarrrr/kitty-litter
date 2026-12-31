@@ -491,6 +491,18 @@ final class AnswerOnceT3Tests: XCTestCase {
         XCTAssertNil(CardAnswer("Do it", pressed: ShownCard(id: "idea", proof: "another"), on: idea))
     }
 
+    func testAnIdeaFromAThreadWhoseModelThoughtAloudIsStillAnswered() async throws {
+        let idea = IdeaEntry(id: "idea", idea: IdeaRequest(idea: "Sort by date", why: "Faster", size: "small"), threadID: "t", threadTitle: "Work", at: day, askedIn: "run-1")
+        let (backend, thread) = try await standIn(saying: ["run-1": "```shades-request\n{\"idea\":\"Sort by date\",\"why\":\"Faster\",\"size\":\"small\"}\n```"])
+        thread.addRawTurnItem(#"{"id":"item-thinking-1","type":"assistant_message","status":"completed","runId":"run-1","messageId":"msg-thinking-1","text":"Weighing what to suggest next.","startedAt":"2026-11-05T03:59:00.000Z"}"#)
+        thread.addRawMessage(#"{"id":"msg-thinking-1","runId":"run-1","role":"assistant","text":"Weighing what to suggest next."}"#)
+
+        let taken = try await send(XCTUnwrap(CardAnswer("Do it", pressed: idea.shown, on: idea)), on: backend)
+
+        XCTAssertEqual(taken, .yours)
+        XCTAssertEqual(thread.held, ["Do it"])
+    }
+
     func testACardThatChangesBetweenTwoTriesGetsNoSecondTry() async throws {
         let shown = card("Send the note", in: "run-1")
         let mine = try XCTUnwrap(shown.request)

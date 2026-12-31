@@ -421,7 +421,8 @@ describe('An answer from your phone while the Mac sleeps', () => {
         turnItems.push({ id: `turn-item:thinking:${ord}`, threadId, ordinal: ord, type: 'assistant_message', runId: 'run-1', messageId: `m-think-${ord}`, parentItemId: null, streaming: false, text: '   ', startedAt: ts1, updatedAt: ts1 });
         ord += 1;
         const ts2 = at();
-        turnItems.push({ id: `turn-item:thinking:${ord}`, threadId, ordinal: ord, type: 'assistant_message', runId: 'run-1', messageId: `m-think-${ord}`, parentItemId: null, streaming: false, text: 'Thinking quietly.', startedAt: ts2, updatedAt: ts2 });
+        turnItems.push({ id: `turn-item:thinking:${ord}`, threadId, ordinal: ord, type: 'assistant_message', runId: 'run-1', messageId: `m-thinking-${ord}`, parentItemId: null, streaming: false, text: 'Thinking quietly.', startedAt: ts2, updatedAt: ts2 });
+        messages.push({ id: `m-thinking-${ord}`, threadId, runId: 'run-1', role: 'assistant', text: 'Thinking quietly.' });
         ord += 1;
       }
       pushAssistant('run-1', 'Checking the bell.');
