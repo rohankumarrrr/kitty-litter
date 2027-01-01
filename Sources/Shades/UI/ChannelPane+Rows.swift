@@ -28,22 +28,7 @@ extension ChannelPane {
         var result: [PaneRow] = []
         result.reserveCapacity(rows.count)
         guard role == .thread, let threadID = selection.thread else {
-            for row in rows {
-                if case .message(let message) = row {
-                    if let failure = message.failure, message.text == nil, message.files.isEmpty {
-                        if !dismissedFailures.contains(message.id) {
-                            result.append(.stopped(id: message.id, text: failure, action: .none))
-                        }
-                    } else if message.isStillGoing, message.text == nil, message.files.isEmpty, message.failure == nil {
-                        result.append(.thinking(id: message.id, speaker: message.speaker, since: message.at))
-                    } else {
-                        result.append(.channel(row))
-                    }
-                } else {
-                    result.append(.channel(row))
-                }
-            }
-            return result
+            return rows.map(PaneRow.channel)
         }
 
         let runs = book.runs[threadID] ?? []
@@ -248,17 +233,6 @@ extension ChannelPane {
         switch row {
         case .day(let date):
             return DayRowView(date: date, now: now)
-        case .parent(let post):
-            let view = messageView(post.parent, in: book, primarySpeaker: primarySpeaker, lookCache: &lookCache)
-            view.replyBar = ReplyBar(post, in: book)
-            view.onPress = { [weak self] in self?.onOpen?(post.threadID, nil, false, nil) }
-            if MessageTarget.reply(in: post.threadID, of: book) != nil {
-                view.onReply = { [weak self] in self?.onOpen?(post.threadID, nil, true, nil) }
-            }
-            if book.knows(thread: post.threadID) { view.onOpen = { [weak self] in self?.onOpenThread?(post.threadID) } }
-            if post.isUnread { view.onMarkRead = { [weak self] in self?.onMarkRead?([post.threadID]) } }
-            offerMarkUnread(on: view, post.parent, in: post.threadID, of: book)
-            return view
         case .message(let message):
             let view = messageView(message, in: book, primarySpeaker: primarySpeaker, lookCache: &lookCache)
             let thread = book.started[message.threadID] ?? message.threadID
@@ -266,12 +240,6 @@ extension ChannelPane {
                 view.onOpen = { [weak self] in self?.onOpenThread?(thread) }
             }
             offerMarkUnread(on: view, message, in: message.threadID, of: book)
-            return view
-        case .alsoSent(let message, let threadID, let parent):
-            let view = messageView(message, in: book, primarySpeaker: primarySpeaker, lookCache: &lookCache)
-            view.context = CatWords.repliedToThread(parent)
-            view.onPress = { [weak self] in self?.onOpen?(threadID, nil, false, nil) }
-            offerMarkUnread(on: view, message, in: threadID, of: book)
             return view
         case .digest(let digest):
             let view = ThreadDigestRowView(digest: digest, in: book)
@@ -287,35 +255,16 @@ extension ChannelPane {
             return RepliesRowView(count: count)
         case .new(let count):
             return NewRowView(count: count)
-        case .heading(let status):
-            return HeadingRowView(status: status)
-        case .issue(let thread, let waiting):
-            let view = IssueRowView(thread: thread, waitingOn: waiting, now: now)
-            if book.knows(thread: thread.id) {
-                let place: ChannelPlace = book.home(ofThread: thread.id).map(ChannelPlace.channel) ?? .activity
-                view.onPress = { [weak self] in self?.onOpen?(thread.id, place, false, nil) }
-            } else {
-                view.onPress = { [weak self] in self?.onOpenThread?(thread.id) }
-            }
-            return view
-        case .section(let title, let kind):
-            return SectionRowView(title: title, onClear: kind.map { kind in { [weak self] in self?.onAction?(.inbox(.clear(kind))) } })
         case .approval(let request):
             return card(for: request, in: book)
         case .question(let question):
             return card(for: question, in: book)
         case .report(let entry):
             return card(for: entry, in: book)
-        case .routed(let route):
-            let kitten = route.kittenID.flatMap { book.kitten($0) }
-            let action = CatWords.routeAction(route, kittenName: kitten?.name ?? route.kittenName)
-            let title = route.threadID.map { book.title(ofThread: $0) }.flatMap { $0.isEmpty ? nil : $0 } ?? route.threadTitle
-            let text = [action, title].compactMap { $0 }.joined(separator: " · ")
-            return NoteRowView(text: text, isCentered: false)
         case .note(let text):
             return NoteRowView(text: text, isCentered: followsLatest || isLoneChannelRow)
-        case .older(let isLoading):
-            return OlderRowView(isLoading: isLoading) { [weak self] in self?.loadOlder() }
+        case .parent, .alsoSent, .heading, .issue, .section, .routed, .older:
+            return NoteRowView(text: "", isCentered: false)
         }
     }
 
@@ -389,7 +338,7 @@ extension ChannelPane {
     }
 
     func updateIntro(in book: ChannelBook) {
-        guard followsLatest, first == 0, !(views.first is OlderRowView), !isLoneNote else {
+        guard followsLatest, first == 0, !isLoneNote else {
             intro?.removeFromSuperview()
             intro = nil
             introFrame = .zero

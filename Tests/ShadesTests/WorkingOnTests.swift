@@ -81,43 +81,6 @@ final class WorkingOnTests: XCTestCase {
         XCTAssertEqual(book([between], runs: ["t": [work()]]).waitingOn["t"], .pullRequest(4, checking: true))
     }
 
-    func testTheChannelsReplyBarSaysTheSameAsActivity() throws {
-        let built = book([thread("t")], runs: ["t": [work(list: listed("run the tests"))]])
-        let post = try XCTUnwrap(ChannelRows.rows(.channel(.of(steve)), in: built).compactMap { row -> ThreadPost? in if case .parent(let post) = row { post } else { nil } }.first)
-        XCTAssertEqual(ReplyBar(post, in: built).accessibilityWords(now: now), "Step 3 of 6: run the tests, 12 minutes")
-    }
-
-    func testNoRowChangesHeightOrRunsOffItsEdgeAsTheLineChanges() throws {
-        let long = String(repeating: "Check the checkout button ", count: 8)
-        let lines: [WorkingOn?] = [nil, work(nil).workingOn(at: now), work(.edit, for: 0).workingOn(at: now), work(list: listed(long)).workingOn(at: now), work(underWay: false, moved: 600, list: listed(long)).workingOn(at: now)]
-        for width in [320.0, 700] {
-            XCTAssertEqual(Set(lines.map { IssueRowView(thread: thread("t"), waitingOn: .working($0), now: { self.now }).fit(width: width) }).count, 1)
-            let heights = lines.map { line -> CGFloat in
-                let built = book([thread("t")], runs: [:])
-                let parent = built.threads["t"]!.parent
-                let row = MessageRowView(message: parent, look: ChannelSpeakerLook(parent.speaker, in: built))
-                row.replyBar = ReplyBar(ThreadPost(built.threads["t"]!, waitingOn: .working(line), needsYou: false, isUnread: false), in: built)
-                return row.fit(width: width)
-            }
-            XCTAssertEqual(Set(heights).count, 1, "\(heights)")
-        }
-        let bar = { (line: WorkingOn?) throws -> NSBitmapImageRep in
-            let built = self.book([self.thread("t")], runs: [:])
-            let parent = built.threads["t"]!.parent
-            let row = MessageRowView(message: parent, look: ChannelSpeakerLook(parent.speaker, in: built))
-            row.replyBar = ReplyBar(ThreadPost(built.threads["t"]!, waitingOn: .working(line), needsYou: false, isUnread: false), in: built)
-            let host = QuietView(frame: NSRect(x: 0, y: 0, width: 320, height: row.fit(width: 320)))
-            host.appearance = NSAppearance(named: .aqua)
-            host.addSubview(row)
-            row.frame = host.bounds
-            return try XCTUnwrap(ChannelImages.bitmap(of: host, scale: 1))
-        }
-        let (short, cut) = (try bar(nil), try bar(lines[3]))
-        for y in 0..<cut.pixelsHigh {
-            for x in (cut.pixelsWide - 8)..<cut.pixelsWide { XCTAssertEqual(cut.colorAt(x: x, y: y), short.colorAt(x: x, y: y), "the bar stops before the row's edge") }
-        }
-    }
-
     func testThePhoneSaysWhatAWorkingThreadIsOnAndOnlySaysAStepsWordsForThreadsItOpens() throws {
         let cases: [(RunWork?, String)] = [
             (work(list: listed("run the tests")), "Step 3 of 6: run the tests, 12 minutes"),
@@ -252,7 +215,7 @@ final class WorkingOnTests: XCTestCase {
 
     func testVoiceOverHearsTheTimeTheRowShowsHoweverLongAgoItWasMade() {
         var clock = now
-        let row = IssueRowView(thread: thread("t"), waitingOn: .working(work().workingOn(at: now)), now: { clock })
+        let row = ActivityProgressRow(thread: thread("t"), waitingOn: .working(work().workingOn(at: now)), now: { clock })
         XCTAssertEqual(row.accessibilityLabel(), "Tidy the page, Working, Running a command, 4 minutes")
         clock = now.addingTimeInterval(56 * 60)
         XCTAssertEqual(row.accessibilityLabel(), "Tidy the page, Working, Running a command, 1 hour")
@@ -300,15 +263,13 @@ final class WorkingOnTests: XCTestCase {
         XCTAssertTrue(otherPane.views.compactMap { $0 as? WorkStepRow }.isEmpty)
         XCTAssertFalse(otherPane.views.compactMap { $0.accessibilityLabel() }.joined(separator: "\n").contains(sentinel))
 
-        for place in [ChannelPlace.channel(.of(steve)), .activity] {
-            let placePane = ChannelPane(role: .place)
-            placePane.frame = NSRect(x: 0, y: 0, width: 720, height: 600)
-            placePane.show(ChannelSelection(place), in: built, isNewSelection: true)
-            XCTAssertTrue(placePane.views.compactMap { $0 as? WorkStepRow }.isEmpty)
-            let words = placePane.views.compactMap { $0.accessibilityLabel() }.joined(separator: "\n")
-            XCTAssertFalse(words.contains(secretDone))
-            XCTAssertFalse(words.contains(secretWaiting))
-        }
+        let placePane = ChannelPane(role: .place)
+        placePane.frame = NSRect(x: 0, y: 0, width: 720, height: 600)
+        placePane.show(ChannelSelection(.threads), in: built, isNewSelection: true)
+        XCTAssertTrue(placePane.views.compactMap { $0 as? WorkStepRow }.isEmpty)
+        let words = placePane.views.compactMap { $0.accessibilityLabel() }.joined(separator: "\n")
+        XCTAssertFalse(words.contains(secretDone))
+        XCTAssertFalse(words.contains(secretWaiting))
 
         let activity = ActivityPageView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
         activity.now = { self.now }

@@ -405,4 +405,117 @@ final class CommandMenuAndSettingsTests: XCTestCase {
         XCTAssertEqual(view.inWindowSettings.section, .about)
         XCTAssertFalse(view.isSheetOpen, "picking a section closes the narrow sheet")
     }
+
+    func testInWindowSettingsMenusBoxesSegmentsAndChannelSummaries() throws {
+        defer { MessagesInk.textSize = .standard }
+        let view = ChannelsView()
+        let window = host(view, size: NSSize(width: 1120, height: 820))
+        defer { window.close() }
+        view.show(makeBook())
+
+        var current = Settings()
+        let channels = [SettingsForm.Channel(id: .shades, title: CatWords.shades), .init(id: .of(steve), title: steve.name)]
+        view.inWindowSettings.page.onChange = {
+            current = $0
+            view.updateSettings(SettingsForm(settings: $0, channels: channels))
+        }
+        view.openSettings(SettingsForm(settings: current, channels: channels))
+        view.layoutSubtreeIfNeeded()
+
+        func control<T: NSView>(_ id: String, on section: SettingsSection, file: StaticString = #filePath, line: UInt = #line) throws -> T {
+            view.inWindowSettings.select(section)
+            view.layoutSubtreeIfNeeded()
+            return try XCTUnwrap(allSubviews(of: view.inWindowSettings.page).first { $0.accessibilityIdentifier() == id } as? T, "no \(id) on \(section.title)", file: file, line: line)
+        }
+
+        let menus: [(SettingsSection, String, [String], (Settings) -> String)] = [
+            (.models, "Front door mode", RuntimeMode.allCases.map { "\($0)" }, { "\($0.quickMode)" }),
+            (.models, "Frontier mode", RuntimeMode.allCases.map { "\($0)" }, { "\($0.frontierMode)" }),
+            (.general, "Hold to talk", HoldKey.allCases.map { "\($0)" }, { "\($0.talkKey)" }),
+            (.general, "Hold to dictate", HoldKey.allCases.map { "\($0)" }, { "\($0.dictateKey)" }),
+            (.notifications, "When a session finishes", FinishedNotifications.allCases.map { "\($0)" }, { "\($0.notifyFinished)" }),
+        ]
+        for (section, id, values, read) in menus {
+            let button: QuietButton = try control(id, on: section)
+            XCTAssertEqual(button.accessibilityRole(), .popUpButton, id)
+            XCTAssertTrue(button.showsChevrons, id)
+            XCTAssertTrue(try Press.click(button) === button, id)
+            let menu = try XCTUnwrap(view.inWindowSettings.page.activeMenu, id)
+            let actions = menu.entries.compactMap { entry -> OpalMenu.Action? in if case .action(let action) = entry { action } else { nil } }
+            XCTAssertEqual(actions.count, values.count, id)
+            let index = try XCTUnwrap(actions.firstIndex { !$0.isChecked }, id)
+            menu.dismiss()
+            actions[index].run?()
+            XCTAssertEqual(read(current), values[index], id)
+            let updated: QuietButton = try control(id, on: section)
+            XCTAssertEqual(updated.accessibilityValue() as? String, actions[index].title, id)
+        }
+
+        let boxes: [(SettingsSection, String, String, (Settings) -> String)] = [
+            (.models, "Front door model", "claudeAgent / claude-sonnet-5-5 / low", { "\($0.quickModel.provider) / \($0.quickModel.model) / \($0.quickModel.effort)" }),
+            (.models, "Frontier model", "claudeAgent / claude-opus-5-5 / max", { "\($0.frontierModel.provider) / \($0.frontierModel.model) / \($0.frontierModel.effort)" }),
+            (.models, "Summary model", "claudeAgent / claude-haiku-5-5 / low", { "\($0.summaryModel.provider) / \($0.summaryModel.model) / \($0.summaryModel.effort)" }),
+            (.general, "Extra words", "Pawsniak, Clawde", { $0.vocabulary.joined(separator: ", ") }),
+            (.privacy, "Private apps", "com.example.notes, com.example.mail", { $0.privateApps.joined(separator: ", ") }),
+        ]
+        for (section, id, typed, read) in boxes {
+            let box: NSTextField = try control(id, on: section)
+            XCTAssertTrue(try Press.hit(box) === box, id)
+            box.stringValue = typed
+            box.sendAction(box.action, to: box.target)
+            XCTAssertEqual(read(current), typed, id)
+        }
+        let savedQuick = current.quickModel
+        let quickBox: NSTextField = try control("Front door model", on: .models)
+        quickBox.stringValue = "not a model"
+        quickBox.sendAction(quickBox.action, to: quickBox.target)
+        XCTAssertEqual(current.quickModel, savedQuick, "invalid model text keeps fallback")
+
+        func segmentPoint(_ index: Int, in picker: QuietSegments) -> NSPoint {
+            let width = (picker.bounds.width - 4) / CGFloat(picker.titles.count)
+            return NSPoint(x: 2 + width * (CGFloat(index) + 0.5), y: picker.bounds.midY)
+        }
+        func arrowKey(_ scalar: Int, code: UInt16) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, characters: String(Character(UnicodeScalar(scalar)!)), charactersIgnoringModifiers: String(Character(UnicodeScalar(scalar)!)),
+                isARepeat: false, keyCode: code
+            ))
+        }
+
+        let opens: QuietSegments = try control("Open threads in", on: .general)
+        try Press.click(opens, at: segmentPoint(1, in: opens))
+        XCTAssertFalse(current.openInMessages)
+        try (control("Open threads in", on: .general) as QuietSegments).keyDown(with: try arrowKey(NSLeftArrowFunctionKey, code: 123))
+        XCTAssertTrue(current.openInMessages)
+
+        let replies: QuietSegments = try control("Replies while it works", on: .general)
+        XCTAssertEqual(replies.titles, ["Steer", "Queue"])
+        try Press.click(replies, at: segmentPoint(1, in: replies))
+        XCTAssertEqual(current.followUpBehavior, .queue)
+        try (control("Replies while it works", on: .general) as QuietSegments).keyDown(with: try arrowKey(NSLeftArrowFunctionKey, code: 123))
+        XCTAssertEqual(current.followUpBehavior, .steer)
+
+        let sizePicker: QuietSegments = try control("Text size", on: .appearance)
+        XCTAssertEqual(sizePicker.titles, ["Small", "Default", "Large", "Larger"])
+        sizePicker.keyDown(with: try arrowKey(NSRightArrowFunctionKey, code: 124))
+        XCTAssertEqual(current.textSize, .large)
+
+        var notified = Settings(phone: true)
+        notified.messagesFont = "Georgia"
+        notified.setNotifications(ChannelNotifications(muted: true), for: "kitten:/k/steve")
+        notified.setNotifications(ChannelNotifications(mac: .everything, phone: .nothing), for: "shades")
+        view.updateSettings(SettingsForm(settings: notified, channels: channels))
+        let steveButton: QuietButton = try control(steve.name, on: .notifications)
+        let shadesButton: QuietButton = try control(CatWords.shades, on: .notifications)
+        XCTAssertEqual(steveButton.accessibilityValue() as? String, CatWords.muted)
+        XCTAssertEqual(shadesButton.accessibilityValue() as? String, "Mac: Everything · Phone: Nothing")
+        XCTAssertTrue(try Press.hit(steveButton) === steveButton)
+        XCTAssertTrue(try Press.hit(shadesButton) === shadesButton)
+        let fontButton: QuietButton = try control("Font", on: .appearance)
+        let appearanceIDs = allSubviews(of: view.inWindowSettings.page).map { $0.accessibilityIdentifier() }.filter { !$0.isEmpty }
+        XCTAssertEqual(appearanceIDs.first, "Font", "with no theme above it, since Opal is the only look")
+        XCTAssertEqual(fontButton.accessibilityValue() as? String, "Georgia")
+        XCTAssertTrue(try Press.hit(fontButton) === fontButton)
+    }
 }

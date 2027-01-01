@@ -79,8 +79,6 @@ final class ChannelRowsTests: XCTestCase {
         XCTAssertEqual(post.repliers, [.kitten(steve.id), .kitten(pepper.id), .you])
         XCTAssertEqual(post.lastReply, noon.addingTimeInterval(30), "the last that's said anything")
         XCTAssertTrue(post.isGoing)
-        let bar = ReplyBar(post, in: built)
-        XCTAssertEqual(bar.accessibilityWords(now: noon.addingTimeInterval(60)), "4 replies, Last reply \(noon.addingTimeInterval(30).formatted(date: .omitted, time: .shortened))  ·  Working on it")
         XCTAssertEqual(CatWords.replies(1), "1 reply")
         XCTAssertEqual(CatWords.replies(12), "12 replies")
     }
@@ -171,16 +169,15 @@ final class ChannelRowsTests: XCTestCase {
     func testWhoSaidItWhenAndWhatsOverItGrowWithTheTextSize() throws {
         defer { MessagesInk.textSize = .standard }
         let built = book(threads: [thread("a", title: "Rewrite the pricing copy")], transcripts: ["a": [exchange("a1"), exchange("a2", asked: 30)]])
-        let post = try XCTUnwrap(parents(channel(steve, in: built)).first)
+        let digest = try XCTUnwrap(ChannelRows.rows(.threads, in: built).compactMap { row -> ThreadDigest? in if case .digest(let digest) = row { digest } else { nil } }.first)
         let search = JumpBoxView(frame: NSRect(x: 0, y: 0, width: 900, height: 560))
         func measured(_ size: TextSize) -> [String: CGFloat] {
             MessagesInk.textSize = size
             search.show(built)
             search.layout()
             return [
-                "reply bar": ReplyBar(post, in: built).width(now: noon.addingTimeInterval(60)),
-                "kitten's name and state": HeadingRowView(status: KittenStatus(kitten: steve, state: .idle)).fit(width: 600),
-                "thread in Activity": IssueRowView(thread: thread("a"), now: { self.noon }).fit(width: 600),
+                "thread digest": ThreadDigestRowView(digest: digest, in: built).fit(width: 600),
+                "thread in Activity": ActivityProgressRow(thread: thread("a"), waitingOn: nil, now: { self.noon }).naturalHeight,
                 "search box": search.field.frame.height,
             ]
         }

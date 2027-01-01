@@ -16,10 +16,8 @@ final class MessageRowView: ChannelRowView {
     private static let docTileHeight: CGFloat = ImageTileButton.side
     private static let fileGap = Opal.Space.small
     private static let chipHeight = Opal.Space.row
-    private static var contextHeight: CGFloat { TypeRole.caption.line }
 
     var onOpen: (() -> Void)?
-    var onReply: (() -> Void)?
     var onCopy: ((String) -> Void)?
     var onShowMore: (() -> Void)?
     var onTryAgain: (() -> Void)?
@@ -28,9 +26,7 @@ final class MessageRowView: ChannelRowView {
     var onInspectPicture: ((NSImage, String) -> Void)?
     var onInspectFile: ((ChannelFile) -> Void)?
     var onOpenFile: ((WorkspaceFileRef) -> Void)?
-    var onPress: (() -> Void)?
     var onMarkUnread: (() -> Void)?
-    var onMarkRead: (() -> Void)?
     var isExpanded = false
     var drawsQuickly = false {
         didSet { if drawsQuickly != oldValue { needsDisplay = true } }
@@ -48,8 +44,6 @@ final class MessageRowView: ChannelRowView {
             updatePersistentToolbar()
         }
     }
-    var replyBar: ReplyBar? { didSet { fitted = nil } }
-    var context: String? { didSet { fitted = nil } }
     var onDismissFailure: (() -> Void)?
     var isFailureDismissed = false {
         didSet {
@@ -86,7 +80,6 @@ final class MessageRowView: ChannelRowView {
     private var webButtons: [Int: QuietButton] = [:]
     var webPictures: [URL] { message.files.compactMap { $0.thumbnail == nil ? $0.source?.webAddress : nil } }
     private var failureGeometry: StoppedNoticeLayout.Geometry?
-    private(set) var replyBarFrame = NSRect.zero
     private(set) var notesFrame: NSRect?
     private var speakerTop: CGFloat = 0
     private var speakerHeight: CGFloat = 0
@@ -115,20 +108,15 @@ final class MessageRowView: ChannelRowView {
         let said = message.text ?? (message.isStillGoing ? CatWords.stillGoing : nil)
         let reactions = message.reactions?.map(\.emoji).joined(separator: " ")
         let notes = message.earlierNotes > 0 ? CatWords.earlierNotes(message.earlierNotes) : nil
-        return ([context, look.name, notes, time, said] + message.files.map { CatWords.attached($0.name) } + workspaceFiles.map(\.name) + [hasVisibleFailure ? message.failure : nil, reactions.flatMap { $0.isEmpty ? nil : $0 }, replyBar?.accessibilityWords(now: Date())]).compactMap { $0 }.joined(separator: ", ")
+        return ([look.name, notes, time, said] + message.files.map { CatWords.attached($0.name) } + workspaceFiles.map(\.name) + [hasVisibleFailure ? message.failure : nil, reactions.flatMap { $0.isEmpty ? nil : $0 }]).compactMap { $0 }.joined(separator: ", ")
     }
 
-    override var isPressable: Bool { onPress != nil }
-    override func press() { onPress?() }
     override var takesFocus: Bool { true }
 
     override var actions: [(name: String, run: () -> Void)] {
         let all: [(name: String, run: (() -> Void)?)] = [
-            (CatWords.threadTitle, onPress),
             ("Try again", onTryAgain),
-            ("Reply", onReply),
             (CatWords.openInT3, onOpen),
-            (CatWords.markRead, onMarkRead),
             (CatWords.markUnread, onMarkUnread),
             ("Copy", message.text == nil ? nil : { [weak self] in self?.copyPressed() }),
             (CatWords.react, onReact == nil ? nil : { [weak self] in self?.showReactions() }),
@@ -187,11 +175,6 @@ final class MessageRowView: ChannelRowView {
         !look.isYou && (showsSpeaker || message.earlierNotes > 0)
     }
 
-    private func frame(of replyBar: ReplyBar, top: CGFloat, in col: NSRect) -> NSRect {
-        let barWidth = min(replyBar.width(now: Date()), col.width)
-        return NSRect(x: look.isYou ? col.maxX - barWidth : col.minX - Opal.Space.tight, y: top, width: barWidth, height: ReplyBar.height)
-    }
-
     private func copyPressed() {
         guard let text = message.text else { return }
         onCopy?(text)
@@ -216,7 +199,6 @@ final class MessageRowView: ChannelRowView {
         let all: [(name: String, symbol: String, run: (() -> Void)?)] = [
             ("Copy", "doc.on.doc", message.text == nil ? nil : { [weak self] in self?.copyPressed() }),
             (CatWords.react, "face.smiling", onReact == nil ? nil : { [weak self] in self?.showReactions(from: self?.toolbar?.button(CatWords.react)) }),
-            ("Reply", "text.bubble", onReply),
             (CatWords.markUnread, "envelope.badge", onMarkUnread),
             (CatWords.openInT3, "arrow.up.forward.app", onOpen),
         ]
@@ -333,7 +315,6 @@ final class MessageRowView: ChannelRowView {
         }
         let col = Self.column(in: width)
         var bottom = Self.pad
-        if context != nil { bottom += Self.contextHeight + Self.gap }
         speakerTop = bottom
         if hasSpeakerHeader {
             speakerHeight = showsSpeaker ? max(Self.speakerCatSide, TypeRole.label.line) : TypeRole.label.line
@@ -427,13 +408,6 @@ final class MessageRowView: ChannelRowView {
         let beforeReactions = bottom
         bottom = placeReactions(below: bottom, left: col.minX, right: col.maxX)
         if bottom > beforeReactions { hadExtrasBelowBody = true }
-        if let replyBar, !replyBar.isEmpty {
-            replyBarFrame = frame(of: replyBar, top: bottom + Opal.Space.tight, in: col)
-            bottom = replyBarFrame.maxY
-            hadExtrasBelowBody = true
-        } else {
-            replyBarFrame = .zero
-        }
 
         let actionGap = (look.isYou || hadExtrasBelowBody) ? Self.gap : Self.replyToolbarGap
         toolbarTop = bottom + actionGap
@@ -495,17 +469,9 @@ final class MessageRowView: ChannelRowView {
             ground.setFill()
             NSBezierPath(NSRect(x: col.minX - Opal.Space.small, y: Self.edge.height, width: col.width + Opal.Space.small * 2, height: max(bounds.height - Self.edge.height * 2, 0)), .control).fill()
         }
-        if let context {
-            TypeRole.caption.words(context, hovering && onPress != nil ? MessagesInk.text : MessagesInk.soft, align: look.isYou ? .right : .left, cut: .byTruncatingTail)
-                .draw(in: NSRect(x: col.minX, y: Self.pad, width: col.width, height: Self.contextHeight))
-        }
         if hasSpeakerHeader { drawSpeakerHeader(in: col) }
         if look.isYou, bubble.height > 0 { drawYourBubble() }
         if let failureGeometry { StoppedNoticeLayout.draw(failureGeometry) }
-        if let replyBar, replyBarFrame.width > 0 {
-            let place = replyBar.isGoing ? frame(of: replyBar, top: replyBarFrame.minY, in: col) : replyBarFrame
-            replyBar.draw(in: place, on: self, hovering: hovering && onPress != nil, now: Date())
-        }
         if showsRing {
             QuietFocus.ring(NSRect(x: col.minX - Opal.Space.small, y: Self.edge.height, width: col.width + Opal.Space.small * 2, height: max(bounds.height - Self.edge.height * 2, 0)), .control)
         }

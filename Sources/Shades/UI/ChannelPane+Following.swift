@@ -406,7 +406,6 @@ extension ChannelPane {
         var result: [(view: ChannelRowView, above: CGFloat)] = []
         result.reserveCapacity(range.count)
         for index in range.reversed() {
-            guard !(views[index] is OlderRowView) else { continue }
             result.append((views[index], seen.minY - frames[index].minY))
         }
         return result

@@ -303,11 +303,12 @@ final class DemoDriver {
     }
 
     private func settingsShown() {
-        let panel = stage.settingsPanel
-        print("settings page=\(panel.page.title) visible=\(panel.isVisible)")
-        for view in allSubviews(of: panel.panel.contentView) {
-            let id = view.accessibilityIdentifier()
-            switch view {
+        let view = stage.channels.view
+        let settings = view.inWindowSettings
+        print("settings page=\(settings.section.title) visible=\(view.isSettingsOpen)")
+        for control in allSubviews(of: settings.page) {
+            let id = control.accessibilityIdentifier()
+            switch control {
             case let field as NSTextField where field.isEditable: print("  \(id): \(field.stringValue)")
             case let toggle as QuietSwitch: print("  [\(toggle.isOn ? "x" : " ")] \(toggle.title)")
             case let segments as QuietSegments: print("  \(id): \(segments.titles[segments.selected])")
@@ -392,9 +393,7 @@ final class DemoDriver {
         if !view.kittenPage.isHidden { return map(view.kittenPage.inProgressRows + view.kittenPage.recentRows) }
         return view.pane.shown.compactMap { row in
             switch row {
-            case .parent(let post): return (post.threadID, post.parent.text ?? "")
             case .digest(let digest): return (digest.threadID, digest.parent.text ?? "")
-            case .alsoSent(let message, let threadID, _): return (threadID, message.text ?? "")
             default: return nil
             }
         }

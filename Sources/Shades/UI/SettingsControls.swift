@@ -75,39 +75,6 @@ class SettingsControl: NSView, FocusUpdating {
     func focusChanged() { needsDisplay = true }
 }
 
-final class SettingsTab: SettingsControl {
-    static let height: CGFloat = Opal.Space.block - Opal.Space.hair
-    let title: String
-    var isOpen = false { didSet { needsDisplay = true; setAccessibilityValue(isOpen) } }
-    var onPress: (() -> Void)?
-
-    init(_ title: String) {
-        self.title = title
-        super.init(frame: .zero)
-        setFrameSize(NSSize(width: ceil(words.size().width), height: Self.height))
-        setAccessibilityElement(true)
-        setAccessibilityRole(.radioButton)
-        setAccessibilityLabel(title)
-        setAccessibilityValue(false)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    private var words: NSAttributedString {
-        TypeRole.name.words(title, isOpen ? MessagesInk.strong : isHovered ? MessagesInk.text : MessagesInk.soft)
-    }
-
-    override func press(at point: NSPoint?) { onPress?() }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let text = words
-        text.draw(at: NSPoint(x: 0, y: Opal.Space.tight))
-        if isOpen { Opal.rimLine(in: NSRect(x: 0, y: bounds.height - Opal.Space.hair, width: bounds.width, height: Opal.Space.hair)) }
-        if showsFocus { QuietFocus.ring(NSRect(x: 0, y: Opal.Space.tight, width: bounds.width, height: text.size().height).insetBy(dx: -Opal.Space.snug, dy: -Opal.Space.hair), .control) }
-    }
-}
-
 final class QuietSegments: SettingsControl {
     static let height: CGFloat = Opal.Space.block
     private static let trackInset: CGFloat = Opal.Space.hair + Opal.line

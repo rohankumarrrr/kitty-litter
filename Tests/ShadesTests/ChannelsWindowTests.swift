@@ -388,33 +388,29 @@ final class ChannelsWindowTests: XCTestCase {
     }
 
     func testOlderPostsComeInAboveWithoutMovingWhatYoureReading() throws {
-        func work(_ id: String, at offset: TimeInterval) -> (AgentThread, [Exchange]) {
-            let thread = AgentThread(id: id, title: "Work \(id)", projectTitle: "Steve", status: .completed, model: "m", updatedAt: at.addingTimeInterval(offset), projectPath: "/k/steve")
-            return (thread, [Exchange(id: "e-\(id)", asker: .you, askedAt: at.addingTimeInterval(offset), ask: "Ask \(id)", reply: "Reply", repliedAt: at.addingTimeInterval(offset))])
+        let thread = AgentThread(id: "t", title: "Work", projectTitle: "Steve", status: .completed, model: "m", updatedAt: at, projectPath: "/k/steve")
+        func said(_ id: String, at offset: TimeInterval) -> Exchange {
+            Exchange(id: id, asker: .you, askedAt: at.addingTimeInterval(offset), ask: "Ask \(id)", reply: "Reply \(id)", repliedAt: at.addingTimeInterval(offset + 1))
         }
-        let newer = (0..<30).map { work("n\($0)", at: TimeInterval($0) * 60) }
+        let newer = (0..<30).map { said("n\($0)", at: TimeInterval($0) * 60) }
         let offsets: [(Int) -> TimeInterval] = [
             { -TimeInterval($0 + 25) * 3_600 },
             { -TimeInterval($0 + 1) * 60 },
         ]
         for olderOffset in offsets {
-            let older = (0..<30).map { work("o\($0)", at: olderOffset($0)) }
-            func build(_ read: [(AgentThread, [Exchange])]) -> ChannelBook {
-                ChannelBook.build(
-                    kittens: [steve, pepper], threads: (newer + older).map(\.0),
-                    transcripts: Dictionary(uniqueKeysWithValues: read.map { ($0.0.id, $0.1) }), isReading: false, unreadable: 0, cantReachT3: false
-                )
+            let older = (0..<30).reversed().map { said("o\($0)", at: olderOffset($0)) }
+            func build(_ read: [Exchange]) -> ChannelBook {
+                ChannelBook.build(kittens: [steve, pepper], threads: [thread], transcripts: ["t": read], isReading: false, unreadable: 0, cantReachT3: false)
             }
-            let pane = ChannelPane(role: .place)
+            let pane = ChannelPane(role: .thread)
             pane.frame = NSRect(x: 0, y: 0, width: 700, height: 600)
-            pane.show(.channel(.of(steve)), in: build(newer), isNewSelection: true)
+            pane.show(.thread("t", in: .channel(.of(steve))), in: build(newer), isNewSelection: true)
             pane.layoutSubtreeIfNeeded()
             for _ in 0..<20 { pane.scrollOffset = 0 }
-            let reading = try XCTUnwrap(pane.shownMessageRows.first { $0.superview != nil })
+            let reading = try XCTUnwrap(pane.shownMessageRows.first { $0.superview != nil && $0.message.id == "n0:reply" })
             let onScreen = reading.frame.minY - pane.scrollOffset
 
-            pane.show(.channel(.of(steve)), in: build(newer + older), isNewSelection: false)
-            XCTAssertNotEqual(pane.shown.first, .older(isLoading: false), "there's nothing older now")
+            pane.show(.thread("t", in: .channel(.of(steve))), in: build(older + newer), isNewSelection: false)
             XCTAssertTrue(reading.superview != nil, "the same row is still there")
             XCTAssertEqual(reading.frame.minY - pane.scrollOffset, onScreen, accuracy: 1, "where it was")
             XCTAssertGreaterThan(pane.scrollOffset, 0, "with what came in above it to scroll up to")
@@ -1061,7 +1057,7 @@ final class ChannelsWindowTests: XCTestCase {
         XCTAssertFalse(row.isPressed)
         XCTAssertEqual(view.selection, inThread)
 
-        let reply = try XCTUnwrap(view.threadPane.shownMessageRows.first { $0.onPress == nil })
+        let reply = try XCTUnwrap(view.threadPane.shownMessageRows.first)
         reply.mouseDown(with: try mouse(.leftMouseDown, at: inside, in: reply))
         XCTAssertFalse(reply.isPressed, "only a row that does something when pressed")
     }
@@ -1645,22 +1641,20 @@ extension ChannelsWindowTests {
 
 extension ChannelsWindowTests {
     func testOlderThreadsThatStartedAmongWhatYoureReadingDontPushItDown() throws {
-        func work(_ id: String, asked: TimeInterval, updated: TimeInterval) -> (AgentThread, [Exchange]) {
-            let thread = AgentThread(id: id, title: "Work \(id)", projectTitle: "Steve", status: .completed, model: "m", updatedAt: at.addingTimeInterval(updated), projectPath: "/k/steve")
-            return (thread, [Exchange(id: "e-\(id)", asker: .you, askedAt: at.addingTimeInterval(asked), ask: "Ask \(id)", reply: "Reply", repliedAt: at.addingTimeInterval(updated))])
+        let thread = AgentThread(id: "t", title: "Work", projectTitle: "Steve", status: .completed, model: "m", updatedAt: at, projectPath: "/k/steve")
+        func said(_ id: String, asked: TimeInterval) -> Exchange {
+            Exchange(id: id, asker: .you, askedAt: at.addingTimeInterval(asked), ask: "Ask \(id)", reply: "Reply", repliedAt: at.addingTimeInterval(asked + 1))
         }
         let day: TimeInterval = 86_400
-        let newer = [work("long", asked: -2 * day, updated: 3_600)] + (0..<29).map { work("n\($0)", asked: TimeInterval($0) * 60, updated: TimeInterval($0) * 60) }
-        let older = (0..<30).map { work("o\($0)", asked: -day + TimeInterval($0) * 60, updated: -day + TimeInterval($0) * 60) }
-        func build(_ read: [(AgentThread, [Exchange])]) -> ChannelBook {
-            ChannelBook.build(
-                kittens: [steve, pepper], threads: (newer + older).map(\.0),
-                transcripts: Dictionary(uniqueKeysWithValues: read.map { ($0.0.id, $0.1) }), isReading: false, unreadable: 0, cantReachT3: false
-            )
+        let first = said("long", asked: -2 * day)
+        let newer = (0..<29).map { said("n\($0)", asked: TimeInterval($0) * 60) }
+        let older = (0..<30).map { said("o\($0)", asked: -day + TimeInterval($0) * 60) }
+        func build(_ read: [Exchange]) -> ChannelBook {
+            ChannelBook.build(kittens: [steve, pepper], threads: [thread], transcripts: ["t": read], isReading: false, unreadable: 0, cantReachT3: false)
         }
-        let pane = ChannelPane(role: .place)
+        let pane = ChannelPane(role: .thread)
         pane.frame = NSRect(x: 0, y: 0, width: 700, height: 600)
-        pane.show(.channel(.of(steve)), in: build(newer), isNewSelection: true)
+        pane.show(.thread("t", in: .channel(.of(steve))), in: build([first] + newer), isNewSelection: true)
         pane.layoutSubtreeIfNeeded()
         for _ in 0..<20 { pane.scrollOffset = 0 }
         let long = try XCTUnwrap(pane.shownMessageRows.first { $0.accessibilityLabel()?.contains("Ask long") == true })
@@ -1668,7 +1662,7 @@ extension ChannelsWindowTests {
         let next = try XCTUnwrap(pane.shownMessageRows.first { $0.accessibilityLabel()?.contains("Ask n0") == true })
         let onScreen = next.frame.minY - pane.scrollOffset
 
-        pane.show(.channel(.of(steve)), in: build(newer + older), isNewSelection: false)
+        pane.show(.thread("t", in: .channel(.of(steve))), in: build([first] + older + newer), isNewSelection: false)
         let now = next.frame.minY - pane.scrollOffset
         XCTAssertEqual(now, onScreen, accuracy: 1, "what you were reading stays where it was")
     }
