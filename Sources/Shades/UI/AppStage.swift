@@ -19,7 +19,6 @@ final class AppStage: CatStage {
     private var _pill: SayPill?
     private var _kittens: KittenPanel?
     private var _channels: ChannelsWindow?
-    private var _settingsPanel: SettingsPanel?
     private var _pairing: PairingPanel?
     let recentFiles = RecentFiles()
     let menuBar = MenuBar()
@@ -94,17 +93,6 @@ final class AppStage: CatStage {
             self?.updateEscape()
         }
         _kittens = created
-        return created
-    }
-
-    var settingsPanel: SettingsPanel {
-        if let existing = _settingsPanel { return existing }
-        let created = SettingsPanel()
-        created.onChange = { [weak self] in self?.controller?.settingsEdited($0) }
-        created.onDoNotDisturb = { [weak self] in self?.controller?.doNotDisturbPressed() }
-        created.onNotifications = { [weak self] channel, picked in self?.controller?.setNotifications(picked, for: channel) }
-        created.onPairPhone = { [weak self] in self?.controller?.pairPhone() }
-        _settingsPanel = created
         return created
     }
 
@@ -499,7 +487,6 @@ final class AppStage: CatStage {
 
     func settingsChanged(_ form: SettingsForm) {
         _channels?.view.updateSettings(form)
-        _settingsPanel?.update(form)
         showTalkKey(form.settings.talkKey)
     }
 
@@ -545,7 +532,7 @@ final class AppStage: CatStage {
 
     func escapeFromEventTap() {
         guard hasEscapeTarget else { return }
-        if _input?.panel.isKeyWindow == true || _settingsPanel?.panel.isKeyWindow == true || (isFrontmost && NSApp.keyWindow != nil) { return }
+        if _input?.panel.isKeyWindow == true || (isFrontmost && NSApp.keyWindow != nil) { return }
         handleEscape(from: .eventTap)
     }
 

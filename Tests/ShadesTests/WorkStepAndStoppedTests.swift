@@ -222,13 +222,14 @@ final class WorkStepAndStoppedTests: XCTestCase {
 
     func testEmbeddedFailureCardInMessageRowUsesBodyTextColorAndDismissesCleanly() throws {
         let thread = AgentThread(id: "t1", title: "Tidy", projectTitle: "Steve", status: .completed, model: "m", updatedAt: now, projectPath: steve.folder)
-        let failed = SentMessage(channel: .of(steve), message: ChannelMessage(exchangeID: "s2", kind: .ask, speaker: .you, text: "Ship it today?", at: ago(10), threadID: "", threadTitle: "", failure: "Couldn't send it."))
-        let book = ChannelBook.build(kittens: [steve], threads: [thread], transcripts: [:], isReading: false, unreadable: 0, cantReachT3: false, sent: [failed], now: now)
-        let pane = ChannelPane(role: .place)
+        let prior = Exchange(id: "e1", asker: .you, askedAt: ago(20), ask: "Open it.", reply: "Opened.", repliedAt: ago(15))
+        let failed = SentMessage(channel: .of(steve), message: ChannelMessage(exchangeID: "s2", kind: .ask, speaker: .you, text: "Ship it today?", at: ago(10), threadID: "t1", threadTitle: "Tidy", failure: "Couldn't send it."), isReply: true)
+        let book = ChannelBook.build(kittens: [steve], threads: [thread], transcripts: ["t1": [prior]], isReading: false, unreadable: 0, cantReachT3: false, sent: [failed], now: now)
+        let pane = ChannelPane(role: .thread)
         var actions: [String] = []
         pane.onAction = { actions.append(String(describing: $0)) }
         let window = host(pane)
-        pane.show(.channel(.of(steve)), in: book, isNewSelection: true)
+        pane.show(.thread("t1", in: .channel(.of(steve))), in: book, isNewSelection: true)
         pane.layoutSubtreeIfNeeded()
 
         let row = try XCTUnwrap(pane.shownMessageRows.first { $0.message.id == "s2:ask" })

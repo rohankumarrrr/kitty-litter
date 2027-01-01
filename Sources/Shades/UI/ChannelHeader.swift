@@ -3,7 +3,6 @@ import ShadesCore
 
 final class ChannelHeader: QuietView {
     static let height = Opal.Space.section
-    private static let tileSide = Opal.Space.block
     private static let threadCatSide = Opal.Space.row
 
     struct ExtraAction {
@@ -20,12 +19,9 @@ final class ChannelHeader: QuietView {
         }
     }
 
-    var onIssues: (() -> Void)?
     var onClose: (() -> Void)?
     var onOpen: (() -> Void)?
     var onTogglePin: (() -> Void)?
-    var onNotifications: ((ChannelID, ChannelNotifications) -> Void)?
-    var onBacklog: ((String) -> Void)?
     var onShowSidebar: (() -> Void)?
     var onPhone: (() -> Void)?
 
@@ -46,7 +42,6 @@ final class ChannelHeader: QuietView {
 
     let sidebarButton = QuietButton.sidebar()
 
-    private let notificationsMenu = NotificationsMenu()
     private var title = ""
     private var subtitle: String?
     private var isThreadMode = false
@@ -96,38 +91,13 @@ final class ChannelHeader: QuietView {
         return (home, about)
     }
 
-    func show(_ place: ChannelPlace, in book: ChannelBook, backlogs: [String: Backlog] = [:]) {
+    func show(_ place: ChannelPlace, in book: ChannelBook) {
         isThreadMode = false
         (title, subtitle) = Self.words(for: place, in: book)
         cat = nil
-        var right: [ExtraAction] = []
-        switch place {
-        case .channel(.shades):
-            cat = ChannelSpeakerLook(.cat, in: book)
-        case .channel(.kitten(let kitten)):
-            cat = ChannelSpeakerLook(.kitten(kitten), in: book)
-            if let count = book.issues.first(where: { $0.kitten.id == kitten })?.threads.count, count > 0 {
-                right = [ExtraAction(CatWords.issues(count)) { [weak self] in self?.onIssues?() }]
-            }
-            if let count = backlogs[kitten]?.items.count, count > 0 {
-                right.append(ExtraAction(CatWords.backlog(count)) { [weak self] in self?.onBacklog?(kitten) })
-            }
-        case .activity, .threads:
-            break
-        }
-        if case .channel(let id) = place { right.append(notificationsButton(for: id, in: book)) }
-        baseActions = right
+        baseActions = []
         rebuildButtons()
         describe()
-    }
-
-    private func notificationsButton(for id: ChannelID, in book: ChannelBook) -> ExtraAction {
-        let current = book.waiting.notifications[id.settingsKey] ?? ChannelNotifications()
-        let phone = book.waiting.phone
-        return ExtraAction(current.muted ? CatWords.muted : CatWords.notifications, symbol: current.muted ? "bell.slash" : "bell", opensMenu: true) { [weak self] in
-            guard let self, let anchor = self.buttons.last else { return }
-            self.notificationsMenu.show(current, phone: phone, under: anchor) { [weak self] in self?.onNotifications?(id, $0) }
-        }
     }
 
     func show(thread id: String, in book: ChannelBook) {
@@ -255,13 +225,6 @@ final class ChannelHeader: QuietView {
                 }
             }
         } else {
-            if let cat {
-                let tile = NSRect(x: left, y: ((bounds.height - Self.tileSide) / 2).rounded(), width: Self.tileSide, height: Self.tileSide)
-                Opal.tile(in: tile, light: cat.jacket.map(Opal.Light.of) ?? .shades)
-                CatStamp.draw(CatPose(frame: .sit), jacket: cat.jacket, in: tile.insetBy(dx: Opal.Space.tight, dy: Opal.Space.tight), on: self)
-                left = tile.maxX + Opal.Space.cozy
-            }
-
             let room = max(trailingLimit - left, 0)
             let line = subtitle.flatMap { $0.isEmpty ? nil : $0 }
             let top = ((bounds.height - TypeRole.title.line - (line == nil ? 0 : TypeRole.caption.line)) / 2).rounded()

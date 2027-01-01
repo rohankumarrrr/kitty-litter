@@ -29,7 +29,6 @@ final class MessageRowTests: XCTestCase {
         message.reactions = reactions
         let row = MessageRowView(message: message, look: ChannelSpeakerLook(speaker, in: book))
         row.onReact = { _ in }
-        row.onReply = {}
         row.onMarkUnread = {}
         row.onOpen = {}
         return row
@@ -79,11 +78,6 @@ final class MessageRowTests: XCTestCase {
             ("a kitten's, in the narrowest thread pane", { self.row(.kitten(self.steve.id)) }, 320),
             ("a kitten's with earlier notes, too long for its line", { self.row(.kitten(self.steve.id), notes: 2) }, 320),
             ("yours, in the narrowest thread pane", { self.row(.you) }, 320),
-            ("yours, also sent to a channel", {
-                let row = self.row(.you)
-                row.context = CatWords.repliedToThread("Rewrite the pricing copy so it sounds like a person wrote it")
-                return row
-            }, 640),
         ]
         for (name, make, width) in cases {
             let row = make()
@@ -103,7 +97,7 @@ final class MessageRowTests: XCTestCase {
         _ = try drawn(wide, width: 640)
         let toolbar = try XCTUnwrap(wide.toolbar)
         let col = ChannelRowView.column(in: 640)
-        XCTAssertEqual(toolbar.buttons.map { $0.accessibilityLabel() ?? "" }, ["Copy", CatWords.react, "Reply", CatWords.markUnread, CatWords.openInT3], "Copy first, then the message actions")
+        XCTAssertEqual(toolbar.buttons.map { $0.accessibilityLabel() ?? "" }, ["Copy", CatWords.react, CatWords.markUnread, CatWords.openInT3], "Copy first, then the message actions")
         for button in toolbar.buttons {
             XCTAssertFalse(button.isHidden)
             XCTAssertNotNil(button.symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }, "\(button.accessibilityLabel() ?? "") draws a symbol this Mac has")
@@ -291,12 +285,14 @@ final class MessageRowTests: XCTestCase {
         let single = try XCTUnwrap(view.threadPane.shownMessageRows.first { $0.message.id == "e0:reply" })
         XCTAssertFalse(single.showsSpeaker, "single-kitten thread omits avatar and name over each reply")
 
-        let multiPane = ChannelPane(role: .place)
-        multiPane.frame = frame
-        multiPane.show(.channel(.shades), in: book, isNewSelection: true)
-        multiPane.layoutSubtreeIfNeeded()
-        let multi = try XCTUnwrap(multiPane.shownMessageRows.first { $0.message.id == "c0:reply" })
-        XCTAssertTrue(multi.showsSpeaker, "multi-kitten place shows speaker avatar and name")
+        let other = AgentThread(id: "u", title: "Other", projectTitle: "Other", status: .running, model: "m", updatedAt: at, projectPath: "/k/other")
+        let otherSaid = Exchange(id: "u0", asker: .you, askedAt: at, ask: "Hi", reply: "Hello", repliedAt: at.addingTimeInterval(1))
+        let otherBook = ChannelBook.build(kittens: [steve], threads: [thread, other], transcripts: ["t": [said], "u": [otherSaid]], isReading: false, unreadable: 0, cantReachT3: false, waiting: Waiting(shadesWork: [other]))
+        view.show(otherBook)
+        view.select(.thread("u", in: .activity))
+        view.layoutSubtreeIfNeeded()
+        let multi = try XCTUnwrap(view.threadPane.shownMessageRows.first { $0.message.id == "u0:reply" })
+        XCTAssertTrue(multi.showsSpeaker, "unowned thread shows speaker avatar and name")
     }
 
     private func hex(_ color: NSColor) -> UInt32 {

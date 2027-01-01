@@ -168,12 +168,6 @@ extension ChannelPane {
         }
         if paged { attach() }
         isPaging = false
-        if !isShowing, first == 0, views.first is OlderRowView, views.first?.superview === document { loadOlder() }
-    }
-
-    func loadOlder() {
-        guard case .channel(.older(isLoading: false))? = items.first, let channel = selection.channelID else { return }
-        onAction?(.older(channel))
     }
 
     func layOutPageAbove(_ rows: Int = page) {

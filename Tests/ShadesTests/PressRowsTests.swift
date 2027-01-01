@@ -113,17 +113,14 @@ final class PressRowsTests: XCTestCase {
 
     private struct Case {
         var name: String
-        var thread: String?
+        var thread: String
         var message: String
         var threadOfMessage: String
         var text: String
-        var inThreadPane: Bool { thread != nil }
     }
 
     private var cases: [Case] {
         [
-            Case(name: "a kitten's in the channel", thread: nil, message: "k0:reply", threadOfMessage: "k", text: "Picked a heading font."),
-            Case(name: "yours in the channel", thread: nil, message: "y0:ask", threadOfMessage: "y", text: "Can you tidy the pricing page?"),
             Case(name: "a kitten's in its thread", thread: "k", message: "k1:reply", threadOfMessage: "k", text: "Here it is."),
             Case(name: "yours in its thread", thread: "k", message: "k1:ask", threadOfMessage: "k", text: "Show me."),
             Case(name: "a kitten's with earlier notes in its thread", thread: "k", message: "k0:reply", threadOfMessage: "k", text: "Picked a heading font."),
@@ -133,8 +130,6 @@ final class PressRowsTests: XCTestCase {
     private func expectations(_ c: Case, _ heard: Heard) -> [String: () -> Bool] {
         [
             CatWords.react: { heard.actions == [self.described(.react(c.message, .eyes))] },
-            "Reply": { heard.openedThread == c.threadOfMessage },
-            CatWords.threadTitle: { heard.openedThread == c.threadOfMessage },
             "Copy": { heard.copied == [c.text] },
             CatWords.markUnread: { heard.actions == [self.described(.markUnread(c.threadOfMessage, from: c.message))] },
             CatWords.openInT3: { heard.openedInT3 == [c.threadOfMessage] },
@@ -142,15 +137,9 @@ final class PressRowsTests: XCTestCase {
     }
 
     private func setUpCase(_ c: Case, width: CGFloat, keyed: Bool = false) throws -> (NSWindow, ChannelPane, Heard, MessageRowView) {
-        if c.inThreadPane {
-            let (window, view, heard) = showing(book(reactions: [c.message: []]), thread: c.thread, width: width, keyed: keyed)
-            let row = try row(c.message, in: view.threadPane)
-            return (window, view.threadPane, heard, row)
-        } else {
-            let (window, pane, heard) = showingPlace(book(reactions: [c.message: []]), width: width, keyed: keyed)
-            let row = try row(c.message, in: pane)
-            return (window, pane, heard, row)
-        }
+        let (window, view, heard) = showing(book(reactions: [c.message: []]), thread: c.thread, width: width, keyed: keyed)
+        let row = try row(c.message, in: view.threadPane)
+        return (window, view.threadPane, heard, row)
     }
 
     func testOpenInT3OnWordsTheCatPassedOnOpensTheThreadThatGotThem() throws {
@@ -169,7 +158,7 @@ final class PressRowsTests: XCTestCase {
         for c in cases {
             for width: CGFloat in [1100, 820] {
                 let names = try setUpCase(c, width: width).3.toolbarNames
-                let wanted = c.inThreadPane ? ["Copy", CatWords.react, CatWords.markUnread, CatWords.openInT3] : ["Copy", CatWords.react, "Reply", CatWords.markUnread, CatWords.openInT3]
+                let wanted = ["Copy", CatWords.react, CatWords.markUnread, CatWords.openInT3]
                 XCTAssertEqual(names, wanted, "\(c.name), \(Int(width)) wide")
                 XCTAssertFalse(try setUpCase(c, width: width).3.foldsUnderMore, "\(c.name), \(Int(width)) wide: nothing folds under More")
                 for name in names {
@@ -199,8 +188,8 @@ final class PressRowsTests: XCTestCase {
         for c in cases {
             for width: CGFloat in [1100, 820] {
                 let titles = try XCTUnwrap(try setUpCase(c, width: width).3.menu(for: NSEvent())).items.map(\.title)
-                let wanted = c.inThreadPane ? [CatWords.openInT3, CatWords.markUnread, "Copy", CatWords.react] : [CatWords.threadTitle, "Reply", CatWords.openInT3, CatWords.markUnread, "Copy", CatWords.react]
-                XCTAssertEqual(titles, wanted, "\(c.name), \(Int(width)) wide: everything its bar does, and the thread for a parent")
+                let wanted = [CatWords.openInT3, CatWords.markUnread, "Copy", CatWords.react]
+                XCTAssertEqual(titles, wanted, "\(c.name), \(Int(width)) wide: everything its bar does")
                 for title in titles {
                     let label = "\(c.name), \(Int(width)) wide, More's \(title)"
                     let (_, _, heard, row) = try setUpCase(c, width: width)
@@ -266,42 +255,23 @@ final class PressRowsTests: XCTestCase {
         }
     }
 
-    func testPressingAParentsReplyBarOpensItsThread() throws {
-        for width: CGFloat in [1100, 820] {
-            let (_, pane, heard) = showingPlace(book(), width: width)
-            let row = try row("k0:reply", in: pane)
-            let bar = NSPoint(x: row.replyBarFrame.minX + 12, y: row.replyBarFrame.midY)
-            XCTAssertTrue(try Press.click(row, at: bar) === row, "\(Int(width)) wide: a click on the bar lands on the message")
-            XCTAssertEqual(heard.openedThread, "k", "\(Int(width)) wide")
-        }
-    }
-
-    func testPressingAReplyAlsoSentToTheChannelOpensItsThread() throws {
-        let also = SentMessage(channel: .of(steve), message: ChannelMessage(exchangeID: "s1", kind: .ask, speaker: .you, text: "Keep the FAQ as it is.", at: at.addingTimeInterval(120), threadID: "k", threadTitle: ""), alsoSent: true, isReply: true)
-        for width: CGFloat in [1100, 820] {
-            let (_, pane, heard) = showingPlace(book(sent: [also]), width: width)
-            let row = try row("s1:ask", in: pane)
-            XCTAssertEqual(row.context, CatWords.repliedToThread("Picked a heading font."))
-            let context = NSPoint(x: row.bounds.width - ChannelRowView.margin - 40, y: MessageRowView.pad + TypeRole.caption.line / 2)
-            XCTAssertTrue(try Press.click(row, at: context) === row, "\(Int(width)) wide: a click on \"replied to a thread\" lands on the message")
-            XCTAssertEqual(heard.openedThread, "k", "\(Int(width)) wide")
-        }
-    }
-
-    func testSpaceOnAParentOpensItsThreadAndTheArrowKeysMoveBetweenMessages() throws {
+    func testSpaceOnAThreadDigestOpensItAndTheArrowKeysMoveBetweenMessages() throws {
         QuietFocus.fullKeyboardAccess = { true }
-        let (_, pane, heard) = showingPlace(book(), keyed: true)
-        let newest = try row("y0:ask", in: pane)
-        let older = try row("k0:reply", in: pane)
+        let (_, view, _) = showing(book(), thread: "k", keyed: true)
+        let pane = view.threadPane
+        let newest = try row("k1:reply", in: pane)
+        let older = try row("k1:ask", in: pane)
         XCTAssertTrue(pane.window?.makeFirstResponder(pane.list) == true)
-        XCTAssertTrue(pane.current === newest, "Tab into a channel lands on its newest message")
+        XCTAssertTrue(pane.current === newest, "Tab into a thread lands on its newest message")
         try Press.key(String(Character(UnicodeScalar(NSUpArrowFunctionKey)!)), keyCode: 126, on: pane.list)
         XCTAssertTrue(pane.current === older, "↑ goes to the one before")
         try Press.key(String(Character(UnicodeScalar(NSDownArrowFunctionKey)!)), keyCode: 125, on: pane.list)
         XCTAssertTrue(pane.current === newest, "↓ comes back")
-        try Press.key(String(Character(UnicodeScalar(NSUpArrowFunctionKey)!)), keyCode: 126, on: pane.list)
-        try Press.key(" ", keyCode: 49, on: pane.list)
-        XCTAssertEqual(heard.openedThread, "k", "Space opens the thread of the parent it's on")
+
+        let (_, threadsPane, heard) = showingPlace(book(), place: .threads, keyed: true)
+        XCTAssertTrue(threadsPane.window?.makeFirstResponder(threadsPane.list) == true)
+        try Press.key(" ", keyCode: 49, on: threadsPane.list)
+        XCTAssertNotNil(heard.openedThread, "Space opens the thread digest it's on")
     }
 
     func testCommandCCopiesTheMessageTheArrowKeysAreOn() throws {
@@ -320,22 +290,13 @@ final class PressRowsTests: XCTestCase {
         defer { MessagesInk.textSize = size }
         for textSize in TextSize.allCases {
             MessagesInk.textSize = textSize
-            for (width, thread) in [(1100, nil), (820, nil), (1100, "k"), (820, "k")] as [(CGFloat, String?)] {
-                let label = "\(Int(width)) wide, \(thread == nil ? "in the channel" : "in its thread"), \(textSize) text"
-                if let thread {
-                    let (_, view, heard) = showing(book(), thread: thread, width: width)
-                    let row = try row("k0:reply", in: view.threadPane)
-                    let notes = try XCTUnwrap(try linkWords(in: row), "\(label): \"2 earlier notes\" is drawn in the link's colour")
-                    XCTAssertTrue(try Press.click(row, at: notes) === row, "\(label): the click lands on the message")
-                    XCTAssertEqual(heard.openedInT3, ["k"], "\(label): they open the thread in T3, the only place they are")
-                } else {
-                    let (_, pane, heard) = showingPlace(book(), width: width)
-                    let row = try row("k0:reply", in: pane)
-                    let notes = try XCTUnwrap(try linkWords(in: row), "\(label): \"2 earlier notes\" is drawn in the link's colour")
-                    XCTAssertTrue(try Press.click(row, at: notes) === row, "\(label): the click lands on the message")
-                    XCTAssertEqual(heard.openedInT3, ["k"], "\(label): they open the thread in T3, the only place they are")
-                    XCTAssertNil(heard.openedThread, "\(label): and don't open the thread's pane as well")
-                }
+            for width: CGFloat in [1100, 820] {
+                let label = "\(Int(width)) wide, in its thread, \(textSize) text"
+                let (_, view, heard) = showing(book(), thread: "k", width: width)
+                let row = try row("k0:reply", in: view.threadPane)
+                let notes = try XCTUnwrap(try linkWords(in: row), "\(label): \"2 earlier notes\" is drawn in the link's colour")
+                XCTAssertTrue(try Press.click(row, at: notes) === row, "\(label): the click lands on the message")
+                XCTAssertEqual(heard.openedInT3, ["k"], "\(label): they open the thread in T3, the only place they are")
             }
         }
     }
