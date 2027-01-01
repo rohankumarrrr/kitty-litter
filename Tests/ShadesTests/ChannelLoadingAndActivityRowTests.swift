@@ -8,6 +8,9 @@ import XCTest
 
 private final class LoadingTestBackend: AgentBackend, ServerBackend, @unchecked Sendable {
     private let lock = NSLock()
+    private let readGate = Gate()
+    private let listGate = Gate()
+    private let scheduleGate = Gate()
     private var _threads: [AgentThread]? = []
     private var _fullWords: [String: [Exchange]] = [:]
     private var _tailWords: [String: [Exchange]] = [:]
@@ -15,12 +18,6 @@ private final class LoadingTestBackend: AgentBackend, ServerBackend, @unchecked 
     private var _fullReads: [String] = []
     private var _latestReads: [String] = []
     private var _scheduleReads = 0
-    private var _heldThreadIDs: Set<String> = []
-    private var _holdAllThreads = false
-    private var _holdSchedules = false
-    private var _readGates: [CheckedContinuation<Void, Never>] = []
-    private var _listGates: [CheckedContinuation<Void, Never>] = []
-    private var _scheduleGates: [CheckedContinuation<Void, Never>] = []
     private var _repositories: [String: String] = [:]
 
     var threads: [AgentThread]? {
@@ -39,26 +36,26 @@ private final class LoadingTestBackend: AgentBackend, ServerBackend, @unchecked 
     }
 
     var heldThreadIDs: Set<String> {
-        get { lock.withLock { _heldThreadIDs } }
-        set { lock.withLock { _heldThreadIDs = newValue } }
+        get { readGate.heldIDs }
+        set { readGate.heldIDs = newValue }
     }
 
     var holdAllThreads: Bool {
-        get { lock.withLock { _holdAllThreads } }
-        set { lock.withLock { _holdAllThreads = newValue } }
+        get { listGate.isShut }
+        set { listGate.isShut = newValue }
     }
 
     var holdSchedules: Bool {
-        get { lock.withLock { _holdSchedules } }
-        set { lock.withLock { _holdSchedules = newValue } }
+        get { scheduleGate.isShut }
+        set { scheduleGate.isShut = newValue }
     }
 
     var fullReads: [String] { lock.withLock { _fullReads } }
     var latestReads: [String] { lock.withLock { _latestReads } }
     var scheduleReads: Int { lock.withLock { _scheduleReads } }
-    var heldReadCount: Int { lock.withLock { _readGates.count } }
-    var heldListCount: Int { lock.withLock { _listGates.count } }
-    var heldScheduleCount: Int { lock.withLock { _scheduleGates.count } }
+    var heldReadCount: Int { readGate.count }
+    var heldListCount: Int { listGate.count }
+    var heldScheduleCount: Int { scheduleGate.count }
 
     func set(_ exchanges: [Exchange], tail: [Exchange]? = nil, in threadID: String) {
         lock.withLock {
@@ -67,56 +64,18 @@ private final class LoadingTestBackend: AgentBackend, ServerBackend, @unchecked 
         }
     }
 
-    func releaseReads() {
-        let gates = lock.withLock {
-            let gates = _readGates
-            _readGates = []
-            _heldThreadIDs = []
-            return gates
-        }
-        gates.forEach { $0.resume() }
-    }
-
-    func releaseLists() {
-        let gates = lock.withLock {
-            let gates = _listGates
-            _listGates = []
-            _holdAllThreads = false
-            return gates
-        }
-        gates.forEach { $0.resume() }
-    }
-
-    func releaseSchedules() {
-        let gates = lock.withLock {
-            let gates = _scheduleGates
-            _scheduleGates = []
-            _holdSchedules = false
-            return gates
-        }
-        gates.forEach { $0.resume() }
-    }
+    func releaseReads() { readGate.open() }
+    func releaseLists() { listGate.open() }
+    func releaseSchedules() { scheduleGate.open() }
 
     func allThreads() async -> [AgentThread]? {
-        await withCheckedContinuation { continuation in
-            let held = lock.withLock {
-                if _holdAllThreads { _listGates.append(continuation) }
-                return _holdAllThreads
-            }
-            if !held { continuation.resume() }
-        }
+        await listGate.pass()
         return lock.withLock { _threads }
     }
 
     func scheduledTasks() async -> [ScheduledTask]? {
         lock.withLock { _scheduleReads += 1 }
-        await withCheckedContinuation { continuation in
-            let held = lock.withLock {
-                if _holdSchedules { _scheduleGates.append(continuation) }
-                return _holdSchedules
-            }
-            if !held { continuation.resume() }
-        }
+        await scheduleGate.pass()
         return lock.withLock { _schedules }
     }
 
@@ -134,25 +93,14 @@ private final class LoadingTestBackend: AgentBackend, ServerBackend, @unchecked 
 
     func transcript(threadID: String) async -> ThreadTranscript? {
         lock.withLock { _fullReads.append(threadID) }
-        await waitIfHeld(threadID)
+        await readGate.pass(id: threadID)
         return lock.withLock { _fullWords[threadID].map { ThreadTranscript(exchanges: $0) } ?? ThreadTranscript(exchanges: []) }
     }
 
     func latestTranscript(threadID: String) async -> ThreadTranscript? {
         lock.withLock { _latestReads.append(threadID) }
-        await waitIfHeld(threadID)
+        await readGate.pass(id: threadID)
         return lock.withLock { _tailWords[threadID].map { ThreadTranscript(exchanges: $0) } ?? ThreadTranscript(exchanges: []) }
-    }
-
-    private func waitIfHeld(_ threadID: String) async {
-        await withCheckedContinuation { continuation in
-            let held = lock.withLock {
-                let isHeld = _heldThreadIDs.contains(threadID)
-                if isHeld { _readGates.append(continuation) }
-                return isHeld
-            }
-            if !held { continuation.resume() }
-        }
     }
 
     func repository(atPath path: String) async -> String? {

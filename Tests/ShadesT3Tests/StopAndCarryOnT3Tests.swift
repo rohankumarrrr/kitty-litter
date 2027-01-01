@@ -12,21 +12,12 @@ final class StopAndCarryOnT3Tests: XCTestCase {
         func add(_ payload: [String: Any]) { lock.withLock { _commands.append(payload) } }
     }
 
-    private static let session = #"{"authenticated":true,"permissions":["orchestration:read","orchestration:operate","filesystem:read","diagnostics:read","access:write"],"expiresAt":"2099-01-01T00:00:00.000Z"}"#
-
     private func standIn(
         rejectContinuation: Bool = false,
         rejectStop: Bool = false
     ) async throws -> (T3Backend, Recorded) {
         let recorded = Recorded()
-        let local = try await LocalT3 { asked in
-            switch asked.path {
-            case "/.well-known/t3/environment": return (200, [:], #"{"environmentId":"e","serverVersion":"0.1.13","orchestrationProtocolVersion":2}"#)
-            case "/api/auth/session": return (200, [:], Self.session)
-            case "/ws": return (200, [:], "")
-            default: return (204, [:], "")
-            }
-        }
+        let local = try await T3StandIn.local(serverVersion: "0.1.13", session: T3StandIn.macSession)
         local.reply = { frame in
             if frame.contains("Ping") { return #"{"_tag":"Pong"}"# }
             guard let request = try? JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any],
@@ -44,25 +35,11 @@ final class StopAndCarryOnT3Tests: XCTestCase {
             }
             return #"{"_tag":"Exit","requestId":"\#(id)","exit":{"_tag":"Success","value":{"sequence":2}}}"#
         }
-        let home = FileManager.default.temporaryDirectory.appendingPathComponent("shades-t3-stop-\(UUID().uuidString)")
-        let userdata = home.appendingPathComponent("userdata")
-        try FileManager.default.createDirectory(at: userdata, withIntermediateDirectories: true)
-        try Data(#"{"origin":"\#(local.origin)"}"#.utf8).write(to: userdata.appendingPathComponent("server-runtime.json"))
+        let (backend, home) = try T3StandIn.macBackend(for: local, prefix: "t3-stop")
         addTeardownBlock {
             local.stop()
             try? FileManager.default.removeItem(at: home)
         }
-        let store = MemoryCredentialStore()
-        store.save(T3Credential(sessionID: "saved", token: "t-saved"))
-        let backend = T3Backend(
-            home: home,
-            credentials: store,
-            label: "Shades test",
-            sessionTTL: "30d",
-            renewBefore: 3600,
-            revokesSignInsItDidntMake: false,
-            openLink: { _ in }
-        )
         return (backend, recorded)
     }
 

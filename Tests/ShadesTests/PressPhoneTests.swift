@@ -2649,6 +2649,7 @@ final class PressPhoneTests: XCTestCase {
                 statusText: status.textContent,
                 noTopOverlap: status.getBoundingClientRect().top >= top.getBoundingClientRect().bottom,
                 noUsageOverlap: usage.getBoundingClientRect().top >= status.getBoundingClientRect().bottom,
+                stateText: stateEl ? stateEl.textContent : '',
                 stateMatchesError: Boolean(stateEl && getComputedStyle(stateEl).color === errorRgb),
                 dotMatchesError: Boolean(dotEl && getComputedStyle(dotEl).backgroundColor === errorRgb),
               };
@@ -2658,6 +2659,7 @@ final class PressPhoneTests: XCTestCase {
         XCTAssertEqual(homeCheck?["statusText"] as? String, "Mac asleep · server kittens active")
         XCTAssertEqual(homeCheck?["noTopOverlap"] as? Bool, true)
         XCTAssertEqual(homeCheck?["noUsageOverlap"] as? Bool, true)
+        XCTAssertEqual(homeCheck?["stateText"] as? String, "Mac asleep")
         XCTAssertEqual(homeCheck?["stateMatchesError"] as? Bool, true)
         XCTAssertEqual(homeCheck?["dotMatchesError"] as? Bool, true)
 
@@ -2676,6 +2678,7 @@ final class PressPhoneTests: XCTestCase {
                 detailText: detail ? detail.textContent : '',
                 detailIsRed: Boolean(detail && getComputedStyle(detail).color === errorRgb),
                 wellIsRed: Boolean(well && getComputedStyle(well).color === errorRgb && getComputedStyle(well).backgroundColor === errorSurface),
+                paths: r ? r.querySelectorAll('.well svg path').length : 0,
               };
             })()
             """) as? [String: Any]
@@ -2683,12 +2686,15 @@ final class PressPhoneTests: XCTestCase {
         XCTAssertEqual(routineCheck?["detailText"] as? String, "Paused · Mac asleep · Mac")
         XCTAssertEqual(routineCheck?["detailIsRed"] as? Bool, true)
         XCTAssertEqual(routineCheck?["wellIsRed"] as? Bool, true)
+        XCTAssertEqual(routineCheck?["paths"] as? Int, 2)
 
         phone.open(steveKey)
         try await shows(steveKey)
         try await expect("$('box').classList.contains('paused')", true)
         try await expect("$('words').disabled", true)
         try await expect("$('send').disabled", true)
+        try await expect("$('mic').disabled", true)
+        try await expect("$('attach').disabled", true)
         try await expect("$('words').placeholder", "Paused · Mac asleep")
     }
 

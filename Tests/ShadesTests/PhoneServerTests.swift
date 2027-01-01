@@ -570,20 +570,36 @@ final class PhoneServerTests: XCTestCase, PhoneHTTPTestCase {
         XCTAssertTrue(said.contains("How's December looking?"), "each place is its own stream, and moving between them mustn't forget what you sent: \(said)")
     }
 
-    func testWhatAPhoneDoesWhileNobodysLookingIsToldSoRatherThanThatItChanged() async throws {
-        let key = try await pair()
+    func testPhoneWebViewPairsAndSendsMessageThroughRealServer() async throws {
+        let code = try XCTUnwrap(stage.pairings.last??.code)
         let dm = PhonePlace.key(.channel(.of(penny)))
-        let send = #"{"act":"send","key":"\#(dm)","text":"How's December looking?"}"#
-        let (unlooked, _) = try await page(send, key: key)
-        XCTAssertEqual(unlooked, 503)
-        XCTAssertTrue(backend.sent.isEmpty, "and nothing went anywhere")
+        let encoded = dm.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+        let phone = DemoPhone()
+        defer { phone.close() }
+        phone.open(URL(string: "http://127.0.0.1:\(port)/?key=\(encoded)#pair=\(code)")!)
+        let ready = await until(seconds: 10) {
+            await phone.run("Boolean(localStorage.getItem('shades.key')) && !$('words').disabled && !$('box').hidden") == "1"
+        }
+        XCTAssertTrue(ready)
 
-        let (_, stream) = try await watch(dm, key: key)
-        defer { stream.cancel() }
-        let (looked, _) = try await page(send, key: key)
-        XCTAssertEqual(looked, 200)
-        let (changed, _) = try await page(#"{"act":"send","key":"t:made-up@activity","text":"ship it"}"#, key: key)
-        XCTAssertEqual(changed, 409, "what's no longer there is still told apart")
+        _ = await phone.run("""
+            (() => {
+                $('words').value = 'Check the invoice';
+                $('words').dispatchEvent(new Event('input', { bubbles: true }));
+                $('box').requestSubmit();
+                return 'ok';
+            })()
+            """)
+        let sent = await until(seconds: 10) {
+            self.backend.sent.contains { $0.prompt.text.contains("Check the invoice") }
+        }
+        XCTAssertTrue(sent)
+        let cleared = await until(seconds: 5) {
+            await phone.run("$('words').value") == ""
+        }
+        XCTAssertTrue(cleared)
+        let banner = await phone.run("$('banner').textContent || ''")
+        XCTAssertEqual(banner, "")
     }
 
     func testAReplyRightAfterComingBackPastTheGraceGoesToItsThread() async throws {
@@ -607,6 +623,7 @@ final class PhoneServerTests: XCTestCase, PhoneHTTPTestCase {
         XCTAssertFalse(controller.channels.isOpen, "past the grace, Messages has let go")
         let (unlooked, _) = try await page(reply, key: key)
         XCTAssertEqual(unlooked, 503, "and with nobody looking, the page is told to look again")
+        XCTAssertFalse(backend.sent.contains { $0.prompt.text.hasPrefix("Keep it under 400") }, "and nothing went anywhere")
 
         let (view, again) = try await watch(place, key: key)
         defer { again.cancel() }

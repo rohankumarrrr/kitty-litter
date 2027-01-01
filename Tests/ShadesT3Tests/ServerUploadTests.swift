@@ -4,8 +4,6 @@ import TestSupport
 import XCTest
 
 final class ServerUploadTests: XCTestCase {
-    private static let session = #"{"authenticated":true,"permissions":["orchestration:read","orchestration:operate","filesystem:read","access:write"],"expiresAt":"2099-01-01T00:00:00.000Z"}"#
-
     private struct Seen {
         var yours: [LocalT3.Asked]
         var elsewhere: [LocalT3.Asked]
@@ -23,14 +21,7 @@ final class ServerUploadTests: XCTestCase {
         to ticket: (LocalT3, LocalT3) -> String
     ) async throws -> Seen {
         let elsewhere = try await LocalT3 { _ in (204, [:], "") }
-        let yours = try await LocalT3 { asked in
-            switch asked.path {
-            case "/.well-known/t3/environment": (200, [:], #"{"environmentId":"e","serverVersion":"1","orchestrationProtocolVersion":2}"#)
-            case "/api/auth/session": (200, [:], Self.session)
-            case "/ws": (200, [:], "")
-            default: (204, [:], "")
-            }
-        }
+        let yours = try await T3StandIn.local()
         let url = ticket(yours, elsewhere)
         var frames: [String] = []
         yours.reply = { frame in
@@ -50,15 +41,7 @@ final class ServerUploadTests: XCTestCase {
             yours.stop()
             elsewhere.stop()
         }
-        let store = MemoryCredentialStore()
-        store.save(T3Credential(sessionID: "saved", token: "t-saved"))
-        let server = Server(address: URL(string: yours.origin)!, environmentID: "e", signInHost: "box", sendsScreen: true)
-        var machine = T3Machine.server(server, ssh: URL(fileURLWithPath: "/usr/bin/false"), takesPlainHTTPToThisMac: true)
-        machine.serverWaits = waits
-        let backend = T3Backend(
-            machine: machine,
-            credentials: store, label: "Shades test", sessionTTL: "30d", renewBefore: 3600, revokesSignInsItDidntMake: false, openLink: { _ in }
-        )
+        let backend = T3StandIn.serverBackend(for: yours, sendsScreen: true, serverWaits: waits)
         let kitten = Kitten(name: "Steve Pawsniak", role: "Professional", covers: "their career", folder: "/k/steve", runsOn: .server)
         let prompt = ServerPrompt(for: kitten, words: "hi", screen: screen, correction: false, model: .frontier, frontierMode: .auto, projectID: "p")!
         let ended = Ended()
