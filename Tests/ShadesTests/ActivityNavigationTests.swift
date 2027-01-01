@@ -3,84 +3,6 @@ import ShadesCore
 import TestSupport
 import XCTest
 
-private final class ActivityFeedBackend: AgentBackend, @unchecked Sendable {
-    private let lock = NSLock()
-    private var _threads: [AgentThread]? = []
-    private var _words: [String: [Exchange]] = [:]
-    private var _reads: [String] = []
-    private var _heldIDs: Set<String> = []
-    private var _gates: [(id: String, continuation: CheckedContinuation<Void, Never>)] = []
-
-    var threads: [AgentThread]? {
-        get { lock.withLock { _threads } }
-        set { lock.withLock { _threads = newValue } }
-    }
-
-    var heldIDs: Set<String> {
-        get { lock.withLock { _heldIDs } }
-        set { lock.withLock { _heldIDs = newValue } }
-    }
-
-    var reads: [String] { lock.withLock { _reads } }
-    var heldReads: Int { lock.withLock { _gates.count } }
-
-    func say(_ words: String, in threadID: String, at date: Date = Date(timeIntervalSince1970: 1)) {
-        let exchange = Exchange(id: "\(threadID):\(words)", asker: .you, askedAt: date, ask: words)
-        lock.withLock { _words[threadID] = [exchange] }
-    }
-
-    func release(id: String) {
-        let gates = lock.withLock {
-            let matching = _gates.filter { $0.id == id }.map(\.continuation)
-            _gates.removeAll { $0.id == id }
-            return matching
-        }
-        gates.forEach { $0.resume() }
-    }
-
-    func releaseAll() {
-        let gates = lock.withLock {
-            let all = _gates.map(\.continuation)
-            _gates = []
-            _heldIDs = []
-            return all
-        }
-        gates.forEach { $0.resume() }
-    }
-
-    func allThreads() async -> [AgentThread]? {
-        lock.withLock { _threads }
-    }
-
-    func exchanges(threadID: String) async -> [Exchange]? {
-        let snapshot = lock.withLock {
-            _reads.append(threadID)
-            return _words[threadID, default: []]
-        }
-        await withCheckedContinuation { continuation in
-            let held = lock.withLock {
-                if _heldIDs.contains(threadID) {
-                    _gates.append((threadID, continuation))
-                    return true
-                }
-                return false
-            }
-            if !held { continuation.resume() }
-        }
-        return snapshot
-    }
-
-    func connect() async throws { fatalError() }
-    func start(_ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> { fatalError() }
-    func followUp(threadID: String, _ prompt: AgentPrompt) -> AsyncThrowingStream<AgentReplyEvent, Error> { fatalError() }
-    func forward(threadID: String, text: String, attachments: [AgentAttachment], behavior: FollowUpBehavior) -> AsyncThrowingStream<AgentReplyEvent, Error> { fatalError() }
-    func watchThreads() -> AsyncStream<[AgentThread]> { fatalError() }
-    func respond(to request: ApprovalRequest, with decision: ApprovalDecision) async throws { fatalError() }
-    func archive(threadID: String) async throws { fatalError() }
-    func settle(threadID: String) async throws { fatalError() }
-    func open(threadID: String) async throws { fatalError() }
-}
-
 @MainActor
 final class ActivityNavigationTests: XCTestCase {
     private let steve = Kitten(name: "Steve", role: "Professional", covers: "", folder: "/k/steve")
@@ -172,7 +94,7 @@ final class ActivityNavigationTests: XCTestCase {
     }
 
     func testClickingAnInFlightOrQueuedActivityThreadShowsReadingMessages() async throws {
-        let backend = ActivityFeedBackend()
+        let backend = FeedBackend()
         let feed = ChannelFeed(backend: backend, kittens: { [steve] in [steve] }, gap: .milliseconds(20))
         defer { feed.close() }
         var latest: ChannelBook?
@@ -202,11 +124,11 @@ final class ActivityNavigationTests: XCTestCase {
         XCTAssertTrue(bookForQueued.readingThreads.contains(queuedID))
         XCTAssertEqual(ChannelRows.thread(queuedID, in: bookForQueued), [.note(CatWords.readingMessages)])
 
-        backend.releaseAll()
+        backend.releaseReads()
     }
 
     func testPhoneLinkStopsWatchingThreadWhenItLeavesActivitySoChannelFeedEvictsIt() async throws {
-        let backend = ActivityFeedBackend()
+        let backend = FeedBackend()
         let feed = ChannelFeed(backend: backend, kittens: { [steve] in [steve] }, gap: .milliseconds(20))
         defer { feed.close() }
         var latest: ChannelBook?
@@ -274,7 +196,7 @@ final class ActivityNavigationTests: XCTestCase {
     }
 
     func testChannelFeedDoesNotLeakEvictedInFlightOrPendingActivityReads() async throws {
-        let backend = ActivityFeedBackend()
+        let backend = FeedBackend()
         let feed = ChannelFeed(backend: backend, kittens: { [steve] in [steve] }, gap: .milliseconds(20))
         defer { feed.close() }
         var latest: ChannelBook?
@@ -302,14 +224,14 @@ final class ActivityNavigationTests: XCTestCase {
         let pruned = await until { feed.passes > passBefore }
         XCTAssertTrue(pruned)
 
-        backend.releaseAll()
+        backend.releaseReads()
         _ = await until { backend.reads.contains(queuedID) || feed.threadsHeld > 1 }
         XCTAssertFalse(backend.reads.contains(queuedID))
         XCTAssertEqual(feed.threadsHeld, 1)
     }
 
     func testSlowActivityReadDoesNotClobberNewerTranscript() async throws {
-        let backend = ActivityFeedBackend()
+        let backend = FeedBackend()
         let feed = ChannelFeed(backend: backend, kittens: { [steve] in [steve] }, gap: .milliseconds(20))
         defer { feed.close() }
         var latest: ChannelBook?
@@ -336,14 +258,14 @@ final class ActivityNavigationTests: XCTestCase {
         let gotNew = await until { latest?.threads["worker"]?.parent.text == "New words" }
         XCTAssertTrue(gotNew)
 
-        backend.release(id: "worker")
+        backend.releaseReads()
         let clobbered = await until(seconds: 0.5) { latest?.threads["worker"]?.parent.text == "Old words" }
         XCTAssertFalse(clobbered)
         XCTAssertEqual(latest?.threads["worker"]?.parent.text, "New words")
     }
 
     func testPendingQuestionOnCompletedWorkerDoesNotDropLaunchersActivityTranscript() async throws {
-        let backend = ActivityFeedBackend()
+        let backend = FeedBackend()
         let feed = ChannelFeed(backend: backend, kittens: { [steve] in [steve] }, gap: .milliseconds(20))
         defer { feed.close() }
         var latest: ChannelBook?

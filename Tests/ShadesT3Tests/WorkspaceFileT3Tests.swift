@@ -5,40 +5,14 @@ import TestSupport
 import XCTest
 
 final class WorkspaceFileT3Tests: XCTestCase {
-    private static let session = #"{"authenticated":true,"permissions":["orchestration:read","orchestration:operate","filesystem:read","access:write"],"expiresAt":"2099-01-01T00:00:00.000Z"}"#
-
-    private func makeBackend(
-        yours: LocalT3
-    ) -> T3Backend {
-        let store = MemoryCredentialStore()
-        store.save(T3Credential(sessionID: "saved", token: "t-saved"))
-        let server = Server(address: URL(string: yours.origin)!, environmentID: "e", signInHost: "box", sendsScreen: false)
-        return T3Backend(
-            machine: .server(server, ssh: URL(fileURLWithPath: "/usr/bin/false"), takesPlainHTTPToThisMac: true),
-            credentials: store,
-            label: "Shades test",
-            sessionTTL: "30d",
-            renewBefore: 3600,
-            revokesSignInsItDidntMake: false,
-            openLink: { _ in }
-        )
+    private func makeBackend(yours: LocalT3) -> T3Backend {
+        T3StandIn.serverBackend(for: yours)
     }
 
     private func baseServer(
         onAsset: @escaping (LocalT3.Asked) -> (Int, [String: String], String) = { _ in (404, [:], "") }
     ) async throws -> LocalT3 {
-        try await LocalT3 { asked in
-            switch asked.path {
-            case "/.well-known/t3/environment":
-                return (200, [:], #"{"environmentId":"e","serverVersion":"1","orchestrationProtocolVersion":2}"#)
-            case "/api/auth/session":
-                return (200, [:], Self.session)
-            case "/ws":
-                return (200, [:], "")
-            default:
-                return onAsset(asked)
-            }
-        }
+        try await T3StandIn.local(fallback: onAsset)
     }
 
     func testFetchesPDFViaWorkspaceFileAssetNeverMediaFile() async throws {

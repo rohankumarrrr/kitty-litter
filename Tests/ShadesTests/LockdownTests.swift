@@ -101,11 +101,10 @@ final class LockdownTests: XCTestCase {
         controller.lockdownPicked(builder)
         controller.threadsChanged([])
         controller.ask("One", snapshot: nil)
-        await settle()
-        controller.threadsChanged([thread("thread-1", of: builder)])
         controller.ask("Two", snapshot: nil)
         await settle()
-        XCTAssertEqual(backend.sent.filter { $0.mode == .start }.count, 1)
+        XCTAssertEqual(backend.sent.map(\.mode), [.start, .forward])
+        XCTAssertEqual(backend.sent.last?.threadID, "thread-1")
     }
 
     func testTheNextAskCarriesOnInANewThreadBeforeT3ListsItWithoutTheScreenUntilItsModeIsKnown() async {

@@ -3629,6 +3629,8 @@ final class FlowTests: XCTestCase {
         await finish(work(run: "run-3"))
         XCTAssertFalse(controller.inboxNudge)
         XCTAssertEqual(savedInbox?.owes(work(run: "run-3")), false)
+        XCTAssertEqual(rows.map(\.text), ["Merge it?"])
+        XCTAssertTrue(rows[0].needsYou)
     }
 
     func testAReportThatCantBeReadStaysOwedAndIsFiledOnceItCan() async {
@@ -3694,15 +3696,6 @@ final class FlowTests: XCTestCase {
         await controller.reportTask?.value
         for _ in 0..<20 { await Task.yield() }
         XCTAssertEqual(controller.notices.map(\.text), ["Should I merge it?"], "it started out on the way to the bubble")
-    }
-
-    func testARunThatSaidNothingLeavesAnOpenDecisionWhereItIs() async {
-        kittens = [inboxKitten]
-        await finish(work(), report: "Should I merge it?", sorted: "DECISION: Merge it?")
-        backend.silentRuns = ["run-2"]
-        await finish(work(run: "run-2"))
-        XCTAssertEqual(rows.map(\.text), ["Merge it?"])
-        XCTAssertTrue(rows[0].needsYou)
     }
 
     func testAKittenWhoseFileCantBeReadDoesntLoseItsReport() async throws {

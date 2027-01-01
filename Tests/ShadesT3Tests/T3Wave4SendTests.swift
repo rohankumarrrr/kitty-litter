@@ -21,18 +21,9 @@ final class T3Wave4SendTests: XCTestCase {
         }
     }
 
-    private static let session = #"{"authenticated":true,"permissions":["orchestration:read","orchestration:operate","filesystem:read","diagnostics:read","access:write"],"expiresAt":"2099-01-01T00:00:00.000Z"}"#
-
     func testLaunchCachesTranscriptForZeroRTTLatestTranscriptAndFollowUpSkipsRedundantModeRPC() async throws {
         let recorded = Recorded()
-        let local = try await LocalT3 { asked in
-            switch asked.path {
-            case "/.well-known/t3/environment": return (200, [:], #"{"environmentId":"e","serverVersion":"0.1.13","orchestrationProtocolVersion":2}"#)
-            case "/api/auth/session": return (200, [:], Self.session)
-            case "/ws": return (200, [:], "")
-            default: return (204, [:], "")
-            }
-        }
+        let local = try await T3StandIn.local(serverVersion: "0.1.13", session: T3StandIn.macSession)
         local.reply = LocalT3.rpc { _, request, id, tag in
             let payload = request["payload"] as? [String: Any]
             let commandType = payload?["type"] as? String
@@ -58,25 +49,11 @@ final class T3Wave4SendTests: XCTestCase {
                 return nil
             }
         }
-        let home = FileManager.default.temporaryDirectory.appendingPathComponent("shades-t3-wave4-\(UUID().uuidString)")
-        let userdata = home.appendingPathComponent("userdata")
-        try FileManager.default.createDirectory(at: userdata, withIntermediateDirectories: true)
-        try Data(#"{"origin":"\#(local.origin)"}"#.utf8).write(to: userdata.appendingPathComponent("server-runtime.json"))
+        let (backend, home) = try T3StandIn.macBackend(for: local, prefix: "t3-wave4")
         addTeardownBlock {
             local.stop()
             try? FileManager.default.removeItem(at: home)
         }
-        let store = MemoryCredentialStore()
-        store.save(T3Credential(sessionID: "saved", token: "t-saved"))
-        let backend = T3Backend(
-            home: home,
-            credentials: store,
-            label: "Shades test",
-            sessionTTL: "30d",
-            renewBefore: 3600,
-            revokesSignInsItDidntMake: false,
-            openLink: { _ in }
-        )
 
         var startedID: String?
         let prompt = AgentPrompt(title: "Hello", text: "Hello from Wave 4", model: .frontier, runtimeMode: .fullAccess, projectID: "proj-1")
@@ -156,14 +133,7 @@ final class T3Wave4SendTests: XCTestCase {
         }
 
         let dispatches = DispatchLog()
-        let local = try await LocalT3 { asked in
-            switch asked.path {
-            case "/.well-known/t3/environment": return (200, [:], #"{"environmentId":"e","serverVersion":"0.1.13","orchestrationProtocolVersion":2}"#)
-            case "/api/auth/session": return (200, [:], Self.session)
-            case "/ws": return (200, [:], "")
-            default: return (204, [:], "")
-            }
-        }
+        let local = try await T3StandIn.local(serverVersion: "0.1.13", session: T3StandIn.macSession)
         local.reply = LocalT3.rpc { [weak local] _, request, id, tag in
             let payload = request["payload"] as? [String: Any]
             switch tag {
@@ -205,25 +175,11 @@ final class T3Wave4SendTests: XCTestCase {
                 return nil
             }
         }
-        let home = FileManager.default.temporaryDirectory.appendingPathComponent("shades-t3-steer-\(UUID().uuidString)")
-        let userdata = home.appendingPathComponent("userdata")
-        try FileManager.default.createDirectory(at: userdata, withIntermediateDirectories: true)
-        try Data(#"{"origin":"\#(local.origin)"}"#.utf8).write(to: userdata.appendingPathComponent("server-runtime.json"))
+        let (backend, home) = try T3StandIn.macBackend(for: local, prefix: "t3-steer")
         addTeardownBlock {
             local.stop()
             try? FileManager.default.removeItem(at: home)
         }
-        let store = MemoryCredentialStore()
-        store.save(T3Credential(sessionID: "saved", token: "t-saved"))
-        let backend = T3Backend(
-            home: home,
-            credentials: store,
-            label: "Shades test",
-            sessionTTL: "30d",
-            renewBefore: 3600,
-            revokesSignInsItDidntMake: false,
-            openLink: { _ in }
-        )
 
         dispatches.reset(rejectSteer: false)
         try await backend.deliver(threadID: "t-1", text: "Worker finished.")

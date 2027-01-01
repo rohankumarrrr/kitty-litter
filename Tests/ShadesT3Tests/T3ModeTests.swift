@@ -11,32 +11,15 @@ final class T3ModeTests: XCTestCase {
         func add(_ mode: String) { lock.withLock { modes.append(mode) } }
     }
 
-    private static let session = #"{"authenticated":true,"permissions":["orchestration:read","orchestration:operate","filesystem:read","access:write"],"expiresAt":"2099-01-01T00:00:00.000Z"}"#
-
     private func standIn(
         serverVersion: String = "1",
         environmentID: String = "e",
         onRPC: @escaping (_ request: [String: Any], _ id: String, _ tag: String) -> String?
     ) async throws -> T3Backend {
-        let local = try await LocalT3 { asked in
-            switch asked.path {
-            case "/.well-known/t3/environment": return (200, [:], #"{"environmentId":"\#(environmentID)","serverVersion":"\#(serverVersion)","orchestrationProtocolVersion":2}"#)
-            case "/api/auth/session": return (200, [:], Self.session)
-            case "/ws": return (200, [:], "")
-            default: return (204, [:], "")
-            }
-        }
+        let local = try await T3StandIn.local(serverVersion: serverVersion, environmentID: environmentID)
         local.reply = LocalT3.rpc { _, request, id, tag in onRPC(request, id, tag) }
         addTeardownBlock { local.stop() }
-        let store = MemoryCredentialStore()
-        store.save(T3Credential(sessionID: "saved", token: "t-saved"))
-        var machine = T3Machine.server(
-            Server(address: URL(string: local.origin)!, environmentID: environmentID, signInHost: "box"),
-            ssh: URL(fileURLWithPath: "/usr/bin/false"),
-            takesPlainHTTPToThisMac: true
-        )
-        machine.probeTimeout = 1
-        return T3Backend(machine: machine, credentials: store, label: "Shades test", sessionTTL: "30d", renewBefore: 3600, revokesSignInsItDidntMake: false, openLink: { _ in })
+        return T3StandIn.serverBackend(for: local, environmentID: environmentID, probeTimeout: 1)
     }
 
     private func standIn(provider: String, runtimeMode: String) async throws -> (T3Backend, Recorded) {

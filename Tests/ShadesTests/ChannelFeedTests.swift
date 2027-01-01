@@ -3,8 +3,9 @@ import ShadesCore
 import TestSupport
 import XCTest
 
-private final class FeedBackend: AgentBackend, @unchecked Sendable {
+final class FeedBackend: AgentBackend, @unchecked Sendable {
     private let lock = NSLock()
+    private let readGate = Gate()
     private var _threads: [AgentThread]? = []
     private var _words: [String: [Exchange]] = [:]
     private var _failing: Set<String> = []
@@ -12,8 +13,6 @@ private final class FeedBackend: AgentBackend, @unchecked Sendable {
     private var _reads: [String] = []
     private var _reading = 0
     private var _mostAtOnce = 0
-    private var _gates: [CheckedContinuation<Void, Never>] = []
-    private var _holdsReads = false
     private var _readDuration: Duration = .zero
     private var _named: [String] = []
     private var _searches: [String] = []
@@ -27,8 +26,12 @@ private final class FeedBackend: AgentBackend, @unchecked Sendable {
         set { lock.withLock { _failing = newValue } }
     }
     var holdsReads: Bool {
-        get { lock.withLock { _holdsReads } }
-        set { lock.withLock { _holdsReads = newValue } }
+        get { readGate.isShut }
+        set { readGate.isShut = newValue }
+    }
+    var heldIDs: Set<String> {
+        get { readGate.heldIDs }
+        set { readGate.heldIDs = newValue }
     }
     var readDuration: Duration {
         get { lock.withLock { _readDuration } }
@@ -42,14 +45,14 @@ private final class FeedBackend: AgentBackend, @unchecked Sendable {
     var listings: Int { lock.withLock { _listings } }
     var reads: [String] { lock.withLock { _reads } }
     var mostAtOnce: Int { lock.withLock { _mostAtOnce } }
-    var heldReads: Int { lock.withLock { _gates.count } }
+    var heldReads: Int { readGate.count }
 
     func set(_ exchanges: [Exchange], in threadID: String) {
         lock.withLock { _words[threadID] = exchanges }
     }
 
-    func say(_ words: String, in threadID: String) {
-        let exchange = Exchange(id: "\(threadID):\(words)", asker: .you, askedAt: Date(timeIntervalSince1970: 1), ask: words)
+    func say(_ words: String, in threadID: String, at date: Date = Date(timeIntervalSince1970: 1)) {
+        let exchange = Exchange(id: "\(threadID):\(words)", asker: .you, askedAt: date, ask: words)
         lock.withLock { _words[threadID] = [exchange] }
     }
 
@@ -64,13 +67,7 @@ private final class FeedBackend: AgentBackend, @unchecked Sendable {
     }
 
     func releaseReads() {
-        let gates = lock.withLock {
-            let gates = _gates
-            _gates = []
-            _holdsReads = false
-            return gates
-        }
-        gates.forEach { $0.resume() }
+        readGate.open()
     }
 
     func allThreads() async -> [AgentThread]? {
@@ -81,24 +78,16 @@ private final class FeedBackend: AgentBackend, @unchecked Sendable {
     }
 
     func exchanges(threadID: String) async -> [Exchange]? {
-        let duration = lock.withLock {
+        let (duration, snapshot) = lock.withLock { () -> (Duration, [Exchange]?) in
             _reads.append(threadID)
             _reading += 1
             _mostAtOnce = max(_mostAtOnce, _reading)
-            return _readDuration
+            return (_readDuration, _failing.contains(threadID) ? nil : _words[threadID, default: []])
         }
         if duration > .zero { try? await Task.sleep(for: duration) }
-        await withCheckedContinuation { continuation in
-            let held = lock.withLock {
-                if _holdsReads { _gates.append(continuation) }
-                return _holdsReads
-            }
-            if !held { continuation.resume() }
-        }
-        return lock.withLock {
-            _reading -= 1
-            return _failing.contains(threadID) ? nil : _words[threadID, default: []]
-        }
+        await readGate.pass(id: threadID)
+        lock.withLock { _reading -= 1 }
+        return snapshot
     }
 
     func threads(matching words: String) async -> [String]? {
@@ -1110,6 +1099,7 @@ extension ChannelFeedTests {
     }
 
     func testOpeningAnUnreadActivityThreadTriggersAnOnDemandReadOnMacAndPhone() async throws {
+        makeFeed(gap: .seconds(60))
         let macWorker = thread("mac-worker", project: "/code/shades", status: .running)
         let phoneWorker = thread("phone-worker", project: "/code/shades", status: .running)
         var currentWaiting = Waiting()
