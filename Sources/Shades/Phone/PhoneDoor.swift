@@ -1,7 +1,5 @@
 import CryptoKit
 import Foundation
-import Security
-import ShadesT3
 
 @MainActor
 final class PhoneDoor {
@@ -112,7 +110,7 @@ final class KeychainPhoneKeys: PhoneKeyStoring {
     private var savedHere: [String: String] = [:]
     private var unreadable: Set<String> = []
 
-    init(keychain: PhoneKeychain = LoginPhoneKeychain()) {
+    init(keychain: PhoneKeychain = LoginKeychain(service: "dev.shades.phone")) {
         self.keychain = keychain
     }
 
@@ -141,56 +139,4 @@ protocol PhoneKeychain {
     func items() -> [(account: String, data: Data?)]
     func add(account: String, data: Data, label: String) -> Bool
     func delete(account: String)
-}
-
-struct LoginPhoneKeychain: PhoneKeychain {
-    private static let service = "dev.shades.phone"
-
-    func items() -> [(account: String, data: Data?)] {
-        KeychainPrompts.off {
-            var result: CFTypeRef?
-            let query: [String: Any] = [
-                kSecClass as String: kSecClassGenericPassword,
-                kSecAttrService as String: Self.service,
-                kSecReturnAttributes as String: true,
-                kSecMatchLimit as String: kSecMatchLimitAll,
-            ]
-            guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return [] }
-            return (result as? [[String: Any]] ?? [])
-                .sorted { ($0[kSecAttrModificationDate as String] as? Date ?? .distantPast) > ($1[kSecAttrModificationDate as String] as? Date ?? .distantPast) }
-                .compactMap { $0[kSecAttrAccount as String] as? String }
-                .map { ($0, read($0)) }
-        }
-    }
-
-    func add(account: String, data: Data, label: String) -> Bool {
-        KeychainPrompts.off {
-            var attributes = Self.item(account)
-            attributes[kSecValueData as String] = data
-            attributes[kSecAttrLabel as String] = label
-            attributes[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-            return SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess
-        }
-    }
-
-    func delete(account: String) {
-        _ = KeychainPrompts.off { SecItemDelete(Self.item(account) as CFDictionary) }
-    }
-
-    private func read(_ account: String) -> Data? {
-        var query = Self.item(account)
-        query[kSecReturnData as String] = true
-        query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
-        var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
-        return result as? Data
-    }
-
-    private static func item(_ account: String) -> [String: Any] {
-        [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
-    }
 }

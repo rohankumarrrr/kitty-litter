@@ -1,26 +1,11 @@
 import AppKit
 import ShadesCore
 
-final class RoutinesPageView: QuietView {
-    private static let topBarHeight = Opal.Space.section
-
+final class RoutinesPageView: SidebarPageView {
     var onOpenThread: ((String, ChannelID?) -> Void)?
     var onAction: ((MessagesAction) -> Void)?
-    var onShowSidebar: (() -> Void)?
     var now: () -> Date = Date.init
 
-    var showsSidebarButton = false {
-        didSet {
-            guard showsSidebarButton != oldValue else { return }
-            sidebarButton.isHidden = !showsSidebarButton
-            needsLayout = true
-        }
-    }
-
-    let sidebarButton = QuietButton.sidebar()
-
-    let shell = PageShell()
-    private let columnView = PageDocumentView()
     private let headerView = RoutinesPageHeader()
     private let noteView = RoutinesNoteView(CatWords.routinesNote)
     private(set) var groupHeaders: [RoutinesKittenHeader] = []
@@ -32,18 +17,12 @@ final class RoutinesPageView: QuietView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        sidebarButton.onPress = { [weak self] in self?.onShowSidebar?() }
-        addSubview(shell)
-        addSubview(sidebarButton)
-        shell.document.addSubview(columnView)
         columnView.addSubview(headerView)
         columnView.addSubview(noteView)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
-
-    override var wantsUpdateLayer: Bool { true }
 
     func show(_ book: ChannelBook) {
         self.book = book
@@ -151,22 +130,8 @@ final class RoutinesPageView: QuietView {
         if columnView.frame != colFrame { columnView.frame = colFrame }
     }
 
-    override func mouseDown(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        if point.y < Self.topBarHeight {
-            window?.performDrag(with: event)
-        }
-    }
-
     override func layout() {
         super.layout()
-        if shell.frame != bounds { shell.frame = bounds }
-        if showsSidebarButton {
-            sidebarButton.frame.origin = NSPoint(
-                x: Opal.Space.large,
-                y: ((Self.topBarHeight - sidebarButton.frame.height) / 2).rounded()
-            )
-        }
         layoutDocument()
     }
 }

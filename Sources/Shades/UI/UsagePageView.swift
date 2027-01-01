@@ -1,24 +1,10 @@
 import AppKit
 import ShadesCore
 
-final class UsagePageView: QuietView {
-    private static let topBarHeight = Opal.Space.section
-
-    var onShowSidebar: (() -> Void)?
+final class UsagePageView: SidebarPageView {
     var now: () -> Date = Date.init
     var local = Calendar.current
 
-    var showsSidebarButton = false {
-        didSet {
-            guard showsSidebarButton != oldValue else { return }
-            sidebarButton.isHidden = !showsSidebarButton
-            needsLayout = true
-        }
-    }
-
-    let sidebarButton = QuietButton.sidebar()
-
-    let shell = PageShell()
     let spanPicker = QuietSegments(UsageWords.spans.map(\.1), selected: 0)
     let measurePicker = QuietSegments(UsageWords.measures.map(\.1), selected: 0)
     let clearFilterButton = QuietButton(UsageWords.clearFilter, style: .quiet, size: .small, leadingSymbol: "xmark")
@@ -26,7 +12,6 @@ final class UsagePageView: QuietView {
     private(set) var limitCards: [UsageLimitCard] = []
     private(set) var lineRows: [UsageLineRow] = []
 
-    private let columnView = PageDocumentView()
     private let header = UsageText(role: .page, ink: MessagesInk.strong)
     private let subtitle = UsageText(role: .body, ink: MessagesInk.soft)
     private let limitsLabel = PageGroupLabel(UsageWords.limitsTitle)
@@ -52,10 +37,6 @@ final class UsagePageView: QuietView {
         setAccessibilityElement(false)
         setAccessibilityRole(.group)
         setAccessibilityLabel(UsageWords.title)
-        sidebarButton.onPress = { [weak self] in self?.onShowSidebar?() }
-        addSubview(shell)
-        addSubview(sidebarButton)
-        shell.document.addSubview(columnView)
         header.text = UsageWords.title
         subtitle.text = UsageWords.subtitle
         spanPicker.setAccessibilityLabel("Range")
@@ -71,8 +52,6 @@ final class UsagePageView: QuietView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
-
-    override var wantsUpdateLayer: Bool { true }
 
     func show(_ board: UsageBoard) {
         self.board = board
@@ -239,17 +218,8 @@ final class UsagePageView: QuietView {
         view.subviews + view.subviews.flatMap(subviews)
     }
 
-    override func mouseDown(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        if point.y < Self.topBarHeight { window?.performDrag(with: event) }
-    }
-
     override func layout() {
         super.layout()
-        if shell.frame != bounds { shell.frame = bounds }
-        if showsSidebarButton {
-            sidebarButton.frame.origin = NSPoint(x: Opal.Space.large, y: ((Self.topBarHeight - sidebarButton.frame.height) / 2).rounded())
-        }
         layoutDocument()
     }
 }

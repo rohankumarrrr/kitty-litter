@@ -491,9 +491,7 @@ private final class InWindowSettingsHandler: NSObject {
     @objc func fire() { run() }
 }
 
-final class SettingsPageView: QuietView {
-    private static let topBarHeight = Opal.Space.section
-
+final class SettingsPageView: SidebarPageView {
     var onChange: ((Settings) -> Void)?
     var onDoNotDisturb: (() -> Void)?
     var onNotifications: ((ChannelID, ChannelNotifications) -> Void)?
@@ -502,23 +500,10 @@ final class SettingsPageView: QuietView {
     var onLockdownOff: (() -> Void)?
     var onOpenPermission: ((Permissions.Pane) -> Void)?
     var onCheckMyself: (() -> Void)?
-    var onShowSidebar: (() -> Void)?
     var openFolder: (URL) -> Void = { NSWorkspace.shared.open($0) }
     var permissionsProvider: (() -> [SettingsPermissionItem])?
     weak var menuHost: NSView?
 
-    var showsSidebarButton = false {
-        didSet {
-            guard showsSidebarButton != oldValue else { return }
-            sidebarButton.isHidden = !showsSidebarButton
-            needsLayout = true
-        }
-    }
-
-    let sidebarButton = QuietButton.sidebar()
-
-    let shell = PageShell()
-    private let columnView = PageDocumentView()
     private(set) var section: SettingsSection = .general
     private(set) var form: SettingsForm?
     private(set) var kittens: [Kitten] = []
@@ -553,18 +538,7 @@ final class SettingsPageView: QuietView {
     private static let opens: [(String, Bool)] = [(CatWords.appName, true), ("T3", false)]
     private static let followUps: [(String, FollowUpBehavior)] = [("Steer", .steer), ("Queue", .queue)]
 
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        sidebarButton.onPress = { [weak self] in self?.onShowSidebar?() }
-        addSubview(shell)
-        addSubview(sidebarButton)
-        shell.document.addSubview(columnView)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override var wantsUpdateLayer: Bool { true }
+    override var dragsWindowOnTopBar: Bool { false }
 
     func show(_ form: SettingsForm, section: SettingsSection, kittens: [Kitten] = [], cachedPermissions: [SettingsPermissionItem]? = nil) {
         self.form = form
@@ -957,13 +931,12 @@ final class SettingsPageView: QuietView {
         text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     }
 
+    override func layoutChrome() {
+        layoutChromeBelowTopBar()
+    }
+
     override func layout() {
         super.layout()
-        let barHeight = showsSidebarButton ? Self.topBarHeight : 0
-        if showsSidebarButton {
-            sidebarButton.frame.origin = NSPoint(x: Opal.Space.medium, y: ((barHeight - sidebarButton.frame.height) / 2).rounded())
-        }
-        shell.frame = NSRect(x: 0, y: barHeight, width: bounds.width, height: max(bounds.height - barHeight, 0))
         layoutDocument()
     }
 

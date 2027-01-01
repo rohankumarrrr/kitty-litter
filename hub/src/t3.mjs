@@ -1965,20 +1965,14 @@ export class T3Client extends EventEmitter {
     });
     if (res.status !== 200) return null;
     const rawMime = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-    if (rawMime === 'text/html' || rawMime === 'application/xhtml+xml' || rawMime === 'image/svg+xml') {
-      if (res.body && typeof res.body.cancel === 'function') res.body.cancel().catch(() => {});
-      return null;
-    }
-    if (ref.kind === 'pdf' && rawMime && rawMime !== 'application/pdf' && rawMime !== 'application/octet-stream') {
-      if (res.body && typeof res.body.cancel === 'function') res.body.cancel().catch(() => {});
-      return null;
-    }
-    if (ref.kind === 'image' && (!rawMime.startsWith('image/') || rawMime === 'image/svg+xml')) {
-      if (res.body && typeof res.body.cancel === 'function') res.body.cancel().catch(() => {});
-      return null;
-    }
     const contentLen = Number.parseInt(res.headers.get('content-length') || '', 10);
-    if (Number.isFinite(contentLen) && contentLen > ref.maxBytes) {
+    const blocked = rawMime === 'text/html'
+      || rawMime === 'application/xhtml+xml'
+      || rawMime === 'image/svg+xml'
+      || (ref.kind === 'pdf' && rawMime && rawMime !== 'application/pdf' && rawMime !== 'application/octet-stream')
+      || (ref.kind === 'image' && !rawMime.startsWith('image/'))
+      || (Number.isFinite(contentLen) && contentLen > ref.maxBytes);
+    if (blocked) {
       if (res.body && typeof res.body.cancel === 'function') res.body.cancel().catch(() => {});
       return null;
     }

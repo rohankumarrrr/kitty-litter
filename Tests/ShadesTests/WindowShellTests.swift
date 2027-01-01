@@ -313,6 +313,9 @@ final class WindowShellTests: XCTestCase {
         XCTAssertEqual(actions, [.togglePin("t-pepper-1")])
 
         let menu2 = pepperRow.openContextMenu(at: NSPoint(x: 80, y: 80), in: view)
+        let menuTitles = Press.menuTitles(of: menu2)
+        let voiceOverActions = try XCTUnwrap(pepperRow.accessibilityCustomActions())
+        XCTAssertEqual(voiceOverActions.map(\.name), menuTitles, "SidebarThreadRow VoiceOver actions match its context menu")
         let unreadIndex = try XCTUnwrap(menu2.entries.firstIndex {
             if case .action(let action) = $0 { return action.title == CatWords.markUnread }
             return false
@@ -320,6 +323,13 @@ final class WindowShellTests: XCTestCase {
         let unreadRect = menu2.rowFrames[unreadIndex]
         try Press.click(menu2, at: NSPoint(x: unreadRect.midX, y: unreadRect.midY))
         XCTAssertEqual(actions.last, .markThreadUnread("t-pepper-1"))
+
+        let pinAction = try XCTUnwrap(voiceOverActions.first { $0.name == "Pin" })
+        _ = pinAction.handler?()
+        XCTAssertEqual(actions.last, .togglePin("t-pepper-1"))
+        let t3Action = try XCTUnwrap(voiceOverActions.first { $0.name == CatWords.openInT3 })
+        _ = t3Action.handler?()
+        XCTAssertEqual(openedInT3, ["t-pepper-1"])
 
         view.threadsPanel.searchField.text = "Resume"
         view.threadsPanel.searchField.onChange?("Resume")

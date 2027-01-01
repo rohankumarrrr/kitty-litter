@@ -1,9 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
-import Security
 import ShadesCore
-import ShadesT3
 
 struct SavedDraft: Codable, Equatable, Sendable {
     var text: String
@@ -57,7 +55,7 @@ final class KeychainDraftKeys: DraftKeyStoring {
     private let keychain: DraftKeychain
     private(set) var cantRead = false
 
-    init(keychain: DraftKeychain = LoginDraftKeychain()) {
+    init(keychain: DraftKeychain = LoginKeychain(service: "dev.shades.drafts")) {
         self.keychain = keychain
     }
 
@@ -78,54 +76,6 @@ final class KeychainDraftKeys: DraftKeyStoring {
         guard keychain.add(account: account, data: raw, label: Self.label) else { return nil }
         cantRead = false
         return key
-    }
-}
-
-struct LoginDraftKeychain: DraftKeychain {
-    static let service = "dev.shades.drafts"
-
-    func items() -> [(account: String, data: Data?)] {
-        KeychainPrompts.off {
-            var result: CFTypeRef?
-            let query: [String: Any] = [
-                kSecClass as String: kSecClassGenericPassword,
-                kSecAttrService as String: Self.service,
-                kSecReturnAttributes as String: true,
-                kSecMatchLimit as String: kSecMatchLimitAll,
-            ]
-            guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return [] }
-            return (result as? [[String: Any]] ?? [])
-                .sorted { ($0[kSecAttrModificationDate as String] as? Date ?? .distantPast) > ($1[kSecAttrModificationDate as String] as? Date ?? .distantPast) }
-                .compactMap { $0[kSecAttrAccount as String] as? String }
-                .map { ($0, read($0)) }
-        }
-    }
-
-    func add(account: String, data: Data, label: String) -> Bool {
-        KeychainPrompts.off {
-            var attributes = Self.item(account)
-            attributes[kSecValueData as String] = data
-            attributes[kSecAttrLabel as String] = label
-            attributes[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-            return SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess
-        }
-    }
-
-    private func read(_ account: String) -> Data? {
-        var query = Self.item(account)
-        query[kSecReturnData as String] = true
-        query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
-        var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
-        return result as? Data
-    }
-
-    private static func item(_ account: String) -> [String: Any] {
-        [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
     }
 }
 

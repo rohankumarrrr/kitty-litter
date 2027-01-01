@@ -47,6 +47,166 @@ final class PageShell: QuietView {
     }
 }
 
+class SidebarPageView: QuietView {
+    static let topBarHeight = Opal.Space.section
+
+    var onShowSidebar: (() -> Void)?
+    var showsSidebarButton = false {
+        didSet {
+            guard showsSidebarButton != oldValue else { return }
+            sidebarButton.isHidden = !showsSidebarButton
+            needsLayout = true
+        }
+    }
+
+    let sidebarButton = QuietButton.sidebar()
+    let shell = PageShell()
+    let columnView = PageDocumentView()
+
+    var dragsWindowOnTopBar: Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        sidebarButton.onPress = { [weak self] in self?.onShowSidebar?() }
+        addSubview(shell)
+        addSubview(sidebarButton)
+        shell.document.addSubview(columnView)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        guard dragsWindowOnTopBar else {
+            super.mouseDown(with: event)
+            return
+        }
+        let point = convert(event.locationInWindow, from: nil)
+        if point.y < Self.topBarHeight {
+            window?.performDrag(with: event)
+        }
+    }
+
+    func layoutChrome() {
+        if shell.frame != bounds { shell.frame = bounds }
+        if showsSidebarButton {
+            let origin = NSPoint(
+                x: Opal.Space.large,
+                y: ((Self.topBarHeight - sidebarButton.frame.height) / 2).rounded()
+            )
+            if sidebarButton.frame.origin != origin { sidebarButton.frame.origin = origin }
+        }
+    }
+
+    func layoutChromeBelowTopBar() {
+        let barHeight = showsSidebarButton ? Self.topBarHeight : 0
+        if showsSidebarButton {
+            let origin = NSPoint(
+                x: Opal.Space.medium,
+                y: ((barHeight - sidebarButton.frame.height) / 2).rounded()
+            )
+            if sidebarButton.frame.origin != origin { sidebarButton.frame.origin = origin }
+        }
+        let nextShellFrame = NSRect(x: 0, y: barHeight, width: bounds.width, height: max(bounds.height - barHeight, 0))
+        if shell.frame != nextShellFrame { shell.frame = nextShellFrame }
+    }
+
+    override func layout() {
+        super.layout()
+        layoutChrome()
+    }
+}
+
+class ContextMenuRow: SettingsControl {
+    weak var menuHost: NSView?
+
+    var contextMenuEntries: [OpalMenu.Entry] { [] }
+
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        let actions = contextMenuEntries.compactMap { entry -> NSAccessibilityCustomAction? in
+            guard case .action(let action) = entry else { return nil }
+            return NSAccessibilityCustomAction(name: action.title) {
+                action.run?()
+                return true
+            }
+        }
+        return actions.isEmpty ? nil : actions
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        guard let host = menuHost ?? window?.contentView else { return }
+        let point = host.convert(event.locationInWindow, from: nil)
+        openContextMenu(at: point, in: host)
+    }
+
+    @discardableResult
+    func openContextMenu(at point: NSPoint, in host: NSView) -> OpalMenuView {
+        let menu = OpalMenuView(contextMenuEntries, density: .context)
+        menu.present(at: point, in: host)
+        return menu
+    }
+}
+
+class ThreadActionRow: ContextMenuRow {
+    var onOpen: (() -> Void)?
+    var onTogglePin: (() -> Void)?
+    var onMarkRead: (() -> Void)?
+    var onMarkUnread: (() -> Void)?
+    var onMarkAllRead: (() -> Void)?
+    var onOpenInT3: (() -> Void)?
+
+    var threadActionState: (isPinned: Bool, isUnread: Bool, anyUnread: Bool, canOpenInT3: Bool) {
+        (false, false, false, false)
+    }
+
+    var requiresActionCallbacks: Bool { false }
+
+    override func press(at point: NSPoint?) { onOpen?() }
+
+    override var contextMenuEntries: [OpalMenu.Entry] {
+        let state = threadActionState
+        var entries: [OpalMenu.Entry] = []
+        if !requiresActionCallbacks || onTogglePin != nil {
+            entries.append(.action(.init(
+                title: state.isPinned ? "Unpin" : "Pin",
+                symbol: state.isPinned ? "pin.slash" : "pin",
+                run: { [weak self] in self?.onTogglePin?() }
+            )))
+        }
+        if state.isUnread, !requiresActionCallbacks || onMarkRead != nil {
+            entries.append(.action(.init(
+                title: CatWords.markRead,
+                symbol: "checkmark.circle",
+                run: { [weak self] in self?.onMarkRead?() }
+            )))
+        } else if !state.isUnread, !requiresActionCallbacks || onMarkUnread != nil {
+            entries.append(.action(.init(
+                title: CatWords.markUnread,
+                symbol: "circle.fill",
+                run: { [weak self] in self?.onMarkUnread?() }
+            )))
+        }
+        if state.anyUnread, !requiresActionCallbacks || onMarkAllRead != nil {
+            entries.append(.action(.init(
+                title: CatWords.markAllRead,
+                symbol: "checkmark.circle.badge.xmark",
+                run: { [weak self] in self?.onMarkAllRead?() }
+            )))
+        }
+        if state.canOpenInT3, !requiresActionCallbacks || onOpenInT3 != nil {
+            if !entries.isEmpty { entries.append(.separator) }
+            entries.append(.action(.init(
+                title: CatWords.openInT3,
+                symbol: "arrow.up.forward.app",
+                run: { [weak self] in self?.onOpenInT3?() }
+            )))
+        }
+        return entries
+    }
+}
+
 final class PageSectionHeader: QuietView {
     let title: String
     let count: Int?
@@ -133,7 +293,7 @@ final class PageGroupLabel: QuietView {
     }
 }
 
-final class PageFlatRow: SettingsControl {
+final class PageFlatRow: ThreadActionRow {
     static let horizontalOutset = Opal.Space.small
     private static let minimumHeight = Opal.Space.section
     private static let verticalPadding = Opal.Space.small
@@ -156,13 +316,12 @@ final class PageFlatRow: SettingsControl {
     private(set) var content: Content
     private(set) var isPressed = false { didSet { if isPressed != oldValue { needsDisplay = true } } }
     var drawsQuickly = false { didSet { if drawsQuickly != oldValue { needsDisplay = true } } }
-    var onOpen: (() -> Void)?
-    var onTogglePin: (() -> Void)?
-    var onMarkRead: (() -> Void)?
-    var onMarkUnread: (() -> Void)?
-    var onMarkAllRead: (() -> Void)?
-    var onOpenInT3: (() -> Void)?
-    weak var menuHost: NSView?
+
+    override var threadActionState: (isPinned: Bool, isUnread: Bool, anyUnread: Bool, canOpenInT3: Bool) {
+        (content.isPinned, content.isUnread, content.anyUnread, content.canOpenInT3)
+    }
+
+    override var requiresActionCallbacks: Bool { true }
 
     init(content: Content) {
         self.content = content
@@ -209,91 +368,6 @@ final class PageFlatRow: SettingsControl {
     override func mouseUp(with event: NSEvent) {
         isPressed = false
         super.mouseUp(with: event)
-    }
-
-    override func press(at point: NSPoint?) { onOpen?() }
-
-    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
-        var actions: [NSAccessibilityCustomAction] = []
-        if onTogglePin != nil {
-            actions.append(NSAccessibilityCustomAction(name: content.isPinned ? "Unpin" : "Pin") { [weak self] in
-                self?.onTogglePin?()
-                return true
-            })
-        }
-        if content.isUnread, onMarkRead != nil {
-            actions.append(NSAccessibilityCustomAction(name: CatWords.markRead) { [weak self] in
-                self?.onMarkRead?()
-                return true
-            })
-        } else if !content.isUnread, onMarkUnread != nil {
-            actions.append(NSAccessibilityCustomAction(name: CatWords.markUnread) { [weak self] in
-                self?.onMarkUnread?()
-                return true
-            })
-        }
-        if content.anyUnread, onMarkAllRead != nil {
-            actions.append(NSAccessibilityCustomAction(name: CatWords.markAllRead) { [weak self] in
-                self?.onMarkAllRead?()
-                return true
-            })
-        }
-        if content.canOpenInT3, onOpenInT3 != nil {
-            actions.append(NSAccessibilityCustomAction(name: CatWords.openInT3) { [weak self] in
-                self?.onOpenInT3?()
-                return true
-            })
-        }
-        return actions.isEmpty ? nil : actions
-    }
-
-    override func rightMouseDown(with event: NSEvent) {
-        guard let host = menuHost ?? window?.contentView else { return }
-        let point = host.convert(event.locationInWindow, from: nil)
-        openContextMenu(at: point, in: host)
-    }
-
-    @discardableResult
-    func openContextMenu(at point: NSPoint, in host: NSView) -> OpalMenuView {
-        var entries: [OpalMenu.Entry] = []
-        if onTogglePin != nil {
-            entries.append(.action(.init(
-                title: content.isPinned ? "Unpin" : "Pin",
-                symbol: content.isPinned ? "pin.slash" : "pin",
-                run: { [weak self] in self?.onTogglePin?() }
-            )))
-        }
-        if content.isUnread, onMarkRead != nil {
-            entries.append(.action(.init(
-                title: CatWords.markRead,
-                symbol: "checkmark.circle",
-                run: { [weak self] in self?.onMarkRead?() }
-            )))
-        } else if !content.isUnread, onMarkUnread != nil {
-            entries.append(.action(.init(
-                title: CatWords.markUnread,
-                symbol: "circle.fill",
-                run: { [weak self] in self?.onMarkUnread?() }
-            )))
-        }
-        if content.anyUnread, onMarkAllRead != nil {
-            entries.append(.action(.init(
-                title: CatWords.markAllRead,
-                symbol: "checkmark.circle.badge.xmark",
-                run: { [weak self] in self?.onMarkAllRead?() }
-            )))
-        }
-        if content.canOpenInT3, onOpenInT3 != nil {
-            if !entries.isEmpty { entries.append(.separator) }
-            entries.append(.action(.init(
-                title: CatWords.openInT3,
-                symbol: "arrow.up.forward.app",
-                run: { [weak self] in self?.onOpenInT3?() }
-            )))
-        }
-        let menu = OpalMenuView(entries, density: .context)
-        menu.present(at: point, in: host)
-        return menu
     }
 
     private struct PreviewMeasureKey: Hashable {

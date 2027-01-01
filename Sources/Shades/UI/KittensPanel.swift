@@ -396,7 +396,7 @@ final class KittensPanel: QuietView {
     }
 }
 
-final class KittenRowButton: SettingsControl {
+final class KittenRowButton: ContextMenuRow {
     private static let catSide = Opal.Space.row
 
     let id: ChannelID
@@ -417,7 +417,6 @@ final class KittenRowButton: SettingsControl {
     var onNewThread: (() -> Void)?
     var onMarkRead: (() -> Void)?
     var onMarkAllRead: (() -> Void)?
-    weak var menuHost: NSView?
 
     private let catView: SidebarCat?
 
@@ -454,36 +453,7 @@ final class KittenRowButton: SettingsControl {
 
     override func press(at point: NSPoint?) { onPress?() }
 
-    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
-        var actions: [NSAccessibilityCustomAction] = [
-            NSAccessibilityCustomAction(name: CatWords.newThread) { [weak self] in
-                self?.onNewThread?()
-                return true
-            },
-        ]
-        if unread > 0 {
-            actions.append(NSAccessibilityCustomAction(name: CatWords.markRead) { [weak self] in
-                self?.onMarkRead?()
-                return true
-            })
-        }
-        if anyUnread {
-            actions.append(NSAccessibilityCustomAction(name: CatWords.markAllRead) { [weak self] in
-                self?.onMarkAllRead?()
-                return true
-            })
-        }
-        return actions
-    }
-
-    override func rightMouseDown(with event: NSEvent) {
-        guard let host = menuHost ?? window?.contentView else { return }
-        let point = host.convert(event.locationInWindow, from: nil)
-        openContextMenu(at: point, in: host)
-    }
-
-    @discardableResult
-    func openContextMenu(at point: NSPoint, in host: NSView) -> OpalMenuView {
+    override var contextMenuEntries: [OpalMenu.Entry] {
         var entries: [OpalMenu.Entry] = [
             .action(.init(
                 title: CatWords.newThread,
@@ -505,9 +475,7 @@ final class KittenRowButton: SettingsControl {
                 run: { [weak self] in self?.onMarkAllRead?() }
             )))
         }
-        let menu = OpalMenuView(entries, density: .context)
-        menu.present(at: point, in: host)
-        return menu
+        return entries
     }
 
     override func layout() {

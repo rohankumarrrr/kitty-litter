@@ -51,7 +51,7 @@ final class KeychainPhoneHubTokens: PhoneHubTokenStoring, @unchecked Sendable {
     private var unreadable = false
 
     init(service: String = KeychainPhoneHubTokens.defaultService) {
-        keychain = LoginPhoneHubKeychain(service: service)
+        keychain = LoginKeychain(service: service)
     }
 
     init(keychain: PhoneKeychain) {
@@ -94,7 +94,7 @@ final class KeychainPhoneHubTokens: PhoneHubTokenStoring, @unchecked Sendable {
     }
 }
 
-struct LoginPhoneHubKeychain: PhoneKeychain {
+struct LoginKeychain: PhoneKeychain, DraftKeychain {
     let service: String
 
     func items() -> [(account: String, data: Data?)] {
