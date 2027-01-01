@@ -117,8 +117,7 @@ export function kittensBelongingToThread({ title = '', projectPath = null, repos
       || (Boolean(repositoryKey) && Boolean(k.folderRepositoryKey) && k.folderRepositoryKey === repositoryKey);
     const byProject = sameResolvedPath(projectPath, k.project)
       || sameResolvedPath(projectPath, k.workspace)
-      || (Boolean(repositoryKey) && Boolean(k.projectRepositoryKey) && k.projectRepositoryKey === repositoryKey)
-      || (Boolean(repositoryKey) && Boolean(k.repositoryKey) && k.repositoryKey === repositoryKey);
+      || (Boolean(repositoryKey) && Boolean(k.projectRepositoryKey) && k.projectRepositoryKey === repositoryKey);
     const byTitle = Boolean(k.name) && lowerTitle.startsWith(`${k.name.toLowerCase()}:`);
     if (byFolder || byProject || byTitle) {
       matched.push(k);
@@ -133,7 +132,7 @@ export function kittensSharingWorkspace(kitten, kittens = []) {
     {
       title: '',
       projectPath: kitten.workspace || kitten.project || kitten.folder || null,
-      repositoryKey: kitten.projectRepositoryKey || kitten.folderRepositoryKey || kitten.repositoryKey || null,
+      repositoryKey: kitten.projectRepositoryKey || kitten.folderRepositoryKey || null,
     },
     kittens,
   );
@@ -474,7 +473,7 @@ export class ServerRouter {
 
   resolveServerProject(kitten) {
     if (!kitten || kitten.runsOn !== 'server') return null;
-    const repoKey = kitten.projectRepositoryKey || kitten.repositoryKey || null;
+    const repoKey = kitten.projectRepositoryKey || null;
     if (repoKey) {
       const matched = this.t3.projectForRepository(repoKey);
       if (!matched) return null;

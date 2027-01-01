@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { HUB_VERSION, loadOrCreateBridgeToken, parseArgs } from '../src/config.mjs';
+import { HUB_VERSION, parseArgs } from '../src/config.mjs';
 import { createHubServer } from '../src/server.mjs';
 
 function printHelp() {
@@ -25,16 +25,7 @@ async function main() {
     return;
   }
 
-  const bridgeToken = loadOrCreateBridgeToken(config.bridgeTokenFile);
-  const hub = createHubServer({
-    host: config.host,
-    port: config.port,
-    stateDir: config.stateDir,
-    t3Origin: config.t3Origin,
-    t3Bin: config.t3Bin,
-    bridgeToken,
-    kittensDir: config.kittensDir,
-  });
+  const hub = createHubServer(config);
 
   const addr = await hub.start();
   process.stdout.write(`shades-hub listening on http://${addr.host}:${addr.port}\n`);

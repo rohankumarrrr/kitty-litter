@@ -19,9 +19,7 @@ extension SpeechComposerTarget {
     }
 }
 
-final class KittenPageView: QuietView, SpeechComposerTarget {
-    private static let topBarHeight = Opal.Space.section
-
+final class KittenPageView: SidebarPageView, SpeechComposerTarget {
     var onOpenThread: ((String, ChannelID) -> Void)?
     var onOpenNewThread: ((String, ChannelPlace, Bool) -> Void)?
     var onAction: ((MessagesAction) -> Void)?
@@ -33,7 +31,6 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
     var onIssues: (() -> Void)?
     var onBacklog: ((String) -> Void)?
     var onAllRoutines: (() -> Void)?
-    var onShowSidebar: (() -> Void)?
     var onAttach: ((ChannelComposer, NSView) -> Void)?
     var onMic: (() -> Void)?
     var onFinishDictation: (() -> Void)?
@@ -55,14 +52,6 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
         }
     }
 
-    var showsSidebarButton = false {
-        didSet {
-            guard showsSidebarButton != oldValue else { return }
-            sidebarButton.isHidden = !showsSidebarButton
-            needsLayout = true
-        }
-    }
-
     var backlogs: [String: Backlog] = [:] {
         didSet {
             guard backlogs != oldValue else { return }
@@ -72,10 +61,6 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
         }
     }
 
-    let sidebarButton = QuietButton.sidebar()
-
-    let shell = PageShell()
-    private let columnView = PageDocumentView()
     let headerView = KittenPageHeader()
     let composer = ChannelComposer()
     private(set) var channelID: ChannelID = .shades
@@ -157,10 +142,6 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        sidebarButton.onPress = { [weak self] in self?.onShowSidebar?() }
-        addSubview(shell)
-        addSubview(sidebarButton)
-        shell.document.addSubview(columnView)
         columnView.addSubview(headerView)
         columnView.addSubview(composer)
         shell.scroll.contentView.postsBoundsChangedNotifications = true
@@ -866,25 +847,10 @@ final class KittenPageView: QuietView, SpeechComposerTarget {
         }
     }
 
-    override func mouseDown(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        if point.y < Self.topBarHeight {
-            window?.performDrag(with: event)
-        }
-    }
-
     override func layout() {
         isLayingOut = true
         defer { isLayingOut = false }
         super.layout()
-        if shell.frame != bounds { shell.frame = bounds }
-        if showsSidebarButton {
-            let origin = NSPoint(
-                x: Opal.Space.large,
-                y: ((Self.topBarHeight - sidebarButton.frame.height) / 2).rounded()
-            )
-            if sidebarButton.frame.origin != origin { sidebarButton.frame.origin = origin }
-        }
         let targetComposerHeight = composer.target != nil ? composer.height : 0
         if abs(bounds.width - lastLayoutWidth) >= 0.5
             || showsSidebarButton != lastShowsSidebarButton

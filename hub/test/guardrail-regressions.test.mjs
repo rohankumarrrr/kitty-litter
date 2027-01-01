@@ -533,6 +533,60 @@ describe('Interrogate guardrail regression tests', () => {
       assert.equal(truncResult, null);
       const hugePdfResult = await t3.readWorkspaceFile('th-trunc', validateWorkspaceFile('huge.pdf'));
       assert.equal(hugePdfResult, null);
+
+      const refusedCases = [
+        { path: 'page.pdf', mime: 'text/html; charset=utf-8' },
+        { path: 'page.pdf', mime: 'application/xhtml+xml' },
+        { path: 'vector.png', mime: 'image/svg+xml' },
+        { path: 'photo.png', mime: 'application/octet-stream' },
+        { path: 'doc.pdf', mime: 'text/plain' },
+      ];
+      for (const { path: relPath, mime } of refusedCases) {
+        let cancelled = 0;
+        const client = new T3Client({
+          origin,
+          stateDir: dir,
+          fetchImpl: async (url) => {
+            if (String(url).includes('/asset/')) {
+              return {
+                status: 200,
+                headers: new Headers({ 'content-type': mime, 'content-length': '64' }),
+                body: { cancel: async () => { cancelled += 1; } },
+              };
+            }
+            return fetch(url);
+          },
+          execFileImpl: async () => ({
+            stdout: JSON.stringify({ sessionId: 'sess-new-cli', token: tok2, expiresAt: new Date(Date.now() + 20 * 86_400_000).toISOString() }),
+          }),
+        });
+        client.call = async (method) => (method === 'assets.createUrl' ? { relativeUrl: `/asset/${relPath}` } : {});
+        const got = await client.fetchWorkspaceAsset('th-trunc', validateWorkspaceFile(relPath));
+        assert.equal(got, null, `${relPath} (${mime}) must be refused`);
+        assert.equal(cancelled, 1, `${relPath} (${mime}) must cancel response body`);
+      }
+
+      const validBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+      const okClient = new T3Client({
+        origin,
+        stateDir: dir,
+        fetchImpl: async (url) => {
+          if (String(url).includes('/asset/')) {
+            return {
+              status: 200,
+              headers: new Headers({ 'content-type': 'image/png', 'content-length': String(validBytes.length) }),
+              arrayBuffer: async () => validBytes,
+            };
+          }
+          return fetch(url);
+        },
+        execFileImpl: async () => ({
+          stdout: JSON.stringify({ sessionId: 'sess-new-cli', token: tok2, expiresAt: new Date(Date.now() + 20 * 86_400_000).toISOString() }),
+        }),
+      });
+      okClient.call = async (method) => (method === 'assets.createUrl' ? { relativeUrl: '/asset/ok.png' } : {});
+      const okGot = await okClient.fetchWorkspaceAsset('th-trunc', validateWorkspaceFile('ok.png'));
+      assert.deepEqual(okGot, validBytes);
     } finally {
       await fakeT3.stop();
       fs.rmSync(dir, { recursive: true, force: true });

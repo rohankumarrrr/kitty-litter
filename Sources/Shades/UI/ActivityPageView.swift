@@ -903,8 +903,7 @@ private final class ActivityNoteLine: QuietView {
     }
 }
 
-final class ActivityPageView: QuietView {
-    private static let topBarHeight = Opal.Space.section
+final class ActivityPageView: SidebarPageView {
     static let ideasPerKittenPreview = 3
 
     var onOpen: ((_ thread: String, _ place: ChannelPlace?, _ typing: Bool, _ report: InboxEntry?) -> Void)?
@@ -912,25 +911,12 @@ final class ActivityPageView: QuietView {
     var onAction: ((MessagesAction) -> Void)?
     var onAnswerQuestion: ((AgentQuestion) -> Void)?
     var onAnswerChoice: ((InboxEntry) -> Void)?
-    var onShowSidebar: (() -> Void)?
     var inProgressRowActions: ((AgentThread, WaitingOn?) -> [ActivityRowAction])?
     var inProgressHeaderAction: ((ChannelBook) -> (title: String, run: () -> Void)?)?
     var ideasProvider: ((ChannelBook) -> [ActivityIdeaGroup])?
     var now: () -> Date = Date.init
     weak var menuHost: NSView?
 
-    var showsSidebarButton = false {
-        didSet {
-            guard showsSidebarButton != oldValue else { return }
-            sidebarButton.isHidden = !showsSidebarButton
-            needsLayout = true
-        }
-    }
-
-    let sidebarButton = QuietButton.sidebar()
-
-    let shell = PageShell()
-    private let columnView = PageDocumentView()
     private(set) var boardViews: [ActivityKittenBoard] = []
     private(set) var progressRows: [ActivityProgressRow] = []
     private(set) var clearButtons: [InboxEntry.Kind: QuietButton] = [:]
@@ -953,18 +939,18 @@ final class ActivityPageView: QuietView {
     private struct RowSpec: Equatable {
         var id: String
         var threadID: String?
-        var textSize: TextSize
-        var fontFamily: String?
+        var textSize: TextSize = MessagesInk.textSize
+        var fontFamily: String? = MessagesInk.fontFamily
         var symbol: String
         var title: String
         var detail: String
-        var review: String?
+        var review: String? = nil
         var metadata: String?
         var isStopped: Bool
         var alwaysShowsFullDetail: Bool
         var actionTitles: [String]
-        var overflowTitles: [String]
-        var shown: ShownCard?
+        var overflowTitles: [String] = []
+        var shown: ShownCard? = nil
     }
 
     private struct BoardSpec: Equatable {
@@ -1041,18 +1027,7 @@ final class ActivityPageView: QuietView {
         case spacer(CGFloat)
     }
 
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        sidebarButton.onPress = { [weak self] in self?.onShowSidebar?() }
-        addSubview(shell)
-        addSubview(sidebarButton)
-        shell.document.addSubview(columnView)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override var wantsUpdateLayer: Bool { true }
+    override var dragsWindowOnTopBar: Bool { false }
 
     func show(_ book: ChannelBook) {
         self.book = book
@@ -1190,6 +1165,35 @@ final class ActivityPageView: QuietView {
         return board
     }
 
+    private func boardItem(
+        groupKey: String,
+        groupName: String,
+        jacket: UInt32?,
+        at: Date? = nil,
+        spec: RowSpec,
+        onOpenThread: (() -> Void)?,
+        buildActions: @escaping () -> (actions: [ActivityRowAction], overflow: [OpalMenu.Entry])
+    ) -> ItemDraft {
+        ItemDraft(groupKey: groupKey, groupName: groupName, jacket: jacket, at: at, spec: spec) { [weak self] in
+            let built = buildActions()
+            let row = ActivityBoardRow(
+                id: spec.id,
+                symbol: spec.symbol,
+                title: spec.title,
+                detail: spec.detail,
+                review: spec.review,
+                metadata: spec.metadata,
+                isStopped: spec.isStopped,
+                alwaysShowsFullDetail: spec.alwaysShowsFullDetail,
+                actions: built.actions,
+                overflowEntries: built.overflow
+            )
+            row.menuHost = self?.menuHost
+            row.onOpenThread = onOpenThread
+            return row
+        }
+    }
+
     private func item(for request: ApprovalRequest, in book: ChannelBook, currentNow: Date) -> ItemDraft {
         let kitten = book.kitten(of: request.id)
         let owner = ownerMeta(kitten: kitten)
@@ -1207,12 +1211,9 @@ final class ActivityPageView: QuietView {
         let spec = RowSpec(
             id: request.id,
             threadID: threadID,
-            textSize: MessagesInk.textSize,
-            fontFamily: MessagesInk.fontFamily,
             symbol: "hand.raised",
             title: title,
             detail: detail,
-            review: nil,
             metadata: meta,
             isStopped: true,
             alwaysShowsFullDetail: true,
@@ -1220,7 +1221,7 @@ final class ActivityPageView: QuietView {
             overflowTitles: overflowTitles,
             shown: request.shown
         )
-        return ItemDraft(groupKey: owner.key, groupName: owner.name, jacket: owner.jacket, at: request.createdAt, spec: spec) { [weak self] in
+        return boardItem(groupKey: owner.key, groupName: owner.name, jacket: owner.jacket, at: request.createdAt, spec: spec, onOpenThread: { [weak self] in self?.openThread(threadID, in: book) }) { [weak self] in
             let actions: [ActivityRowAction] = [
                 ActivityRowAction(title: "Deny", style: .outlined) { [weak self] in self?.onAction?(.approval(request, .decline)) },
                 ActivityRowAction(title: "Allow", style: .filled) { [weak self] in self?.onAction?(.approval(request, .accept)) },
@@ -1236,20 +1237,7 @@ final class ActivityPageView: QuietView {
             })))
             overflow.append(.separator)
             if let self { overflow.append(self.openEntry(threadID, in: book)) }
-            let row = ActivityBoardRow(
-                id: request.id,
-                symbol: "hand.raised",
-                title: title,
-                detail: detail,
-                metadata: meta,
-                isStopped: true,
-                alwaysShowsFullDetail: true,
-                actions: actions,
-                overflowEntries: overflow
-            )
-            row.menuHost = self?.menuHost
-            row.onOpenThread = { [weak self] in self?.openThread(threadID, in: book) }
-            return row
+            return (actions, overflow)
         }
     }
 
@@ -1265,12 +1253,9 @@ final class ActivityPageView: QuietView {
         let spec = RowSpec(
             id: question.id,
             threadID: threadID,
-            textSize: MessagesInk.textSize,
-            fontFamily: MessagesInk.fontFamily,
             symbol: "questionmark.bubble",
             title: text,
             detail: optionsHint,
-            review: nil,
             metadata: meta,
             isStopped: true,
             alwaysShowsFullDetail: false,
@@ -1278,27 +1263,14 @@ final class ActivityPageView: QuietView {
             overflowTitles: [openTitle],
             shown: question.shown
         )
-        return ItemDraft(groupKey: owner.key, groupName: owner.name, jacket: owner.jacket, at: nil, spec: spec) { [weak self] in
+        return boardItem(groupKey: owner.key, groupName: owner.name, jacket: owner.jacket, spec: spec, onOpenThread: { [weak self] in self?.openThread(threadID, in: book) }) { [weak self] in
             let actions = [
                 ActivityRowAction(title: "Answer", style: .filled) { [weak self] in
                     self?.onAnswerQuestion?(question)
                 },
             ]
             let overflow: [OpalMenu.Entry] = self.map { [$0.openEntry(threadID, in: book)] } ?? []
-            let row = ActivityBoardRow(
-                id: question.id,
-                symbol: "questionmark.bubble",
-                title: text,
-                detail: optionsHint,
-                metadata: meta,
-                isStopped: true,
-                alwaysShowsFullDetail: false,
-                actions: actions,
-                overflowEntries: overflow
-            )
-            row.menuHost = self?.menuHost
-            row.onOpenThread = { [weak self] in self?.openThread(threadID, in: book) }
-            return row
+            return (actions, overflow)
         }
     }
 
@@ -1317,8 +1289,6 @@ final class ActivityPageView: QuietView {
             let spec = RowSpec(
                 id: entry.id,
                 threadID: entry.threadID,
-                textSize: MessagesInk.textSize,
-                fontFamily: MessagesInk.fontFamily,
                 symbol: "hand.raised",
                 title: title,
                 detail: detail,
@@ -1330,7 +1300,7 @@ final class ActivityPageView: QuietView {
                 overflowTitles: [CatWords.ignore, openTitle],
                 shown: entry.shown
             )
-            return ItemDraft(groupKey: owner.key, groupName: owner.name, jacket: owner.jacket, at: entry.at, spec: spec) { [weak self] in
+            return boardItem(groupKey: owner.key, groupName: owner.name, jacket: owner.jacket, at: entry.at, spec: spec, onOpenThread: { [weak self] in self?.openThread(entry.threadID, in: book) }) { [weak self] in
                 var actions = [ActivityRowAction(title: "Deny", style: .outlined) { [weak self] in self?.onAction?(.inbox(.deny(entry.shown))) }]
                 if change.problem == nil {
                     actions.append(ActivityRowAction(title: "Allow", style: .filled) { [weak self] in self?.onAction?(.inbox(.allow(entry.shown))) })
@@ -1340,21 +1310,7 @@ final class ActivityPageView: QuietView {
                     .separator,
                 ]
                 if let self { overflow.append(self.openEntry(entry.threadID, in: book)) }
-                let row = ActivityBoardRow(
-                    id: entry.id,
-                    symbol: "hand.raised",
-                    title: title,
-                    detail: detail,
-                    review: review,
-                    metadata: meta,
-                    isStopped: true,
-                    alwaysShowsFullDetail: true,
-                    actions: actions,
-                    overflowEntries: overflow
-                )
-                row.menuHost = self?.menuHost
-                row.onOpenThread = { [weak self] in self?.openThread(entry.threadID, in: book) }
-                return row
+                return (actions, overflow)
             }
         }
 
@@ -1369,8 +1325,6 @@ final class ActivityPageView: QuietView {
             let spec = RowSpec(
                 id: entry.id,
                 threadID: entry.threadID,
-                textSize: MessagesInk.textSize,
-                fontFamily: MessagesInk.fontFamily,
                 symbol: "hand.raised",
                 title: ask.ask,
                 detail: detail,
@@ -1382,7 +1336,7 @@ final class ActivityPageView: QuietView {
                 overflowTitles: overflowTitles,
                 shown: entry.shown
             )
-            return ItemDraft(groupKey: owner.key, groupName: owner.name, jacket: owner.jacket, at: entry.at, spec: spec) { [weak self] in
+            return boardItem(groupKey: owner.key, groupName: owner.name, jacket: owner.jacket, at: entry.at, spec: spec, onOpenThread: { [weak self] in self?.openThread(entry.threadID, in: book) }) { [weak self] in
                 let actions = [
                     ActivityRowAction(title: "Deny", style: .outlined) { [weak self] in self?.onAction?(.inbox(.deny(entry.shown))) },
                     ActivityRowAction(title: "Allow", style: .filled) { [weak self] in self?.onAction?(.inbox(.allow(entry.shown))) },
@@ -1396,21 +1350,7 @@ final class ActivityPageView: QuietView {
                 overflow.append(.action(.init(title: CatWords.ignore, symbol: "eye.slash", run: { [weak self] in self?.onAction?(.inbox(.ignore(entry.shown))) })))
                 overflow.append(.separator)
                 if let self { overflow.append(self.openEntry(entry.threadID, in: book)) }
-                let row = ActivityBoardRow(
-                    id: entry.id,
-                    symbol: "hand.raised",
-                    title: ask.ask,
-                    detail: detail,
-                    review: review,
-                    metadata: meta,
-                    isStopped: true,
-                    alwaysShowsFullDetail: true,
-                    actions: actions,
-                    overflowEntries: overflow
-                )
-                row.menuHost = self?.menuHost
-                row.onOpenThread = { [weak self] in self?.openThread(entry.threadID, in: book) }
-                return row
+                return (actions, overflow)
             }
         }
 
@@ -1421,8 +1361,6 @@ final class ActivityPageView: QuietView {
             let spec = RowSpec(
                 id: entry.id,
                 threadID: entry.threadID,
-                textSize: MessagesInk.textSize,
-                fontFamily: MessagesInk.fontFamily,
                 symbol: "questionmark.bubble",
                 title: choice.choose,
                 detail: detail,
@@ -1434,7 +1372,7 @@ final class ActivityPageView: QuietView {
                 overflowTitles: [CatWords.replyWithOwnWords, CatWords.ignore, openTitle],
                 shown: entry.shown
             )
-            return ItemDraft(groupKey: owner.key, groupName: owner.name, jacket: owner.jacket, at: entry.at, spec: spec) { [weak self] in
+            return boardItem(groupKey: owner.key, groupName: owner.name, jacket: owner.jacket, at: entry.at, spec: spec, onOpenThread: { [weak self] in self?.openThread(entry.threadID, in: book) }) { [weak self] in
                 let actions = [
                     ActivityRowAction(title: "Choose", style: .filled) { [weak self] in
                         self?.onAnswerChoice?(entry)
@@ -1450,21 +1388,7 @@ final class ActivityPageView: QuietView {
                     .separator,
                 ]
                 if let self { overflow.append(self.openEntry(entry.threadID, in: book)) }
-                let row = ActivityBoardRow(
-                    id: entry.id,
-                    symbol: "questionmark.bubble",
-                    title: choice.choose,
-                    detail: detail,
-                    review: review,
-                    metadata: meta,
-                    isStopped: true,
-                    alwaysShowsFullDetail: true,
-                    actions: actions,
-                    overflowEntries: overflow
-                )
-                row.menuHost = self?.menuHost
-                row.onOpenThread = { [weak self] in self?.openThread(entry.threadID, in: book) }
-                return row
+                return (actions, overflow)
             }
         }
 
@@ -1475,8 +1399,6 @@ final class ActivityPageView: QuietView {
         let spec = RowSpec(
             id: entry.id,
             threadID: entry.threadID,
-            textSize: MessagesInk.textSize,
-            fontFamily: MessagesInk.fontFamily,
             symbol: entry.kind == .decision ? "doc.text" : "checkmark.circle",
             title: title,
             detail: CatWords.reportText(entry),
@@ -1488,7 +1410,7 @@ final class ActivityPageView: QuietView {
             overflowTitles: [openTitle],
             shown: entry.kind == .decision ? entry.shown : nil
         )
-        return ItemDraft(groupKey: owner.key, groupName: owner.name, jacket: owner.jacket, at: entry.at, spec: spec) { [weak self] in
+        return boardItem(groupKey: owner.key, groupName: owner.name, jacket: owner.jacket, at: entry.at, spec: spec, onOpenThread: { [weak self] in self?.openThread(entry.threadID, in: book) }) { [weak self] in
             var actions: [ActivityRowAction] = []
             if entry.kind == .decision {
                 actions.append(ActivityRowAction(title: "Done", style: .outlined) { [weak self] in self?.onAction?(.inbox(.done(entry.shown))) })
@@ -1501,21 +1423,7 @@ final class ActivityPageView: QuietView {
                 })
             }
             let overflow: [OpalMenu.Entry] = self.map { [$0.openEntry(entry.threadID, in: book)] } ?? []
-            let row = ActivityBoardRow(
-                id: entry.id,
-                symbol: entry.kind == .decision ? "doc.text" : "checkmark.circle",
-                title: title,
-                detail: CatWords.reportText(entry),
-                review: CatWords.reportAnswer(entry),
-                metadata: meta,
-                isStopped: entry.kind == .decision,
-                alwaysShowsFullDetail: false,
-                actions: actions,
-                overflowEntries: overflow
-            )
-            row.menuHost = self?.menuHost
-            row.onOpenThread = { [weak self] in self?.openThread(entry.threadID, in: book) }
-            return row
+            return (actions, overflow)
         }
     }
 
@@ -1552,32 +1460,16 @@ final class ActivityPageView: QuietView {
                     let spec = RowSpec(
                         id: "away-\(id)",
                         threadID: id,
-                        textSize: MessagesInk.textSize,
-                        fontFamily: MessagesInk.fontFamily,
                         symbol: "bubble.left",
                         title: title,
                         detail: preview,
-                        review: nil,
                         metadata: meta,
                         isStopped: false,
                         alwaysShowsFullDetail: false,
-                        actionTitles: [CatWords.viewThread],
-                        overflowTitles: []
+                        actionTitles: [CatWords.viewThread]
                     )
-                    items.append(ItemDraft(groupKey: owner.key, groupName: owner.name, jacket: owner.jacket, at: thread.latest.at, spec: spec) { [weak self] in
-                        let row = ActivityBoardRow(
-                            id: "away-\(id)",
-                            symbol: "bubble.left",
-                            title: title,
-                            detail: preview,
-                            metadata: meta,
-                            isStopped: false,
-                            alwaysShowsFullDetail: false,
-                            actions: [ActivityRowAction(title: CatWords.viewThread, style: .outlined) { [weak self] in self?.openThread(id, in: book) }]
-                        )
-                        row.menuHost = self?.menuHost
-                        row.onOpenThread = { [weak self] in self?.openThread(id, in: book) }
-                        return row
+                    items.append(boardItem(groupKey: owner.key, groupName: owner.name, jacket: owner.jacket, at: thread.latest.at, spec: spec, onOpenThread: { [weak self] in self?.openThread(id, in: book) }) { [weak self] in
+                        ([ActivityRowAction(title: CatWords.viewThread, style: .outlined) { [weak self] in self?.openThread(id, in: book) }], [])
                     })
                 } else if let thread = book.listed[id] {
                     let ownerKitten = KittenBoard.owner(of: thread, among: book.statuses.map(\.kitten))
@@ -1587,32 +1479,16 @@ final class ActivityPageView: QuietView {
                     let spec = RowSpec(
                         id: "away-\(id)",
                         threadID: id,
-                        textSize: MessagesInk.textSize,
-                        fontFamily: MessagesInk.fontFamily,
                         symbol: "clock",
                         title: thread.title,
                         detail: detail,
-                        review: nil,
                         metadata: meta,
                         isStopped: false,
                         alwaysShowsFullDetail: false,
-                        actionTitles: [CatWords.viewThread],
-                        overflowTitles: []
+                        actionTitles: [CatWords.viewThread]
                     )
-                    items.append(ItemDraft(groupKey: owner.key, groupName: owner.name, jacket: owner.jacket, at: thread.updatedAt, spec: spec) { [weak self] in
-                        let row = ActivityBoardRow(
-                            id: "away-\(id)",
-                            symbol: "clock",
-                            title: thread.title,
-                            detail: detail,
-                            metadata: meta,
-                            isStopped: false,
-                            alwaysShowsFullDetail: false,
-                            actions: [ActivityRowAction(title: CatWords.viewThread, style: .outlined) { [weak self] in self?.openThread(id, in: book) }]
-                        )
-                        row.menuHost = self?.menuHost
-                        row.onOpenThread = { [weak self] in self?.openThread(id, in: book) }
-                        return row
+                    items.append(boardItem(groupKey: owner.key, groupName: owner.name, jacket: owner.jacket, at: thread.updatedAt, spec: spec, onOpenThread: { [weak self] in self?.openThread(id, in: book) }) { [weak self] in
+                        ([ActivityRowAction(title: CatWords.viewThread, style: .outlined) { [weak self] in self?.openThread(id, in: book) }], [])
                     })
                 }
             case .line(let text):
@@ -1707,8 +1583,6 @@ final class ActivityPageView: QuietView {
                 let spec = RowSpec(
                     id: idea.id,
                     threadID: nil,
-                    textSize: MessagesInk.textSize,
-                    fontFamily: MessagesInk.fontFamily,
                     symbol: idea.symbol,
                     title: idea.title,
                     detail: idea.detail,
@@ -1720,22 +1594,8 @@ final class ActivityPageView: QuietView {
                     overflowTitles: Self.overflowTitles(of: idea.overflowActions),
                     shown: idea.shown
                 )
-                return ItemDraft(groupKey: group.id, groupName: group.name, jacket: group.jacket, at: nil, spec: spec) { [weak self] in
-                    let row = ActivityBoardRow(
-                        id: idea.id,
-                        symbol: idea.symbol,
-                        title: idea.title,
-                        detail: idea.detail,
-                        review: idea.review,
-                        metadata: idea.metadata,
-                        isStopped: false,
-                        alwaysShowsFullDetail: true,
-                        actions: idea.actions,
-                        overflowEntries: idea.overflowActions
-                    )
-                    row.menuHost = self?.menuHost
-                    row.onOpenThread = idea.onOpenThread
-                    return row
+                return boardItem(groupKey: group.id, groupName: group.name, jacket: group.jacket, spec: spec, onOpenThread: idea.onOpenThread) {
+                    (idea.actions, idea.overflowActions)
                 }
             }
             let footerTitle = hiddenCount > 0 ? CatWords.showMoreIdeas(hiddenCount) : nil
@@ -1951,14 +1811,12 @@ final class ActivityPageView: QuietView {
         if let book { show(book) }
     }
 
+    override func layoutChrome() {
+        layoutChromeBelowTopBar()
+    }
+
     override func layout() {
         super.layout()
-        let barHeight = showsSidebarButton ? Self.topBarHeight : 0
-        if showsSidebarButton {
-            sidebarButton.frame.origin = NSPoint(x: Opal.Space.medium, y: ((barHeight - sidebarButton.frame.height) / 2).rounded())
-        }
-        let nextShellFrame = NSRect(x: 0, y: barHeight, width: bounds.width, height: max(bounds.height - barHeight, 0))
-        if shell.frame != nextShellFrame { shell.frame = nextShellFrame }
         if entriesDirty || abs(shell.bounds.width - lastLayoutWidth) >= 0.5 || showsSidebarButton != lastShowsSidebarButton {
             layoutDocument()
         }

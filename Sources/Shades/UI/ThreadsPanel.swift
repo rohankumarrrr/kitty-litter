@@ -183,7 +183,7 @@ struct SidebarThreadEntry: Equatable {
     }
 }
 
-final class SidebarThreadRow: SettingsControl {
+final class SidebarThreadRow: ThreadActionRow {
     static var height: CGFloat { max(Opal.Space.block, TypeRole.thread.line + Opal.Space.medium) }
     private static let avatarBox = Opal.Space.roomy
     private static let catSide = Opal.Space.large
@@ -199,13 +199,10 @@ final class SidebarThreadRow: SettingsControl {
             needsDisplay = true
         }
     }
-    var onOpen: (() -> Void)?
-    var onTogglePin: (() -> Void)?
-    var onMarkRead: (() -> Void)?
-    var onMarkUnread: (() -> Void)?
-    var onMarkAllRead: (() -> Void)?
-    var onOpenInT3: (() -> Void)?
-    weak var menuHost: NSView?
+
+    override var threadActionState: (isPinned: Bool, isUnread: Bool, anyUnread: Bool, canOpenInT3: Bool) {
+        (entry.isPinned, entry.isUnread, entry.anyUnread, entry.canOpenInT3)
+    }
 
     init(entry: SidebarThreadEntry, showsAvatar: Bool, now: @escaping () -> Date = Date.init) {
         self.entry = entry
@@ -240,89 +237,6 @@ final class SidebarThreadRow: SettingsControl {
         if entry.isPinned { parts.append("pinned") }
         if showsUnread { parts.append(CatWords.unreadLabel) }
         setAccessibilityLabel(parts.joined(separator: ", "))
-    }
-
-    override func press(at point: NSPoint?) { onOpen?() }
-
-    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
-        var actions: [NSAccessibilityCustomAction] = [
-            NSAccessibilityCustomAction(name: entry.isPinned ? "Unpin" : "Pin") { [weak self] in
-                self?.onTogglePin?()
-                return true
-            },
-        ]
-        if entry.isUnread {
-            actions.append(NSAccessibilityCustomAction(name: CatWords.markRead) { [weak self] in
-                self?.onMarkRead?()
-                return true
-            })
-        } else {
-            actions.append(NSAccessibilityCustomAction(name: CatWords.markUnread) { [weak self] in
-                self?.onMarkUnread?()
-                return true
-            })
-        }
-        if entry.anyUnread {
-            actions.append(NSAccessibilityCustomAction(name: CatWords.markAllRead) { [weak self] in
-                self?.onMarkAllRead?()
-                return true
-            })
-        }
-        if entry.canOpenInT3 {
-            actions.append(NSAccessibilityCustomAction(name: CatWords.openInT3) { [weak self] in
-                self?.onOpenInT3?()
-                return true
-            })
-        }
-        return actions
-    }
-
-    override func rightMouseDown(with event: NSEvent) {
-        guard let host = menuHost ?? window?.contentView else { return }
-        let point = host.convert(event.locationInWindow, from: nil)
-        openContextMenu(at: point, in: host)
-    }
-
-    @discardableResult
-    func openContextMenu(at point: NSPoint, in host: NSView) -> OpalMenuView {
-        var entries: [OpalMenu.Entry] = [
-            .action(.init(
-                title: entry.isPinned ? "Unpin" : "Pin",
-                symbol: entry.isPinned ? "pin.slash" : "pin",
-                run: { [weak self] in self?.onTogglePin?() }
-            )),
-        ]
-        if entry.isUnread {
-            entries.append(.action(.init(
-                title: CatWords.markRead,
-                symbol: "checkmark.circle",
-                run: { [weak self] in self?.onMarkRead?() }
-            )))
-        } else {
-            entries.append(.action(.init(
-                title: CatWords.markUnread,
-                symbol: "circle.fill",
-                run: { [weak self] in self?.onMarkUnread?() }
-            )))
-        }
-        if entry.anyUnread {
-            entries.append(.action(.init(
-                title: CatWords.markAllRead,
-                symbol: "checkmark.circle.badge.xmark",
-                run: { [weak self] in self?.onMarkAllRead?() }
-            )))
-        }
-        if entry.canOpenInT3 {
-            entries.append(.separator)
-            entries.append(.action(.init(
-                title: CatWords.openInT3,
-                symbol: "arrow.up.forward.app",
-                run: { [weak self] in self?.onOpenInT3?() }
-            )))
-        }
-        let menu = OpalMenuView(entries, density: .context)
-        menu.present(at: point, in: host)
-        return menu
     }
 
     override func draw(_ dirtyRect: NSRect) {
